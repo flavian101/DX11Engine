@@ -181,7 +181,7 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** Cap / group masks, or a max-feature variant + dynamic branching for rare bits; surface stats in Renderer panel.
 
 ### I-19 — Hot-reload never enabled (ROADMAP A4 / E2)
-- **Status:** Open
+- **Status:** Fixed in code and tests (GPU check pending): see ROADMAP A4
 - **Area:** ShaderCache::Update, editor
 - **Problem:** `enableHotReload` false; Update not driven from editor. Shader edits need restart.
 - **Related:** I-18
@@ -380,7 +380,7 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** Stack for transform/property edits; multi-entity selection operations.
 
 ### I-44 — Shader compile errors not user-visible
-- **Status:** Open
+- **Status:** Fixed in code and tests (GPU check pending): the compiler's message is kept per shader (`ShaderCache::GetErrors`), logged once to the Assets log, shown in red in the status bar and listed in Renderer > Shaders
 - **Area:** ShaderCache + editor
 - **Problem:** Failures log; material may go fallback/black without a clear Assets/console message.
 - **Related:** I-19

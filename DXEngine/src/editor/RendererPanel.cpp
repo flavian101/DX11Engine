@@ -3,6 +3,7 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "renderer/Renderer.h"
+#include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
 
 #include "imgui.h"
@@ -166,6 +167,48 @@ namespace DXEngine
         }
     }
 
+    namespace
+    {
+        // Shaders: hot reload and the variants, and the compile errors with the compiler's own messages (open by itself while there are any).
+        void DrawShaders()
+        {
+            const std::shared_ptr<ShaderCache> shaders = Renderer::Get().GetShaderCache();
+            if (!shaders) return;
+            const std::vector<ShaderCompileError> errors = shaders->GetErrors();
+            const EditorTheme::Palette& pal = EditorTheme::Colors();
+
+            if (errors.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            else                ImGui::PushStyleColor(ImGuiCol_Text, pal.danger);
+            char title[48];
+            snprintf(title, sizeof(title), errors.empty() ? "Shaders###shaders" : "Shaders (%zu error%s)###shaders", errors.size(), errors.size() == 1 ? "" : "s");
+            const bool open = ImGui::CollapsingHeader(title, errors.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
+            ImGui::PopStyleColor();
+            if (!open) return;
+
+            const ShaderCacheStats& st = shaders->GetStats();
+            if (PropertyGrid::Begin("shaders"))
+            {
+                PropertyGrid::Text("Hot reload", "%s", shaders->GetConfig().enableHotReload ? "on: a saved shader file is rebuilt automatically" : "off");
+                PropertyGrid::Text("Variants", "%zu built, %zu rebuilt after a change", st.totalVariants, st.hotReloads);
+                PropertyGrid::Text("Lookups", "%zu hits, %zu misses", st.cacheHits, st.cacheMisses);
+                PropertyGrid::End();
+            }
+            if (ImGui::Button("Rebuild all shaders"))
+                shaders->ReloadAllShaders();
+
+            for (const ShaderCompileError& error : errors)
+            {
+                ImGui::Spacing();
+                ImGui::TextColored(pal.danger, "%s", error.file.c_str());
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextUnformatted(error.message.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            if (!errors.empty())
+                ImGui::TextColored(pal.textDim, "The old version keeps drawing until this compiles.");
+        }
+    }
+
     void RendererPanel::OnImGui(bool* open)
     {
         if (open && !*open) return;
@@ -217,6 +260,8 @@ namespace DXEngine
                 PropertyGrid::End();
             }
         }
+
+        DrawShaders();
 
         if (ImGui::CollapsingHeader("GPU time"))
             DrawGpuTimings();

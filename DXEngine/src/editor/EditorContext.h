@@ -43,6 +43,10 @@ namespace DXEngine
         // removed, a reparent, the gizmo. The editor records an undo step once the gesture is over (nothing active, no button down).
         // (Edits made through ImGui widgets are noticed by the editor itself; call this for everything else.)
         bool editsPending = false;
+
+        // How many shaders do not compile right now (the editor refreshes it every frame from the shader cache). The status bar shows it
+        // in red; the Renderer panel lists them with the compiler's messages.
+        size_t shaderErrors = 0;
         void MarkEdited() { editsPending = true; }
 
         // Something selected an entity from outside the hierarchy (a click in the viewport): the hierarchy opens the

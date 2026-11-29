@@ -167,6 +167,13 @@ namespace DXEngine
                     ImGui::TextColored(pal.textDim, "%s", hint);
                 }
 
+                // a shader that does not compile (it stays until it does; the Renderer panel has the messages)
+                if (ctx.shaderErrors > 0)
+                {
+                    ImGui::SameLine(0.0f, 28.0f * scale);
+                    ImGui::TextColored(pal.danger, "%zu shader error%s", ctx.shaderErrors, ctx.shaderErrors == 1 ? "" : "s");
+                }
+
                 // the numbers, right aligned
                 char stats[160];
                 const RenderStatistics& st = Renderer::Get().GetStats();

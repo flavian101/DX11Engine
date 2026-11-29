@@ -76,6 +76,7 @@ struct FakeDevice : RHI::IGraphicsDevice
     struct Compile { std::string file; RHI::ShaderStage stage; std::string source; };
     std::vector<Compile> compiles;
     bool failCompiles = false;
+    std::string failMatching;                       // fail only the compiles whose file name contains this (empty: all, when failCompiles)
     RHI::DeviceCapability capability{};
 
     bool Initialize(void*, uint32_t, uint32_t) override { return true; }
@@ -85,7 +86,11 @@ struct FakeDevice : RHI::IGraphicsDevice
     std::shared_ptr<RHI::IShader> CreateShader(const RHI::ShaderDesc& desc) override
     {
         compiles.push_back({ desc.debugName, desc.stage, desc.sourceCode });
-        if (failCompiles) return nullptr;
+        if (failCompiles && (failMatching.empty() || desc.debugName.find(failMatching) != std::string::npos))
+        {
+            if (desc.errorOutput) *desc.errorOutput = desc.debugName + "(3,1): error X3000: boom\nsecond line of the message";
+            return nullptr;
+        }
         return std::make_shared<FakeShader>(desc.stage, desc.debugName);
     }
     std::shared_ptr<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc&) override { return nullptr; }
@@ -122,9 +127,12 @@ struct Env
         dir = (fs::temp_directory_path() / "dx_shader_cache_tests").generic_string() + "/";
         fs::remove_all(dir);
         fs::create_directories(dir);
+        std::ofstream(dir + "common.hlsli") << "// common\n";
+        std::ofstream(dir + "surface.hlsli") << "#include \"common.hlsli\"\n";          // an include that includes: both are dependencies
         for (const ShadingModelInfo& info : ShadingModels::All())
             for (const char* file : { info.vertexShader, info.pixelShader })
-                std::ofstream(dir + file) << "// " << file << "\n";
+                std::ofstream(dir + file) << "// " << file << "\n#include \"common.hlsli\"\n#include \"surface.hlsli\"\n";
+        std::ofstream(dir + "ShadowCaster.vs.hlsl") << "#include \"common.hlsli\"\n";
         device = std::make_shared<FakeDevice>();
         cache = std::make_unique<ShaderCache>(device);
         ShaderCacheConfig config;
@@ -135,6 +143,15 @@ struct Env
         cache->ResetStats();
     }
     ~Env() { cache.reset(); std::error_code ec; fs::remove_all(dir, ec); }
+
+    // "the file was saved": new content and a modification time that is different from before
+    void Touch(const std::string& name, const std::string& content = "// edited\n")
+    {
+        std::ofstream(dir + name) << content;
+        fs::last_write_time(dir + name, fs::file_time_type::clock::now() + std::chrono::seconds(++touches * 10));
+    }
+    void Frames(int count) { for (int i = 0; i < count; ++i) cache->Update(); }
+    int touches = 0;
 
     // the compiles of the pixel shader since the last call, as the file names
     std::vector<std::string> Compiled()
@@ -297,15 +314,23 @@ static void TestFailuresFallBack()
     CHECK(!broken);                                                                          // nothing compiles: nothing to give (and no crash)
     CHECK(env.cache->GetStats().compilationFailures == 1 && env.cache->GetStats().totalVariants == 0);
 
+    // asking again does NOT compile again: a broken shader would otherwise be compiled for every draw of every frame
+    env.device->compiles.clear();
+    for (int i = 0; i < 50; ++i) CHECK(!env.cache->GetShaderForMaterial(Lit(), &lit));
+    CHECK(env.device->compiles.empty() && env.cache->GetStats().compilationFailures == 1);
+
+    // it is tried again when asked to (or when a file it was made from changes: see the hot reload tests)
     env.device->failCompiles = false;
-    auto good = env.cache->GetShaderForMaterial(Lit(), &lit);                                // the failure was not remembered: the next try compiles
-    CHECK(good && good->IsValid() && env.cache->GetStats().totalVariants == 1);
+    CHECK(!env.cache->GetShaderForMaterial(Lit(), &lit));                                    // (still remembered as failed)
+    env.cache->ReloadAllShaders();
+    auto good = env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(good && good->IsValid() && env.cache->GetStats().totalVariants == 1 && env.cache->ErrorCount() == 0);
 
     ShaderCache uninitialized(env.device);
     CHECK(!uninitialized.GetShaderForMaterial(Lit(), &lit));                                 // not initialized: refused
 }
 
-static void TestHotReloadAndPruning()
+static void TestReloadRebuildsWhatDependsOnTheFile()
 {
     Env env;
     Material lit("lit", ShadingModel::Lit), unlit("unlit", ShadingModel::Unlit);
@@ -313,23 +338,262 @@ static void TestHotReloadAndPruning()
     auto b = env.cache->GetShaderForMaterial(Lit(), &unlit);
     env.Compiled();
 
-    // a changed pixel shader drops the variants made from it, and only those
+    // a changed pixel shader rebuilds, right now, the variants made from it and only those
     env.cache->ReloadShader(env.dir + "Lit.ps.hlsl");
-    CHECK(env.cache->GetShaderForMaterial(Lit(), &unlit) == b && env.device->compiles.empty());
+    CHECK(env.Compiled() == (std::vector<std::string>{ "Standard.vs.hlsl(vs)", "Lit.ps.hlsl(ps)" }));
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &unlit) == b);
     auto a2 = env.cache->GetShaderForMaterial(Lit(), &lit);
-    CHECK(a2 && a2 != a && env.Compiled() == (std::vector<std::string>{ "Standard.vs.hlsl(vs)", "Lit.ps.hlsl(ps)" }));
-    CHECK(env.cache->GetStats().hotReloads == 1);
+    CHECK(a2 && a2 != a && env.device->compiles.empty());                                   // the lookup that follows costs nothing
+    CHECK(env.cache->GetStats().hotReloads == 1 && env.cache->GetStats().totalVariants == 2);
 
-    // the vertex shader is shared by both: reloading it drops both
+    // the vertex shader is shared by both: both are rebuilt
     env.cache->ReloadShader(env.dir + "Standard.vs.hlsl");
+    CHECK(env.Compiled().size() == 4);
     auto a3 = env.cache->GetShaderForMaterial(Lit(), &lit);
     auto b3 = env.cache->GetShaderForMaterial(Lit(), &unlit);
-    CHECK(a3 != a2 && b3 != b && env.Compiled().size() == 4);
+    CHECK(a3 != a2 && b3 != b && env.device->compiles.empty());
+
+    // a file nothing was made from: nothing happens
+    env.cache->ReloadShader(env.dir + "Skybox.ps.hlsl");
+    CHECK(env.device->compiles.empty());
 
     env.cache->ReloadAllShaders();
+    CHECK(env.Compiled().size() == 4);
     CHECK(env.cache->GetShaderForMaterial(Lit(), &lit) != a3);
+}
 
-    // pruning keeps the most recently used variants
+static void TestIncludesAreFound()
+{
+    const std::string source =
+        "// #include \"in_a_comment.hlsli\"\n"
+        "/* #include \"in_a_block.hlsli\"\n"
+        "   #include \"still_in_the_block.hlsli\" */\n"
+        "#include \"common.hlsli\"\n"
+        "  #  include   \"spaced.hlsli\"   // trailing comment\n"
+        "#include <system.h>\n"
+        "#define NOT_AN_INCLUDE 1\n"
+        "#include \"sub/surface.hlsli\"\r\n"
+        "float4 main() : SV_Target { return 0; }\n";
+    const auto found = ShaderUtils::FindIncludes(source, "assets/shaders");
+    CHECK((found == std::vector<std::string>{ "assets/shaders/common.hlsli", "assets/shaders/spaced.hlsli", "assets/shaders/sub/surface.hlsli" }));
+    CHECK((ShaderUtils::FindIncludes("#include \"a.hlsli\"", "") == std::vector<std::string>{ "a.hlsli" }));
+    CHECK(ShaderUtils::FindIncludes("", "d").empty() && ShaderUtils::FindIncludes("#include \"unterminated", "d").empty());
+}
+
+static void TestUpdateWatchesFilesAndTheirIncludes()
+{
+    Material lit("lit", ShadingModel::Lit), unlit("unlit", ShadingModel::Unlit);
+    {   // hot reload is off: files change, frames pass, nothing is rebuilt
+        Env off;
+        auto a = off.cache->GetShaderForMaterial(Lit(), &lit);
+        off.Compiled();
+        off.Touch("Lit.ps.hlsl");
+        off.Frames(100);
+        CHECK(off.device->compiles.empty() && off.cache->GetShaderForMaterial(Lit(), &lit) == a);
+    }
+
+    Env env;
+    auto a = env.cache->GetShaderForMaterial(Lit(), &lit);
+    auto b = env.cache->GetShaderForMaterial(Lit(), &unlit);
+    env.Compiled();
+
+    // turned on AFTER the variants were built: they are watched all the same. It looks every 30th frame, not every frame
+    env.cache->EnableHotReload(true);
+    env.Touch("Lit.ps.hlsl");
+    env.Frames(29);
+    CHECK(env.device->compiles.empty());
+    env.Frames(1);
+    CHECK(env.Compiled() == (std::vector<std::string>{ "Standard.vs.hlsl(vs)", "Lit.ps.hlsl(ps)" }));
+    auto a2 = env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(a2 != a && env.cache->GetShaderForMaterial(Lit(), &unlit) == b);                // only the lit variant was made from Lit.ps.hlsl
+
+    // a file that is only INCLUDED: both shaders include common.hlsli, so a change there rebuilds everything (surface.hlsli includes it too)
+    env.Frames(30);
+    CHECK(env.device->compiles.empty());                                                   // nothing changed: nothing happens
+    env.Touch("common.hlsli");
+    env.Frames(30);
+    CHECK(env.Compiled().size() == 4);
+    auto a3 = env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(a3 != a2 && env.cache->GetShaderForMaterial(Lit(), &unlit) != b);
+
+    // an include of an include
+    env.Touch("surface.hlsli");
+    env.Frames(30);
+    CHECK(env.Compiled().size() == 4);
+
+    // a file nobody uses: nothing
+    env.Touch("Skybox.vs.hlsl");
+    env.Frames(60);
+    CHECK(env.device->compiles.empty());
+
+    // the interval is the config's
+    ShaderCacheConfig config = env.cache->GetConfig();
+    config.hotReloadCheckFrames = 5;
+    env.cache->SetConfig(config);
+    env.Touch("Lit.ps.hlsl");
+    env.Frames(4);
+    CHECK(env.device->compiles.empty());
+    env.Frames(5);
+    CHECK(env.Compiled().size() == 2);
+}
+
+static void TestUpdateCountsFrames()
+{
+    Env env;
+    const size_t before = env.cache->GetStats().cacheHits;
+    env.Frames(10);
+    CHECK(env.cache->GetStats().cacheHits == before);
+    ShaderCache notStarted(env.device);
+    notStarted.Update();                                                                   // not initialized: nothing happens (it used to be the other way round)
+}
+
+static void TestCompileErrorsAreKeptUntilFixed()
+{
+    Env env;
+    std::vector<ShaderCompileError> heard;
+    env.cache->SetErrorHandler([&](const ShaderCompileError& e) { heard.push_back(e); });
+    Material lit("lit", ShadingModel::Lit);
+    CHECK(env.cache->ErrorCount() == 0 && env.cache->GetErrors().empty());
+
+    env.device->failCompiles = true;
+    CHECK(!env.cache->GetShaderForMaterial(Lit(), &lit));
+    // both files were compiled and both failed: two errors, each with the compiler's message and the file (the fallback fails the same
+    // way, and the same failure is listed and reported once)
+    const auto errors = env.cache->GetErrors();
+    CHECK(errors.size() == 2 && env.cache->ErrorCount() == 2);
+    CHECK(errors[0].file.find("Lit.ps.hlsl") != std::string::npos);                          // sorted by file: "Lit.ps" before "Standard.vs"
+    CHECK(errors[1].file.find("Standard.vs.hlsl") != std::string::npos);
+    CHECK(errors[0].message.find("error X3000: boom") != std::string::npos && errors[0].message.find("second line") != std::string::npos);
+    CHECK(heard.size() == 2);                                                                // the handler heard each distinct failure once
+
+    // asking again changes nothing: not compiled again, not reported again
+    for (int i = 0; i < 10; ++i) env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(env.cache->ErrorCount() == 2 && heard.size() == 2);
+
+    // one of the two is fixed (a reload tries again): only that one goes
+    env.device->failMatching = "Lit.ps";
+    env.cache->ReloadAllShaders();
+    CHECK(env.cache->ErrorCount() == 1 && env.cache->GetErrors()[0].file.find("Lit.ps.hlsl") != std::string::npos);
+
+    // everything compiles: nothing left, and the variant is there
+    env.device->failCompiles = false;
+    env.cache->ReloadAllShaders();
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &lit));
+    CHECK(env.cache->ErrorCount() == 0);
+
+    // errors belong to a file AND its defines: another variant compiling does not hide a failing one
+    Material textured("textured", ShadingModel::Lit);
+    textured.SetTexture(TextureSlot::Diffuse, std::make_shared<FakeTexture>());
+    env.device->failCompiles = true; env.device->failMatching = "Lit.ps";
+    CHECK(!env.cache->GetShaderForMaterial(Lit(), &textured));
+    CHECK(env.cache->ErrorCount() == 1);
+    env.device->failCompiles = false;
+    CHECK(env.cache->GetShaderForMaterial(Skinned(), &lit));                                 // a different variant of the same files compiles fine
+    CHECK(env.cache->ErrorCount() == 1);                                                      // and the failing one is still listed
+    env.cache->ReloadAllShaders();
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &textured));
+    CHECK(env.cache->ErrorCount() == 0);
+
+    // a missing file is an error too, with a message that says so; the fallback shader is what draws meanwhile
+    fs::remove(env.dir + "Unlit.ps.hlsl");
+    Material unlit("unlit", ShadingModel::Unlit);
+    env.device->compiles.clear();
+    auto stopgap = env.cache->GetShaderForMaterial(Lit(), &unlit);
+    CHECK(stopgap && env.Compiled() == (std::vector<std::string>{ "Standard.vs.hlsl(vs)", "Lit.ps.hlsl(ps)" }));      // (the fallback: Lit's pixel shader)
+    const auto missing = env.cache->GetErrors();
+    CHECK(missing.size() == 1 && missing[0].file.find("Unlit.ps.hlsl") != std::string::npos && missing[0].message.find("does not exist") != std::string::npos);
+    CHECK(heard.size() >= 1 && heard.back().file.find("Unlit.ps.hlsl") != std::string::npos);
+
+    // the file appears: with hot reload on it is noticed, the variant is rebuilt from the real file and the error goes
+    env.cache->EnableHotReload(true);
+    env.Frames(30);
+    CHECK(env.device->compiles.empty());                                                    // nothing changed yet
+    std::ofstream(env.dir + "Unlit.ps.hlsl") << "// back\n";
+    env.Frames(30);
+    CHECK(env.Compiled() == (std::vector<std::string>{ "Standard.vs.hlsl(vs)", "Unlit.ps.hlsl(ps)" }));
+    CHECK(env.cache->ErrorCount() == 0 && env.cache->GetShaderForMaterial(Lit(), &unlit) != stopgap);
+
+    fs::remove(env.dir + "Unlit.ps.hlsl");                                                  // and it can go away again: reloading says so
+    env.cache->ReloadAllShaders();
+    CHECK(env.cache->ErrorCount() == 1);
+
+    env.cache->SetErrorHandler(nullptr);                                                   // (a handler can be taken away)
+    const size_t heardBefore = heard.size();
+    env.cache->GetShaderForMaterial(Lit(), &unlit);
+    CHECK(heard.size() == heardBefore);
+    env.cache->ClearCache();
+    CHECK(env.cache->ErrorCount() == 0);
+}
+
+static void TestAFailedReloadKeepsTheOldProgram()
+{
+    Env env;
+    env.cache->EnableHotReload(true);
+    Material lit("lit", ShadingModel::Lit);
+    auto good = env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(good);
+    env.Compiled();
+
+    // the file is saved with an error in it: the variant could not be rebuilt, the old one keeps drawing, the error is listed
+    env.device->failCompiles = true; env.device->failMatching = "Lit.ps";
+    env.Touch("Lit.ps.hlsl", "this does not compile");
+    env.Frames(30);
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &lit) == good);                           // not nullptr, not a fallback: the same program
+    CHECK(env.cache->ErrorCount() == 1 && env.cache->GetErrors()[0].file.find("Lit.ps.hlsl") != std::string::npos);
+    CHECK(env.cache->GetStats().hotReloads == 0 && env.cache->GetStats().totalVariants == 1);
+    env.Compiled();
+
+    // the file is not tried again until it changes
+    env.Frames(90);
+    CHECK(env.device->compiles.empty() && env.cache->ErrorCount() == 1);
+
+    // fixed: rebuilt, the error is gone
+    env.device->failCompiles = false;
+    env.Touch("Lit.ps.hlsl", "// fixed\n");
+    env.Frames(30);
+    auto fixed = env.cache->GetShaderForMaterial(Lit(), &lit);
+    CHECK(fixed && fixed != good && env.cache->ErrorCount() == 0 && env.cache->GetStats().hotReloads == 1);
+
+    // an error in an INCLUDED file (the compiler reports it against the shader that includes it): same thing
+    env.device->failCompiles = true; env.device->failMatching = "";
+    env.Touch("common.hlsli", "garbage");
+    env.Frames(30);
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &lit) == fixed && env.cache->ErrorCount() == 2);
+    env.device->failCompiles = false;
+    env.Touch("common.hlsli", "// fixed too\n");
+    env.Frames(30);
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &lit) != fixed && env.cache->ErrorCount() == 0);
+}
+
+static void TestShadowCasterIsWatchedToo()
+{
+    Env env;
+    env.cache->EnableHotReload(true);
+    auto caster = env.cache->GetShadowCasterShader(Lit());
+    CHECK(caster && env.Compiled() == (std::vector<std::string>{ "ShadowCaster.vs.hlsl(vs)" }));
+    auto skinnedCaster = env.cache->GetShadowCasterShader(Skinned());
+    CHECK(skinnedCaster && skinnedCaster != caster);
+    env.Compiled();
+
+    env.Touch("common.hlsli");                                                              // ShadowCaster.vs.hlsl includes it
+    env.Frames(30);
+    CHECK(env.Compiled().size() == 2);                                                      // both casters rebuilt
+    CHECK(env.cache->GetShadowCasterShader(Lit()) != caster && env.device->compiles.empty());
+
+    // a broken edit keeps the old caster
+    auto current = env.cache->GetShadowCasterShader(Lit());
+    env.device->failCompiles = true;
+    env.Touch("ShadowCaster.vs.hlsl", "broken");
+    env.Frames(30);
+    CHECK(env.cache->GetShadowCasterShader(Lit()) == current && env.cache->ErrorCount() >= 1);
+}
+
+static void TestPruning()
+{
+    Env env;
+    Material lit("lit", ShadingModel::Lit), unlit("unlit", ShadingModel::Unlit);
+    env.cache->GetShaderForMaterial(Lit(), &lit);
+    env.cache->GetShaderForMaterial(Lit(), &unlit);
     ShaderCacheConfig config = env.cache->GetConfig();
     config.maxCachedVariants = 1;
     env.cache->SetConfig(config);
@@ -374,7 +638,14 @@ int main()
         { "features of a layout",                         TestFeaturesOfALayout },
         { "variants: compiled once each, with what they need", TestVariantsAreCompiledOnceEach },
         { "failures: nothing cached, no crash",           TestFailuresFallBack },
-        { "hot reload and pruning",                       TestHotReloadAndPruning },
+        { "reload: rebuilds what depends on the file",    TestReloadRebuildsWhatDependsOnTheFile },
+        { "includes are found",                           TestIncludesAreFound },
+        { "update: watches files and their includes",     TestUpdateWatchesFilesAndTheirIncludes },
+        { "update: counts frames",                        TestUpdateCountsFrames },
+        { "compile errors are kept until fixed",          TestCompileErrorsAreKeptUntilFixed },
+        { "a failed reload keeps the old program",        TestAFailedReloadKeepsTheOldProgram },
+        { "the shadow caster is watched too",             TestShadowCasterIsWatchedToo },
+        { "pruning",                                      TestPruning },
         { "a cache hit allocates nothing",                TestAHitAllocatesNothing },
     };
     for (const Test& t : tests)

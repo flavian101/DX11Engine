@@ -99,6 +99,7 @@ namespace DXEngine
 
     private:
         void SelectAll();
+        void WatchShaders();                              // hot reload on, compile errors into the log (once, when the renderer is there)
         void StartHistory();                              // the scene as it is now is the first step
         void CommitEdits();                               // records the pending edits as one step
         void TrackEdits();                                // end of every UI frame: notices edits, commits them once the gesture is over
@@ -127,6 +128,7 @@ namespace DXEngine
         AssetsPanel    m_Assets;
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)
         UndoHistory    m_History;
+        bool           m_ShaderWatchStarted = false;
         bool           m_HistoryStarted = false;     // false = the next UI frame starts a new history (first frame, after New / Open)
         bool           m_HistoryRefused = false;     // the scene cannot be written back completely: said once, until it can be
         bool           m_UndoRequested = false;
