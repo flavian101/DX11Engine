@@ -10,6 +10,7 @@ namespace DXEngine
 {
     class Camera;
     class Scene;
+    class ShaderCache;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
@@ -55,6 +56,10 @@ namespace DXEngine
         // The GPU device, for code that creates GPU resources (meshes, textures) outside the renderer.
         // Null before Init / after Shutdown.
         std::shared_ptr<RHI::IGraphicsDevice> GetDevice() const;
+
+        // The shader cache: the editor turns hot reload on and reads the compile errors from it. Null before Init / after Shutdown.
+        // The renderer calls its Update() once per frame (the first view of a frame), so hot reload needs nothing else.
+        std::shared_ptr<ShaderCache> GetShaderCache() const;
 
         // Shading settings that are not lights (ambient, exposure, gamma, IBL strength): shared by every view.
         void SetEnvironment(const RenderEnvironment& environment);

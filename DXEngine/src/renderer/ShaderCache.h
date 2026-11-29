@@ -3,6 +3,8 @@
 #include "utils/Mesh/Utils/VertexAttribute.h"
 #include "utils/material/Material.h"
 #include "shaders/ShaderProgram.h"
+#include <functional>
+#include <set>
 #include <memory>
 #include <unordered_map>
 #include <string>
@@ -78,10 +80,20 @@ namespace DXEngine {
         bool enableOptimization = true;
         bool precompileCommonVariants = true;
         size_t maxCachedVariants = 256;
+        size_t hotReloadCheckFrames = 30;      // with hot reload on: look at the files' modification times every this many Update() calls
 
         // Fallback shaders
         std::string fallbackVertexShader = "Standard.vs.hlsl";
         std::string fallbackPixelShader = "Lit.ps.hlsl";
+    };
+
+    // ========== COMPILE ERRORS ==========
+    // A shader that does not compile used to leave a line in the debugger output and an object that silently did not draw. Now every
+    // failed compile is kept with the compiler's message until the same shader (with the same defines) compiles again, and an optional
+    // handler hears about each one when it happens.
+    struct ShaderCompileError {
+        std::string file;       // the shader file that was being compiled, e.g. "assets/shaders/Lit.ps.hlsl"
+        std::string message;    // what the compiler said (file(line,column): error X...), or why nothing was compiled
     };
 
     // ========== SHADER CACHE STATISTICS ==========
@@ -114,7 +126,9 @@ namespace DXEngine {
         // Initialization
         bool Initialize(const ShaderCacheConfig& config = {});
         void Shutdown();
-        void Update(); // For hot reload checking
+        // Once per frame (the Renderer does it): counts frames, and with hot reload on, every hotReloadCheckFrames frames looks for
+        // shader files that changed (a variant's own files and everything they #include) and rebuilds the variants made from them.
+        void Update();
 
         // Main Interface - Get shader for mesh/material combination
         std::shared_ptr<ShaderProgram> GetShaderForMaterial(
@@ -147,9 +161,19 @@ namespace DXEngine {
         void PruneUnusedVariants();
 
         // Hot Reload
+        // Turning it on makes the cache watch the files of every variant it has built so far, and of every one it builds later.
         void EnableHotReload(bool enable);
+        // Rebuilds, right now, every variant (and shadow caster) that depends on this file. A rebuild that fails keeps the program
+        // that was drawing, so a typo in the middle of an edit does not make things disappear; the error is in GetErrors().
         void ReloadShader(const std::string& shaderPath);
         void ReloadAllShaders();
+
+        // Compile errors
+        // Called for each failed compile, on the thread that asked for the shader, with the cache locked: do not call back into the cache.
+        void SetErrorHandler(std::function<void(const ShaderCompileError&)> handler);
+        // The failures that have not been followed by a successful compile of the same shader. Empty = everything compiles.
+        std::vector<ShaderCompileError> GetErrors() const;
+        size_t ErrorCount() const;
 
         // Feature Analysis
         uint32_t AnalyzeVertexLayout(const VertexLayout& layout);
@@ -180,17 +204,29 @@ namespace DXEngine {
             size_t lastUsedFrame = 0;
             std::string vsPath;
             std::string psPath;
+            VertexLayout layout;                       // what the variant was compiled for: a hot reload compiles it again with it
+            std::vector<std::string> dependencies;     // the shader files and everything they #include (normalized paths)
         };
 
         // Core Compilation
+        // 'dependencies', when given, receives the files the program was made from: both shader files and everything they #include.
         std::shared_ptr<ShaderProgram> CreateShaderVariant(
-            const ShaderVariantKey& key, const VertexLayout& layout);
+            const ShaderVariantKey& key, const VertexLayout& layout, std::vector<std::string>* dependencies = nullptr);
 
         std::shared_ptr<RHI::IShader> CompileShaderFromFile(
             const std::string& path,
             RHI::ShaderStage stage,
-            const std::string& defines = ""
+            const std::string& defines = "",
+            std::vector<std::string>* dependencies = nullptr
         );
+
+        std::shared_ptr<ShaderProgram> BuildShadowCaster(size_t index, std::vector<std::string>* dependencies);
+        void CollectDependencies(const std::string& path, const std::string& source, std::vector<std::string>& out, int depth);
+        void RecordCompileResult(const std::string& file, const std::string& defines, bool ok, const std::string& message);
+        void WatchFiles(const std::vector<std::string>& files);
+        // Tries the variants that did not compile again, the ones 'wanted' says depend on what changed; the ones that now compile join the cache.
+        void RetryFailedVariants(const std::function<bool(const std::vector<std::string>&)>& wanted, size_t& rebuilt, size_t& failed);
+        static std::string NormalizePath(const std::string& path);
 
         // Shader Path Resolution
         std::pair<std::string, std::string> GetShaderPaths(ShadingModel model);   // from the ShadingModels table
@@ -221,6 +257,17 @@ namespace DXEngine {
         std::unordered_map<ShaderVariantKey, VariantEntry, ShaderVariantKeyHash> m_VariantCache;
         std::unordered_map<ShadingModel, std::shared_ptr<ShaderProgram>> m_FallbackShaders;
         std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[2];   // [0] static, [1] skinned
+        std::vector<std::string> m_ShadowCasterDependencies[2];
+
+        // Variants that did not compile. Asking for one again does not compile it again (that would be a compile per draw per frame while a
+        // shader is broken): it is tried again when a file it depends on changes, or on ReloadAllShaders().
+        std::unordered_map<ShaderVariantKey, VariantEntry, ShaderVariantKeyHash> m_FailedVariants;
+        std::set<int> m_FailedFallbacks;                            // shading models whose fallback did not compile (same rule)
+
+        // Compile errors: one per (file, defines) that failed and has not compiled since
+        struct ErrorRecord { ShaderCompileError error; };
+        std::unordered_map<std::string, ErrorRecord> m_Errors;
+        std::function<void(const ShaderCompileError&)> m_ErrorHandler;
 
         // Hot Reload Tracking
         std::unordered_map<std::string, uint64_t> m_FileTimestamps;
@@ -238,6 +285,10 @@ namespace DXEngine {
     namespace ShaderUtils {
         // Feature flag helpers
         bool HasFeature(uint32_t flags, uint32_t feature);
+
+        // The files a shader source #includes, as "directory/name" (the directory is where the including file is), in the order they
+        // appear; <...> includes and ones in comments are not found. No file is read: this is only the text.
+        std::vector<std::string> FindIncludes(const std::string& source, const std::string& directory);
         void SetFeature(uint32_t& flags, uint32_t feature, bool enabled);
         std::string FeaturesToString(uint32_t flags);
     }

@@ -32,8 +32,11 @@ and there is no `.sln` in the repository; CMake is the supported build.
 The Editor's post-build step copies `Editor/assets` (textures, models, **shaders**) next to the executable. Assets and
 shaders are found under the **project root**: the nearest folder that has `assets/shaders`, looked for from the executable's
 folder upwards and then from the working directory upwards (`ProjectRoot`). The application makes it the working directory
-when it starts, so the Editor and the Game start the same way from Visual Studio, a shortcut or a terminal. Editing a shader
-in `Editor/assets/shaders` needs a build (to copy it) and a restart. Scene files are stored relative to the root; save yours
+when it starts, so the Editor and the Game start the same way from Visual Studio, a shortcut or a terminal. The Editor watches the shader
+files (and the files they `#include`) under the root and rebuilds what depends on a saved one within about half a second; a compile
+error shows in the status bar and in Renderer > Shaders, and the old version keeps drawing until the file compiles. With the Visual Studio layout
+the root is `Editor/`, so save the shader in `Editor/assets/shaders`; after a CMake build the root is the executable's folder, so edit
+the copy there (a build copies the source over it again). Scene files are stored relative to the root; save yours
 under `assets/scenes/` of the folder the Editor runs from (next to the executable after a CMake build; the copy step never
 deletes, but a clean build folder starts without them).
 The Editor starts with the scene file you last opened or saved (`last_scene` in `editor_prefs.ini`); before there is one, or

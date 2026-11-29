@@ -176,6 +176,11 @@ namespace DXEngine
         return m_Impl ? m_Impl->services.device : std::shared_ptr<RHI::IGraphicsDevice>();
     }
 
+    std::shared_ptr<ShaderCache> Renderer::GetShaderCache() const
+    {
+        return m_Impl ? m_Impl->services.shaders : std::shared_ptr<ShaderCache>();
+    }
+
     void Renderer::SetEnvironment(const RenderEnvironment& environment)
     {
         if (m_Impl) m_Impl->environment = environment;
@@ -220,6 +225,7 @@ namespace DXEngine
         {
             g.frameDelta = std::max(0.0f, g.time - g.lastFrameTime);
             g.lastFrameTime = g.time;
+            if (g.services.shaders) g.services.shaders->Update();     // counts the frame; with hot reload on, notices changed shader files
         }
 
         f.BeginFrame(g.frameDelta, g.time);

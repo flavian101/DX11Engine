@@ -15,6 +15,7 @@
 #include "Event/MouseEvent.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
+#include "renderer/ShaderCache.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"      // DockBuilder: the default layout
@@ -87,6 +88,29 @@ namespace DXEngine
     Editor::~Editor()
     {
         if (m_Ctx.camera) m_Ctx.camera->SetInputGate(nullptr);        // the gate points at this editor
+        if (m_ShaderWatchStarted)
+            if (auto shaders = Renderer::Get().GetShaderCache()) shaders->SetErrorHandler(nullptr);     // the handler points at this editor
+    }
+
+    void Editor::WatchShaders()
+    {
+        auto shaders = Renderer::Get().GetShaderCache();
+        if (!shaders) return;                                          // no renderer yet: try again next frame
+
+        if (!m_ShaderWatchStarted)
+        {
+            m_ShaderWatchStarted = true;
+            shaders->EnableHotReload(true);                            // a saved shader (or a file it #includes) is rebuilt within half a second
+            // Called when a shader fails to compile (possibly in the middle of drawing): into the Assets log and the status bar. The old program
+            // keeps drawing after a failed reload, so nothing disappears; the error stays listed in the Renderer panel until it compiles.
+            shaders->SetErrorHandler([this](const ShaderCompileError& error)
+            {
+                LogLine("shader: " + error.file + ": " + error.message, true);
+                const size_t firstLine = error.message.find('\n');
+                Notify("Shader error in " + error.file + ": " + error.message.substr(0, firstLine) + "  (see Renderer > Shaders)");
+            });
+        }
+        m_Ctx.shaderErrors = shaders->ErrorCount();
     }
 
     void Editor::SetCamera(std::shared_ptr<CameraController> camera)
@@ -337,6 +361,8 @@ namespace DXEngine
             m_ThemeApplied = true;
             EditorTheme::Apply(m_Prefs.uiScale);
         }
+
+        WatchShaders();
 
         // V-Sync is a renderer setting the panel changes directly: the saved choice is applied once, then the renderer
         // leads and a change is saved (also while playing, where the panel is hidden but a key may change it)

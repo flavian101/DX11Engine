@@ -568,6 +568,10 @@ namespace DXEngine::RHI
 
         //: Include handler for shader includes
         std::function<std::string(const std::string&)> includeHandler;
+
+        // Optional: when set, the compiler's message (file(line,column): error ...) is written here if compilation fails.
+        // The pointer only has to stay valid for the CreateShader call.
+        std::string* errorOutput = nullptr;
     };
 
     // ============================================================================

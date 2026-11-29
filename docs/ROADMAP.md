@@ -194,7 +194,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | A1 | The custom 2D UI (`UILayer`, `UIManager`, `UIPass`, UI shading model, UI shaders) never rendered: it ran after `EndScene`, where `SubmitUI` ignores calls. It still cost a pass per frame and created example widgets at start-up. | Fixed (removed; `RenderQueue::UI` / `RenderState::Overlay` kept as a state concept) |
 | A2 | `ResourceManager/` (never included, could not compile if instantiated), `PerfomanceProfiller.h` (no users), `FrameContext::Set/TryGet` (no users), `IndexData::GenerateAdjacency` (declared, 140 commented-out lines), `MaterialFactory::CreateFromConfig` (stub returning a default material). | Fixed (removed) |
 | A3 | Instancing path (`DrawItem::instanceTransforms`, two per-instance loops in `MeshDrawer`, `ShaderFeature::Instancing`) that nothing fed; fog hack in `surface.hlsli` that nothing could enable; unused HLSL defaults and paste-comments in `common.hlsli`. | Fixed (removed) |
-| A4 | `ShaderCache::Update` (hot reload) has no callers and `enableHotReload` is false, so shader edits need a restart. | Open (E2) |
+| A4 | `ShaderCache::Update` (hot reload) has no callers and `enableHotReload` is false, so shader edits need a restart. | Fixed in code and tests (P4a; GPU check pending): the Renderer calls `Update()` once per frame (its first lines had the "initialized" test inverted, so it could never have worked), the editor turns hot reload on, and the cache watches each variant's files AND everything they `#include`. A changed file rebuilds, at once, only what depends on it; a rebuild that fails keeps the program that was drawing and lists the error (`GetErrors`: the compiler's own message, kept until that shader compiles again, reported once, through `SetErrorHandler` into the Assets log and the status bar). A variant that does not compile is remembered until a file changes, so a broken shader is no longer recompiled for every draw of every frame. A missing shader file is an error too (the fallback shader draws meanwhile) and creating it rebuilds the variant |
 
 ### B. Bugs
 | ID | Problem | Status |
@@ -363,7 +363,10 @@ Each phase ends with something a person can check. Do not start a phase with a f
 *P4a: scale and tooling*
 * Integer-hashed variant key (done, C3); per-frame constants (view, projection, camera, time) in one buffer, per-object data in a
   structured buffer indexed by instance id; `DrawIndexedInstanced` for identical mesh + material.
-* Call `ShaderCache::Update` from the editor (hot reload on, with a visible compile error instead of a crash).
+* Hot reload in the editor with a visible compile error instead of a crash (done, A4 / I-19 / I-44): `shader_cache_tests` cover the include scan, the
+  rebuild of exactly what depends on a file (also an `#include` of an `#include`), a failed rebuild keeping the old program, the error list and its
+  handler, the shadow casters and the frame / interval counting, with a fake device standing in for the compiler. `RHI::ShaderDesc::errorOutput`
+  carries the compiler's message out of `D3DCompile` (`D3D11Shader`).
 * Fold `Emissive` into `Lit` (emissive factor and map are already part of `EvaluateSurface`).
 * *Exit:* 10k identical cubes draw in a handful of draw calls; a shader edit shows without a restart; GPU frame-time
   numbers recorded for clustered vs unclustered lighting (still open from the lighting work).

@@ -75,6 +75,11 @@ namespace DXEngine::RHI
         if (FAILED(hr)) {
             if (errorBlob) {
                 OutputDebugStringA((char*)errorBlob->GetBufferPointer());
+                if (desc.errorOutput)
+                    desc.errorOutput->assign(static_cast<const char*>(errorBlob->GetBufferPointer()), errorBlob->GetBufferSize());
+            }
+            else if (desc.errorOutput) {
+                *desc.errorOutput = "the shader could not be compiled (HRESULT " + std::to_string(static_cast<unsigned long>(hr)) + ")";
             }
             return false;
         }
