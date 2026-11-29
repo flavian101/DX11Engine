@@ -109,18 +109,15 @@ namespace DXEngine
 			return GetFallbackShader(ShadingModel::Lit);
 		}
 
-		// Build variant key
+		// Build the variant key: four integers (this runs for every draw)
 		ShaderVariantKey key;
-		key.baseName = ShadingModels::Name(material->GetShadingModel());
-		key.vertexLayoutHash = GenerateVertexLayoutHash(layout);
-		key.actualLayout = layout; //Store the actual layout for compilation
-
-		// Analyze features
-		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), material->GetShadingModel(), material->IsBlended());
+		key.model = material->GetShadingModel();
+		key.layoutHash = layout.GetHash();
+		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended());
 		key.textureMask = material->GetTextureMask();      // which textures it has: decided by the slot table
 
-		// Try to get cached variant
-		auto shader = GetShaderVariant(key);
+		// Try to get cached variant (the layout is only read when it has to be compiled)
+		auto shader = GetShaderVariant(key, layout);
 		if (!shader) {
 			LogWarning("Failed to get shader variant, using fallback");
 			return GetFallbackShader(material->GetShadingModel());
@@ -161,7 +158,7 @@ namespace DXEngine
 		return program;
 	}
 
-	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderVariant(const ShaderVariantKey& key)
+	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout)
 	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 		auto it = m_VariantCache.find(key);
@@ -175,17 +172,14 @@ namespace DXEngine
 		m_Stats.cacheMisses++;
 
 		//Create a new variant
-		auto program = CreateShaderVariant(key);
+		auto program = CreateShaderVariant(key, layout);
 		if (program)
 		{
 			VariantEntry entry;
 			entry.program = program;
 			entry.lastUsedFrame = m_CurrentFrame;
 
-			ShadingModel model = ShadingModel::Lit;
-			ShadingModels::Parse(key.baseName, model);   // the key was built from ShadingModels::Name, so this cannot miss
-
-			auto [vsPath, psPath] = GetShaderPaths(model);
+			auto [vsPath, psPath] = GetShaderPaths(key.model);
 
 			entry.vsPath = vsPath;
 			entry.psPath = psPath;
@@ -227,11 +221,10 @@ namespace DXEngine
 		fallbackLayout.Finalize();
 
 		ShaderVariantKey key;
-		key.baseName = ShadingModels::Name(model);
-		key.vertexLayoutHash = GenerateVertexLayoutHash(fallbackLayout);
+		key.model = model;
+		key.layoutHash = fallbackLayout.GetHash();
 		key.featureFlags = AnalyzeVertexLayout(fallbackLayout);
-		key.actualLayout = fallbackLayout;
-		auto fallback = CreateShaderVariant(key);
+		auto fallback = CreateShaderVariant(key, fallbackLayout);
 		if (fallback) {
 			m_FallbackShaders[model] = fallback;
 		}
@@ -287,15 +280,9 @@ namespace DXEngine
 		return nullptr;
 	}
 
-	std::shared_ptr<ShaderProgram> ShaderCache::CreateShaderVariant(const ShaderVariantKey& key)
+	std::shared_ptr<ShaderProgram> ShaderCache::CreateShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout)
 	{
-		ShadingModel model = ShadingModel::Lit;
-		if (!ShadingModels::Parse(key.baseName, model))
-		{
-			LogError("Unknown shading model in shader key: " + key.baseName);   // (it used to silently become UI)
-			return nullptr;
-		}
-		auto [vsPath, psPath] = GetShaderPaths(model);
+		auto [vsPath, psPath] = GetShaderPaths(key.model);
 
 		// Check if shader files exist
 		if (!std::filesystem::exists(vsPath) || !std::filesystem::exists(psPath)) {
@@ -312,7 +299,7 @@ namespace DXEngine
 		}
 
 		// Generate defines
-		std::string defines = GenerateDefinesString(key.featureFlags, key.textureMask, key.actualLayout);
+		std::string defines = GenerateDefinesString(key.featureFlags, key.textureMask, layout);
 
 		// Compile with defines
 		auto vsShader = CompileShaderFromFile(vsPath, RHI::ShaderStage::Vertex, defines);
@@ -384,21 +371,17 @@ namespace DXEngine
 		return m_Device->CreateShader(desc);
 	}
 	uint32_t ShaderCache::AnalyzeVertexLayout(const VertexLayout& layout) {
+		// one mask for the whole layout (computed once, in VertexLayout::Finalize): six bit tests per draw, no search
+		const uint32_t mask = layout.GetAttributeMask();
+		auto has = [mask](RHI::VertexAttributeType type) { return (mask >> static_cast<uint32_t>(type)) & 1u; };
+
 		uint32_t features = 0;
-
-		if (layout.HasAttribute(RHI::VertexAttributeType::TexCoord0))
-			features |= ShaderFeature::HasTexCoords;
-		if (layout.HasAttribute(RHI::VertexAttributeType::Normal))
-			features |= ShaderFeature::HasNormals;
-		if (layout.HasAttribute(RHI::VertexAttributeType::Tangent))
-			features |= ShaderFeature::HasTangents;
-		if (layout.HasAttribute(RHI::VertexAttributeType::Color0))
-			features |= ShaderFeature::HasVertexColors;
-		if (layout.HasAttribute(RHI::VertexAttributeType::BlendWeights))
-			features |= ShaderFeature::HasSkinning;
-		if (layout.HasAttribute(RHI::VertexAttributeType::TexCoord1))
-			features |= ShaderFeature::HasSecondTexCoords;
-
+		if (has(RHI::VertexAttributeType::TexCoord0))    features |= ShaderFeature::HasTexCoords;
+		if (has(RHI::VertexAttributeType::Normal))       features |= ShaderFeature::HasNormals;
+		if (has(RHI::VertexAttributeType::Tangent))      features |= ShaderFeature::HasTangents;
+		if (has(RHI::VertexAttributeType::Color0))       features |= ShaderFeature::HasVertexColors;
+		if (has(RHI::VertexAttributeType::BlendWeights)) features |= ShaderFeature::HasSkinning;
+		if (has(RHI::VertexAttributeType::TexCoord1))    features |= ShaderFeature::HasSecondTexCoords;
 		return features;
 	}
 
@@ -476,17 +459,16 @@ namespace DXEngine
 
 			for (ShadingModel model : models) {
 				ShaderVariantKey key;
-				key.baseName = ShadingModels::Name(model);
-				key.vertexLayoutHash = GenerateVertexLayoutHash(layout);
-				key.actualLayout = layout;
+				key.model = model;
+				key.layoutHash = layout.GetHash();
 				key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false);   // no textures: mask 0
 
-				if (CreateShaderVariant(key)) {
+				if (CreateShaderVariant(key, layout)) {
 					variantsCompiled++;
 				}
 				if (model == ShadingModel::Lit) {          // the blended twin (glass, fades)
 					key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, true);
-					if (CreateShaderVariant(key)) variantsCompiled++;
+					if (CreateShaderVariant(key, layout)) variantsCompiled++;
 				}
 			}
 		}
@@ -499,12 +481,11 @@ namespace DXEngine
 		layout.Finalize();
 
 		ShaderVariantKey key;
-		key.baseName = ShadingModels::Name(model);
-		key.vertexLayoutHash = GenerateVertexLayoutHash(layout);
-		key.actualLayout = layout;
+		key.model = model;
+		key.layoutHash = layout.GetHash();
 		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false);
 
-		CreateShaderVariant(key);
+		CreateShaderVariant(key, layout);
 	}
 
 	// ========== CACHE MANAGEMENT ==========
@@ -646,17 +627,6 @@ namespace DXEngine
 		return buffer.str();
 	}
 
-	std::string ShaderCache::GenerateVertexLayoutHash(const VertexLayout& layout) {
-		std::string hash;
-		for (const auto& attr : layout.GetAttributes()) {
-			hash += std::to_string(static_cast<int>(attr.Type));
-			hash += std::to_string(static_cast<int>(attr.Format));
-			hash += std::to_string(attr.Slot);
-			hash += "_";
-		}
-		return hash;
-	}
-
 	uint64_t ShaderCache::GetFileModificationTime(const std::string& path) {
 		try {
 			auto ftime = std::filesystem::last_write_time(path);
@@ -666,6 +636,12 @@ namespace DXEngine
 		catch (...) {
 			return 0;
 		}
+	}
+
+	std::string ShaderVariantKey::ToString() const {
+		char hash[17];
+		snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(layoutHash));
+		return std::string(ShadingModels::Name(model)) + "_" + std::to_string(featureFlags) + "_t" + std::to_string(textureMask) + "_" + hash;
 	}
 
 	std::string ShaderCache::GetDebugInfo() const {

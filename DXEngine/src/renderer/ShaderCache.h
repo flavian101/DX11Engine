@@ -33,32 +33,40 @@ namespace DXEngine {
     }
 
     // ========== SHADER VARIANT KEY ==========
+    // Four integers, so building one, comparing two and hashing one cost nothing and allocate nothing: the lookup runs for EVERY
+    // draw (the depth pre-pass and the forward pass each ask for their shader per draw). It used to hold two strings (the shading
+    // model's name and a string built from the vertex layout) and a copy of the whole VertexLayout.
+    // The layout itself is only needed to COMPILE a variant, so it is passed to GetShaderVariant beside the key, not inside it.
     struct ShaderVariantKey {
-        std::string baseName;           // "Lit", "PBR", "Unlit", etc.
+        ShadingModel model = ShadingModel::Lit;
         uint32_t featureFlags = 0;      // Combination of ShaderFeature flags
         uint32_t textureMask = 0;       // Material::GetTextureMask(): bit i = a texture in TextureSlot i
-        std::string vertexLayoutHash;   // Hash of vertex layout
-        VertexLayout actualLayout;      // REQUIRED: Actual vertex layout for compilation
+        uint64_t layoutHash = 0;        // VertexLayout::GetHash()
 
         bool operator==(const ShaderVariantKey& other) const {
-            return baseName == other.baseName &&
+            return model == other.model &&
                 featureFlags == other.featureFlags &&
                 textureMask == other.textureMask &&
-                vertexLayoutHash == other.vertexLayoutHash;
+                layoutHash == other.layoutHash;
         }
 
-        std::string ToString() const {
-            return baseName + "_" + std::to_string(featureFlags) + "_t" + std::to_string(textureMask) + "_" + vertexLayoutHash;
-        }
+        std::string ToString() const;   // for the log: "Lit_<flags>_t<mask>_<layout hash in hex>"
     };
 
     struct ShaderVariantKeyHash {
         size_t operator()(const ShaderVariantKey& key) const {
-            size_t h1 = std::hash<std::string>{}(key.baseName);
-            size_t h2 = std::hash<uint32_t>{}(key.featureFlags);
-            size_t h3 = std::hash<std::string>{}(key.vertexLayoutHash);
-            size_t h4 = std::hash<uint32_t>{}(key.textureMask);
-            return h1 ^ (h2 << 1) ^ (h3 << 2) ^ (h4 << 3);
+            // splitmix64 steps over the four integers: every bit of every field reaches every bit of the result
+            auto mix = [](uint64_t x) {
+                x += 0x9E3779B97F4A7C15ull;
+                x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+                x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+                return x ^ (x >> 31);
+            };
+            uint64_t h = mix(static_cast<uint64_t>(key.model));
+            h = mix(h ^ key.featureFlags);
+            h = mix(h ^ (static_cast<uint64_t>(key.textureMask) << 1));
+            h = mix(h ^ key.layoutHash);
+            return static_cast<size_t>(h);
         }
     };
 
@@ -115,7 +123,8 @@ namespace DXEngine {
         );
 
         // Direct variant access
-        std::shared_ptr<ShaderProgram> GetShaderVariant(const ShaderVariantKey& key);
+        // 'layout' is what the key's layoutHash was made from: it is only read when the variant has to be compiled.
+        std::shared_ptr<ShaderProgram> GetShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout);
         std::shared_ptr<ShaderProgram> GetFallbackShader(ShadingModel model);
 
         // The depth-only vertex shader the shadow pass draws casters with (ShadowCaster.vs.hlsl). Two variants only:
@@ -175,7 +184,7 @@ namespace DXEngine {
 
         // Core Compilation
         std::shared_ptr<ShaderProgram> CreateShaderVariant(
-            const ShaderVariantKey& key);
+            const ShaderVariantKey& key, const VertexLayout& layout);
 
         std::shared_ptr<RHI::IShader> CompileShaderFromFile(
             const std::string& path,
@@ -198,7 +207,6 @@ namespace DXEngine {
 
         // Utility
         std::string LoadShaderSource(const std::string& path);
-        std::string GenerateVertexLayoutHash(const VertexLayout& layout);
         void LogError(const std::string& message);
         void LogWarning(const std::string& message);
         void LogInfo(const std::string& message);

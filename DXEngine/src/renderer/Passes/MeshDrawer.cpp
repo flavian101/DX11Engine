@@ -232,8 +232,9 @@ namespace DXEngine
 
     // The shader variant of a material on a mesh: the colour pass and the depth pre-pass must pick the SAME program, so
     // they both come through here.
-    //    PERF NOTE: GetShaderForMaterial builds a string key per call. Fine for hundreds of draws; the pre-pass calls it
-    //    once per run of equal (material, mesh) items. If the profiler ever points here, cache the program on the Material.
+    //    The lookup is four integers and one hash-map find (ShaderVariantKey; the layout's hash and attribute mask are computed
+    //    once, when the layout is finalized), so it allocates nothing; the pre-pass still calls it once per run of equal
+    //    (material, mesh) items.
     std::shared_ptr<ShaderProgram> MeshDrawer::ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material)
     {
         const auto& resource = mesh.GetResource();
