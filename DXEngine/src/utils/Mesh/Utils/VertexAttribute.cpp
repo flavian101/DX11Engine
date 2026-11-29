@@ -64,7 +64,39 @@ namespace DXEngine
             return;
 
         CalculateOffsetsAndStrides();
+        m_Hash = ComputeHash();
+        m_AttributeMask = ComputeAttributeMask();
         m_Finalized = true;
+    }
+
+    uint64_t VertexLayout::ComputeHash() const
+    {
+        // FNV-1a over (type, format, slot) of every attribute, in order: the same three things the shader cache's string key held
+        uint64_t hash = 1469598103934665603ull;
+        auto mix = [&hash](uint32_t value)
+        {
+            for (int byte = 0; byte < 4; ++byte)
+            {
+                hash ^= (value >> (byte * 8)) & 0xFFu;
+                hash *= 1099511628211ull;
+            }
+        };
+        mix(static_cast<uint32_t>(m_Attributes.size()));
+        for (const RHI::VertexAttribute& attr : m_Attributes)
+        {
+            mix(static_cast<uint32_t>(attr.Type));
+            mix(static_cast<uint32_t>(attr.Format));
+            mix(attr.Slot);
+        }
+        return hash;
+    }
+
+    uint32_t VertexLayout::ComputeAttributeMask() const
+    {
+        uint32_t mask = 0;
+        for (const RHI::VertexAttribute& attr : m_Attributes)
+            if (attr.Slot == 0) mask |= 1u << static_cast<uint32_t>(attr.Type);
+        return mask;
     }
 
     uint32_t VertexLayout::GetStride(uint32_t slot) const

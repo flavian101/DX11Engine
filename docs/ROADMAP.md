@@ -214,7 +214,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 |---|---|---|
 | C1 | `TransformSystem::Update` ran inside `Renderer::Submit`, for every entity every frame: it walked the depth of each entity and sorted, with no dirty flags. | Fixed (only changed subtrees are recomputed; the application calls `Update`, `Submit` only reads) |
 | C2 | `Scene::GetChildren` scanned every entity; `DestroyEntity` was O(entities x descendants). | Fixed (`RelationshipComponent`: parent, first/last child, prev/next sibling; children, detach and subtree destruction cost what they touch; test with a time budget) |
-| C3 | The shader variant key is built from strings on every draw. | Open (P4) |
+| C3 | The shader variant key is built from strings on every draw (the model's name, a string built from the vertex layout, and a copy of the whole `VertexLayout`, hashed under a mutex). | Fixed in code and tests (P4a; GPU check pending): `ShaderVariantKey` is four integers (shading model, feature flags, texture mask, `VertexLayout::GetHash()`); the layout's hash and attribute mask are computed once, in `Finalize`, and the layout itself is passed beside the key and read only when a variant is compiled. `shader_cache_tests` (a fake device stands in for the compiler) count heap allocations: 1000 cached lookups allocate nothing. Checked natively on Linux and compile-checked with MinGW like the other P3 / P4 work. The pipeline cache's own layout hash (it includes offsets) is still computed per draw, as a short integer loop |
 | C4 | Every draw uploads a full transform buffer including the per-frame view/projection; skinned submeshes re-upload 128 bone matrices each; `DrawItem` copies two `shared_ptr`s per draw per frame. | Open (P4) |
 | C5 | No GPU instancing. | Open (P4; design the HLSL input first) |
 | C6 | About 450 MB of textures and models are tracked in git, and every Editor build copied all of it next to the exe. | Fixed. Copy: incremental (CMake >= 3.26). Size: **decided, see the C6 decision below**: stays in git, growth is stopped by a commit guard, no LFS, no history rewrite |
@@ -361,7 +361,7 @@ Each phase ends with something a person can check. Do not start a phase with a f
 **P4: Renderer scale and quality** (A4, C3, C4, C5, C7, D7, D9, E2)
 
 *P4a: scale and tooling*
-* Integer-hashed variant key; per-frame constants (view, projection, camera, time) in one buffer, per-object data in a
+* Integer-hashed variant key (done, C3); per-frame constants (view, projection, camera, time) in one buffer, per-object data in a
   structured buffer indexed by instance id; `DrawIndexedInstanced` for identical mesh + material.
 * Call `ShaderCache::Update` from the editor (hot reload on, with a visible compile error instead of a crash).
 * Fold `Emissive` into `Lit` (emissive factor and map are already part of `EvaluateSurface`).

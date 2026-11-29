@@ -37,6 +37,13 @@ namespace DXEngine
 		uint32_t GetAttributeCount() const { return static_cast<uint32_t>(m_Attributes.size()); }
 		bool IsFinalized() const { return m_Finalized; }
 
+		// A number that is equal for equal layouts: the type, format and slot of every attribute, in order. The shader cache's key
+		// (it used to build a string from them for every draw). Computed once, by Finalize(); an unfinalized layout computes it each call.
+		uint64_t GetHash() const { return m_Finalized ? m_Hash : ComputeHash(); }
+		// Bit i is set when the layout has the attribute of RHI::VertexAttributeType i in slot 0 (what HasAttribute(type) answers, for all
+		// of them at once). Computed once, by Finalize().
+		uint32_t GetAttributeMask() const { return m_Finalized ? m_AttributeMask : ComputeAttributeMask(); }
+
 		bool HasAttribute(RHI::VertexAttributeType type, uint32_t slot = 0) const;
 		const RHI::VertexAttribute* FindAttribute(RHI::VertexAttributeType type, uint32_t slot = 0) const;
 
@@ -51,10 +58,14 @@ namespace DXEngine
 
 	private:
 		void CalculateOffsetsAndStrides();
+		uint64_t ComputeHash() const;
+		uint32_t ComputeAttributeMask() const;
 	private:
 		std::vector<RHI::VertexAttribute> m_Attributes;
 		std::unordered_map<uint32_t, uint32_t> m_SlotStrides;  // Stride per input slot
 		bool m_Finalized = false;
+		uint64_t m_Hash = 0;               // valid once finalized
+		uint32_t m_AttributeMask = 0;      // valid once finalized
 	};
 
 	class VertexData
