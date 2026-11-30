@@ -33,6 +33,7 @@ dx_add_test(light_tests)               # Scene lights -> the GPU light data
 dx_add_test(cluster_tests)             # clustered light assignment: grid maths, light -> cluster, the shader's pixel -> cluster formula
 dx_add_test(rhi_tests)                 # RHI rules that need no device (buffer description validation)
 dx_add_test(shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows
+dx_add_test(heightfield_tests)         # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(material_tests)            # texture slot table, Material's derived texture mask, colour-space aware mips
 target_compile_definitions(material_tests PRIVATE SHADER_DIR="${CMAKE_SOURCE_DIR}/Editor/assets/shaders/")
 dx_add_test(multi_select_tests EDITOR)  # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select
