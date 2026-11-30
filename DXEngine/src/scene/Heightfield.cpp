@@ -1,0 +1,82 @@
+#include "dxpch.h"
+#include "Heightfield.h"
+#include <algorithm>
+#include <cmath>
+
+namespace DXEngine
+{
+    namespace
+    {
+        // A random-looking number in [0, 1) for each integer point; the same input always gives the same output.
+        float Lattice(int32_t x, int32_t z, uint32_t seed)
+        {
+            uint32_t h = seed ^ (static_cast<uint32_t>(x) * 374761393u) ^ (static_cast<uint32_t>(z) * 668265263u);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            h ^= h >> 16;
+            return static_cast<float>(h & 0xFFFFFFu) / 16777216.0f;
+        }
+
+        // Smooth noise in [0, 1]: blend the four lattice values around (x, z), easing the blend so there are no creases.
+        float ValueNoise(float x, float z, uint32_t seed)
+        {
+            const float fx = std::floor(x), fz = std::floor(z);
+            const int32_t ix = static_cast<int32_t>(fx), iz = static_cast<int32_t>(fz);
+            const float tx = x - fx, tz = z - fz;
+            const float sx = tx * tx * (3.0f - 2.0f * tx), sz = tz * tz * (3.0f - 2.0f * tz);
+            const float a = Lattice(ix, iz, seed),     b = Lattice(ix + 1, iz, seed);
+            const float c = Lattice(ix, iz + 1, seed), d = Lattice(ix + 1, iz + 1, seed);
+            const float top = a + (b - a) * sx, bottom = c + (d - c) * sx;
+            return top + (bottom - top) * sz;
+        }
+    }
+
+    Heightfield::Heightfield(uint32_t columns, uint32_t rows, float spacing)
+        : m_Columns(std::max(columns, 2u)), m_Rows(std::max(rows, 2u)), m_Spacing(spacing > 0.0f ? spacing : 1.0f),
+          m_Heights(static_cast<size_t>(m_Columns) * m_Rows, 0.0f)
+    {
+    }
+
+    float Heightfield::HeightAt(float x, float z) const
+    {
+        // world -> grid units, kept inside the grid
+        const float gx = std::clamp((x + Width() * 0.5f) / m_Spacing, 0.0f, static_cast<float>(m_Columns - 1));
+        const float gz = std::clamp((z + Depth() * 0.5f) / m_Spacing, 0.0f, static_cast<float>(m_Rows - 1));
+        const uint32_t x0 = std::min(static_cast<uint32_t>(gx), m_Columns - 2);
+        const uint32_t z0 = std::min(static_cast<uint32_t>(gz), m_Rows - 2);
+        const float tx = gx - x0, tz = gz - z0;
+        const float top = At(x0, z0) + (At(x0 + 1, z0) - At(x0, z0)) * tx;
+        const float bottom = At(x0, z0 + 1) + (At(x0 + 1, z0 + 1) - At(x0, z0 + 1)) * tx;
+        return top + (bottom - top) * tz;
+    }
+
+    void Heightfield::NormalAt(float x, float z, float& nx, float& ny, float& nz) const
+    {
+        const float s = m_Spacing;
+        const float dhdx = (HeightAt(x + s, z) - HeightAt(x - s, z)) / (2.0f * s);
+        const float dhdz = (HeightAt(x, z + s) - HeightAt(x, z - s)) / (2.0f * s);
+        // the surface y = h(x, z) has the normal (-dh/dx, 1, -dh/dz)
+        const float len = std::sqrt(dhdx * dhdx + 1.0f + dhdz * dhdz);
+        nx = -dhdx / len;
+        ny = 1.0f / len;
+        nz = -dhdz / len;
+    }
+
+    void Heightfield::FillNoise(uint32_t seed, float amplitude, float featureSize, uint32_t octaves)
+    {
+        octaves = std::max(octaves, 1u);
+        featureSize = std::max(featureSize, m_Spacing);
+        for (uint32_t row = 0; row < m_Rows; ++row)
+            for (uint32_t column = 0; column < m_Columns; ++column)
+            {
+                float sum = 0.0f, weight = 1.0f, total = 0.0f, frequency = 1.0f / featureSize;
+                for (uint32_t o = 0; o < octaves; ++o)
+                {
+                    sum += weight * ValueNoise(SampleX(column) * frequency, SampleZ(row) * frequency, seed + o * 1013u);
+                    total += weight;
+                    weight *= 0.5f;
+                    frequency *= 2.0f;
+                }
+                At(column, row) = amplitude * (sum / total);
+            }
+    }
+}
