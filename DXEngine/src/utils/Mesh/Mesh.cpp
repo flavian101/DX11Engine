@@ -248,6 +248,12 @@ namespace DXEngine {
         mesh->SetSourceName(AssetNames::PlaneName(width, depth, widthSegments, depthSegments));
         return mesh;
     }
+
+    std::shared_ptr<Mesh> Mesh::CreateTerrain(std::shared_ptr<RHI::IGraphicsDevice> device, const Heightfield& heightfield, float uvRepeat)
+    {
+        auto resource = MeshResource::CreateTerrain("Terrain", heightfield, uvRepeat);
+        return std::make_shared<Mesh>(std::move(resource), device);   // no SetSourceName: see the declaration
+    }
   
     // ===== MeshUtils Implementation =====
 
