@@ -407,6 +407,22 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
 * Physics and audio are decided only when a game needs them.
 
+**P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
+* Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
+  places: spacing, slope limit, edge margin), `MeshResource / Mesh / SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp`
+  (192 m of hills, 250 placeholder trees standing on them, a low sun with shadows; the camera cannot go under the ground).
+  The terrain mesh has no scene-file name yet, so a scene holding one is saved with a warning and the editor refuses Play / Undo on it.
+* Next, in this order, each its own step:
+  1. Alpha-tested materials and shadows (I-01..I-03): leaves and grass as cut-out quads, not blended.
+  2. GPU instancing (C5): hundreds of trees today are hundreds of draws; thousands of grass blades need a handful.
+  3. Terrain material: two or three textures (grass, dirt, rock) blended by a mask painted per sample, instead of one colour.
+  4. Distance fog as a real setting (the old hack was removed in A3 because nothing could enable it): the mood of a dark forest.
+  5. A name for terrains (a generator + its parameters, like `primitive/...`), so a forest scene saves, loads and plays in the editor.
+  6. A player: `CameraComponent` (D4), a character that walks on `Heightfield::HeightAt`, collision with trunks.
+  7. Hand-made pieces (ruins, bridges, a bonfire) imported as models and placed in the editor: the terrain is the ground, not the level.
+* *Exit:* `Game` opens, you fly over hills; every tree's foot touches the ground, none stands on a steep slope, the camera never goes
+  below the ground (the first two are tested without a GPU: `terrain_scatter_tests`); 250 trees draw at a frame time recorded with the GPU timings.
+
 ---
 
 ## 5. Verification status
@@ -419,6 +435,9 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   sources. P3c, D6, B8, undo / redo and multi-selection (the 18th to 21st tests, `play_mode_tests`, `project_root_tests`, `undo_history_tests` and `multi_select_tests`) were checked differently: the changed engine, editor and
   application files were compile-checked with MinGW (`Editor.cpp`, `EditorLayer.cpp`, `EditorApp.cpp`, `GameApp.cpp`, `Main.h` included) and
   `play_mode_tests`, `project_root_tests`, `undo_history_tests`, `multi_select_tests`, `scene_serializer_tests`, `engine_asset_bridge_tests`, `editor_tests` and `editor_ui_tests` were run natively on Linux with a stand-in precompiled header; that build is not the CMake one, so run `ctest` on Windows. It has **not** been built with MSVC or run on Windows: do that first (`-DDXENGINE_BUILD_TESTS=ON`, `ctest`).
+* P6 (forest): `heightfield_tests` and `terrain_scatter_tests` were run natively on Linux; `Mesh`, `MeshResource`, `SceneFactory`,
+  `ForestScene.cpp` and `GameApp.cpp` were syntax-checked with MinGW (`-fsyntax-only`). Nothing of it has been built with MSVC or run
+  on a GPU: build `Game`, fly around, and look at the trees' feet, the slopes and the shadows first.
 * **Never executed on a real GPU or window** (check by running the Editor): File > Save / Open / New on the real starting scene (the sky's six faces,
   the 8k moon, an imported model with its animator; Save As in a folder that does not exist yet; "unsaved changes"), the Windows file dialogs, multi-selection in the real editor (Ctrl / Shift click in the hierarchy and the viewport, a box drag, Ctrl+A, the gizmo moving a group, Delete / Duplicate / drag on several, the status bar count; whether a box drag over a crowded scene feels right and whether the primary's outline is easy to tell from the others), undo / redo in the real editor (Ctrl+Z / Ctrl+Y and the Edit menu after a drag of a value, a gizmo drag, a create, a delete, a duplicate, a reparent, adding a component; one step per gesture; the selection and the expanded rows after an undo; how long a step takes with the stress test on), the Editor and the Game started from another folder (a shortcut, a terminal: `ProjectRoot` + `Main.h`), the Editor reopening the last scene on the next start (and the demo scene when that file is deleted),
   the new `Renderer` / `RenderView` path (main view

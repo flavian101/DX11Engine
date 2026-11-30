@@ -76,7 +76,7 @@ ctest --test-dir build -C Release --output-on-failure
 | `DXEngine/src/assets`, `models` | model import and the asset catalog |
 | `DXEngine/src/editor` | editor panels, GPU-free editor logic and the ImGui layer: the `DXEngineEditor` library (the engine, `DXEngineCore`, does not link ImGui) |
 | `Editor` | the editor application and its assets (`Editor/assets/shaders` holds the HLSL) |
-| `Game` | the smallest application on the engine: a lit cube, no UI, links `DXEngineCore` only (CMake only) |
+| `Game` | the smallest application on the engine: a generated forest (terrain + trees) to fly through, no UI, links `DXEngineCore` only (CMake only) |
 | `DXEngine/tests` | tests |
 
 ## Contributing

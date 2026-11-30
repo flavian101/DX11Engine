@@ -2,9 +2,9 @@ project(Game)
 
 # A minimal game on the engine: links DXEngineCore only, so it carries no ImGui, no ImGuizmo and no editor code. It exists
 # to keep that true (if the core grows a dependency on the editor, this target stops linking) and as the smallest example
-# of an application: one Application subclass, one Layer.
+# of an application: one Application subclass, one Layer (it walks through a generated forest: see ForestScene.cpp).
 
-add_executable(Game src/GameApp.cpp)
+add_executable(Game src/GameApp.cpp src/ForestScene.cpp)
 
 # The engine finds its shaders at assets/shaders/ under the project root: the nearest folder above the exe (or the working directory)
 # that has assets/shaders (Main.h). Copy just the shaders next to the exe, which makes the exe's folder the root.
