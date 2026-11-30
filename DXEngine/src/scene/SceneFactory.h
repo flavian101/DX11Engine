@@ -9,6 +9,7 @@ namespace DXEngine
     class Mesh;
     class Material;
     class ModelAsset;
+    class Heightfield;
     namespace RHI { class IGraphicsDevice; }
 
     // ==================================================================
@@ -31,6 +32,10 @@ namespace DXEngine
 
         Entity CreatePlane(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
                            float width, float depth, std::shared_ptr<Material> material = nullptr);
+
+        // Ground made from a height grid, one mesh, one entity at the origin. 'uvRepeat' = how many times the texture tiles across it.
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
+                             const Heightfield& heightfield, std::shared_ptr<Material> material = nullptr, float uvRepeat = 1.0f);
 
         // A sky dome textured with six cube faces (see ImageLoader::LoadCubeMap for the face order).
         Entity CreateSky(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device,

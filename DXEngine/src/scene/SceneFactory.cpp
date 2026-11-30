@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "SceneFactory.h"
+#include "Heightfield.h"
 #include "utils/ImageLoader.h"
 #include "utils/Mesh/Mesh.h"
 #include "utils/material/Material.h"
@@ -34,6 +35,12 @@ namespace DXEngine
                            float width, float depth, std::shared_ptr<Material> material)
         {
             return CreateMesh(scene, name, Mesh::CreatePlane(device, width, depth, 1, 1), std::move(material));
+        }
+
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
+                             const Heightfield& heightfield, std::shared_ptr<Material> material, float uvRepeat)
+        {
+            return CreateMesh(scene, name, Mesh::CreateTerrain(device, heightfield, uvRepeat), std::move(material));
         }
 
         Entity CreateSky(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device,

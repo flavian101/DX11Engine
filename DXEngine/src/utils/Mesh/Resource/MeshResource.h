@@ -11,6 +11,8 @@
 namespace DXEngine
 {
 
+	class Heightfield;
+
 	struct BoundingBox
 	{
 		DirectX::XMFLOAT3 min;
@@ -137,6 +139,11 @@ namespace DXEngine
 		static std::unique_ptr<MeshResource> CreatePlane(const std::string& name = "Plane",
 			float width = 10.0f, float depth = 10.0f,
 			uint32_t widthSegments = 10, uint32_t depthSegments = 10);
+
+		// A terrain: one vertex per height sample, normals from the slope, texture coordinates repeated 'uvRepeat' times
+		// across the whole terrain (the grass texture tiles instead of stretching over 200 m).
+		static std::unique_ptr<MeshResource> CreateTerrain(const std::string& name, const Heightfield& heightfield,
+			float uvRepeat = 1.0f);
 
 	protected:
 		virtual void OnBoundsChanged() {}

@@ -6,6 +6,7 @@
 #include <sstream>
 #include <cassert>
 #include "utils/Mesh/Utils/IndexData.h"
+#include "scene/Heightfield.h"
 
 namespace DXEngine
 {
@@ -870,6 +871,61 @@ namespace DXEngine
         resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
         // Tangents are what make a NORMAL MAP work: with no tangent attribute the shader skips the normal map.
         resource->GenerateTangents();
+
+        return resource;
+    }
+
+    std::unique_ptr<MeshResource> MeshResource::CreateTerrain(const std::string& name, const Heightfield& heightfield, float uvRepeat)
+    {
+        auto layout = VertexLayout::CreateLit();
+
+        const uint32_t columns = heightfield.Columns();
+        const uint32_t rows = heightfield.Rows();
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(columns * rows);
+
+        // one vertex per sample; row-major, so the vertex of (column, row) is row * columns + column (same order as CreatePlane)
+        uint32_t vertexIndex = 0;
+        for (uint32_t row = 0; row < rows; ++row)
+        {
+            for (uint32_t column = 0; column < columns; ++column)
+            {
+                const float x = heightfield.SampleX(column);
+                const float z = heightfield.SampleZ(row);
+
+                DirectX::XMFLOAT3 normal;
+                heightfield.NormalAt(x, z, normal.x, normal.y, normal.z);
+
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(x, heightfield.At(column, row), z));
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(
+                    static_cast<float>(column) / (columns - 1) * uvRepeat,
+                    static_cast<float>(row) / (rows - 1) * uvRepeat));
+                ++vertexIndex;
+            }
+        }
+
+        // two triangles per cell, wound like CreatePlane's so the up side is the front side
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        for (uint32_t row = 0; row + 1 < rows; ++row)
+        {
+            for (uint32_t column = 0; column + 1 < columns; ++column)
+            {
+                const uint32_t topLeft = row * columns + column;
+                const uint32_t topRight = topLeft + 1;
+                const uint32_t bottomLeft = topLeft + columns;
+                const uint32_t bottomRight = bottomLeft + 1;
+
+                indexData->AddTriangle(topLeft, bottomLeft, topRight);
+                indexData->AddTriangle(topRight, bottomLeft, bottomRight);
+            }
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        resource->GenerateTangents();   // a normal map needs tangents (see CreatePlane)
 
         return resource;
     }

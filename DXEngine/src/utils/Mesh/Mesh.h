@@ -9,6 +9,7 @@
 
 namespace DXEngine {
 	class Material;
+	class Heightfield;
 	class InputLayout;
       
     // Main Mesh class - represents a renderable mesh
@@ -64,6 +65,11 @@ namespace DXEngine {
         static std::shared_ptr<Mesh> CreateSphere(std::shared_ptr<RHI::IGraphicsDevice> device, float radius = 1.0f, uint32_t segments = 32);
         static std::shared_ptr<Mesh> CreatePlane(std::shared_ptr<RHI::IGraphicsDevice> device, float width = 10.0f, float depth = 10.0f,
             uint32_t widthSegments = 10, uint32_t depthSegments = 10);
+
+        // A terrain made from a height grid. It has no source name (no name a scene file could use), so a scene that holds one
+        // is saved with a warning and Play / Undo in the editor refuse it until terrains get a name (see ROADMAP, P6).
+        static std::shared_ptr<Mesh> CreateTerrain(std::shared_ptr<RHI::IGraphicsDevice> device, const Heightfield& heightfield,
+            float uvRepeat = 1.0f);
 
     protected:
         virtual void OnResourceChanged();
