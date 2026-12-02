@@ -1,4 +1,4 @@
-# Helpers shared by the application targets (Editor, Game).
+# Helpers shared by the engine, the editor and the applications.
 
 # dx_stage_directory(<target> <source_dir> <dest_dir>)
 #
@@ -23,5 +23,37 @@ function(dx_stage_directory target source_dir dest_dir)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${source_dir}" "$<TARGET_FILE_DIR:${target}>/${dest_dir}")
+    endif()
+endfunction()
+
+# dx_enable_pch(<target>)
+#
+# Precompiles dxpch.h for <target> (option DXENGINE_USE_PCH). Visual Studio's own projects did this; plain CMake did not.
+# A file that does not start with  #include "dxpch.h"  is left out: those files are meant to build without the Windows
+# headers (pure logic the tests link), and a forced include would quietly make them depend on <Windows.h>.
+function(dx_enable_pch target)
+    if(NOT DXENGINE_USE_PCH)
+        return()
+    endif()
+    target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${DXENGINE_PCH_HEADER}>")
+    get_target_property(target_sources ${target} SOURCES)
+    foreach(source IN LISTS target_sources)
+        if(source MATCHES "\\.cpp$")
+            file(STRINGS "${source}" first_include LIMIT_COUNT 1 REGEX "^[ \t]*#[ \t]*include")
+            if(NOT first_include MATCHES "dxpch\\.h")
+                set_source_files_properties("${source}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+            endif()
+        endif()
+    endforeach()
+endfunction()
+
+# dx_embed_windows_resources(<target>)
+#
+# Compiles engine.rc (the window icon, see Window.cpp) into an APPLICATION. It cannot live in the engine library: a linker
+# drops resources of a static library that nothing refers to.
+function(dx_embed_windows_resources target)
+    if(MSVC)
+        target_sources(${target} PRIVATE "${DXENGINE_RESOURCE_SCRIPT}")
+        source_group("Resources" FILES "${DXENGINE_RESOURCE_SCRIPT}")
     endif()
 endfunction()

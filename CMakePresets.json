@@ -1,0 +1,63 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "DXENGINE_BUILD_TESTS": "ON",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "vs2022",
+      "displayName": "Visual Studio 2022 (x64)",
+      "inherits": "base",
+      "generator": "Visual Studio 17 2022",
+      "architecture": { "value": "x64", "strategy": "set" }
+    },
+    {
+      "name": "vs2026",
+      "displayName": "Visual Studio 2026 (x64), needs CMake 4.2 or newer",
+      "inherits": "base",
+      "generator": "Visual Studio 18 2026",
+      "architecture": { "value": "x64", "strategy": "set" }
+    },
+    {
+      "name": "ninja",
+      "displayName": "Ninja Multi-Config (run it from a Developer PowerShell, or open the folder in Visual Studio)",
+      "inherits": "base",
+      "generator": "Ninja Multi-Config"
+    }
+  ],
+  "buildPresets": [
+    { "name": "vs2022-debug",    "configurePreset": "vs2022", "configuration": "Debug" },
+    { "name": "vs2022-release",  "configurePreset": "vs2022", "configuration": "Release" },
+    { "name": "vs2026-debug",    "configurePreset": "vs2026", "configuration": "Debug" },
+    { "name": "vs2026-release",  "configurePreset": "vs2026", "configuration": "Release" },
+    { "name": "ninja-debug",     "configurePreset": "ninja",  "configuration": "Debug" },
+    { "name": "ninja-release",   "configurePreset": "ninja",  "configuration": "Release" }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "vs2022-unit",   "inherits": "test-base", "configurePreset": "vs2022", "configuration": "Debug",
+      "displayName": "Tests that need no GPU", "filter": { "include": { "label": "unit" } } },
+    { "name": "vs2022-gpu",    "inherits": "test-base", "configurePreset": "vs2022", "configuration": "Debug",
+      "displayName": "Tests that need a D3D11 device", "filter": { "include": { "label": "gpu" } } },
+    { "name": "vs2026-unit",   "inherits": "test-base", "configurePreset": "vs2026", "configuration": "Debug",
+      "displayName": "Tests that need no GPU", "filter": { "include": { "label": "unit" } } },
+    { "name": "vs2026-gpu",    "inherits": "test-base", "configurePreset": "vs2026", "configuration": "Debug",
+      "displayName": "Tests that need a D3D11 device", "filter": { "include": { "label": "gpu" } } },
+    { "name": "ninja-unit",    "inherits": "test-base", "configurePreset": "ninja",  "configuration": "Debug",
+      "displayName": "Tests that need no GPU", "filter": { "include": { "label": "unit" } } },
+    { "name": "ninja-gpu",     "inherits": "test-base", "configurePreset": "ninja",  "configuration": "Debug",
+      "displayName": "Tests that need a D3D11 device", "filter": { "include": { "label": "gpu" } } }
+  ]
+}

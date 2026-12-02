@@ -4,6 +4,12 @@
 set(DXENGINE_VENDOR_DIR "${CMAKE_SOURCE_DIR}/DXEngine/vendor")
 
 # ---- assimp: model import ---------------------------------------------------------------------------------------------
+# Only the library: its unit tests, command line tools and install rules would be built (and its warnings treated as
+# errors) on every build of this project for nothing.
+set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DXENGINE_VENDOR_DIR}/assimp)
 
 # ---- meshoptimizer (zeux/meshoptimizer, MIT): vertex cache + vertex fetch optimisation of imported meshes -------------
@@ -42,3 +48,18 @@ set(IMGUIZMO_DIR ${DXENGINE_VENDOR_DIR}/ImGuizmo)
 add_library(ImGuizmo STATIC ${IMGUIZMO_DIR}/src/ImGuizmo.cpp)
 target_include_directories(ImGuizmo PUBLIC ${IMGUIZMO_DIR}/src)
 target_link_libraries(ImGuizmo PUBLIC ImGui)
+
+# ---- header-only libraries: EnTT (the scene's registry), stb_image, tinyexr ---------------------------------------------
+add_library(dx_vendor_headers INTERFACE)
+target_include_directories(dx_vendor_headers INTERFACE
+    ${DXENGINE_VENDOR_DIR}/stb
+    ${DXENGINE_VENDOR_DIR}/tinyexr
+    ${DXENGINE_VENDOR_DIR}/entt/src
+)
+
+# Keep the third-party targets together in the Visual Studio solution
+foreach(vendor_target assimp zlibstatic meshoptimizer ImGui ImGuizmo)
+    if(TARGET ${vendor_target})
+        set_target_properties(${vendor_target} PROPERTIES FOLDER "ThirdParty")
+    endif()
+endforeach()
