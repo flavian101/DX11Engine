@@ -3,7 +3,7 @@
 #include <algorithm>
 #include "../Cache/ResourceCache.h"
 #include "RHI/GraphicsDevice.h"
-#include "utils/material/Material.h"
+#include "resources/material/Material.h"
 
 namespace DXEngine
 {

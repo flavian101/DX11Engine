@@ -1,6 +1,6 @@
 #pragma once
 #include "RenderTypes.h"
-#include "utils/ConstantBufferTypes.h"
+#include "renderer/ConstantBufferTypes.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <unordered_map>

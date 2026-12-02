@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "FreeLookBehavior.h"
-#include "FrameTime.h"
+#include "app/FrameTime.h"
 
 namespace DXEngine
 {

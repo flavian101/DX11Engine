@@ -4,10 +4,10 @@
 #include "../ShaderCache.h"
 #include "camera/Camera.h"
 #include "RHI/GraphicsDevice.h"
-#include "shaders/ShaderProgram.h"
-#include "utils/ConstantBufferTypes.h"     // TransfomBufferData, BoneMatrixBuffer, BindSlot
-#include "utils/Mesh/Mesh.h"
-#include "utils/material/Material.h"
+#include "resources/shader/ShaderProgram.h"
+#include "renderer/ConstantBufferTypes.h"     // TransfomBufferData, BoneMatrixBuffer, BindSlot
+#include "resources/mesh/Mesh.h"
+#include "resources/material/Material.h"
 
 namespace DXEngine
 {

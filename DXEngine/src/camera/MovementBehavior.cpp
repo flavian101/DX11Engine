@@ -1,8 +1,8 @@
 #include "dxpch.h"
 #include "MovementBehavior.h"
-#include "FrameTime.h"
+#include "app/FrameTime.h"
 #include "Camera.h"
-#include <Core/Input.h>
+#include <input/Input.h>
 
 
 namespace DXEngine

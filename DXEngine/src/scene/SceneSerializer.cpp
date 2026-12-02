@@ -1,12 +1,12 @@
 #include "dxpch.h"
 #include "SceneSerializer.h"
 #include "Scene.h"
-#include "models/ModelAsset.h"
-#include "utils/Json.h"
-#include "utils/Mesh/Mesh.h"
-#include "utils/material/Material.h"
-#include "utils/material/MaterialSlots.h"
-#include "utils/material/MaterialTypes.h"
+#include "assets/model/ModelAsset.h"
+#include "serialization/Json.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/material/Material.h"
+#include "resources/material/MaterialSlots.h"
+#include "resources/material/MaterialTypes.h"
 #include <cmath>
 #include <unordered_map>
 

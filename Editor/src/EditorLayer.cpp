@@ -1,7 +1,7 @@
 #include "EditorLayer.h"
 #include "editor/ImGuiLayer.h"
-#include "utils/ImageLoader.h"
-#include "utils/material/Material.h"
+#include "resources/texture/ImageLoader.h"
+#include "resources/material/Material.h"
 #include <cmath>
 
 using namespace DXEngine;

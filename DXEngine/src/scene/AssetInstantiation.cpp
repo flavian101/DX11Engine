@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "SceneFactory.h"
-#include "models/ModelAsset.h"
-#include "utils/Mesh/Mesh.h"
+#include "assets/model/ModelAsset.h"
+#include "resources/mesh/Mesh.h"
 
 namespace DXEngine
 {

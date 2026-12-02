@@ -1,9 +1,9 @@
 #pragma once
-#include <FrameTime.h>
+#include <app/FrameTime.h>
 #include <functional>
-#include <Event/Event.h>
-#include <Event/ApplicationEvent.h>
-#include <Event/MouseEvent.h>
+#include <events/Event.h>
+#include <events/ApplicationEvent.h>
+#include <events/MouseEvent.h>
 #include "FreeLookBehavior.h"
 #include "MovementBehavior.h"
 

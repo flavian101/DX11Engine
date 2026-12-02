@@ -3,7 +3,7 @@
 #include "../Cache/ResourceCache.h"
 #include "RHI/GraphicsDevice.h"
 #include "camera/Camera.h"
-#include "utils/ConstantBufferTypes.h"
+#include "renderer/ConstantBufferTypes.h"
 #include "LightPacking.h"
 #include <algorithm>
 

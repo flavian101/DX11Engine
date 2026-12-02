@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "camera/Camera.h"
-#include "FrameTime.h"
+#include "app/FrameTime.h"
 #include "CameraBehavior.h"
 
 

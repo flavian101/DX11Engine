@@ -1,7 +1,7 @@
 #pragma once
 #include "../Core/FrameContext.h"
 #include "LightClustering.h"
-#include "utils/ConstantBufferTypes.h"
+#include "renderer/ConstantBufferTypes.h"
 #include <memory>
 #include <vector>
 

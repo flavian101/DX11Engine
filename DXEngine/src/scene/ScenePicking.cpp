@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "ScenePicking.h"
-#include "picking/Ray.h"
-#include "utils/Mesh/Mesh.h"
+#include "Ray.h"
+#include "resources/mesh/Mesh.h"
 
 namespace DXEngine
 {

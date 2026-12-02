@@ -10,7 +10,7 @@
 // This replaces the Model class, which mixed all of this in one object using flags
 // plus optional pointers that could disagree (the crash in Model::Update).
 // ============================================================================
-#include "Animation/AnimationController.h"
+#include "scene/animation/AnimationController.h"
 #include <DirectXMath.h>
 #include <cmath>
 #include <cstring>

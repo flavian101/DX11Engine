@@ -1,8 +1,8 @@
 #pragma once
 #include "RHI/GraphicsDevice.h"
-#include "utils/Mesh/Utils/VertexAttribute.h"
-#include "utils/material/Material.h"
-#include "shaders/ShaderProgram.h"
+#include "resources/mesh/VertexAttribute.h"
+#include "resources/material/Material.h"
+#include "resources/shader/ShaderProgram.h"
 #include <functional>
 #include <set>
 #include <memory>

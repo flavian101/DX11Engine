@@ -1,0 +1,778 @@
+// Materials without a GPU. The texture slot table (MaterialSlots) is the one description of a material texture slot,
+// and these tests are what keeps it honest: ordering, uniqueness, registers, the generated #defines and HLSL
+// declarations, and that a Material's texture mask can never disagree with the textures it holds. Also the colour-space
+// aware mip generation (ImageMips): sRGB images are filtered in linear light, data images as plain numbers.
+// And the shading model + render state split: what a material computes vs. how it is drawn.
+#include "renderer/ConstantBufferTypes.h"
+#include "resources/texture/ImageMips.h"
+#include "resources/material/Material.h"
+#include "assets/model/processors/MaterialMapPlan.h"
+#include <map>
+#include "resources/material/MaterialSlots.h"
+#include "resources/material/MaterialTypes.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <cstdio>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace DXEngine;
+
+static int g_failed = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("  FAILED line %d: %s\n", __LINE__, #cond); ++g_failed; } } while (0)
+
+// A texture that is only a handle: enough for a Material to hold.
+struct FakeTexture : RHI::ITexture
+{
+    std::string name = "fake";
+    const std::string& GetDebugName() const override { return name; }
+    void SetDebugName(const std::string& n) override { name = n; }
+    uint64_t GetGPUHandle() const override { return 0; }
+    size_t GetMemoryUsage() const override { return 0; }
+    bool IsValid() const override { return true; }
+    RHI::TextureType GetType() const override { return RHI::TextureType::Texture2D; }
+    RHI::TextureFormat GetFormat() const override { return RHI::TextureFormat::RGBA8_UNORM; }
+    uint32_t GetWidth() const override { return 1; }
+    uint32_t GetHeight() const override { return 1; }
+    uint32_t GetDepth() const override { return 1; }
+    uint32_t GetMipLevels() const override { return 1; }
+    uint32_t GetArraySize() const override { return 1; }
+    uint32_t GetSampleCount() const override { return 1; }
+    bool Update(const void*, uint32_t, uint32_t) override { return true; }
+    bool GenerateMips() override { return true; }
+    bool ReadPixels(void*, uint32_t, uint32_t) override { return true; }
+    void* GetNativeHandle() const override { return nullptr; }
+};
+static std::shared_ptr<RHI::ITexture> Tex() { return std::make_shared<FakeTexture>(); }
+
+static bool IsIdentifier(const std::string& s)
+{
+    if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;
+    for (char c : s) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
+    return true;
+}
+
+static std::vector<std::string> Lines(const std::string& text)
+{
+    std::vector<std::string> out; std::istringstream in(text); std::string l;
+    while (std::getline(in, l)) out.push_back(l);
+    return out;
+}
+
+static bool Contains(const std::string& hay, const std::string& needle) { return hay.find(needle) != std::string::npos; }
+static int CountOf(const std::string& hay, const std::string& needle)
+{
+    int n = 0; for (size_t p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + needle.size())) ++n; return n;
+}
+
+// ----------------------------------------------------------------------------------------- the table
+static void TestTableShape()
+{
+    const auto& rows = MaterialSlots::All();
+    CHECK(rows.size() == kTextureSlotCount);                          // a slot without a row (or the reverse) fails here
+    for (uint32_t i = 0; i < rows.size(); ++i)
+    {
+        CHECK(static_cast<uint32_t>(rows[i].slot) == i);              // row i IS slot i: register == slot == index
+        CHECK(MaterialSlots::IsValid(rows[i].slot));
+        CHECK(&MaterialSlots::Info(rows[i].slot) == &rows[i]);
+    }
+    CHECK(!MaterialSlots::IsValid(TextureSlot::Count));
+    CHECK(!MaterialSlots::IsValid(static_cast<TextureSlot>(99)));
+    CHECK(std::string(MaterialSlots::Name(static_cast<TextureSlot>(99))) == "?");
+    CHECK(kTextureSlotCount <= kMaterialRegisterLimit);
+}
+
+static void TestTableNamesAreUniqueAndValid()
+{
+    std::set<std::string> names, hlsl, defines;
+    for (const SlotInfo& r : MaterialSlots::All())
+    {
+        CHECK(names.insert(r.name).second);                           // two rows with one name would make logs ambiguous
+        CHECK(hlsl.insert(r.hlslName).second);                        // ... two with one HLSL variable would not compile
+        CHECK(defines.insert(r.define).second);                       // ... two with one define would switch both on together
+        CHECK(IsIdentifier(r.name) && IsIdentifier(r.hlslName) && IsIdentifier(r.define));
+        CHECK(std::string(r.define).rfind("HAS_", 0) == 0);
+        const std::string type = r.hlslType;
+        CHECK(type == "Texture2D" || type == "TextureCube");
+        CHECK((type == "TextureCube") == r.isCube);
+    }
+    // the derived switches must not collide with a slot define
+    CHECK(defines.count("HAS_DETAIL_TEXTURES") == 0 && defines.count("ENABLE_PARALLAX_MAPPING") == 0);
+}
+
+static void TestEngineRegistersStayClear()
+{
+    // material textures are t0..t(Count-1); everything the engine binds itself must start above t31
+    CHECK(SRV_Lights >= kMaterialRegisterLimit);
+    CHECK(SRV_ShadowAtlas >= kMaterialRegisterLimit && SRV_ShadowViews >= kMaterialRegisterLimit);
+    CHECK(SRV_ClusterRanges >= kMaterialRegisterLimit && SRV_LightIndices >= kMaterialRegisterLimit);
+}
+
+static void TestColourSpaceRule()
+{
+    // The rule: COLOURS are sRGB (albedo, emissive, detail albedo, the sky), DATA is linear (everything else).
+    // Reading data as colour (or the other way round) silently changes the numbers, so the set is pinned here.
+    const std::set<TextureSlot> colour = { TextureSlot::Diffuse, TextureSlot::Emissive, TextureSlot::DetailDiffuse,
+                                           TextureSlot::Environment, TextureSlot::Irradiance };
+    for (const SlotInfo& r : MaterialSlots::All())
+        CHECK((r.colorSpace == TextureColorSpace::SRGB) == (colour.count(r.slot) == 1));
+}
+
+// ----------------------------------------------------------------------------------------- generated text
+static void TestMask()
+{
+    CHECK(MaterialSlots::MaskBit(TextureSlot::Diffuse) == 1u);
+    CHECK(MaterialSlots::MaskBit(TextureSlot::Normal) == 2u);
+    CHECK(MaterialSlots::MaskBit(TextureSlot::BRDF_LUT) == (1u << 13));
+    std::set<uint32_t> bits;
+    for (const SlotInfo& r : MaterialSlots::All()) CHECK(bits.insert(MaterialSlots::MaskBit(r.slot)).second);   // one bit each
+    const uint32_t m = MaterialSlots::MaskBit(TextureSlot::Normal) | MaterialSlots::MaskBit(TextureSlot::Height);
+    CHECK(MaterialSlots::Has(m, TextureSlot::Normal) && MaterialSlots::Has(m, TextureSlot::Height) && !MaterialSlots::Has(m, TextureSlot::Diffuse));
+}
+
+static void TestGeneratedDefines()
+{
+    CHECK(MaterialSlots::GenerateTextureDefines(0).empty());
+    CHECK(MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Diffuse)) == "#define HAS_DIFFUSE_TEXTURE 1\n");
+
+    // slot order, whatever order the bits were set in
+    const std::string two = MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Normal) | MaterialSlots::MaskBit(TextureSlot::Diffuse));
+    CHECK(two == "#define HAS_DIFFUSE_TEXTURE 1\n#define HAS_NORMAL_MAP 1\n");
+
+    // derived switches
+    const std::string height = MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Height));
+    CHECK(Contains(height, "#define HAS_HEIGHT_MAP 1\n") && Contains(height, "#define ENABLE_PARALLAX_MAPPING 1\n"));
+    const std::string dd = MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::DetailDiffuse));
+    CHECK(Contains(dd, "HAS_DETAIL_DIFFUSE_MAP") && CountOf(dd, "HAS_DETAIL_TEXTURES") == 1);
+    const std::string both = MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::DetailDiffuse) | MaterialSlots::MaskBit(TextureSlot::DetailNormal));
+    CHECK(CountOf(both, "HAS_DETAIL_TEXTURES") == 1);                                    // once, not once per map
+    CHECK(!Contains(MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Diffuse)), "PARALLAX"));
+
+    // bits that belong to no slot are ignored, not turned into garbage
+    CHECK(MaterialSlots::GenerateTextureDefines(0xFFFFC000u).empty());
+    CHECK(MaterialSlots::GenerateTextureDefines(0x80000000u | 1u) == "#define HAS_DIFFUSE_TEXTURE 1\n");
+
+    // every slot's define appears exactly once when every slot is set
+    const std::string all = MaterialSlots::GenerateTextureDefines(0xFFFFFFFFu);
+    for (const SlotInfo& r : MaterialSlots::All()) CHECK(CountOf(all, std::string("#define ") + r.define + " 1\n") == 1);
+}
+
+static void TestGeneratedDeclarations()
+{
+    const std::string text = MaterialSlots::GenerateHlslDeclarations();
+    const auto lines = Lines(text);
+    CHECK(lines.size() == kTextureSlotCount);
+    CHECK(!text.empty() && text.back() == '\n');
+
+    std::set<int> registers;
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        const SlotInfo& r = MaterialSlots::All()[i];
+        const std::string expect = std::string(r.hlslType) + " " + r.hlslName + " : register(t" + std::to_string(i) + ");";
+        CHECK(lines[i].rfind(expect, 0) == 0);                                           // type, name and register t<slot>
+        registers.insert(static_cast<int>(i));
+    }
+    CHECK(registers.size() == kTextureSlotCount);                                        // no register used twice
+    CHECK(Contains(text, "TextureCube environmentTexture : register(t11);"));            // spot-check against the old hand-written file
+    CHECK(Contains(text, "Texture2D brdfLUTTexture : register(t13);"));
+}
+
+static void TestMaskToString()
+{
+    CHECK(MaterialSlots::MaskToString(0) == "none");
+    CHECK(MaterialSlots::MaskToString(MaterialSlots::MaskBit(TextureSlot::Normal) | MaterialSlots::MaskBit(TextureSlot::Diffuse)) == "Diffuse+Normal");
+}
+
+// ----------------------------------------------------------------------------------------- Material
+static uint32_t MaskFromTextures(const Material& m)
+{
+    uint32_t mask = 0;
+    const auto& t = m.GetTextures();
+    for (uint32_t i = 0; i < t.size(); ++i) if (t[i]) mask |= 1u << i;
+    return mask;
+}
+
+static void TestMaterialMaskFollowsTextures()
+{
+    Material m("m");
+    CHECK(m.GetTextureMask() == 0 && m.GetTextures().size() == kTextureSlotCount);
+
+    m.SetTexture(TextureSlot::Diffuse, Tex());
+    CHECK(m.GetTextureMask() == MaterialSlots::MaskBit(TextureSlot::Diffuse));
+    m.SetTexture(TextureSlot::Normal, Tex());
+    CHECK(m.GetTextureMask() == (MaterialSlots::MaskBit(TextureSlot::Diffuse) | MaterialSlots::MaskBit(TextureSlot::Normal)));
+
+    m.SetTexture(TextureSlot::Diffuse, Tex());                       // replacing keeps the bit
+    CHECK(MaterialSlots::Has(m.GetTextureMask(), TextureSlot::Diffuse));
+
+    m.SetTexture(TextureSlot::Diffuse, nullptr);                     // removing CLEARS it: the shader must stop sampling it
+    CHECK(!MaterialSlots::Has(m.GetTextureMask(), TextureSlot::Diffuse) && m.GetTexture(TextureSlot::Diffuse) == nullptr);
+    CHECK(MaterialSlots::Has(m.GetTextureMask(), TextureSlot::Normal));
+
+    // every slot, one at a time: the bit is the slot's bit and nothing else
+    for (const SlotInfo& r : MaterialSlots::All())
+    {
+        Material one("one");
+        one.SetTexture(r.slot, Tex());
+        CHECK(one.GetTextureMask() == MaterialSlots::MaskBit(r.slot));
+        CHECK(one.GetTexture(r.slot) != nullptr);
+    }
+}
+
+static void TestMaterialRejectsInvalidSlots()
+{
+    Material m("m");
+    m.SetTexture(TextureSlot::Normal, Tex());
+    const uint32_t before = m.GetTextureMask();
+    m.SetTexture(TextureSlot::Count, Tex());                          // the sentinel is not a slot
+    m.SetTexture(static_cast<TextureSlot>(14), Tex());                // the old, retired Shadow slot
+    m.SetTexture(static_cast<TextureSlot>(500), Tex());
+    CHECK(m.GetTextureMask() == before);
+    CHECK(m.GetTexture(static_cast<TextureSlot>(500)) == nullptr && m.GetTexture(TextureSlot::Count) == nullptr);
+    CHECK(m.GetTextures().size() == kTextureSlotCount);               // nothing grew
+}
+
+static void TestMaterialMaskNeverDrifts()
+{
+    // the bug class this milestone removes: a flag and a pointer that can disagree. Hammer it.
+    std::mt19937 rng(1234);
+    Material m("m");
+    for (int i = 0; i < 5000; ++i)
+    {
+        const TextureSlot slot = static_cast<TextureSlot>(rng() % (kTextureSlotCount + 3));   // includes invalid slots
+        if (rng() % 2) m.SetTexture(slot, Tex()); else m.SetTexture(slot, nullptr);
+        CHECK(m.GetTextureMask() == MaskFromTextures(m));
+    }
+}
+
+static void TestMaterialToDefinesEndToEnd()
+{
+    Material m("m");
+    m.SetTexture(TextureSlot::Diffuse, Tex());
+    m.SetTexture(TextureSlot::Height, Tex());
+    const std::string defs = MaterialSlots::GenerateTextureDefines(m.GetTextureMask());
+    CHECK(defs == "#define HAS_DIFFUSE_TEXTURE 1\n#define HAS_HEIGHT_MAP 1\n#define ENABLE_PARALLAX_MAPPING 1\n");
+    m.SetTexture(TextureSlot::Height, nullptr);
+    CHECK(MaterialSlots::GenerateTextureDefines(m.GetTextureMask()) == "#define HAS_DIFFUSE_TEXTURE 1\n");   // parallax switches off with the map
+}
+
+
+// ----------------------------------------------------------------------------------------- colour spaces + mips
+static std::vector<uint8_t> Image(uint32_t w, uint32_t h, std::initializer_list<uint8_t> rgbaPerPixel)
+{
+    std::vector<uint8_t> px(rgbaPerPixel);
+    px.resize(static_cast<size_t>(w) * h * 4, 255);
+    return px;
+}
+
+static void TestSrgbConversion()
+{
+    CHECK(ImageMips::SrgbToLinear(0) == 0.0f);
+    CHECK(std::fabs(ImageMips::SrgbToLinear(255) - 1.0f) < 1e-6f);
+    CHECK(std::fabs(ImageMips::SrgbToLinear(188) - 0.5f) < 0.01f);              // "188" is the sRGB code of half the light
+    CHECK(std::fabs(ImageMips::SrgbToLinear(128) - 0.2159f) < 0.001f);          // ... and 128 is only ~22%: the whole point
+    CHECK(ImageMips::LinearToSrgb(0.0f) == 0 && ImageMips::LinearToSrgb(1.0f) == 255);
+    CHECK(ImageMips::LinearToSrgb(-3.0f) == 0 && ImageMips::LinearToSrgb(7.0f) == 255);   // clamped, not wrapped
+    CHECK(ImageMips::LinearToSrgb(0.5f) == 188);
+    for (int i = 0; i < 256; ++i)                                                // exact inverses over the whole byte range
+        CHECK(ImageMips::LinearToSrgb(ImageMips::SrgbToLinear(static_cast<uint8_t>(i))) == i);
+    float prev = -1.0f;
+    for (int i = 0; i < 256; ++i)                                                // strictly increasing: no code decodes lower than the one below
+    {
+        const float v = ImageMips::SrgbToLinear(static_cast<uint8_t>(i));
+        CHECK(v > prev);
+        prev = v;
+    }
+}
+
+static void TestMipLevelCount()
+{
+    CHECK(ImageMips::MipLevelCount(1, 1) == 1);
+    CHECK(ImageMips::MipLevelCount(2, 2) == 2);
+    CHECK(ImageMips::MipLevelCount(256, 256) == 9);
+    CHECK(ImageMips::MipLevelCount(1024, 256) == 11);        // follows the LARGER side
+    CHECK(ImageMips::MipLevelCount(5, 3) == 3);
+    CHECK(ImageMips::MipLevelCount(4096, 1) == 13);
+}
+
+static void TestMipChainLayout()
+{
+    // total size, level count, and the last level being exactly 1x1, for square / non-square / non-power-of-two images
+    const uint32_t sizes[][2] = { { 1, 1 }, { 2, 2 }, { 4, 4 }, { 8, 2 }, { 1, 8 }, { 3, 3 }, { 5, 7 }, { 33, 17 }, { 64, 64 } };
+    for (const auto& wh : sizes)
+        for (TextureColorSpace cs : { TextureColorSpace::Linear, TextureColorSpace::SRGB })
+        {
+            const uint32_t w = wh[0], h = wh[1];
+            std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4, 77);
+            const uint32_t levels = ImageMips::AppendMipChain(px, w, h, cs);
+            CHECK(levels == ImageMips::MipLevelCount(w, h));
+            size_t expect = 0; uint32_t lw = w, lh = h;
+            for (uint32_t l = 0; l < levels; ++l) { expect += static_cast<size_t>(lw) * lh * 4; lw = std::max(1u, lw / 2); lh = std::max(1u, lh / 2); }
+            CHECK(px.size() == expect);                                          // exactly the layout D3D11Texture reads
+            CHECK(lw == 1 && lh == 1);
+        }
+}
+
+static void TestSrgbMipsAverageLight()
+{
+    // 2x2 black / white checkerboard, one mip level.
+    const auto checker = Image(2, 2, { 0, 0, 0, 255,   255, 255, 255, 255,   255, 255, 255, 255,   0, 0, 0, 255 });
+
+    auto srgb = checker;   ImageMips::AppendMipChain(srgb, 2, 2, TextureColorSpace::SRGB);
+    auto data = checker;   ImageMips::AppendMipChain(data, 2, 2, TextureColorSpace::Linear);
+    const size_t m = 16;                                                         // level 1 starts after the 4 level-0 pixels
+
+    // half the light of the checkerboard is sRGB 188; averaging the CODES would give 128 and a too-dark distance
+    CHECK(srgb[m] == 188 && srgb[m + 1] == 188 && srgb[m + 2] == 188 && srgb[m + 3] == 255);
+    // data is averaged as plain numbers
+    CHECK(data[m] == 128 && data[m + 1] == 128 && data[m + 2] == 128 && data[m + 3] == 255);
+}
+
+static void TestAlphaIsNeverGammaEncoded()
+{
+    const auto img = Image(2, 2, { 10, 10, 10, 0,   10, 10, 10, 255,   10, 10, 10, 255,   10, 10, 10, 0 });
+    auto srgb = img;   ImageMips::AppendMipChain(srgb, 2, 2, TextureColorSpace::SRGB);
+    CHECK(srgb[16 + 3] == 128);                                                  // alpha: the plain average, even in an sRGB image
+    CHECK(srgb[16] == 10);                                                       // a uniform colour stays exactly what it was
+}
+
+static void TestUniformImagesStayUniform()
+{
+    for (TextureColorSpace cs : { TextureColorSpace::Linear, TextureColorSpace::SRGB })
+        for (int v : { 0, 1, 37, 128, 200, 254, 255 })
+        {
+            std::vector<uint8_t> px(8 * 8 * 4, static_cast<uint8_t>(v));
+            const uint32_t levels = ImageMips::AppendMipChain(px, 8, 8, cs);
+            for (size_t i = 0; i < px.size(); ++i) CHECK(px[i] == v);            // no drift at ANY level, in either space
+            CHECK(levels == 4);
+        }
+}
+
+static void TestFlatNormalMapSurvivesMips()
+{
+    // a flat normal map (128, 128, 255) must stay (128, 128, 255) down to 1x1, or distant normals tilt
+    std::vector<uint8_t> px;
+    for (int i = 0; i < 16 * 16; ++i) { px.push_back(128); px.push_back(128); px.push_back(255); px.push_back(255); }
+    ImageMips::AppendMipChain(px, 16, 16, TextureColorSpace::Linear);
+    for (size_t i = 0; i < px.size(); i += 4) CHECK(px[i] == 128 && px[i + 1] == 128 && px[i + 2] == 255 && px[i + 3] == 255);
+}
+
+static void TestSrgbMipsAreBrighterThanNaive()
+{
+    // On a random image the linear-light mip is never darker than the naive byte average (a concave function): checked per pixel.
+    std::mt19937 rng(9);
+    std::vector<uint8_t> a(32 * 32 * 4);
+    for (auto& b : a) b = static_cast<uint8_t>(rng());
+    auto correct = a, naive = a;
+    ImageMips::AppendMipChain(correct, 32, 32, TextureColorSpace::SRGB);
+    ImageMips::AppendMipChain(naive,   32, 32, TextureColorSpace::Linear);
+    const size_t level1 = 32 * 32 * 4;
+    int brighter = 0;
+    for (size_t i = 0; i < 16 * 16 * 4; ++i)
+    {
+        if ((i % 4) == 3) continue;                                              // alpha is identical in both
+        CHECK(correct[level1 + i] + 1 >= naive[level1 + i]);                     // never meaningfully darker (+1 for rounding)
+        brighter += correct[level1 + i] > naive[level1 + i];
+    }
+    CHECK(brighter > 200);                                                       // and usually brighter: the test has teeth
+}
+
+// ----------------------------------------------------------------------------------------- shading models + render state
+static void TestShadingModelTable()
+{
+    const auto& rows = ShadingModels::All();
+    CHECK(rows.size() == static_cast<size_t>(ShadingModel::Count));
+    std::set<std::string> names;
+    for (uint32_t i = 0; i < rows.size(); ++i)
+    {
+        CHECK(static_cast<uint32_t>(rows[i].model) == i);                           // row i IS model i
+        CHECK(names.insert(rows[i].name).second);
+        const std::string vs = rows[i].vertexShader, ps = rows[i].pixelShader;
+        CHECK(vs.size() > 9 && vs.compare(vs.size() - 9, 9, ".vs.hlsl") == 0 || vs.find(".vs.hlsl") != std::string::npos);
+        CHECK(ps.find(".ps.hlsl") != std::string::npos);
+
+        ShadingModel parsed = ShadingModel::Count;                                  // name <-> model round trip
+        CHECK(ShadingModels::Parse(rows[i].name, parsed) && parsed == rows[i].model);
+        CHECK(&ShadingModels::Info(rows[i].model) == &rows[i]);
+    }
+    ShadingModel out = ShadingModel::Lit;
+    CHECK(!ShadingModels::Parse("PBR", out));            // the retired names do not parse (they used to silently become UI)
+    CHECK(!ShadingModels::Parse("Transparent", out) && !ShadingModels::Parse("Skybox", out) && !ShadingModels::Parse("", out) && !ShadingModels::Parse("lit", out));
+    CHECK(&ShadingModels::Info(static_cast<ShadingModel>(77)) == &ShadingModels::Info(ShadingModel::Lit));   // out of range: stays in bounds
+
+    // only Lit is lit by the scene's lights (and so gets the lighting + shadow features)
+    for (const auto& r : rows) CHECK(r.litByScene == (r.model == ShadingModel::Lit));
+}
+
+#ifdef SHADER_DIR
+static void TestShaderFilesMatchTheTable()
+{
+    namespace fs = std::filesystem;
+    const fs::path dir(SHADER_DIR);
+    CHECK(fs::exists(dir));
+
+    std::set<std::string> referenced = { "ShadowCaster.vs.hlsl" };                   // the one shader that belongs to no shading model
+    for (const auto& r : ShadingModels::All())
+    {
+        referenced.insert(r.vertexShader);
+        referenced.insert(r.pixelShader);
+        CHECK(fs::exists(dir / r.vertexShader));                                      // the table never names a missing file
+        CHECK(fs::exists(dir / r.pixelShader));
+    }
+    // ... and no shader file is orphaned: a stray PBR.ps.hlsl / Lit.vs.hlsl copy is exactly how the old duplicates crept in
+    for (const auto& e : fs::directory_iterator(dir))
+    {
+        const std::string file = e.path().filename().string();
+        if (file.find(".vs.hlsl") != std::string::npos || file.find(".ps.hlsl") != std::string::npos)
+            CHECK(referenced.count(file) == 1);
+    }
+}
+#endif
+
+static void TestRenderStateDefaultsAndPresets()
+{
+    const RenderState d;
+    CHECK(d.blend == RHI::BlendMode::Opaque && d.cull == RHI::CullMode::Back && d.depthTest == RHI::DepthTestMode::Less);
+    CHECK(d.depthWrite == DepthWriteMode::Auto && d.queue == RenderQueue::Auto && d == RenderState::Opaque());
+
+    const RenderState b = RenderState::Blended();
+    CHECK(b.blend == RHI::BlendMode::AlphaBlend && b.cull == RHI::CullMode::Back && b != d);
+
+    const RenderState sky = RenderState::Sky();
+    CHECK(sky.cull == RHI::CullMode::Front && sky.depthTest == RHI::DepthTestMode::LessEqual && sky.queue == RenderQueue::Background);
+
+    const RenderState ui = RenderState::Overlay();
+    CHECK(ui.blend == RHI::BlendMode::AlphaBlend && ui.cull == RHI::CullMode::None && ui.depthTest == RHI::DepthTestMode::None && ui.queue == RenderQueue::UI);
+
+    RenderState x = d;                                                                 // equality sees every field
+    x.queue = RenderQueue::Overlay;        CHECK(x != d);  x = d;
+    x.depthWrite = DepthWriteMode::Off;    CHECK(x != d);  x = d;
+    x.cull = RHI::CullMode::None;          CHECK(x != d);  x = d;
+    x.depthTest = RHI::DepthTestMode::Always; CHECK(x != d); x = d;
+    CHECK(x == d);
+}
+
+static void TestRenderQueueResolution()
+{
+    RenderState s;
+    CHECK(ResolveRenderQueue(s) == RenderQueue::Opaque && !IsBlended(s));
+    for (RHI::BlendMode m : { RHI::BlendMode::AlphaBlend, RHI::BlendMode::Additive, RHI::BlendMode::Multiply, RHI::BlendMode::Premultiplied })
+    {
+        s.blend = m;
+        CHECK(IsBlended(s) && ResolveRenderQueue(s) == RenderQueue::Transparent);      // any blending -> the transparent bucket
+    }
+    s.queue = RenderQueue::Background;                                                  // an explicit queue always wins
+    CHECK(ResolveRenderQueue(s) == RenderQueue::Background);
+    s.blend = RHI::BlendMode::Opaque; s.queue = RenderQueue::Transparent;
+    CHECK(ResolveRenderQueue(s) == RenderQueue::Transparent);                           // ... even for an opaque surface
+    CHECK(ResolveRenderQueue(RenderState::Sky()) == RenderQueue::Background);
+    CHECK(ResolveRenderQueue(RenderState::Overlay()) == RenderQueue::UI);
+}
+
+static void TestDepthWriteResolution()
+{
+    // Auto must equal the rule the pipeline cache used before the state existed: write unless blended or no depth test
+    const RHI::BlendMode blends[] = { RHI::BlendMode::Opaque, RHI::BlendMode::AlphaBlend, RHI::BlendMode::Additive, RHI::BlendMode::Multiply, RHI::BlendMode::Premultiplied };
+    const RHI::DepthTestMode tests[] = { RHI::DepthTestMode::None, RHI::DepthTestMode::Less, RHI::DepthTestMode::LessEqual, RHI::DepthTestMode::Greater,
+                                         RHI::DepthTestMode::GreaterEqual, RHI::DepthTestMode::Equal, RHI::DepthTestMode::NotEqual, RHI::DepthTestMode::Always };
+    for (auto b : blends)
+        for (auto t : tests)
+        {
+            RenderState s; s.blend = b; s.depthTest = t;
+            CHECK(ResolveDepthWrite(s) == (b == RHI::BlendMode::Opaque && t != RHI::DepthTestMode::None));
+            s.depthWrite = DepthWriteMode::On;   CHECK(ResolveDepthWrite(s));            // explicit choices win
+            s.depthWrite = DepthWriteMode::Off;  CHECK(!ResolveDepthWrite(s));
+        }
+    CHECK(ResolveDepthWrite(RenderState::Sky()));                                        // the dome is opaque with a depth test
+    CHECK(!ResolveDepthWrite(RenderState::Blended()) && !ResolveDepthWrite(RenderState::Overlay()));
+}
+
+// Which draws take part in the depth pre-pass: ONLY solid geometry that writes depth with the normal "nearer wins" test.
+// The pre-pass and the colour pass both rely on this one predicate staying right: a draw that wrongly took part would lose
+// its blending / its reversed depth test, a draw that wrongly stayed out would just not be accelerated.
+static void TestDepthPrepassParticipation()
+{
+    CHECK(UsesDepthPrepass(RenderState::Opaque()));                      // the default: yes
+
+    RenderState lessEqual; lessEqual.depthTest = RHI::DepthTestMode::LessEqual;
+    CHECK(UsesDepthPrepass(lessEqual));
+
+    CHECK(!UsesDepthPrepass(RenderState::Blended()));                    // blended: back-to-front, never writes depth
+    CHECK(!UsesDepthPrepass(RenderState::Sky()));                        // Background queue
+    CHECK(!UsesDepthPrepass(RenderState::Overlay()));                    // UI: no depth test
+
+    RenderState noWrite;  noWrite.depthWrite = DepthWriteMode::Off;      CHECK(!UsesDepthPrepass(noWrite));
+    RenderState noTest;   noTest.depthTest = RHI::DepthTestMode::None;   CHECK(!UsesDepthPrepass(noTest));
+    RenderState reversed; reversed.depthTest = RHI::DepthTestMode::Greater; CHECK(!UsesDepthPrepass(reversed));
+    RenderState equal;    equal.depthTest = RHI::DepthTestMode::Equal;   CHECK(!UsesDepthPrepass(equal));
+
+    RenderState forcedTransparent; forcedTransparent.queue = RenderQueue::Transparent;
+    CHECK(!UsesDepthPrepass(forcedTransparent));                         // an explicit queue wins
+    RenderState forcedWrite = RenderState::Blended(); forcedWrite.depthWrite = DepthWriteMode::On;
+    CHECK(!UsesDepthPrepass(forcedWrite));                               // blended stays in the transparent queue
+
+    // exhaustive: it is exactly "opaque queue && depth write && Less/LessEqual", whatever the combination
+    const RHI::BlendMode blends[] = { RHI::BlendMode::Opaque, RHI::BlendMode::AlphaBlend };
+    const RHI::DepthTestMode tests[] = { RHI::DepthTestMode::None, RHI::DepthTestMode::Less, RHI::DepthTestMode::LessEqual,
+                                         RHI::DepthTestMode::Greater, RHI::DepthTestMode::GreaterEqual, RHI::DepthTestMode::Equal,
+                                         RHI::DepthTestMode::NotEqual, RHI::DepthTestMode::Always };
+    for (auto b : blends)
+        for (auto t : tests)
+            for (auto w : { DepthWriteMode::Auto, DepthWriteMode::On, DepthWriteMode::Off })
+            {
+                RenderState st; st.blend = b; st.depthTest = t; st.depthWrite = w;
+                const bool expected = ResolveRenderQueue(st) == RenderQueue::Opaque && ResolveDepthWrite(st) &&
+                                      (t == RHI::DepthTestMode::Less || t == RHI::DepthTestMode::LessEqual);
+                CHECK(UsesDepthPrepass(st) == expected);
+            }
+}
+
+static void TestMaterialModelIsFixed()
+{
+    // The old Material turned itself from Lit into PBR when a metallic or roughness value was set: the importer set
+    // roughness on EVERY material, so every imported Lit material silently became PBR. The model never changes now.
+    Material m("m", ShadingModel::Lit);
+    m.SetMetallic(0.9f); m.SetRoughness(0.3f); m.SetRoughness(0.9f); m.SetMetallic(0.0f);
+    CHECK(m.GetShadingModel() == ShadingModel::Lit);
+    CHECK(m.GetMetallic() == 0.0f && std::fabs(m.GetRoughness() - 0.9f) < 1e-6f);        // ... but the values are stored
+
+    for (ShadingModel model : { ShadingModel::Unlit, ShadingModel::Emissive, ShadingModel::Sky })
+    {
+        Material other("o", model);
+        other.SetMetallic(1.0f); other.SetRoughness(0.5f);
+        CHECK(other.GetShadingModel() == model);
+    }
+}
+
+static void TestMaterialRenderStateIsTheSourceOfTruth()
+{
+    Material m("m");
+    CHECK(m.GetRenderQueue() == RenderQueue::Opaque && !m.IsBlended());
+
+    m.SetBlendMode(RHI::BlendMode::AlphaBlend);                                           // the shortcuts write the state ...
+    CHECK(m.GetRenderState().blend == RHI::BlendMode::AlphaBlend && m.IsBlended() && m.GetRenderQueue() == RenderQueue::Transparent);
+    m.SetBlendMode(RHI::BlendMode::Opaque);                                               // ... and the queue FOLLOWS: nothing to keep in sync
+    CHECK(m.GetRenderQueue() == RenderQueue::Opaque);
+
+    m.SetCullMode(RHI::CullMode::None); m.SetDepthTest(RHI::DepthTestMode::LessEqual);
+    CHECK(m.GetRenderState().cull == RHI::CullMode::None && m.GetRenderState().depthTest == RHI::DepthTestMode::LessEqual);
+    CHECK(m.GetCullMode() == RHI::CullMode::None && m.GetDepthTest() == RHI::DepthTestMode::LessEqual);
+
+    m.SetRenderState(RenderState::Sky());
+    CHECK(m.GetCullMode() == RHI::CullMode::Front && m.GetRenderQueue() == RenderQueue::Background);
+}
+
+static void TestFactories()
+{
+    auto lit = MaterialFactory::CreateLitMaterial();
+    CHECK(lit->GetShadingModel() == ShadingModel::Lit && lit->GetRenderQueue() == RenderQueue::Opaque);
+
+    auto pbr = MaterialFactory::CreatePBRMaterial();                                      // PBR IS the Lit model
+    CHECK(pbr->GetShadingModel() == ShadingModel::Lit && pbr->GetRenderQueue() == RenderQueue::Opaque);
+
+    auto glass = MaterialFactory::CreateTransparentMaterial();                            // transparent = Lit + a blended state
+    CHECK(glass->GetShadingModel() == ShadingModel::Lit && glass->IsBlended() && glass->GetRenderQueue() == RenderQueue::Transparent);
+    CHECK(!ResolveDepthWrite(glass->GetRenderState()));
+
+    auto sky = MaterialFactory::CreateSkyboxMaterial();
+    CHECK(sky->GetShadingModel() == ShadingModel::Sky && sky->GetRenderQueue() == RenderQueue::Background);
+    CHECK(sky->GetCullMode() == RHI::CullMode::Front && sky->GetDepthTest() == RHI::DepthTestMode::LessEqual);
+
+    auto ui = std::make_shared<Material>("overlay", ShadingModel::Unlit);
+    ui->SetRenderState(RenderState::Overlay());
+    CHECK(ui->GetRenderQueue() == RenderQueue::UI);
+    CHECK(ui->GetCullMode() == RHI::CullMode::None && ui->GetDepthTest() == RHI::DepthTestMode::None && ui->IsBlended());
+
+    CHECK(MaterialFactory::CreateEmissiveMaterial()->GetShadingModel() == ShadingModel::Emissive);
+    CHECK(MaterialFactory::CreateUnlitMaterial()->GetShadingModel() == ShadingModel::Unlit);
+}
+
+// ------------------------------------------------------------ which file feeds which slot (MaterialMapPlan)
+static std::map<SourceMap, std::string> Files(std::initializer_list<std::pair<SourceMap, const char*>> l)
+{
+    std::map<SourceMap, std::string> m;
+    for (auto& p : l) m[p.first] = p.second;
+    return m;
+}
+
+static void TestPlanSeparateMaps()
+{
+    const auto plan = PlanMaps(Files({ { SourceMap::Diffuse, "a_diff.jpg" }, { SourceMap::Normals, "a_nor_gl.exr" }, { SourceMap::DiffuseRoughness, "a_rough.exr" },
+                                       { SourceMap::Metalness, "a_metal.exr" }, { SourceMap::AmbientOcclusion, "a_ao.png" } }), false, false);
+    CHECK(plan.warnings.empty() && plan.maps.size() == 5);
+    CHECK(plan.Find(TextureSlot::Diffuse) && plan.Find(TextureSlot::Normal));
+    for (TextureSlot slot : { TextureSlot::Roughness, TextureSlot::Metallic, TextureSlot::AmbientOcclusion })
+        CHECK(plan.Find(slot) && plan.Find(slot)->channel == 0);          // separate grey maps: red
+    CHECK(plan.metallicFactorToOne && plan.roughnessFactorToOne);         // no factors in the file: maps must not be silenced
+}
+
+static void TestPlanFactorsOfTheFileWin()
+{
+    const auto plan = PlanMaps(Files({ { SourceMap::Metalness, "m.png" }, { SourceMap::DiffuseRoughness, "r.png" } }), true, true);
+    CHECK(!plan.metallicFactorToOne && !plan.roughnessFactorToOne);       // the file said 0.2: keep it
+    const auto none = PlanMaps(Files({ { SourceMap::Diffuse, "d.png" } }), false, false);
+    CHECK(!none.metallicFactorToOne && !none.roughnessFactorToOne && none.maps.size() == 1);   // no map: nothing to multiply
+}
+
+static void TestPlanGltfPackedMetallicRoughness()
+{
+    // assimp reports glTF's one metallicRoughness image as BOTH the metalness and the roughness texture
+    const auto plan = PlanMaps(Files({ { SourceMap::BaseColor, "base.png" }, { SourceMap::Diffuse, "base.png" }, { SourceMap::Normals, "n.png" },
+                                       { SourceMap::Metalness, "textures/MR.png" }, { SourceMap::DiffuseRoughness, "textures\\mr.PNG" },
+                                       { SourceMap::Lightmap, "ao.png" } }), true, true);
+    CHECK(plan.Find(TextureSlot::Roughness) && plan.Find(TextureSlot::Roughness)->channel == 1);   // green
+    CHECK(plan.Find(TextureSlot::Metallic) && plan.Find(TextureSlot::Metallic)->channel == 2);     // blue
+    CHECK(plan.Find(TextureSlot::AmbientOcclusion) && plan.Find(TextureSlot::AmbientOcclusion)->channel == 0 &&
+          plan.Find(TextureSlot::AmbientOcclusion)->source == SourceMap::Lightmap);                // glTF's occlusion map, red of its own image
+    CHECK(plan.Find(TextureSlot::Diffuse)->source == SourceMap::BaseColor);                        // base colour wins over diffuse
+
+    // the occlusion map is the same image as metallic/roughness (an ORM pack): still red
+    const auto orm = PlanMaps(Files({ { SourceMap::Metalness, "orm.png" }, { SourceMap::DiffuseRoughness, "orm.png" }, { SourceMap::Lightmap, "orm.png" } }), true, true);
+    CHECK(orm.Find(TextureSlot::AmbientOcclusion)->channel == 0 && orm.Find(TextureSlot::Roughness)->channel == 1 && orm.Find(TextureSlot::Metallic)->channel == 2);
+}
+
+static void TestPlanFbxShininessIsRoughnessByName()
+{
+    auto plan = PlanMaps(Files({ { SourceMap::Shininess, "ship_rough_2k.jpg" }, { SourceMap::Metalness, "ship_metal_2k.jpg" } }), false, false);
+    CHECK(plan.Find(TextureSlot::Roughness) && plan.Find(TextureSlot::Roughness)->source == SourceMap::Shininess && plan.Find(TextureSlot::Roughness)->channel == 0);
+    CHECK(plan.warnings.empty() && plan.roughnessFactorToOne);
+    // assimp also derives a roughness FACTOR (0.5) from the FBX shininess number: it must not darken the map
+    plan = PlanMaps(Files({ { SourceMap::Shininess, "ship_rough_2k.jpg" } }), false, true);
+    CHECK(plan.roughnessFactorToOne);
+    plan = PlanMaps(Files({ { SourceMap::DiffuseRoughness, "r.png" } }), false, true);          // a real roughness texture with a factor: glTF, the factor stays
+    CHECK(!plan.roughnessFactorToOne);
+
+    plan = PlanMaps(Files({ { SourceMap::Shininess, "ship_gloss.png" } }), false, false);
+    CHECK(!plan.Find(TextureSlot::Roughness) && plan.warnings.size() == 1 && plan.warnings[0].find("glossiness") != std::string::npos);
+
+    plan = PlanMaps(Files({ { SourceMap::Shininess, "ship_s.png" } }), false, false);        // cannot tell: not used, and said so
+    CHECK(!plan.Find(TextureSlot::Roughness) && plan.warnings.size() == 1 && plan.warnings[0].find("ship_s.png") != std::string::npos);
+
+    // a real roughness texture wins over a shininess one
+    plan = PlanMaps(Files({ { SourceMap::DiffuseRoughness, "r.png" }, { SourceMap::Shininess, "x_rough.png" } }), false, false);
+    CHECK(plan.Find(TextureSlot::Roughness)->file == "r.png" && plan.warnings.empty());
+}
+
+static void TestPlanOcclusionFallbacksAndSpecular()
+{
+    CHECK(PlanMaps(Files({ { SourceMap::Lightmap, "l.png" } }), false, false).Find(TextureSlot::AmbientOcclusion));
+    CHECK(PlanMaps(Files({ { SourceMap::Ambient, "a.png" } }), false, false).Find(TextureSlot::AmbientOcclusion));
+    const auto both = PlanMaps(Files({ { SourceMap::AmbientOcclusion, "ao.png" }, { SourceMap::Lightmap, "l.png" }, { SourceMap::Ambient, "a.png" } }), false, false);
+    CHECK(both.Find(TextureSlot::AmbientOcclusion)->file == "ao.png");                      // the dedicated one wins
+
+    // the engine's Specular slot is a PACKED data map: only a file that says so goes there
+    auto plan = PlanMaps(Files({ { SourceMap::Specular, "wall_ORM.png" } }), false, false);
+    CHECK(plan.Find(TextureSlot::Specular) && plan.warnings.empty());
+    plan = PlanMaps(Files({ { SourceMap::Specular, "wall_spec.png" } }), false, false);
+    CHECK(!plan.Find(TextureSlot::Specular) && plan.warnings.size() == 1);                  // a specular COLOUR map is not used, and said so
+
+    // normals: the camera-space kind as a fallback; emissive; height; opacity
+    CHECK(PlanMaps(Files({ { SourceMap::NormalCamera, "n.png" } }), false, false).Find(TextureSlot::Normal));
+    CHECK(PlanMaps(Files({ { SourceMap::EmissionColor, "e.png" } }), false, false).Find(TextureSlot::Emissive));
+    const auto extras = PlanMaps(Files({ { SourceMap::Height, "h.png" }, { SourceMap::Opacity, "o.png" } }), false, false);
+    CHECK(extras.Find(TextureSlot::Height) && extras.Find(TextureSlot::Opacity));
+    CHECK(PlanMaps({}, false, false).maps.empty());
+}
+
+static void TestNameHints()
+{
+    CHECK(NameHintsPackedData("tex/Wall_ORM.png") && NameHintsPackedData("x-arm.jpg") && !NameHintsPackedData("warm.png") && !NameHintsPackedData("farm_diffuse.png"));
+    CHECK(NameHintsGloss("a_gloss.png") && NameHintsGloss("Smoothness.tga") && !NameHintsGloss("glossary.png"));
+    CHECK(NameHintsRoughness("lion_head_rough_2k.exr") && NameHintsRoughness("ROUGHNESS.png") && !NameHintsRoughness("roughly.png"));
+    CHECK(NameHintsNormal("lion_head_nor_gl_2k.exr") && NameHintsNormal("a_Normal.png") && !NameHintsNormal("normalize.png"));
+    CHECK(!NameHintsRoughness("C:\\folder_rough\\texture.png"));                          // only the FILE name counts, not the folders
+}
+
+static void TestDirectXNormalMapsAreRecognised()
+{
+    CHECK(NameHintsDirectX("lion_head_nor_dx_2k.exr") && NameHintsDirectX("wall_normal_directx.png") && !NameHintsDirectX("lion_head_nor_gl_2k.exr"));
+    CHECK(!NameHintsDirectX("index.png") && !NameHintsDirectX("dxf_plan.png"));            // whole tokens only
+    CHECK(PlanMaps(Files({ { SourceMap::Normals, "a_nor_dx.png" } }), false, false).normalMapIsDirectX);
+    CHECK(!PlanMaps(Files({ { SourceMap::Normals, "a_nor_gl.png" } }), false, false).normalMapIsDirectX);
+    CHECK(!PlanMaps(Files({ { SourceMap::Diffuse, "a_dx.png" } }), false, false).normalMapIsDirectX);   // only the NORMAL map's name counts
+
+    Material m("m", ShadingModel::Lit);
+    CHECK(!m.GetNormalFlipY());
+    m.SetNormalFlipY(true);
+    CHECK(m.GetNormalFlipY() && m.GetProperties().dataChannels.w == 1.0f);
+    m.SetDataChannel(TextureSlot::Roughness, 2);                                           // the channels share the float4 but not the flag
+    CHECK(m.GetNormalFlipY() && m.GetDataChannel(TextureSlot::Roughness) == 2);
+    m.SetNormalFlipY(false);
+    CHECK(!m.GetNormalFlipY());
+}
+
+static void TestDataChannelsOfAMaterial()
+{
+    Material m("m", ShadingModel::Lit);
+    CHECK(m.GetDataChannel(TextureSlot::Roughness) == 0 && m.GetDataChannel(TextureSlot::Metallic) == 0 && m.GetDataChannel(TextureSlot::AmbientOcclusion) == 0);
+    m.SetDataChannel(TextureSlot::Roughness, 1);
+    m.SetDataChannel(TextureSlot::Metallic, 2);
+    m.SetDataChannel(TextureSlot::AmbientOcclusion, 3);
+    CHECK(m.GetDataChannel(TextureSlot::Roughness) == 1 && m.GetDataChannel(TextureSlot::Metallic) == 2 && m.GetDataChannel(TextureSlot::AmbientOcclusion) == 3);
+    const MaterialProperties& p = m.GetProperties();
+    CHECK(p.dataChannels.x == 1.0f && p.dataChannels.y == 2.0f && p.dataChannels.z == 3.0f && p.dataChannels.w == 0.0f);   // what the shader reads
+    m.SetDataChannel(TextureSlot::Metallic, 99);
+    CHECK(m.GetDataChannel(TextureSlot::Metallic) == 3);               // clamped
+    m.SetDataChannel(TextureSlot::Metallic, -4);
+    CHECK(m.GetDataChannel(TextureSlot::Metallic) == 0);
+    m.SetDataChannel(TextureSlot::Diffuse, 2);                         // a slot without a channel: ignored
+    CHECK(m.GetDataChannel(TextureSlot::Diffuse) == 0 && p.dataChannels.x == 1.0f);
+}
+
+int main()
+{
+    struct { const char* name; void (*fn)(); } tests[] = {
+        { "slots: one row per slot, row i == slot i == register ti", TestTableShape },
+        { "slots: names, HLSL names and defines are unique + valid", TestTableNamesAreUniqueAndValid },
+        { "slots: engine-wide registers never overlap them",        TestEngineRegistersStayClear },
+        { "slots: colours are sRGB, data is linear",                TestColourSpaceRule },
+        { "slots: mask bits",                                       TestMask },
+        { "slots: generated #defines",                              TestGeneratedDefines },
+        { "slots: generated HLSL declarations",                     TestGeneratedDeclarations },
+        { "slots: mask to string",                                  TestMaskToString },
+        { "material: mask follows the textures (set / replace / remove)", TestMaterialMaskFollowsTextures },
+        { "material: invalid slots are rejected",                   TestMaterialRejectsInvalidSlots },
+        { "material: mask never drifts (5000 random operations)",   TestMaterialMaskNeverDrifts },
+        { "material: texture -> mask -> #defines",                  TestMaterialToDefinesEndToEnd },
+        { "mips: sRGB conversion is exact and invertible",          TestSrgbConversion },
+        { "mips: level counts",                                     TestMipLevelCount },
+        { "mips: chain layout (square, non-square, odd sizes)",     TestMipChainLayout },
+        { "mips: sRGB averages light (checkerboard -> 188, data -> 128)", TestSrgbMipsAverageLight },
+        { "mips: alpha is never gamma-encoded",                     TestAlphaIsNeverGammaEncoded },
+        { "mips: uniform images do not drift",                      TestUniformImagesStayUniform },
+        { "mips: a flat normal map stays flat",                     TestFlatNormalMapSurvivesMips },
+        { "mips: sRGB mips are brighter than naive byte averages",  TestSrgbMipsAreBrighterThanNaive },
+        { "models: table, names, parse, only Lit is lit",           TestShadingModelTable },
+#ifdef SHADER_DIR
+        { "models: shader files exist and none is orphaned",        TestShaderFilesMatchTheTable },
+#endif
+        { "state: defaults and presets",                            TestRenderStateDefaultsAndPresets },
+        { "state: render queue is derived, explicit wins",          TestRenderQueueResolution },
+        { "state: depth write == the old pipeline rule",            TestDepthWriteResolution },
+        { "state: who takes part in the depth pre-pass",            TestDepthPrepassParticipation },
+        { "maps: separate maps, factors of 1 when the file has none", TestPlanSeparateMaps },
+        { "maps: the file's own factors are kept",                   TestPlanFactorsOfTheFileWin },
+        { "maps: glTF packed metallic-roughness (G, B) + occlusion",  TestPlanGltfPackedMetallicRoughness },
+        { "maps: FBX shininess is roughness by its name",            TestPlanFbxShininessIsRoughnessByName },
+        { "maps: occlusion fallbacks, specular, normals, extras",     TestPlanOcclusionFallbacksAndSpecular },
+        { "maps: name hints look at the file name only",              TestNameHints },
+        { "material: data channels reach the constant buffer",        TestDataChannelsOfAMaterial },
+        { "maps: DirectX style normal maps are recognised",           TestDirectXNormalMapsAreRecognised },
+        { "material: the shading model never changes",              TestMaterialModelIsFixed },
+        { "material: render state is the source of truth",          TestMaterialRenderStateIsTheSourceOfTruth },
+        { "material: factories produce the right model + state",    TestFactories },
+    };
+    for (auto& t : tests)
+    {
+        const int before = g_failed;
+        t.fn();
+        std::printf("%s  %s\n", g_failed == before ? "[ ok ]" : "[FAIL]", t.name);
+    }
+    std::printf("\n%s\n", g_failed == 0 ? "all material tests passed" : "SOME MATERIAL TESTS FAILED");
+    return g_failed == 0 ? 0 : 1;
+}

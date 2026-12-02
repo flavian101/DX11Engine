@@ -2,7 +2,7 @@
 #include "EditorLayer.h"
 #include "editor/ImGuiLayer.h"
 
-#include "Main.h"
+#include "app/Main.h"
 
 // The editor application: the engine's Application plus the things only an editor has.
 //   * the ImGui layer (top overlay) and the two Application hooks that put its frame around the panels

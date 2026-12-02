@@ -1,19 +1,19 @@
 #pragma once
-#include "Application.h"
+#include "app/Application.h"
 #include "renderer/ShaderCache.h"
-#include "picking/Ray.h"
-#include "models/ModelAsset.h"
-#include "models/ModelLoader.h"
-#include "utils/Mesh/Mesh.h"
+#include "scene/Ray.h"
+#include "assets/model/ModelAsset.h"
+#include "assets/model/ModelLoader.h"
+#include "resources/mesh/Mesh.h"
 #include "camera/Camera.h"
 #include "camera/CameraController.h"
-#include "Event/MouseEvent.h"
-#include "Event/ApplicationEvent.h"
-#include "Event/KeyEvent.h"
+#include "events/MouseEvent.h"
+#include "events/ApplicationEvent.h"
+#include "events/KeyEvent.h"
 
-#include "Core/LayerStack.h"
-#include <FrameTime.h>
-#include "Core/Input.h"
+#include "app/LayerStack.h"
+#include <app/FrameTime.h>
+#include "input/Input.h"
 
 #include "renderer/Renderer.h"
 

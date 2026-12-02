@@ -1,5 +1,5 @@
 #pragma once
-#include "utils/ConstantBufferTypes.h"
+#include "renderer/ConstantBufferTypes.h"
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
 #include <cstdint>
