@@ -12,16 +12,19 @@ runs gameplay systems (`GameRuntime`) and Stop puts the scene back; there is no 
 
 ## Build
 
-Requirements: Windows, Visual Studio with an MSVC that supports C++23, CMake 3.20
+Requirements: Windows, Visual Studio with an MSVC that supports C++23 (the "Desktop development with C++" workload), CMake 3.21
 or newer (3.26+ recommended: the Editor's asset copy is then incremental), Git.
 
 ```bash
 git clone https://github.com/flavian101/DX11Engine.git
 cd DX11Engine
 git submodule update --init --recursive    # ImGui follows the 'docking' branch of the fork (see .gitmodules)
-cmake -S . -B build -A x64                  # picks the newest Visual Studio; add -G "<generator>" to choose
-cmake --build build --config Release --target Editor
+cmake --preset vs2022                       # or vs2026 (CMake 4.2+), or ninja from a Developer PowerShell: see CMakePresets.json
+cmake --build --preset vs2022-release --target Editor
 ```
+
+Without presets: `cmake -S . -B build -A x64` picks the newest Visual Studio (add `-G "<generator>"` to choose), then
+`cmake --build build --config Release --target Editor`. The Visual Studio solution is `build/vs2022/DX11Engine.sln` (or `build/DX11Engine.sln`).
 
 You can also open the folder in Visual Studio ("Open a local folder") and let it configure CMake. After pulling a commit
 that moves a submodule, run the `git submodule update` line again.
@@ -59,10 +62,13 @@ when it is gone, it builds a small demo scene.
 Most of the engine's logic is tested without a GPU or a window:
 
 ```bash
-cmake -S . -B build -A x64 -DDXENGINE_BUILD_TESTS=ON
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+cmake --preset vs2022                              # the presets switch the tests on (-DDXENGINE_BUILD_TESTS=ON without presets)
+cmake --build --preset vs2022-release --target dx_tests
+ctest --preset vs2022-unit                         # the tests that need no GPU; vs2022-gpu runs the ones that need a D3D11 device
 ```
+
+One test is one file in `tests/` and one executable named after it (`scene_tests`); build just that one with `--target scene_tests`.
+Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_add_test(...)` line in `tests/CMakeLists.txt`.
 
 ## Layout
 

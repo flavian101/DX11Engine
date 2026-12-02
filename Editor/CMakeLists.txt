@@ -15,10 +15,7 @@ add_library(DXEngine::Editor ALIAS DXEngineEditor)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" PREFIX "src" FILES ${EDITOR_LIB_SOURCES})
 
 # src/ is the include root, so the headers are reached as  #include "editor/EditorContext.h"
-target_include_directories(DXEngineEditor PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    ${DXENGINE_VENDOR_DIR}/imgui
-)
+target_include_directories(DXEngineEditor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 target_link_libraries(DXEngineEditor
     PUBLIC
@@ -27,6 +24,8 @@ target_link_libraries(DXEngineEditor
       ImGuizmo
       comdlg32
 )
+
+dx_enable_pch(DXEngineEditor)
 
 set_target_properties(DXEngineEditor PROPERTIES FOLDER "Editor")
 
@@ -38,6 +37,7 @@ add_executable(Editor
 )
 
 target_link_libraries(Editor PRIVATE DXEngineEditor)
+dx_embed_windows_resources(Editor)
 
 # Copy what the editor needs next to the executable (multi-config safe): the engine's shaders and the sample assets (hundreds
 # of MB of textures and models). The engine finds them from there: see dx_stage_directory.

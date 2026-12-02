@@ -9,6 +9,7 @@ add_executable(Game
 )
 
 target_link_libraries(Game PRIVATE DXEngineCore)
+dx_embed_windows_resources(Game)
 
 # The engine finds its shaders at assets/shaders under the project root: the nearest folder above the exe (or the working
 # directory) that has assets/shaders (app/Main.h). Copy just the shaders next to the exe, which makes the exe's folder the root.

@@ -17,22 +17,23 @@ add_library(DXEngine ALIAS DXEngineCore)       # the name applications that are 
 # The IDE shows the same folders as the disk
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" PREFIX "src" FILES ${DXENGINE_SOURCES})
 
+# src/ is the include root, so a header is reached as  #include "scene/Scene.h"
+target_include_directories(DXEngineCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
 target_compile_definitions(DXEngineCore PUBLIC
     UNICODE
     _UNICODE
     _CRT_SECURE_NO_WARNINGS
+    # The diagnostics under #ifdef DX_DEBUG (D3D11 debug names, import logging) are on in Debug builds, as they were in the
+    # Visual Studio projects.
+    $<$<CONFIG:Debug>:DX_DEBUG>
+    $<$<NOT:$<CONFIG:Debug>>:DX_RELEASE>
 )
 
-target_include_directories(DXEngineCore PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    ${DXENGINE_VENDOR_DIR}/assimp/include
-    ${DXENGINE_VENDOR_DIR}/stb
-    ${DXENGINE_VENDOR_DIR}/tinyexr
-    ${DXENGINE_VENDOR_DIR}/entt/src
-)
-
+# assimp and meshoptimizer bring their own include folders; dx_vendor_headers is EnTT, stb and tinyexr (ThirdParty.cmake)
 target_link_libraries(DXEngineCore
     PUBLIC
+      dx_vendor_headers
       assimp
       meshoptimizer
 )
@@ -42,5 +43,7 @@ target_link_libraries(DXEngineCore
 if(WIN32)
     target_link_libraries(DXEngineCore PUBLIC d3d11 dxgi d3dcompiler dxguid ole32)
 endif()
+
+dx_enable_pch(DXEngineCore)
 
 set_target_properties(DXEngineCore PROPERTIES FOLDER "Engine")
