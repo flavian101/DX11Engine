@@ -29,13 +29,13 @@ that moves a submodule, run the `git submodule update` line again.
 The repository has no Visual Studio project files: CMake generates them (`cmake -S . -B build -A x64` writes
 `build/DX11Engine.sln`), so there is one build description to keep right.
 
-The Editor's post-build step copies `Editor/assets` (textures, models, **shaders**) next to the executable. Assets and
+The Editor's build copies `Editor/assets` (sample models and textures) and `DXEngine/assets/shaders` next to the executable. Assets and
 shaders are found under the **project root**: the nearest folder that has `assets/shaders`, looked for from the executable's
 folder upwards and then from the working directory upwards (`ProjectRoot`). The application makes it the working directory
 when it starts, so the Editor and the Game start the same way from Visual Studio, a shortcut or a terminal. The Editor watches the shader
 files (and the files they `#include`) under the root and rebuilds what depends on a saved one within about half a second; a compile
 error shows in the status bar and in Renderer > Shaders, and the old version keeps drawing until the file compiles. After a CMake build
-the root is the executable's folder, so edit the copy of a shader there (a build copies the original over it again). Scene files are stored relative to the root; save yours
+the root is the executable's folder, so edit the copy of a shader there (a build copies the original, `DXEngine/assets/shaders`, over it again). Scene files are stored relative to the root; save yours
 under `assets/scenes/` of the folder the Editor runs from (next to the executable after a CMake build; the copy step never
 deletes, but a clean build folder starts without them).
 The Editor starts with the scene file you last opened or saved (`last_scene` in `editor_prefs.ini`); before there is one, or
@@ -68,15 +68,20 @@ ctest --test-dir build -C Release --output-on-failure
 
 | Path | What |
 |---|---|
+| `DXEngine/src/app`, `input`, `events` | the application loop, layers, input and event types |
+| `DXEngine/src/platform/windows` | everything Win32: the window, the input backend, the resource script (icon) |
 | `DXEngine/src/RHI` | graphics device interface and the D3D11 backend |
 | `DXEngine/src/renderer` | frame context, render graph, passes, systems (extraction, lights, shadows), shader and resource caches |
-| `DXEngine/src/scene` | scene, entities, components, transform and animation systems |
-| `DXEngine/src/utils` | meshes, materials, texture slots, image loading |
-| `DXEngine/src/assets`, `models` | model import and the asset catalog |
-| `DXEngine/src/editor` | editor panels, GPU-free editor logic and the ImGui layer: the `DXEngineEditor` library (the engine, `DXEngineCore`, does not link ImGui) |
-| `Editor` | the editor application and its assets (`Editor/assets/shaders` holds the HLSL) |
+| `DXEngine/src/scene` | scene, entities, components, transform and animation systems, the picking ray |
+| `DXEngine/src/resources` | what the renderer draws with: meshes, materials, textures and image loading, shader programs |
+| `DXEngine/src/assets` | the asset catalog, the project root, model import (`assets/model`) |
+| `DXEngine/src/serialization` | the JSON model the scene files are written with |
+| `DXEngine/assets` | engine files every application needs: the HLSL (`shaders/`) and the icon |
+| `Editor/src/editor` | editor panels, GPU-free editor logic and the ImGui layer: the `DXEngineEditor` library (the engine, `DXEngineCore`, does not link ImGui) |
+| `Editor` | the editor application and its sample assets (`Editor/assets`: models, textures) |
 | `Game` | the smallest application on the engine: a generated forest (terrain + trees) to fly through, no UI, links `DXEngineCore` only (CMake only) |
-| `DXEngine/tests` | tests |
+| `tests` | tests, in folders that mirror the source tree (`tests/scene`, `tests/renderer`, ...) |
+| `cmake` | CMake modules: third-party libraries and helper functions |
 
 ## Contributing
 

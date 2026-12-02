@@ -1,6 +1,6 @@
 #pragma once
 #include "RHI/GraphicsDevice.h"
-#include "utils/material/Material.h"
+#include "resources/material/Material.h"
 #include <memory>
 #include <string>
 #include <vector>

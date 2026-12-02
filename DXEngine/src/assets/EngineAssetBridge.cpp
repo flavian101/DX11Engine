@@ -1,13 +1,13 @@
 #include "dxpch.h"
 #include "EngineAssetBridge.h"
-#include "models/ModelAsset.h"
+#include "assets/model/ModelAsset.h"
 #include "scene/Scene.h"
 #include "RHI/GraphicsDevice.h"
-#include "utils/AssetNames.h"
-#include "utils/ImageLoader.h"
-#include "utils/Mesh/Mesh.h"
-#include "utils/material/Material.h"
-#include "utils/material/MaterialSlots.h"
+#include "AssetNames.h"
+#include "resources/texture/ImageLoader.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/material/Material.h"
+#include "resources/material/MaterialSlots.h"
 #include <filesystem>
 
 namespace DXEngine

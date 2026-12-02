@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "ShadowPass.h"
 #include "RHI/GraphicsDevice.h"
-#include "utils/ConstantBufferTypes.h"
+#include "renderer/ConstantBufferTypes.h"
 
 namespace DXEngine
 {

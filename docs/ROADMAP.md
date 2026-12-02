@@ -22,8 +22,8 @@ Renderer              FrameContext + RenderGraph + passes                   rend
 RHI                   IGraphicsDevice, D3D11 backend                        RHI/
 ```
 
-CMake builds two libraries from this tree: `DXEngineCore` (everything but `src/editor/`: what a game links) and
-`DXEngineEditor` (`src/editor/`, the ImGui layer included; links the core + ImGui + ImGuizmo). `Game/` is a minimal
+CMake builds two libraries from this tree: `DXEngineCore` (everything under `DXEngine/src`: what a game links) and
+`DXEngineEditor` (`Editor/src/editor/`, the ImGui layer included; links the core + ImGui + ImGuizmo). `Game/` is a minimal
 application on the core alone.
 
 ### One frame
@@ -224,8 +224,8 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 ### D. Architecture
 | ID | Problem | Status |
 |---|---|---|
-| D1 | The editor (~38 files and the ImGui layer) lived in the engine library and `DXEngine.h` included editor headers, so a game build would have linked ImGui, ImGuizmo and `comdlg32`. | Fixed. `DXEngineEditor` holds `src/editor/` (the ImGui layer moved there: `editor/ImGuiLayer.h`, reached through `ImGuiLayer::Get()`); `Application` has neutral hooks (`OnUIFrameBegin/End`, `OnApplicationEvent`) and `EditorApp` fills them in. `Game.exe` has 0 ImGui symbols, `Editor.exe` 933 |
-| D2 | `DXEngine/tests/CMakeLists.txt` listed engine sources by hand, repeated per test target, so any file move touched many targets. | Fixed (every test links `DXEngineCore`; no engine source is listed in the tests file). Link-checked with a MinGW cross build, not yet built with MSVC |
+| D1 | The editor (~38 files and the ImGui layer) lived in the engine library and `DXEngine.h` included editor headers, so a game build would have linked ImGui, ImGuizmo and `comdlg32`. | Fixed. `DXEngineEditor` holds `Editor/src/editor/` (the ImGui layer moved there: `editor/ImGuiLayer.h`, reached through `ImGuiLayer::Get()`); `Application` has neutral hooks (`OnUIFrameBegin/End`, `OnApplicationEvent`) and `EditorApp` fills them in. `Game.exe` has 0 ImGui symbols, `Editor.exe` 933 |
+| D2 | `tests/CMakeLists.txt` listed engine sources by hand, repeated per test target, so any file move touched many targets. | Fixed (every test links `DXEngineCore`; no engine source is listed in the tests file). Link-checked with a MinGW cross build, not yet built with MSVC |
 | D3 | Components hold `shared_ptr<Mesh>` / `shared_ptr<Material>` and entities had no stable id: a scene could not be saved or loaded, and a prefab could not refer to an asset. | Fixed for scenes: entities have a `Uuid`; `SceneSerializer` + `EngineAssetBridge` save and load scenes (see "Scene files"). Components still hold `shared_ptr`s: the file format does not need handles, so that part of the plan is dropped until something needs it (a prefab or a script referring to an asset) |
 | D4 | The camera is not a component; its weighted behaviour-blending stack is more than a fly camera needs. | Open (P5) |
 | D5 | Play mode only hides the panels: there is no scene snapshot and restore, and no game layer separate from the editor. | Fixed in code and tests (P3c): `SceneSnapshot` (Play writes the scene into memory, Stop loads it back), `GameRuntime` / `IGameSystem` (gameplay that runs only while playing, on the live scene), `PlayMode`, `Editor::Play / Stop / Update`. The `Game` app runs the same `GameRuntime` from its first frame. **Still to check on a GPU** (see section 5) |
@@ -427,7 +427,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 
 ## 5. Verification status
 
-* GPU-free logic has tests (`DXEngine/tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render
+* GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render
   extraction, lights, clusters, shadows, materials, RHI types, editor logic, mesh optimizer, GPU timings, assets, asset
   catalog, skeleton, image decode.
 * The P1 build change (`DXEngineCore`, `dx_add_test`) was built end to end with a MinGW-w64 cross build of the real top-level

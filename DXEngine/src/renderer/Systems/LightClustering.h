@@ -1,5 +1,5 @@
 #pragma once
-#include "utils/ConstantBufferTypes.h"   // LightGPU, ClusterConstants
+#include "renderer/ConstantBufferTypes.h"   // LightGPU, ClusterConstants
 #include <DirectXMath.h>
 #include <cstdint>
 #include <vector>

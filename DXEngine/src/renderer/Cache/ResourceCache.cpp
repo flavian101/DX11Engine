@@ -1,8 +1,8 @@
 #include "dxpch.h"
 #include "ResourceCache.h"
-#include "utils/Mesh/Mesh.h"
-#include "utils/material/Material.h"
-#include "shaders/ShaderProgram.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/material/Material.h"
+#include "resources/shader/ShaderProgram.h"
 #include <sstream>
 
 namespace DXEngine

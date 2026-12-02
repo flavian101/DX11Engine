@@ -1,0 +1,933 @@
+#include "dxpch.h"
+#include "MeshResource.h"
+#include "TangentMath.h"
+#include "MeshOptimizer.h"
+#include <algorithm>
+#include <sstream>
+#include <cassert>
+#include "IndexData.h"
+#include "scene/Heightfield.h"
+
+namespace DXEngine
+{
+    // BoundingBox Implementation
+    DirectX::XMFLOAT3 BoundingBox::GetCenter() const
+    {
+        return DirectX::XMFLOAT3(
+            (min.x + max.x) * 0.5f,
+            (min.y + max.y) * 0.5f,
+            (min.z + max.z) * 0.5f
+        );
+    }
+
+    DirectX::XMFLOAT3 BoundingBox::GetExtents() const
+    {
+        return DirectX::XMFLOAT3(
+            (max.x - min.x) * 0.5f,
+            (max.y - min.y) * 0.5f,
+            (max.z - min.z) * 0.5f
+        );
+    }
+
+    void BoundingBox::GetCorners(DirectX::XMVECTOR corners[8]) const
+    {
+        using namespace DirectX;
+
+        // Load min and max into vectors
+        XMVECTOR vMin = XMLoadFloat3(&min);
+        XMVECTOR vMax = XMLoadFloat3(&max);
+
+        // Extract min/max components
+        float minX = XMVectorGetX(vMin);
+        float minY = XMVectorGetY(vMin);
+        float minZ = XMVectorGetZ(vMin);
+
+        float maxX = XMVectorGetX(vMax);
+        float maxY = XMVectorGetY(vMax);
+        float maxZ = XMVectorGetZ(vMax);
+
+        // Bottom face (y = minY)
+        corners[0] = XMVectorSet(minX, minY, minZ, 0.0f); // Left-bottom-near
+        corners[1] = XMVectorSet(maxX, minY, minZ, 0.0f); // Right-bottom-near
+        corners[2] = XMVectorSet(maxX, minY, maxZ, 0.0f); // Right-bottom-far
+        corners[3] = XMVectorSet(minX, minY, maxZ, 0.0f); // Left-bottom-far
+
+        // Top face (y = maxY)
+        corners[4] = XMVectorSet(minX, maxY, minZ, 0.0f); // Left-top-near
+        corners[5] = XMVectorSet(maxX, maxY, minZ, 0.0f); // Right-top-near
+        corners[6] = XMVectorSet(maxX, maxY, maxZ, 0.0f); // Right-top-far
+        corners[7] = XMVectorSet(minX, maxY, maxZ, 0.0f); // Left-top-far
+    }
+
+    float BoundingBox::GetRadius() const
+    {
+        DirectX::XMFLOAT3 extents = GetExtents();
+        return sqrtf(extents.x * extents.x + extents.y * extents.y + extents.z * extents.z);
+    }
+
+    void BoundingBox::Expand(const DirectX::XMFLOAT3& point)
+    {
+        min.x = std::min(min.x, point.x);
+        min.y = std::min(min.y, point.y);
+        min.z = std::min(min.z, point.z);
+        max.x = std::max(max.x, point.x);
+        max.y = std::max(max.y, point.y);
+        max.z = std::max(max.z, point.z);
+    }
+
+    void BoundingBox::Expand(const BoundingBox& other)
+    {
+        Expand(other.min);
+        Expand(other.max);
+    }
+
+    bool BoundingBox::Contains(const DirectX::XMFLOAT3& point) const
+    {
+        return point.x >= min.x && point.x <= max.x &&
+            point.y >= min.y && point.y <= max.y &&
+            point.z >= min.z && point.z <= max.z;
+    }
+
+    bool BoundingBox::Intersects(const BoundingBox& other) const
+    {
+        return !(other.min.x > max.x || other.max.x < min.x ||
+            other.min.y > max.y || other.max.y < min.y ||
+            other.min.z > max.z || other.max.z < min.z);
+    }
+
+    // BoundingSphere Implementation
+    bool BoundingSphere::Contains(const DirectX::XMFLOAT3& point) const
+    {
+        float dx = point.x - center.x;
+        float dy = point.y - center.y;
+        float dz = point.z - center.z;
+        float distanceSquared = dx * dx + dy * dy + dz * dz;
+        return distanceSquared <= radius * radius;
+    }
+
+    bool BoundingSphere::Intersects(const BoundingSphere& other) const
+    {
+        float dx = center.x - other.center.x;
+        float dy = center.y - other.center.y;
+        float dz = center.z - other.center.z;
+        float distanceSquared = dx * dx + dy * dy + dz * dz;
+        float radiusSum = radius + other.radius;
+        return distanceSquared <= radiusSum * radiusSum;
+    }
+
+    bool BoundingSphere::Intersects(const BoundingBox& box) const
+    {
+        // Find closest point on box to sphere center
+        DirectX::XMFLOAT3 closest;
+        closest.x = std::max(box.min.x, std::min(center.x, box.max.x));
+        closest.y = std::max(box.min.y, std::min(center.y, box.max.y));
+        closest.z = std::max(box.min.z, std::min(center.z, box.max.z));
+
+        return Contains(closest);
+    }
+
+    // MeshResource Implementation
+    void MeshResource::SetVertexData(std::unique_ptr<VertexData> vertexData)
+    {
+        m_VertexData = std::move(vertexData);
+        // Recompute the bounds NOW. They used to be only invalidated, and nothing recomputed them for the
+        // procedural meshes (cube, sphere, plane, quad, cylinder): an empty box and a radius-0 sphere, so
+        // frustum culling treated them as single points and picking could never hit them. (Only the model
+        // importer called GenerateBounds().)
+        ComputeBounds();
+        OnDataChanged();
+    }
+
+    void MeshResource::SetIndexData(std::unique_ptr<IndexData> indexData)
+    {
+        m_IndexData = std::move(indexData);
+        OnDataChanged();
+    }
+
+    void MeshResource::AddSubMesh(const SubMesh& submesh)
+    {
+        m_SubMeshes.push_back(submesh);
+    }
+
+    void MeshResource::AddSubMesh(const std::string& name, uint32_t indexStart, uint32_t indexCount, uint32_t materialIndex)
+    {
+        SubMesh submesh(name, indexStart, indexCount, 0, 0, materialIndex);
+        AddSubMesh(submesh);
+    }
+
+    void MeshResource::ComputeBounds()
+    {
+        if (!m_VertexData || m_VertexData->GetVertexCount() == 0)
+        {
+            m_BoundingBox = BoundingBox();
+            m_BoundingSphere = BoundingSphere();
+            m_BoundsDirty = false;
+            return;
+        }
+
+        const VertexLayout& layout = m_VertexData->GetLayout();
+        const RHI::VertexAttribute* posAttr = layout.FindAttribute(RHI::VertexAttributeType::Position);
+
+        if (!posAttr)
+        {
+            m_BoundingBox = BoundingBox();
+            m_BoundingSphere = BoundingSphere();
+            m_BoundsDirty = false;
+            return;
+        }
+
+        // Initialize bounds with first vertex
+        auto firstPos = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(0, RHI::VertexAttributeType::Position);
+        m_BoundingBox = BoundingBox(firstPos, firstPos);
+
+        // Expand bounds with all vertices
+        for (size_t i = 1; i < m_VertexData->GetVertexCount(); ++i)
+        {
+            auto pos = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i, RHI::VertexAttributeType::Position);
+            m_BoundingBox.Expand(pos);
+        }
+
+        // Compute bounding sphere
+        DirectX::XMFLOAT3 center = m_BoundingBox.GetCenter();
+        float maxRadiusSquared = 0.0f;
+
+        for (size_t i = 0; i < m_VertexData->GetVertexCount(); ++i)
+        {
+            auto pos = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i, RHI::VertexAttributeType::Position);
+            float dx = pos.x - center.x;
+            float dy = pos.y - center.y;
+            float dz = pos.z - center.z;
+            float radiusSquared = dx * dx + dy * dy + dz * dz;
+            maxRadiusSquared = std::max(maxRadiusSquared, radiusSquared);
+        }
+
+        m_BoundingSphere = BoundingSphere(center, sqrtf(maxRadiusSquared));
+        m_BoundsDirty = false;
+
+        OnBoundsChanged();
+    }
+
+    void MeshResource::SetBounds(const BoundingBox& box, const BoundingSphere& sphere)
+    {
+        m_BoundingBox = box;
+        m_BoundingSphere = sphere;
+        m_BoundsDirty = false;
+        OnBoundsChanged();
+    }
+
+    bool MeshResource::IsValid() const
+    {
+        if (!m_VertexData || m_VertexData->GetVertexCount() == 0)
+            return false;
+
+        if (!m_VertexData->IsValid())
+            return false;
+
+        // Check submeshes are valid
+        for (const auto& submesh : m_SubMeshes)
+        {
+            if (m_IndexData)
+            {
+                if (submesh.indexStart + submesh.indexCount > m_IndexData->GetIndexCount())
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    void MeshResource::GenerateNormals()
+    {
+        if (!m_VertexData || !m_IndexData)
+            return;
+
+        const VertexLayout& layout = m_VertexData->GetLayout();
+        if (!layout.HasAttribute(RHI::VertexAttributeType::Position) ||
+            !layout.HasAttribute(RHI::VertexAttributeType::Normal))
+            return;
+
+        // Zero out existing normals
+        DirectX::XMFLOAT3 zeroNormal(0.0f, 0.0f, 0.0f);
+        for (size_t i = 0; i < m_VertexData->GetVertexCount(); ++i)
+        {
+            m_VertexData->SetAttribute(i, RHI::VertexAttributeType::Normal, zeroNormal);
+        }
+
+        // Calculate face normals and accumulate
+        size_t indexCount = m_IndexData->GetIndexCount();
+        for (size_t i = 0; i < indexCount; i += 3)
+        {
+            uint32_t i0 = m_IndexData->GetIndex(i);
+            uint32_t i1 = m_IndexData->GetIndex(i + 1);
+            uint32_t i2 = m_IndexData->GetIndex(i + 2);
+
+            auto p0 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i0, RHI::VertexAttributeType::Position);
+            auto p1 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i1, RHI::VertexAttributeType::Position);
+            auto p2 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i2, RHI::VertexAttributeType::Position);
+
+            // Calculate face normal
+            DirectX::XMVECTOR v0 = DirectX::XMLoadFloat3(&p0);
+            DirectX::XMVECTOR v1 = DirectX::XMLoadFloat3(&p1);
+            DirectX::XMVECTOR v2 = DirectX::XMLoadFloat3(&p2);
+
+            DirectX::XMVECTOR edge1 = DirectX::XMVectorSubtract(v1, v0);
+            DirectX::XMVECTOR edge2 = DirectX::XMVectorSubtract(v2, v0);
+            DirectX::XMVECTOR normal = DirectX::XMVector3Cross(edge1, edge2);
+
+            DirectX::XMFLOAT3 faceNormal;
+            DirectX::XMStoreFloat3(&faceNormal, normal);
+
+            // Accumulate to vertex normals
+            auto n0 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i0, RHI::VertexAttributeType::Normal);
+            auto n1 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i1, RHI::VertexAttributeType::Normal);
+            auto n2 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i2, RHI::VertexAttributeType::Normal);
+
+            n0.x += faceNormal.x; n0.y += faceNormal.y; n0.z += faceNormal.z;
+            n1.x += faceNormal.x; n1.y += faceNormal.y; n1.z += faceNormal.z;
+            n2.x += faceNormal.x; n2.y += faceNormal.y; n2.z += faceNormal.z;
+
+            m_VertexData->SetAttribute(i0, RHI::VertexAttributeType::Normal, n0);
+            m_VertexData->SetAttribute(i1, RHI::VertexAttributeType::Normal, n1);
+            m_VertexData->SetAttribute(i2, RHI::VertexAttributeType::Normal, n2);
+        }
+
+        // Normalize all normals
+        for (size_t i = 0; i < m_VertexData->GetVertexCount(); ++i)
+        {
+            auto normal = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i, RHI::VertexAttributeType::Normal);
+            DirectX::XMVECTOR normalVec = DirectX::XMLoadFloat3(&normal);
+            normalVec = DirectX::XMVector3Normalize(normalVec);
+            DirectX::XMStoreFloat3(&normal, normalVec);
+            m_VertexData->SetAttribute(i, RHI::VertexAttributeType::Normal, normal);
+        }
+
+        OnDataChanged();
+    }
+
+    void MeshResource::GenerateTangents()
+    {
+        if (!m_VertexData || !m_IndexData)
+            return;
+
+        const VertexLayout& layout = m_VertexData->GetLayout();
+        if (!layout.HasAttribute(RHI::VertexAttributeType::Position) ||
+            !layout.HasAttribute(RHI::VertexAttributeType::Normal) ||
+            !layout.HasAttribute(RHI::VertexAttributeType::Tangent) ||
+            !layout.HasAttribute(RHI::VertexAttributeType::TexCoord0))
+            return;
+
+        size_t vertexCount = m_VertexData->GetVertexCount();
+
+        // Initialize tangent vectors
+        std::vector<DirectX::XMFLOAT3> tangents(vertexCount, DirectX::XMFLOAT3(0.0f, 0.0f, 0.0f));
+        std::vector<DirectX::XMFLOAT3> bitangents(vertexCount, DirectX::XMFLOAT3(0.0f, 0.0f, 0.0f));
+
+        // Calculate tangents using Lengyel's method
+        size_t indexCount = m_IndexData->GetIndexCount();
+        for (size_t i = 0; i < indexCount; i += 3)
+        {
+            uint32_t i0 = m_IndexData->GetIndex(i);
+            uint32_t i1 = m_IndexData->GetIndex(i + 1);
+            uint32_t i2 = m_IndexData->GetIndex(i + 2);
+
+            auto p0 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i0, RHI::VertexAttributeType::Position);
+            auto p1 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i1, RHI::VertexAttributeType::Position);
+            auto p2 = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i2, RHI::VertexAttributeType::Position);
+
+            auto uv0 = m_VertexData->GetAttribute<DirectX::XMFLOAT2>(i0, RHI::VertexAttributeType::TexCoord0);
+            auto uv1 = m_VertexData->GetAttribute<DirectX::XMFLOAT2>(i1, RHI::VertexAttributeType::TexCoord0);
+            auto uv2 = m_VertexData->GetAttribute<DirectX::XMFLOAT2>(i2, RHI::VertexAttributeType::TexCoord0);
+
+            DirectX::XMFLOAT3 edge1(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
+            DirectX::XMFLOAT3 edge2(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
+
+            DirectX::XMFLOAT2 deltaUV1(uv1.x - uv0.x, uv1.y - uv0.y);
+            DirectX::XMFLOAT2 deltaUV2(uv2.x - uv0.x, uv2.y - uv0.y);
+
+            const float determinant = deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y;
+            if (std::fabs(determinant) < 1e-12f)
+                continue;                                   // collapsed UVs give no direction (and 1/0 would poison the vertex with NaN)
+            float f = 1.0f / determinant;
+
+            DirectX::XMFLOAT3 tangent(
+                f * (deltaUV2.y * edge1.x - deltaUV1.y * edge2.x),
+                f * (deltaUV2.y * edge1.y - deltaUV1.y * edge2.y),
+                f * (deltaUV2.y * edge1.z - deltaUV1.y * edge2.z)
+            );
+
+            // +Y of an OpenGL normal map is UP in the image = decreasing v (see TangentMath.h): the bitangent is -dP/dv
+            DirectX::XMFLOAT3 bitangent(
+                -f * (-deltaUV2.x * edge1.x + deltaUV1.x * edge2.x),
+                -f * (-deltaUV2.x * edge1.y + deltaUV1.x * edge2.y),
+                -f * (-deltaUV2.x * edge1.z + deltaUV1.x * edge2.z)
+            );
+
+            // Accumulate tangents
+            tangents[i0].x += tangent.x; tangents[i0].y += tangent.y; tangents[i0].z += tangent.z;
+            tangents[i1].x += tangent.x; tangents[i1].y += tangent.y; tangents[i1].z += tangent.z;
+            tangents[i2].x += tangent.x; tangents[i2].y += tangent.y; tangents[i2].z += tangent.z;
+
+            bitangents[i0].x += bitangent.x; bitangents[i0].y += bitangent.y; bitangents[i0].z += bitangent.z;
+            bitangents[i1].x += bitangent.x; bitangents[i1].y += bitangent.y; bitangents[i1].z += bitangent.z;
+            bitangents[i2].x += bitangent.x; bitangents[i2].y += bitangent.y; bitangents[i2].z += bitangent.z;
+        }
+
+        // Orthogonalize and normalize tangents
+        for (size_t i = 0; i < vertexCount; ++i)
+        {
+            auto normal = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i, RHI::VertexAttributeType::Normal);
+
+            DirectX::XMVECTOR n = DirectX::XMLoadFloat3(&normal);
+            DirectX::XMVECTOR t = DirectX::XMLoadFloat3(&tangents[i]);
+            DirectX::XMVECTOR b = DirectX::XMLoadFloat3(&bitangents[i]);
+
+            // Gram-Schmidt orthogonalize
+            t = DirectX::XMVectorSubtract(t, DirectX::XMVectorMultiply(n, DirectX::XMVector3Dot(n, t)));
+
+            DirectX::XMFLOAT3 t3, b3;
+            if (DirectX::XMVectorGetX(DirectX::XMVector3LengthSq(t)) < 1e-20f)
+            {
+                t3 = TangentMath::AnyPerpendicular(normal);   // no usable UV direction at this vertex: any frame is better than NaN
+                b3 = { 0.0f, 0.0f, 0.0f };
+                DirectX::XMStoreFloat3(&b3, DirectX::XMVector3Cross(n, DirectX::XMLoadFloat3(&t3)));
+            }
+            else
+            {
+                DirectX::XMStoreFloat3(&t3, DirectX::XMVector3Normalize(t));
+                DirectX::XMStoreFloat3(&b3, b);
+            }
+
+            DirectX::XMFLOAT4 finalTangent(t3.x, t3.y, t3.z, TangentMath::Handedness(normal, t3, b3));
+
+            m_VertexData->SetAttribute(i, RHI::VertexAttributeType::Tangent, finalTangent);
+        }
+
+        OnDataChanged();
+    }
+
+    void MeshResource::GenerateBounds()
+    {
+        ComputeBounds();
+    }
+
+    bool MeshResource::OptimizeForRendering()
+    {
+        if (!m_IndexData || !m_VertexData || m_IndexData->GetIndexCount() == 0)
+            return false;
+
+        const size_t vertexCount = m_VertexData->GetVertexCount();
+        bool changed = false;
+
+        // 1) triangle order, for the GPU's vertex cache
+        if (m_SubMeshes.empty())
+        {
+            changed = m_IndexData->OptimizeForCache(vertexCount);
+        }
+        else
+        {
+            // a triangle must stay inside its own submesh: it carries the material
+            for (const SubMesh& submesh : m_SubMeshes)
+                changed |= m_IndexData->OptimizeForCache(vertexCount, submesh.indexStart, submesh.indexCount);
+        }
+
+        // 2) vertex order, so the GPU reads vertex memory front to back (after 1: it follows the new triangle order)
+        const size_t indexCount = m_IndexData->GetIndexCount();
+        std::vector<uint32_t> indices(indexCount);
+        for (size_t i = 0; i < indexCount; ++i)
+            indices[i] = m_IndexData->GetIndex(i);
+
+        std::vector<uint32_t> remap;
+        const size_t remaining = MeshOpt::BuildVertexFetchRemap(indices.data(), indexCount, vertexCount, remap);
+        if (remaining > 0)
+        {
+            bool moved = remaining != vertexCount;
+            for (size_t v = 0; v < remap.size() && !moved; ++v)
+                moved = remap[v] != v;
+            if (moved)
+            {
+                for (size_t i = 0; i < indexCount; ++i)
+                    m_IndexData->SetIndex(i, indices[i]);
+                m_VertexData->Remap(remap, remaining);
+
+                // the vertex range of a submesh follows its (absolute) indices
+                for (SubMesh& submesh : m_SubMeshes)
+                {
+                    uint32_t lowest = UINT32_MAX, highest = 0;
+                    const size_t end = std::min<size_t>(size_t(submesh.indexStart) + submesh.indexCount, indexCount);
+                    for (size_t i = submesh.indexStart; i < end; ++i)
+                    {
+                        lowest = std::min(lowest, indices[i]);
+                        highest = std::max(highest, indices[i]);
+                    }
+                    submesh.vertexStart = lowest == UINT32_MAX ? 0 : lowest;
+                    submesh.vertexCount = lowest == UINT32_MAX ? 0 : highest - lowest + 1;
+                }
+
+                if (remaining != vertexCount)
+                    ComputeBounds();                     // vertices nobody used are gone: the box may be smaller
+                changed = true;
+            }
+        }
+
+        if (changed)
+            OnDataChanged();
+        return changed;
+    }
+
+    size_t MeshResource::GetMemoryUsage() const
+    {
+        size_t usage = 0;
+
+        if (m_VertexData)
+        {
+            for (const auto& attr : m_VertexData->GetLayout().GetAttributes())
+            {
+                usage += m_VertexData->GetDataSize(attr.Slot);
+            }
+        }
+
+        if (m_IndexData)
+        {
+            usage += m_IndexData->GetDataSize();
+        }
+
+        usage += m_SubMeshes.size() * sizeof(SubMesh);
+
+        return usage;
+    }
+
+    std::string MeshResource::GetDebugInfo() const
+    {
+        std::ostringstream oss;
+        oss << "MeshResource: " << m_Name << "\n";
+        oss << "Vertices: " << (m_VertexData ? m_VertexData->GetVertexCount() : 0) << "\n";
+        oss << "Indices: " << (m_IndexData ? m_IndexData->GetIndexCount() : 0) << "\n";
+        oss << "Submeshes: " << m_SubMeshes.size() << "\n";
+        oss << "Topology: " << static_cast<int>(m_Topology) << "\n";
+        oss << "Memory: " << GetMemoryUsage() << " bytes\n";
+
+        if (m_VertexData)
+        {
+            oss << "Layout:\n" << m_VertexData->GetLayout().GetDebugString();
+        }
+
+        return oss.str();
+    }
+
+    void MeshResource::InvalidateBounds()
+    {
+        m_BoundsDirty = true;
+    }
+
+    // Factory methods
+    std::unique_ptr<MeshResource> MeshResource::CreateQuad(const std::string& name, float width, float height)
+    {
+        auto layout = VertexLayout::CreateLit();
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(4);
+
+        float halfWidth = width * 0.5f;
+        float halfHeight = height * 0.5f;
+
+        // Positions
+        vertexData->SetAttribute(0, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(-halfWidth, -halfHeight, 0.0f));
+        vertexData->SetAttribute(1, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(halfWidth, -halfHeight, 0.0f));
+        vertexData->SetAttribute(2, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(halfWidth, halfHeight, 0.0f));
+        vertexData->SetAttribute(3, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(-halfWidth, halfHeight, 0.0f));
+
+        // Normals
+        DirectX::XMFLOAT3 normal(0.0f, 0.0f, 1.0f);
+        for (int i = 0; i < 4; ++i)
+        {
+            vertexData->SetAttribute(i, RHI::VertexAttributeType::Normal, normal);
+        }
+
+        // Texture coordinates
+        vertexData->SetAttribute(0, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(0.0f, 1.0f));
+        vertexData->SetAttribute(1, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(1.0f, 1.0f));
+        vertexData->SetAttribute(2, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(1.0f, 0.0f));
+        vertexData->SetAttribute(3, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(0.0f, 0.0f));
+
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt16);
+        indexData->AddTriangle(0, 1, 2);
+        indexData->AddTriangle(2, 3, 0);
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        // Tangents are what make a NORMAL MAP work: with no tangent attribute the shader skips the normal map.
+        resource->GenerateTangents();
+
+        return resource;
+    }
+   
+    std::unique_ptr<MeshResource> MeshResource::CreateCube(const std::string& name, float size)
+    {
+        auto layout = VertexLayout::CreateLit();
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(24); // 6 faces * 4 vertices per face
+
+        float half = size * 0.5f;
+
+        // Cube vertices (6 faces, 4 vertices each)
+        DirectX::XMFLOAT3 positions[24] = {
+            // Front face
+            {-half, -half,  half}, { half, -half,  half}, { half,  half,  half}, {-half,  half,  half},
+            // Back face
+            { half, -half, -half}, {-half, -half, -half}, {-half,  half, -half}, { half,  half, -half},
+            // Left face
+            {-half, -half, -half}, {-half, -half,  half}, {-half,  half,  half}, {-half,  half, -half},
+            // Right face
+            { half, -half,  half}, { half, -half, -half}, { half,  half, -half}, { half,  half,  half},
+            // Top face
+            {-half,  half,  half}, { half,  half,  half}, { half,  half, -half}, {-half,  half, -half},
+            // Bottom face
+            {-half, -half, -half}, { half, -half, -half}, { half, -half,  half}, {-half, -half,  half}
+        };
+
+        DirectX::XMFLOAT3 normals[24] = {
+            // Front face
+            {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1},
+            // Back face
+            {0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1},
+            // Left face
+            {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0},
+            // Right face
+            {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0},
+            // Top face
+            {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0},
+            // Bottom face
+            {0, -1, 0}, {0, -1, 0}, {0, -1, 0}, {0, -1, 0}
+        };
+
+        DirectX::XMFLOAT2 texCoords[4] = {
+            {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}
+        };
+
+        // Set vertex data
+        for (int i = 0; i < 24; ++i)
+        {
+            vertexData->SetAttribute(i, RHI::VertexAttributeType::Position, positions[i]);
+            vertexData->SetAttribute(i, RHI::VertexAttributeType::Normal, normals[i]);
+            vertexData->SetAttribute(i, RHI::VertexAttributeType::TexCoord0, texCoords[i % 4]);
+        }
+
+        // Create indices (6 faces * 2 triangles * 3 vertices = 36 indices)
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt16);
+        for (uint16_t face = 0; face < 6; ++face)
+        {
+            uint16_t offset = face * 4;
+            indexData->AddTriangle(offset + 0, offset + 1, offset + 2);
+            indexData->AddTriangle(offset + 2, offset + 3, offset + 0);
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        // Tangents are what make a NORMAL MAP work: with no tangent attribute the shader skips the normal map.
+        resource->GenerateTangents();
+
+        return resource;
+    }
+
+    std::unique_ptr<MeshResource> MeshResource::CreateSphere(const std::string& name, float radius, uint32_t segments)
+    {
+        auto layout = VertexLayout::CreateLit();
+
+        uint32_t rings = segments / 2;
+        uint32_t vertexCount = (rings + 1) * (segments + 1);
+
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(vertexCount);
+
+        // Generate vertices
+        uint32_t vertexIndex = 0;
+        for (uint32_t ring = 0; ring <= rings; ++ring)
+        {
+            float phi = static_cast<float>(ring) / rings * DirectX::XM_PI;
+            float y = radius * cosf(phi);
+            float ringRadius = radius * sinf(phi);
+
+            for (uint32_t segment = 0; segment <= segments; ++segment)
+            {
+                float theta = static_cast<float>(segment) / segments * DirectX::XM_2PI;
+                float x = ringRadius * cosf(theta);
+                float z = ringRadius * sinf(theta);
+
+                DirectX::XMFLOAT3 position(x, y, z);
+                DirectX::XMFLOAT3 normal = position;
+                DirectX::XMStoreFloat3(&normal, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&normal)));
+
+                DirectX::XMFLOAT2 texCoord(
+                    static_cast<float>(segment) / segments,
+                    static_cast<float>(ring) / rings
+                );
+
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, position);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, texCoord);
+
+                ++vertexIndex;
+            }
+        }
+
+        // Generate indices
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        for (uint32_t ring = 0; ring < rings; ++ring)
+        {
+            for (uint32_t segment = 0; segment < segments; ++segment)
+            {
+                uint32_t current = ring * (segments + 1) + segment;
+                uint32_t next = current + segments + 1;
+
+                // Clockwise seen from OUTSIDE the sphere, like every other mesh (cube, plane, imported
+                // models after ConvertToLeftHanded) and like D3D's default FrontCounterClockwise = FALSE.
+                // The order used to be the opposite, so a sphere showed its far inner wall with Cull::Back
+                // and the sky sphere (Cull::Front) had all its visible inside faces culled.
+                indexData->AddTriangle(current, current + 1, next);
+                indexData->AddTriangle(current + 1, next + 1, next);
+            }
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        // Tangents are what make a NORMAL MAP work: with no tangent attribute the shader skips the normal map.
+        resource->GenerateTangents();
+
+        return resource;
+    }
+
+    std::unique_ptr<MeshResource> MeshResource::CreateCylinder(const std::string& name, float radius, float height, uint32_t segments)
+    {
+        auto layout = VertexLayout::CreateLit();
+
+        // Vertices: 2 cap centres, 2 side rings (their normals point outwards) and 2 cap rings (their normals point
+        // along -Y / +Y). The caps need rings of their own: sharing the side ring would shade a cap with the SIDE normals.
+        // (This used to allocate (segments + 1) * 4 vertices, write only 2 + 2 * (segments + 1) of them, and build the
+        // caps from the side ring.)
+        uint32_t vertexCount = 2 + (segments + 1) * 4;
+
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(vertexCount);
+
+        float halfHeight = height * 0.5f;
+        uint32_t vertexIndex = 0;
+
+        // Bottom cap center
+        vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(0.0f, -halfHeight, 0.0f));
+        vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, DirectX::XMFLOAT3(0.0f, -1.0f, 0.0f));
+        vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(0.5f, 0.5f));
+        ++vertexIndex;
+
+        // Top cap center
+        vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(0.0f, halfHeight, 0.0f));
+        vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, DirectX::XMFLOAT3(0.0f, 1.0f, 0.0f));
+        vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(0.5f, 0.5f));
+        ++vertexIndex;
+
+        // Side vertices (bottom and top rings)
+        for (uint32_t segment = 0; segment <= segments; ++segment)
+        {
+            float theta = static_cast<float>(segment) / segments * DirectX::XM_2PI;
+            float x = radius * cosf(theta);
+            float z = radius * sinf(theta);
+
+            DirectX::XMFLOAT3 normal(x / radius, 0.0f, z / radius);
+            DirectX::XMFLOAT2 texCoord(static_cast<float>(segment) / segments, 0.0f);
+
+            // Bottom ring
+            vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(x, -halfHeight, z));
+            vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+            vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, texCoord);
+            ++vertexIndex;
+
+            // Top ring
+            texCoord.y = 1.0f;
+            vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(x, halfHeight, z));
+            vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+            vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, texCoord);
+            ++vertexIndex;
+        }
+
+        // Cap rings: a planar disc mapping for the texture coordinates
+        const uint32_t bottomCapBase = vertexIndex;
+        const uint32_t topCapBase    = bottomCapBase + segments + 1;
+        for (uint32_t cap = 0; cap < 2; ++cap)
+        {
+            const bool  top = (cap == 1);
+            const float y   = top ? halfHeight : -halfHeight;
+            const DirectX::XMFLOAT3 normal(0.0f, top ? 1.0f : -1.0f, 0.0f);
+            for (uint32_t segment = 0; segment <= segments; ++segment)
+            {
+                const float theta = static_cast<float>(segment) / segments * DirectX::XM_2PI;
+                const float c = cosf(theta);
+                const float sn = sinf(theta);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(radius * c, y, radius * sn));
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(0.5f + 0.5f * c, 0.5f + 0.5f * sn));
+                ++vertexIndex;
+            }
+        }
+
+        // Generate indices
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+
+        // Side faces
+        for (uint32_t segment = 0; segment < segments; ++segment)
+        {
+            uint32_t bottomCurrent = 2 + segment * 2;
+            uint32_t topCurrent = bottomCurrent + 1;
+            uint32_t bottomNext = bottomCurrent + 2;
+            uint32_t topNext = topCurrent + 2;
+
+            indexData->AddTriangle(bottomCurrent, topCurrent, bottomNext);
+            indexData->AddTriangle(bottomNext, topCurrent, topNext);
+        }
+
+        // Bottom cap (triangle fan)
+        for (uint32_t segment = 0; segment < segments; ++segment)
+        {
+            uint32_t current = bottomCapBase + segment;
+            uint32_t next = current + 1;
+            indexData->AddTriangle(0, next, current); // Note: reversed winding for bottom face
+        }
+
+        // Top cap (triangle fan)
+        for (uint32_t segment = 0; segment < segments; ++segment)
+        {
+            uint32_t current = topCapBase + segment;
+            uint32_t next = current + 1;
+            indexData->AddTriangle(1, current, next);
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        // Tangents are what make a NORMAL MAP work: with no tangent attribute the shader skips the normal map.
+        resource->GenerateTangents();
+
+        return resource;
+    }
+
+    std::unique_ptr<MeshResource> MeshResource::CreatePlane(const std::string& name, float width, float depth, uint32_t widthSegments, uint32_t depthSegments)
+    {
+        auto layout = VertexLayout::CreateLit();
+
+        uint32_t vertexCount = (widthSegments + 1) * (depthSegments + 1);
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(vertexCount);
+
+        float halfWidth = width * 0.5f;
+        float halfDepth = depth * 0.5f;
+
+        // Generate vertices
+        uint32_t vertexIndex = 0;
+        for (uint32_t z = 0; z <= depthSegments; ++z)
+        {
+            for (uint32_t x = 0; x <= widthSegments; ++x)
+            {
+                float px = (static_cast<float>(x) / widthSegments - 0.5f) * width;
+                float pz = (static_cast<float>(z) / depthSegments - 0.5f) * depth;
+
+                DirectX::XMFLOAT3 position(px, 0.0f, pz);
+                DirectX::XMFLOAT3 normal(0.0f, 1.0f, 0.0f);
+                DirectX::XMFLOAT2 texCoord(
+                    static_cast<float>(x) / widthSegments,
+                    static_cast<float>(z) / depthSegments
+                );
+
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, position);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, texCoord);
+
+                ++vertexIndex;
+            }
+        }
+
+        // Generate indices
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        for (uint32_t z = 0; z < depthSegments; ++z)
+        {
+            for (uint32_t x = 0; x < widthSegments; ++x)
+            {
+                uint32_t topLeft = z * (widthSegments + 1) + x;
+                uint32_t topRight = topLeft + 1;
+                uint32_t bottomLeft = topLeft + (widthSegments + 1);
+                uint32_t bottomRight = bottomLeft + 1;
+
+                indexData->AddTriangle(topLeft, bottomLeft, topRight);
+                indexData->AddTriangle(topRight, bottomLeft, bottomRight);
+            }
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        // Tangents are what make a NORMAL MAP work: with no tangent attribute the shader skips the normal map.
+        resource->GenerateTangents();
+
+        return resource;
+    }
+
+    std::unique_ptr<MeshResource> MeshResource::CreateTerrain(const std::string& name, const Heightfield& heightfield, float uvRepeat)
+    {
+        auto layout = VertexLayout::CreateLit();
+
+        const uint32_t columns = heightfield.Columns();
+        const uint32_t rows = heightfield.Rows();
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(columns * rows);
+
+        // one vertex per sample; row-major, so the vertex of (column, row) is row * columns + column (same order as CreatePlane)
+        uint32_t vertexIndex = 0;
+        for (uint32_t row = 0; row < rows; ++row)
+        {
+            for (uint32_t column = 0; column < columns; ++column)
+            {
+                const float x = heightfield.SampleX(column);
+                const float z = heightfield.SampleZ(row);
+
+                DirectX::XMFLOAT3 normal;
+                heightfield.NormalAt(x, z, normal.x, normal.y, normal.z);
+
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(x, heightfield.At(column, row), z));
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(
+                    static_cast<float>(column) / (columns - 1) * uvRepeat,
+                    static_cast<float>(row) / (rows - 1) * uvRepeat));
+                ++vertexIndex;
+            }
+        }
+
+        // two triangles per cell, wound like CreatePlane's so the up side is the front side
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        for (uint32_t row = 0; row + 1 < rows; ++row)
+        {
+            for (uint32_t column = 0; column + 1 < columns; ++column)
+            {
+                const uint32_t topLeft = row * columns + column;
+                const uint32_t topRight = topLeft + 1;
+                const uint32_t bottomLeft = topLeft + columns;
+                const uint32_t bottomRight = bottomLeft + 1;
+
+                indexData->AddTriangle(topLeft, bottomLeft, topRight);
+                indexData->AddTriangle(topRight, bottomLeft, bottomRight);
+            }
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+        resource->GenerateTangents();   // a normal map needs tangents (see CreatePlane)
+
+        return resource;
+    }
+
+}

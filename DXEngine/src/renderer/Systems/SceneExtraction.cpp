@@ -2,8 +2,8 @@
 #include "SceneExtraction.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
-#include "utils/Mesh/Mesh.h"
-#include "utils/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/material/Material.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>

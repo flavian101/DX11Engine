@@ -1,7 +1,7 @@
 #pragma once
 #include "assets/ImportLog.h"
-#include "assets/ModelImporter.h"
-#include "assets/ModelLibrary.h"
+#include "assets/model/ModelImporter.h"
+#include "assets/model/ModelLibrary.h"
 #include "scene/SceneSerializer.h"
 #include <memory>
 #include <string>

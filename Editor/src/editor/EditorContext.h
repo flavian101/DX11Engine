@@ -1,0 +1,65 @@
+#pragma once
+#include "EditorSelection.h"
+#include "GizmoTypes.h"
+#include "camera/Camera.h"
+#include "camera/CameraController.h"
+#include "scene/Scene.h"
+#include "ViewportMath.h"
+#include "assets/model/ModelLibrary.h"
+#include <memory>
+
+namespace DXEngine
+{
+    namespace RHI { class IGraphicsDevice; }
+
+    // ==================================================================
+    // EditorContext: what the panels share. One instance, owned by Editor; panels get it by reference every frame.
+    // It holds no GPU resources: the scene and the camera belong to the host (the game), the editor only edits them.
+    // ==================================================================
+    struct EditorContext
+    {
+        Scene* scene = nullptr;
+        std::shared_ptr<CameraController> camera;
+
+        // the models imported in this session (the Assets panel fills it; Add component > Mesh renderer reads it)
+        ModelLibrary models;
+
+        EditorSelection selection;
+        GizmoSettings   gizmoSettings;
+        std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
+
+        // for creating GPU meshes (the Create menu). Set by the editor every frame; null in tests.
+        std::shared_ptr<RHI::IGraphicsDevice> device;
+
+        // Where a new entity appears: ahead of the camera, so it is on screen (the origin without a camera).
+        DirectX::XMFLOAT3 SpawnPoint() const
+        {
+            if (!camera) return { 0.0f, 0.0f, 0.0f };
+            Camera& c = *camera->GetCamera();
+            return ViewportMath::PointInFront(c.GetPositionFloat3(), c.GetForwardVector(), 8.0f);
+        }
+
+        // The scene was changed by something a property edit does not report: a created, deleted or duplicated entity, a component added or
+        // removed, a reparent, the gizmo. The editor records an undo step once the gesture is over (nothing active, no button down).
+        // (Edits made through ImGui widgets are noticed by the editor itself; call this for everything else.)
+        bool editsPending = false;
+
+        // How many shaders do not compile right now (the editor refreshes it every frame from the shader cache). The status bar shows it
+        // in red; the Renderer panel lists them with the compiler's messages.
+        size_t shaderErrors = 0;
+        void MarkEdited() { editsPending = true; }
+
+        // Something selected an entity from outside the hierarchy (a click in the viewport): the hierarchy opens the
+        // chain above it and scrolls to it, then clears this.
+        bool revealSelection = false;
+
+        // written by the viewport panel every frame, read by the host and the other panels
+        bool viewportHovered = false;
+        bool viewportFocused = false;
+        bool flying = false;                 // the camera owns the mouse (middle button held, cursor captured)
+    };
+
+    // The "create" items (empty entity, lights) as menu entries; the new entity goes under 'parent' (invalid = a root) and
+    // becomes the selection. Shared by the main menu, the hierarchy's "+" button and its context menu.
+    void DrawCreateMenu(EditorContext& ctx, Entity parent);
+}

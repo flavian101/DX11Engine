@@ -1,7 +1,7 @@
 #pragma once
 #include "../Core/RenderTypes.h"
 #include "../Core/ShadowTypes.h"
-#include "utils/ConstantBufferTypes.h"   // SceneLightData, LightGPU
+#include "renderer/ConstantBufferTypes.h"   // SceneLightData, LightGPU
 #include <DirectXMath.h>
 #include <cstdint>
 #include <vector>
