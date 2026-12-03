@@ -386,3 +386,4 @@ CMakeCache.txt
 /out/
 CMakeUserPresets.json
 .cache/
+/restructure.py
