@@ -24,6 +24,9 @@ target_compile_definitions(DXEngineCore PUBLIC
     UNICODE
     _UNICODE
     _CRT_SECURE_NO_WARNINGS
+    # <Windows.h> defines min and max as macros, which breaks std::min / std::max in any file that reaches it. dxpch.h used to
+    # define this, but tests and anything else that skips the precompiled header include <d3d11.h> without it.
+    NOMINMAX
     # The diagnostics under #ifdef DX_DEBUG (D3D11 debug names, import logging) are on in Debug builds, as they were in the
     # Visual Studio projects.
     $<$<CONFIG:Debug>:DX_DEBUG>
