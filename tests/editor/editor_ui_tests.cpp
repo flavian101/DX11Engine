@@ -108,11 +108,17 @@ namespace DXEngine
     };
 }
 
-// The panels reach the renderer's primary device, and the renderer is not linked into this test (it needs a GPU): there is no device.
+// The panels reach the renderer's primary device and its shader cache, and the renderer is not linked into this test (it needs a
+// GPU): there is no device and no shader cache (the Renderer panel checks for null and draws nothing).
 // (The image loader IS linked, for the scene file tests' asset bridge; it is never asked to load without a device.)
+//
+// KEEP THIS LIST COMPLETE. If a panel starts calling a Renderer member that is not defined here, the linker pulls the REAL
+// Renderer.obj out of DXEngineCore to define it, and every function stubbed above is then defined twice (LNK2005 / LNK1169).
+// The member named in the first error line is the one to stub.
 namespace DXEngine
 {
     std::shared_ptr<RHI::IGraphicsDevice> Renderer::PrimaryDevice() { return nullptr; }
+    std::shared_ptr<ShaderCache> Renderer::GetShaderCache() const { return nullptr; }
 }
 
 static int g_failed = 0;

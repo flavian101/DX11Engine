@@ -1,5 +1,7 @@
 #pragma once
-#define NOMINMAX 
+#ifndef NOMINMAX
+#define NOMINMAX    // <Windows.h> must not define min / max macros: std::min / std::max would not compile
+#endif
 
 #include <wrl.h>
 #include <d3d11.h>

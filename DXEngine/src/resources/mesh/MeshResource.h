@@ -1,5 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include "VertexAttribute.h"
 #include <DirectXMath.h>
 #include <vector>
