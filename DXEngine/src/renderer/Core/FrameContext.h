@@ -76,17 +76,22 @@ namespace DXEngine
             void Clear() { world = nullptr; }
         } scene;
 
-        RenderEnvironment environment;                            // ambient / exposure / gamma (copied in by Renderer)
+        RenderEnvironment environment;                            // ambient / tone mapping / IBL strength (copied in by Renderer)
 
         // ---- render targets: raw, NON-owning, re-fetched EVERY frame ----
-        // (the device recreates the back buffer on resize, and the scene texture is replaced when its size changes,
-        //  so caching either is a dangling-pointer bug)
-        // 'color' is where the 3D scene and the UI are drawn: the window's back buffer, or the texture of the view being
-        // drawn when it has one (RenderView::SetSize). Passes never need to know which.
+        // (the device recreates the back buffer on resize, and a view's textures are replaced when its size changes,
+        //  so caching any of them is a dangling-pointer bug)
+        //   color   the HDR SCENE target (RGBA16F): every pass draws the 3D scene into it, shaders write LINEAR light that may
+        //           exceed 1.0. It has the size of the picture and is owned by the RenderView.
+        //   depth   the scene's depth buffer (the device's, or the view's own)
+        //   output  where the finished picture lands: the window's back buffer, or the texture of the view being drawn when it
+        //           has one (RenderView::SetSize). Only TonemapPass writes it: it reads 'color', applies exposure + tone mapping +
+        //           the display encoding. Passes never need to know which kind of output it is.
         struct RenderTargets
         {
-            RHI::ITexture* color = nullptr;
-            RHI::ITexture* depth = nullptr;
+            RHI::ITexture* color  = nullptr;
+            RHI::ITexture* depth  = nullptr;
+            RHI::ITexture* output = nullptr;
         } targets;
         float clearColor[4] = { 0.1f, 0.1f, 0.1f, 1.0f };         // the view's (Renderer::Render copies it in); ClearPass reads it
 

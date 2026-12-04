@@ -52,7 +52,7 @@ EditorLayer::~EditorLayer() = default;
 
 void EditorLayer::OnAttach()
 {
-	Renderer::Get().SetEnvironment(RenderEnvironment());      // defaults: dim bluish ambient, exposure 0.4, gamma 2.2, clustered lights
+	Renderer::Get().SetEnvironment(RenderEnvironment());      // defaults: dim bluish ambient, ACES Filmic tone mapping at EV 0, gamma 2.2, clustered lights
 
 	m_CameraController = std::make_shared<CameraController>();
 	Camera& camera = *m_CameraController->GetCamera();
@@ -162,7 +162,7 @@ void EditorLayer::BuildDefaultScene()
 
 void EditorLayer::OnUpdate(float dt)
 {
-	Renderer::Get().SetClearColor(0.1f, 0.1f, 0.16f);
+	Renderer::Get().SetClearColor(0.0066f, 0.0066f, 0.0200f);
 
 	// F1: play <-> stop. (Polled, so not while a text field is being edited.) Here, not in the UI pass: stopping replaces the scene's contents.
 	const bool f1Down = Input::IsKeyPressed(VK_F1);

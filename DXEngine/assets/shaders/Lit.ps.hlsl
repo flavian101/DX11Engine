@@ -19,5 +19,6 @@ float4 main(StandardVertexOutput input) : SV_Target
     if (lightCullingMode == LIGHT_CULLING_HEATMAP)
         return float4(LightHeatmap(input.position), 1.0);
 
-    return float4(ToDisplay(ShadeSurface(surface, input, V)), surface.alpha);
+    // linear HDR light: the tone-mapping pass does exposure, the curve and the display encoding
+    return float4(ShadeSurface(surface, input, V), surface.alpha);
 }

@@ -12,9 +12,12 @@ namespace DXEngine
     // ==================================================================
     // RenderView: one way of looking at a scene. It is WHERE a picture is drawn and how, not WHAT is drawn:
     //
-    //   target       the window's back buffer (size 0 x 0, the default), or a colour + depth texture pair of the size
-    //                asked for with SetSize (what an editor shows inside a panel)
-    //   clear colour what the target is cleared to before the scene is drawn
+    //   output       the window's back buffer (size 0 x 0, the default), or a colour + depth texture pair of the size
+    //                asked for with SetSize (what an editor shows inside a panel). It holds the FINISHED picture: 8 bits per
+    //                channel, tone mapped and encoded for the display.
+    //   scene target a floating point (RGBA16F) texture of the same size, owned by the view: the scene is drawn into it as
+    //                linear HDR light and TonemapPass turns it into the output. Every view has one, whatever its output is.
+    //   clear colour what the scene target is cleared to before the scene is drawn (linear light, like everything in it)
     //   statistics   of the last time something was drawn through it
     //
     // The scene and the camera are arguments of Renderer::Render(view, scene, camera): the same scene can be drawn through
@@ -44,9 +47,11 @@ namespace DXEngine
         int  RequestedWidth() const  { return m_RequestWidth; }
         int  RequestedHeight() const { return m_RequestHeight; }
 
-        // The texture this view draws into, or null while it draws into the back buffer. It is replaced when the size
-        // changes, so do not keep the pointer past the frame.
+        // The texture this view's FINISHED picture lands in (8 bit, display encoded: what an editor shows in a panel), or null
+        // while it draws into the back buffer. It is replaced when the size changes, so do not keep the pointer past the frame.
         RHI::ITexture* GetTexture() const { return m_Color.get(); }
+        // The HDR scene target (null before the first Render, and while the window has no size). Same rule: not past the frame.
+        RHI::ITexture* GetHdrTexture() const { return m_Hdr.get(); }
         bool DrawsToTexture() const { return m_Color != nullptr; }
         // The size that really exists (0 x 0 while there is no texture)
         SceneTargetSize GetTargetSize() const { return m_Size; }
@@ -75,10 +80,13 @@ namespace DXEngine
         int m_RequestHeight = 0;
         SceneTargetSize m_Size;                 // what exists
 
-        std::shared_ptr<RHI::ITexture> m_Color;
-        std::shared_ptr<RHI::ITexture> m_Depth;
+        SceneTargetSize m_HdrSize;              // what exists of the HDR target: the output's size, or the back buffer's
 
-        float m_Clear[4] = { 0.1f, 0.1f, 0.1f, 1.0f };
+        std::shared_ptr<RHI::ITexture> m_Color;   // the output texture (only when the view has a size)
+        std::shared_ptr<RHI::ITexture> m_Depth;   // its depth (same)
+        std::shared_ptr<RHI::ITexture> m_Hdr;     // the HDR scene target (always)
+
+        float m_Clear[4] = { 0.01f, 0.01f, 0.01f, 1.0f };   // linear light: a very dark grey
         RenderStatistics m_Stats;
     };
 }

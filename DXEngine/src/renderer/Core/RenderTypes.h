@@ -1,4 +1,5 @@
 #pragma once
+#include "ToneMapping.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
@@ -102,7 +103,10 @@ namespace DXEngine
         DirectX::XMFLOAT3 ambientColor{ 0.2f, 0.25f, 0.3f };
         float ambientIntensity = 0.1f;
         float iblIntensity     = 0.8f;
-        float exposure         = 0.4f;
+        // The scene is drawn as linear HDR light; the last pass of every picture turns it into what the screen shows:
+        // light * 2^exposureEV, then the tone mapping curve, then the display encoding (gamma 2.2 = the exact sRGB curve).
+        ToneMapper toneMapper  = ToneMapper::ACESFilmic;
+        float exposureEV       = 0.0f;       // in stops: +1 doubles the light
         float gamma            = 2.2f;
         LightCullingMode lightCulling = LightCullingMode::Clustered;
         // Draw the opaque geometry once, depth only, before shading it: the expensive lit pixel shader then runs once per

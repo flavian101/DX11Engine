@@ -14,10 +14,10 @@ namespace DXEngine
 {
     namespace
     {
-        // How a thumbnail looks. Tune here: the renderer's exposure (0.4 by default) and its dim ambient light apply as well.
+        // How a thumbnail looks. Tune here: the renderer's exposure and tone mapper and its dim ambient light apply as well.
         namespace Look
         {
-            constexpr float kBackground[4]   = { 0.145f, 0.155f, 0.185f, 1.0f };
+            constexpr float kBackground[4]   = { 0.0147f, 0.0170f, 0.0245f, 1.0f };   // linear light
             constexpr float kFieldOfView     = 0.70f;       // radians (about 40 degrees)
             constexpr float kPitch           = -0.38f;      // looking down a little (radians)
             constexpr float kYaw             = 0.62f;       // the camera stands to the front right of the model

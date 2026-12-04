@@ -1,5 +1,5 @@
 // Emissive.ps.hlsl: a glowing, stylised surface (lamps, markers, screens). Not lit by the scene's lights: the emission
-// dominates, with a soft rim glow and a boosted exposure. The material is read by EvaluateSurface() like every other.
+// dominates, with a soft rim glow. It writes linear HDR light like every other shader. The material is read by EvaluateSurface() like every other.
 
 #include "common.hlsli"
 #include "surface.hlsli"
@@ -39,9 +39,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     // a little metallic tint from the specular colour
     color = lerp(color, color * specularColor.rgb, saturate(metallic * 0.3));
 
-    // emitters get a higher exposure so they stay bright next to lit surfaces
-    color = ToneMapExposure(color, exposure * (1.0 + emissiveStrength * 0.5));
-    color = ApplyGamma(color, gamma);
+    // (no exposure hack any more: an emitter simply writes more than 1.0 and the tone mapper keeps it bright next to lit surfaces)
 
     const float finalAlpha = saturate(surface.alpha);
 #if ENABLE_ALPHA_TEST

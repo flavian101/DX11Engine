@@ -24,11 +24,11 @@ static Entity AddPoint(Scene& scene, XMFLOAT3 pos, float range = 10.0f, float in
 // ------------------------------------------------------------ environment + directional
 static void TestEnvironmentOnly()
 {
-    RenderEnvironment env; env.exposure = 0.7f; env.gamma = 2.0f; env.ambientIntensity = 0.25f;
+    RenderEnvironment env; env.iblIntensity = 0.7f; env.ambientIntensity = 0.25f;
     SceneLightData data; std::vector<LightGPU> local;
     CHECK(PackLights(nullptr, env, { 0, 0, 0 }, data, local) == 0);
     CHECK(data.directionalLightCount == 0 && data.localLightCount == 0 && local.empty());
-    CHECK(Near(data.exposure, 0.7f) && Near(data.gamma, 2.0f) && Near(data.ambientIntensity, 0.25f));
+    CHECK(Near(data.iblIntensity, 0.7f) && Near(data.ambientIntensity, 0.25f));
 }
 
 static void TestDirectionalAimsAlongForward()

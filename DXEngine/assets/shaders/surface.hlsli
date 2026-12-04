@@ -142,7 +142,7 @@ float3 EnvBRDFApprox(float3 F0, float roughness, float NdotV)
 
 // ==========================================================================================================
 // Lighting: ambient + every directional / local light + image-based lighting + emissive.
-// Returns LINEAR HDR colour. Tone mapping and the display encoding are the caller's last step (ToDisplay).
+// Returns LINEAR HDR colour, exactly what the shader writes: tone mapping and the display encoding are the last pass's job (Tonemap.ps.hlsl).
 // ==========================================================================================================
 float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
 {
@@ -193,12 +193,6 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
     color += s.emissive;
 
     return color;
-}
-
-// HDR linear -> what goes to the (non-sRGB) back buffer: exposure tone mapping, then the display encoding.
-float3 ToDisplay(float3 linearColor)
-{
-    return ApplyGamma(ToneMapExposure(linearColor, exposure), gamma);
 }
 
 #endif // SURFACE_HLSLI

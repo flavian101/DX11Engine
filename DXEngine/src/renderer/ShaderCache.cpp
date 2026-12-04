@@ -76,6 +76,7 @@ namespace DXEngine
 		m_FallbackShaders.clear();
 		m_ShadowCasterPrograms[0].reset();
 		m_ShadowCasterPrograms[1].reset();
+		m_PostPrograms.clear();
 		m_FileTimestamps.clear();
 
 		m_Initialized = false;
@@ -164,6 +165,41 @@ namespace DXEngine
 			return nullptr;
 		if (dependencies) WatchFiles(*dependencies);
 		return program;
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::GetPostProcessShader(const std::string& pixelShaderFile)
+	{
+		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		auto it = m_PostPrograms.find(pixelShaderFile);
+		if (it != m_PostPrograms.end())
+			return it->second.program;                       // (a program that failed to build is not stored: it is retried when a file changes)
+
+		PostEntry entry;
+		entry.program = BuildPostProcess(pixelShaderFile, &entry.dependencies);
+		if (!entry.program)
+			return nullptr;
+		return m_PostPrograms.emplace(pixelShaderFile, std::move(entry)).first->second.program;
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies)
+	{
+		std::shared_ptr<RHI::IShader> vs, ps;
+		try
+		{
+			// both are compiled even when the first fails: both errors are reported
+			vs = CompileShaderFromFile(m_Config.shaderDirectory + "Fullscreen.vs.hlsl", RHI::ShaderStage::Vertex, std::string(), dependencies);
+			ps = CompileShaderFromFile(m_Config.shaderDirectory + pixelShaderFile, RHI::ShaderStage::Pixel, std::string(), dependencies);
+		}
+		catch (const std::exception& e)
+		{
+			LogError("Post-process shader '" + pixelShaderFile + "' failed to compile: " + std::string(e.what()));
+		}
+		if (dependencies) WatchFiles(*dependencies);          // watched even when it failed: fixing the file must rebuild it
+		if (!vs || !ps)
+			return nullptr;
+
+		auto program = std::make_shared<ShaderProgram>(vs, ps);
+		return program->IsValid() ? program : nullptr;
 	}
 
 	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout)
@@ -543,6 +579,7 @@ namespace DXEngine
 		m_ShadowCasterPrograms[1].reset();
 		m_ShadowCasterDependencies[0].clear();
 		m_ShadowCasterDependencies[1].clear();
+		m_PostPrograms.clear();
 		m_FallbackShaders.clear();
 		m_FailedVariants.clear();
 		m_FailedFallbacks.clear();
@@ -587,6 +624,7 @@ namespace DXEngine
 			// what was built before it was turned on is watched from now on
 			for (const auto& [key, entry] : m_VariantCache) WatchFiles(entry.dependencies);
 			for (const auto& dependencies : m_ShadowCasterDependencies) WatchFiles(dependencies);
+			for (const auto& [name, entry] : m_PostPrograms) WatchFiles(entry.dependencies);
 		}
 		LogInfo("Hot reload " + std::string(enable ? "enabled" : "disabled"));
 	}
@@ -606,6 +644,8 @@ namespace DXEngine
 				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
 			for (size_t i = 0; i < 2; ++i)
 				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i])) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.vs.hlsl"));
+			for (const auto& [name, entry] : m_PostPrograms)
+				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "Fullscreen.vs.hlsl")); rebuilding.insert(NormalizePath(m_Config.shaderDirectory + name)); }
 			for (auto it = m_Errors.begin(); it != m_Errors.end(); )
 				it = rebuilding.count(it->second.error.file) ? m_Errors.erase(it) : std::next(it);
 		}
@@ -635,6 +675,13 @@ namespace DXEngine
 			else ++failed;
 			m_ShadowCasterDependencies[i] = std::move(dependencies);
 		}
+		for (auto& [name, entry] : m_PostPrograms) {
+			if (!dependsOn(entry.dependencies)) continue;
+			std::vector<std::string> dependencies;
+			if (auto program = BuildPostProcess(name, &dependencies)) { entry.program = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
+			else ++failed;                                          // the old program stays
+			entry.dependencies = std::move(dependencies);
+		}
 		RetryFailedVariants(dependsOn, rebuilt, failed);           // the ones that did not compile before may compile now
 		m_FallbackShaders.clear();                                 // (only used after a failure: rebuilt from the files as they are, when needed)
 		m_FailedFallbacks.clear();
@@ -660,6 +707,12 @@ namespace DXEngine
 			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
 			else ++failed;
 			m_ShadowCasterDependencies[i] = std::move(dependencies);
+		}
+		for (auto& [name, entry] : m_PostPrograms) {
+			std::vector<std::string> dependencies;
+			if (auto program = BuildPostProcess(name, &dependencies)) { entry.program = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
+			else ++failed;
+			entry.dependencies = std::move(dependencies);
 		}
 		RetryFailedVariants([](const std::vector<std::string>&) { return true; }, rebuilt, failed);
 		m_FallbackShaders.clear();
