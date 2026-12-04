@@ -1,0 +1,126 @@
+#pragma once
+// ============================================================================
+// EnvironmentBake: everything image based lighting needs to be PRECOMPUTED, as plain CPU functions. No GPU, no DirectXMath, no
+// engine types: tested natively (tests/renderer/environment_bake_tests.cpp), and EnvironmentMap uploads the results.
+//
+// What a lit surface wants from "the sky around it":
+//   diffuse   how much light arrives from all around, weighted by the cosine to the normal: for every normal one colour.
+//             Smooth, so 9 spherical harmonics coefficients hold it (SH9, ProjectSH9). The shader evaluates them.
+//   specular  a mirror reflection of the sky, blurred by the surface's roughness. One blurred copy of the sky per roughness,
+//             stored as the MIPS of a cube map (PrefilterGGX): mip 0 is a sharp mirror, the last mip is the roughest.
+//   BRDF      the split-sum correction (scale and bias for F0) that turns "prefiltered sky" into the right reflection for a
+//             given viewing angle and roughness: a small 2D table (IntegrateBrdfLut), the same for every environment.
+// (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013: the split-sum approximation.)
+//
+// CONVENTIONS
+//   * Cube faces are in Direct3D order: +X -X +Y -Y +Z -Z. A texel's direction follows the standard cube map table
+//     (FaceTexelDirection), the same one the GPU uses to sample, so a cube baked here looks right when sampled there.
+//   * Texel storage: RGBA, 32-bit float, linear light. A cube's data is laid out face by face, each face holding its mips from the
+//     biggest to the smallest: exactly the order D3D11 wants for initial data.
+//   * Equirectangular images: u = 0.5 + atan2(z, x) / 2pi, v = acos(y) / pi (v = 0 is straight up). Left-handed, y up, like the engine.
+//   * Roughness: PERCEPTUAL roughness r (what a material stores); alpha = r * r. Mip m of an N-mip prefiltered cube holds
+//     r = m / (N - 1). The shader uses the same rule (mip = roughness * (N - 1)), and N is passed to it, not assumed.
+// ============================================================================
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace DXEngine::EnvBake
+{
+    struct Vec3
+    {
+        float x = 0, y = 0, z = 0;
+        Vec3() = default;
+        Vec3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
+        Vec3 operator+(const Vec3& o) const { return { x + o.x, y + o.y, z + o.z }; }
+        Vec3 operator-(const Vec3& o) const { return { x - o.x, y - o.y, z - o.z }; }
+        Vec3 operator*(float s) const { return { x * s, y * s, z * s }; }
+        Vec3& operator+=(const Vec3& o) { x += o.x; y += o.y; z += o.z; return *this; }
+    };
+    inline float Dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+    inline Vec3 Cross(const Vec3& a, const Vec3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+    inline Vec3 Normalize(const Vec3& v) { const float l = std::sqrt(Dot(v, v)); return l > 0.0f ? v * (1.0f / l) : Vec3(0, 1, 0); }
+    inline Vec3 Lerp(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
+
+    constexpr float kPi = 3.14159265358979323846f;
+
+    // ------------------------------------------------------------------ cube images
+    // A cube map in CPU memory, with or without mips.
+    struct CubeImage
+    {
+        int size = 0;                     // texels per side of mip 0
+        int mipCount = 0;
+        std::vector<float> data;          // 6 faces x (all mips) x RGBA
+        std::vector<size_t> mipOffset;    // float offset of each mip inside ONE face
+        size_t faceStride = 0;            // floats per face (all mips)
+
+        bool Empty() const { return size == 0 || data.empty(); }
+        int MipSize(int mip) const { const int s = size >> mip; return s > 0 ? s : 1; }
+        float*       Texel(int face, int mip, int x, int y)       { return data.data() + face * faceStride + mipOffset[mip] + (size_t(y) * MipSize(mip) + x) * 4; }
+        const float* Texel(int face, int mip, int x, int y) const { return data.data() + face * faceStride + mipOffset[mip] + (size_t(y) * MipSize(mip) + x) * 4; }
+    };
+
+    int  MipCountFor(int size);                                  // floor(log2(size)) + 1
+    CubeImage MakeCube(int size, int mipCount);                  // zero filled
+
+    // direction <-> (face, u, v). u, v in [0, 1] across the face, v down the image (texel (0, 0) is the top left).
+    Vec3 FaceTexelDirection(int face, float u, float v);         // NOT normalised
+    void DirectionToFaceUV(const Vec3& dir, int& face, float& u, float& v);
+
+    // Linear (trilinear when 'lod' is fractional) lookup. Reads inside one face (clamped at its edges).
+    Vec3 SampleCube(const CubeImage& cube, const Vec3& dir, float lod);
+
+    // Fills mips 1.. from mip 0 with a 2x2 box filter (every mip keeps the average of the one above: no light is lost).
+    void BuildMips(CubeImage& cube);
+
+    // ------------------------------------------------------------------ sources
+    // An equirectangular HDR image (RGBA floats, linear) -> a cube with a full mip chain. 'rotationY' turns the environment
+    // around the vertical axis (radians). Fireflies are not removed: an HDR sun stays a sun.
+    CubeImage EquirectToCube(const float* rgba, int width, int height, int cubeSize, float rotationY = 0.0f);
+
+    // A sky made from numbers, for when there is no HDR file: a gradient from the horizon to the zenith, a ground colour below,
+    // and a sun disc that is much brighter than 1.0 (so it shows up in reflections and tone maps like a real sun).
+    struct ProceduralSky
+    {
+        Vec3  zenith       { 0.16f, 0.36f, 0.85f };
+        Vec3  horizon      { 0.62f, 0.74f, 0.90f };
+        Vec3  ground       { 0.14f, 0.12f, 0.10f };
+        Vec3  sunDirection { 0.35f, 0.55f, 0.45f };   // the way TOWARD the sun (need not be normalised)
+        Vec3  sunColor     { 1.00f, 0.92f, 0.80f };
+        float sunRadiance  = 60.0f;                   // of the disc; the sky is about 0.5
+        float sunRadius    = 0.035f;                  // radians: bigger than the real sun (0.0047) so a small cube still resolves it
+        float intensity    = 1.0f;                    // scales the whole sky
+    };
+    CubeImage MakeProceduralSky(const ProceduralSky& sky, int cubeSize);
+
+    // ------------------------------------------------------------------ diffuse: spherical harmonics
+    struct SH9 { Vec3 c[9]; };
+
+    // The environment's radiance as 9 SH coefficients. Reads the smallest mip that is still at least 16 texels wide.
+    SH9 ProjectSH9(const CubeImage& cube);
+
+    // The diffuse lighting of a surface with normal n and albedo 1: the cosine-weighted irradiance divided by pi, so that a
+    // uniform environment of radiance L gives exactly L. (Lambert: outgoing = albedo * this.)
+    Vec3 EvalDiffuseSH(const SH9& sh, const Vec3& n);
+
+    // The same, folded for the shader: 9 vectors with the SH basis constants and the cosine lobe already multiplied in, so the
+    // shader only needs   c0 + c1*y + c2*z + c3*x + c4*x*y + c5*y*z + c6*(3z*z - 1) + c7*x*z + c8*(x*x - y*y).
+    void PackSH9ForShader(const SH9& sh, Vec3 out[9]);
+
+    // ------------------------------------------------------------------ specular: GGX prefilter
+    // Mip m holds the environment blurred for perceptual roughness m / (mipCount - 1) (mip 0: a copy of the sky). 'source' needs
+    // its mip chain (filtered importance sampling reads blurrier source mips for the wide lobes, so a few samples are enough).
+    // 'threads' 0 = one per face.
+    CubeImage PrefilterGGX(const CubeImage& source, int size, int mipCount, int sampleCount, int threads = 0);
+
+    // ------------------------------------------------------------------ the BRDF table
+    // size x size texels of {A, B} (interleaved, 2 floats each). x = N.V (texel centres, 0..1), y = perceptual roughness.
+    // The reflection of a prefiltered colour is  prefiltered * (F0 * A + B).
+    std::vector<float> IntegrateBrdfLut(int size, int sampleCount);
+
+    // ------------------------------------------------------------------ the sampling bricks (also tested on their own)
+    Vec3 Hammersley(uint32_t i, uint32_t n);                                   // x, y in [0, 1)
+    Vec3 ImportanceSampleGGX(float u1, float u2, float alpha, const Vec3& n);  // a half vector around n
+    float DistributionGGX(float nDotH, float alpha);
+}

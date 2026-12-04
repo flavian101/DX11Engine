@@ -1,0 +1,374 @@
+// (no dxpch.h on purpose: nothing here needs the engine, so it also builds in the GPU-free tests)
+#include "EnvironmentBake.h"
+#include <algorithm>
+#include <thread>
+
+namespace DXEngine::EnvBake
+{
+    // ------------------------------------------------------------------ cube images
+    int MipCountFor(int size)
+    {
+        int count = 1;
+        while ((size >> count) > 0) ++count;
+        return count;
+    }
+
+    CubeImage MakeCube(int size, int mipCount)
+    {
+        CubeImage cube;
+        cube.size = size;
+        cube.mipCount = std::max(1, std::min(mipCount, MipCountFor(size)));
+        size_t offset = 0;
+        for (int m = 0; m < cube.mipCount; ++m)
+        {
+            cube.mipOffset.push_back(offset);
+            offset += size_t(cube.MipSize(m)) * cube.MipSize(m) * 4;
+        }
+        cube.faceStride = offset;
+        cube.data.assign(offset * 6, 0.0f);
+        return cube;
+    }
+
+    Vec3 FaceTexelDirection(int face, float u, float v)
+    {
+        const float sc = 2.0f * u - 1.0f, tc = 2.0f * v - 1.0f;      // the cube map table: major axis +- 1, the other two from sc, tc
+        switch (face)
+        {
+        case 0:  return {  1.0f, -tc, -sc };     // +X
+        case 1:  return { -1.0f, -tc,  sc };     // -X
+        case 2:  return {  sc,  1.0f,  tc };     // +Y
+        case 3:  return {  sc, -1.0f, -tc };     // -Y
+        case 4:  return {  sc,  -tc,  1.0f };    // +Z
+        default: return { -sc,  -tc, -1.0f };    // -Z
+        }
+    }
+
+    void DirectionToFaceUV(const Vec3& d, int& face, float& u, float& v)
+    {
+        const float ax = std::fabs(d.x), ay = std::fabs(d.y), az = std::fabs(d.z);
+        float sc, tc, ma;
+        if (ax >= ay && ax >= az)      { ma = ax; if (d.x > 0) { face = 0; sc = -d.z; tc = -d.y; } else { face = 1; sc =  d.z; tc = -d.y; } }
+        else if (ay >= az)             { ma = ay; if (d.y > 0) { face = 2; sc =  d.x; tc =  d.z; } else { face = 3; sc =  d.x; tc = -d.z; } }
+        else                           { ma = az; if (d.z > 0) { face = 4; sc =  d.x; tc = -d.y; } else { face = 5; sc = -d.x; tc = -d.y; } }
+        ma = std::max(ma, 1e-20f);
+        u = 0.5f * (sc / ma + 1.0f);
+        v = 0.5f * (tc / ma + 1.0f);
+    }
+
+    namespace
+    {
+        Vec3 Fetch(const CubeImage& c, int face, int mip, int x, int y)
+        {
+            const int s = c.MipSize(mip);
+            x = std::min(std::max(x, 0), s - 1);
+            y = std::min(std::max(y, 0), s - 1);
+            const float* t = c.Texel(face, mip, x, y);
+            return { t[0], t[1], t[2] };
+        }
+
+        Vec3 SampleMip(const CubeImage& c, int face, int mip, float u, float v)
+        {
+            const float s = float(c.MipSize(mip));
+            const float fx = u * s - 0.5f, fy = v * s - 0.5f;
+            const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+            const float tx = fx - x0, ty = fy - y0;
+            const Vec3 top    = Lerp(Fetch(c, face, mip, x0, y0),     Fetch(c, face, mip, x0 + 1, y0),     tx);
+            const Vec3 bottom = Lerp(Fetch(c, face, mip, x0, y0 + 1), Fetch(c, face, mip, x0 + 1, y0 + 1), tx);
+            return Lerp(top, bottom, ty);
+        }
+    }
+
+    Vec3 SampleCube(const CubeImage& cube, const Vec3& dir, float lod)
+    {
+        int face; float u, v;
+        DirectionToFaceUV(dir, face, u, v);
+        lod = std::min(std::max(lod, 0.0f), float(cube.mipCount - 1));
+        const int m0 = int(std::floor(lod));
+        const int m1 = std::min(m0 + 1, cube.mipCount - 1);
+        const Vec3 a = SampleMip(cube, face, m0, u, v);
+        if (m1 == m0) return a;
+        return Lerp(a, SampleMip(cube, face, m1, u, v), lod - m0);
+    }
+
+    void BuildMips(CubeImage& cube)
+    {
+        for (int face = 0; face < 6; ++face)
+            for (int m = 1; m < cube.mipCount; ++m)
+            {
+                const int s = cube.MipSize(m);
+                for (int y = 0; y < s; ++y)
+                    for (int x = 0; x < s; ++x)
+                    {
+                        float* out = cube.Texel(face, m, x, y);
+                        for (int c = 0; c < 4; ++c)
+                            out[c] = 0.25f * (cube.Texel(face, m - 1, 2 * x,     2 * y)[c] + cube.Texel(face, m - 1, 2 * x + 1, 2 * y)[c] +
+                                              cube.Texel(face, m - 1, 2 * x, 2 * y + 1)[c] + cube.Texel(face, m - 1, 2 * x + 1, 2 * y + 1)[c]);
+                    }
+            }
+    }
+
+    // ------------------------------------------------------------------ sources
+    CubeImage EquirectToCube(const float* rgba, int width, int height, int cubeSize, float rotationY)
+    {
+        CubeImage cube = MakeCube(cubeSize, MipCountFor(cubeSize));
+        if (!rgba || width < 2 || height < 2) return cube;
+
+        const float c = std::cos(rotationY), s = std::sin(rotationY);
+        auto texel = [&](int x, int y) -> Vec3
+        {
+            x = ((x % width) + width) % width;                       // wraps around the horizon
+            y = std::min(std::max(y, 0), height - 1);                // clamps at the poles
+            const float* p = rgba + (size_t(y) * width + x) * 4;
+            return { p[0], p[1], p[2] };
+        };
+
+        for (int face = 0; face < 6; ++face)
+            for (int y = 0; y < cubeSize; ++y)
+                for (int x = 0; x < cubeSize; ++x)
+                {
+                    Vec3 d = Normalize(FaceTexelDirection(face, (x + 0.5f) / cubeSize, (y + 0.5f) / cubeSize));
+                    d = { c * d.x + s * d.z, d.y, -s * d.x + c * d.z };                  // the environment's rotation
+                    const float u = 0.5f + std::atan2(d.z, d.x) / (2.0f * kPi);
+                    const float v = std::acos(std::min(std::max(d.y, -1.0f), 1.0f)) / kPi;
+                    const float fx = u * width - 0.5f, fy = v * height - 0.5f;
+                    const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+                    const float tx = fx - x0, ty = fy - y0;
+                    const Vec3 color = Lerp(Lerp(texel(x0, y0), texel(x0 + 1, y0), tx), Lerp(texel(x0, y0 + 1), texel(x0 + 1, y0 + 1), tx), ty);
+                    float* out = cube.Texel(face, 0, x, y);
+                    out[0] = color.x; out[1] = color.y; out[2] = color.z; out[3] = 1.0f;
+                }
+        BuildMips(cube);
+        return cube;
+    }
+
+    CubeImage MakeProceduralSky(const ProceduralSky& sky, int cubeSize)
+    {
+        CubeImage cube = MakeCube(cubeSize, MipCountFor(cubeSize));
+        const Vec3 sun = Normalize(sky.sunDirection);
+        const float cosSun = std::cos(sky.sunRadius);
+        for (int face = 0; face < 6; ++face)
+            for (int y = 0; y < cubeSize; ++y)
+                for (int x = 0; x < cubeSize; ++x)
+                {
+                    const Vec3 d = Normalize(FaceTexelDirection(face, (x + 0.5f) / cubeSize, (y + 0.5f) / cubeSize));
+                    Vec3 color;
+                    if (d.y >= 0.0f)
+                        color = Lerp(sky.horizon, sky.zenith, std::pow(d.y, 0.55f));          // fast near the horizon, slow toward the top
+                    else
+                        color = Lerp(sky.horizon, sky.ground, std::min(1.0f, std::pow(-d.y, 0.35f) * 1.6f));
+                    color = color * sky.intensity;
+
+                    // the sun: a disc with a soft edge (the last 20% of its radius fades out), added on top
+                    const float cosAngle = Dot(d, sun);
+                    if (cosAngle > cosSun * 0.999f)
+                    {
+                        const float angle = std::acos(std::min(cosAngle, 1.0f));
+                        const float edge = std::min(std::max((sky.sunRadius - angle) / (0.2f * sky.sunRadius), 0.0f), 1.0f);
+                        color += Vec3(sky.sunColor.x, sky.sunColor.y, sky.sunColor.z) * (sky.sunRadiance * edge * sky.intensity);
+                    }
+                    float* out = cube.Texel(face, 0, x, y);
+                    out[0] = color.x; out[1] = color.y; out[2] = color.z; out[3] = 1.0f;
+                }
+        BuildMips(cube);
+        return cube;
+    }
+
+    // ------------------------------------------------------------------ SH9
+    namespace
+    {
+        // The real SH basis for a unit direction (Ramamoorthi & Hanrahan order: 1, y, z, x, xy, yz, 3zz-1, xz, xx-yy).
+        void BasisSH9(const Vec3& d, float out[9])
+        {
+            out[0] = 0.282095f;
+            out[1] = 0.488603f * d.y;
+            out[2] = 0.488603f * d.z;
+            out[3] = 0.488603f * d.x;
+            out[4] = 1.092548f * d.x * d.y;
+            out[5] = 1.092548f * d.y * d.z;
+            out[6] = 0.315392f * (3.0f * d.z * d.z - 1.0f);
+            out[7] = 1.092548f * d.x * d.z;
+            out[8] = 0.546274f * (d.x * d.x - d.y * d.y);
+        }
+        // The cosine lobe's coefficients per band, divided by pi: 1, 2/3, 1/4.
+        constexpr float kBand[9] = { 1.0f, 2.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f };
+    }
+
+    SH9 ProjectSH9(const CubeImage& cube)
+    {
+        int mip = 0;
+        while (mip + 1 < cube.mipCount && cube.MipSize(mip) > 16) ++mip;    // 16 texels per face is plenty for 9 coefficients
+        const int s = cube.MipSize(mip);
+
+        SH9 sh{};
+        double weightSum = 0.0;
+        for (int face = 0; face < 6; ++face)
+            for (int y = 0; y < s; ++y)
+                for (int x = 0; x < s; ++x)
+                {
+                    const float u = (x + 0.5f) / s, v = (y + 0.5f) / s;
+                    const float sc = 2.0f * u - 1.0f, tc = 2.0f * v - 1.0f;
+                    // solid angle of a texel: its area on the cube face (4 / s^2) over (1 + sc^2 + tc^2)^(3/2)
+                    const float weight = (4.0f / (float(s) * s)) / std::pow(1.0f + sc * sc + tc * tc, 1.5f);
+                    const Vec3 d = Normalize(FaceTexelDirection(face, u, v));
+                    float basis[9]; BasisSH9(d, basis);
+                    const float* t = cube.Texel(face, mip, x, y);
+                    for (int i = 0; i < 9; ++i)
+                        sh.c[i] += Vec3(t[0], t[1], t[2]) * (basis[i] * weight);
+                    weightSum += weight;
+                }
+        // the weights add up to 4 pi (the whole sphere); renormalise so a rounding error cannot brighten or darken the sky
+        const float fix = float(4.0 * kPi / weightSum);
+        for (int i = 0; i < 9; ++i) sh.c[i] = sh.c[i] * fix;
+        return sh;
+    }
+
+    Vec3 EvalDiffuseSH(const SH9& sh, const Vec3& n)
+    {
+        float basis[9]; BasisSH9(n, basis);
+        Vec3 e;
+        for (int i = 0; i < 9; ++i) e += sh.c[i] * (basis[i] * kBand[i]);
+        return { std::max(e.x, 0.0f), std::max(e.y, 0.0f), std::max(e.z, 0.0f) };   // SH can ring below zero next to a bright sun
+    }
+
+    void PackSH9ForShader(const SH9& sh, Vec3 out[9])
+    {
+        // Basis constants with the cosine lobe: the shader then multiplies by plain monomials of the normal.
+        static const float k[9] = { 0.282095f, 0.488603f, 0.488603f, 0.488603f, 1.092548f, 1.092548f, 0.315392f, 1.092548f, 0.546274f };
+        for (int i = 0; i < 9; ++i) out[i] = sh.c[i] * (k[i] * kBand[i]);
+    }
+
+    // ------------------------------------------------------------------ sampling
+    Vec3 Hammersley(uint32_t i, uint32_t n)
+    {
+        uint32_t bits = i;                                         // the radical inverse in base 2
+        bits = (bits << 16u) | (bits >> 16u);
+        bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+        bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+        bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+        bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+        return { float(i) / float(n), float(bits) * 2.3283064365386963e-10f, 0.0f };
+    }
+
+    float DistributionGGX(float nDotH, float alpha)
+    {
+        const float a2 = alpha * alpha;
+        const float d = nDotH * nDotH * (a2 - 1.0f) + 1.0f;
+        return a2 / std::max(kPi * d * d, 1e-12f);
+    }
+
+    Vec3 ImportanceSampleGGX(float u1, float u2, float alpha, const Vec3& n)
+    {
+        const float phi = 2.0f * kPi * u1;
+        const float cosTheta = std::sqrt((1.0f - u2) / (1.0f + (alpha * alpha - 1.0f) * u2));
+        const float sinTheta = std::sqrt(std::max(0.0f, 1.0f - cosTheta * cosTheta));
+        const Vec3 h(sinTheta * std::cos(phi), sinTheta * std::sin(phi), cosTheta);       // in tangent space
+
+        const Vec3 up = std::fabs(n.z) < 0.999f ? Vec3(0, 0, 1) : Vec3(1, 0, 0);
+        const Vec3 tx = Normalize(Cross(up, n));
+        const Vec3 ty = Cross(n, tx);
+        return Normalize(tx * h.x + ty * h.y + n * h.z);
+    }
+
+    // ------------------------------------------------------------------ prefilter
+    namespace
+    {
+        void PrefilterFace(const CubeImage& src, CubeImage& dst, int face, int sampleCount)
+        {
+            const float srcTexelSolidAngle = 4.0f * kPi / (6.0f * float(src.size) * src.size);
+            for (int m = 0; m < dst.mipCount; ++m)
+            {
+                const int s = dst.MipSize(m);
+                const float roughness = dst.mipCount > 1 ? float(m) / float(dst.mipCount - 1) : 0.0f;
+                const float alpha = roughness * roughness;
+
+                for (int y = 0; y < s; ++y)
+                    for (int x = 0; x < s; ++x)
+                    {
+                        const Vec3 n = Normalize(FaceTexelDirection(face, (x + 0.5f) / s, (y + 0.5f) / s));
+                        Vec3 sum; float weight = 0.0f;
+
+                        if (m == 0)
+                        {
+                            sum = SampleCube(src, n, 0.0f); weight = 1.0f;            // roughness 0: the sky itself
+                        }
+                        else
+                        {
+                            // N = V = R, the usual split-sum assumption
+                            for (int i = 0; i < sampleCount; ++i)
+                            {
+                                const Vec3 xi = Hammersley(uint32_t(i), uint32_t(sampleCount));
+                                const Vec3 h = ImportanceSampleGGX(xi.x, xi.y, alpha, n);
+                                const Vec3 l = h * (2.0f * Dot(n, h)) - n;
+                                const float nDotL = Dot(n, l);
+                                if (nDotL <= 0.0f) continue;
+
+                                // Filtered importance sampling: a sample that stands for a big piece of the lobe reads a blurrier
+                                // mip of the source, so few samples give a smooth result instead of noise.
+                                const float nDotH = std::max(Dot(n, h), 0.0f);
+                                const float pdf = DistributionGGX(nDotH, alpha) * 0.25f;          // D * NdotH / (4 VdotH) with N = V
+                                const float sampleSolidAngle = 1.0f / (float(sampleCount) * std::max(pdf, 1e-8f));
+                                const float lod = std::max(0.5f * std::log2(sampleSolidAngle / srcTexelSolidAngle) + 1.0f, 0.0f);
+                                sum += SampleCube(src, l, lod) * nDotL;
+                                weight += nDotL;
+                            }
+                        }
+                        const float inv = weight > 0.0f ? 1.0f / weight : 0.0f;
+                        float* out = dst.Texel(face, m, x, y);
+                        out[0] = sum.x * inv; out[1] = sum.y * inv; out[2] = sum.z * inv; out[3] = 1.0f;
+                    }
+            }
+        }
+    }
+
+    CubeImage PrefilterGGX(const CubeImage& source, int size, int mipCount, int sampleCount, int threads)
+    {
+        CubeImage dst = MakeCube(size, mipCount);
+        if (source.Empty()) return dst;
+
+        const int count = threads > 0 ? std::min(threads, 6) : 6;
+        std::vector<std::thread> workers;
+        // every face is its own piece of work and writes its own part of 'dst'
+        for (int t = 0; t < count; ++t)
+            workers.emplace_back([&, t]()
+            {
+                for (int face = t; face < 6; face += count)
+                    PrefilterFace(source, dst, face, sampleCount);
+            });
+        for (std::thread& w : workers) w.join();
+        return dst;
+    }
+
+    // ------------------------------------------------------------------ BRDF table
+    std::vector<float> IntegrateBrdfLut(int size, int sampleCount)
+    {
+        std::vector<float> lut(size_t(size) * size * 2, 0.0f);
+        for (int j = 0; j < size; ++j)
+        {
+            const float roughness = (j + 0.5f) / size;
+            const float alpha = roughness * roughness;
+            const float k = alpha * 0.5f;                              // Smith-Schlick for IBL (the direct light uses (r + 1)^2 / 8)
+            for (int i = 0; i < size; ++i)
+            {
+                const float nv = std::max((i + 0.5f) / size, 1e-3f);
+                const Vec3 v(std::sqrt(1.0f - nv * nv), 0.0f, nv);
+                float a = 0.0f, b = 0.0f;
+                for (int s = 0; s < sampleCount; ++s)
+                {
+                    const Vec3 xi = Hammersley(uint32_t(s), uint32_t(sampleCount));
+                    const Vec3 h = ImportanceSampleGGX(xi.x, xi.y, alpha, Vec3(0, 0, 1));
+                    const Vec3 l = h * (2.0f * Dot(v, h)) - v;
+                    const float nl = l.z, nh = std::max(h.z, 0.0f), vh = std::max(Dot(v, h), 0.0f);
+                    if (nl <= 0.0f || nh <= 0.0f) continue;
+                    const float g = (nv / (nv * (1.0f - k) + k)) * (nl / (nl * (1.0f - k) + k));
+                    const float gVis = g * vh / (nh * nv);
+                    const float fc = std::pow(1.0f - vh, 5.0f);
+                    a += (1.0f - fc) * gVis;
+                    b += fc * gVis;
+                }
+                lut[(size_t(j) * size + i) * 2 + 0] = a / sampleCount;
+                lut[(size_t(j) * size + i) * 2 + 1] = b / sampleCount;
+            }
+        }
+        return lut;
+    }
+}

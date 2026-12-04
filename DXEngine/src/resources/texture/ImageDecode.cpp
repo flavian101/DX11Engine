@@ -66,23 +66,32 @@ namespace DXEngine::ImageDecode
             return size >= 4 && data[0] == 0x76 && data[1] == 0x2f && data[2] == 0x31 && data[3] == 0x01;   // the OpenEXR magic number
         }
 
+        // OpenEXR -> floats (RGBA, width * height * 4, freed with free()). False + 'error' when it cannot be decoded.
+        bool LoadExrFloats(const uint8_t* data, size_t size, const std::string& name, float*& pixels, int& width, int& height, std::string& errorOut)
+        {
+            pixels = nullptr; width = height = 0;
+            const char* error = nullptr;
+            const int result = LoadEXRFromMemory(&pixels, &width, &height, data, size, &error);
+            if (result == TINYEXR_SUCCESS)
+                return true;
+
+            const std::string compression = ExrCompressionName(data, size);
+            std::string why = error ? error : "unknown error";
+            if (error) FreeEXRErrorMessage(error);
+            if (compression == "DWAA" || compression == "DWAB")
+                errorOut = "the OpenEXR file '" + name + "' uses " + compression + " compression, which cannot be decoded here "
+                           "(supported: none, RLE, ZIP, PIZ, PXR24, B44). Re-export it with ZIP or PIZ, or as a PNG.";
+            else
+                errorOut = "the OpenEXR file '" + name + "' cannot be decoded: " + why;
+            return false;
+        }
+
         Image DecodeExr(const uint8_t* data, size_t size, const std::string& name, TextureColorSpace space)
         {
             Image image;
-            float* pixels = nullptr; int width = 0, height = 0; const char* error = nullptr;
-            const int result = LoadEXRFromMemory(&pixels, &width, &height, data, size, &error);
-            if (result != TINYEXR_SUCCESS)
-            {
-                const std::string compression = ExrCompressionName(data, size);
-                std::string why = error ? error : "unknown error";
-                if (error) FreeEXRErrorMessage(error);
-                if (compression == "DWAA" || compression == "DWAB")
-                    image.error = "the OpenEXR file '" + name + "' uses " + compression + " compression, which cannot be decoded here "
-                                  "(supported: none, RLE, ZIP, PIZ, PXR24, B44). Re-export it with ZIP or PIZ, or as a PNG.";
-                else
-                    image.error = "the OpenEXR file '" + name + "' cannot be decoded: " + why;
+            float* pixels = nullptr; int width = 0, height = 0;
+            if (!LoadExrFloats(data, size, name, pixels, width, height, image.error))
                 return image;
-            }
             image = FromFloats(pixels, width, height, space);
             free(pixels);
             return image;
@@ -151,5 +160,44 @@ namespace DXEngine::ImageDecode
             return failed;
         }
         return DecodeMemory(bytes.data(), bytes.size(), path, colorSpace);
+    }
+
+    FloatImage DecodeFloatMemory(const uint8_t* data, size_t size, const std::string& name)
+    {
+        FloatImage image;
+        if (!data || size == 0) { image.error = "'" + name + "' has no data"; return image; }
+
+        if (IsExr(data, size))
+        {
+            float* pixels = nullptr; int w = 0, h = 0;
+            if (!LoadExrFloats(data, size, name, pixels, w, h, image.error))
+                return image;
+            image.width = w; image.height = h;
+            image.rgba.assign(pixels, pixels + size_t(w) * h * 4);
+            free(pixels);
+            return image;
+        }
+
+        // Radiance .hdr is read as it is; an 8-bit file comes out linear (stb undoes a gamma 2.2: close enough for a sky made from a photo)
+        const int bytes = static_cast<int>(std::min<size_t>(size, 0x7fffffff));
+        int w = 0, h = 0, channels = 0;
+        float* pixels = stbi_loadf_from_memory(data, bytes, &w, &h, &channels, 4);
+        if (!pixels) { image.error = "could not decode '" + name + "': " + stbi_failure_reason(); return image; }
+        image.width = w; image.height = h;
+        image.rgba.assign(pixels, pixels + size_t(w) * h * 4);
+        stbi_image_free(pixels);
+        return image;
+    }
+
+    FloatImage DecodeFloatFile(const std::string& path)
+    {
+        std::vector<uint8_t> bytes;
+        FloatImage failed;
+        if (!ReadFileBytes(path, bytes, failed.error))
+        {
+            failed.error = "could not load '" + path + "': " + failed.error;
+            return failed;
+        }
+        return DecodeFloatMemory(bytes.data(), bytes.size(), path);
     }
 }
