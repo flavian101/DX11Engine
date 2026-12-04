@@ -119,6 +119,16 @@ namespace DXEngine::EnvBake
     // The reflection of a prefiltered colour is  prefiltered * (F0 * A + B).
     std::vector<float> IntegrateBrdfLut(int size, int sampleCount);
 
+    // ------------------------------------------------------------------ for the GPU
+    // 16-bit floats (IEEE half, round to nearest even). Out of range values clamp to the largest finite half (65504) instead of
+    // becoming infinity, and a NaN becomes 0: a bad texel must never poison a texture the whole scene reads.
+    uint16_t FloatToHalf(float value);
+    float    HalfToFloat(uint16_t half);
+    // The whole cube as RGBA half floats in the order D3D11 wants for initial data (face by face, each face all its mips).
+    std::vector<uint16_t> ToHalfRGBA(const CubeImage& cube);
+    // The BRDF table (RG floats) as RG half floats.
+    std::vector<uint16_t> ToHalfRG(const std::vector<float>& rg);
+
     // ------------------------------------------------------------------ the sampling bricks (also tested on their own)
     Vec3 Hammersley(uint32_t i, uint32_t n);                                   // x, y in [0, 1)
     Vec3 ImportanceSampleGGX(float u1, float u2, float alpha, const Vec3& n);  // a half vector around n

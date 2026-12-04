@@ -1,10 +1,13 @@
 #include "dxpch.h"
 #include "RendererPanel.h"
 #include "EditorTheme.h"
+#include "PlatformDialogs.h"
 #include "PropertyGrid.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
+#include "renderer/Environment/EnvironmentMap.h"
+#include "resources/texture/ImageDecode.h"
 
 #include "imgui.h"
 
@@ -61,7 +64,7 @@ namespace DXEngine
             {
                 changed |= PropertyGrid::Color3("Ambient colour", &env.ambientColor.x);
                 changed |= PropertyGrid::Slider("Ambient", env.ambientIntensity, 0.0f, 2.0f);
-                changed |= PropertyGrid::Slider("IBL", env.iblIntensity, 0.0f, 4.0f);
+                changed |= PropertyGrid::Slider("IBL strength", env.iblIntensity, 0.0f, 4.0f);   // scales the environment's light, reflections and sky
                 changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
 
                 static const char* kModes[] = { "None (every pixel loops all lights)", "Clustered", "Cluster heat map" };
@@ -77,6 +80,86 @@ namespace DXEngine
                 PropertyGrid::End();
             }
             return changed;
+        }
+
+        // The scene's image based lighting: a procedural sky or an HDR image, baked on the CPU into diffuse SH + prefiltered reflections.
+        // Baking takes about a second, so it happens on a button, never while a slider is dragged.
+        void DrawSky(const RenderEnvironment& env)
+        {
+            struct State
+            {
+                EnvBake::ProceduralSky sky;
+                float sunElevation = 0.8f;       // radians above the horizon
+                float sunAzimuth   = 0.9f;
+                std::string status = "No environment: the flat ambient colour lights the scene.";
+                bool hasStatusError = false;
+            };
+            static State state;
+
+            Renderer& renderer = Renderer::Get();
+            auto bake = [&](const EnvBake::CubeImage& cube, const std::string& name)
+            {
+                auto device = renderer.GetDevice();
+                auto map = device ? EnvironmentMap::Bake(*device, cube, name) : nullptr;
+                if (map)
+                {
+                    renderer.SetEnvironmentMap(map);
+                    state.status = name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";
+                    state.hasStatusError = false;
+                }
+                else
+                {
+                    state.status = "Could not build the environment (see the output log).";
+                    state.hasStatusError = true;
+                }
+            };
+
+            if (PropertyGrid::Begin("sky"))
+            {
+                PropertyGrid::Slider("Sun elevation", state.sunElevation, 0.0f, 1.55f);
+                PropertyGrid::Slider("Sun azimuth", state.sunAzimuth, -3.14f, 3.14f);
+                PropertyGrid::Slider("Sun radiance", state.sky.sunRadiance, 0.0f, 400.0f, "%.0f");
+                PropertyGrid::Slider("Sky brightness", state.sky.intensity, 0.1f, 4.0f);
+                PropertyGrid::End();
+            }
+
+            if (ImGui::Button("Build procedural sky"))
+            {
+                const float c = std::cos(state.sunElevation);
+                state.sky.sunDirection = EnvBake::Vec3(c * std::cos(state.sunAzimuth), std::sin(state.sunElevation), c * std::sin(state.sunAzimuth));
+                bake(EnvBake::MakeProceduralSky(state.sky, 512), "Procedural sky");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Load HDR image..."))
+            {
+                const std::string path = PlatformDialogs::OpenEnvironmentFile();
+                if (!path.empty())
+                {
+                    const ImageDecode::FloatImage image = ImageDecode::DecodeFloatFile(path);
+                    if (image.ok())
+                    {
+                        const std::string name = path.substr(path.find_last_of("/\\") == std::string::npos ? 0 : path.find_last_of("/\\") + 1);
+                        bake(EnvBake::EquirectToCube(image.rgba.data(), image.width, image.height, 512), name);
+                    }
+                    else
+                    {
+                        state.status = image.error;
+                        state.hasStatusError = true;
+                    }
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove"))
+            {
+                renderer.SetEnvironmentMap(nullptr);
+                state.status = "No environment: the flat ambient colour lights the scene.";
+                state.hasStatusError = false;
+            }
+
+            if (state.hasStatusError) ImGui::TextColored(EditorTheme::Colors().danger, "%s", state.status.c_str());
+            else                      ImGui::TextDisabled("%s", state.status.c_str());
+            ImGui::TextDisabled("The sky draws only if the scene has a sky dome; its light and reflections apply to every lit object either way.");
+            (void)env;
         }
 
         // The last pass of every picture: the scene is linear HDR light, this is how it becomes what the screen shows.
@@ -256,6 +339,9 @@ namespace DXEngine
 
         if (ImGui::CollapsingHeader("Lighting", ImGuiTreeNodeFlags_DefaultOpen))
             changed |= DrawEnvironment(env);
+
+        if (ImGui::CollapsingHeader("Sky and image based lighting", ImGuiTreeNodeFlags_DefaultOpen))
+            DrawSky(env);
 
         if (ImGui::CollapsingHeader("Tone mapping", ImGuiTreeNodeFlags_DefaultOpen))
             changed |= DrawToneMapping(env);

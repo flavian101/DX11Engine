@@ -66,6 +66,16 @@ namespace DXEngine
         if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
             m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
 
+        // The scene's image based lighting (diffuse SH in b8, prefiltered reflections, the sky, the BRDF table). Same rule as the
+        // lights: bound unconditionally, a null texture UNBINDS, so a scene without an environment never reads a stale sky.
+        if (ctx.ibl.constants)
+            m_Cmd->SetConstantBuffer(ctx.ibl.constants, CB_Environment, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ctx.ibl.specular, SRV_EnvSpecular, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ctx.ibl.brdfLut,  SRV_EnvBrdfLut,  RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ctx.ibl.sky,      SRV_EnvSky,      RHI::ShaderStage::Pixel);
+        if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
+            m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Pixel);
+
         // Shadows. The atlas and the views are bound unconditionally for the same reason as the lights: null UNBINDS, so
         // a frame without shadows can never read last frame's atlas (and the shadow pass can always bind it as a target).
         m_Cmd->SetTexture(ctx.shadows.atlas,       SRV_ShadowAtlas, RHI::ShaderStage::Pixel);

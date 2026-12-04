@@ -82,6 +82,10 @@ namespace DXEngine
     bool Renderer::IsFrustumCullingEnabled() const { return g_culling; }
     void Renderer::SetEnvironment(const RenderEnvironment& e) { g_env = e; }
     RenderEnvironment Renderer::GetEnvironment() const { return g_env; }
+    static std::shared_ptr<EnvironmentMap> g_environmentMap;
+    void Renderer::SetEnvironmentMap(std::shared_ptr<EnvironmentMap> m) { g_environmentMap = std::move(m); }
+    std::shared_ptr<EnvironmentMap> Renderer::GetEnvironmentMap() const { return g_environmentMap; }
+    std::shared_ptr<RHI::IGraphicsDevice> Renderer::GetDevice() const { return nullptr; }      // no GPU here: baking an environment is refused
     const RenderStatistics& Renderer::GetStats() const { return g_stats; }
     static bool g_vsync = false, g_gpuTiming = true;
     static GpuFrameTimings g_timings;

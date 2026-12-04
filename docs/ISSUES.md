@@ -92,28 +92,28 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 **Goal:** Environment lighting is a scene resource with real data, not material slots that only the sky uses.
 
 ### I-08 — No producer for prefiltered environment / irradiance (ROADMAP D9)
-- **Status:** Open
+- **Status:** Fixed in code (EnvironmentMap + EnvironmentSystem, CPU bake; GPU check pending)
 - **Area:** Renderer, assets, shaders
 - **Problem:** Lit path samples `environmentTexture` at `roughness * 8` and optional irradiance. Nothing bakes a GGX mip chain or irradiance cube. Non-sky objects get flat ambient; metals go dark.
 - **Related:** I-09, I-10, I-11
 - **Exit:** Bake (or load) prefiltered specular (documented mip count) + irradiance; scene owns environment; materials sample scene IBL by default.
 
 ### I-09 — IBL slots only useful on sky materials today
-- **Status:** Open
+- **Status:** Fixed in code (every Lit material lights from the scene environment; no per-material cubes)
 - **Area:** Material assignment, SceneFactory
 - **Problem:** Only the sky dome typically receives environment textures; other materials never get maps even if slots exist.
 - **Related:** I-08
 - **Exit:** Default Lit materials use scene environment without per-material cubes unless overridden.
 
 ### I-10 — BRDF_LUT slot is dead
-- **Status:** Open
+- **Status:** Fixed (the slot is removed; the BRDF table is engine-wide at t38)
 - **Area:** MaterialSlots, `surface.hlsli`
 - **Problem:** `TextureSlot::BRDF_LUT` / `HAS_BRDF_LUT` declared; shaders always use analytic `EnvBRDFApprox`.
 - **Related:** I-08
 - **Exit:** Either sample a real LUT in the split-sum path or remove the slot and define.
 
 ### I-11 — Ambient-as-environment hack for metals without IBL
-- **Status:** Open
+- **Status:** Fixed in code (the flat ambient colour is still a uniform environment, but it reflects through the real BRDF table and is only used while no environment is set)
 - **Area:** `surface.hlsli` ShadeSurface
 - **Problem:** When `!HAS_ENVIRONMENT_MAP`, ambient is also used as a specular environment so metals are not pure black. Masks missing IBL rather than fixing it.
 - **Related:** I-08

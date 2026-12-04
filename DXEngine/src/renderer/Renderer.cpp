@@ -13,6 +13,7 @@
 #include "Passes/ForwardPass.h"
 #include "Passes/ShadowPass.h"
 #include "Passes/TonemapPass.h"
+#include "Systems/EnvironmentSystem.h"
 #include "Systems/LightSystem.h"
 #include "Systems/SceneExtraction.h"
 #include "Systems/ShadowSystem.h"
@@ -50,6 +51,7 @@ namespace DXEngine
         SceneExtraction extraction;                      // CPU systems, run by Render
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         LightSystem     lights;
+        EnvironmentSystem ibl;                           // the scene's image based lighting (BRDF table + the EnvironmentMap)
         RenderEnvironment environment;                   // ambient / tone mapping / IBL strength
 
         float time = 0.0f;
@@ -117,7 +119,7 @@ namespace DXEngine
         s.shaders   = std::make_shared<ShaderCache>(s.device);
         s.materials = std::make_shared<MaterialSystem>(s.device, s.shaders);
         if (!s.resources->Initialize() || !s.shaders->Initialize() || !s.materials->Initialize() ||
-            !g.shadows.Initialize(s) || !g.lights.Initialize(s))
+            !g.shadows.Initialize(s) || !g.lights.Initialize(s) || !g.ibl.Initialize(s))
         {
             Log("ERROR: Renderer::Init - service initialisation failed\n");
             m_Impl.reset();
@@ -161,6 +163,7 @@ namespace DXEngine
             view->ReleaseTargets();
 
         g.graph.Shutdown();
+        g.ibl.Shutdown();                  // the environment's textures are GPU objects
         g.services.profiler.reset();
         g.services.resources->Clear();
         g.cmd.reset();
@@ -186,6 +189,16 @@ namespace DXEngine
     void Renderer::SetEnvironment(const RenderEnvironment& environment)
     {
         if (m_Impl) m_Impl->environment = environment;
+    }
+
+    void Renderer::SetEnvironmentMap(std::shared_ptr<EnvironmentMap> map)
+    {
+        if (m_Impl) m_Impl->ibl.SetMap(std::move(map));
+    }
+
+    std::shared_ptr<EnvironmentMap> Renderer::GetEnvironmentMap() const
+    {
+        return m_Impl ? m_Impl->ibl.GetMap() : nullptr;
     }
 
     RenderEnvironment Renderer::GetEnvironment() const
@@ -274,6 +287,7 @@ namespace DXEngine
             g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
         }
         g.lights.Upload(f);                                                 // scene lights + environment -> lightBuffer
+        g.ibl.Upload(f);                                                    // the environment map + BRDF table -> f.ibl
 
         // ---- GPU passes: read the blackboard
         GpuProfiler& gpu = *g.services.profiler;

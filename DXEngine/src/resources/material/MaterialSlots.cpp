@@ -27,12 +27,10 @@ namespace DXEngine
                 { TextureSlot::DetailDiffuse,    "DetailDiffuse",    "Texture2D",   "detailDiffuseTexture", "HAS_DETAIL_DIFFUSE_MAP",   TextureColorSpace::SRGB,     false },
                 { TextureSlot::DetailNormal,     "DetailNormal",     "Texture2D",   "detailNormalTexture",  "HAS_DETAIL_NORMAL_MAP",    TextureColorSpace::Linear,   false },
                 { TextureSlot::Environment,      "Environment",      "TextureCube", "environmentTexture",   "HAS_ENVIRONMENT_MAP",      TextureColorSpace::SRGB,     true  },
-                { TextureSlot::Irradiance,       "Irradiance",       "TextureCube", "irradianceTexture",    "HAS_IRRADIANCE_MAP",       TextureColorSpace::SRGB,     true  },
-                { TextureSlot::BRDF_LUT,         "BRDF_LUT",         "Texture2D",   "brdfLUTTexture",       "HAS_BRDF_LUT",             TextureColorSpace::Linear,   false },
                 };
                 return kTable;
             }
-            static_assert(static_cast<uint32_t>(TextureSlot::BRDF_LUT) + 1 == kTextureSlotCount, "the last row must be the last slot");
+            static_assert(static_cast<uint32_t>(TextureSlot::Environment) + 1 == kTextureSlotCount, "the last row must be the last slot");
         }
 
         const std::vector<SlotInfo>& All() { return Table(); }

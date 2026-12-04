@@ -140,6 +140,8 @@ namespace DXEngine
 
         // Linear + wrap. Bound to s0 by the drawer.
         RHI::ISampler* GetDefaultSampler();
+        // Linear filtering, CLAMP addressing: for lookup tables (the BRDF table) whose edges must not wrap around. Bound at s2.
+        RHI::ISampler* GetLinearClampSampler();
 
         void SetWireframeMode(bool enable);   // invalidates pipelines when the value changes
         bool GetWireframeMode() const { return m_Wireframe; }
@@ -164,6 +166,7 @@ namespace DXEngine
         std::unordered_map<std::string, CBEntry> m_StructuredBuffers;   // same entry type: buffer + size in bytes
         std::unordered_map<std::string, std::shared_ptr<RHI::ITexture>> m_DepthTextures;
         std::shared_ptr<RHI::ISampler> m_DefaultSampler;
+        std::shared_ptr<RHI::ISampler> m_LinearClampSampler;
         std::shared_ptr<RHI::ISampler> m_ShadowSampler;
         bool m_Wireframe = false;   // was uninitialised before
     };

@@ -66,11 +66,13 @@ submitted completely, so they share everything that is not a target (device, cac
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
 | b6 | `ToneMapData`: exposure scale, tone mapper, gamma (`ToneMapConstants`) | `TonemapPass` |
+| b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
-| t0..t13 | material textures: one row per slot in `MaterialSlots.cpp`; declarations are generated and prepended to every shader | `MeshDrawer` |
+| t0..t11 | material textures: one row per slot in `MaterialSlots.cpp`; declarations are generated and prepended to every shader | `MeshDrawer` |
 | t32 | `StructuredBuffer<LightGPU>`: point + spot lights | `LightSystem` |
 | t33 / t34 | cluster ranges `{offset, count}` / cluster light indices | `LightSystem` |
 | t35 / t36 | shadow atlas (`Texture2D<float>`, D32_FLOAT) / `StructuredBuffer<ShadowView>` | `ShadowPass` / `ShadowSystem` |
+| t37 / t38 / t39 | image based lighting: prefiltered reflections (`TextureCube`, RGBA16F, mip m = roughness m / (n - 1)) / BRDF table (`Texture2D<float2>`, RG16F) / the sky (`TextureCube`, RGBA16F) | `EnvironmentSystem` (the `EnvironmentMap`) |
 | t40 | the HDR scene (`Texture2D<float4>`), read by the tone-mapping pass only | `TonemapPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
@@ -239,7 +241,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | D6 | The editor scene is built in C++ (`EditorLayer`) with asset paths relative to the working directory. | Fixed (P3): the starting scene is the file last opened or saved (`last_scene` in `editor_prefs.ini`, stored relative to the root; `Editor::OpenLastScene`, `SceneFileController::OpenFile`). The C++ scene is only what there is before a first file exists, or when the file is gone or unreadable (the Assets log says which) |
 | D7 | `ShadingModel::Emissive` is Lit plus emission under another name (the "one fact, two places" pattern the design rules out). | Open (P4) |
 | D8 | `SceneFactory` takes the device as a parameter while loaders and a few panels reach for `Renderer::PrimaryDevice()` / `Renderer::Get()`. `utils/` holds core types (Mesh, Material, Transform). | Open (P2: pass the device or the renderer explicitly; core types leave `utils/`) |
-| D9 | The scene has no environment lighting. IBL exists only as two *material* texture slots (`Environment`, `Irradiance`), and the only material that gets one is the sky dome, so every other object falls back to a flat ambient colour (metals go dark and flat, nothing is lit from "the sky"). Nothing produces the maps the shader expects: it reads `environmentTexture.SampleLevel(..., roughness * 8)` and assumes a GGX-prefiltered mip chain of exactly 8 levels, and `irradianceTexture` has no producer. The sky itself is an 8-bit LDR cube. | Open (P4: environment becomes a scene resource, baked from an HDR source) |
+| D9 | The scene had no environment lighting. IBL existed only as two *material* texture slots (`Environment`, `Irradiance`), the only material that got one was the sky dome, so every other object fell back to a flat ambient colour (metals went dark and flat). Nothing produced the maps the shader expected (a GGX mip chain of exactly 8 levels, an irradiance cube), and the sky was an 8-bit LDR cube. | Fixed in code (P4b steps 2-4; GPU check pending): one `EnvironmentMap` per scene (`Renderer::SetEnvironmentMap`), baked on the CPU from a procedural sky or an HDR image: diffuse as SH9 (b8), GGX-prefiltered reflections in the mips of a cube (t37, the mip count is passed to the shader), the sky itself as an RGBA16F cube (t39), and one BRDF table (t38). The `Irradiance` and `BRDF_LUT` material slots are gone. No environment = the flat ambient colour. Open: the bake blocks for about a second (CPU), no asset-pipeline caching of baked environments |
 
 ### E. Docs and tooling
 | ID | Problem | Status |
@@ -386,18 +388,20 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    `1 - exp(-c * 0.4)` per pixel shader, which mapped scene-linear 0.18 grey to about 0.29 sRGB: a global darkening and
    flattening. **Expect scenes to look brighter and more contrasty than before** (ACES maps 0.18 to about 0.55 sRGB at EV 0):
    lower the exposure (EV) in Renderer > Tone mapping, or retune light intensities. Auto-exposure is not built.
-2. *Environment as a scene resource* (D9). `RenderEnvironment` / `FrameContext` own one prefiltered specular cube, one
-   diffuse irradiance source (cube or 9 SH coefficients) and the BRDF lookup texture, bound once per frame at fixed
-   engine registers (t37 and up; t0..t31 stay material textures). The `Environment` / `Irradiance` material slots go away.
-   No environment loaded = today's flat ambient, so nothing regresses.
-3. *Bake the environment from an HDR source* (the tinyexr / Radiance loaders decode HDR today, but to 8 bits: a float
-   path to an RGBA16F / RGBA32F texture is needed first): equirect -> cube,
-   GGX prefilter into the mips of the specular cube (roughness from the real mip count, not a hard-coded 8), diffuse
-   irradiance, and the split-sum BRDF LUT replacing the analytic `EnvBRDFApprox`. Done on the GPU at load time with
-   compute or render passes; the CPU math (SH projection, GGX sample generation, LUT integration) is written as plain
-   functions that tests check without a GPU.
-4. *Sky from the same HDR source* so the sun and bright sky are above 1.0 and reflect correctly; the editor gets an
-   environment picker, rotation and intensity.
+2. *Environment as a scene resource* (D9): **done in code, GPU check pending.** `EnvironmentSystem` owns the BRDF table and the
+   scene's `EnvironmentMap` (diffuse SH9 in b8, a prefiltered specular cube at t37, the BRDF table at t38, the sky at t39),
+   bound once per frame by `MeshDrawer::BeginPass` (t0..t31 stay material textures). The `Irradiance` / `BRDF_LUT` material
+   slots are gone; `Environment` stays as the cube a sky dome draws when the scene has no environment. No environment = the
+   flat ambient colour; it now reflects through the BRDF table too, which also retires the analytic `EnvBRDFApprox`.
+3. *Bake the environment from an HDR source*: **done, on the CPU instead of the GPU.** `ImageDecode::DecodeFloat*` reads
+   .hdr / .exr unclamped; `renderer/Environment/EnvironmentBake` does equirect -> cube, SH9 projection, the GGX prefilter into
+   the mips of the specular cube (roughness = mip / (mipCount - 1); the shader gets the real mip count) and the split-sum
+   BRDF table, as plain functions checked by `environment_bake_tests` (white furnace included). A CPU bake needs no RHI
+   changes (the backend cannot render to one cube face or mip, or bind a UAV, yet) and every function is testable and
+   reusable as the reference for a later GPU bake. Cost: about a second at 512 / 256 in a release build, blocking.
+4. *Sky from the same HDR source*: **done.** The sky dome draws the scene's sky cube (above 1.0 where the HDR is), scaled by
+   the IBL strength. The Renderer panel can build a procedural sky (sun direction, radiance, brightness), load an HDR image
+   (.hdr, .exr) or remove the environment. Still open: rotation, and remembering the environment in the scene file.
 5. *PBR completeness*: specular occlusion from ambient occlusion, horizon fade of reflections on bumpy normals,
    multiple-scattering energy compensation for rough metals, `(1 - F)` on ambient diffuse, a clear-coat and sheen
    option only if a material needs it. Keep ONE BRDF function shared by direct lights and IBL.

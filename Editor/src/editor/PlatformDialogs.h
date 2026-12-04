@@ -12,6 +12,10 @@ namespace DXEngine::PlatformDialogs
     // (UTF-8) or an empty string when cancelled; the current directory is left as it was.
     std::string OpenImageFile();
 
+    // The system "Open file" dialog for an HDR environment image (*.hdr, *.exr, or an ordinary image): an equirectangular sky.
+    // Same contract as OpenImageFile: the chosen path (UTF-8) or an empty string when cancelled; the current directory is left as it was.
+    std::string OpenEnvironmentFile();
+
     // Shows the file in the system's file browser (Explorer: the file selected); a folder is opened. Does nothing for a path that does not exist.
     void RevealInFileBrowser(const std::string& path);
 

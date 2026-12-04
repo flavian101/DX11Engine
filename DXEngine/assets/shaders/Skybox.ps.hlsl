@@ -8,12 +8,15 @@ struct SkyboxPixelInput
 
 float4 main(SkyboxPixelInput input) : SV_Target
 {
+    // The sky the SCENE has (its environment: the same light that lights the objects), else the cube of this material, else grey.
+    // Both lookups are made unconditionally and one is picked: a cube lookup (it needs derivatives) must not sit in a branch.
     float4 skyColor = float4(0.2, 0.2, 0.2, 1.0);
-    
 #if HAS_ENVIRONMENT_MAP
     skyColor = environmentTexture.Sample(standardSampler, input.texCoord);
 #endif
-    
+    const float4 sceneSky = envSky.Sample(standardSampler, input.texCoord);
+    skyColor = envMipCount > 0.5 ? sceneSky : skyColor;
+
     // Modulate with material color (useful for tinting)
     skyColor *= diffuseColor;
     

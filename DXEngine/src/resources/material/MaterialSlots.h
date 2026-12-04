@@ -46,12 +46,12 @@ namespace DXEngine
         DetailDiffuse = 9,
         DetailNormal = 10,
 
-        // ---- image-based lighting ----
-        Environment = 11,       // cube map: a sky, or reflections for PBR
-        Irradiance = 12,        // cube map: diffuse IBL
-        BRDF_LUT = 13,
+        // ---- the sky's own cube ----
+        Environment = 11,       // cube map: the picture a sky dome draws (a sky made of six LDR faces). NOT lighting: the lighting
+                                // of the scene (diffuse SH, prefiltered reflections, the BRDF table) is one engine-wide environment,
+                                // t37..t39 + b8 (EnvironmentMap), so a material has no Irradiance / BRDF_LUT slot any more.
 
-        Count                   // number of slots; not a slot. (Shadow = 14 is gone: the shadow atlas is engine-wide, t35.)
+        Count                   // number of slots; not a slot. (Shadow = 14, Irradiance = 12 and BRDF_LUT = 13 are gone: engine-wide resources.)
     };
 
     constexpr uint32_t kTextureSlotCount = static_cast<uint32_t>(TextureSlot::Count);

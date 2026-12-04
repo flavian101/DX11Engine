@@ -9,6 +9,7 @@
 namespace DXEngine
 {
     class Camera;
+    class EnvironmentMap;
     class Scene;
     class ShaderCache;
     namespace RHI { class IGraphicsDevice; class ITexture; }
@@ -65,6 +66,11 @@ namespace DXEngine
         // Shading settings that are not lights (ambient, tone mapper, exposure, gamma, IBL strength): shared by every view.
         void SetEnvironment(const RenderEnvironment& environment);
         RenderEnvironment GetEnvironment() const;
+
+        // The scene's image based lighting: ONE environment (diffuse SH + prefiltered reflections + the sky), built with
+        // EnvironmentMap::Bake. nullptr = no environment: the flat ambient colour lights the scene, as before. Shared by every view.
+        void SetEnvironmentMap(std::shared_ptr<EnvironmentMap> map);
+        std::shared_ptr<EnvironmentMap> GetEnvironmentMap() const;
 
         void SetTime(float totalSeconds);                   // Application passes time since start
 

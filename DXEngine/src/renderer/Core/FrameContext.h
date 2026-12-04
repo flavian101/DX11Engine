@@ -47,6 +47,7 @@ namespace DXEngine
     //   SceneExtraction             -> batches (culling + material resolution + sorting)
     //   ShadowSystem                -> shadows (casters, views, atlas + buffers), shadow stats
     //   LightSystem                 -> lightBuffer, localLightBuffer, clusterBuffer, clusterRangeBuffer, lightIndexBuffer, stats
+    //   EnvironmentSystem           -> ibl (the scene's image based lighting: constants, reflections, sky, BRDF table)
     //   Passes                      -> stats (and the GPU targets, as side effects)
     //
     //  RULES
@@ -110,6 +111,18 @@ namespace DXEngine
         // Both are valid every frame once LightSystem is initialised (a scene without lights has a count of 0), and
         // both point into buffers that the LightSystem may REPLACE next frame when the scene needs more lights.
 
+        // ---- produced by EnvironmentSystem ----
+        // The scene's image based lighting, bound by MeshDrawer::BeginPass at SRV_EnvSpecular / SRV_EnvBrdfLut / SRV_EnvSky / CB_Environment.
+        // 'constants' and 'brdfLut' are valid every frame; 'specular' and 'sky' are null while the scene has no environment (the
+        // constants then say so, and the shaders use the flat ambient colour).
+        struct IblResources
+        {
+            RHI::IBuffer*  constants = nullptr;
+            RHI::ITexture* specular  = nullptr;
+            RHI::ITexture* sky       = nullptr;
+            RHI::ITexture* brdfLut   = nullptr;
+        } ibl;
+
         // ---- produced by passes ----
         RenderStatistics stats;
 
@@ -126,6 +139,7 @@ namespace DXEngine
             clusterBuffer = nullptr;
             clusterRangeBuffer = nullptr;
             lightIndexBuffer = nullptr;
+            ibl = {};
             stats.Reset();
         }
     };
