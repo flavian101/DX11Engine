@@ -12,6 +12,9 @@ namespace DXEngine::PlatformDialogs
     // (UTF-8) or an empty string when cancelled; the current directory is left as it was.
     std::string OpenImageFile();
 
+    // Shows the file in the system's file browser (Explorer: the file selected); a folder is opened. Does nothing for a path that does not exist.
+    void RevealInFileBrowser(const std::string& path);
+
     // The system dialogs for a scene file (*.dxscene). OpenSceneFile: the chosen path (UTF-8) or "" when cancelled.
     // SaveSceneFile: the chosen path or "" when cancelled; 'suggested' is a file name or path that pre-fills the dialog; an
     // existing file asks for confirmation (the system does) and a name without an extension gets ".dxscene". Same contract as the

@@ -12,7 +12,12 @@ namespace DXEngine
         Entity, Mesh, Light, Sun, Spot, Sky,                  // what an entity is
         Select, Move, Rotate, Scale,                          // tools
         Play, Stop,
-        Eye, EyeOff, Search, Close, Plus, Wireframe, Shadow   // actions
+        Eye, EyeOff, Search, Close, Plus, Wireframe, Shadow,  // actions
+        // Content Browser
+        Folder, FolderOpen, Image, SceneFile, Code, File,     // what an asset or a folder is
+        Grid, List, Refresh, Download,                        // view and actions
+        ChevronLeft, ChevronRight, ChevronDown,               // navigation
+        Info, Warning, Error, Check, Cloud                    // status (Cloud: a remote source, e.g. Poly Haven)
     };
 
     namespace EditorIcons

@@ -1,0 +1,46 @@
+#pragma once
+#include "assets/ThumbnailImage.h"
+#include "renderer/Core/RenderView.h"
+#include "scene/Scene.h"
+#include <memory>
+
+namespace DXEngine
+{
+    class Camera;
+    class ModelAsset;
+
+    // ==================================================================
+    // ModelThumbnailRenderer: a picture of an imported model, drawn by the engine's own renderer.
+    //
+    // It keeps a small PRIVATE scene (a key light, a fill light, a back light) and a RenderView of its own. Render() puts the model
+    // into that scene, aims a camera at its bounds from the front, a little to the side and above, draws one frame into the view's
+    // texture, reads the pixels back and takes the model out again. The editor's scene is never touched, so a thumbnail can be
+    // made at any moment (the same way the View 2 panel draws inside the UI pass).
+    //
+    // Cost: one frame and one GPU read-back (a stall) per call, about a millisecond for a small model. The Content Browser makes at
+    // most one per frame. Materials are the model's own, so a thumbnail looks like the model does in the viewport (the renderer's
+    // exposure and ambient settings apply to it too).
+    // ==================================================================
+    class ModelThumbnailRenderer
+    {
+    public:
+        ModelThumbnailRenderer();
+        ~ModelThumbnailRenderer();
+        ModelThumbnailRenderer(const ModelThumbnailRenderer&) = delete;
+        ModelThumbnailRenderer& operator=(const ModelThumbnailRenderer&) = delete;
+
+        // 'size' x 'size' RGBA8, alpha 255. False (nothing written) when there is no renderer, the asset is empty or the read-back fails.
+        bool Render(const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out);
+
+        // Gives the view's textures back (the browser is closed or the renderer is going away).
+        void Release();
+
+    private:
+        void BuildScene();
+
+        Scene                       m_Scene;
+        std::unique_ptr<RenderView> m_View;
+        std::shared_ptr<Camera>     m_Camera;
+        bool                        m_Built = false;
+    };
+}

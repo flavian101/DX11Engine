@@ -1,8 +1,14 @@
 #include "dxpch.h"
 #include "PlatformDialogs.h"
+#include <shellapi.h>
+#include <algorithm>
 #include "assets/AssetCatalog.h"
 #include <commdlg.h>
 #include <vector>
+
+#ifdef _MSC_VER
+#pragma comment(lib, "shell32.lib")     // ShellExecuteW (RevealInFileBrowser)
+#endif
 
 #ifdef _MSC_VER
 #pragma comment(lib, "comdlg32.lib")
@@ -141,5 +147,23 @@ namespace DXEngine::PlatformDialogs
         if (!GetOpenFileNameW(&ofn))
             return {};
         return Narrow(file.data());
+    }
+
+    void RevealInFileBrowser(const std::string& path)
+    {
+        if (path.empty()) return;
+        const int wideLength = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        if (wideLength <= 1) return;
+        std::wstring wide(static_cast<size_t>(wideLength), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wide.data(), wideLength);
+        wide.resize(static_cast<size_t>(wideLength - 1));
+        std::replace(wide.begin(), wide.end(), L'/', L'\\');                   // Explorer's /select wants backslashes
+
+        const DWORD attributes = GetFileAttributesW(wide.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) return;
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY)
+            ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        else
+            ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + wide + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
     }
 }

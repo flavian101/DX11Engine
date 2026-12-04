@@ -1,26 +1,115 @@
 #include "dxpch.h"
 #include "AssetsPanel.h"
+#include "AssetBrowserWidgets.h"
 #include "EditorContext.h"
+#include "EditorIcons.h"
 #include "EditorTheme.h"
+#include "ModelThumbnailRenderer.h"
 #include "PlatformDialogs.h"
 #include "SceneEditing.h"
 #include "assets/model/ModelAsset.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/texture/ImageLoader.h"
+#include "resources/texture/TextureNaming.h"
 #include "scene/Components.h"
+#include "scene/SceneFactory.h"
 
 #include "imgui.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <filesystem>
+
+namespace fs = std::filesystem;
 
 namespace DXEngine
 {
+    using Assets::AssetEntry;
+    using Assets::AssetKind;
+
+    namespace
+    {
+        // file names are UTF-8 everywhere in the engine; std::filesystem would read a narrow string in the ANSI code page on Windows
+        fs::path ToPath(const std::string& utf8)
+        {
+            return fs::path(std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+        }
+
+        std::string Utf8(const fs::path& p)
+        {
+            const std::u8string s = p.u8string();
+            return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+        }
+
+        const char* TextureTypeName(TextureType type)
+        {
+            switch (type)
+            {
+            case TextureType::Diffuse:          return "Albedo";
+            case TextureType::Normal:           return "Normal";
+            case TextureType::Specular:         return "Specular";
+            case TextureType::Roughness:        return "Roughness";
+            case TextureType::Metallic:         return "Metallic";
+            case TextureType::AmbientOcclusion: return "Ambient occlusion";
+            case TextureType::Height:           return "Height";
+            case TextureType::Emissive:         return "Emissive";
+            case TextureType::Opacity:          return "Opacity";
+            default:                            return nullptr;
+            }
+        }
+
+        // "Texture - Normal", "Skybox - cube map", "Model", "TXT file": the second line of a tile
+        std::string Caption(const AssetEntry& e)
+        {
+            switch (e.kind)
+            {
+            case AssetKind::Model:   return "Model";
+            case AssetKind::Scene:   return "Scene";
+            case AssetKind::Shader:  return "Shader";
+            case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
+            case AssetKind::Texture:
+            {
+                const char* type = TextureTypeName(TextureUtils::DetectTextureType(e.name));
+                return type ? std::string("Texture - ") + type : std::string("Texture");
+            }
+            case AssetKind::Other:
+            {
+                std::string ext = e.extension.empty() ? std::string() : e.extension.substr(1);
+                for (char& c : ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                return ext.empty() ? "File" : ext + " file";
+            }
+            }
+            return "File";
+        }
+
+        std::string Title(const AssetEntry& e)
+        {
+            return (e.kind == AssetKind::Shader || e.kind == AssetKind::Other) ? e.name : e.Stem();
+        }
+    }
+
+    // ============================================================================ set up
     AssetsPanel::AssetsPanel()
     {
         m_Picker = [] { return PlatformDialogs::OpenModelFile(); };
+
+        // finished thumbnails live in <working folder>/.cache/thumbnails (the scan skips folders that start with a dot)
+        std::error_code ec;
+        const fs::path cache = fs::current_path(ec) / ".cache" / "thumbnails";
+        if (!ec) m_Thumbs.SetCacheFolder(Utf8(cache));
     }
+
+    AssetsPanel::~AssetsPanel() = default;
 
     void AssetsPanel::SetAssetsFolder(const std::string& folder)
     {
         m_Folder = folder;
         m_Scanned = false;
+        m_Current.clear();
+        m_Back.clear();
+        m_Forward.clear();
+        m_Selected.clear();
     }
 
     void AssetsPanel::SetFilePicker(FilePicker picker)
@@ -28,21 +117,95 @@ namespace DXEngine
         m_Picker = picker ? std::move(picker) : FilePicker([] { return PlatformDialogs::OpenModelFile(); });
     }
 
+    std::string AssetsPanel::FullPath(const std::string& relative) const
+    {
+        return m_Folder + "/" + relative;
+    }
+
+    Assets::KindMask AssetsPanel::ChipMask() const
+    {
+        using namespace Assets;
+        switch (m_Chip)
+        {
+        case Chip::Models:   return KindBit(AssetKind::Model);
+        case Chip::Textures: return KindBit(AssetKind::Texture);
+        case Chip::Skyboxes: return KindBit(AssetKind::Skybox);
+        case Chip::Scenes:   return KindBit(AssetKind::Scene);
+        case Chip::Other:    return kMaskOther;
+        case Chip::All:      break;
+        }
+        return kMaskContent;
+    }
+
     void AssetsPanel::Rescan()
     {
-        m_Files = Assets::ScanModelFiles(m_Folder);
+        m_Entries = Assets::ScanAssets(m_Folder);
+        m_TreeAll = Assets::BuildFolderTree(m_Entries, Assets::kMaskEverything);
+        ++m_Generation;
         m_Scanned = true;
+        m_ItemsKey.clear();
+
+        while (!m_Current.empty() && !Assets::FindFolder(m_TreeAll, m_Current))       // the folder is gone: go up to one that is not
+            m_Current = Assets::ParentFolder(m_Current);
+        if (!m_Selected.empty() && !Selected()) m_Selected.clear();
     }
 
-    std::string AssetsPanel::FullPath(const Assets::ModelFile& file) const
+    void AssetsPanel::RefreshItems()
     {
-        return m_Folder + "/" + file.path;
+        const std::string key = m_Current + '\x1f' + m_Filter + '\x1f' + std::to_string(static_cast<int>(m_Chip)) + '\x1f' + std::to_string(m_Generation);
+        if (key == m_ItemsKey) return;
+        m_ItemsKey = key;
+
+        const Assets::KindMask mask = ChipMask();
+        m_TreeShown = Assets::BuildFolderTree(m_Entries, mask);
+        m_Items.clear();
+
+        const bool searching = m_Filter[0] != '\0';
+        if (!searching)                                          // folders are tiles too, but not in the middle of a search
+            if (const Assets::FolderNode* node = Assets::FindFolder(m_TreeShown, m_Current))
+                for (const Assets::FolderNode& child : node->children)
+                    m_Items.push_back({ &child, 0 });
+
+        Assets::AssetQuery query;
+        query.folder = m_Current;
+        query.recursive = searching;                             // a search looks in this folder and everything below it
+        query.text = m_Filter;
+        query.kinds = mask;
+        for (size_t index : Assets::QueryAssets(m_Entries, query))
+            m_Items.push_back({ nullptr, index });
     }
 
-    void AssetsPanel::RequestImport(const std::string& path, bool addToScene, bool reload)
+    const AssetEntry* AssetsPanel::Selected() const
+    {
+        if (m_Selected.empty()) return nullptr;
+        for (const AssetEntry& e : m_Entries)
+            if (e.path == m_Selected) return &e;
+        return nullptr;
+    }
+
+    void AssetsPanel::Select(const AssetEntry* entry)
+    {
+        m_Selected = entry ? entry->path : std::string();
+    }
+
+    void AssetsPanel::NavigateTo(const std::string& folder, bool recordHistory)
+    {
+        if (folder == m_Current) return;
+        if (recordHistory)
+        {
+            m_Back.push_back(m_Current);
+            m_Forward.clear();
+        }
+        m_Current = folder;
+        m_RevealCurrent = true;
+        m_ItemsKey.clear();
+    }
+
+    // ============================================================================ requests
+    void AssetsPanel::RequestImport(const std::string& path, bool addToScene, bool reload, bool previewOnly)
     {
         if (path.empty() || m_HasRequest) return;               // one at a time: the next click comes after this one is done
-        m_Request = { path, addToScene, reload, 0 };
+        m_Request = { path, addToScene, reload, previewOnly, 0 };
         m_HasRequest = true;
     }
 
@@ -51,6 +214,42 @@ namespace DXEngine
         const std::string path = m_Picker ? m_Picker() : std::string();
         if (!path.empty())
             RequestImport(path, true);
+    }
+
+    // A picture file from anywhere on disk is COPIED into the folder being shown (a model is read where it lies; a texture is
+    // loaded by path later, so it must be in the project).
+    void AssetsPanel::ImportImageFile()
+    {
+        const std::string source = PlatformDialogs::OpenImageFile();
+        if (source.empty()) return;
+
+        std::error_code ec;
+        const fs::path directory = ToPath(m_Folder) / ToPath(m_Current);
+        fs::create_directories(directory, ec);
+        const fs::path name = ToPath(source).filename();
+        const std::string nameText = Utf8(name);
+        const fs::path target = directory / name;
+        const std::string relative = Assets::JoinFolder(m_Current, nameText);
+
+        if (fs::exists(target, ec))
+        {
+            m_Status = nameText + " is already in this folder";
+            m_Log.Warning(m_Status);
+        }
+        else
+        {
+            fs::copy_file(ToPath(source), target, ec);
+            if (ec)
+            {
+                m_Status = "Could not copy " + nameText + ": " + ec.message();
+                m_Log.Error(m_Status);
+                return;
+            }
+            m_Status = "Added " + nameText + " to " + (m_Current.empty() ? std::string("the assets folder") : m_Current);
+            m_Log.Info(m_Status);
+        }
+        Rescan();
+        m_Selected = relative;
     }
 
     // Put an imported model into the scene in front of the camera and select it.
@@ -73,181 +272,1078 @@ namespace DXEngine
         m_Log.Info("Added " + model->name + " to the scene");
     }
 
+    // A cube-map folder becomes the scene's sky: the sky entity's material gets the new cube map (or a sky is made if there is none).
+    void AssetsPanel::SetSky(EditorContext& ctx, const AssetEntry& entry)
+    {
+        if (!entry.isCubeMap || !ctx.scene || !ctx.device) return;
+
+        std::array<std::string, 6> faces;
+        for (size_t i = 0; i < 6; ++i) faces[i] = FullPath(entry.faces[i]);
+
+        Entity sky;
+        for (entt::entity id : ctx.scene->Registry().view<SkyboxComponent>())
+        {
+            sky = Entity(id, ctx.scene);
+            break;
+        }
+
+        if (!sky.IsValid())
+        {
+            sky = SceneFactory::CreateSky(*ctx.scene, ctx.device, faces);
+        }
+        else
+        {
+            std::shared_ptr<Material> material;
+            if (MeshRendererComponent* renderer = sky.TryGet<MeshRendererComponent>())
+            {
+                if (!renderer->materials.empty()) material = renderer->materials[0];
+                else if (renderer->mesh)          material = renderer->mesh->GetMaterial(0);
+            }
+            std::shared_ptr<RHI::ITexture> texture = ImageLoader::LoadCubeMapForSlot(*ctx.device, faces, TextureSlot::Environment);
+            if (!material || !texture)
+            {
+                m_Status = "Could not set " + entry.name + " as the sky (see the log)";
+                m_Log.Error(m_Status);
+                return;
+            }
+            material->SetTexture(TextureSlot::Environment, std::move(texture));
+        }
+        ctx.MarkEdited();
+        m_Status = "The sky is now " + entry.name;
+        m_Log.Info(m_Status);
+    }
+
+    // ============================================================================ model thumbnails
+    bool AssetsPanel::RenderModelThumbnail(EditorContext& ctx, const std::string& path)
+    {
+        const ImportedModel* model = ctx.models.Find(path);
+        if (!model || !model->asset) return false;
+        const std::string key = Assets::NormalizePath(path);
+        if (m_RenderFailed.count(key)) return false;
+
+        if (!m_ModelRenderer) m_ModelRenderer = std::make_unique<ModelThumbnailRenderer>();
+        Assets::Pixels8 pixels;
+        if (!m_ModelRenderer->Render(model->asset, ThumbnailCache::kModelSize, pixels) || !m_Thumbs.SetModelThumbnail(model->path, pixels))
+        {
+            m_RenderFailed.insert(key);                          // not every frame again
+            return false;
+        }
+        return true;
+    }
+
+    // Every imported model without a picture gets one, at most one per frame: a model imported through the browser, the File menu or by
+    // loading a scene all end up with a thumbnail.
+    void AssetsPanel::RenderOneMissingModelThumbnail(EditorContext& ctx)
+    {
+        if (!ctx.device || ctx.models.Count() == 0) return;
+        for (const ImportedModel& model : ctx.models.All())
+        {
+            if (m_RenderFailed.count(Assets::NormalizePath(model.path))) continue;
+            if (m_Thumbs.Model(model.path).state == ThumbnailCache::State::Missing)      // Missing: the disk cache had none either
+            {
+                RenderModelThumbnail(ctx, model.path);
+                return;
+            }
+        }
+    }
+
+    void AssetsPanel::GeneratePreviews()
+    {
+        m_PreviewQueue.clear();
+        for (const AssetEntry& e : m_Entries)
+            if (e.kind == AssetKind::Model) m_PreviewQueue.push_back(FullPath(e.path));
+        m_PreviewTotal = m_PreviewQueue.size();
+        if (m_PreviewTotal > 0)
+            m_Log.Info("Generating previews for " + std::to_string(m_PreviewTotal) + " models");
+    }
+
+    void AssetsPanel::AdvancePreviewBatch()
+    {
+        if (m_PreviewQueue.empty())
+        {
+            if (m_PreviewTotal > 0) { m_Log.Info("Previews are done"); m_PreviewTotal = 0; }
+            return;
+        }
+        const std::string path = m_PreviewQueue.front();
+        m_PreviewQueue.pop_front();
+
+        const ThumbnailCache::Thumb thumb = m_Thumbs.Model(path);
+        if (thumb.state == ThumbnailCache::State::Unknown || thumb.state == ThumbnailCache::State::Loading)
+        {
+            m_PreviewQueue.push_back(path);                      // the disk cache has not answered yet
+            return;
+        }
+        if (thumb.state == ThumbnailCache::State::Ready) return;
+        RequestImport(path, false, false, true);
+    }
+
+    // ============================================================================ per frame
     void AssetsPanel::Execute(EditorContext& ctx, const Request& request)
     {
+        const bool wasImported = ctx.models.Contains(request.path);
         const ModelImporter::Result result = m_Importer.Import(ctx.models, m_Log, request.path, request.reload);
-        m_Status = result.message;
+        if (!request.previewOnly) m_Status = result.message;
+
+        if (result.model && request.reload)
+        {
+            m_Thumbs.Invalidate(request.path);                   // it may look different now: drawn again
+            m_RenderFailed.erase(Assets::NormalizePath(request.path));
+        }
         if (result.model && request.addToScene)
             AddToScene(ctx, request.path);
+        if (result.model && request.previewOnly)
+        {
+            RenderModelThumbnail(ctx, request.path);
+            if (!wasImported) ctx.models.Remove(request.path);   // imported only to be drawn: give the GPU memory back
+        }
+        else if (!result.model && request.previewOnly)
+            m_RenderFailed.insert(Assets::NormalizePath(request.path));
     }
 
     void AssetsPanel::Update(EditorContext& ctx)
     {
-        if (!m_HasRequest) return;
+        m_Thumbs.BeginFrame(ctx.device);
 
-        // The frame the request arrives only shows the message; the work (which blocks) starts the frame after.
-        if (m_Request.framesWaited >= 1)
+        if (!ctx.droppedModelPath.empty())                       // dropped onto the viewport
         {
-            const Request request = m_Request;
-            m_HasRequest = false;
-            Execute(ctx, request);
-            return;
+            const std::string path = std::move(ctx.droppedModelPath);
+            ctx.droppedModelPath.clear();
+            RequestImport(path, true);
         }
-        ++m_Request.framesWaited;
 
-        const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->GetCenter().y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
-        if (ImGui::Begin("##ImportingModel", nullptr, flags))
+        if (m_HasRequest)
         {
-            const std::string name = std::filesystem::path(m_Request.path).filename().string();
-            ImGui::Text("%s %s ...", m_Request.reload ? "Reimporting" : "Importing", name.c_str());
+            // The frame the request arrives only shows the message; the work (which blocks) starts the frame after.
+            if (m_Request.framesWaited >= 1)
+            {
+                const Request request = m_Request;
+                m_HasRequest = false;
+                Execute(ctx, request);
+            }
+            else
+            {
+                ++m_Request.framesWaited;
+
+                const ImGuiViewport* viewport = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->GetCenter().y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+                const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
+                if (ImGui::Begin("##ImportingModel", nullptr, flags))
+                {
+                    const std::string name = Utf8(ToPath(m_Request.path).filename());
+                    if (m_Request.previewOnly && m_PreviewTotal > 0)
+                        ImGui::Text("Drawing preview %zu of %zu: %s ...", m_PreviewTotal - m_PreviewQueue.size(), m_PreviewTotal, name.c_str());
+                    else
+                        ImGui::Text("%s %s ...", m_Request.reload ? "Reimporting" : "Importing", name.c_str());
+                }
+                ImGui::End();
+            }
         }
-        ImGui::End();
+        else
+            AdvancePreviewBatch();
+
+        if (!m_HasRequest)
+            RenderOneMissingModelThumbnail(ctx);
     }
 
+    // ============================================================================ drawing helpers
+    namespace
+    {
+        // A button / selectable with a vector icon in front of its label (the icon is drawn over a few leading spaces).
+        std::string IconPad(const char* label)
+        {
+            const float iconW = 18.0f * EditorTheme::Scale();
+            const float spaceW = std::max(1.0f, ImGui::CalcTextSize(" ").x);
+            return std::string(static_cast<size_t>(std::ceil(iconW / spaceW)), ' ') + label;
+        }
+
+        void DrawIconBeside(ImVec2 itemMin, float itemHeight, Icon icon, const ImVec4& color, float xOffset)
+        {
+            const float size = 14.0f * EditorTheme::Scale();
+            EditorIcons::Draw(ImGui::GetWindowDrawList(), icon, ImVec2(itemMin.x + xOffset + size * 0.5f, itemMin.y + itemHeight * 0.5f), size, BrowserUi::Tint(color));
+        }
+
+        bool IconTextButton(const char* id, Icon icon, const char* label, bool primary = false)
+        {
+            const EditorTheme::Palette& c = EditorTheme::Colors();
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            const std::string text = IconPad(label) + "##" + id;
+            if (primary) ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            const bool clicked = ImGui::Button(text.c_str());
+            if (primary) ImGui::PopStyleColor();
+            DrawIconBeside(start, ImGui::GetItemRectSize().y, icon, primary ? ImVec4(1, 1, 1, 1) : c.text, ImGui::GetStyle().FramePadding.x);
+            return clicked;
+        }
+
+        bool SelectableWithIcon(const char* label, Icon icon, const ImVec4& color, bool selected)
+        {
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            const std::string text = IconPad(label);
+            const bool clicked = ImGui::Selectable(text.c_str(), selected);
+            DrawIconBeside(start, ImGui::GetItemRectSize().y, icon, color, 2.0f * EditorTheme::Scale());
+            return clicked;
+        }
+
+        // A thin draggable bar between two panes. 'size' is in logical pixels; 'sign' +1: dragging right makes it larger (a pane on its left).
+        void Splitter(const char* id, float* size, float minSize, float maxSize, float height, float sign)
+        {
+            const float scale = EditorTheme::Scale();
+            const ImVec2 min = ImGui::GetCursorScreenPos();
+            const float thick = 6.0f * scale;
+            ImGui::InvisibleButton(id, ImVec2(thick, height));
+            const bool active = ImGui::IsItemActive();
+            const bool hovered = ImGui::IsItemHovered();
+            if (hovered || active) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (active) *size = std::clamp(*size + sign * ImGui::GetIO().MouseDelta.x / scale, minSize, maxSize);
+
+            const ImU32 color = active ? BrowserUi::Tint(EditorTheme::Colors().accent) : IM_COL32(255, 255, 255, hovered ? 90 : 20);
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x + thick * 0.5f - 1.0f, min.y + 4.0f * scale),
+                                                      ImVec2(min.x + thick * 0.5f + 1.0f, min.y + height - 4.0f * scale), color, 1.0f);
+        }
+
+        bool BeginPane(const char* id, ImVec2 size, float alpha)
+        {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, alpha));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * EditorTheme::Scale());
+            const bool visible = ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding);
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+            return visible;
+        }
+
+        void Field(const char* label, const std::string& value)
+        {
+            ImGui::TextColored(EditorTheme::Colors().textDim, "%s", label);
+            ImGui::TextWrapped("%s", value.c_str());
+            ImGui::Spacing();
+        }
+
+        void CenteredText(const char* text, const ImVec4& color)
+        {
+            const ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, ImGui::GetContentRegionAvail().x - 20.0f);
+            ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetContentRegionAvail().x - size.x) * 0.5f + ImGui::GetCursorPosX()));
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x + 2.0f);
+            ImGui::TextUnformatted(text);
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+    }
+
+    // ============================================================================ the window
     void AssetsPanel::OnImGui(EditorContext& ctx, bool* open)
     {
         if (open && !*open) return;
-        if (!ImGui::Begin("Assets", open)) { ImGui::End(); return; }
+        const float scale = EditorTheme::Scale();
+        ImGui::SetNextWindowSize(ImVec2(1100.0f * scale, 340.0f * scale), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return; }
 
-        if (!m_Scanned) Rescan();
+        if (!m_Scanned || m_RescanPending) { Rescan(); m_RescanPending = false; }
+        RefreshItems();
 
-        if (ImGui::Button("Import file...")) PickAndImport();
-        ImGui::SameLine();
-        if (ImGui::Button("Refresh")) Rescan();
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputTextWithHint("##filter", "Search models", m_Filter, sizeof(m_Filter));
+        DrawToolbar(ctx);
+        DrawChips();
 
-        if (!m_Status.empty())
-            ImGui::TextColored(EditorTheme::Colors().textDim, "%s", m_Status.c_str());
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float footer = ImGui::GetFrameHeight() + 6.0f * scale;
+        const float drawer = m_LogOpen ? 150.0f * scale + style.ItemSpacing.y : 0.0f;
+        const float body = std::max(60.0f * scale, ImGui::GetContentRegionAvail().y - footer - drawer - style.ItemSpacing.y);
+        DrawBody(ctx, body);
 
-        if (ImGui::CollapsingHeader("Files", ImGuiTreeNodeFlags_DefaultOpen))
-            DrawFiles(ctx);
-        if (ImGui::CollapsingHeader("Imported", ImGuiTreeNodeFlags_DefaultOpen))
-            DrawImported(ctx);
-        if (ImGui::CollapsingHeader("Log"))
-            DrawLog();
-
+        if (m_LogOpen) DrawLogDrawer();
+        DrawFooter(ctx);
         ImGui::End();
     }
 
-    void AssetsPanel::DrawFiles(EditorContext& ctx)
+    void AssetsPanel::DrawToolbar(EditorContext& ctx)
     {
-        const EditorTheme::Palette& colors = EditorTheme::Colors();
-        const std::vector<size_t> shown = Assets::FilterModelFiles(m_Files, m_Filter);
+        (void)ctx;
+        const float scale = EditorTheme::Scale();
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float frame = ImGui::GetFrameHeight();
+        const bool searching = m_Filter[0] != '\0';
 
-        if (m_Files.empty())
+        // ---- left: back, forward, rescan, import
+        ImGui::BeginDisabled(m_Back.empty());
+        if (EditorIcons::Button("##back", Icon::ChevronLeft, false, "Back"))
         {
-            ImGui::TextColored(colors.textDim, "No model files in '%s'.", m_Folder.c_str());
-            ImGui::TextColored(colors.textDim, "Put models there, or use Import file...");
-            return;
+            const std::string target = m_Back.back();
+            m_Back.pop_back();
+            m_Forward.push_back(m_Current);
+            NavigateTo(target, false);
         }
-        if (shown.empty())
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_Forward.empty());
+        if (EditorIcons::Button("##forward", Icon::ChevronRight, false, "Forward"))
         {
-            ImGui::TextColored(colors.textDim, "Nothing matches '%s'.", m_Filter);
-            return;
+            const std::string target = m_Forward.back();
+            m_Forward.pop_back();
+            m_Back.push_back(m_Current);
+            NavigateTo(target, false);
         }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (EditorIcons::Button("##rescan", Icon::Refresh, false, "Read the assets folder again")) m_RescanPending = true;
+        ImGui::SameLine();
 
-        std::string lastFolder = "\x01";                        // (no folder is called that: the first row always prints its header)
-        for (size_t index : shown)
+        if (IconTextButton("import", Icon::Download, "Import", true)) ImGui::OpenPopup("##importMenu");
+        if (ImGui::BeginPopup("##importMenu"))
         {
-            const Assets::ModelFile& file = m_Files[index];
-            if (file.folder != lastFolder)
+            if (ImGui::MenuItem("Model file...", nullptr, false, !m_HasRequest)) PickAndImport();
+            if (ImGui::MenuItem("Texture or image file...")) ImportImageFile();
+            ImGui::TextColored(c.textDim, "Images are copied into the folder you are in.");
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+
+        // ---- the group on the right: search, view, size, options
+        const float searchW = 210.0f * scale;
+        const float sliderW = m_ListView ? 0.0f : 96.0f * scale;
+        const float gap = style.ItemSpacing.x;
+        const float rightW = searchW + gap + frame * 2.0f + gap + (m_ListView ? 0.0f : sliderW + gap) + frame + gap;
+        const float crumbsW = std::max(60.0f * scale, ImGui::GetContentRegionAvail().x - rightW);
+        const float startX = ImGui::GetCursorPosX();
+
+        // ---- breadcrumbs: Assets > textures > grass (the front ones are dropped when there is no room)
+        struct Crumb { std::string name, path; };
+        std::vector<Crumb> crumbs;
+        crumbs.push_back({ "Assets", "" });
+        {
+            std::string path;
+            size_t start = 0;
+            while (!m_Current.empty() && start <= m_Current.size())
             {
-                lastFolder = file.folder;
-                ImGui::TextColored(colors.textDim, "%s", file.folder.empty() ? "(root)" : file.folder.c_str());
+                const size_t slash = m_Current.find('/', start);
+                const std::string part = m_Current.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+                path = Assets::JoinFolder(path, part);
+                crumbs.push_back({ part, path });
+                if (slash == std::string::npos) break;
+                start = slash + 1;
             }
+        }
+        const float chevron = 16.0f * scale;
+        auto crumbWidth = [&](const Crumb& crumb) { return ImGui::CalcTextSize(crumb.name.c_str()).x + style.FramePadding.x * 2.0f + chevron; };
+        size_t first = 0;
+        float total = 0.0f;
+        for (const Crumb& crumb : crumbs) total += crumbWidth(crumb);
+        while (first + 1 < crumbs.size() && total + (first > 0 ? 24.0f * scale : 0.0f) > crumbsW)
+            total -= crumbWidth(crumbs[first++]);
 
-            ImGui::PushID(static_cast<int>(index));
-            const std::string full = FullPath(file);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, style.ItemSpacing.y));
+        if (first > 0)
+        {
+            if (ImGui::Button("...")) NavigateTo(crumbs[first - 1].path);
+            ImGui::SameLine();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            EditorIcons::Draw(ImGui::GetWindowDrawList(), Icon::ChevronRight, ImVec2(at.x + chevron * 0.5f, at.y + frame * 0.5f), 12.0f * scale, BrowserUi::Tint(c.textDim));
+            ImGui::Dummy(ImVec2(chevron, frame));
+            ImGui::SameLine();
+        }
+        for (size_t i = first; i < crumbs.size(); ++i)
+        {
+            const bool last = i + 1 == crumbs.size();
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushStyleColor(ImGuiCol_Text, last ? c.text : c.textDim);
+            if (ImGui::Button(crumbs[i].name.c_str())) NavigateTo(crumbs[i].path);
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+            if (!last)
+            {
+                ImGui::SameLine();
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                EditorIcons::Draw(ImGui::GetWindowDrawList(), Icon::ChevronRight, ImVec2(at.x + chevron * 0.5f, at.y + frame * 0.5f), 12.0f * scale, BrowserUi::Tint(c.textDim));
+                ImGui::Dummy(ImVec2(chevron, frame));
+                ImGui::SameLine();
+            }
+        }
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(startX + crumbsW);
+
+        // ---- search (the field has room on its left for the magnifier)
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(26.0f * scale, style.FramePadding.y));
+        ImGui::SetNextItemWidth(searchW);
+        const ImVec2 fieldMin = ImGui::GetCursorScreenPos();
+        ImGui::InputTextWithHint("##search", searching ? "" : "Search this folder and below", m_Filter, sizeof(m_Filter));
+        ImGui::PopStyleVar();
+        EditorIcons::Draw(ImGui::GetWindowDrawList(), Icon::Search, ImVec2(fieldMin.x + 14.0f * scale, fieldMin.y + frame * 0.5f), 14.0f * scale, BrowserUi::Tint(c.textDim));
+        if (searching)
+        {
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + searchW - frame, fieldMin.y));
+            if (EditorIcons::Button("##clearSearch", Icon::Close, false, "Clear the search", frame)) m_Filter[0] = '\0';
+        }
+        ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + searchW + gap, fieldMin.y));
+
+        // ---- view
+        if (EditorIcons::Button("##grid", Icon::Grid, !m_ListView, "Tiles")) m_ListView = false;
+        ImGui::SameLine();
+        if (EditorIcons::Button("##list", Icon::List, m_ListView, "List")) m_ListView = true;
+        if (!m_ListView)
+        {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(sliderW);
+            ImGui::SliderFloat("##tileSize", &m_TileSize, 72.0f, 220.0f, "", ImGuiSliderFlags_NoInput);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tile size (Ctrl + mouse wheel over the tiles)");
+        }
+        ImGui::SameLine();
+        if (EditorIcons::Button("##options", Icon::ChevronDown, false, "Options")) ImGui::OpenPopup("##optionsMenu");
+        if (ImGui::BeginPopup("##optionsMenu"))
+        {
+            ImGui::MenuItem("Folder tree", nullptr, &m_ShowTree);
+            ImGui::MenuItem("Details", nullptr, &m_ShowDetails);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Generate model previews", nullptr, false, m_PreviewQueue.empty() && !m_HasRequest)) GeneratePreviews();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Imports every model that has no picture, draws it, and unloads it again.\nOne model per frame; the pictures are kept for the next session.");
+            if (ImGui::MenuItem("Clear thumbnail cache"))
+            {
+                m_Thumbs.ClearAll();
+                m_RenderFailed.clear();
+                CancelPreviews();
+            }
+            ImGui::EndPopup();
+        }
+    }
+
+    void AssetsPanel::DrawChips()
+    {
+        const bool searching = m_Filter[0] != '\0';
+        const auto counts = Assets::CountByKind(m_Entries, m_Current, searching);
+        auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
+        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene);
+        const int other = at(AssetKind::Shader) + at(AssetKind::Other);
+
+        struct ChipInfo { Chip chip; const char* label; int count; };
+        const ChipInfo chips[] = {
+            { Chip::All,      "All",      content },
+            { Chip::Models,   "Models",   at(AssetKind::Model) },
+            { Chip::Textures, "Textures", at(AssetKind::Texture) },
+            { Chip::Skyboxes, "Skyboxes", at(AssetKind::Skybox) },
+            { Chip::Scenes,   "Scenes",   at(AssetKind::Scene) },
+            { Chip::Other,    "Other",    other },
+        };
+        for (size_t i = 0; i < std::size(chips); ++i)
+        {
+            if (i > 0) ImGui::SameLine();
+            if (BrowserUi::DrawChip(chips[i].label, chips[i].label, chips[i].count, m_Chip == chips[i].chip))
+                m_Chip = chips[i].chip;
+        }
+        ImGui::Spacing();
+    }
+
+    void AssetsPanel::DrawBody(EditorContext& ctx, float height)
+    {
+        const float scale = EditorTheme::Scale();
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float splitter = 6.0f * scale;
+        const bool showTree = m_ShowTree && width > 520.0f * scale;
+        const bool showDetails = m_ShowDetails && width > 760.0f * scale;
+
+        if (showTree) m_TreeWidth = std::clamp(m_TreeWidth, 120.0f, std::max(120.0f, width / scale * 0.30f));
+        if (showDetails) m_DetailsWidth = std::clamp(m_DetailsWidth, 220.0f, std::max(220.0f, width / scale * 0.40f));
+        const float treeW = showTree ? m_TreeWidth * scale : 0.0f;
+        const float detailsW = showDetails ? m_DetailsWidth * scale : 0.0f;
+        const float centerW = std::max(80.0f * scale, width - treeW - detailsW - (showTree ? splitter : 0.0f) - (showDetails ? splitter : 0.0f));
+
+        if (showTree)
+        {
+            if (BeginPane("##tree", ImVec2(treeW, height), 0.20f))
+            {
+                DrawSources();
+                DrawFolderTree(m_TreeAll, true);
+            }
+            ImGui::EndChild();
+            ImGui::SameLine(0.0f, 0.0f);
+            Splitter("##splitTree", &m_TreeWidth, 120.0f, 600.0f, height, +1.0f);
+            ImGui::SameLine(0.0f, 0.0f);
+        }
+
+        if (BeginPane("##content", ImVec2(centerW, height), 0.26f))
+            DrawContent(ctx);
+        ImGui::EndChild();
+
+        if (showDetails)
+        {
+            ImGui::SameLine(0.0f, 0.0f);
+            Splitter("##splitDetails", &m_DetailsWidth, 220.0f, 700.0f, height, -1.0f);
+            ImGui::SameLine(0.0f, 0.0f);
+            if (BeginPane("##details", ImVec2(detailsW, height), 0.20f))
+                DrawDetails(ctx);
+            ImGui::EndChild();
+        }
+        m_RevealCurrent = false;
+    }
+
+    // ---------------------------------------------------------------- left column
+    void AssetsPanel::DrawSources()
+    {
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        ImGui::TextColored(c.textDim, "SOURCES");
+        if (SelectableWithIcon("Local", Icon::Folder, c.kindFolder, true)) NavigateTo("");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The '%s' folder of this project", m_Folder.c_str());
+
+        // Not available yet: a remote source fills the same grid later (search and download, then it is a local asset).
+        ImGui::BeginDisabled();
+        SelectableWithIcon("Poly Haven", Icon::Cloud, c.kindSky, false);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Coming later: search and download CC0 models, textures and HDRIs.");
+
+        ImGui::Spacing();
+        ImGui::TextColored(c.textDim, "FOLDERS");
+    }
+
+    void AssetsPanel::DrawFolderTree(const Assets::FolderNode& node, bool root)
+    {
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const bool leaf = node.children.empty();
+        const bool selected = node.path == m_Current;
+
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+        if (leaf) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+        if (selected) flags |= ImGuiTreeNodeFlags_Selected;
+        if (root) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+        if (m_RevealCurrent && !selected && Assets::IsSameOrInside(m_Current, node.path))
+            ImGui::SetNextItemOpen(true);                        // a way was chosen elsewhere (breadcrumbs, a folder tile): show it
+
+        ImGui::PushID(node.path.c_str());
+        const std::string label = IconPad(root ? "Assets" : node.name.c_str());
+        const bool open = ImGui::TreeNodeEx("##node", flags, "%s", label.c_str());
+        const bool toggled = ImGui::IsItemToggledOpen();
+        const bool clicked = ImGui::IsItemClicked();
+        const ImVec2 min = ImGui::GetItemRectMin();
+        DrawIconBeside(min, ImGui::GetItemRectSize().y, selected ? Icon::FolderOpen : Icon::Folder, c.kindFolder, ImGui::GetTreeNodeToLabelSpacing());
+        if (clicked && !toggled) NavigateTo(node.path);
+
+        if (open && !leaf)
+        {
+            for (const Assets::FolderNode& child : node.children)
+                DrawFolderTree(child, false);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+
+    // ---------------------------------------------------------------- the middle: tiles or rows
+    void AssetsPanel::DrawContent(EditorContext& ctx)
+    {
+        const float scale = EditorTheme::Scale();
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const ImGuiIO& io = ImGui::GetIO();
+
+        if (m_Items.empty())
+        {
+            const bool searching = m_Filter[0] != '\0';
+            ImGui::Dummy(ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.30f));
+            if (m_Entries.empty())
+            {
+                CenteredText(("There is nothing in '" + m_Folder + "' yet.").c_str(), c.text);
+                CenteredText("Put models, textures or skyboxes there, or use Import.", c.textDim);
+            }
+            else if (searching)
+                CenteredText(("Nothing matches '" + std::string(m_Filter) + "'.").c_str(), c.text);
+            else
+                CenteredText("This folder has nothing of the kind chosen above.", c.textDim);
+        }
+        else
+        {
+            const float tile = m_TileSize * scale;
+            const float gap = 8.0f * scale;
+            const float width = ImGui::GetContentRegionAvail().x;
+
+            if (ImGui::IsWindowHovered() && io.KeyCtrl && io.MouseWheel != 0.0f)
+                m_TileSize = std::clamp(m_TileSize + io.MouseWheel * 10.0f, 72.0f, 220.0f);
+
+            ImGuiListClipper clipper;
+            if (m_ListView)
+            {
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, 2.0f * scale));
+                clipper.Begin(static_cast<int>(m_Items.size()), BrowserUi::RowHeight() + 2.0f * scale);
+                while (clipper.Step())
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                        DrawItem(ctx, m_Items[static_cast<size_t>(i)], tile, width);
+                ImGui::PopStyleVar();
+            }
+            else
+            {
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+                const int columns = std::max(1, static_cast<int>((width + gap) / (tile + gap)));
+                const int rows = (static_cast<int>(m_Items.size()) + columns - 1) / columns;
+                clipper.Begin(rows, BrowserUi::TileHeight(tile) + gap);
+                while (clipper.Step())
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+                        for (int col = 0; col < columns; ++col)
+                        {
+                            const size_t index = static_cast<size_t>(row) * static_cast<size_t>(columns) + static_cast<size_t>(col);
+                            if (index >= m_Items.size()) break;
+                            if (col > 0) ImGui::SameLine();
+                            DrawItem(ctx, m_Items[index], tile, width);
+                        }
+                ImGui::PopStyleVar();
+            }
+        }
+
+        // empty space: deselect; right click: the import menu
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+            m_Selected.clear();
+        if (ImGui::BeginPopupContextWindow("##contentMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
+        {
+            if (ImGui::MenuItem("Import model...", nullptr, false, !m_HasRequest)) PickAndImport();
+            if (ImGui::MenuItem("Import texture or image...")) ImportImageFile();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Refresh")) m_RescanPending = true;
+            ImGui::EndPopup();
+        }
+    }
+
+    void AssetsPanel::DrawItem(EditorContext& ctx, const GridItem& item, float tile, float rowWidth)
+    {
+        using BrowserUi::ItemVisual;
+
+        // ---- a folder
+        if (item.folder)
+        {
+            const Assets::FolderNode& node = *item.folder;
+            ItemVisual v;
+            v.isFolder = true;
+            v.title = node.name;
+            v.caption = std::to_string(node.itemCount) + (node.itemCount == 1 ? " item" : " items");
+            v.detail = "";
+            ImGui::PushID(node.path.c_str());
+            const BrowserUi::ItemResult r = m_ListView ? BrowserUi::DrawRow(v, rowWidth) : BrowserUi::DrawTile(v, tile);
+            if (r.clicked) m_Selected.clear();
+            if (r.doubleClicked) NavigateTo(node.path);
+            ImGui::PopID();
+            return;
+        }
+
+        // ---- an asset
+        if (item.asset >= m_Entries.size()) return;                // the list is older than a rescan: the next frame has a new one
+        const AssetEntry& e = m_Entries[item.asset];
+        const std::string full = FullPath(e.path);
+        const ImportedModel* imported = e.kind == AssetKind::Model ? ctx.models.Find(full) : nullptr;
+
+        ThumbnailCache::Thumb thumb;
+        switch (e.kind)
+        {
+        case AssetKind::Model:   thumb = m_Thumbs.Model(full); break;
+        case AssetKind::Texture: thumb = m_Thumbs.Image(full, ThumbnailCache::kTileSize); break;
+        case AssetKind::Skybox:  thumb = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kTileSize); break;
+        default: break;
+        }
+
+        ItemVisual v;
+        v.title = Title(e);
+        v.caption = Caption(e);
+        v.detail = Assets::FormatBytes(e.sizeBytes);
+        v.kind = e.kind;
+        v.thumb = thumb.Ready() ? thumb.texture : 0;
+        v.thumbWidth = thumb.width;
+        v.thumbHeight = thumb.height;
+        v.loading = thumb.state == ThumbnailCache::State::Loading;
+        v.failed = thumb.state == ThumbnailCache::State::Failed;
+        v.selected = e.path == m_Selected;
+        v.badgeCheck = imported != nullptr;
+
+        ImGui::PushID(e.path.c_str());
+        const BrowserUi::ItemResult r = m_ListView ? BrowserUi::DrawRow(v, rowWidth) : BrowserUi::DrawTile(v, tile);
+        if (r.clicked) Select(&e);
+        if (r.doubleClicked) PrimaryAction(ctx, e);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) Select(&e);
+
+        // drag: a model onto the viewport adds it there
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip | ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
+        {
+            char payload[kPayloadSize] = {};
+            std::strncpy(payload, full.c_str(), sizeof(payload) - 1);
+            ImGui::SetDragDropPayload(e.kind == AssetKind::Model ? kModelPayload : "DX_ASSET_FILE", payload, sizeof(payload));
+            ImGui::BeginTooltip();
+            if (v.thumb != 0)
+            {
+                const float side = 64.0f * EditorTheme::Scale();
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                BrowserUi::DrawContained(ImGui::GetWindowDrawList(), v.thumb, at, ImVec2(at.x + side, at.y + side), v.thumbWidth, v.thumbHeight, 4.0f);
+                ImGui::Dummy(ImVec2(side, side));
+                ImGui::SameLine();
+            }
+            ImGui::TextUnformatted(v.title.c_str());
+            if (e.kind == AssetKind::Model) ImGui::TextColored(EditorTheme::Colors().textDim, "Drop on the viewport to add it");
+            ImGui::EndTooltip();
+            ImGui::EndDragDropSource();
+        }
+
+        if (ImGui::BeginPopupContextItem("##assetMenu"))
+        {
+            DrawAssetMenu(ctx, e);
+            ImGui::EndPopup();
+        }
+        else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) && ImGui::BeginTooltip())
+        {
+            DrawTooltip(ctx, e);
+            ImGui::EndTooltip();
+        }
+        ImGui::PopID();
+    }
+
+    void AssetsPanel::SetSearch(const std::string& text)
+    {
+        std::strncpy(m_Filter, text.c_str(), sizeof(m_Filter) - 1);
+        m_Filter[sizeof(m_Filter) - 1] = '\0';
+    }
+
+    size_t AssetsPanel::VisibleFolderCount() const
+    {
+        return static_cast<size_t>(std::count_if(m_Items.begin(), m_Items.end(), [](const GridItem& g) { return g.folder != nullptr; }));
+    }
+
+    bool AssetsPanel::Activate(EditorContext& ctx, const std::string& path)
+    {
+        for (const AssetEntry& e : m_Entries)
+            if (e.path == path) { PrimaryAction(ctx, e); return true; }
+        return false;
+    }
+
+    void AssetsPanel::PrimaryAction(EditorContext& ctx, const AssetEntry& e)
+    {
+        switch (e.kind)
+        {
+        case AssetKind::Model:
+            RequestImport(FullPath(e.path), true);
+            break;
+        case AssetKind::Skybox:
+            if (e.isCubeMap) SetSky(ctx, e); else m_ShowDetails = true;
+            break;
+        case AssetKind::Scene:
+            if (m_OpenScene) m_OpenScene(ctx, FullPath(e.path));
+            break;
+        case AssetKind::Texture:
+            m_ShowDetails = true;                                // the details pane has the big picture
+            break;
+        default:
+            PlatformDialogs::RevealInFileBrowser(Utf8(fs::absolute(ToPath(FullPath(e.path)))));
+            break;
+        }
+    }
+
+    void AssetsPanel::DrawAssetMenu(EditorContext& ctx, const AssetEntry& e)
+    {
+        const std::string full = FullPath(e.path);
+        switch (e.kind)
+        {
+        case AssetKind::Model:
+        {
             const ImportedModel* imported = ctx.models.Find(full);
-
-            ImGui::Indent();
-            if (ImGui::Selectable(file.name.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns) &&
-                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                RequestImport(full, true);
-
-            if (ImGui::BeginPopupContextItem("##fileMenu"))
+            if (ImGui::MenuItem("Add to scene", nullptr, false, !m_HasRequest)) RequestImport(full, true);
+            ImGui::Separator();
+            if (imported)
             {
-                if (ImGui::MenuItem("Add to scene")) RequestImport(full, true);
-                if (ImGui::MenuItem(imported ? "Reimport" : "Import only", nullptr, false)) RequestImport(full, false, imported != nullptr);
-                ImGui::EndPopup();
+                if (ImGui::MenuItem("Reimport", nullptr, false, !m_HasRequest)) RequestImport(full, false, true);
+                if (ImGui::MenuItem("Unload (what is in the scene stays)"))
+                {
+                    ctx.models.Remove(full);
+                    m_Log.Info("Unloaded " + Assets::FileStem(full));
+                }
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s  (%s)\nDouble click: add to the scene", file.path.c_str(), Assets::FormatBytes(file.sizeBytes).c_str());
+            else
+            {
+                if (ImGui::MenuItem("Import only", nullptr, false, !m_HasRequest)) RequestImport(full, false);
+                if (ImGui::MenuItem("Draw preview", nullptr, false, !m_HasRequest)) RequestImport(full, false, false, true);
+            }
+            break;
+        }
+        case AssetKind::Skybox:
+            if (e.isCubeMap)
+            {
+                if (ImGui::MenuItem("Set as scene sky")) SetSky(ctx, e);
+            }
+            else
+            {
+                ImGui::BeginDisabled();
+                ImGui::MenuItem("Set as scene sky");
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("A single HDRI needs image-based lighting, which the renderer does not have yet.\nA folder of six cube-map faces works now.");
+            }
+            break;
+        case AssetKind::Scene:
+            if (ImGui::MenuItem("Open scene", nullptr, false, static_cast<bool>(m_OpenScene))) m_OpenScene(ctx, full);
+            break;
+        case AssetKind::Texture:
+            if (ImGui::MenuItem("Show details")) { Select(&e); m_ShowDetails = true; }
+            break;
+        default:
+            break;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Show in file explorer")) PlatformDialogs::RevealInFileBrowser(Utf8(fs::absolute(ToPath(full))));
+        if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(full.c_str());
+    }
 
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60.0f * EditorTheme::Scale());
-            if (imported) ImGui::TextColored(colors.accent, "imported");
-            else          ImGui::TextColored(colors.textDim, "%s", Assets::FormatBytes(file.sizeBytes).c_str());
-            ImGui::Unindent();
-            ImGui::PopID();
+    void AssetsPanel::DrawTooltip(EditorContext& ctx, const AssetEntry& e)
+    {
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const std::string full = FullPath(e.path);
+        ImGui::TextUnformatted(e.name.c_str());
+        ImGui::TextColored(c.textDim, "%s", e.path.c_str());
+        ImGui::TextColored(c.textDim, "%s  -  %s", Assets::AssetKindName(e.kind), Assets::FormatBytes(e.sizeBytes).c_str());
+
+        switch (e.kind)
+        {
+        case AssetKind::Model:
+            if (const ImportedModel* model = ctx.models.Find(full))
+            {
+                const ModelAsset& a = *model->asset;
+                ImGui::TextColored(c.success, "Imported: %zu meshes, %zu triangles, %zu materials", a.meshes.size(), a.GetTotalTriangleCount(), a.materials.size());
+                if (!a.warnings.empty()) ImGui::TextColored(c.warning, "%zu import warnings", a.warnings.size());
+            }
+            else
+                ImGui::TextColored(c.textDim, "Not imported yet. Double click to import it and add it to the scene.");
+            break;
+        case AssetKind::Texture:
+        case AssetKind::Skybox:
+        {
+            const ThumbnailCache::Thumb t = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kTileSize);
+            if (t.sourceWidth > 0) ImGui::TextColored(c.textDim, "%d x %d%s", t.sourceWidth, t.sourceHeight, t.hdr ? "  (HDR)" : "");
+            if (t.state == ThumbnailCache::State::Failed) ImGui::TextColored(c.warning, "Cannot show a picture: %s", t.error.c_str());
+            if (e.isCubeMap) ImGui::TextColored(c.textDim, "Six faces. Double click to make it the scene's sky.");
+            break;
+        }
+        case AssetKind::Scene:
+            ImGui::TextColored(c.textDim, "Double click to open it.");
+            break;
+        default:
+            break;
         }
     }
 
-    void AssetsPanel::DrawImported(EditorContext& ctx)
+    // ---------------------------------------------------------------- the right column
+    void AssetsPanel::DrawDetails(EditorContext& ctx)
     {
-        const EditorTheme::Palette& colors = EditorTheme::Colors();
-        if (ctx.models.Count() == 0)
+        const float scale = EditorTheme::Scale();
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const AssetEntry* selected = Selected();
+        if (!selected)
         {
-            ImGui::TextColored(colors.textDim, "Nothing imported yet.");
+            ImGui::Dummy(ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.30f));
+            CenteredText("Select an asset to see it larger and what it is.", c.textDim);
             return;
         }
+        const AssetEntry e = *selected;                           // a copy: a rescan from the buttons below must not leave it dangling
+        const std::string full = FullPath(e.path);
 
-        std::string unload;                                      // removed after the loop: the list must not change under it
-        for (const ImportedModel& model : ctx.models.All())
+        // ---- the picture
+        ThumbnailCache::Thumb thumb;
+        switch (e.kind)
         {
-            const ModelAsset& asset = *model.asset;
-            ImGui::PushID(model.key.c_str());
-            const bool node = ImGui::TreeNodeEx(model.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
-            if (!asset.warnings.empty())
+        case AssetKind::Model:   thumb = m_Thumbs.Model(full); break;
+        case AssetKind::Texture: thumb = m_Thumbs.Image(full, ThumbnailCache::kPreviewSize); break;
+        case AssetKind::Skybox:  thumb = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kPreviewSize); break;
+        default: break;
+        }
+        const float side = std::min(ImGui::GetContentRegionAvail().x, 300.0f * scale);
+        {
+            ImDrawList* list = ImGui::GetWindowDrawList();
+            const ImVec2 min = ImGui::GetCursorScreenPos();
+            const ImVec2 max(min.x + side, min.y + side);
+            ImGui::Dummy(ImVec2(side, side));
+            list->AddRectFilled(min, max, IM_COL32(22, 24, 29, 255), 6.0f * scale);
+            if (thumb.Ready())
+                BrowserUi::DrawContained(list, thumb.texture, ImVec2(min.x + 4.0f * scale, min.y + 4.0f * scale), ImVec2(max.x - 4.0f * scale, max.y - 4.0f * scale),
+                                         thumb.width, thumb.height, 4.0f * scale);
+            else
+                EditorIcons::Draw(list, BrowserUi::KindIcon(e.kind), ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), side * 0.3f,
+                                  BrowserUi::Tint(BrowserUi::KindColor(e.kind), 0.6f));
+            list->AddRectFilled(ImVec2(min.x + 4.0f * scale, max.y - 4.0f * scale), ImVec2(max.x - 4.0f * scale, max.y - 1.0f * scale),
+                                BrowserUi::Tint(BrowserUi::KindColor(e.kind)), 2.0f);
+        }
+        ImGui::Spacing();
+
+        // ---- the name and what it is
+        ImGui::PushTextWrapPos();
+        ImGui::TextUnformatted(Title(e).c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::TextColored(BrowserUi::KindColor(e.kind), "%s", Caption(e).c_str());
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        Field("Path", e.path);
+        Field("Size", Assets::FormatBytes(e.sizeBytes));
+
+        // ---- what it is made of
+        if (e.kind == AssetKind::Texture || (e.kind == AssetKind::Skybox && !e.isCubeMap))
+        {
+            if (thumb.sourceWidth > 0)
+                Field("Dimensions", std::to_string(thumb.sourceWidth) + " x " + std::to_string(thumb.sourceHeight) + (thumb.hdr ? "   (floating point)" : ""));
+            if (thumb.state == ThumbnailCache::State::Failed)
+                Field("Preview", "Cannot be shown: " + thumb.error);
+        }
+        if (e.isCubeMap)
+        {
+            std::string faces;
+            for (const std::string& face : e.faces)
+                faces += (faces.empty() ? "" : "\n") + Utf8(ToPath(face).filename());
+            Field("Faces (back, bottom, front, left, right, top)", faces);
+        }
+
+        // ---- actions
+        const float buttonH = ImGui::GetFrameHeight() * 1.1f;
+        const ImVec2 wide(-1.0f, buttonH);
+        switch (e.kind)
+        {
+        case AssetKind::Model:
+        {
+            const ImportedModel* model = ctx.models.Find(full);
+            if (model)
             {
-                ImGui::SameLine();
-                ImGui::TextColored(colors.warning, "(%zu warnings)", asset.warnings.size());
+                const ModelAsset& a = *model->asset;
+                Field("Contents", std::to_string(a.meshes.size()) + " meshes, " + std::to_string(a.GetTotalTriangleCount()) + " triangles\n" +
+                                  std::to_string(a.materials.size()) + " materials, " + std::to_string(a.nodes.size()) + " nodes");
+                if (a.IsSkinned())
+                    Field("Animation", std::to_string(a.skeleton->GetBoneCount()) + " bones, " + std::to_string(a.clips.size()) + " clips");
+                char info[96];
+                std::snprintf(info, sizeof(info), "%.0f ms, added to the scene %zu times", model->importMs, model->instances);
+                Field("Imported", info);
+                if (!a.warnings.empty() && ImGui::CollapsingHeader(("Warnings (" + std::to_string(a.warnings.size()) + ")").c_str()))
+                    for (const std::string& w : a.warnings)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, c.warning);
+                        ImGui::TextWrapped("%s", w.c_str());
+                        ImGui::PopStyleColor();
+                    }
             }
-            if (node)
+            else
+                Field("Imported", "Not yet. Adding it to the scene imports it.");
+
+            ImGui::BeginDisabled(m_HasRequest);
+            ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            if (ImGui::Button("Add to scene", wide)) RequestImport(full, true);
+            ImGui::PopStyleColor();
+            if (model)
             {
-                ImGui::TextColored(colors.textDim, "%zu meshes   %zu triangles   %zu materials   %zu nodes",
-                    asset.meshes.size(), asset.GetTotalTriangleCount(), asset.materials.size(), asset.nodes.size());
-                if (asset.IsSkinned())
-                    ImGui::TextColored(colors.textDim, "%zu bones   %zu animations", asset.skeleton->GetBoneCount(), asset.clips.size());
-                ImGui::TextColored(colors.textDim, "imported in %.0f ms   added to the scene %zu times", model.importMs, model.instances);
-
-                if (ImGui::Button("Add to scene")) AddToScene(ctx, model.path);
-                ImGui::SameLine();
-                if (ImGui::Button("Reimport")) RequestImport(model.path, false, true);
-                ImGui::SameLine();
-                if (ImGui::Button("Unload")) unload = model.path;
-
-                for (const std::string& w : asset.warnings)
+                if (ImGui::Button("Reimport", ImVec2(-1.0f, 0.0f))) RequestImport(full, false, true);
+                if (ImGui::Button("Unload", ImVec2(-1.0f, 0.0f)))
                 {
-                    ImGui::PushStyleColor(ImGuiCol_Text, colors.warning);
-                    ImGui::TextWrapped("%s", w.c_str());
-                    ImGui::PopStyleColor();
+                    ctx.models.Remove(full);
+                    m_Log.Info("Unloaded " + Assets::FileStem(full) + " (what is in the scene stays)");
                 }
-                ImGui::TreePop();
             }
-            ImGui::PopID();
+            else if (thumb.state == ThumbnailCache::State::Missing && ImGui::Button("Draw preview only", ImVec2(-1.0f, 0.0f)))
+                RequestImport(full, false, false, true);
+            ImGui::EndDisabled();
+            break;
         }
-        if (!unload.empty())
-        {
-            ctx.models.Remove(unload);
-            m_Log.Info("Unloaded " + Assets::FileStem(unload) + " (what is in the scene stays)");
+        case AssetKind::Skybox:
+            if (e.isCubeMap)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+                if (ImGui::Button("Set as scene sky", wide)) SetSky(ctx, e);
+                ImGui::PopStyleColor();
+            }
+            else
+                ImGui::TextColored(c.textDim, "A single HDRI needs image-based lighting, which the renderer does not have yet. A folder of six cube-map faces can be the sky now.");
+            break;
+        case AssetKind::Scene:
+            ImGui::BeginDisabled(!m_OpenScene);
+            ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            if (ImGui::Button("Open scene", wide)) m_OpenScene(ctx, full);
+            ImGui::PopStyleColor();
+            ImGui::EndDisabled();
+            break;
+        default:
+            break;
         }
+        if (ImGui::Button("Show in file explorer", ImVec2(-1.0f, 0.0f)))
+            PlatformDialogs::RevealInFileBrowser(Utf8(fs::absolute(ToPath(full))));
     }
 
-    void AssetsPanel::DrawLog()
+    // ---------------------------------------------------------------- the strip at the bottom, and the log it opens
+    void AssetsPanel::DrawFooter(EditorContext& ctx)
     {
-        const EditorTheme::Palette& colors = EditorTheme::Colors();
-        if (ImGui::SmallButton("Clear")) m_Log.Clear();
+        (void)ctx;
+        const float scale = EditorTheme::Scale();
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const float frame = ImGui::GetFrameHeight();
 
-        ImGui::BeginChild("##importLog", ImVec2(0.0f, 120.0f * EditorTheme::Scale()), true);
+        ImGui::BeginChild("##footer", ImVec2(0.0f, frame + 6.0f * scale), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+        // left: counts and background work
+        ImGui::AlignTextToFramePadding();
+        const size_t folders = static_cast<size_t>(std::count_if(m_Items.begin(), m_Items.end(), [](const GridItem& g) { return g.folder != nullptr; }));
+        const size_t assets = m_Items.size() - folders;
+        ImGui::TextColored(c.textDim, "%zu %s", assets, assets == 1 ? "item" : "items");
+        if (const AssetEntry* selected = Selected())
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(c.textDim, " |  %s selected", selected->name.c_str());
+        }
+        if (m_PreviewTotal > 0)
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(c.accent, "   Previews %zu / %zu", m_PreviewTotal - std::min(m_PreviewTotal, m_PreviewQueue.size()), m_PreviewTotal);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Cancel")) CancelPreviews();
+        }
+        else if (m_Thumbs.Loading() > 0)
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(c.textDim, "   Loading pictures (%zu)", m_Thumbs.Loading());
+        }
+
+        // right: the last log line; a click opens the log
+        const float width = std::min(ImGui::GetWindowWidth() * 0.55f, 560.0f * scale);
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - width);
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##status", ImVec2(width, frame))) m_LogOpen = !m_LogOpen;
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        if (ImGui::IsItemHovered()) list->AddRectFilled(min, ImVec2(min.x + width, min.y + frame), IM_COL32(255, 255, 255, 16), 4.0f * scale);
+
+        Assets::LogSeverity severity = Assets::LogSeverity::Info;
+        std::string text = m_Status.empty() ? std::string("Ready") : m_Status;
+        if (!m_Log.Lines().empty())
+        {
+            severity = m_Log.Lines().back().severity;
+            text = m_Log.Lines().back().text;
+        }
+        const ImVec4& color = severity == Assets::LogSeverity::Error ? c.danger : severity == Assets::LogSeverity::Warning ? c.warning : c.textDim;
+        const Icon icon = severity == Assets::LogSeverity::Error ? Icon::Error : severity == Assets::LogSeverity::Warning ? Icon::Warning : Icon::Info;
+        EditorIcons::Draw(list, icon, ImVec2(min.x + 14.0f * scale, min.y + frame * 0.5f), 14.0f * scale, BrowserUi::Tint(color));
+        const size_t warnings = m_Log.Count(Assets::LogSeverity::Warning), errors = m_Log.Count(Assets::LogSeverity::Error);
+        std::string badges;
+        if (errors > 0) badges += "  " + std::to_string(errors) + (errors == 1 ? " error" : " errors");
+        if (warnings > 0) badges += "  " + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
+        const float badgeW = badges.empty() ? 0.0f : ImGui::CalcTextSize(badges.c_str()).x;
+        const float textX = min.x + 28.0f * scale;
+        list->AddText(ImVec2(textX, min.y + (frame - ImGui::GetTextLineHeight()) * 0.5f), BrowserUi::Tint(color),
+                      BrowserUi::FitText(text, width - 28.0f * scale - badgeW - 26.0f * scale).c_str());
+        if (!badges.empty())
+            list->AddText(ImVec2(min.x + width - badgeW - 22.0f * scale, min.y + (frame - ImGui::GetTextLineHeight()) * 0.5f), BrowserUi::Tint(c.textDim), badges.c_str());
+        EditorIcons::Draw(list, m_LogOpen ? Icon::ChevronDown : Icon::ChevronRight, ImVec2(min.x + width - 10.0f * scale, min.y + frame * 0.5f), 12.0f * scale, BrowserUi::Tint(c.textDim));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The import log: click to %s", m_LogOpen ? "close it" : "open it");
+
+        ImGui::EndChild();
+    }
+
+    void AssetsPanel::DrawLogDrawer()
+    {
+        const float scale = EditorTheme::Scale();
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        if (!BeginPane("##log", ImVec2(0.0f, 150.0f * scale), 0.26f)) { ImGui::EndChild(); return; }
+
+        ImGui::TextColored(c.textDim, "IMPORT LOG");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear")) m_Log.Clear();
+        ImGui::Separator();
         for (const Assets::LogLine& line : m_Log.Lines())
         {
-            const ImVec4& color = line.severity == Assets::LogSeverity::Error   ? colors.danger
-                                : line.severity == Assets::LogSeverity::Warning ? colors.warning : colors.text;
+            const ImVec4& color = line.severity == Assets::LogSeverity::Error   ? c.danger
+                                : line.severity == Assets::LogSeverity::Warning ? c.warning : c.text;
             ImGui::PushStyleColor(ImGuiCol_Text, color);
             ImGui::TextWrapped("%s", line.text.c_str());
             ImGui::PopStyleColor();

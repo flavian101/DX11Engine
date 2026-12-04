@@ -29,6 +29,12 @@ namespace DXEngine
             ImVec4 kindLight    { 1.00f, 0.84f, 0.38f, 1.00f };
             ImVec4 kindSky      { 0.70f, 0.58f, 0.95f, 1.00f };
             ImVec4 kindEmpty    { 0.62f, 0.64f, 0.69f, 1.00f };
+            // asset kinds (Content Browser): models and skyboxes share kindMesh / kindSky
+            ImVec4 kindTexture  { 0.42f, 0.80f, 0.55f, 1.00f };
+            ImVec4 kindScene    { 0.96f, 0.62f, 0.36f, 1.00f };
+            ImVec4 kindShader   { 0.78f, 0.52f, 0.92f, 1.00f };
+            ImVec4 kindFolder   { 0.93f, 0.76f, 0.38f, 1.00f };
+            ImVec4 success      { 0.40f, 0.80f, 0.50f, 1.00f };
         };
 
         const Palette& Colors();

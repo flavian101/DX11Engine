@@ -1,0 +1,56 @@
+#pragma once
+#include "EditorIcons.h"
+#include "assets/AssetIndex.h"
+#include "imgui.h"
+#include <string>
+
+namespace DXEngine::BrowserUi
+{
+    // ==================================================================
+    // The drawing of the Content Browser, apart from what it is about: tiles, list rows, filter chips, thumbnails. Only ImGui,
+    // the icons and the theme: nothing here knows about the scene, the importer or the GPU.
+    // ==================================================================
+    ImVec4 KindColor(Assets::AssetKind kind);
+    Icon   KindIcon(Assets::AssetKind kind);
+    ImU32  Tint(const ImVec4& color, float alphaScale = 1.0f);
+
+    // 'text' cut to 'maxWidth' pixels, with "..." where it was cut.
+    std::string FitText(const std::string& text, float maxWidth);
+
+    // A picture drawn as large as fits in [min, max] with its aspect kept (a "contain" fit), centred.
+    void DrawContained(ImDrawList* list, ImTextureID texture, ImVec2 min, ImVec2 max, int width, int height, float rounding);
+
+    // What a tile or a row shows. Filled by the panel, drawn here.
+    struct ItemVisual
+    {
+        std::string title;
+        std::string caption;                 // grid: second line ("Texture - Normal"); list: the type column
+        std::string detail;                  // list: the size column
+        Assets::AssetKind kind = Assets::AssetKind::Other;
+        bool        isFolder = false;
+        ImTextureID thumb = 0;               // 0 = none: the kind's icon is drawn instead
+        int         thumbWidth = 0, thumbHeight = 0;
+        bool        loading = false;         // a thumbnail is on its way (the icon pulses)
+        bool        failed = false;          // the picture could not be read (a warning mark)
+        bool        selected = false;
+        bool        badgeCheck = false;      // a model that is imported
+        bool        dimmed = false;          // not available (drawn faded)
+    };
+
+    struct ItemResult
+    {
+        bool hovered = false;
+        bool clicked = false;                // pressed
+        bool doubleClicked = false;
+    };
+
+    // The caller has done PushID. The tile is the LAST ITEM afterwards: BeginPopupContextItem / BeginDragDropSource work on it.
+    ItemResult DrawTile(const ItemVisual& item, float tileSize);
+    float TileHeight(float tileSize);        // what DrawTile takes: the picture's square and the two text lines
+    // A full-width row (the list view).
+    ItemResult DrawRow(const ItemVisual& item, float width);
+    float RowHeight();
+
+    // A filter pill: "Models  12". True when clicked.
+    bool DrawChip(const char* id, const char* label, int count, bool active);
+}

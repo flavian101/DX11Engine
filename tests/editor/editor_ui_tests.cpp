@@ -566,6 +566,54 @@ static void TestSceneFileController()
     }
 }
 
+
+// OpenPath: a scene chosen elsewhere (the Content Browser) opens without the file dialog, with the same question about unsaved changes.
+static void TestSceneFileOpenPath()
+{
+    UiEnv ui;
+    EditorTheme::Apply(1.0f);
+    FileEnv env;
+    SceneFileController& files = *env.controller;
+
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    scene.CreateEntity("saved");
+    const std::string path = env.dir + "/level.dxscene";
+    env.saveAnswer = path;
+    CHECK(files.Save(ctx));
+
+    // unmodified: it opens at once, and no dialog is shown
+    files.New(ctx);
+    CHECK(scene.EntityCount() == 0);
+    files.OpenPath(ctx, path);
+    CHECK(!files.HasPending() && scene.EntityCount() == 1 && files.Path() == path && env.openDialogs == 0);
+
+    // modified: it asks first, and Cancel forgets the file (a later Open uses the dialog, not the forgotten path)
+    scene.CreateEntity("extra");
+    files.OpenPath(ctx, env.dir + "/forgotten.dxscene");
+    CHECK(files.HasPending() && scene.EntityCount() == 2 && env.openDialogs == 0);
+    files.AnswerPending(ctx, SceneFileController::Choice::Cancel);
+    CHECK(!files.HasPending() && scene.EntityCount() == 2);
+    env.openAnswer = path;
+    files.Open(ctx);
+    files.AnswerPending(ctx, SceneFileController::Choice::DontSave);
+    CHECK(env.openDialogs == 1 && scene.EntityCount() == 1 && !env.Logged("forgotten"));
+
+    // modified, "don't save": the requested file opens, still without a dialog
+    scene.CreateEntity("extra");
+    files.OpenPath(ctx, path);
+    CHECK(files.HasPending());
+    files.AnswerPending(ctx, SceneFileController::Choice::DontSave);
+    CHECK(!files.HasPending() && scene.EntityCount() == 1 && env.openDialogs == 1);
+
+    // nothing to open, no scene: nothing happens
+    files.OpenPath(ctx, "");
+    EditorContext none;
+    files.OpenPath(none, path);
+    CHECK(!files.HasPending() && scene.EntityCount() == 1);
+}
+
 static void TestViewportWithCamera()
 {
     static NoInput noInput;
@@ -1414,6 +1462,104 @@ static void TestAssetsPanel()
     fs::remove_all(root);
 }
 
+// The Content Browser: every kind of asset, folders and the search, what a double click does, the preview batch, a model dropped on the
+// viewport. (No GPU: thumbnails stay on their icons; the drawing paths are all walked in real ImGui frames.)
+static void TestContentBrowser()
+{
+    UiEnv env;
+    EditorTheme::Apply(1.0f);
+
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "dx_content_browser_test";
+    fs::remove_all(root);
+    auto touch = [&](const char* file) { fs::create_directories((root / file).parent_path()); std::ofstream(root / file) << "x"; };
+    for (const char* f : { "models/ship/hull.glb", "models/ship/hull.bin", "models/tree.fbx", "textures/grass.jpg", "textures/grass_normal.png",
+                           "textures/dawn.hdr", "scenes/demo.dxscene", "shaders/lit.hlsl", "readme.txt" }) touch(f);
+    for (const char* face : { "back", "bottom", "front", "left", "right", "top" })
+        touch((std::string("textures/NightSky/night") + face + ".png").c_str());
+
+    Scene scene; EditorContext ctx; Populate(scene, ctx);
+    AssetsPanel panel;
+    panel.SetAssetsFolder(root.string());
+    int loads = 0;
+    panel.Importer().SetLoadFunction([&](const std::string&, bool, std::string&) -> std::shared_ptr<ModelAsset> { ++loads; return TestModelAsset(); });
+    std::string openedScene;
+    panel.SetSceneOpener([&](EditorContext&, const std::string& path) { openedScene = path; });
+    bool open = true;
+    auto frame = [&](int n = 1) { for (int i = 0; i < n; ++i) Frame([&] { panel.Update(ctx); panel.OnImGui(ctx, &open); }); };
+
+    // the root: three folders (shaders only hold "other" files, readme.txt is one too), nothing loose
+    frame(3);
+    CHECK(panel.CurrentFolder().empty() && panel.VisibleFolderCount() == 3 && panel.VisibleAssetCount() == 0);
+
+    // a folder: the cube-map folder is ONE skybox next to the pictures, not six textures
+    panel.OpenFolder("textures");
+    frame(2);
+    CHECK(panel.CurrentFolder() == "textures" && panel.VisibleFolderCount() == 0 && panel.VisibleAssetCount() == 4);
+    panel.OpenFolder("models");
+    frame(2);
+    CHECK(panel.VisibleFolderCount() == 1 && panel.VisibleAssetCount() == 1);                  // ship/, tree.fbx
+
+    // the search looks at everything below the folder shown
+    panel.OpenFolder("");
+    panel.SetSearch("hull");
+    frame(2);
+    CHECK(panel.VisibleFolderCount() == 0 && panel.VisibleAssetCount() == 1);                  // hull.glb (hull.bin is not a content kind)
+    panel.SetSearch("nothing called this");
+    frame(2);
+    CHECK(panel.VisibleAssetCount() == 0);
+    panel.SetSearch("");
+
+    // every kind has details and a tooltip's worth of drawing
+    for (const char* path : { "models/tree.fbx", "textures/grass.jpg", "textures/dawn.hdr", "textures/NightSky", "scenes/demo.dxscene" })
+    {
+        panel.SelectPath(path);
+        frame(2);
+        CHECK(panel.SelectedPath() == path);
+    }
+
+    // a double click: a model is imported and put into the scene (one frame later, like any import), a scene is opened (through the editor's
+    // opener), a cube-map sky without a device does nothing but say so, an unknown path is not an asset
+    const size_t entities = scene.EntityCount();
+    CHECK(panel.Activate(ctx, "models/tree.fbx") && panel.IsBusy());
+    frame(2);
+    CHECK(!panel.IsBusy() && loads == 1 && ctx.models.Count() == 1 && scene.EntityCount() == entities + 1);
+    CHECK(panel.Activate(ctx, "scenes/demo.dxscene") && openedScene == panel.AssetsFolder() + "/scenes/demo.dxscene");
+    const size_t errors = panel.Log().Count(Assets::LogSeverity::Error);
+    CHECK(panel.Activate(ctx, "textures/NightSky") && scene.EntityCount() == entities + 1);
+    CHECK(panel.Log().Count(Assets::LogSeverity::Error) == errors);
+    CHECK(!panel.Activate(ctx, "models/does_not_exist.fbx"));
+
+    // previews: models are imported one at a time to be drawn and are unloaded again (the renderer is not there: nothing to draw, nothing left over)
+    ctx.models.Clear();
+    panel.GeneratePreviews();
+    CHECK(panel.PreviewsPending() == 2);
+    for (int i = 0; i < 80 && panel.PreviewsPending() > 0; ++i) frame();
+    frame(2);
+    CHECK(panel.PreviewsPending() == 0 && !panel.IsBusy() && ctx.models.Count() == 0 && loads == 3);
+
+    // a model dropped on the viewport is imported and added
+    ctx.droppedModelPath = panel.AssetsFolder() + "/models/tree.fbx";
+    frame(3);
+    CHECK(ctx.droppedModelPath.empty() && ctx.models.Count() == 1);
+
+    // the folder being shown disappears: the browser goes up to one that exists
+    panel.OpenFolder("textures");
+    frame(2);
+    fs::remove_all(root / "textures");
+    panel.Rescan();
+    frame(2);
+    CHECK(panel.CurrentFolder().empty());
+
+    // a missing assets folder: a hint, no crash; and a closed window draws nothing
+    panel.SetAssetsFolder((root / "missing").string());
+    frame(3);
+    CHECK(panel.VisibleAssetCount() == 0 && panel.VisibleFolderCount() == 0);
+    open = false;
+    frame(2);
+    fs::remove_all(root);
+}
+
 // The editor records an undo step when ImGui says a widget edited a value (ActiveIdHasBeenEditedThisFrame, read at the end of the frame):
 // a drag, a checkbox, typed text. A plain button edits nothing by itself (panels that act on a button call EditorContext::MarkEdited).
 static void TestImGuiReportsEdits()
@@ -1771,12 +1917,14 @@ int main()
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
         { "scene files: new, open, save, the question",     TestSceneFileController },
+        { "scene files: open a chosen path",                TestSceneFileOpenPath },
         { "imgui: captures while a button is held",         TestImGuiCapturesWhileAButtonIsHeld },
         { "camera: input gate",                             TestCameraInputGate },
         { "theme: scale applies, never compounds",          TestThemeScaling },
         { "icons and property grid draw",                   TestIconsAndPropertyGrid },
         { "toolbar and status bar",                         TestChrome },
         { "assets panel: import, library, log",           TestAssetsPanel },
+        { "content browser: kinds, folders, search, actions", TestContentBrowser },
         { "renderer panel: looking changes nothing",        TestRendererPanel },
         { "hierarchy: row order, selection, expand",        TestHierarchyRowsOrderAndSelection },
         { "hierarchy: the eye toggles visibility",          TestHierarchyEyeTogglesVisibility },
