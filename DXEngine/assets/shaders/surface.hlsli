@@ -127,17 +127,24 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
     return s;
 }
 
-// Analytic split-sum environment BRDF (Karis, "Physically Based Shading on Mobile"): the scale and bias a BRDF lookup
-// table would give, as a few multiplies. Returns the factor to apply to a PREFILTERED environment colour so that a
-// surface's specular reflection of it is right for its F0, roughness and viewing angle.
-float3 EnvBRDFApprox(float3 F0, float roughness, float NdotV)
+// The diffuse lighting of a surface facing N, from the scene's environment: the cosine-weighted light from all around divided by
+// pi, so Lambert's  albedo * this  is right (a uniform environment of radiance L gives exactly L). The coefficients come
+// pre-multiplied by the SH basis constants and the cosine lobe (EnvBake::PackSH9ForShader).
+float3 EvalEnvDiffuse(float3 n)
 {
-    const float4 c0 = float4(-1.0, -0.0275, -0.572,  0.022);
-    const float4 c1 = float4( 1.0,  0.0425,  1.04,  -0.04);
-    const float4 r = roughness * c0 + c1;
-    const float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
-    const float2 AB = float2(-1.04, 1.04) * a004 + r.zw;
-    return F0 * AB.x + AB.y;
+    const float x = n.x, y = n.y, z = n.z;
+    const float3 e = envSH[0].rgb
+                   + envSH[1].rgb * y + envSH[2].rgb * z + envSH[3].rgb * x
+                   + envSH[4].rgb * (x * y) + envSH[5].rgb * (y * z) + envSH[6].rgb * (3.0 * z * z - 1.0)
+                   + envSH[7].rgb * (x * z) + envSH[8].rgb * (x * x - y * y);
+    return max(e, 0.0);                                 // SH can ring below zero next to a very bright sun
+}
+
+// The split-sum scale and bias for F0 (Karis, "Real Shading in Unreal Engine 4"), from the table baked on the CPU
+// (EnvBake::IntegrateBrdfLut). A reflection of a PREFILTERED environment colour is  prefiltered * (F0 * x + y).
+float2 EnvBrdf(float NdotV, float roughness)
+{
+    return envBrdfLut.SampleLevel(linearClampSampler, float2(NdotV, roughness), 0);
 }
 
 // ==========================================================================================================
@@ -154,41 +161,32 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
 
     const float NdotV = max(dot(N, V), 0.001);
 
-    // Ambient diffuse uses the ALBEDO (a metal has no diffuse, so it takes no diffuse ambient: before this a metal sphere
-    // was lit by ambient exactly like plastic).
-    float3 color = ambientColor * ambientIntensity * albedo * s.occlusion;
+    // ---------------- ambient: the scene's environment, or a flat colour ----------------
+    // The split-sum factor for the reflection of whatever surrounds the surface (a prefiltered sky, or the flat ambient colour).
+    const float2 envAB = EnvBrdf(NdotV, s.roughness);
+    const float3 envSpecularFactor = F0 * envAB.x + envAB.y;
 
-#if !HAS_ENVIRONMENT_MAP
-    // No environment map on the material: treat the ambient colour as a uniform environment and reflect it. Without this a
-    // metal (no diffuse, specular only from the lights' tiny highlights) is black wherever no light highlight lands, and
-    // the Renderer panel's ambient slider does nothing for it.
-    color += ambientColor * ambientIntensity * EnvBRDFApprox(F0, s.roughness, NdotV) * s.occlusion;
-#endif
+    float3 color;
+    if (envMipCount > 0.5)
+    {
+        // image based lighting. Diffuse: the SH of the sky times the albedo (a metal has none). Specular: the sky blurred for this
+        // roughness, in the direction of the mirror reflection. The mip is picked from the cube's own mip count.
+        const float3 R = reflect(-V, N);
+        const float3 prefiltered = envSpecular.SampleLevel(standardSampler, R, s.roughness * (envMipCount - 1.0)).rgb;
+        color = (EvalEnvDiffuse(N) * albedo + prefiltered * envSpecularFactor) * iblIntensity * s.occlusion;
+    }
+    else
+    {
+        // No environment: the ambient colour is a uniform environment, lit diffuse AND reflected (without the reflection a metal is
+        // black wherever no light highlight lands, and the ambient slider does nothing for it).
+        color = ambientColor * ambientIntensity * (albedo + envSpecularFactor) * s.occlusion;
+    }
 
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
         color += CalculateDirectionalLight(directionalLights[i], N, V, albedo, s.metallic, s.roughness, F0, input.worldPos);
 
     color += ShadeLocalLights(input.position, input.worldPos.xyz, N, V, albedo, s.metallic, s.roughness, F0);
-
-#if HAS_ENVIRONMENT_MAP
-    // reflections from the environment cube map
-    const float3 R = reflect(-V, N);
-    const float3 prefiltered = environmentTexture.SampleLevel(standardSampler, R, s.roughness * 8.0).rgb;
-    const float3 F_env = FresnelSchlickRoughness(NdotV, F0, s.roughness);
-    const float3 kD_env = (1.0 - F_env) * (1.0 - s.metallic);
-
-#if HAS_IRRADIANCE_MAP
-    const float3 diffuseIBL = kD_env * irradianceTexture.Sample(standardSampler, N).rgb * s.baseColor;
-#else
-    const float3 diffuseIBL = float3(0.0, 0.0, 0.0);
-#endif
-
-    // split-sum specular. (The previous "float2(1 - roughness, 1) * NdotV" added NdotV of the environment to EVERY surface,
-    // however rough, which washed rough materials out.)
-    const float3 specularIBL = prefiltered * EnvBRDFApprox(F0, s.roughness, NdotV);
-    color += (diffuseIBL + specularIBL) * iblIntensity * s.occlusion;
-#endif
 
     color += s.emissive;
 

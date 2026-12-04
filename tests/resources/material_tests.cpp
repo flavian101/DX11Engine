@@ -118,7 +118,7 @@ static void TestColourSpaceRule()
     // The rule: COLOURS are sRGB (albedo, emissive, detail albedo, the sky), DATA is linear (everything else).
     // Reading data as colour (or the other way round) silently changes the numbers, so the set is pinned here.
     const std::set<TextureSlot> colour = { TextureSlot::Diffuse, TextureSlot::Emissive, TextureSlot::DetailDiffuse,
-                                           TextureSlot::Environment, TextureSlot::Irradiance };
+                                           TextureSlot::Environment };
     for (const SlotInfo& r : MaterialSlots::All())
         CHECK((r.colorSpace == TextureColorSpace::SRGB) == (colour.count(r.slot) == 1));
 }
@@ -128,7 +128,7 @@ static void TestMask()
 {
     CHECK(MaterialSlots::MaskBit(TextureSlot::Diffuse) == 1u);
     CHECK(MaterialSlots::MaskBit(TextureSlot::Normal) == 2u);
-    CHECK(MaterialSlots::MaskBit(TextureSlot::BRDF_LUT) == (1u << 13));
+    CHECK(MaterialSlots::MaskBit(TextureSlot::Environment) == (1u << 11));
     std::set<uint32_t> bits;
     for (const SlotInfo& r : MaterialSlots::All()) CHECK(bits.insert(MaterialSlots::MaskBit(r.slot)).second);   // one bit each
     const uint32_t m = MaterialSlots::MaskBit(TextureSlot::Normal) | MaterialSlots::MaskBit(TextureSlot::Height);
@@ -179,7 +179,7 @@ static void TestGeneratedDeclarations()
     }
     CHECK(registers.size() == kTextureSlotCount);                                        // no register used twice
     CHECK(Contains(text, "TextureCube environmentTexture : register(t11);"));            // spot-check against the old hand-written file
-    CHECK(Contains(text, "Texture2D brdfLUTTexture : register(t13);"));
+    CHECK(!Contains(text, "irradianceTexture") && !Contains(text, "brdfLUTTexture"));   // lighting textures are engine-wide now, not material slots
 }
 
 static void TestMaskToString()
@@ -230,7 +230,9 @@ static void TestMaterialRejectsInvalidSlots()
     m.SetTexture(TextureSlot::Normal, Tex());
     const uint32_t before = m.GetTextureMask();
     m.SetTexture(TextureSlot::Count, Tex());                          // the sentinel is not a slot
-    m.SetTexture(static_cast<TextureSlot>(14), Tex());                // the old, retired Shadow slot
+    m.SetTexture(static_cast<TextureSlot>(14), Tex());
+    m.SetTexture(static_cast<TextureSlot>(12), Tex());
+    m.SetTexture(static_cast<TextureSlot>(13), Tex());                // the old, retired Shadow slot (and Irradiance, BRDF_LUT: 12 and 13)
     m.SetTexture(static_cast<TextureSlot>(500), Tex());
     CHECK(m.GetTextureMask() == before);
     CHECK(m.GetTexture(static_cast<TextureSlot>(500)) == nullptr && m.GetTexture(TextureSlot::Count) == nullptr);

@@ -161,6 +161,15 @@ namespace DXEngine {
     };
     static_assert(sizeof(ToneMapConstants) == 16, "ToneMapConstants must stay 16 bytes to match the HLSL cbuffer");
 
+    // Constant buffer b8 (CB_Environment): the scene's image based lighting. MIRRORED by cbuffer EnvironmentData in common.hlsli.
+    struct EnvironmentConstants
+    {
+        DirectX::XMFLOAT4 sh[9];       // diffuse lighting as spherical harmonics, folded for the shader (EnvBake::PackSH9ForShader); xyz used
+        float prefilterMipCount;       // mips of envSpecular; 0 = NO scene environment: the shader uses the flat ambient colour
+        float padding[3];
+    };
+    static_assert(sizeof(EnvironmentConstants) == 9 * 16 + 16, "EnvironmentConstants must match the HLSL cbuffer");
+
     // Constant buffer b7: how a pixel finds its light cluster. The cluster grid divides the view frustum into
     // gridX x gridY screen tiles and gridZ depth slices; slices grow exponentially with distance.
     //   tile   = pixel * tilesPerPixel
@@ -199,7 +208,8 @@ namespace DXEngine {
         CB_UI = 4,
         CB_Shadow_Data = 5,        // ShadowConstants
         CB_Post_Process = 6,       // For post-processing effects
-        CB_Cluster_Data = 7        // Light cluster grid (ClusterConstants)
+        CB_Cluster_Data = 7,       // Light cluster grid (ClusterConstants)
+        CB_Environment = 8         // Image based lighting (EnvironmentConstants)
 
 
     };
@@ -213,6 +223,9 @@ namespace DXEngine {
         SRV_LightIndices   = 34,    // StructuredBuffer<uint>     clusterLightIndices  the lights of every cluster
         SRV_ShadowAtlas    = 35,    // Texture2D<float>           shadowAtlas          every shadow view, depth
         SRV_ShadowViews    = 36,    // StructuredBuffer<ShadowView> shadowViews        matrix + atlas tile per view
+        SRV_EnvSpecular    = 37,    // TextureCube envSpecular      the prefiltered sky: mip m = roughness m / (envMipCount - 1)
+        SRV_EnvBrdfLut     = 38,    // Texture2D<float2> envBrdfLut the split-sum table, RG16F: x = N.V, y = roughness
+        SRV_EnvSky         = 39,    // TextureCube envSky           the sky itself at full resolution (the sky dome draws it)
         SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
     };
 }

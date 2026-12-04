@@ -87,6 +87,31 @@ namespace DXEngine::PlatformDialogs
         }
     }
 
+    std::string OpenEnvironmentFile()
+    {
+        std::wstring filter = L"HDR environments";
+        filter.push_back(L'\0');
+        filter += L"*.hdr;*.exr;*.png;*.jpg;*.jpeg";
+        filter.push_back(L'\0');
+        filter += L"All files";
+        filter.push_back(L'\0');
+        filter += L"*.*";
+        filter.push_back(L'\0');
+
+        std::vector<wchar_t> file(32768, L'\0');
+        OPENFILENAMEW ofn = {};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = GetActiveWindow();
+        ofn.lpstrFilter = filter.c_str();
+        ofn.lpstrFile = file.data();
+        ofn.nMaxFile = static_cast<DWORD>(file.size());
+        ofn.lpstrTitle = L"Load environment (equirectangular HDR)";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        if (!GetOpenFileNameW(&ofn))
+            return {};
+        return Narrow(file.data());
+    }
+
     std::string OpenSceneFile()
     {
         const std::wstring filter = SceneFilter();

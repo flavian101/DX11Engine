@@ -40,6 +40,7 @@ namespace DXEngine
         m_StructuredBuffers.clear();
         m_DepthTextures.clear();
         m_DefaultSampler.reset();
+        m_LinearClampSampler.reset();
         m_ShadowSampler.reset();
     }
 
@@ -372,6 +373,18 @@ namespace DXEngine
         }
         m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
         return pipeline;
+    }
+
+    RHI::ISampler* ResourceCache::GetLinearClampSampler()
+    {
+        if (!m_LinearClampSampler)
+        {
+            RHI::SamplerDesc desc;
+            desc.addressU = desc.addressV = desc.addressW = RHI::AddressMode::Clamp;
+            desc.debugName = "LinearClamp";
+            m_LinearClampSampler = m_Device->CreateSampler(desc);
+        }
+        return m_LinearClampSampler.get();
     }
 
     RHI::ISampler* ResourceCache::GetDefaultSampler()

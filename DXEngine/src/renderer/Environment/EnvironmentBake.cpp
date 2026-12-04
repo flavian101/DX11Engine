@@ -1,6 +1,7 @@
 // (no dxpch.h on purpose: nothing here needs the engine, so it also builds in the GPU-free tests)
 #include "EnvironmentBake.h"
 #include <algorithm>
+#include <cstring>
 #include <thread>
 
 namespace DXEngine::EnvBake
@@ -370,5 +371,73 @@ namespace DXEngine::EnvBake
             }
         }
         return lut;
+    }
+
+    // ------------------------------------------------------------------ for the GPU
+    uint16_t FloatToHalf(float value)
+    {
+        if (std::isnan(value)) return 0;
+        uint32_t bits;
+        static_assert(sizeof(bits) == sizeof(value), "float must be 32 bits");
+        std::memcpy(&bits, &value, sizeof(bits));
+        const uint16_t sign = uint16_t((bits >> 16) & 0x8000u);
+        value = std::fabs(value);
+        if (value >= 65504.0f) return uint16_t(sign | 0x7BFFu);              // the largest finite half (also for +-infinity)
+        std::memcpy(&bits, &value, sizeof(bits));
+
+        const int exponent = int((bits >> 23) & 0xFF) - 127 + 15;
+        uint32_t mantissa = bits & 0x7FFFFFu;
+        if (exponent <= 0)
+        {
+            if (exponent < -10) return sign;                                  // too small even for a denormal half: zero
+            mantissa |= 0x800000u;                                            // denormal half: shift the implicit one in
+            const int shift = 14 - exponent;
+            uint32_t half = mantissa >> shift;
+            const uint32_t remainder = mantissa & ((1u << shift) - 1u), halfway = 1u << (shift - 1);
+            if (remainder > halfway || (remainder == halfway && (half & 1u))) ++half;   // round to nearest even
+            return uint16_t(sign | half);
+        }
+        uint32_t half = (uint32_t(exponent) << 10) | (mantissa >> 13);
+        const uint32_t remainder = mantissa & 0x1FFFu;
+        if (remainder > 0x1000u || (remainder == 0x1000u && (half & 1u))) ++half;       // may carry into the exponent: that is correct
+        if (half >= 0x7C00u) half = 0x7BFFu;                                  // rounding up must not reach infinity
+        return uint16_t(sign | half);
+    }
+
+    float HalfToFloat(uint16_t half)
+    {
+        const uint32_t sign = uint32_t(half & 0x8000u) << 16;
+        const uint32_t exponent = (half >> 10) & 0x1Fu;
+        uint32_t mantissa = half & 0x3FFu;
+        uint32_t bits;
+        if (exponent == 0)
+        {
+            if (mantissa == 0) bits = sign;
+            else
+            {
+                int e = -1;                                                   // a denormal half: normalise it
+                do { ++e; mantissa <<= 1; } while ((mantissa & 0x400u) == 0);
+                bits = sign | (uint32_t(127 - 15 - e) << 23) | ((mantissa & 0x3FFu) << 13);
+            }
+        }
+        else if (exponent == 31) bits = sign | 0x7F800000u | (mantissa << 13);
+        else bits = sign | ((exponent + 127 - 15) << 23) | (mantissa << 13);
+        float out;
+        std::memcpy(&out, &bits, sizeof(out));
+        return out;
+    }
+
+    std::vector<uint16_t> ToHalfRGBA(const CubeImage& cube)
+    {
+        std::vector<uint16_t> out(cube.data.size());
+        for (size_t i = 0; i < cube.data.size(); ++i) out[i] = FloatToHalf(cube.data[i]);
+        return out;
+    }
+
+    std::vector<uint16_t> ToHalfRG(const std::vector<float>& rg)
+    {
+        std::vector<uint16_t> out(rg.size());
+        for (size_t i = 0; i < rg.size(); ++i) out[i] = FloatToHalf(rg[i]);
+        return out;
     }
 }

@@ -4,7 +4,9 @@
 // per mip) that the shader and the CPU must agree on.
 #include "renderer/Environment/EnvironmentBake.h"
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <limits>
 
 using namespace DXEngine::EnvBake;
 
@@ -221,6 +223,34 @@ static void TestProceduralSky()
     CHECK(EvalDiffuseSH(sh, Vec3(0, 1, 0)).y > EvalDiffuseSH(sh, Vec3(0, -1, 0)).y);
 }
 
+// ---- half floats: what is uploaded
+static void TestHalfFloats()
+{
+    for (float v : { 0.0f, 1.0f, -1.0f, 0.5f, 2.0f, 0.1f, 123.456f, 65504.0f, 6.1e-5f, 5.96e-8f, 3.14159f, 1024.0f, 0.0009765625f })
+    {
+        const float back = HalfToFloat(FloatToHalf(v));
+        // a half has 11 bits of precision: relative error below 2^-11 (denormals: absolute 2^-24)
+        CHECK(std::fabs(back - v) <= std::max(std::fabs(v) * 0.00049f, 6.0e-8f));
+    }
+    CHECK(FloatToHalf(1.0f) == 0x3C00 && FloatToHalf(-2.0f) == 0xC000 && FloatToHalf(0.0f) == 0);
+    CHECK(FloatToHalf(1e9f) == 0x7BFF && FloatToHalf(-1e9f) == 0xFBFF);                     // clamps, never infinity
+    CHECK(FloatToHalf(std::numeric_limits<float>::infinity()) == 0x7BFF);
+    CHECK(FloatToHalf(std::numeric_limits<float>::quiet_NaN()) == 0);
+    CHECK(FloatToHalf(65519.0f) == 0x7BFF);                                                 // rounding up must not reach infinity
+    CHECK(HalfToFloat(0x7BFF) == 65504.0f && HalfToFloat(0x3C00) == 1.0f);
+
+    // every half converts back to itself (all finite ones)
+    for (uint32_t h = 0; h < 0x7C00; ++h)
+    {
+        CHECK(FloatToHalf(HalfToFloat(uint16_t(h))) == h);
+        CHECK(FloatToHalf(HalfToFloat(uint16_t(h | 0x8000))) == (h | 0x8000) || h == 0);
+    }
+
+    const CubeImage c = UniformCube(8, 0.5f, 100000.0f, 2.0f);
+    const std::vector<uint16_t> half = ToHalfRGBA(c);
+    CHECK(half.size() == c.data.size() && HalfToFloat(half[0]) == 0.5f && HalfToFloat(half[1]) == 65504.0f && HalfToFloat(half[3]) == 1.0f);
+}
+
 int main()
 {
     TestCubeMapping();
@@ -232,6 +262,7 @@ int main()
     TestPrefilterBlursMoreWithRoughness();
     TestBrdfLut();
     TestProceduralSky();
+    TestHalfFloats();
 
     if (g_failed) { std::printf("environment_bake_tests: %d check(s) FAILED\n", g_failed); return 1; }
     std::printf("environment_bake_tests: all checks passed\n");

@@ -360,8 +360,23 @@ cbuffer ShadowData : register(b5)
 };
 #endif
 
+// ========== IMAGE BASED LIGHTING (engine-wide, not material slots: EnvironmentSystem / EnvironmentMap) ==========
+// The scene's ONE environment: the light that arrives from all around (9 spherical harmonics), the sky blurred per roughness (the
+// mips of a cube), the sky itself, and the BRDF table. The three textures are all null while the scene has no environment, and
+// envMipCount is then 0: shaders fall back to the flat ambient colour.
+cbuffer EnvironmentData : register(b8)
+{
+    float4 envSH[9];           // xyz: SH coefficients with the basis constants and the cosine lobe folded in (see EvalEnvDiffuse)
+    float  envMipCount;        // mips of envSpecular (mip m = perceptual roughness m / (envMipCount - 1)); 0 = no environment
+    float3 envPadding;
+};
+TextureCube       envSpecular : register(t37);
+Texture2D<float2> envBrdfLut  : register(t38);      // {scale, bias} for F0: x = N.V, y = perceptual roughness
+TextureCube       envSky      : register(t39);
+
 // ========== SAMPLERS ==========
 SamplerState standardSampler : register(s0);
+SamplerState linearClampSampler : register(s2);     // for lookup tables: the edges must not wrap
 
 // Utility Functions 
 float3 GetScaledTexCoord(float2 uv)
