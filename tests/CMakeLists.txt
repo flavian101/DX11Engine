@@ -77,6 +77,7 @@ dx_add_test(renderer/light_tests)               # Scene lights -> the GPU light 
 dx_add_test(renderer/cluster_tests)             # clustered light assignment: grid maths, light -> cluster, the shader's pixel -> cluster formula
 dx_add_test(renderer/shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows
 dx_add_test(renderer/gpu_timings_tests)         # the GPU profiler's bookkeeping (header only)
+dx_add_test(renderer/tonemap_tests)             # tone mapping curves (C++ copy of the shader's), exposure in stops, the HLSL names the same enumerators
 
 dx_add_test(rhi/rhi_tests)                      # RHI rules that need no device (buffer description validation)
 
