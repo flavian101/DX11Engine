@@ -53,6 +53,10 @@ namespace DXEngine
         // chain above it and scrolls to it, then clears this.
         bool revealSelection = false;
 
+        // A model was dropped onto the viewport from the Content Browser (its path). The browser imports it and adds it to the scene
+        // on its next Update, then clears this.
+        std::string droppedModelPath;
+
         // written by the viewport panel every frame, read by the host and the other panels
         bool viewportHovered = false;
         bool viewportFocused = false;

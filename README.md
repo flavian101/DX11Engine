@@ -50,10 +50,15 @@ when it is gone, it builds a small demo scene.
 * Left click picks, **Ctrl / Shift + click** adds to the selection (Ctrl also takes out; in the hierarchy Shift selects a range), a **left drag**
   in the viewport selects everything inside the box, **Ctrl+A** selects all. **F** frames the selection, **Q W E R** select / move / rotate / scale
   (the gizmo moves the whole selection as a group), **Ctrl+D** duplicates, **Del** deletes (both act on everything selected), **Ctrl+Z / Ctrl+Y** undo and redo (one step per finished edit: a drag is one step). **F1** plays and stops (play hides the panels and runs the game systems; stop puts the scene back exactly as it was).
-* Models are imported from the Assets panel.
+* The **Content Browser** (bottom of the window) shows everything in the `assets` folder as tiles with pictures: models, textures, skyboxes
+  (a single HDRI, or a folder of six cube-map faces, which counts as one skybox), scenes and other files. Folders on the left and as
+  breadcrumbs, filter chips, search, tile size (Ctrl + wheel), a list view, and a details pane. **Double click** a model to add it to the
+  scene (or drag it onto the viewport), a cube-map skybox to make it the sky, a scene to open it. Pictures of textures are made in the
+  background; a model's picture is drawn by the renderer once it is imported (**Options > Generate model previews** does it for all of
+  them). Pictures are kept in `.cache/thumbnails`, which is safe to delete.
 * **File > Save / Open / New** (Ctrl+S / Ctrl+O / Ctrl+N, Ctrl+Shift+S for Save As) write and read the scene as a `.dxscene` text file. It stores
   names for meshes, models and textures, not the assets themselves, so keep the files it names where they were. Problems found while loading
-  are listed in the Assets panel's log.
+  are listed in the Content Browser's log (click the status line at its bottom).
 * **View > View 2** shows the scene through a second camera in its own window (it starts at the editor camera's pose;
   "Pin to editor camera" copies the pose again).
 

@@ -39,6 +39,8 @@ namespace DXEngine
         hooks.pathChanged = [this](const std::string& path) { RememberScene(path); };
         hooks.sceneReplaced = [this] { m_HistoryStarted = false; };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
+        // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
+        m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
     }
 
     std::unique_ptr<IAssetBridge> Editor::MakeBridge()
@@ -231,7 +233,7 @@ namespace DXEngine
         {
             LogLine("play: " + r.error, true);
             std::string text = "Cannot play: " + (r.warnings.empty() ? r.error : r.warnings.front());
-            if (r.warnings.size() > 1) text += "  (+" + std::to_string(r.warnings.size() - 1) + " more in the Assets log)";
+            if (r.warnings.size() > 1) text += "  (+" + std::to_string(r.warnings.size() - 1) + " more in the Content Browser's log)";
             Notify(text);
             return false;
         }
@@ -262,7 +264,7 @@ namespace DXEngine
             Notify("The scene could not be put back (" + r.error + "): it keeps what the game made of it");
         }
         else if (!r.warnings.empty())
-            Notify("Scene put back with " + std::to_string(r.warnings.size()) + (r.warnings.size() == 1 ? " warning" : " warnings") + " (see the Assets log)");
+            Notify("Scene put back with " + std::to_string(r.warnings.size()) + (r.warnings.size() == 1 ? " warning" : " warnings") + " (see the import log in the Content Browser)");
 
         SetUiEnabled(true);
     }
@@ -516,7 +518,7 @@ namespace DXEngine
             ImGui::MenuItem("Viewport",  nullptr, &m_ShowViewport);
             ImGui::MenuItem("View 2",    nullptr, &m_ShowSecondView);
             ImGui::MenuItem("Renderer",  nullptr, &m_ShowRenderer);
-            ImGui::MenuItem("Assets",    nullptr, &m_ShowAssets);
+            ImGui::MenuItem(AssetsPanel::kWindowTitle, nullptr, &m_ShowAssets);
             ImGui::Separator();
             if (ImGui::BeginMenu("UI scale"))
             {
@@ -624,14 +626,16 @@ namespace DXEngine
             ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
             ImGui::DockBuilderSetNodeSize(dockId, viewport->WorkSize);
 
-            ImGuiID left = 0, rest = 0, right = 0, center = 0, leftTop = 0, leftBottom = 0;
-            left = ImGui::DockBuilderSplitNode(dockId, ImGuiDir_Left, 0.20f, nullptr, &rest);
+            // The Content Browser is wide and short, so it gets the bottom, under everything; the rest is split as before.
+            ImGuiID left = 0, rest = 0, right = 0, center = 0, leftTop = 0, leftBottom = 0, bottom = 0, top = 0;
+            bottom = ImGui::DockBuilderSplitNode(dockId, ImGuiDir_Down, 0.32f, nullptr, &top);
+            left = ImGui::DockBuilderSplitNode(top, ImGuiDir_Left, 0.20f, nullptr, &rest);
             right = ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, 0.26f, nullptr, &center);
             leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.42f, nullptr, &leftTop);
 
             ImGui::DockBuilderDockWindow("Hierarchy", leftTop);
             ImGui::DockBuilderDockWindow("Renderer", leftBottom);
-            ImGui::DockBuilderDockWindow("Assets", leftBottom);
+            ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
             ImGui::DockBuilderFinish(dockId);

@@ -2,6 +2,7 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include <cmath>
+#include <initializer_list>
 
 namespace DXEngine
 {
@@ -29,6 +30,11 @@ namespace DXEngine
                 l->AddTriangleFilled(sp(x1 + ux * 0.02f, y1 + uy * 0.02f),
                                      sp(x1 - ux * h - uy * w, y1 - uy * h + ux * w),
                                      sp(x1 - ux * h + uy * w, y1 - uy * h - ux * w), col);
+            }
+
+            void Lines(ImDrawList* l, std::initializer_list<ImVec2> points, ImU32 col, float th)
+            {
+                l->AddPolyline(points.begin(), static_cast<int>(points.size()), col, ImDrawFlags_None, th);
             }
 
             void Rays(ImDrawList* l, const Space& sp, float cx, float cy, float r0, float r1, int count, ImU32 col, float th)
@@ -180,6 +186,123 @@ namespace DXEngine
             case Icon::Shadow:       // a disc and its shadow
                 l->AddCircleFilled(sp(-0.10f, -0.14f), size * 0.20f, col);
                 l->AddEllipseFilled(sp(0.06f, 0.30f), ImVec2(size * 0.34f, size * 0.10f), (col & 0x00FFFFFF) | 0x66000000);
+                break;
+
+            case Icon::Folder:
+            case Icon::FolderOpen:
+            {
+                // a tab on the top left, then the body; the open folder is drawn as an outline with a slanted front
+                const ImVec2 tab[5] = { sp(-0.44f, -0.30f), sp(-0.14f, -0.30f), sp(-0.04f, -0.18f), sp(0.44f, -0.18f), sp(0.44f, 0.34f) };
+                if (icon == Icon::Folder)
+                {
+                    l->AddRectFilled(sp(-0.44f, -0.18f), sp(0.44f, 0.34f), col, size * 0.06f);
+                    l->AddRectFilled(sp(-0.44f, -0.30f), sp(-0.10f, -0.14f), col, size * 0.05f);
+                }
+                else
+                {
+                    l->AddPolyline(tab, 5, col, ImDrawFlags_None, th);
+                    l->AddLine(sp(-0.44f, -0.30f), sp(-0.44f, 0.34f), col, th);
+                    const ImVec2 front[4] = { sp(-0.44f, 0.34f), sp(-0.30f, -0.06f), sp(0.56f, -0.06f), sp(0.44f, 0.34f) };
+                    l->AddConvexPolyFilled(front, 4, (col & 0x00FFFFFF) | 0xB0000000);
+                }
+                break;
+            }
+            case Icon::Image:        // a picture: frame, sun, hills
+                l->AddRect(sp(-0.42f, -0.34f), sp(0.42f, 0.34f), col, size * 0.05f, 0, th);
+                l->AddCircleFilled(sp(-0.18f, -0.12f), size * 0.07f, col);
+                {
+                    const ImVec2 hills[4] = { sp(-0.40f, 0.32f), sp(-0.10f, 0.04f), sp(0.10f, 0.20f), sp(0.22f, 0.08f) };
+                    l->AddPolyline(hills, 4, col, ImDrawFlags_None, th);
+                    l->AddLine(sp(0.22f, 0.08f), sp(0.40f, 0.30f), col, th);
+                }
+                break;
+            case Icon::SceneFile:    // a clapper: a world in a frame
+                l->AddRect(sp(-0.40f, -0.26f), sp(0.40f, 0.38f), col, size * 0.04f, 0, th);
+                l->AddLine(sp(-0.40f, -0.26f), sp(-0.28f, -0.44f), col, th);
+                l->AddLine(sp(-0.14f, -0.26f), sp(-0.02f, -0.44f), col, th);
+                l->AddLine(sp(0.12f, -0.26f), sp(0.24f, -0.44f), col, th);
+                l->AddCircle(sp(0.0f, 0.06f), size * 0.15f, col, 16, th);
+                break;
+            case Icon::Code:         // < / >
+                Lines(l, { sp(-0.14f, -0.28f), sp(-0.40f, 0.0f), sp(-0.14f, 0.28f) }, col, th);
+                Lines(l, { sp(0.14f, -0.28f), sp(0.40f, 0.0f), sp(0.14f, 0.28f) }, col, th);
+                l->AddLine(sp(0.06f, -0.34f), sp(-0.06f, 0.34f), col, th);
+                break;
+            case Icon::File:         // a page with a folded corner
+            {
+                const ImVec2 page[5] = { sp(-0.30f, -0.42f), sp(0.08f, -0.42f), sp(0.30f, -0.20f), sp(0.30f, 0.42f), sp(-0.30f, 0.42f) };
+                l->AddPolyline(page, 5, col, ImDrawFlags_Closed, th);
+                l->AddLine(sp(0.08f, -0.42f), sp(0.08f, -0.20f), col, th);
+                l->AddLine(sp(0.08f, -0.20f), sp(0.30f, -0.20f), col, th);
+                break;
+            }
+
+            case Icon::Grid:
+                for (int gx = 0; gx < 2; ++gx)
+                    for (int gy = 0; gy < 2; ++gy)
+                        l->AddRectFilled(sp(-0.38f + gx * 0.42f, -0.38f + gy * 0.42f), sp(-0.04f + gx * 0.42f, -0.04f + gy * 0.42f), col, size * 0.04f);
+                break;
+            case Icon::List:
+                for (int row = 0; row < 3; ++row)
+                {
+                    const float y = -0.28f + row * 0.28f;
+                    l->AddCircleFilled(sp(-0.34f, y), size * 0.045f, col);
+                    l->AddLine(sp(-0.20f, y), sp(0.40f, y), col, th);
+                }
+                break;
+            case Icon::Refresh:      // an arc with a head, almost a full circle
+            {
+                const int n = 20;
+                ImVec2 arc[n];
+                for (int i = 0; i < n; ++i)
+                {
+                    const float a = -0.15f * kPi + 1.7f * kPi * static_cast<float>(i) / static_cast<float>(n - 1);
+                    arc[i] = sp(std::cos(a) * 0.32f, std::sin(a) * 0.32f);
+                }
+                l->AddPolyline(arc, n, col, ImDrawFlags_None, th);
+                const ImVec2 tip = arc[n - 1];
+                l->AddTriangleFilled(ImVec2(tip.x - size * 0.14f, tip.y - size * 0.10f), ImVec2(tip.x + size * 0.10f, tip.y - size * 0.12f),
+                                     ImVec2(tip.x + size * 0.02f, tip.y + size * 0.12f), col);
+                break;
+            }
+            case Icon::Download:     // an arrow into a tray
+                Arrow(l, sp, 0.0f, -0.40f, 0.0f, 0.12f, col, th);
+                Lines(l, { sp(-0.38f, 0.10f), sp(-0.38f, 0.38f), sp(0.38f, 0.38f), sp(0.38f, 0.10f) }, col, th);
+                break;
+
+            case Icon::ChevronLeft:
+                Lines(l, { sp(0.14f, -0.30f), sp(-0.16f, 0.0f), sp(0.14f, 0.30f) }, col, th * 1.2f);
+                break;
+            case Icon::ChevronRight:
+                Lines(l, { sp(-0.14f, -0.30f), sp(0.16f, 0.0f), sp(-0.14f, 0.30f) }, col, th * 1.2f);
+                break;
+            case Icon::ChevronDown:
+                Lines(l, { sp(-0.30f, -0.12f), sp(0.0f, 0.18f), sp(0.30f, -0.12f) }, col, th * 1.2f);
+                break;
+
+            case Icon::Info:
+                l->AddCircle(sp(0, 0), size * 0.40f, col, 24, th);
+                l->AddCircleFilled(sp(0, -0.18f), size * 0.05f, col);
+                l->AddLine(sp(0, -0.04f), sp(0, 0.24f), col, th * 1.3f);
+                break;
+            case Icon::Warning:
+                l->AddTriangle(sp(0, -0.40f), sp(-0.44f, 0.34f), sp(0.44f, 0.34f), col, th);
+                l->AddLine(sp(0, -0.12f), sp(0, 0.10f), col, th * 1.3f);
+                l->AddCircleFilled(sp(0, 0.24f), size * 0.045f, col);
+                break;
+            case Icon::Error:
+                l->AddCircle(sp(0, 0), size * 0.40f, col, 24, th);
+                l->AddLine(sp(-0.16f, -0.16f), sp(0.16f, 0.16f), col, th * 1.2f);
+                l->AddLine(sp(-0.16f, 0.16f), sp(0.16f, -0.16f), col, th * 1.2f);
+                break;
+            case Icon::Check:
+                Lines(l, { sp(-0.32f, 0.02f), sp(-0.10f, 0.26f), sp(0.34f, -0.24f) }, col, th * 1.4f);
+                break;
+            case Icon::Cloud:        // an outlined cloud with an arrow: something that lives elsewhere
+                l->AddCircle(sp(-0.14f, 0.0f), size * 0.18f, col, 16, th);
+                l->AddCircle(sp(0.08f, -0.10f), size * 0.22f, col, 18, th);
+                l->AddCircle(sp(0.26f, 0.04f), size * 0.14f, col, 14, th);
+                l->AddLine(sp(-0.14f, 0.18f), sp(0.26f, 0.18f), col, th);
                 break;
             }
         }

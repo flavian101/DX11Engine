@@ -1,0 +1,113 @@
+#include "dxpch.h"
+#include "ModelThumbnailRenderer.h"
+#include "EntityBounds.h"
+#include "SceneEditing.h"
+#include "assets/model/ModelAsset.h"
+#include "camera/Camera.h"
+#include "renderer/Renderer.h"
+#include "RHI/GraphicsDevice.h"
+#include "scene/AnimationSystem.h"
+#include "scene/SceneFactory.h"
+#include "scene/TransformSystem.h"
+
+namespace DXEngine
+{
+    namespace
+    {
+        // How a thumbnail looks. Tune here: the renderer's exposure (0.4 by default) and its dim ambient light apply as well.
+        namespace Look
+        {
+            constexpr float kBackground[4]   = { 0.145f, 0.155f, 0.185f, 1.0f };
+            constexpr float kFieldOfView     = 0.70f;       // radians (about 40 degrees)
+            constexpr float kPitch           = -0.38f;      // looking down a little (radians)
+            constexpr float kYaw             = 0.62f;       // the camera stands to the front right of the model
+            constexpr float kFraming         = 1.12f;       // 1 = the model's bounding sphere touches the picture's edges
+            constexpr DirectX::XMFLOAT3 kKeyDirection  { -0.45f, -0.60f, 0.65f };   // where the light travels to
+            constexpr DirectX::XMFLOAT3 kFillDirection {  0.70f, -0.20f, 0.40f };
+            constexpr DirectX::XMFLOAT3 kBackDirection {  0.10f, -0.35f, -0.90f };
+            constexpr float kKeyIntensity  = 3.2f;
+            constexpr float kFillIntensity = 1.1f;
+            constexpr float kBackIntensity = 1.8f;
+        }
+
+        void CollectSubtree(Scene& scene, Entity root, std::vector<Entity>& out)
+        {
+            out.push_back(root);
+            for (Entity child = scene.FirstChild(root); child.IsValid();)
+            {
+                const Entity next = scene.NextSibling(child);       // before the recursion: it does not change the list, but this is the rule
+                CollectSubtree(scene, child, out);
+                child = next;
+            }
+        }
+    }
+
+    ModelThumbnailRenderer::ModelThumbnailRenderer() = default;
+    ModelThumbnailRenderer::~ModelThumbnailRenderer() { Release(); }
+
+    void ModelThumbnailRenderer::Release()
+    {
+        m_View.reset();
+    }
+
+    void ModelThumbnailRenderer::BuildScene()
+    {
+        if (m_Built) return;
+        SceneFactory::CreateDirectionalLight(m_Scene, "Key",  Look::kKeyDirection,  { 1.00f, 0.96f, 0.90f }, Look::kKeyIntensity);
+        SceneFactory::CreateDirectionalLight(m_Scene, "Fill", Look::kFillDirection, { 0.62f, 0.72f, 1.00f }, Look::kFillIntensity);
+        SceneFactory::CreateDirectionalLight(m_Scene, "Back", Look::kBackDirection, { 1.00f, 1.00f, 1.00f }, Look::kBackIntensity);
+        m_Camera = std::make_shared<Camera>();
+        m_Built = true;
+    }
+
+    bool ModelThumbnailRenderer::Render(const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out)
+    {
+        using namespace DirectX;
+        if (!asset || size <= 0 || !Renderer::HasInstance()) return false;
+        Renderer& renderer = Renderer::Get();
+        const std::shared_ptr<RHI::IGraphicsDevice> device = renderer.GetDevice();
+        if (!device) return false;
+
+        BuildScene();
+        if (!m_View) m_View = renderer.CreateView("Asset thumbnails");
+        if (!m_View) return false;
+
+        // the model, at the origin
+        Entity root = SceneEditing::InstantiateModel(m_Scene, asset, "Preview", { 0.0f, 0.0f, 0.0f });
+        if (!root.IsValid()) return false;
+
+        AnimationSystem::Update(m_Scene, 0.0f);          // a skinned model gets its bone matrices (the first frame of its first clip)
+        TransformSystem::Update(m_Scene);
+
+        std::vector<Entity> parts;
+        CollectSubtree(m_Scene, root, parts);
+        const EntityBounds bounds = ComputeSelectionBounds(parts);
+
+        // The camera: the bounding sphere (center, radius) fills the picture. Aim first, then back off along the view direction.
+        const float radius = std::max(bounds.radius, 1e-4f);
+        const float distance = radius / std::sin(Look::kFieldOfView * 0.5f) * Look::kFraming;
+        m_Camera->SetProjectionParams(Look::kFieldOfView, 1.0f, std::max(distance - radius * 1.5f, radius * 0.02f), distance + radius * 3.0f);
+        m_Camera->SetRotation({ Look::kPitch, Look::kYaw, 0.0f });
+        const XMFLOAT3 forward = m_Camera->GetForwardVector();
+        m_Camera->SetPosition({ bounds.center.x - forward.x * distance, bounds.center.y - forward.y * distance, bounds.center.z - forward.z * distance });
+        m_Camera->GetViewMatrix4X4();                    // refreshes the cached view matrix: the renderer reads the cache
+
+        m_View->SetSize(size, size);
+        m_View->SetClearColor(Look::kBackground[0], Look::kBackground[1], Look::kBackground[2], Look::kBackground[3]);
+        renderer.Render(*m_View, &m_Scene, m_Camera);
+
+        std::vector<uint8_t> pixels;
+        bool ok = false;
+        if (RHI::ITexture* texture = m_View->GetTexture())
+            ok = device->ReadTexture(texture, 0, 0, pixels) && pixels.size() == size_t(size) * size_t(size) * 4;
+
+        m_Scene.DestroyEntity(root);                     // the preview scene holds no reference to the model afterwards
+
+        if (!ok) return false;
+        for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;       // what the shaders wrote to alpha is not meant for the UI
+        out.width = size;
+        out.height = size;
+        out.rgba = std::move(pixels);
+        return true;
+    }
+}

@@ -31,6 +31,7 @@ namespace DXEngine
     void SceneFileController::New(EditorContext& ctx)
     {
         if (!ctx.scene) return;
+        m_RequestedPath.clear();
         if (IsModified(ctx)) { m_Pending = Action::New; m_OpenPopup = true; return; }
         Proceed(ctx, Action::New);
     }
@@ -38,6 +39,15 @@ namespace DXEngine
     void SceneFileController::Open(EditorContext& ctx)
     {
         if (!ctx.scene) return;
+        m_RequestedPath.clear();
+        if (IsModified(ctx)) { m_Pending = Action::Open; m_OpenPopup = true; return; }
+        Proceed(ctx, Action::Open);
+    }
+
+    void SceneFileController::OpenPath(EditorContext& ctx, const std::string& path)
+    {
+        if (!ctx.scene || path.empty()) return;
+        m_RequestedPath = path;
         if (IsModified(ctx)) { m_Pending = Action::Open; m_OpenPopup = true; return; }
         Proceed(ctx, Action::Open);
     }
@@ -79,8 +89,13 @@ namespace DXEngine
         }
         else if (action == Action::Open)
         {
-            if (!m_Hooks.pickOpenPath) return;
-            const std::string chosen = m_Hooks.pickOpenPath();
+            std::string chosen = std::move(m_RequestedPath);          // chosen already (OpenPath) or asked for now
+            m_RequestedPath.clear();
+            if (chosen.empty())
+            {
+                if (!m_Hooks.pickOpenPath) return;
+                chosen = m_Hooks.pickOpenPath();
+            }
             if (!chosen.empty()) ReadFrom(ctx, chosen);
         }
     }
@@ -174,5 +189,6 @@ namespace DXEngine
             m_Pending = Action::None;
             break;
         }
+        if (m_Pending == Action::None) m_RequestedPath.clear();     // an answer that did not go on: a requested file is forgotten
     }
 }

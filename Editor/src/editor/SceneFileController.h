@@ -43,6 +43,9 @@ namespace DXEngine
         // Opens a file without a dialog and without asking about unsaved changes: for the start-up, where the scene is the one built
         // in code and there is nothing to lose. False when it could not be opened (the log says why); the scene is then untouched.
         bool OpenFile(EditorContext& ctx, const std::string& path);
+        // Like Open, but the file is already chosen (a scene double-clicked in the Content Browser): asks about unsaved changes first,
+        // then opens 'path' instead of showing the file dialog.
+        void OpenPath(EditorContext& ctx, const std::string& path);
         bool Save(EditorContext& ctx);       // no file yet: Save As. False when it did not save (cancelled, failed)
         bool SaveAs(EditorContext& ctx);
 
@@ -71,6 +74,7 @@ namespace DXEngine
 
         Hooks m_Hooks;
         std::string m_Path;
+        std::string m_RequestedPath;         // OpenPath: the file to open once the question about unsaved changes is answered
         std::string m_Baseline;              // the text of the last save / load; empty = never
         bool m_HasBaseline = false;
         Action m_Pending = Action::None;
