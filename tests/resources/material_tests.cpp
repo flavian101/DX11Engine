@@ -416,7 +416,8 @@ static void TestShaderFilesMatchTheTable()
     const fs::path dir(SHADER_DIR);
     CHECK(fs::exists(dir));
 
-    std::set<std::string> referenced = { "ShadowCaster.vs.hlsl" };                   // the one shader that belongs to no shading model
+    // the shaders that belong to no shading model: the shadow caster, and the fullscreen post-process pair (tone mapping)
+    std::set<std::string> referenced = { "ShadowCaster.vs.hlsl", "Fullscreen.vs.hlsl", "Tonemap.ps.hlsl" };
     for (const auto& r : ShadingModels::All())
     {
         referenced.insert(r.vertexShader);

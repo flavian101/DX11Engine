@@ -17,7 +17,7 @@ public:
     void OnAttach() override
     {
         Renderer::Get().SetEnvironment(RenderEnvironment());
-        Renderer::Get().SetClearColor(0.05f, 0.07f, 0.1f);
+        Renderer::Get().SetClearColor(0.0013f, 0.0025f, 0.0066f);
 
         auto device = Renderer::Get().GetDevice();
         m_Terrain = Forest::Build(m_Scene, device);

@@ -45,11 +45,15 @@ CPU systems (fill the FrameContext)
   ShadowSystem      which lights cast, atlas tiles, casters per view        (before LightSystem: light buffers point at its views)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
-  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> ForwardPass(transparent)
+  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> ForwardPass(transparent) -> TonemapPass
 ```
 
-Each picture lands in `FrameContext::targets`: the back buffer, or the texture of the `RenderView` being drawn when it was
-given a size (`RenderView::SetSize`; the editor's Viewport sizes the main view with `Renderer::SetSceneTargetSize`). A size
+The scene is drawn as **linear HDR light** into `targets.color`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
+of the picture: the output's, or the back buffer's). Shaders write linear light and never tone map or encode. `TonemapPass`, the last
+pass, reads it, multiplies by 2^`exposureEV`, applies the `ToneMapper` curve (Linear, Reinhard, ACES Filmic, ACES Fitted, Uncharted 2:
+`renderer/Core/ToneMapping.h` + `tonemap.hlsli`) and encodes for the display into `targets.output`: the back buffer, or the 8-bit
+texture of the `RenderView` when it was given a size (`RenderView::SetSize`; the editor's Viewport sizes the main view with
+`Renderer::SetSceneTargetSize`). A view's clear colour is linear light. A size
 request is applied at the start of the next `Render`, never mid-frame. Views are drawn one after the other, each recorded and
 submitted completely, so they share everything that is not a target (device, caches, shadow atlas, light buffers) and the
 `FrameContext` is refilled for each. A view that draws into the back buffer clears all of it: at most one per frame.
@@ -59,13 +63,15 @@ submitted completely, so they share everything that is not a target (device, cac
 | Register | What | Filled by |
 |---|---|---|
 | b0..b2 | transform (incl. `ReceiveShadows`), bones, material | `MeshDrawer` |
-| b3 | `SceneLightData`: environment, directional lights (max 4), local light count | `LightSystem` |
+| b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma (`ToneMapConstants`) | `TonemapPass` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
 | t0..t13 | material textures: one row per slot in `MaterialSlots.cpp`; declarations are generated and prepended to every shader | `MeshDrawer` |
 | t32 | `StructuredBuffer<LightGPU>`: point + spot lights | `LightSystem` |
 | t33 / t34 | cluster ranges `{offset, count}` / cluster light indices | `LightSystem` |
 | t35 / t36 | shadow atlas (`Texture2D<float>`, D32_FLOAT) / `StructuredBuffer<ShadowView>` | `ShadowPass` / `ShadowSystem` |
+| t40 | the HDR scene (`Texture2D<float4>`), read by the tone-mapping pass only | `TonemapPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -78,7 +84,8 @@ declared twice (`utils/ConstantBufferTypes.h`, `common.hlsli`); the C++ side `st
 | Renderer (device, ResourceCache, ShaderCache, MaterialSystem, systems, graph) | `Application` (`GetRenderer()`; `Renderer::Get()` is the primary instance) | whole run |
 | Pipelines, shared constant + structured buffers, default sampler | `ResourceCache` | whole run (a structured buffer may be replaced by a bigger one) |
 | Back buffer, depth buffer | the device | recreated on resize: re-fetch every frame, never cache |
-| A view's texture + its depth | the `RenderView` (the main one: the `Renderer`) | replaced when the requested size changes; released by `Renderer::Shutdown` |
+| A view's HDR scene target | the `RenderView` | replaced when the output's size (or the window's) changes; released by `Renderer::Shutdown` |
+| A view's output texture + its depth (only when it has a size) | the `RenderView` (the main one: the `Renderer`) | replaced when the requested size changes; released by `Renderer::Shutdown` |
 | Camera, batches, stats, pointers to the buffers above | `FrameContext` | one frame |
 | Meshes, materials, textures | whoever holds the `shared_ptr` | until the last holder lets go |
 
@@ -218,7 +225,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | C4 | Every draw uploads a full transform buffer including the per-frame view/projection; skinned submeshes re-upload 128 bone matrices each; `DrawItem` copies two `shared_ptr`s per draw per frame. | Open (P4) |
 | C5 | No GPU instancing. | Open (P4; design the HLSL input first) |
 | C6 | About 450 MB of textures and models are tracked in git, and every Editor build copied all of it next to the exe. | Fixed. Copy: incremental (CMake >= 3.26). Size: **decided, see the C6 decision below**: stays in git, growth is stopped by a commit guard, no LFS, no history rewrite |
-| C7 | The scene target is 8-bit and every pixel shader tone maps and encodes its own output: no HDR, no exposure, blending and any later bloom or IBL work on tone-mapped values. HDR images are stored as 8 bits. | Open (P4b, step 1) |
+| C7 | The scene target was 8-bit and every pixel shader tone mapped and encoded its own output: no HDR, no exposure, blending and any later bloom or IBL worked on tone-mapped values. | Fixed in code (P4b step 1; GPU check pending): every `RenderView` has an RGBA16F scene target, shaders write linear HDR, `TonemapPass` does exposure (EV) + curve + display encoding in one place. Still open: HDR *images* are decoded to 8 bits (step 3) |
 | C8 | `Renderer` was a global static: no second view (material preview, second viewport), no headless instance. | Fixed. `Renderer` is an instance owned by `Application`; `RenderView` (target, size, clear colour, stats) + `Renderer::Render(view, scene, camera)` draw any scene through any number of views; `BeginScene/Submit/EndScene` remain as the main view's sequence. The editor's "View 2" panel is the first user. `Renderer::Get()` / `PrimaryDevice()` remain for code that cannot be handed a renderer (loaders) |
 
 ### D. Architecture
@@ -373,11 +380,12 @@ Each phase ends with something a person can check. Do not start a phase with a f
 
 *P4b: lighting quality (HDR, PBR, IBL)*. Why the lighting looks "a little off", in order of effect (the direct-light BRDF
 itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not the cause):
-1. *HDR pipeline first, everything below depends on it* (C7). RGBA16F scene target; shaders output linear HDR and stop
-   tone mapping themselves; one fullscreen pass does exposure + tone mapping + the display encoding. Today's curve is
-   `1 - exp(-c * 0.4)` clamped to [0,1] per pixel shader, which maps scene-linear 0.18 grey to about 0.29 sRGB: a global
-   darkening and flattening, and blending / any later bloom operate on already-clamped values. Replace it with a filmic
-   curve (ACES-fit or AgX), an exposure in stops, and an auto-exposure option later.
+1. *HDR pipeline first, everything below depends on it* (C7): **done in code, GPU check pending.** RGBA16F scene target;
+   shaders output linear HDR and no longer tone map; one fullscreen pass (`TonemapPass`) does exposure in stops + tone
+   mapping (ACES Filmic by default, also ACES Fitted, Reinhard, Uncharted 2, Linear) + the display encoding. The old curve was
+   `1 - exp(-c * 0.4)` per pixel shader, which mapped scene-linear 0.18 grey to about 0.29 sRGB: a global darkening and
+   flattening. **Expect scenes to look brighter and more contrasty than before** (ACES maps 0.18 to about 0.55 sRGB at EV 0):
+   lower the exposure (EV) in Renderer > Tone mapping, or retune light intensities. Auto-exposure is not built.
 2. *Environment as a scene resource* (D9). `RenderEnvironment` / `FrameContext` own one prefiltered specular cube, one
    diffuse irradiance source (cube or 9 SH coefficients) and the BRDF lookup texture, bound once per frame at fixed
    engine registers (t37 and up; t0..t31 stay material textures). The `Environment` / `Irradiance` material slots go away.

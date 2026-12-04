@@ -165,9 +165,7 @@ cbuffer SceneLightData : register(b3)
     float3 ambientColor;
     float ambientIntensity;
     float iblIntensity;
-    float exposure;
-    float gamma;
-    float globalPadding;
+    float3 globalPadding;
     
     // Directional lights (max 4). 64 bytes each; mirrors DirectionalLightGPU in utils/ConstantBufferTypes.h.
     // The cascade matrices are NOT here: every shadow view lives in the shadowViews buffer (t36), and a directional
@@ -938,42 +936,14 @@ float3 LightHeatmap(float4 svPosition)
     return (t < 0.5) ? lerp(cool, mid, t * 2.0) : lerp(mid, hot, t * 2.0 - 1.0);
 }
 
-///Tone mapping
-float3 ToneMapReinhard(float3 color)
-{
-    return color / (color + float3(1.0, 1.0, 1.0));
-}
-
-float3 ToneMapExposure(float3 color, float exposure)
-{
-    // Simple exposure adjustment
-    float3 mapped = 1.0f - exp(-color * exposure);
-    return saturate(mapped);
-}
-
 // LINEAR WORKFLOW. Everything the lighting maths touches is LINEAR light:
 //   - colour textures (albedo, emissive, the sky) are stored as RGBA8_SRGB, so the GPU converts them to linear when
 //     sampling (ImageLoader / the slot table decide which textures are colours); data textures are never converted;
 //   - material colours (diffuseColor, emissiveColor, light colours, ambient) are linear values.
-// The result is encoded for the (non-sRGB) back buffer exactly once, here, at the very end of a shader.
-
-// The exact sRGB transfer function (the inverse of what the GPU does when it samples an RGBA8_SRGB texture).
-float3 LinearToSRGB(float3 c)
-{
-    c = saturate(c);
-    float3 low  = c * 12.92f;
-    float3 high = 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
-    return float3(c.r <= 0.0031308f ? low.r : high.r,
-                  c.g <= 0.0031308f ? low.g : high.g,
-                  c.b <= 0.0031308f ? low.b : high.b);
-}
-
-// Display encoding. gamma == 2.2 is NEUTRAL and gives the exact sRGB curve, so an unlit texture comes out bit-for-bit as
-// it was in the file; any other value bends the curve (a brightness knob: higher = brighter midtones).
-float3 ApplyGamma(float3 color, float gamma)
-{
-    return pow(LinearToSRGB(color), 2.2f / gamma);
-}
+// Every pixel shader WRITES that linear HDR light (values above 1.0 are fine) into the floating point scene target. Exposure,
+// the tone mapping curve and the display encoding happen once, in the last pass of the picture: see tonemap.hlsli and
+// Tonemap.ps.hlsl. (Before, every shader tone mapped and encoded its own output, so blending and anything after it worked on
+// clamped, already encoded values.)
 
 // Normals must be transformed by the INVERSE TRANSPOSE of the model matrix, not by the matrix itself: with a non-uniform
 // scale (a sphere stretched into an egg in the editor) the plain matrix tilts every normal and the lighting looks wrong.

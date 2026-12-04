@@ -1,5 +1,6 @@
-// Unlit.ps.hlsl: colour x texture (+ emission), no lights. Still linear light: the result is encoded for the display, so
-// at the neutral gamma an unlit texture comes out exactly as it is in the file.
+// Unlit.ps.hlsl: colour x texture (+ emission), no lights. Writes linear HDR light like every other shader; the tone-mapping
+// pass encodes it. With the Linear tone mapper (and neutral gamma and exposure) an unlit texture comes out exactly as it is
+// in the file; a filmic curve treats it like everything else in the picture (that is what makes them consistent, I-16).
 
 #include "common.hlsli"
 #include "surface.hlsli"
@@ -12,5 +13,5 @@ float4 main(StandardVertexOutput input) : SV_Target
     clip(surface.alpha - ALPHA_TEST_THRESHOLD);
 #endif
 
-    return float4(ApplyGamma(surface.baseColor + surface.emissive, gamma), surface.alpha);
+    return float4(surface.baseColor + surface.emissive, surface.alpha);
 }

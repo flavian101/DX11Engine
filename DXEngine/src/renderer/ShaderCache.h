@@ -146,6 +146,12 @@ namespace DXEngine {
         // Returns nullptr when the shader cannot be compiled.
         std::shared_ptr<ShaderProgram> GetShadowCasterShader(const VertexLayout& layout);
 
+        // A fullscreen post-process program: Fullscreen.vs.hlsl (one triangle made from the vertex index, no vertex buffer) plus the
+        // given pixel shader file (e.g. "Tonemap.ps.hlsl"). Built on the first request and kept; hot reload rebuilds it when either
+        // file (or something it includes) changes, and a rebuild that fails keeps the program that was drawing.
+        // Returns nullptr when it cannot be compiled (the error is in GetErrors()).
+        std::shared_ptr<ShaderProgram> GetPostProcessShader(const std::string& pixelShaderFile);
+
         // Base shader loading (without variants)
         bool LoadBaseShader(const std::string& name,
             const std::string& vsPath,
@@ -221,6 +227,8 @@ namespace DXEngine {
         );
 
         std::shared_ptr<ShaderProgram> BuildShadowCaster(size_t index, std::vector<std::string>* dependencies);
+
+        std::shared_ptr<ShaderProgram> BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies);
         void CollectDependencies(const std::string& path, const std::string& source, std::vector<std::string>& out, int depth);
         void RecordCompileResult(const std::string& file, const std::string& defines, bool ok, const std::string& message);
         void WatchFiles(const std::vector<std::string>& files);
@@ -258,6 +266,8 @@ namespace DXEngine {
         std::unordered_map<ShadingModel, std::shared_ptr<ShaderProgram>> m_FallbackShaders;
         std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[2];   // [0] static, [1] skinned
         std::vector<std::string> m_ShadowCasterDependencies[2];
+        struct PostEntry { std::shared_ptr<ShaderProgram> program; std::vector<std::string> dependencies; };
+        std::unordered_map<std::string, PostEntry> m_PostPrograms;   // by pixel shader file name
 
         // Variants that did not compile. Asking for one again does not compile it again (that would be a compile per draw per frame while a
         // shader is broken): it is tried again when a file it depends on changes, or on ReloadAllShaders().

@@ -338,6 +338,42 @@ namespace DXEngine
         return buffer;
     }
 
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program)
+    {
+        if (!program || !program->IsValid())
+            return nullptr;
+
+        PipelineKey key;
+        key.program          = program.get();
+        key.vertexLayoutHash = 0;                            // no vertex data at all
+        key.cullMode         = RHI::CullMode::None;
+        key.blendMode        = RHI::BlendMode::Opaque;
+        key.depthTest        = RHI::DepthTestMode::None;
+        key.depthWrite       = false;
+        key.wireframe        = false;
+        if (auto it = m_Pipelines.find(key); it != m_Pipelines.end())
+            return it->second.pipeline;
+
+        RHI::PipelineDesc desc;
+        desc.vertexShader         = program->GetVertexShader();
+        desc.pixelShader          = program->GetPixelShader();
+        desc.rasterizer.cullMode  = RHI::CullMode::None;
+        desc.depthTest            = RHI::DepthTestMode::None;
+        desc.depthWrite           = false;
+        desc.blendMode            = RHI::BlendMode::Opaque;
+        desc.topology             = RHI::PrimitiveTopology::TriangleList;
+        desc.debugName            = "Pipeline_Fullscreen";
+
+        auto pipeline = m_Device->CreatePipeline(desc);
+        if (!pipeline || !pipeline->IsValid())
+        {
+            OutputDebugStringA("ERROR: ResourceCache: the fullscreen pipeline could not be created\n");
+            return nullptr;
+        }
+        m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
+        return pipeline;
+    }
+
     RHI::ISampler* ResourceCache::GetDefaultSampler()
     {
         if (!m_DefaultSampler)

@@ -141,17 +141,25 @@ namespace DXEngine {
         DirectX::XMFLOAT3 ambientColor;
         float ambientIntensity;
 
-        // IBL parameters
+        // IBL parameters. (Exposure and gamma are not here any more: the tone-mapping pass owns them, see ToneMapConstants.)
         float iblIntensity;
-        float exposure;
-        float gamma;
-        float padding2;
+        float padding2[3];
 
         // Light arrays
         std::array<DirectionalLightGPU, MAX_DIRECTIONAL_LIGHTS> directionalLights;
     };
 
-    
+    static_assert(sizeof(SceneLightData) == 3 * 16 + SceneLightData::MAX_DIRECTIONAL_LIGHTS * 64, "SceneLightData must match cbuffer SceneLightData in common.hlsli");
+
+    // Constant buffer b6 (CB_Post_Process): what the tone-mapping pass needs. MIRRORED by cbuffer ToneMapData in Tonemap.ps.hlsl.
+    struct ToneMapConstants
+    {
+        float    exposureScale;    // 2^EV
+        uint32_t toneMapper;       // ToneMapper
+        float    gamma;            // 2.2 = neutral
+        float    padding;
+    };
+    static_assert(sizeof(ToneMapConstants) == 16, "ToneMapConstants must stay 16 bytes to match the HLSL cbuffer");
 
     // Constant buffer b7: how a pixel finds its light cluster. The cluster grid divides the view frustum into
     // gridX x gridY screen tiles and gridZ depth slices; slices grow exponentially with distance.
@@ -205,5 +213,6 @@ namespace DXEngine {
         SRV_LightIndices   = 34,    // StructuredBuffer<uint>     clusterLightIndices  the lights of every cluster
         SRV_ShadowAtlas    = 35,    // Texture2D<float>           shadowAtlas          every shadow view, depth
         SRV_ShadowViews    = 36,    // StructuredBuffer<ShadowView> shadowViews        matrix + atlas tile per view
+        SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
     };
 }

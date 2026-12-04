@@ -1119,7 +1119,7 @@ static void TestRendererPanel()
         Frame([&] { RendererPanel::OnImGui(&open); });
     // looking at the panel changes nothing
     const RenderEnvironment after = Renderer::Get().GetEnvironment();
-    CHECK(after.exposure == before.exposure && after.gamma == before.gamma && after.shadows.enabled == before.shadows.enabled &&
+    CHECK(after.exposureEV == before.exposureEV && after.toneMapper == before.toneMapper && after.gamma == before.gamma && after.shadows.enabled == before.shadows.enabled &&
           after.shadows.cascadeCount == before.shadows.cascadeCount && after.lightCulling == before.lightCulling &&
           after.depthPrepass == before.depthPrepass);
 

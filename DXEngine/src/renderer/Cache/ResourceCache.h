@@ -116,6 +116,11 @@ namespace DXEngine
                                                              RHI::CullMode cullMode,
                                                              int32_t depthBias, float slopeBias);
 
+        // The pipeline of a fullscreen post-process pass: no vertex buffer or input layout (the vertex shader makes one big
+        // triangle from SV_VertexID), no depth test, no depth write, no culling, opaque, never wireframe (a wireframe view must
+        // still be tone mapped). 'program' comes from ShaderCache::GetPostProcessShader. Draw it with Draw(3).
+        std::shared_ptr<RHI::IPipeline> GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program);
+
         // Named depth texture (a render target AND shader-readable: the shadow atlas). Same name + same shape => same
         // texture; a different shape REPLACES it. Returns nullptr when the device refuses.
         std::shared_ptr<RHI::ITexture> GetOrCreateDepthTexture(const std::string& name, uint32_t width, uint32_t height,

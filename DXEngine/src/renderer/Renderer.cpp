@@ -12,6 +12,7 @@
 #include "Passes/DepthPrepass.h"
 #include "Passes/ForwardPass.h"
 #include "Passes/ShadowPass.h"
+#include "Passes/TonemapPass.h"
 #include "Systems/LightSystem.h"
 #include "Systems/SceneExtraction.h"
 #include "Systems/ShadowSystem.h"
@@ -49,7 +50,7 @@ namespace DXEngine
         SceneExtraction extraction;                      // CPU systems, run by Render
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         LightSystem     lights;
-        RenderEnvironment environment;                   // ambient / exposure / gamma
+        RenderEnvironment environment;                   // ambient / tone mapping / IBL strength
 
         float time = 0.0f;
         float lastFrameTime = 0.0f;
@@ -138,6 +139,7 @@ namespace DXEngine
         g.graph.AddPass<ForwardPass>("background",  ForwardPass::Queue::Background);
         g.graph.AddPass<ForwardPass>("opaque",      ForwardPass::Queue::Opaque);
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
+        g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
 
         if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
         {
@@ -235,22 +237,30 @@ namespace DXEngine
         f.scene.world = scene;
         std::copy(view.GetClearColor(), view.GetClearColor() + 4, f.clearColor);
 
-        // Ask EVERY frame: the device recreates the back buffer on resize and a view's texture changes with its panel,
+        // Ask EVERY frame: the device recreates the back buffer on resize and a view's textures change with its panel,
         // a cached pointer would dangle.
         view.ApplySize(*g.services.device);
+        if (!view.GetHdrTexture())
+        {
+            Log("WARNING: Renderer::Render skipped: the view has no HDR scene target (no window size, or the texture could not be created)\n");
+            f.scene.Clear();
+            f.camera.reset();
+            return;
+        }
+        f.targets.color = view.GetHdrTexture();                 // every pass draws the scene here, as linear HDR light
         if (view.DrawsToTexture())
         {
-            f.targets.color = view.m_Color.get();
-            f.targets.depth = view.m_Depth.get();
+            f.targets.depth  = view.m_Depth.get();
+            f.targets.output = view.m_Color.get();              // the tone-mapping pass writes the finished picture here
         }
         else
         {
-            f.targets.color = g.services.device->GetBackBuffer();
-            f.targets.depth = g.services.device->GetDepthBuffer();
+            f.targets.depth  = g.services.device->GetDepthBuffer();
+            f.targets.output = g.services.device->GetBackBuffer();
         }
 
         g.cmd->Begin();
-        if (view.DrawsToTexture() && firstView)     // the graph draws into the texture: the window itself is not touched by any pass
+        if (view.DrawsToTexture() && firstView)     // the graph draws into the view's texture: the window itself is not touched by any pass
             g.cmd->ClearRenderTarget(g.services.device->GetBackBuffer(), kWindowClear[0], kWindowClear[1], kWindowClear[2], kWindowClear[3]);
 
         // ---- CPU systems: fill the blackboard

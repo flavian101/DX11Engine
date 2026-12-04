@@ -62,7 +62,6 @@ namespace DXEngine
                 changed |= PropertyGrid::Color3("Ambient colour", &env.ambientColor.x);
                 changed |= PropertyGrid::Slider("Ambient", env.ambientIntensity, 0.0f, 2.0f);
                 changed |= PropertyGrid::Slider("IBL", env.iblIntensity, 0.0f, 4.0f);
-                changed |= PropertyGrid::Slider("Exposure", env.exposure, 0.05f, 4.0f);
                 changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
 
                 static const char* kModes[] = { "None (every pixel loops all lights)", "Clustered", "Cluster heat map" };
@@ -75,6 +74,28 @@ namespace DXEngine
                 // Draws the opaque geometry depth-only first so the lit pixel shader runs once per visible pixel.
                 // Costs a second vertex pass: worth it with overdraw and many lights, not for a near-empty scene.
                 changed |= PropertyGrid::Checkbox("Depth pre-pass", env.depthPrepass);
+                PropertyGrid::End();
+            }
+            return changed;
+        }
+
+        // The last pass of every picture: the scene is linear HDR light, this is how it becomes what the screen shows.
+        bool DrawToneMapping(RenderEnvironment& env)
+        {
+            bool changed = false;
+            if (PropertyGrid::Begin("tonemapping"))
+            {
+                const char* names[kToneMapperCount];
+                for (uint32_t i = 0; i < kToneMapperCount; ++i)
+                    names[i] = ToneMapperName(static_cast<ToneMapper>(i));
+                int mapper = static_cast<int>(env.toneMapper);
+                if (PropertyGrid::Combo("Tone mapper", mapper, names, static_cast<int>(kToneMapperCount)))
+                {
+                    env.toneMapper = static_cast<ToneMapper>(mapper);
+                    changed = true;
+                }
+                changed |= PropertyGrid::Slider("Exposure (EV)", env.exposureEV, -6.0f, 6.0f);
+                PropertyGrid::Text("Scale", "x %.3f", ExposureScale(env.exposureEV));
                 PropertyGrid::End();
             }
             return changed;
@@ -235,6 +256,9 @@ namespace DXEngine
 
         if (ImGui::CollapsingHeader("Lighting", ImGuiTreeNodeFlags_DefaultOpen))
             changed |= DrawEnvironment(env);
+
+        if (ImGui::CollapsingHeader("Tone mapping", ImGuiTreeNodeFlags_DefaultOpen))
+            changed |= DrawToneMapping(env);
 
         if (ImGui::CollapsingHeader("Shadows"))
             changed |= DrawShadows(env.shadows);

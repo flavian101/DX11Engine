@@ -154,7 +154,7 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** Fold into Lit + style/emission weight, or keep Emissive with a clear, minimal shader and no duplicated rules.
 
 ### I-16 — Unlit vs Lit tonemapping mismatch
-- **Status:** Open
+- **Status:** Fixed (HDR pipeline: every shader writes linear light, one tone-mapping pass; the "raw" option is the Linear tone mapper)
 - **Area:** Unlit.ps vs Lit.ps `ToDisplay`
 - **Problem:** Unlit applies gamma only; Lit uses exposure tonemap then gamma. Side-by-side mismatch under non-neutral exposure.
 - **Related:** I-15

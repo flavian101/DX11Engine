@@ -18,7 +18,8 @@ namespace DXEngine
     // code of its own (that is the passes' and the systems'):
     //
     //   Render(view, scene, camera)   one complete picture: extract (cull, route, sort) -> shadows -> lights -> the render
-    //                                 graph, drawn into the view's target
+    //                                 graph: the scene is drawn as linear HDR light into the view's floating point target,
+    //                                 the last pass tone maps it into the view's output (back buffer or texture)
     //   Present()                     show the frame (Application calls it once per frame, after everything that draws on top)
     //
     // It is an INSTANCE, created and owned by the Application (and by anything else that needs a renderer: a tool, a
@@ -61,7 +62,7 @@ namespace DXEngine
         // The renderer calls its Update() once per frame (the first view of a frame), so hot reload needs nothing else.
         std::shared_ptr<ShaderCache> GetShaderCache() const;
 
-        // Shading settings that are not lights (ambient, exposure, gamma, IBL strength): shared by every view.
+        // Shading settings that are not lights (ambient, tone mapper, exposure, gamma, IBL strength): shared by every view.
         void SetEnvironment(const RenderEnvironment& environment);
         RenderEnvironment GetEnvironment() const;
 
