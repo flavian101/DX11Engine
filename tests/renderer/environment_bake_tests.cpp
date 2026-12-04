@@ -1,0 +1,239 @@
+// Image based lighting without a GPU: the maths that turns a sky into a diffuse + specular lighting environment. The key
+// check is the WHITE FURNACE: under a uniform white sky every surface that loses no energy must come out white, so the
+// diffuse SH and every prefiltered mip of a white cube must be 1. The rest pins the conventions (cube faces, equirect, roughness
+// per mip) that the shader and the CPU must agree on.
+#include "renderer/Environment/EnvironmentBake.h"
+#include <cmath>
+#include <cstdio>
+
+using namespace DXEngine::EnvBake;
+
+static int g_failed = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("  FAILED line %d: %s\n", __LINE__, #cond); ++g_failed; } } while (0)
+static bool Near(float a, float b, float e = 1e-3f) { return std::fabs(a - b) < e; }
+
+static CubeImage UniformCube(int size, float r, float g, float b)
+{
+    CubeImage c = MakeCube(size, MipCountFor(size));
+    for (size_t i = 0; i < c.data.size(); i += 4) { c.data[i] = r; c.data[i + 1] = g; c.data[i + 2] = b; c.data[i + 3] = 1.0f; }
+    return c;
+}
+
+static float MeanOf(const CubeImage& c, int mip, int channel)
+{
+    double sum = 0; int n = 0; const int s = c.MipSize(mip);
+    for (int f = 0; f < 6; ++f) for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) { sum += c.Texel(f, mip, x, y)[channel]; ++n; }
+    return float(sum / n);
+}
+
+static float StdDevOf(const CubeImage& c, int mip, int channel)
+{
+    const float mean = MeanOf(c, mip, channel); double sum = 0; int n = 0; const int s = c.MipSize(mip);
+    for (int f = 0; f < 6; ++f) for (int y = 0; y < s; ++y) for (int x = 0; x < s; ++x) { const double d = c.Texel(f, mip, x, y)[channel] - mean; sum += d * d; ++n; }
+    return float(std::sqrt(sum / n));
+}
+
+// ---- cube faces
+static void TestCubeMapping()
+{
+    CHECK(MipCountFor(1) == 1 && MipCountFor(2) == 2 && MipCountFor(256) == 9 && MipCountFor(300) == 9);
+
+    // the centre of each face looks along its axis
+    const Vec3 axes[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    for (int f = 0; f < 6; ++f)
+    {
+        const Vec3 d = Normalize(FaceTexelDirection(f, 0.5f, 0.5f));
+        CHECK(Near(d.x, axes[f].x) && Near(d.y, axes[f].y) && Near(d.z, axes[f].z));
+        int face; float u, v; DirectionToFaceUV(axes[f], face, u, v);
+        CHECK(face == f && Near(u, 0.5f) && Near(v, 0.5f));
+    }
+    // top of the +X face is up (v = 0 is the top row), and its left edge is toward +Z (the cube map table: sc = -z)
+    CHECK(FaceTexelDirection(0, 0.5f, 0.0f).y > 0.9f);
+    CHECK(FaceTexelDirection(0, 0.0f, 0.5f).z > 0.9f);
+
+    // round trip over many directions, including the seams
+    for (int i = 0; i < 2000; ++i)
+    {
+        const Vec3 xi = Hammersley(uint32_t(i), 2000);
+        const float z = 1.0f - 2.0f * xi.x, r = std::sqrt(1.0f - z * z), phi = 2.0f * kPi * xi.y;
+        const Vec3 d(r * std::cos(phi), z, r * std::sin(phi));
+        int face; float u, v; DirectionToFaceUV(d, face, u, v);
+        CHECK(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f);
+        const Vec3 back = Normalize(FaceTexelDirection(face, u, v));
+        CHECK(Near(back.x, d.x, 1e-4f) && Near(back.y, d.y, 1e-4f) && Near(back.z, d.z, 1e-4f));
+    }
+}
+
+static void TestMipsKeepTheAverage()
+{
+    CubeImage c = MakeCube(16, MipCountFor(16));
+    for (int f = 0; f < 6; ++f) for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
+    { float* t = c.Texel(f, 0, x, y); t[0] = float((x * 7 + y * 3 + f) % 11); t[1] = t[2] = 1.0f; t[3] = 1.0f; }
+    BuildMips(c);
+    const float mean0 = MeanOf(c, 0, 0);
+    for (int m = 1; m < c.mipCount; ++m) CHECK(Near(MeanOf(c, m, 0), mean0, 1e-3f));
+    CHECK(c.mipCount == 5 && c.MipSize(4) == 1);
+}
+
+// ---- equirect
+static void TestEquirect()
+{
+    const int w = 64, h = 32;
+    std::vector<float> img(size_t(w) * h * 4, 0.25f);
+    CubeImage flat = EquirectToCube(img.data(), w, h, 16);
+    CHECK(Near(MeanOf(flat, 0, 0), 0.25f, 1e-3f) && StdDevOf(flat, 0, 0) < 1e-3f);
+
+    // bright upper half: +Y face bright, -Y face dark, the side faces split in the middle
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) { float* p = &img[(size_t(y) * w + x) * 4]; p[0] = p[1] = p[2] = y < h / 2 ? 4.0f : 0.0f; p[3] = 1; }
+    CubeImage sky = EquirectToCube(img.data(), w, h, 16);
+    CHECK(sky.Texel(2, 0, 8, 8)[0] > 3.5f && sky.Texel(3, 0, 8, 8)[0] < 0.5f);
+    CHECK(sky.Texel(0, 0, 8, 2)[0] > 3.0f && sky.Texel(0, 0, 8, 13)[0] < 1.0f);
+
+    // a marker at the middle of the image is where +X points (u = 0.5, v = 0.5)
+    std::fill(img.begin(), img.end(), 0.0f);
+    for (int y = h / 2 - 1; y <= h / 2; ++y) for (int x = w / 2 - 2; x < w / 2 + 2; ++x) { float* p = &img[(size_t(y) * w + x) * 4]; p[0] = p[1] = p[2] = 10.0f; p[3] = 1; }
+    CubeImage marker = EquirectToCube(img.data(), w, h, 32);
+    CHECK(marker.Texel(0, 0, 16, 16)[0] > 5.0f && marker.Texel(1, 0, 16, 16)[0] < 0.5f);
+
+    // rotating the environment by a quarter turn moves the marker to another face
+    CubeImage turned = EquirectToCube(img.data(), w, h, 32, kPi * 0.5f);
+    CHECK(turned.Texel(0, 0, 16, 16)[0] < 0.5f);
+}
+
+// ---- the white furnace
+static void TestWhiteFurnaceDiffuse()
+{
+    const CubeImage white = UniformCube(32, 1.0f, 1.0f, 1.0f);
+    const SH9 sh = ProjectSH9(white);
+    for (const Vec3 n : { Vec3(0, 1, 0), Vec3(0, -1, 0), Vec3(1, 0, 0), Vec3(0.3f, -0.4f, 0.86f) })
+    {
+        const Vec3 e = EvalDiffuseSH(sh, Normalize(n));
+        CHECK(Near(e.x, 1.0f, 0.01f) && Near(e.y, 1.0f, 0.01f) && Near(e.z, 1.0f, 0.01f));
+    }
+
+    // a coloured uniform sky gives that colour
+    const SH9 tint = ProjectSH9(UniformCube(32, 0.8f, 0.4f, 0.2f));
+    const Vec3 e = EvalDiffuseSH(tint, Normalize(Vec3(0.2f, 0.7f, -0.3f)));
+    CHECK(Near(e.x, 0.8f, 0.01f) && Near(e.y, 0.4f, 0.01f) && Near(e.z, 0.2f, 0.01f));
+
+    // the shader's folded coefficients give the same number as the plain evaluation
+    Vec3 packed[9]; PackSH9ForShader(sh, packed);
+    const Vec3 n = Normalize(Vec3(0.3f, -0.4f, 0.86f));
+    const Vec3 r = packed[0] + packed[1] * n.y + packed[2] * n.z + packed[3] * n.x + packed[4] * (n.x * n.y) + packed[5] * (n.y * n.z) +
+                   packed[6] * (3.0f * n.z * n.z - 1.0f) + packed[7] * (n.x * n.z) + packed[8] * (n.x * n.x - n.y * n.y);
+    const Vec3 plain = EvalDiffuseSH(sh, n);
+    CHECK(Near(r.x, plain.x, 1e-4f));
+}
+
+static void TestDiffuseOfAHemisphere()
+{
+    // radiance 1 above the horizon, 0 below: the surface facing up sees all of it (irradiance / pi = 1), facing down sees none,
+    // and a vertical wall sees half the cosine weight = 0.5
+    CubeImage c = MakeCube(32, MipCountFor(32));
+    for (int f = 0; f < 6; ++f) for (int y = 0; y < 32; ++y) for (int x = 0; x < 32; ++x)
+    {
+        const Vec3 d = Normalize(FaceTexelDirection(f, (x + 0.5f) / 32, (y + 0.5f) / 32));
+        float* t = c.Texel(f, 0, x, y); t[0] = t[1] = t[2] = d.y > 0 ? 1.0f : 0.0f; t[3] = 1;
+    }
+    BuildMips(c);
+    const SH9 sh = ProjectSH9(c);
+    CHECK(Near(EvalDiffuseSH(sh, Vec3(0, 1, 0)).x, 1.0f, 0.1f));          // SH9 is band limited: a hard edge is only approximate
+    CHECK(EvalDiffuseSH(sh, Vec3(0, -1, 0)).x < 0.1f);
+    CHECK(Near(EvalDiffuseSH(sh, Vec3(1, 0, 0)).x, 0.5f, 0.05f));
+}
+
+static void TestWhiteFurnaceSpecular()
+{
+    const CubeImage white = UniformCube(32, 1.0f, 1.0f, 1.0f);
+    const CubeImage pre = PrefilterGGX(white, 32, MipCountFor(32), 64);
+    CHECK(pre.mipCount == 6);
+    for (int m = 0; m < pre.mipCount; ++m)
+        for (int c = 0; c < 3; ++c)
+            CHECK(Near(MeanOf(pre, m, c), 1.0f, 0.01f) && StdDevOf(pre, m, c) < 0.01f);
+}
+
+static void TestPrefilterBlursMoreWithRoughness()
+{
+    ProceduralSky sky; sky.sunRadiance = 80.0f;
+    const CubeImage src = MakeProceduralSky(sky, 64);
+    const CubeImage pre = PrefilterGGX(src, 64, 7, 96);
+
+    // mip 0 is the sky itself
+    CHECK(Near(MeanOf(pre, 0, 1), MeanOf(src, 0, 1), 1e-3f));
+    // each rougher mip is smoother than the one before (less spread of values)...
+    float previous = StdDevOf(pre, 0, 1);
+    for (int m = 1; m < pre.mipCount - 1; ++m)
+    {
+        const float sd = StdDevOf(pre, m, 1);
+        CHECK(sd < previous);
+        previous = sd;
+    }
+    // ...and none of them invents or loses much light (the sun's energy is spread, not removed)
+    for (int m = 1; m < pre.mipCount; ++m)
+        CHECK(Near(MeanOf(pre, m, 1) / MeanOf(src, 0, 1), 1.0f, 0.25f));
+}
+
+// ---- the BRDF table
+static void TestBrdfLut()
+{
+    const int n = 32;
+    const std::vector<float> lut = IntegrateBrdfLut(n, 256);
+    CHECK(lut.size() == size_t(n) * n * 2);
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i)
+        {
+            const float a = lut[(size_t(j) * n + i) * 2], b = lut[(size_t(j) * n + i) * 2 + 1];
+            CHECK(a >= -1e-4f && b >= -1e-4f && a + b <= 1.02f);          // a surface cannot reflect more than it receives
+        }
+    auto at = [&](int i, int j, int c) { return lut[(size_t(j) * n + i) * 2 + c]; };
+    CHECK(at(n - 1, 0, 0) + at(n - 1, 0, 1) > 0.95f);                    // a smooth surface seen head on keeps (nearly) all its light
+    CHECK(at(n - 1, n - 1, 0) < at(n - 1, 0, 0));                        // scale shrinks with roughness
+    CHECK(at(2, 0, 1) > at(n - 1, 0, 1));                                // bias (the Fresnel part) grows toward grazing angles
+
+    // the analytic fit of Karis that the shader used before approximates the same integral: the table is the reference and the
+    // fit is only in the same ballpark (it undershoots the scale by up to ~0.14 for smooth surfaces seen head on)
+    for (int j : { 4, 16, 28 })
+        for (int i : { 6, 16, 28 })
+        {
+            const float rough = (j + 0.5f) / n, nv = (i + 0.5f) / n;
+            const float c0[4] = { -1.0f, -0.0275f, -0.572f, 0.022f }, c1[4] = { 1.0f, 0.0425f, 1.04f, -0.04f };
+            float r[4]; for (int k = 0; k < 4; ++k) r[k] = rough * c0[k] + c1[k];
+            const float a004 = std::min(r[0] * r[0], std::exp2(-9.28f * nv)) * r[0] + r[1];
+            const float A = -1.04f * a004 + r[2], B = 1.04f * a004 + r[3];
+            CHECK(Near(at(i, j, 0), A, 0.16f) && Near(at(i, j, 1), B, 0.07f));
+        }
+}
+
+// ---- the procedural sky
+static void TestProceduralSky()
+{
+    ProceduralSky sky;
+    const CubeImage c = MakeProceduralSky(sky, 64);
+    CHECK(c.mipCount == 7);
+    // the zenith is bluer than the ground is bright; the sun is far above 1.0; below the horizon is the ground colour
+    const Vec3 up = SampleCube(c, Vec3(0, 1, 0), 0), down = SampleCube(c, Vec3(0, -1, 0), 0);
+    CHECK(up.z > up.x && up.z > down.z);
+    const Vec3 sun = SampleCube(c, Normalize(sky.sunDirection), 0);
+    CHECK(sun.x > 10.0f);
+    CHECK(Near(down.x, sky.ground.x, 0.02f));
+    // and its diffuse lighting comes mostly from above
+    const SH9 sh = ProjectSH9(c);
+    CHECK(EvalDiffuseSH(sh, Vec3(0, 1, 0)).y > EvalDiffuseSH(sh, Vec3(0, -1, 0)).y);
+}
+
+int main()
+{
+    TestCubeMapping();
+    TestMipsKeepTheAverage();
+    TestEquirect();
+    TestWhiteFurnaceDiffuse();
+    TestDiffuseOfAHemisphere();
+    TestWhiteFurnaceSpecular();
+    TestPrefilterBlursMoreWithRoughness();
+    TestBrdfLut();
+    TestProceduralSky();
+
+    if (g_failed) { std::printf("environment_bake_tests: %d check(s) FAILED\n", g_failed); return 1; }
+    std::printf("environment_bake_tests: all checks passed\n");
+    return 0;
+}

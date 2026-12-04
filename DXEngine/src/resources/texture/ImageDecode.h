@@ -8,7 +8,7 @@
 // that says so, and how to get the image into a readable form. (Poly Haven's EXR downloads use DWAA.)
 //
 // High dynamic range images (.hdr, .exr) are stored as 8 bits for now: values are clamped to [0, 1] (what an LDR map such
-// as a normal or roughness map needs). A float texture path for HDR environments comes with image based lighting.
+// as a normal or roughness map needs). DecodeFloat* keeps the full range, for HDR environments (image based lighting).
 // A SRGB colour space encodes the (linear) float values to sRGB; Linear keeps them as they are.
 // ============================================================================
 #include "TextureColorSpace.h"
@@ -29,6 +29,20 @@ namespace DXEngine::ImageDecode
 
         bool ok() const { return error.empty() && width > 0 && height > 0 && rgba.size() == size_t(width) * height * 4; }
     };
+
+    // The same file formats as floating point RGBA, NOT clamped: what an HDR environment needs (a sun is hundreds of times
+    // brighter than 1.0). Values are linear light. An 8-bit file is converted to linear.
+    struct FloatImage
+    {
+        int width = 0;
+        int height = 0;
+        std::vector<float> rgba;         // width * height * 4
+        std::string error;               // why it failed (empty on success)
+
+        bool ok() const { return error.empty() && width > 0 && height > 0 && rgba.size() == size_t(width) * height * 4; }
+    };
+    FloatImage DecodeFloatFile(const std::string& path);
+    FloatImage DecodeFloatMemory(const uint8_t* data, size_t size, const std::string& name);
 
     // 'colorSpace' only matters for floating point sources (see above); 8-bit files are returned as stored.
     Image DecodeFile(const std::string& path, TextureColorSpace colorSpace);

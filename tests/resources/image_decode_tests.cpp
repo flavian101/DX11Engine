@@ -170,9 +170,41 @@ static void RadianceHdr()
     fs::remove(hdr);
 }
 
+// The float path keeps the whole range: an EXR sample above 1.0 is not clamped, and a failure says why.
+static void FloatDecode()
+{
+    FloatImage y = DecodeFloatFile(Data("y_zip.exr"));
+    CHECK(y.ok() && y.width == 8 && y.height == 8 && y.rgba.size() == 8u * 8u * 4u);
+
+    // the clamped decode of the same file must agree wherever the float value is inside [0, 1]
+    Image clamped = DecodeFile(Data("y_zip.exr"), TextureColorSpace::Linear);
+    CHECK(clamped.ok());
+    for (size_t i = 0; i < y.rgba.size() && clamped.ok(); i += 4)
+    {
+        const float v = y.rgba[i];
+        if (v >= 0.0f && v <= 1.0f) CHECK(NearByte(clamped.rgba[i], int(v * 255.0f + 0.5f)));
+    }
+
+    FloatImage rgba = DecodeFloatFile(Data("rgba_none.exr"));
+    CHECK(rgba.ok() && rgba.width > 0);
+
+    FloatImage dwaa = DecodeFloatFile(Data("rgb_dwaa.exr"));
+    CHECK(!dwaa.ok() && Contains(dwaa.error, "DWAA") && Contains(dwaa.error, "Re-export"));
+    CHECK(!DecodeFloatFile(Data("does_not_exist.hdr")).ok());
+
+    // a tiny Radiance file with a pixel with a channel brighter than 1.0: RGBE (128, 64, 32, 130) = mantissa / 256 * 2^(130 - 128) = (2, 1, 0.5)
+    const char header[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n";
+    std::vector<uint8_t> hdr(header, header + sizeof(header) - 1);
+    hdr.insert(hdr.end(), { 128, 64, 32, 130 });
+    FloatImage radiance = DecodeFloatMemory(hdr.data(), hdr.size(), "one.hdr");
+    CHECK(radiance.ok() && radiance.width == 1 && radiance.height == 1);
+    CHECK(radiance.ok() && std::fabs(radiance.rgba[0] - 2.0f) < 0.05f && std::fabs(radiance.rgba[1] - 1.0f) < 0.05f && std::fabs(radiance.rgba[2] - 0.5f) < 0.05f);
+}
+
 int main()
 {
     SrgbEncoding();
+    FloatDecode();
     ExrInSeveralCompressions();
     DwaaIsRefusedWithAClearMessage();
     ExrCompressionNames();
