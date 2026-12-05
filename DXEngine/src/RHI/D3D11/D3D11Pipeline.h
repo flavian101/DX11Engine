@@ -20,7 +20,9 @@ namespace DXEngine::RHI
 			return reinterpret_cast<uint64_t>(m_InputLayout.Get());
 		}
 		size_t GetMemoryUsage() const override { return sizeof(*this); }
-		bool IsValid() const override { return m_InputLayout != nullptr; }
+		// Valid = every state object exists (the constructor throws when one cannot be created). It used to mean "has an input layout",
+		// which made a pipeline WITHOUT vertex inputs invalid: a fullscreen triangle built from SV_VertexID has none, and was refused.
+		bool IsValid() const override { return m_RasterizerState && m_DepthStencilState && m_BlendState; }
 
 		// IPipeline
 		const PipelineDesc& GetDesc() const override { return m_Desc; }
