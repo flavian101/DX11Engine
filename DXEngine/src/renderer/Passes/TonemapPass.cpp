@@ -24,7 +24,19 @@ namespace DXEngine
         std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetPostProcessShader("Tonemap.ps.hlsl");
         std::shared_ptr<RHI::IPipeline> pipeline = ctx.services->resources->GetFullscreenPipeline(program);
         if (!pipeline)
-            return;                                    // does not compile: the error is in the status bar / Renderer > Shaders
+        {
+            // Never leave the output unwritten: a view texture that nobody wrote is transparent, and the editor shows a blank
+            // panel with no hint why. Magenta says "the tone-mapping shader is missing or does not compile".
+            cmd->ClearRenderTarget(ctx.targets.output, 1.0f, 0.0f, 1.0f, 1.0f);
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                OutputDebugStringA(program ? "ERROR: TonemapPass: the fullscreen pipeline could not be created (see the lines above)\n"
+                                           : "ERROR: TonemapPass: Tonemap.ps.hlsl / Fullscreen.vs.hlsl did not compile or could not be read (see the shader errors)\n");
+            }
+            return;
+        }
 
         const RenderEnvironment& env = ctx.environment;
         ToneMapConstants constants{};
