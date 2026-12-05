@@ -402,11 +402,16 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 4. *Sky from the same HDR source*: **done.** The sky dome draws the scene's sky cube (above 1.0 where the HDR is), scaled by
    the IBL strength. The Renderer panel can build a procedural sky (sun direction, radiance, brightness), load an HDR image
    (.hdr, .exr) or remove the environment. Still open: rotation, and remembering the environment in the scene file.
-5. *PBR completeness*: specular occlusion from ambient occlusion, horizon fade of reflections on bumpy normals,
-   multiple-scattering energy compensation for rough metals, `(1 - F)` on ambient diffuse, a clear-coat and sheen
-   option only if a material needs it. Keep ONE BRDF function shared by direct lights and IBL.
-6. *Light units*: decide and document what an intensity of 1.0 means (a scale between "artist numbers" and
-   lumens / lux) so exposure, sun and point lights stay consistent; the Renderer panel shows EV.
+5. *PBR completeness*: **done in code, GPU check pending.** Multiple-scattering energy compensation (direct lights and
+   the environment), `(1 - E)` on ambient diffuse, specular occlusion from ambient occlusion and a horizon fade of reflections
+   on bumpy normals. Direct lights and the environment share one BRDF (`EnergyCompensation` / `EnvBrdf` in `common.hlsli`);
+   the energy accounting has a tested CPU copy (`EnvBake::ComputeAmbientWeights`). Clear-coat and sheen: not built, no
+   material needs them.
+6. *Light units*: **decided and documented here, not yet enforced anywhere.** Radiance is scene-referred and relative:
+   a surface of albedo 1 lit head on by a directional light of intensity I writes I / pi, so **I = pi gives exactly 1.0 (white)
+   at EV 0**; a uniform sky of radiance L lights a white surface with L (the white-furnace identity the tests check). Point
+   and spot intensities are the same unit times `1 / (1 + d^2)` windowed to the range. There is no lumen / lux scale: pick
+   the sun about pi to 2 pi for a sky around 0.5 to 1, then set exposure in stops (EV, shown in the Renderer panel).
 * *Exit:* (a) a white-furnace test: a rough dielectric and a rough metal under a uniform white environment render within a
   few percent of uniform white (energy conservation; the CPU baking functions are checked the same way); (b) a
   material-ball scene (roughness 0..1 across, metallic 0 / 1 down) looks right under at least two HDR environments and

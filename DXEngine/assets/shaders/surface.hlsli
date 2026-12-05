@@ -140,11 +140,19 @@ float3 EvalEnvDiffuse(float3 n)
     return max(e, 0.0);                                 // SH can ring below zero next to a very bright sun
 }
 
-// The split-sum scale and bias for F0 (Karis, "Real Shading in Unreal Engine 4"), from the table baked on the CPU
-// (EnvBake::IntegrateBrdfLut). A reflection of a PREFILTERED environment colour is  prefiltered * (F0 * x + y).
-float2 EnvBrdf(float NdotV, float roughness)
+// Lagarde & de Rousiers (Frostbite 2014): how much an ambient occlusion value dims a REFLECTION. A narrow, smooth lobe seen head on
+// is hardly dimmed by occlusion that comes from a wide angle; a rough one is dimmed like diffuse light. Mirrored by EnvBake::SpecularOcclusion.
+float SpecularOcclusion(float NdotV, float ao, float roughness)
 {
-    return envBrdfLut.SampleLevel(linearClampSampler, float2(NdotV, roughness), 0);
+    return saturate(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
+}
+
+// A reflection that points INTO the surface's own geometry (a bumpy normal map turns the mirror direction below the real
+// surface) cannot see the sky: fade it out (Filament's horizon occlusion).
+float HorizonOcclusion(float3 R, float3 geometricNormal)
+{
+    const float h = saturate(1.0 + dot(R, geometricNormal));
+    return h * h;
 }
 
 // ==========================================================================================================
@@ -162,25 +170,39 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
     const float NdotV = max(dot(N, V), 0.001);
 
     // ---------------- ambient: the scene's environment, or a flat colour ----------------
-    // The split-sum factor for the reflection of whatever surrounds the surface (a prefiltered sky, or the flat ambient colour).
+    // Energy accounting (EnvBake::ComputeAmbientWeights is the tested CPU copy):
+    //   E        what one bounce of the surface reflects of the sky (split-sum: F0 * A + B)
+    //   diffuse  gets what the surface did NOT reflect (1 - E)
+    //   specular gets E, plus the energy a rough surface loses to multiple scattering (compensation)
+    // so under a uniform white sky a white rough metal is white, and a white rough plastic is white, not brighter.
     const float2 envAB = EnvBrdf(NdotV, s.roughness);
-    const float3 envSpecularFactor = F0 * envAB.x + envAB.y;
+    const float3 E = F0 * envAB.x + envAB.y;
+    const float3 comp = EnergyCompensation(F0, envAB);
 
-    float3 color;
+#if HAS_NORMAL_ATTRIBUTE
+    const float3 Ng = normalize(input.normal);          // the geometry's normal, before any normal map
+#else
+    const float3 Ng = N;
+#endif
+    const float3 R = reflect(-V, N);
+
+    float3 diffuseLight, specularLight;
     if (envMipCount > 0.5)
     {
-        // image based lighting. Diffuse: the SH of the sky times the albedo (a metal has none). Specular: the sky blurred for this
-        // roughness, in the direction of the mirror reflection. The mip is picked from the cube's own mip count.
-        const float3 R = reflect(-V, N);
-        const float3 prefiltered = envSpecular.SampleLevel(standardSampler, R, s.roughness * (envMipCount - 1.0)).rgb;
-        color = (EvalEnvDiffuse(N) * albedo + prefiltered * envSpecularFactor) * iblIntensity * s.occlusion;
+        // image based lighting: the SH of the sky for diffuse; the sky blurred for this roughness for the mirror direction. The mip is
+        // picked from the cube's own mip count.
+        diffuseLight  = EvalEnvDiffuse(N) * iblIntensity;
+        specularLight = envSpecular.SampleLevel(standardSampler, R, s.roughness * (envMipCount - 1.0)).rgb * iblIntensity;
     }
     else
     {
         // No environment: the ambient colour is a uniform environment, lit diffuse AND reflected (without the reflection a metal is
         // black wherever no light highlight lands, and the ambient slider does nothing for it).
-        color = ambientColor * ambientIntensity * (albedo + envSpecularFactor) * s.occlusion;
+        diffuseLight = specularLight = ambientColor * ambientIntensity;
     }
+
+    float3 color = diffuseLight * albedo * (1.0 - E) * s.occlusion
+                 + specularLight * E * comp * SpecularOcclusion(NdotV, s.occlusion, s.roughness) * HorizonOcclusion(R, Ng);
 
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)

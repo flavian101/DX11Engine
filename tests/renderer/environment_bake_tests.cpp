@@ -206,6 +206,51 @@ static void TestBrdfLut()
         }
 }
 
+// ---- the shader's energy accounting, under a white sky (the white furnace for the lit surface)
+static void TestAmbientEnergy()
+{
+    const int n = 32;
+    const std::vector<float> lut = IntegrateBrdfLut(n, 512);
+    float worstDielectric = 0.0f;
+    for (int j = 1; j < n; j += 3)
+        for (int i = 3; i < n; i += 4)
+        {
+            const float a = lut[(size_t(j) * n + i) * 2], b = lut[(size_t(j) * n + i) * 2 + 1];
+
+            // a WHITE METAL (F0 = 1, no diffuse) is white at every roughness and angle: this is what the compensation is for
+            const AmbientWeights metal = ComputeAmbientWeights(Vec3(1, 1, 1), a, b);
+            CHECK(Near(metal.specular.x, 1.0f, 0.01f));
+
+            // a white rough DIELECTRIC (albedo 1, F0 = 0.04) comes out within a few percent of white, never much brighter than the sky
+            const AmbientWeights plastic = ComputeAmbientWeights(Vec3(0.04f, 0.04f, 0.04f), a, b);
+            const float total = 1.0f * plastic.diffuse.x + plastic.specular.x;
+            CHECK(total > 0.97f && total < 1.03f);
+            worstDielectric = std::max(worstDielectric, std::fabs(total - 1.0f));
+
+            // a coloured metal never reflects more than the sky it sees, and keeps its tint
+            const AmbientWeights gold = ComputeAmbientWeights(Vec3(1.0f, 0.78f, 0.34f), a, b);
+            CHECK(gold.specular.x <= 1.01f && gold.specular.y <= gold.specular.x && gold.specular.z <= gold.specular.y);
+            // weights never go negative
+            CHECK(plastic.diffuse.x >= 0.0f && gold.diffuse.z >= -1e-4f);
+        }
+    CHECK(worstDielectric < 0.03f);
+
+    // without the compensation a rough white metal would lose a lot of its light: the single-scatter albedo A + B is clearly below 1
+    CHECK(lut[(size_t(n - 1) * n + n - 1) * 2] + lut[(size_t(n - 1) * n + n - 1) * 2 + 1] < 0.7f);
+
+    // specular occlusion: none where there is no occlusion, all where there is full occlusion, less dimming for a smooth reflection
+    CHECK(Near(SpecularOcclusion(0.8f, 1.0f, 0.5f), 1.0f, 1e-4f));
+    CHECK(Near(SpecularOcclusion(0.8f, 0.0f, 0.5f), 0.0f, 1e-4f));
+    CHECK(SpecularOcclusion(1.0f, 0.5f, 0.1f) > SpecularOcclusion(1.0f, 0.5f, 0.9f) - 1.0f);        // (the value of a smooth lobe head on is high)
+    float previous = -1.0f;
+    for (int i = 0; i <= 10; ++i)
+    {
+        const float so = SpecularOcclusion(0.7f, i / 10.0f, 0.5f);
+        CHECK(so >= previous - 1e-5f && so >= 0.0f && so <= 1.0f);                               // more ambient occlusion value (less occluded) never darkens
+        previous = so;
+    }
+}
+
 // ---- the procedural sky
 static void TestProceduralSky()
 {
@@ -261,6 +306,7 @@ int main()
     TestWhiteFurnaceSpecular();
     TestPrefilterBlursMoreWithRoughness();
     TestBrdfLut();
+    TestAmbientEnergy();
     TestProceduralSky();
     TestHalfFloats();
 

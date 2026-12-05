@@ -696,6 +696,22 @@ float3 FresnelSchlickRoughness(float cosTheta, float3 F0, float roughness)
     return F0 + (max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), F0) - F0) * oneMinusCosThetaPow5;
 }
 
+// The split-sum scale and bias for F0 (Karis, "Real Shading in Unreal Engine 4"), from the table baked on the CPU
+// (EnvBake::IntegrateBrdfLut). A reflection of a PREFILTERED environment colour is  prefiltered * (F0 * x + y).
+// Lives here, not in surface.hlsli, because the DIRECT lights use it too (energy compensation below).
+float2 EnvBrdf(float NdotV, float roughness)
+{
+    return envBrdfLut.SampleLevel(linearClampSampler, float2(NdotV, roughness), 0);
+}
+
+// Multiple scattering (Fdez-Aguera 2019). A single-bounce GGX surface loses energy that really bounces between microfacets and
+// comes out again; the rougher the surface the more is lost (a rough metal rendered too dark). A + B of the table is what one
+// bounce keeps for F0 = 1; give back the rest, tinted by F0. Mirrored by EnvBake::ComputeAmbientWeights (tested).
+float3 EnergyCompensation(float3 F0, float2 envAB)
+{
+    return 1.0 + F0 * (1.0 / max(envAB.x + envAB.y, 1e-3) - 1.0);
+}
+
 // ========== SHADOW LOOKUPS ==========
 // Every function returns the LIT fraction: 1 = fully lit, 0 = fully in shadow. Without ENABLE_SHADOWS (or for a light /
 // object that has no shadow) they cost nothing and return 1.
@@ -824,7 +840,8 @@ float3 EvaluateDirectLight(float3 N, float3 V, float3 L, float3 radiance,
     
     float3 numerator = NDF * G * F;
     float denominator = 4.0 * NdotV * NdotL + EPSILON;
-    float3 specular = numerator / denominator;
+    // the same energy compensation as the ambient reflection: ONE BRDF for every light and for the environment
+    float3 specular = (numerator / denominator) * EnergyCompensation(F0, EnvBrdf(NdotV, roughnessValue));
     
     //Lambert diffuse (divided by PI for energy conservation)
     float3 diffuse = kD * albedo / PI;
