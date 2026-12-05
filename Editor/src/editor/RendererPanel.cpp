@@ -7,6 +7,9 @@
 #include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
 #include "renderer/Environment/EnvironmentMap.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
+#include "scene/Scene.h"
+#include <filesystem>
 #include "resources/texture/ImageDecode.h"
 
 #include "imgui.h"
@@ -82,52 +85,44 @@ namespace DXEngine
             return changed;
         }
 
-        // The scene's image based lighting: a procedural sky or an HDR image, baked on the CPU into diffuse SH + prefiltered reflections.
-        // Baking takes about a second, so it happens on a button, never while a slider is dragged.
-        void DrawSky(const RenderEnvironment& env)
+        // The scene's image based lighting: a procedural sky or an HDR image. The scene stores the RECIPE (and saves it with
+        // the file); EnvironmentSync bakes it, on the CPU, about a second, so it happens on a button, never while a slider is dragged.
+        void DrawSky(Scene* scene, const EnvironmentSync* sync)
         {
-            struct State
-            {
-                EnvBake::ProceduralSky sky;
-                float sunElevation = 0.8f;       // radians above the horizon
-                float sunAzimuth   = 0.9f;
-                std::string status = "No environment: the flat ambient colour lights the scene.";
-                bool hasStatusError = false;
-            };
-            static State state;
+            static SceneEnvironment pending;          // the sliders' values, until "Build" commits them to the scene
+            static SceneEnvironment lastSeen;
+            static std::string fileError;
 
-            Renderer& renderer = Renderer::Get();
-            auto bake = [&](const EnvBake::CubeImage& cube, const std::string& name)
+            if (!scene)
             {
-                auto device = renderer.GetDevice();
-                auto map = device ? EnvironmentMap::Bake(*device, cube, name) : nullptr;
-                if (map)
-                {
-                    renderer.SetEnvironmentMap(map);
-                    state.status = name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";
-                    state.hasStatusError = false;
-                }
-                else
-                {
-                    state.status = "Could not build the environment (see the output log).";
-                    state.hasStatusError = true;
-                }
-            };
+                ImGui::TextDisabled("No scene: nothing to attach a sky to.");
+                return;
+            }
+            const SceneEnvironment current = scene->GetEnvironment();
+            if (current != lastSeen)                  // the scene changed under the panel (open, undo, play): show its values
+            {
+                pending = current;
+                lastSeen = current;
+            }
 
             if (PropertyGrid::Begin("sky"))
             {
-                PropertyGrid::Slider("Sun elevation", state.sunElevation, 0.0f, 1.55f);
-                PropertyGrid::Slider("Sun azimuth", state.sunAzimuth, -3.14f, 3.14f);
-                PropertyGrid::Slider("Sun radiance", state.sky.sunRadiance, 0.0f, 400.0f, "%.0f");
-                PropertyGrid::Slider("Sky brightness", state.sky.intensity, 0.1f, 4.0f);
+                PropertyGrid::Slider("Sun elevation", pending.sunElevation, 0.0f, 1.55f);
+                PropertyGrid::Slider("Sun azimuth", pending.sunAzimuth, -3.14f, 3.14f);
+                PropertyGrid::Slider("Sun radiance", pending.sunRadiance, 0.0f, 400.0f, "%.0f");
+                PropertyGrid::Slider("Sky brightness", pending.skyBrightness, 0.1f, 4.0f);
                 PropertyGrid::End();
             }
 
+            auto commit = [&](SceneEnvironment next) { scene->SetEnvironment(next); fileError.clear(); };
+
             if (ImGui::Button("Build procedural sky"))
             {
-                const float c = std::cos(state.sunElevation);
-                state.sky.sunDirection = EnvBake::Vec3(c * std::cos(state.sunAzimuth), std::sin(state.sunElevation), c * std::sin(state.sunAzimuth));
-                bake(EnvBake::MakeProceduralSky(state.sky, 512), "Procedural sky");
+                SceneEnvironment next = current;
+                next.sky = SceneEnvironment::Sky::Procedural;
+                next.sunElevation = pending.sunElevation; next.sunAzimuth = pending.sunAzimuth;
+                next.sunRadiance = pending.sunRadiance;   next.skyBrightness = pending.skyBrightness;
+                commit(next);
             }
             ImGui::SameLine();
             if (ImGui::Button("Load HDR image..."))
@@ -135,31 +130,27 @@ namespace DXEngine
                 const std::string path = PlatformDialogs::OpenEnvironmentFile();
                 if (!path.empty())
                 {
-                    const ImageDecode::FloatImage image = ImageDecode::DecodeFloatFile(path);
-                    if (image.ok())
-                    {
-                        const std::string name = path.substr(path.find_last_of("/\\") == std::string::npos ? 0 : path.find_last_of("/\\") + 1);
-                        bake(EnvBake::EquirectToCube(image.rgba.data(), image.width, image.height, 512), name);
-                    }
-                    else
-                    {
-                        state.status = image.error;
-                        state.hasStatusError = true;
-                    }
+                    SceneEnvironment next = current;
+                    next.sky = SceneEnvironment::Sky::Image;
+                    // inside the project: stored relative, so the project folder can move
+                    next.imagePath = Environment::StoredPath(path, std::filesystem::current_path().generic_string());
+                    commit(next);
                 }
             }
             ImGui::SameLine();
             if (ImGui::Button("Remove"))
             {
-                renderer.SetEnvironmentMap(nullptr);
-                state.status = "No environment: the flat ambient colour lights the scene.";
-                state.hasStatusError = false;
+                SceneEnvironment next = current;
+                next.sky = SceneEnvironment::Sky::None;
+                commit(next);
             }
 
-            if (state.hasStatusError) ImGui::TextColored(EditorTheme::Colors().danger, "%s", state.status.c_str());
-            else                      ImGui::TextDisabled("%s", state.status.c_str());
-            ImGui::TextDisabled("The sky draws only if the scene has a sky dome; its light and reflections apply to every lit object either way.");
-            (void)env;
+            const std::string status = sync ? sync->Status() : std::string("No environment sync: the sky is not applied.");
+            if (sync && sync->StatusIsError()) ImGui::TextColored(EditorTheme::Colors().danger, "%s", status.c_str());
+            else                               ImGui::TextDisabled("%s", status.c_str());
+            if (current.sky == SceneEnvironment::Sky::Image)
+                ImGui::TextDisabled("Image: %s", current.imagePath.c_str());
+            ImGui::TextDisabled("Saved with the scene. The sky draws only if the scene has a sky dome; its light and reflections apply to every lit object either way.");
         }
 
         // The last pass of every picture: the scene is linear HDR light, this is how it becomes what the screen shows.
@@ -313,7 +304,7 @@ namespace DXEngine
         }
     }
 
-    void RendererPanel::OnImGui(bool* open)
+    void RendererPanel::OnImGui(Scene* scene, const EnvironmentSync* sync, bool* open)
     {
         if (open && !*open) return;
         if (!ImGui::Begin("Renderer", open))
@@ -341,7 +332,7 @@ namespace DXEngine
             changed |= DrawEnvironment(env);
 
         if (ImGui::CollapsingHeader("Sky and image based lighting", ImGuiTreeNodeFlags_DefaultOpen))
-            DrawSky(env);
+            DrawSky(scene, sync);
 
         if (ImGui::CollapsingHeader("Tone mapping", ImGuiTreeNodeFlags_DefaultOpen))
             changed |= DrawToneMapping(env);
@@ -377,7 +368,15 @@ namespace DXEngine
             DrawGpuTimings();
 
         if (changed)
+        {
             Renderer::Get().SetEnvironment(env);
+            // the lighting settings belong to the scene: it is what gets saved, undone and restored by play mode
+            if (scene)
+            {
+                const SceneEnvironment edited = Environment::ReadLighting(env, scene->GetEnvironment());
+                if (edited != scene->GetEnvironment()) scene->SetEnvironment(edited);
+            }
+        }
 
         ImGui::End();
     }

@@ -494,6 +494,136 @@ static void TestLargeScene()
     CHECK(saveMs < 2000.0 && loadMs < 2000.0);                                      // generous: a quadratic loop would take minutes
 }
 
+// ------------------------------------------------------------ the environment
+static SceneEnvironment SomeEnvironment()
+{
+    SceneEnvironment e;
+    e.sky = SceneEnvironment::Sky::Procedural;
+    e.sunElevation = 0.4f; e.sunAzimuth = 2.0f; e.sunRadiance = 120.0f; e.skyBrightness = 1.5f;
+    e.ambientColor = { 0.5f, 0.25f, 0.125f }; e.ambientIntensity = 0.3f;
+    e.iblIntensity = 1.25f; e.exposureEV = -1.5f; e.toneMapper = "UNCHARTED2";
+    return e;
+}
+
+static void TestEnvironmentRoundTrip()
+{
+    FakeBridge bridge;
+    Scene scene;
+    scene.CreateEntity("only");
+    scene.SetEnvironment(SomeEnvironment());
+
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.text.find("\"environment\"") != std::string::npos);
+
+    Scene loaded;
+    const auto result = SceneSerializer::Load(saved.text, loaded, bridge);
+    CHECK(result.ok && result.warnings.empty() && result.entities == 1);
+    CHECK(loaded.GetEnvironment() == SomeEnvironment());
+    CHECK(loaded.GetEnvironment().sky == SceneEnvironment::Sky::Procedural && Near(loaded.GetEnvironment().sunRadiance, 120.0f));
+    CHECK(SceneSerializer::Save(loaded, bridge).text == saved.text);       // saving what was loaded changes nothing
+
+    // an image sky keeps its path and nothing of the procedural parameters
+    SceneEnvironment image = SomeEnvironment();
+    image.sky = SceneEnvironment::Sky::Image; image.imagePath = "textures/sky/studio.hdr";
+    scene.SetEnvironment(image);
+    const auto savedImage = SceneSerializer::Save(scene, bridge);
+    CHECK(savedImage.text.find("studio.hdr") != std::string::npos && savedImage.text.find("sunElevation") == std::string::npos);
+    Scene loadedImage;
+    CHECK(SceneSerializer::Load(savedImage.text, loadedImage, bridge).ok);
+    CHECK(loadedImage.GetEnvironment().sky == SceneEnvironment::Sky::Image && loadedImage.GetEnvironment().imagePath == "textures/sky/studio.hdr");
+}
+
+// A scene that never touched its environment saves exactly what it saved before the environment existed.
+static void TestDefaultEnvironmentWritesNothing()
+{
+    FakeBridge bridge;
+    Scene scene;
+    scene.CreateEntity("a");
+    CHECK(SceneSerializer::Save(scene, bridge).text.find("environment") == std::string::npos);
+
+    SceneEnvironment onlyExposure;
+    onlyExposure.exposureEV = 2.0f;                                         // one setting: only that one is written
+    scene.SetEnvironment(onlyExposure);
+    const std::string text = SceneSerializer::Save(scene, bridge).text;
+    CHECK(text.find("exposureEV") != std::string::npos && text.find("iblIntensity") == std::string::npos && text.find("\"sky\"") == std::string::npos);
+}
+
+// Loading a scene replaces the whole picture: a file without an environment has the default one, it does not inherit.
+static void TestLoadingReplacesTheEnvironment()
+{
+    FakeBridge bridge;
+    Scene plain; plain.CreateEntity("plain");
+    const std::string plainText = SceneSerializer::Save(plain, bridge).text;
+
+    Scene target;
+    target.SetEnvironment(SomeEnvironment());
+    CHECK(SceneSerializer::Load(plainText, target, bridge).ok);
+    CHECK(target.GetEnvironment() == SceneEnvironment());
+
+    // a failed load leaves it alone, like everything else
+    target.SetEnvironment(SomeEnvironment());
+    CHECK(!SceneSerializer::Load("{ not json", target, bridge).ok);
+    CHECK(target.GetEnvironment() == SomeEnvironment());
+
+    // Clear() (File > New) resets it; a copy / move of a scene carries it (undo and play mode go through Save / Load)
+    Scene moved = std::move(target);
+    CHECK(moved.GetEnvironment() == SomeEnvironment());
+    moved.Clear();
+    CHECK(moved.GetEnvironment() == SceneEnvironment());
+}
+
+static void TestEnvironmentLoadRepairs()
+{
+    FakeBridge bridge;
+    auto load = [&](const std::string& environmentJson, std::vector<std::string>* warnings = nullptr)
+    {
+        // a real (empty) scene file with the environment under test spliced in before the closing brace
+        Scene empty;
+        std::string text = SceneSerializer::Save(empty, bridge).text;
+        text.insert(text.rfind('}'), ", \"environment\": " + environmentJson + "\n");
+        Scene s;
+        auto r = SceneSerializer::Load(text, s, bridge);
+        if (warnings) *warnings = r.warnings;
+        return std::make_pair(r.ok, s.GetEnvironment());
+    };
+    std::vector<std::string> warnings;
+
+    auto [ok1, e1] = load("{ \"exposureEV\": 500, \"iblIntensity\": -3, \"ambientIntensity\": 1000 }");
+    CHECK(ok1 && Near(e1.exposureEV, 20.0f) && Near(e1.iblIntensity, 0.0f) && Near(e1.ambientIntensity, 100.0f));      // clamped, not trusted
+
+    auto [ok2, e2] = load("{ \"exposureEV\": \"bright\", \"ambientColor\": [1, 2], \"toneMapper\": 7 }", &warnings);
+    CHECK(ok2 && e2 == SceneEnvironment() && warnings.size() == 3);                                                    // wrong types: defaults, said so
+
+    auto [ok3, e3] = load("{ \"sky\": { \"type\": \"image\" } }", &warnings);
+    CHECK(ok3 && e3.sky == SceneEnvironment::Sky::None && warnings.size() == 1);                                       // an image without a path
+
+    auto [ok4, e4] = load("{ \"sky\": { \"type\": \"volcano\" } }", &warnings);
+    CHECK(ok4 && e4.sky == SceneEnvironment::Sky::None && warnings.size() == 1);
+
+    auto [ok5, e5] = load("{ \"sky\": { \"type\": \"procedural\", \"sunElevation\": 9, \"sunRadiance\": -5 } }");
+    CHECK(ok5 && e5.sky == SceneEnvironment::Sky::Procedural && e5.sunElevation < 1.6f && Near(e5.sunRadiance, 0.0f));
+
+    auto [ok6, e6] = load("\"sunny\"", &warnings);
+    CHECK(ok6 && e6 == SceneEnvironment() && warnings.size() == 1);                                                    // not even an object
+}
+
+// What costs a bake (the sky) is told apart from what is free (the lighting settings).
+static void TestSkyComparison()
+{
+    SceneEnvironment a = SomeEnvironment(), b = a;
+    CHECK(a == b && a.SameSky(b));
+    b.exposureEV += 1.0f; b.iblIntensity = 0.1f; b.toneMapper = "LINEAR"; b.ambientColor.x = 0.9f;
+    CHECK(a != b && a.SameSky(b));                                                  // settings only: no new bake
+    b = a; b.sunAzimuth += 0.1f;
+    CHECK(!a.SameSky(b));
+    b = a; b.sky = SceneEnvironment::Sky::Image; b.imagePath = "x.hdr";
+    CHECK(!a.SameSky(b));
+    SceneEnvironment c = b, d = b; d.imagePath = "y.hdr";
+    CHECK(c.SameSky(b) && !c.SameSky(d));
+    SceneEnvironment none1, none2; none2.sunElevation = 0.1f;                       // procedural numbers mean nothing without a procedural sky
+    CHECK(none1.SameSky(none2));
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -507,6 +637,11 @@ int main()
         { "loading repairs what it can, says so",        TestLoadRepairsWhatItCan },
         { "material and texture problems",               TestMaterialTextureProblems },
         { "10000 entities",                              TestLargeScene },
+        { "environment: saved and loaded back",          TestEnvironmentRoundTrip },
+        { "environment: the default writes nothing",     TestDefaultEnvironmentWritesNothing },
+        { "environment: loading replaces it",            TestLoadingReplacesTheEnvironment },
+        { "environment: bad values are repaired",        TestEnvironmentLoadRepairs },
+        { "environment: sky vs settings",                TestSkyComparison },
     };
     for (const Test& t : tests)
     {

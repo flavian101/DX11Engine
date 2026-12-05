@@ -140,6 +140,11 @@ assets.
   file path or `cube:<six paths>`. Paths are stored relative to the project root (`ProjectRoot`, the working directory once the application has entered it) with `/`, so a scene moves
   between machines with its assets. A name a file could never honestly make (a sphere with a million segments) is refused when read.
   A model's material EDITED in the editor is saved as "that model's material": the model's own values come back on load (known limit).
+* **The environment** (`SceneEnvironment`, the sky and lighting recipe) is an optional `"environment"` object: `sky` (`{"type": "procedural",
+  "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}` or `{"type": "image", "path"}`; absent = no sky), `ambientColor`,
+  `ambientIntensity`, `iblIntensity`, `exposureEV` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
+  defaults is written, so a scene that never touched it saves exactly what it did before; a file without the key loads the defaults
+  (loading replaces the whole picture); numbers are clamped on load. An image path is relative to the project root when inside it.
 * **Not saved:** world matrices and bone matrices (derived: run `TransformSystem` / `AnimationSystem` after loading), the animator's
   controller (a cache), the selection.
 * **Loading** is all or nothing for the FILE (malformed text, another format, a version newer than the build: nothing changes, and the
@@ -405,7 +410,12 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    reusable as the reference for a later GPU bake. Cost: about a second at 512 / 256 in a release build, blocking.
 4. *Sky from the same HDR source*: **done.** The sky dome draws the scene's sky cube (above 1.0 where the HDR is), scaled by
    the IBL strength. The Renderer panel can build a procedural sky (sun direction, radiance, brightness), load an HDR image
-   (.hdr, .exr) or remove the environment. Still open: rotation, and remembering the environment in the scene file.
+   (.hdr, .exr) or remove the environment. **The environment is saved in the scene file** (done in code and tests, GPU check pending): the
+   scene owns a `SceneEnvironment` (a recipe: the sky is none / procedural with its sun and brightness / an HDR file path, plus the
+   ambient colour and strength, IBL strength, exposure and tone mapper), the Renderer panel edits it there, and `EnvironmentSync`
+   (owned by the `Editor`, once per frame) makes the renderer show it: the lighting settings at once, the sky baked only when the SKY
+   changed, a missing image reported once in the panel instead of every frame. A baked sky is never saved, only its recipe. Open,
+   undo and play mode restore it because they go through the serializer. Still open: rotation, and baking on the GPU.
 5. *PBR completeness*: **done in code, GPU check pending.** Multiple-scattering energy compensation (direct lights and
    the environment), `(1 - E)` on ambient diffuse, specular occlusion from ambient occlusion and a horizon fade of reflections
    on bumpy normals. Direct lights and the environment share one BRDF (`EnergyCompensation` / `EnvBrdf` in `common.hlsli`);
@@ -466,6 +476,11 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   (`normalBias`, `constantBias`, `rasterDepthBias`, `rasterSlopeBias` were chosen by reasoning), the editor's look,
   a middle-button fly, the gizmo handles, play mode (F1 and the Play button: the lamp circles and pulses, F1 puts it back with the selection, the
   expanded rows and the camera; how long Stop takes with the real textures; a Play refused with a message; the horse animating through Play and Stop), and a skinned model moving with its gizmo (B9: the horse, plus its shadow).
+* The scene environment (saved in the scene file, `EnvironmentSync`): the serializer round trip, the repairs, the pure part of the sync (sun, building a
+  sky from a real tiny `.hdr` file, tone mapper names, which settings are copied) are in `scene_serializer_tests` and `environment_sync_tests`; the
+  panel, `Editor` and `EditorLayer` were compile-checked with MinGW against ImGui. **Never run**: open a scene with a sky, change the sun, Save, New,
+  Open again and look at the sky and the reflections; undo / redo across a sky change; Play and Stop; a scene whose HDR file was moved (the panel
+  shows the error once and the scene has no sky).
 * Instancing (C4 / C5) was merged onto the P4b work and checked like the rest of P4a: `render_tests`, `shadow_tests`, `instance_tests`, `light_tests`, `cluster_tests`, `tonemap_tests`, `shader_cache_tests` and `scene_serializer_tests` were run natively on Linux with a stand-in precompiled header; the changed renderer files were compile-checked with MinGW; the cbuffer layouts were read back from the compiled shaders (DXC reflection). **Never run on a GPU**: look at (a) a scene of thousands of copies of one mesh (the stats line shows draws and objects: 10 000 cubes should be a handful of draws), (b) the horse and its shadow (skinning with the bones uploaded once per pass), (c) objects with different `receivesShadows` next to each other, (d) a second view (View 2) and a resize, (e) instances far outside the frustum disappearing from the batch.
 * Shaders: every permutation (static and skinned vertex shaders, the shadow caster, the Lit / Unlit / Emissive / Skybox pixel
   shaders) compiles with DXC at shader model 6.0. That checks the HLSL, not the engine's real D3DCompile (shader model 5).

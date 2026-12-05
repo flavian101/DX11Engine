@@ -1,5 +1,6 @@
 #pragma once
 #include "Components.h"
+#include "SceneEnvironment.h"
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
@@ -101,6 +102,11 @@ namespace DXEngine
 
         Entity Wrap(entt::entity id) { return Entity(id, this); }
 
+        // The sky's lighting, owned by the scene so it is saved with it (SceneSerializer), restored by undo and by play mode,
+        // and replaced when another scene is loaded. Clear() resets it too: an empty scene has no environment.
+        const SceneEnvironment& GetEnvironment() const { return m_Environment; }
+        void SetEnvironment(const SceneEnvironment& environment) { m_Environment = environment; }
+
     private:
         // The three hierarchy edits SetParent and DestroyEntity are made of. They keep RelationshipComponent consistent.
         void Detach(entt::entity child);                        // unlink from the parent's child list; the child becomes a root
@@ -108,6 +114,7 @@ namespace DXEngine
         void DropIfEmpty(entt::entity entity);                  // remove the RelationshipComponent when it holds nothing
 
         entt::registry m_Registry;
+        SceneEnvironment m_Environment;
         std::unordered_map<Uuid, entt::entity> m_ByUuid;       // IdComponent -> entity; kept by CreateEntity / DestroyEntity / Clear
     };
 

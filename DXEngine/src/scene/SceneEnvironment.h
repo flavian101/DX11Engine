@@ -1,0 +1,63 @@
+#pragma once
+#include <DirectXMath.h>
+#include <string>
+
+namespace DXEngine
+{
+    // ==================================================================
+    // SceneEnvironment: the lighting of the sky, as the SCENE owns it. Plain data with no GPU in it, so it is saved in the
+    // scene file, restored by undo and by play mode, and compared to see whether anything changed.
+    //
+    // What it holds is a DESCRIPTION: where the sky comes from (nothing, a procedural sky, an HDR image) and the lighting
+    // settings that belong to the picture (ambient colour, IBL strength, exposure, tone mapper). Baking the sky into
+    // textures is the renderer's job (SceneEnvironmentSync); a baked sky is never saved, only the recipe for it.
+    //
+    // The defaults are the renderer's own (RenderEnvironment): a scene that never touched them saves nothing.
+    // ==================================================================
+    struct SceneEnvironment
+    {
+        enum class Sky { None, Procedural, Image };
+
+        // ---- the sky ----
+        Sky   sky = Sky::None;                  // None: the flat ambient colour lights the scene
+        // Procedural
+        float sunElevation = 0.8f;              // radians above the horizon
+        float sunAzimuth   = 0.9f;
+        float sunRadiance  = 60.0f;             // of the sun's disc; the sky itself is about 0.5
+        float skyBrightness = 1.0f;
+        // Image: an equirectangular .hdr / .exr (or an ordinary image), as a path RELATIVE to the project folder when it is
+        // inside it, so a project can be moved
+        std::string imagePath;
+
+        // ---- the lighting that goes with it ----
+        DirectX::XMFLOAT3 ambientColor{ 0.2f, 0.25f, 0.3f };
+        float ambientIntensity = 0.1f;
+        float iblIntensity     = 0.8f;          // scales the sky's light, reflections and the sky dome
+        float exposureEV       = 0.0f;          // in stops
+        // By the name the shader uses (tonemap.hlsli: LINEAR, REINHARD, ACES_FILMIC, ACES_FITTED, UNCHARTED2): a name in a file
+        // survives a change in the order of the enumerators
+        std::string toneMapper = "ACES_FILMIC";
+
+        // The sky is what costs a bake: the lighting settings are free to change.
+        bool SameSky(const SceneEnvironment& o) const
+        {
+            if (sky != o.sky) return false;
+            switch (sky)
+            {
+            case Sky::None:       return true;
+            case Sky::Procedural: return sunElevation == o.sunElevation && sunAzimuth == o.sunAzimuth &&
+                                         sunRadiance == o.sunRadiance && skyBrightness == o.skyBrightness;
+            case Sky::Image:      return imagePath == o.imagePath;
+            }
+            return true;
+        }
+
+        bool operator==(const SceneEnvironment& o) const
+        {
+            return SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
+                   ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
+                   iblIntensity == o.iblIntensity && exposureEV == o.exposureEV && toneMapper == o.toneMapper;
+        }
+        bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }
+    };
+}

@@ -435,6 +435,106 @@ namespace DXEngine
         }
 
         // ==================================================================== public
+        namespace
+        {
+        // ---------------------------------------------------------------- the environment
+        const char* SkyName(SceneEnvironment::Sky sky)
+        {
+            switch (sky)
+            {
+            case SceneEnvironment::Sky::Procedural: return "procedural";
+            case SceneEnvironment::Sky::Image:      return "image";
+            default:                                return "none";
+            }
+        }
+
+        // Only what differs from the defaults is written, so a scene that never touched its environment saves exactly what it
+        // did before this existed (and older builds, which ignore unknown keys, read newer files as far as they can).
+        Value EnvironmentToJson(const SceneEnvironment& e)
+        {
+            const SceneEnvironment d;
+            Value j = Value::MakeObject();
+            Value sky = Value::MakeObject();
+            sky.Set("type", SkyName(e.sky));
+            if (e.sky == SceneEnvironment::Sky::Procedural)
+                sky.Set("sunElevation", e.sunElevation).Set("sunAzimuth", e.sunAzimuth)
+                   .Set("sunRadiance", e.sunRadiance).Set("brightness", e.skyBrightness);
+            else if (e.sky == SceneEnvironment::Sky::Image)
+                sky.Set("path", e.imagePath);
+            if (e.sky != SceneEnvironment::Sky::None) j.Set("sky", sky);
+
+            if (e.ambientColor.x != d.ambientColor.x || e.ambientColor.y != d.ambientColor.y || e.ambientColor.z != d.ambientColor.z)
+                j.Set("ambientColor", Floats(&e.ambientColor.x, 3));
+            if (e.ambientIntensity != d.ambientIntensity) j.Set("ambientIntensity", e.ambientIntensity);
+            if (e.iblIntensity != d.iblIntensity)         j.Set("iblIntensity", e.iblIntensity);
+            if (e.exposureEV != d.exposureEV)             j.Set("exposureEV", e.exposureEV);
+            if (e.toneMapper != d.toneMapper)             j.Set("toneMapper", e.toneMapper);
+            return j;
+        }
+
+        // Lenient like the rest of the loader: a wrong type keeps the default and says so; values are kept in a sane range
+        // (a hand-edited file must not be able to blind the renderer with NaN or an enormous exposure).
+        SceneEnvironment EnvironmentFromJson(const Value& j, std::vector<std::string>& warnings)
+        {
+            SceneEnvironment e;
+            if (!j.IsObject()) { warnings.push_back("the environment is not an object, defaults used"); return e; }
+
+            auto number = [&](const char* key, float& out, float lo, float hi)
+            {
+                if (!j.Has(key)) return;
+                if (!j[key].IsNumber()) { warnings.push_back(std::string("environment.") + key + " is not a number, kept the default"); return; }
+                const float v = j[key].AsFloat();
+                out = (v != v) ? out : std::min(std::max(v, lo), hi);
+            };
+            number("ambientIntensity", e.ambientIntensity, 0.0f, 100.0f);
+            number("iblIntensity", e.iblIntensity, 0.0f, 100.0f);
+            number("exposureEV", e.exposureEV, -20.0f, 20.0f);
+            if (j.Has("ambientColor"))
+            {
+                float c[3] = { e.ambientColor.x, e.ambientColor.y, e.ambientColor.z };
+                if (ReadFloats(j["ambientColor"], c, 3)) { e.ambientColor = { c[0], c[1], c[2] }; }
+                else warnings.push_back("environment.ambientColor is not 3 numbers, kept the default");
+            }
+            if (j.Has("toneMapper"))
+            {
+                if (j["toneMapper"].IsString()) e.toneMapper = j["toneMapper"].AsString();
+                else warnings.push_back("environment.toneMapper is not a string, kept the default");
+            }
+
+            if (j.Has("sky"))
+            {
+                const Value& sky = j["sky"];
+                const std::string type = sky.IsObject() ? sky["type"].AsString() : std::string();
+                if (type == "procedural")
+                {
+                    e.sky = SceneEnvironment::Sky::Procedural;
+                    auto skyNumber = [&](const char* key, float& out, float lo, float hi)
+                    {
+                        if (!sky.Has(key) || !sky[key].IsNumber()) return;
+                        const float v = sky[key].AsFloat();
+                        if (v == v) out = std::min(std::max(v, lo), hi);
+                    };
+                    skyNumber("sunElevation", e.sunElevation, 0.0f, 1.5707f);
+                    skyNumber("sunAzimuth", e.sunAzimuth, -6.2832f, 6.2832f);
+                    skyNumber("sunRadiance", e.sunRadiance, 0.0f, 10000.0f);
+                    skyNumber("brightness", e.skyBrightness, 0.0f, 100.0f);
+                }
+                else if (type == "image")
+                {
+                    if (sky["path"].IsString() && !sky["path"].AsString().empty())
+                    {
+                        e.sky = SceneEnvironment::Sky::Image;
+                        e.imagePath = sky["path"].AsString();
+                    }
+                    else warnings.push_back("environment.sky is an image without a path, no sky");
+                }
+                else if (type != "none")
+                    warnings.push_back("environment.sky has an unknown type '" + type + "', no sky");
+            }
+            return e;
+        }
+        }
+
         SaveResult Save(Scene& scene, IAssetBridge& bridge)
         {
             SaveResult result;
@@ -460,6 +560,8 @@ namespace DXEngine
             doc.Set("format", kFormat).Set("version", kVersion);
             if (materials.Size() > 0) doc.Set("materials", materials);
             doc.Set("entities", entities);
+            const Value environment = EnvironmentToJson(scene.GetEnvironment());
+            if (environment.Size() > 0) doc.Set("environment", environment);
             result.text = doc.Dump(2);
             return result;
         }
@@ -514,6 +616,9 @@ namespace DXEngine
             for (size_t i = 0; i < entities.Size(); ++i)
                 if (created[i].IsValid())
                     ApplyEntity(fresh, created[i], entities.At(i), byId, ctx);
+
+            // a file without an environment has the default one: loading a scene replaces the whole picture, not just the entities
+            fresh.SetEnvironment(root.Has("environment") ? EnvironmentFromJson(root["environment"], result.warnings) : SceneEnvironment());
 
             result.entities = fresh.EntityCount();
             into = std::move(fresh);

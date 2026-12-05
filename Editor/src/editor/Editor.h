@@ -8,6 +8,7 @@
 #include "SceneFileController.h"
 #include "InspectorPanel.h"
 #include "RendererPanel.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SecondViewPanel.h"
 #include "ViewportPanel.h"
 #include "events/Event.h"
@@ -44,6 +45,9 @@ namespace DXEngine
         Editor& operator=(const Editor&) = delete;
 
         void SetScene(Scene* scene) { m_Ctx.scene = scene; }
+        // Makes the renderer show the scene's sky and lighting. Once per frame, before the scene is drawn: it is cheap when
+        // nothing changed, and bakes only when the SKY changed (a file was opened, undo, play mode, the panel).
+        void ApplyEnvironment();
         void SetCamera(std::shared_ptr<CameraController> camera);
         void SetGizmo(std::unique_ptr<IGizmo> gizmo);          // default: ImGuizmo (see GizmoTypes.h); null = no gizmo
 
@@ -146,6 +150,7 @@ namespace DXEngine
         bool  m_ShowViewport  = true;
         bool  m_ShowSecondView = false;      // View > View 2: the scene through a second camera
         bool  m_ShowRenderer  = true;
+        EnvironmentSync m_EnvironmentSync;
         bool  m_ShowAssets    = true;
         bool  m_ShowShortcuts = false;
         bool  m_ResetLayout   = false;
