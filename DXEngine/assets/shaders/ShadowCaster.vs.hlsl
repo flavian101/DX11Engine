@@ -2,13 +2,16 @@
 //
 // The ONLY shader of the shadow pass: a depth-only vertex shader (there is no pixel shader).
 //
-// It reuses the constant buffers the normal vertex shaders use, so the renderer does not need a second set of uploads:
-//   b0 TransformBuffer : WVP, Model, View, Projection
+// It reuses the bindings the normal vertex shaders use, so the renderer does not need a second set of uploads:
+//   b0 TransformBuffer : ViewProjection (once per shadow view)
+//   b9 DrawBuffer      : InstanceBase
+//   t41 Instances      : the world matrix of every caster of the shadow pass (ShadowFrame::instances)
 //   b1 BoneMatrices    : skinning palette
-// The shadow pass fills them like this: View = the LIGHT's view*projection matrix, Projection = identity, so
-//   WVP = world * lightViewProj
+// The shadow pass puts the LIGHT's view*projection matrix in ViewProjection, so
+//   clip = (local * world) * lightViewProj
 // for static AND skinned meshes (a skinned mesh's world is its Animator entity's: the bones map it into the skeleton's
 // root space), so both vertex paths below land in the light's clip space with the same transform.
+// One draw may draw many casters (instances) that share the mesh: SV_InstanceID picks the matrix.
 //
 // Defines (from ShaderCache::GetShadowCasterShader):
 //   HAS_SKINNING_ATTRIBUTES  the mesh has bone indices/weights
@@ -18,6 +21,7 @@
 struct ShadowVSInput
 {
     float3 position : POSITION;
+    uint   instanceId : SV_InstanceID;
 #if HAS_SKINNING_ATTRIBUTES
     uint4  blendIndices : BLENDINDICES;
     float4 blendWeights : BLENDWEIGHT;
@@ -27,6 +31,7 @@ struct ShadowVSInput
 float4 main(ShadowVSInput input) : SV_POSITION
 {
     float4 localPos = float4(input.position, 1.0f);
+    const float4x4 world = LoadWorldMatrix(input.instanceId);
 
 #if HAS_SKINNING_ATTRIBUTES
     // EXACTLY the blend StandardVertexShader does (weights re-normalised, bone index validated), or a shadow would
@@ -47,8 +52,8 @@ float4 main(ShadowVSInput input) : SV_POSITION
                 skinnedPos += weights[i] * mul(localPos, BoneMatrices[boneIndex]);
         }
     }
-    return mul(skinnedPos, WVP);
+    return mul(mul(skinnedPos, world), ViewProjection);
 #else
-    return mul(localPos, WVP);
+    return mul(mul(localPos, world), ViewProjection);
 #endif
 }

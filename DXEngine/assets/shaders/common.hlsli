@@ -99,17 +99,46 @@ static const float TWO_PI = 6.28318530718;
 static const float MIN_ROUGHNESS = 0.04;
 static const float EPSILON = 0.0001;
 
+// b0: PER PASS. Uploaded once when a pass begins (the shadow pass: once per view); nothing in it depends on the object
+// being drawn. Mirrored by FrameConstants in ConstantBufferTypes.h.
 cbuffer TransformBuffer : register(b0)
 {
-    float4x4 WVP;
-    float4x4 Model;
     float4x4 View;
     float4x4 Projection;
+    float4x4 ViewProjection;   // View * Projection (the shadow pass: the light's view-projection)
     float3 CameraPosition;
     float Time;
-    float ReceiveShadows;      // 1 = this draw looks the shadow maps up (MeshRendererComponent::receivesShadows), 0 = it does not
-    float3 transformPadding;
 };
+
+// b9: PER DRAW, the only constant data that changes from draw to draw. Mirrored by DrawConstants in ConstantBufferTypes.h.
+cbuffer DrawBuffer : register(b9)
+{
+    uint  InstanceBase;        // index in Instances of this draw's first instance
+    float ReceiveShadows;      // 1 = this draw looks the shadow maps up (MeshRendererComponent::receivesShadows), 0 = it does not
+    float2 drawPadding;
+};
+
+// The world matrix of every object drawn, one element each (InstanceGPU in ConstantBufferTypes.h). A draw of N identical
+// objects is ONE draw call of N instances and reads N consecutive elements. Vertex stage only.
+//
+// The matrix is stored as four float4 ROWS exactly as DirectXMath lays it out (NOT transposed), so nothing here depends
+// on HLSL's matrix packing rule; LoadWorldMatrix builds a float4x4 from the rows, and the shaders use it as before:
+// mul(rowVector, Model).
+struct InstanceData
+{
+    float4 row0;
+    float4 row1;
+    float4 row2;
+    float4 row3;
+};
+StructuredBuffer<InstanceData> Instances : register(t41);
+
+// SV_InstanceID counts from 0 in EVERY draw (D3D does not add StartInstanceLocation to it), so the draw's base is added here.
+float4x4 LoadWorldMatrix(uint instanceId)
+{
+    const InstanceData d = Instances[InstanceBase + instanceId];
+    return float4x4(d.row0, d.row1, d.row2, d.row3);
+}
 
 cbuffer cb_BoneMatrices : register(b1)
 {
@@ -238,6 +267,7 @@ cbuffer UIBuffer : register(b4)
 struct StandardVertexInput
 {
     float3 position : POSITION;
+    uint instanceId : SV_InstanceID;     // which of this draw's instances: selects the world matrix (LoadWorldMatrix)
 #if HAS_NORMAL_ATTRIBUTE
     float3 normal : NORMAL;
 #endif
@@ -994,6 +1024,9 @@ float3 TransformNormalToWorld(float3 n, float4x4 m)
 StandardVertexOutput StandardVertexShader(StandardVertexInput input)
 {
     StandardVertexOutput output;
+
+    // this instance's world matrix (for a skinned mesh: its Animator entity's)
+    const float4x4 Model = LoadWorldMatrix(input.instanceId);
     
     // Initialize local space data
     float4 localPos = float4(input.position, 1.0);
@@ -1065,7 +1098,7 @@ StandardVertexOutput StandardVertexShader(StandardVertexInput input)
     // (the C++ side puts it there), so a character moves, turns and scales like any other object.
     // (This used to skip Model: the character was always drawn at the origin and could not be moved.)
     output.worldPos = mul(skinnedPos, Model);
-    output.position = mul(skinnedPos, WVP);
+    output.position = mul(output.worldPos, ViewProjection);
     
 #if HAS_NORMAL_ATTRIBUTE
     output.normal = TransformNormalToWorld(skinnedNormal, Model);
@@ -1079,7 +1112,7 @@ StandardVertexOutput StandardVertexShader(StandardVertexInput input)
 #else  
     // NON-SKINNED TRANSFORMATION (Standard pipeline)
     output.worldPos = mul(localPos, Model);
-    output.position = mul(localPos, WVP);
+    output.position = mul(output.worldPos, ViewProjection);
     
 #if HAS_NORMAL_ATTRIBUTE
     output.normal = TransformNormalToWorld(localNormal, Model);

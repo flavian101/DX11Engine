@@ -2,6 +2,7 @@
 #include "ShadowPlanner.h"
 #include "LightClustering.h"      // ProjectionIsPerspective / near / far
 #include "scene/Scene.h"
+#include "resources/material/Material.h"
 #include <algorithm>
 #include <cmath>
 
@@ -119,6 +120,41 @@ namespace DXEngine
             for (uint32_t c = 0; c < m_CasterBounds.size(); ++c)
                 if (m_Volumes[v].Reaches(m_CasterBounds[c]))
                     out.views[v].casters.push_back(c);
+
+        BuildDraws(out);
+    }
+
+    namespace
+    {
+        RHI::CullMode CasterCull(const ShadowCaster& c) { return c.material ? c.material->GetCullMode() : RHI::CullMode::Back; }
+
+        // Casters draw as one instanced draw when only their matrix differs. Skinned casters never merge (own pose).
+        bool SameShadowDraw(const ShadowCaster& a, const ShadowCaster& b)
+        {
+            return !a.IsSkinned() && !b.IsSkinned()
+                && a.mesh == b.mesh && a.submeshIndex == b.submeshIndex && CasterCull(a) == CasterCull(b);
+        }
+    }
+
+    void ShadowPlanner::BuildDraws(ShadowFrame& frame)
+    {
+        frame.instances.clear();
+        for (ShadowView& view : frame.views)
+        {
+            view.draws.clear();
+            for (uint32_t index : view.casters)
+            {
+                const ShadowCaster& caster = frame.casters[index];
+                // The casters are sorted so that identical ones are neighbours; culling may have removed some of them from
+                // THIS view, so only casters that are consecutive in the view's own list can share a draw. Each view's
+                // instances are appended in that order, which keeps every draw's instances contiguous.
+                if (!view.draws.empty() && SameShadowDraw(frame.casters[view.draws.back().caster], caster))
+                    ++view.draws.back().instanceCount;
+                else
+                    view.draws.push_back(ShadowDraw{ index, static_cast<uint32_t>(frame.instances.size()), 1 });
+                frame.instances.push_back(InstanceGPU{ caster.world });
+            }
+        }
     }
 
     bool ShadowPlanner::PlanDirectional(uint32_t id, const XMFLOAT3& direction, const ExtractionCamera& camera,

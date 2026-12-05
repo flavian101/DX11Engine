@@ -19,10 +19,14 @@ namespace DXEngine
     //  Drawer = HOW to draw one item     (pipeline, material, transform, geometry)
     //
     // Binding contract with the HLSL (common.hlsli):
-    //   b0 TransformBuffer (WVP, Model, View, Projection, CameraPosition, Time, ReceiveShadows)
+    //   b0 TransformBuffer (View, Projection, ViewProjection, CameraPosition, Time): PER PASS, uploaded when the pass
+    //      begins (the shadow pass: once per view). Nothing in it depends on the object being drawn.
+    //   b8 DrawBuffer (InstanceBase, ReceiveShadows): PER DRAW, 16 bytes, the only constant data uploaded per draw call
     //   b1 BoneMatrices      b2 Material      b3 SceneLights      b5 ShadowData      s0 sampler   s1 shadow sampler
     //   t0..t31 material textures (index == TextureSlot value)
     //   t32.. engine-wide: lights, clusters, shadow atlas (t35) + shadow views (t36)
+    //   t37 Instances (vertex stage): the world matrix of every object drawn. Every draw is an INSTANCED draw
+    //       (instanceCount >= 1): the vertex shader reads Instances[InstanceBase + SV_InstanceID].
     //
     // The same drawer also draws shadow CASTERS (BeginDepthPass / DrawDepth): depth only, through the shadow caster
     // vertex shader, with the light's view-projection standing in for the camera. And the depth PRE-pass (BeginPrepass /
@@ -34,10 +38,7 @@ namespace DXEngine
         bool Initialize(FrameContext& ctx);          // create the shared constant buffers
         void BeginPass(FrameContext& ctx);           // per-pass state: camera matrices, sampler, lights
 
-        void Draw(FrameContext& ctx, const DrawItem& item);                       // 3D item
-        // 'afterPrepass': the depth pre-pass already drew this surface (see GetPipeline's flag)
-        void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material,
-                      uint32_t submeshIndex, bool afterPrepass = false);          // pipeline+material+geometry only
+        void Draw(FrameContext& ctx, const DrawItem& item);                       // 3D item: all its instances in one draw
 
         // ---- depth pre-pass: the opaque items once, depth only, through the colour pass's own vertex shaders ----
         // BeginPrepass binds what those vertex shaders read (b0 with the CAMERA's matrices, b1 bones): no material, no light.
@@ -49,28 +50,38 @@ namespace DXEngine
         // ---- shadow pass: depth-only drawing ----
         // BeginDepthPass binds only what the caster shader reads (b0, b1). depthBias / slopeBias are the rasterizer's.
         // SetDepthViewProj changes the "camera" between views: it is the light's world -> clip matrix.
+        // BeginDepthPass binds the SHADOW instance buffer (ctx.shadows.instanceBuffer) instead of the scene's.
         void BeginDepthPass(FrameContext& ctx, int32_t depthBias, float slopeBias);
-        void SetDepthViewProj(const DirectX::XMFLOAT4X4& lightViewProj);
-        bool DrawDepth(FrameContext& ctx, const DrawItem& item);                  // true when something was drawn
+        void SetDepthViewProj(const DirectX::XMFLOAT4X4& lightViewProj);          // uploads b0 for the next view
+        // Draws `instanceCount` casters whose matrices are consecutive in ctx.shadows.instances from `firstInstance`;
+        // `caster` supplies the mesh, the cull mode and the bones. True when something was drawn.
+        bool DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t firstInstance, uint32_t instanceCount);
 
     private:
-        void UploadTransform(const DirectX::XMFLOAT4X4& world);
-        void UploadBones(const DrawItem& item);
-        // The bones an item is drawn with: its pose, or (a mesh that has blend attributes but no pose: no Animator above it,
+        void LoadCamera(FrameContext& ctx);          // m_View / m_Proj / m_CameraPos from the camera (identity when there is none)
+        void UploadFrameConstants();                 // b0, from m_View / m_Proj
+        void UploadDrawConstants(uint32_t instanceBase);   // b8
+        void UploadBones(const std::vector<DirectX::XMFLOAT4X4>& bones);
+        // The bones a draw uses: its pose, or (a mesh that has blend attributes but no pose: no Animator above it,
         // or none published yet) identity matrices. Such a mesh still runs the skinning shader; without this it would read
-        // whatever the last character left in b1.
-        void UploadBonesFor(const DrawItem& item);
+        // whatever the last character left in b1. A pose that is ALREADY in b1 (the previous skinned draw of this pass had
+        // the same bone vector: the submeshes of one character) is not uploaded again.
+        void UploadBonesFor(const Mesh& mesh, const std::vector<DirectX::XMFLOAT4X4>* bones);
         void BindMaterial(FrameContext& ctx, Material& material);
-        void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex);
-        // bones, then the item's transform(s) and the draw(s): what both depth-only paths do after the pipeline is set
-        void SubmitGeometry(FrameContext& ctx, const DrawItem& item);
+        // 'afterPrepass': the depth pre-pass already drew this surface (see GetPipeline's flag)
+        void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex,
+                      bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount);
+        void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t firstInstance, uint32_t instanceCount);
         std::shared_ptr<ShaderProgram> ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material);
         RHI::IPipeline* DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull);
         RHI::IPipeline* PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material);
 
-        std::shared_ptr<RHI::IBuffer> m_TransformCB;
+        std::shared_ptr<RHI::IBuffer> m_FrameCB;          // b0, per pass
+        std::shared_ptr<RHI::IBuffer> m_DrawCB;           // b8, per draw
         std::shared_ptr<RHI::IBuffer> m_BoneCB;
         bool m_BonesAreIdentity = false;                  // b1 currently holds identity matrices (skip re-uploading them)
+        const std::vector<DirectX::XMFLOAT4X4>* m_LastBones = nullptr;   // b1 currently holds THIS pose (skip re-uploading it)
+        uint32_t m_InstanceLimit = 0;                     // valid elements of the instance buffer bound at t37; draws are clipped to it
 
         // cached "what is bound right now" -> skip redundant GPU calls. Reset in BeginPass().
         RHI::IPipeline* m_LastPipeline = nullptr;

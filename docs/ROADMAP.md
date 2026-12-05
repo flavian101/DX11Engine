@@ -41,8 +41,9 @@ Application::Render
 
 ```
 CPU systems (fill the FrameContext)
-  SceneExtraction   scene + camera -> batches (background / opaque / transparent), culling, sorting
-  ShadowSystem      which lights cast, atlas tiles, casters per view        (before LightSystem: light buffers point at its views)
+  SceneExtraction   scene + camera -> batches (background / opaque / transparent), culling, sorting, merging identical draws
+  ShadowSystem      which lights cast, atlas tiles, casters per view (grouped into instanced draws)   (before LightSystem: light buffers point at its views)
+  InstanceSystem    the world matrices of every draw -> the instance buffers (after extraction and shadows)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
   ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> ForwardPass(transparent) -> TonemapPass
@@ -62,10 +63,11 @@ submitted completely, so they share everything that is not a target (device, cac
 
 | Register | What | Filled by |
 |---|---|---|
-| b0..b2 | transform (incl. `ReceiveShadows`), bones, material | `MeshDrawer` |
+| b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
 | b6 | `ToneMapData`: exposure scale, tone mapper, gamma (`ToneMapConstants`) | `TonemapPass` |
+| b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
 | t0..t11 | material textures: one row per slot in `MaterialSlots.cpp`; declarations are generated and prepended to every shader | `MeshDrawer` |
@@ -74,10 +76,11 @@ submitted completely, so they share everything that is not a target (device, cac
 | t35 / t36 | shadow atlas (`Texture2D<float>`, D32_FLOAT) / `StructuredBuffer<ShadowView>` | `ShadowPass` / `ShadowSystem` |
 | t37 / t38 / t39 | image based lighting: prefiltered reflections (`TextureCube`, RGBA16F, mip m = roughness m / (n - 1)) / BRDF table (`Texture2D<float2>`, RG16F) / the sky (`TextureCube`, RGBA16F) | `EnvironmentSystem` (the `EnvironmentMap`) |
 | t40 | the HDR scene (`Texture2D<float4>`), read by the tone-mapping pass only | `TonemapPass` |
+| t41 | `StructuredBuffer<InstanceData>`: the world matrix of every drawn object, four float4 rows (`InstanceGPU`, 64 bytes), VERTEX stage only. A draw of N identical objects is one draw of N instances; the vertex shader reads `Instances[InstanceBase + SV_InstanceID]` (D3D does not add the start instance to `SV_InstanceID`). The shadow pass binds its own buffer here | `InstanceSystem` (bound by `MeshDrawer`) |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
-declared twice (`utils/ConstantBufferTypes.h`, `common.hlsli`); the C++ side `static_assert`s sizes and offsets.
+declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side `static_assert`s sizes and offsets.
 
 ### Who owns what
 
@@ -224,8 +227,8 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | C1 | `TransformSystem::Update` ran inside `Renderer::Submit`, for every entity every frame: it walked the depth of each entity and sorted, with no dirty flags. | Fixed (only changed subtrees are recomputed; the application calls `Update`, `Submit` only reads) |
 | C2 | `Scene::GetChildren` scanned every entity; `DestroyEntity` was O(entities x descendants). | Fixed (`RelationshipComponent`: parent, first/last child, prev/next sibling; children, detach and subtree destruction cost what they touch; test with a time budget) |
 | C3 | The shader variant key is built from strings on every draw (the model's name, a string built from the vertex layout, and a copy of the whole `VertexLayout`, hashed under a mutex). | Fixed in code and tests (P4a; GPU check pending): `ShaderVariantKey` is four integers (shading model, feature flags, texture mask, `VertexLayout::GetHash()`); the layout's hash and attribute mask are computed once, in `Finalize`, and the layout itself is passed beside the key and read only when a variant is compiled. `shader_cache_tests` (a fake device stands in for the compiler) count heap allocations: 1000 cached lookups allocate nothing. Checked natively on Linux and compile-checked with MinGW like the other P3 / P4 work. The pipeline cache's own layout hash (it includes offsets) is still computed per draw, as a short integer loop |
-| C4 | Every draw uploads a full transform buffer including the per-frame view/projection; skinned submeshes re-upload 128 bone matrices each; `DrawItem` copies two `shared_ptr`s per draw per frame. | Open (P4) |
-| C5 | No GPU instancing. | Open (P4; design the HLSL input first) |
+| C4 | Every draw uploads a full transform buffer including the per-frame view/projection; skinned submeshes re-upload 128 bone matrices each; `DrawItem` copies two `shared_ptr`s per draw per frame. | Fixed in code and tests (P4a; GPU check pending): b0 holds only per-PASS data (`FrameConstants`, uploaded once per pass, once per shadow view); the per-draw upload is `DrawConstants` (16 bytes, b9). A skinned character's bones are uploaded once per pass instead of once per submesh (the drawer remembers which bone vector b1 holds; every `Begin*` forgets it because the passes share the buffer). Extraction sorts small records of raw pointers and makes a `DrawItem` (two `shared_ptr` copies) once per DRAW, not per object: `render_tests` check that 1000 objects add one reference to the mesh and one to the material. Shadow casters hold non-owning pointers |
+| C5 | No GPU instancing. | Fixed in code and tests (P4a; GPU check pending): every draw is an instanced draw. Extraction merges identical opaque static objects (same mesh, submesh, material, `receivesShadows`) into one `DrawItem` with `firstInstance` / `instanceCount`; their matrices are in `BatchQueue::instances`, uploaded by `InstanceSystem` and read by the vertex shaders at t41 (design: see the register map). Skinned and transparent objects are never merged (own pose / draw order). The shadow pass groups each view's casters by (mesh, submesh, cull mode) in `ShadowPlanner::BuildDraws`. `render_tests` build 10 000 identical cubes and get one draw; `instance_tests` pin the struct layouts, the buffer growth, the clipping and the HLSL registers. Draws that would read past the uploaded range are skipped and counted (`instancesDropped`) |
 | C6 | About 450 MB of textures and models are tracked in git, and every Editor build copied all of it next to the exe. | Fixed. Copy: incremental (CMake >= 3.26). Size: **decided, see the C6 decision below**: stays in git, growth is stopped by a commit guard, no LFS, no history rewrite |
 | C7 | The scene target was 8-bit and every pixel shader tone mapped and encoded its own output: no HDR, no exposure, blending and any later bloom or IBL worked on tone-mapped values. | Fixed in code (P4b step 1; GPU check pending): every `RenderView` has an RGBA16F scene target, shaders write linear HDR, `TonemapPass` does exposure (EV) + curve + display encoding in one place. Still open: HDR *images* are decoded to 8 bits (step 3) |
 | C8 | `Renderer` was a global static: no second view (material preview, second viewport), no headless instance. | Fixed. `Renderer` is an instance owned by `Application`; `RenderView` (target, size, clear colour, stats) + `Renderer::Render(view, scene, camera)` draw any scene through any number of views; `BeginScene/Submit/EndScene` remain as the main view's sequence. The editor's "View 2" panel is the first user. `Renderer::Get()` / `PrimaryDevice()` remain for code that cannot be handed a renderer (loaders) |
@@ -371,7 +374,7 @@ Each phase ends with something a person can check. Do not start a phase with a f
 
 *P4a: scale and tooling*
 * Integer-hashed variant key (done, C3); per-frame constants (view, projection, camera, time) in one buffer, per-object data in a
-  structured buffer indexed by instance id; `DrawIndexedInstanced` for identical mesh + material.
+  structured buffer indexed by instance id; `DrawIndexedInstanced` for identical mesh + material (done in code, C4 / C5; GPU check pending).
 * Hot reload in the editor with a visible compile error instead of a crash (done, A4 / I-19 / I-44): `shader_cache_tests` cover the include scan, the
   rebuild of exactly what depends on a file (also an `#include` of an `#include`), a failed rebuild keeping the old program, the error list and its
   handler, the shadow casters and the frame / interval counting, with a fake device standing in for the compiler. `RHI::ShaderDesc::errorOutput`
@@ -462,6 +465,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   (`normalBias`, `constantBias`, `rasterDepthBias`, `rasterSlopeBias` were chosen by reasoning), the editor's look,
   a middle-button fly, the gizmo handles, play mode (F1 and the Play button: the lamp circles and pulses, F1 puts it back with the selection, the
   expanded rows and the camera; how long Stop takes with the real textures; a Play refused with a message; the horse animating through Play and Stop), and a skinned model moving with its gizmo (B9: the horse, plus its shadow).
+* Instancing (C4 / C5) was merged onto the P4b work and checked like the rest of P4a: `render_tests`, `shadow_tests`, `instance_tests`, `light_tests`, `cluster_tests`, `tonemap_tests`, `shader_cache_tests` and `scene_serializer_tests` were run natively on Linux with a stand-in precompiled header; the changed renderer files were compile-checked with MinGW; the cbuffer layouts were read back from the compiled shaders (DXC reflection). **Never run on a GPU**: look at (a) a scene of thousands of copies of one mesh (the stats line shows draws and objects: 10 000 cubes should be a handful of draws), (b) the horse and its shadow (skinning with the bones uploaded once per pass), (c) objects with different `receivesShadows` next to each other, (d) a second view (View 2) and a resize, (e) instances far outside the frustum disappearing from the batch.
 * Shaders: every permutation (static and skinned vertex shaders, the shadow caster, the Lit / Unlit / Emissive / Skybox pixel
   shaders) compiles with DXC at shader model 6.0. That checks the HLSL, not the engine's real D3DCompile (shader model 5).
 * The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`); that cannot say whether the UI looks right.

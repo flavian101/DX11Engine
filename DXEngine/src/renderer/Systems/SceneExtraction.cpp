@@ -15,18 +15,33 @@ namespace DXEngine
     namespace
     {
         // Sort policies (same as the old RenderBatcher): ONE place to change the batching strategy.
-        bool OpaqueLess(const DrawItem& a, const DrawItem& b)
+        // The key ends in submesh and receivesShadows so that everything a DrawItem may merge is ADJACENT after the sort.
+        template <class T> bool PtrLess(const T* a, const T* b) { return std::less<const T*>{}(a, b); }
+
+        template <class C>
+        bool OpaqueLess(const C& a, const C& b)
         {
-            if (a.material != b.material)
-                return std::less<const Material*>{}(a.material.get(), b.material.get());
-            if (a.mesh != b.mesh)
-                return std::less<const Mesh*>{}(a.mesh.get(), b.mesh.get());
-            return a.distanceToCamera < b.distanceToCamera;
+            if (a.material->get() != b.material->get()) return PtrLess(a.material->get(), b.material->get());
+            if (a.mesh->get() != b.mesh->get())         return PtrLess(a.mesh->get(), b.mesh->get());
+            if (a.submesh != b.submesh)                 return a.submesh < b.submesh;
+            if (a.receivesShadows != b.receivesShadows) return a.receivesShadows > b.receivesShadows;
+            return a.distance < b.distance;
         }
 
-        bool TransparentLess(const DrawItem& a, const DrawItem& b)
+        template <class C>
+        bool TransparentLess(const C& a, const C& b)
         {
-            return a.distanceToCamera > b.distanceToCamera;
+            return a.distance > b.distance;
+        }
+
+        // Two opaque candidates are one instanced draw when nothing but the world matrix differs. Skinned objects never
+        // merge: each carries its own pose.
+        template <class C>
+        bool CanInstance(const C& a, const C& b)
+        {
+            return !a.bones && !b.bones
+                && a.material->get() == b.material->get() && a.mesh->get() == b.mesh->get()
+                && a.submesh == b.submesh && a.receivesShadows == b.receivesShadows;
         }
 
         float AxisLength(float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); }
@@ -83,6 +98,8 @@ namespace DXEngine
     void SceneExtraction::Extract(Scene& scene, const ExtractionCamera& camera, BatchQueue& out, RenderStatistics& stats) const
     {
         out.Clear();                               // keeps capacity: no per-frame allocation after warm-up
+        m_OpaqueScratch.clear();
+        m_TransparentScratch.clear();
         entt::registry& reg = scene.Registry();
         const BoundingFrustum frustum = BuildFrustum(camera);
 
@@ -128,39 +145,85 @@ namespace DXEngine
             for (size_t si = 0; si < submeshCount; ++si)
             {
                 // one material per submesh: the renderer's own entry, else the mesh's
-                std::shared_ptr<Material> material =
+                // (a reference into the component or the mesh: no reference count is touched until a DrawItem is made)
+                const std::shared_ptr<Material>& material =
                     (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
                                                                                : renderer.mesh->GetMaterial(si);
                 if (!material) continue;
-
-                DrawItem item;
-                item.mesh             = renderer.mesh;
-                item.material         = material;
-                item.submeshIndex     = static_cast<uint32_t>(si);
-                item.world            = world;
-                item.distanceToCamera = distance;
-                item.boneMatrices     = skin.bones;
-                item.receivesShadows  = renderer.receivesShadows;
 
                 // The bucket comes from the MATERIAL's render state (an explicit queue, else blended -> Transparent, else
                 // Opaque). SkyboxComponent still decides the PLACEMENT (it follows the camera, is never culled) and
                 // forces the background bucket for meshes that have it.
                 const RenderQueue queue = material->GetRenderQueue();
-                if (isSky || queue == RenderQueue::Background)  out.background.push_back(std::move(item));
-                else if (queue == RenderQueue::Transparent)     out.transparent.push_back(std::move(item));
-                else if (queue == RenderQueue::Opaque)          out.opaque.push_back(std::move(item));
-                // Overlay-queue materials are not part of the 3D scene
+                const bool toBackground = isSky || queue == RenderQueue::Background;
+                if (!toBackground && queue != RenderQueue::Transparent && queue != RenderQueue::Opaque)
+                    continue;                                               // Overlay-queue materials are not part of the 3D scene
+
+                if (toBackground)
+                {
+                    // no sorting, no merging: emitted right away
+                    DrawItem item;
+                    item.mesh             = renderer.mesh;
+                    item.material         = material;
+                    item.submeshIndex     = static_cast<uint32_t>(si);
+                    item.firstInstance    = static_cast<uint32_t>(out.instances.size());
+                    item.instanceCount    = 1;
+                    item.distanceToCamera = distance;
+                    item.boneMatrices     = skin.bones;
+                    item.receivesShadows  = renderer.receivesShadows;
+                    out.instances.push_back(InstanceGPU{ world });
+                    out.background.push_back(std::move(item));
+                    continue;
+                }
+
+                // Candidates point at the shared_ptrs inside the components (stable until the scene changes), so the
+                // reference counts are touched once per DRAW further down, not once per object here.
+                Candidate c{ &renderer.mesh, &material, skin.bones, world, distance,
+                             static_cast<uint32_t>(si), renderer.receivesShadows };
+                (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
             }
         }
 
-        std::sort(out.opaque.begin(), out.opaque.end(), OpaqueLess);
-        std::sort(out.transparent.begin(), out.transparent.end(), TransparentLess);
+        std::sort(m_OpaqueScratch.begin(), m_OpaqueScratch.end(), OpaqueLess<Candidate>);
+        std::sort(m_TransparentScratch.begin(), m_TransparentScratch.end(), TransparentLess<Candidate>);
+
+        auto makeItem = [&](const Candidate& c, uint32_t count)
+        {
+            DrawItem item;
+            item.mesh             = *c.mesh;
+            item.material         = *c.material;
+            item.submeshIndex     = c.submesh;
+            item.firstInstance    = static_cast<uint32_t>(out.instances.size());
+            item.instanceCount    = count;
+            item.distanceToCamera = c.distance;          // sorted near-to-far: the first of a run is its nearest
+            item.boneMatrices     = c.bones;
+            item.receivesShadows  = c.receivesShadows;
+            return item;
+        };
+
+        // opaque: one DrawItem per run of identical objects; the run's matrices go into the instance list in order
+        for (size_t i = 0, n = m_OpaqueScratch.size(); i < n;)
+        {
+            size_t j = i + 1;
+            while (j < n && CanInstance(m_OpaqueScratch[i], m_OpaqueScratch[j])) ++j;
+            out.opaque.push_back(makeItem(m_OpaqueScratch[i], static_cast<uint32_t>(j - i)));
+            for (size_t k = i; k < j; ++k) out.instances.push_back(InstanceGPU{ m_OpaqueScratch[k].world });
+            i = j;
+        }
+
+        // transparent: far-to-near, one object per draw (a merged draw could not stay sorted against its neighbours)
+        for (const Candidate& c : m_TransparentScratch)
+        {
+            out.transparent.push_back(makeItem(c, 1));
+            out.instances.push_back(InstanceGPU{ c.world });
+        }
     }
 
-    void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<DrawItem>& items, std::vector<DirectX::BoundingSphere>& bounds) const
+    void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds) const
     {
         items.clear();
         bounds.clear();
+        m_CasterScratch.clear();
         entt::registry& reg = scene.Registry();
 
         for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
@@ -180,35 +243,36 @@ namespace DXEngine
             const size_t submeshCount = std::max<size_t>(1, renderer.mesh->GetSubmeshCount());
             for (size_t si = 0; si < submeshCount; ++si)
             {
-                std::shared_ptr<Material> material =
+                const std::shared_ptr<Material>& material =
                     (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
                                                                                : renderer.mesh->GetMaterial(si);
                 if (!material || material->GetRenderQueue() != RenderQueue::Opaque)
                     continue;                                                // glass, the sky and UI do not cast (yet)
 
-                DrawItem item;
-                item.mesh         = renderer.mesh;
-                item.material     = material;                                // only its cull mode matters to the shadow pass
-                item.submeshIndex = static_cast<uint32_t>(si);
-                item.world        = world;
-                item.boneMatrices = skin.bones;
-                items.push_back(std::move(item));
-                bounds.push_back(sphere);
+                CasterCandidate c;
+                c.caster.mesh         = renderer.mesh.get();
+                c.caster.material     = material.get();                      // only its cull mode matters to the shadow pass
+                c.caster.submeshIndex = static_cast<uint32_t>(si);
+                c.caster.world        = world;
+                c.caster.boneMatrices = skin.bones;
+                c.sphere              = sphere;
+                c.cull                = static_cast<int>(material->GetCullMode());
+                c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                m_CasterScratch.push_back(c);
             }
         }
 
-        // sort by mesh (keeping items and bounds together) so consecutive draws share vertex/index buffers
-        std::vector<uint32_t> order(items.size());
-        for (uint32_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b)
+        // Sort by (mesh, submesh, cull mode): consecutive draws share vertex/index buffers AND pipeline, so the planner
+        // can turn neighbours into instanced draws. `order` keeps the result deterministic.
+        std::sort(m_CasterScratch.begin(), m_CasterScratch.end(), [](const CasterCandidate& a, const CasterCandidate& b)
         {
-            if (items[a].mesh != items[b].mesh) return std::less<const Mesh*>{}(items[a].mesh.get(), items[b].mesh.get());
-            return a < b;
+            if (a.caster.mesh != b.caster.mesh)                 return PtrLess(a.caster.mesh, b.caster.mesh);
+            if (a.caster.submeshIndex != b.caster.submeshIndex) return a.caster.submeshIndex < b.caster.submeshIndex;
+            if (a.cull != b.cull)                               return a.cull < b.cull;
+            return a.order < b.order;
         });
-        std::vector<DrawItem> sortedItems; sortedItems.reserve(items.size());
-        std::vector<DirectX::BoundingSphere> sortedBounds; sortedBounds.reserve(items.size());
-        for (uint32_t i : order) { sortedItems.push_back(std::move(items[i])); sortedBounds.push_back(bounds[i]); }
-        items.swap(sortedItems);
-        bounds.swap(sortedBounds);
+        items.reserve(m_CasterScratch.size());
+        bounds.reserve(m_CasterScratch.size());
+        for (const CasterCandidate& c : m_CasterScratch) { items.push_back(c.caster); bounds.push_back(c.sphere); }
     }
 }

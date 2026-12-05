@@ -75,6 +75,7 @@ dx_add_test(renderer/shader_cache_tests)        # shader variant lookup: the int
 dx_add_test(renderer/render_tests)              # scene extraction: culling, routing, sorting, materials (meshes are made without a device)
 dx_add_test(renderer/light_tests)               # Scene lights -> the GPU light data
 dx_add_test(renderer/cluster_tests)             # clustered light assignment: grid maths, light -> cluster, the shader's pixel -> cluster formula
+dx_add_test(renderer/instance_tests)            # GPU instancing: struct layouts, buffer growth, clipping, the C++ <-> HLSL binding contract
 dx_add_test(renderer/shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows
 dx_add_test(renderer/gpu_timings_tests)         # the GPU profiler's bookkeeping (header only)
 dx_add_test(renderer/environment_bake_tests)  # image based lighting maths: cube faces, equirect, SH9 diffuse, GGX prefilter, BRDF table, white furnace

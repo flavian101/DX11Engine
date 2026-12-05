@@ -14,6 +14,7 @@
 #include "Passes/ShadowPass.h"
 #include "Passes/TonemapPass.h"
 #include "Systems/EnvironmentSystem.h"
+#include "Systems/InstanceSystem.h"
 #include "Systems/LightSystem.h"
 #include "Systems/SceneExtraction.h"
 #include "Systems/ShadowSystem.h"
@@ -50,6 +51,7 @@ namespace DXEngine
 
         SceneExtraction extraction;                      // CPU systems, run by Render
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
+        InstanceSystem  instances;                       // AFTER extraction + shadows: it uploads their matrices
         LightSystem     lights;
         EnvironmentSystem ibl;                           // the scene's image based lighting (BRDF table + the EnvironmentMap)
         RenderEnvironment environment;                   // ambient / tone mapping / IBL strength
@@ -119,7 +121,7 @@ namespace DXEngine
         s.shaders   = std::make_shared<ShaderCache>(s.device);
         s.materials = std::make_shared<MaterialSystem>(s.device, s.shaders);
         if (!s.resources->Initialize() || !s.shaders->Initialize() || !s.materials->Initialize() ||
-            !g.shadows.Initialize(s) || !g.lights.Initialize(s) || !g.ibl.Initialize(s))
+            !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.lights.Initialize(s) || !g.ibl.Initialize(s))
         {
             Log("ERROR: Renderer::Init - service initialisation failed\n");
             m_Impl.reset();
@@ -286,6 +288,7 @@ namespace DXEngine
             g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats);   // scene -> batches
             g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
         }
+        g.instances.Upload(f);                                              // world matrices of every draw -> instance buffers
         g.lights.Upload(f);                                                 // scene lights + environment -> lightBuffer
         g.ibl.Upload(f);                                                    // the environment map + BRDF table -> f.ibl
 

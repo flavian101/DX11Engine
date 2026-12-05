@@ -23,7 +23,7 @@ namespace DXEngine
 
         for (const ShadowView& view : shadows.views)
         {
-            if (view.casters.empty()) continue;                      // an empty tile stays 1.0: fully lit
+            if (view.draws.empty()) continue;                      // an empty tile stays 1.0: fully lit
 
             // One view = one tile of the atlas. The scissor keeps a primitive from bleeding into the neighbouring tile.
             RHI::ViewportDesc vp;
@@ -37,8 +37,8 @@ namespace DXEngine
             cmd.SetScissor(view.x, view.y, view.size, view.size);
 
             m_Drawer.SetDepthViewProj(view.viewProj);
-            for (uint32_t index : view.casters)
-                m_Drawer.DrawDepth(ctx, shadows.casters[index]);
+            for (const ShadowDraw& draw : view.draws)                // one draw per run of identical casters
+                m_Drawer.DrawDepth(ctx, shadows.casters[draw.caster], draw.firstInstance, draw.instanceCount);
         }
 
         // Leave the pipeline state the way the next pass expects it: back buffer + scene depth, full-size viewport.
