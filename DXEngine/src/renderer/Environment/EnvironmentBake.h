@@ -21,6 +21,7 @@
 //   * Roughness: PERCEPTUAL roughness r (what a material stores); alpha = r * r. Mip m of an N-mip prefiltered cube holds
 //     r = m / (N - 1). The shader uses the same rule (mip = roughness * (N - 1)), and N is passed to it, not assumed.
 // ============================================================================
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -128,6 +129,35 @@ namespace DXEngine::EnvBake
     std::vector<uint16_t> ToHalfRGBA(const CubeImage& cube);
     // The BRDF table (RG floats) as RG half floats.
     std::vector<uint16_t> ToHalfRG(const std::vector<float>& rg);
+
+    // ------------------------------------------------------------------ how the shader combines it all (CPU copy, tested)
+    // For ONE surface lit by an environment of radiance L (the diffuse SH and the prefiltered reflection both equal L, as under
+    // a uniform sky):  light out = L * (albedo * diffuseWeight + specularWeight)  ... times the occlusion terms.
+    //   E          = F0 * A + B           what a single bounce of a GGX surface reflects (A and B from the BRDF table)
+    //   diffuse    = 1 - E                what the surface did not reflect goes into diffuse
+    //   specular   = E * comp             comp = 1 + F0 * (1 / (A + B) - 1) gives back the energy a rough surface loses to
+    //                                     multiple scattering between microfacets (Fdez-Aguera 2019), tinted by F0
+    // For a white metal (F0 = 1, albedo 0) specularWeight is exactly 1: a rough metal under a white sky is white, not dark.
+    // renderer assets/shaders/surface.hlsli (ShadeSurface) and common.hlsli (EvaluateDirectLight) compute the same numbers.
+    struct AmbientWeights { Vec3 diffuse; Vec3 specular; Vec3 energyCompensation; };
+    inline AmbientWeights ComputeAmbientWeights(const Vec3& f0, float a, float b)
+    {
+        const float ess = std::max(a + b, 1e-3f);
+        AmbientWeights w;
+        const Vec3 e(f0.x * a + b, f0.y * a + b, f0.z * a + b);
+        w.energyCompensation = Vec3(1.0f + f0.x * (1.0f / ess - 1.0f), 1.0f + f0.y * (1.0f / ess - 1.0f), 1.0f + f0.z * (1.0f / ess - 1.0f));
+        w.diffuse  = Vec3(1.0f - e.x, 1.0f - e.y, 1.0f - e.z);
+        w.specular = Vec3(e.x * w.energyCompensation.x, e.y * w.energyCompensation.y, e.z * w.energyCompensation.z);
+        return w;
+    }
+
+    // Lagarde & de Rousiers (Frostbite 2014): how much an ambient occlusion value dims a REFLECTION. A narrow, smooth lobe seen head on
+    // is hardly dimmed by occlusion that comes from a wide angle; a rough one is dimmed like diffuse light.
+    inline float SpecularOcclusion(float nDotV, float ambientOcclusion, float roughness)
+    {
+        const float v = std::pow(nDotV + ambientOcclusion, std::exp2(-16.0f * roughness - 1.0f)) - 1.0f + ambientOcclusion;
+        return std::min(std::max(v, 0.0f), 1.0f);
+    }
 
     // ------------------------------------------------------------------ the sampling bricks (also tested on their own)
     Vec3 Hammersley(uint32_t i, uint32_t n);                                   // x, y in [0, 1)
