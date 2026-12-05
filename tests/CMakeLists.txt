@@ -57,6 +57,7 @@ endfunction()
 
 # ---- no GPU, no window --------------------------------------------------------------------------------------------------
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
+dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(scene/terrain_scatter_tests)        # where trees go: slope, spacing, margin, same seed = same points
