@@ -46,6 +46,7 @@ namespace DXEngine
     //   Renderer::Render            -> camera, cmd, targets, clear colour, scene, environment (one view at a time)
     //   SceneExtraction             -> batches (culling + material resolution + sorting)
     //   ShadowSystem                -> shadows (casters, views, atlas + buffers), shadow stats
+    //   InstanceSystem              -> instanceBuffer / instanceCount (and shadows.instanceBuffer / instanceCount)
     //   LightSystem                 -> lightBuffer, localLightBuffer, clusterBuffer, clusterRangeBuffer, lightIndexBuffer, stats
     //   EnvironmentSystem           -> ibl (the scene's image based lighting: constants, reflections, sky, BRDF table)
     //   Passes                      -> stats (and the GPU targets, as side effects)
@@ -102,6 +103,10 @@ namespace DXEngine
         // ---- produced by ShadowSystem (BEFORE LightSystem: the light buffers point at the shadow views) ----
         ShadowFrame shadows;
 
+        // ---- produced by InstanceSystem (AFTER SceneExtraction and ShadowSystem: it uploads what they planned) ----
+        RHI::IBuffer* instanceBuffer = nullptr;     // StructuredBuffer<InstanceData>: batches.instances, bound at SRV_Instances
+        uint32_t      instanceCount  = 0;           // elements of it that hold valid data; MeshDrawer skips draws that reach past them
+
         // ---- produced by LightSystem ----
         RHI::IBuffer* lightBuffer      = nullptr;   // constant buffer b3: environment + directional lights + local light count
         RHI::IBuffer* localLightBuffer = nullptr;   // StructuredBuffer<LightGPU> (point + spot lights), bound at SRV_Lights
@@ -134,6 +139,8 @@ namespace DXEngine
             scene.Clear();
             batches.Clear();
             shadows.Clear();
+            instanceBuffer = nullptr;
+            instanceCount = 0;
             lightBuffer = nullptr;
             localLightBuffer = nullptr;
             clusterBuffer = nullptr;

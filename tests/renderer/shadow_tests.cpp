@@ -637,7 +637,7 @@ static void TestCasterExtractionFilters()
     Entity sky = AddCaster(scene, { 6, 0, 10 }); sky.Add<SkyboxComponent>();   // the sky
     TransformSystem::Update(scene);
 
-    std::vector<DrawItem> items; std::vector<DirectX::BoundingSphere> bounds;
+    std::vector<ShadowCaster> items; std::vector<DirectX::BoundingSphere> bounds;
     SceneExtraction().ExtractShadowCasters(scene, items, bounds);
     CHECK(items.size() == 2 && bounds.size() == 2);
     std::set<float> zs;
@@ -711,6 +711,135 @@ static void TestPointFaceCastersAreCulledPerFace()
     CHECK(facesThatSeeIt >= 1 && facesThatSeeIt < 6);                          // the +X face sees it; the -X face must not
     CHECK(!p.frame.views[0].casters.empty());                                  // face 0 = +X
     CHECK(p.frame.views[1].casters.empty());                                   // face 1 = -X
+}
+
+// ------------------------------------------------------------ instanced shadow draws (C4 / C5)
+static ShadowCaster MakeCaster(const std::shared_ptr<Mesh>& mesh, const std::shared_ptr<Material>& material, float x, uint32_t submesh = 0)
+{
+    ShadowCaster c;
+    c.mesh = mesh.get(); c.material = material.get(); c.submeshIndex = submesh;
+    XMStoreFloat4x4(&c.world, XMMatrixTranslation(x, 0, 0));
+    return c;
+}
+
+// Casters are sorted so identical ones are neighbours; each view keeps only the ones that reach it, so only casters
+// that are CONSECUTIVE in the view's own list may share a draw, and each draw's matrices must be consecutive in the
+// instance list.
+static void TestBuildDrawsMergesNeighboursPerView()
+{
+    auto meshA = MakeCube(), meshB = MakeCube();
+    auto back = MakeMaterial();
+    ShadowFrame f;
+    for (float x : { 0.0f, 1.0f, 2.0f }) f.casters.push_back(MakeCaster(meshA, back, x));       // 0,1,2 = A
+    for (float x : { 3.0f, 4.0f })       f.casters.push_back(MakeCaster(meshB, back, x));       // 3,4   = B
+    f.views.resize(3);
+    f.views[0].casters = { 0, 1, 2, 3, 4 };
+    f.views[1].casters = { 0, 2, 4 };                  // culling removed the middle ones
+    f.views[2].casters = { 1, 3, 4 };
+
+    ShadowPlanner::BuildDraws(f);
+
+    CHECK(f.instances.size() == 5 + 3 + 3);
+    // view 0: one draw of A (3), one of B (2)
+    CHECK(f.views[0].draws.size() == 2);
+    CHECK(f.views[0].draws[0].caster == 0 && f.views[0].draws[0].instanceCount == 3 && f.views[0].draws[0].firstInstance == 0);
+    CHECK(f.views[0].draws[1].caster == 3 && f.views[0].draws[1].instanceCount == 2 && f.views[0].draws[1].firstInstance == 3);
+    // view 1: A, A (neighbours in THIS view), B
+    CHECK(f.views[1].draws.size() == 2 && f.views[1].draws[0].instanceCount == 2 && f.views[1].draws[1].instanceCount == 1);
+    // view 2: A, then B, B
+    CHECK(f.views[2].draws.size() == 2 && f.views[2].draws[0].instanceCount == 1 && f.views[2].draws[1].instanceCount == 2);
+
+    // every draw reads exactly the matrices of its casters, in order, and the draws of a view tile its range
+    for (const ShadowView& v : f.views)
+    {
+        size_t k = 0;
+        uint32_t expectedFirst = v.draws.empty() ? 0 : v.draws[0].firstInstance;
+        for (const ShadowDraw& d : v.draws)
+        {
+            CHECK(d.firstInstance == expectedFirst);
+            for (uint32_t i = 0; i < d.instanceCount; ++i, ++k)
+                CHECK(Near(f.instances[d.firstInstance + i].world._41, f.casters[v.casters[k]].world._41, 1e-4f));
+            expectedFirst += d.instanceCount;
+        }
+        CHECK(k == v.casters.size());
+    }
+
+    // rebuilding does not accumulate
+    ShadowPlanner::BuildDraws(f);
+    CHECK(f.instances.size() == 11 && f.views[0].draws.size() == 2);
+}
+
+static void TestBuildDrawsKeepsWhatDiffersApart()
+{
+    auto mesh = MakeCube(), other = MakeCube();
+    auto back = MakeMaterial(), twoSided = MakeMaterial();
+    twoSided->SetCullMode(RHI::CullMode::None);
+    std::vector<XMFLOAT4X4> pose(4);
+    for (auto& m : pose) XMStoreFloat4x4(&m, XMMatrixIdentity());
+
+    ShadowFrame f;
+    f.casters.push_back(MakeCaster(mesh, back, 0));            // 0
+    f.casters.push_back(MakeCaster(mesh, back, 1));            // 1: merges with 0
+    f.casters.push_back(MakeCaster(mesh, twoSided, 2));        // 2: other cull mode
+    f.casters.push_back(MakeCaster(mesh, back, 3, 1));         // 3: other submesh
+    f.casters.push_back(MakeCaster(other, back, 4));           // 4: other mesh
+    f.casters.push_back(MakeCaster(other, back, 5));           // 5: merges with 4 ...
+    f.casters.push_back(MakeCaster(other, back, 6));           // 6: ... but this one is skinned
+    f.casters.back().boneMatrices = &pose;
+    f.casters.push_back(MakeCaster(other, back, 7));           // 7
+    f.casters.back().boneMatrices = &pose;                     // skinned neighbours never merge either
+    f.views.resize(1);
+    f.views[0].casters = { 0, 1, 2, 3, 4, 5, 6, 7 };
+
+    ShadowPlanner::BuildDraws(f);
+
+    const auto& d = f.views[0].draws;
+    CHECK(d.size() == 6);
+    CHECK(d[0].caster == 0 && d[0].instanceCount == 2);
+    CHECK(d[1].caster == 2 && d[1].instanceCount == 1);
+    CHECK(d[2].caster == 3 && d[2].instanceCount == 1);
+    CHECK(d[3].caster == 4 && d[3].instanceCount == 2);
+    CHECK(d[4].caster == 6 && d[4].instanceCount == 1);
+    CHECK(d[5].caster == 7 && d[5].instanceCount == 1);
+    CHECK(f.instances.size() == 8);
+
+    // a view with no casters has no draws, and an empty frame is fine
+    ShadowFrame empty; empty.views.resize(1);
+    ShadowPlanner::BuildDraws(empty);
+    CHECK(empty.views[0].draws.empty() && empty.instances.empty());
+}
+
+// The whole planner: a thousand identical cubes in front of the sun are a handful of draws per cascade.
+static void TestPlannerTurnsSharedCastersIntoInstancedDraws()
+{
+    Scene scene;
+    AddSun(scene, { 0.3f, -1, 0.2f });
+    auto mesh = MakeCube(); auto material = MakeMaterial();
+    for (int i = 0; i < 1000; ++i)
+    {
+        Entity e = scene.CreateEntity("c");
+        e.Get<TransformComponent>().position = { float(i % 40) * 1.5f - 30.0f, 0, 5.0f + float(i / 40) * 1.5f };
+        auto& r = e.Add<MeshRendererComponent>();
+        r.mesh = mesh; r.materials = { material };
+    }
+    const Plan p = RunPlanner(scene, MakeCamera({ 0, 3, 0 }, { 0, 0, 20 }), ShadowSettings());
+
+    CHECK(p.frame.casters.size() == 1000 && !p.frame.views.empty());
+    size_t drawn = 0, draws = 0;
+    for (const ShadowView& v : p.frame.views)
+    {
+        uint32_t covered = 0;
+        for (const ShadowDraw& d : v.draws)
+        {
+            CHECK(d.firstInstance + d.instanceCount <= p.frame.instances.size());
+            covered += d.instanceCount;
+        }
+        CHECK(covered == v.casters.size());                    // nothing lost, nothing drawn twice
+        drawn += covered; draws += v.draws.size();
+    }
+    CHECK(drawn == p.frame.instances.size() && drawn > 0);
+    for (const ShadowView& v : p.frame.views) CHECK(v.draws.size() <= 1);   // identical casters: ONE draw per view that sees them
+    CHECK(draws <= p.frame.views.size());
 }
 
 static void TestLightBuffersPointAtTheRightViews()
@@ -832,6 +961,9 @@ int main()
         { "casters: extraction filters + receiver flag",            TestCasterExtractionFilters },
         { "casters: reach the views they shadow (not camera-culled)", TestCastersReachViewsThatTheyShadow },
         { "casters: point faces are culled per face",               TestPointFaceCastersAreCulledPerFace },
+        { "casters: neighbours merge into instanced draws per view", TestBuildDrawsMergesNeighboursPerView },
+        { "casters: what differs stays in separate draws",           TestBuildDrawsKeepsWhatDiffersApart },
+        { "casters: the planner instances shared casters",           TestPlannerTurnsSharedCastersIntoInstancedDraws },
         { "lights: buffers point at the right views and tiles",     TestLightBuffersPointAtTheRightViews },
         { "planner: silly settings are sanitised",                  TestSettingsAreSanitised },
         { "planner: reused planner is deterministic",               TestPlanningTwiceGivesTheSameResult },

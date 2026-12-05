@@ -9,18 +9,59 @@
 
 namespace DXEngine {
 
-    struct TransfomBufferData
+    // cbuffer TransformBuffer (b0) in common.hlsli. Everything in it is the same for every object of a PASS: MeshDrawer
+    // uploads it once when a pass begins (the shadow pass: once per view), never per draw. The object's own matrix
+    // comes from the instance buffer (InstanceGPU, SRV_Instances) and the per-draw values from DrawConstants (b9).
+    // Matrices are uploaded TRANSPOSED (HLSL's default column-major cbuffer packing).
+    struct FrameConstants
     {
-        DirectX::XMMATRIX WVP;
-        DirectX::XMMATRIX Model;
         DirectX::XMMATRIX View;
         DirectX::XMMATRIX Projection;
+        DirectX::XMMATRIX ViewProjection;   // View * Projection, computed once here instead of once per vertex shader invocation
         DirectX::XMFLOAT3 cameraPosition;
         float time;
-        float receiveShadows;      // 1 = this draw looks the shadow maps up, 0 = it does not (MeshRendererComponent::receivesShadows)
-        float padding[3];
     };
-    static_assert(sizeof(TransfomBufferData) == 4 * 64 + 32, "TransfomBufferData must match cbuffer TransformBuffer in common.hlsli");
+    static_assert(sizeof(FrameConstants) == 3 * 64 + 16, "FrameConstants must match cbuffer TransformBuffer in common.hlsli");
+
+    // cbuffer DrawBuffer (b9) in common.hlsli: the only thing uploaded per draw call. 16 bytes.
+    struct DrawConstants
+    {
+        uint32_t instanceBase;     // index in the instance buffer of this draw's first instance. SV_InstanceID starts at 0
+                                   // for every draw (StartInstanceLocation is NOT added to it), so the shader adds this itself.
+        float receiveShadows;      // 1 = this draw looks the shadow maps up, 0 = it does not (MeshRendererComponent::receivesShadows)
+        float padding[2];
+    };
+    static_assert(sizeof(DrawConstants) == 16, "DrawConstants must match cbuffer DrawBuffer in common.hlsli");
+
+    // One element of the instance buffer (SRV_Instances): the world matrix of one drawn object. 64 bytes.
+    // MIRRORED by InstanceData in common.hlsli, which reads it as four float4 ROWS, exactly like ShadowViewGPU: the matrix
+    // is NOT transposed, so nothing depends on HLSL's matrix packing rule. A draw of N instances reads N consecutive elements.
+    struct InstanceGPU
+    {
+        DirectX::XMFLOAT4X4 world;
+    };
+    static_assert(sizeof(InstanceGPU) == 64, "InstanceGPU must match InstanceData in common.hlsli");
+
+    // The instance buffers (one for the scene passes, one for the shadow views) grow in powers of two and never
+    // shrink, like the light buffers. kMaxInstances (64 MB) is a safety net, not a design limit: instances past it are
+    // not uploaded and MeshDrawer skips the draws that would read them.
+    inline constexpr uint32_t kMinInstanceCapacity = 1024;
+    inline constexpr uint32_t kMaxInstances = 1u << 20;
+    inline uint32_t InstanceBufferCapacityFor(uint32_t count)
+    {
+        uint32_t capacity = kMinInstanceCapacity;
+        while (capacity < count && capacity < kMaxInstances)
+            capacity *= 2;
+        return capacity;
+    }
+
+    // Clamps a draw's instance range [first, first + count) to the `valid` elements that were uploaded; 0 = draw nothing.
+    inline uint32_t ClipInstanceCount(uint32_t first, uint32_t count, uint32_t valid)
+    {
+        if (first >= valid) return 0;
+        const uint32_t room = valid - first;
+        return count < room ? count : room;
+    }
 
     struct BoneMatrixBuffer
     {
@@ -201,7 +242,7 @@ namespace DXEngine {
 
     enum BindSlot : uint32_t
     {
-        CB_Transform = 0,
+        CB_Transform = 0,          // FrameConstants (per pass)
         CB_Bones = 1,
         CB_Material = 2,
         CB_Scene_Lights = 3,
@@ -209,9 +250,8 @@ namespace DXEngine {
         CB_Shadow_Data = 5,        // ShadowConstants
         CB_Post_Process = 6,       // For post-processing effects
         CB_Cluster_Data = 7,       // Light cluster grid (ClusterConstants)
-        CB_Environment = 8         // Image based lighting (EnvironmentConstants)
-
-
+        CB_Environment = 8,        // Image based lighting (EnvironmentConstants)
+        CB_Draw = 9                // DrawConstants: instance base + receiveShadows, the only per-draw upload
     };
 
     // Shader-resource (t#) slots of ENGINE-WIDE buffers. t0..t31 belong to the material textures
@@ -227,5 +267,6 @@ namespace DXEngine {
         SRV_EnvBrdfLut     = 38,    // Texture2D<float2> envBrdfLut the split-sum table, RG16F: x = N.V, y = roughness
         SRV_EnvSky         = 39,    // TextureCube envSky           the sky itself at full resolution (the sky dome draws it)
         SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
+        SRV_Instances      = 41,    // StructuredBuffer<InstanceData> Instances        world matrix per drawn object (vertex stage)
     };
 }

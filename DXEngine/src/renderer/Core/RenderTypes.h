@@ -1,5 +1,6 @@
 #pragma once
 #include "ToneMapping.h"
+#include "renderer/ConstantBufferTypes.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
@@ -13,10 +14,13 @@ namespace DXEngine
     class Material;
 
     // ------------------------------------------------------------------
-    // DrawItem: ONE fully-resolved draw call.
-    // The RenderBatcher builds these; passes only consume them.
-    // Rule: a pass never touches Model, never resolves a material override,
+    // DrawItem: ONE fully-resolved draw call, drawing `instanceCount` copies of the same mesh + material.
+    // SceneExtraction builds these; passes only consume them.
+    // Rule: a pass never touches a world matrix, never resolves a material override,
     // never decides "is this transparent?". All of that is already decided here.
+    //
+    // The world matrices are NOT here: they live in BatchQueue::instances, in the order the vertex shader reads them
+    // (instances[firstInstance .. firstInstance + instanceCount)). One fact, one place.
     // ------------------------------------------------------------------
     struct DrawItem
     {
@@ -24,12 +28,14 @@ namespace DXEngine
         std::shared_ptr<Material> material;      // already resolved: override ?? model's material
         uint32_t                  submeshIndex = 0;
 
-        DirectX::XMFLOAT4X4 world;               // NOT transposed. The drawer transposes on upload.
+        uint32_t firstInstance = 0;              // index into BatchQueue::instances
+        uint32_t instanceCount = 1;              // > 1 only for opaque, static (not skinned) draws that are identical in
+                                                 // mesh, submesh, material and receivesShadows
 
         // Non-owning. Points into the scene's Animator component, valid for the frame.
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices       = nullptr;
 
-        float distanceToCamera = 0.0f;           // used for sorting only
+        float distanceToCamera = 0.0f;           // used for sorting only; the NEAREST instance for an instanced draw
         bool  receivesShadows  = true;           // MeshRendererComponent::receivesShadows: skips the shadow lookup when false
         bool  depthPrepassed   = false;          // written by DepthPrepass when it drew this item: the forward pass then only
                                                  // shades the pixels that stayed visible (depth test LessEqual, no depth write)
@@ -38,16 +44,40 @@ namespace DXEngine
     };
 
     // ------------------------------------------------------------------
-    // BatchQueue: three lists, one per forward pass.
+    // BatchQueue: three lists, one per forward pass, plus the world matrix of every instance they draw.
     // ------------------------------------------------------------------
     struct BatchQueue
     {
-        std::vector<DrawItem> background;   // skyboxes: drawn first, no sorting
-        std::vector<DrawItem> opaque;       // sorted by state (material, mesh), then near-to-far
-        std::vector<DrawItem> transparent;  // sorted far-to-near
+        std::vector<DrawItem> background;   // skyboxes: drawn first, no sorting, one instance each
+        std::vector<DrawItem> opaque;       // sorted by state (material, mesh, submesh), near-to-far inside; identical draws merged
+        std::vector<DrawItem> transparent;  // sorted far-to-near, one instance each (merging would break the order)
+        std::vector<InstanceGPU> instances; // uploaded as-is to the scene instance buffer (InstanceSystem)
 
         // clear() keeps vector capacity -> no per-frame heap allocation after warm-up
-        void Clear() { background.clear(); opaque.clear(); transparent.clear(); }
+        void Clear() { background.clear(); opaque.clear(); transparent.clear(); instances.clear(); }
+
+        // Objects drawn by a list (a DrawItem is a draw, not an object).
+        static uint32_t CountInstances(const std::vector<DrawItem>& list)
+        {
+            uint32_t n = 0;
+            for (const DrawItem& d : list) n += d.instanceCount;
+            return n;
+        }
+    };
+
+    // An opaque object that casts shadows. Unlike a DrawItem it is ONE object with its own matrix: which casters share
+    // a draw depends on the view (culling), so ShadowPlanner groups them per view (ShadowView::draws).
+    // Mesh and material are NON-OWNING (like boneMatrices): the scene keeps them alive for the frame, and a thousand
+    // casters then cost no reference-count traffic.
+    struct ShadowCaster
+    {
+        Mesh*                     mesh = nullptr;
+        Material*                 material = nullptr;   // only its cull mode matters to a depth render
+        uint32_t                  submeshIndex = 0;
+        DirectX::XMFLOAT4X4       world;         // NOT transposed
+        const std::vector<DirectX::XMFLOAT4X4>* boneMatrices = nullptr;   // non-owning, valid for the frame
+
+        bool IsSkinned() const { return boneMatrices && !boneMatrices->empty(); }
     };
 
     // ------------------------------------------------------------------
@@ -122,6 +152,9 @@ namespace DXEngine
         uint32_t objectsSubmitted   = 0;
         uint32_t objectsCulled      = 0;
         uint32_t drawCalls          = 0;
+        uint32_t instancesDrawn     = 0;   // objects the scene passes drew (drawCalls count draws, an instanced draw is many objects)
+        uint32_t instancedDraws     = 0;   // scene draws that drew more than one object
+        uint32_t instancesDropped   = 0;   // instances over kMaxInstances that were not uploaded (0 in a healthy scene)
         uint32_t trianglesRendered  = 0;
         uint32_t pipelineChanges    = 0;
         uint32_t materialChanges    = 0;
@@ -136,6 +169,7 @@ namespace DXEngine
         uint32_t shadowLightsDropped = 0;  // lights that wanted shadows but were over budget / did not fit the atlas
         uint32_t shadowViews         = 0;  // depth renders this frame (cascades + spot views + point faces)
         uint32_t shadowCasterDraws   = 0;  // draw calls of the shadow pass                    (written by ShadowPass)
+        uint32_t shadowCasterInstances = 0;// casters those draws drew (one caster is drawn once per view that sees it)
         uint32_t depthPrepassDraws   = 0;  // draw calls of the depth pre-pass                 (written by DepthPrepass)
 
         void Reset() { *this = RenderStatistics{}; }
@@ -145,9 +179,12 @@ namespace DXEngine
             std::ostringstream oss;
             oss << "Renderer stats:\n"
                 << "  submitted " << objectsSubmitted << ", culled " << objectsCulled << "\n"
-                << "  draw calls " << drawCalls << ", triangles " << trianglesRendered << "\n"
+                << "  draw calls " << drawCalls << " (" << instancesDrawn << " objects, " << instancedDraws << " instanced)"
+                << ", triangles " << trianglesRendered << "\n"
                 << "  pipeline changes " << pipelineChanges
                 << ", material changes " << materialChanges << "\n";
+            if (instancesDropped)
+                oss << "  " << instancesDropped << " instances DROPPED: over the instance limit\n";
             if (depthPrepassDraws)
                 oss << "  depth pre-pass: " << depthPrepassDraws << " draws\n";
             oss
@@ -157,7 +194,7 @@ namespace DXEngine
             if (shadowViews || shadowLightsDropped)
             {
                 oss << "  shadows: " << shadowedDirectional << " directional, " << shadowedLocal << " local, "
-                    << shadowViews << " views, " << shadowCasterDraws << " caster draws";
+                    << shadowViews << " views, " << shadowCasterDraws << " caster draws (" << shadowCasterInstances << " casters)";
                 if (shadowLightsDropped) oss << " (" << shadowLightsDropped << " lights DROPPED: over budget / atlas full)";
                 oss << "\n";
             }

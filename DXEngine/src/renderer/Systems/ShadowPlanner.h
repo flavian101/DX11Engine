@@ -22,8 +22,10 @@ namespace DXEngine
     //                            to minTileResolution), then the light is dropped and counted in shadowLightsDropped.
     //   4. casters             : the opaque casters are extracted ONCE (SceneExtraction::ExtractShadowCasters), then each
     //                            view keeps the indices of the ones that can reach it.
+    //   5. draws               : each view's casters are grouped into instanced draws (BuildDraws) and their matrices
+    //                            written to ShadowFrame::instances, so ShadowPass issues one draw per run of identical casters.
     //
-    // Output: ShadowFrame::{casters, views, gpuViews, lights, atlasSize} and the shadow counters in `stats`.
+    // Output: ShadowFrame::{casters, instances, views, gpuViews, lights, atlasSize} and the shadow counters in `stats`.
     // The caller (ShadowSystem) uploads gpuViews and sets the GPU pointers.
     // ==================================================================
     class ShadowPlanner
@@ -31,6 +33,9 @@ namespace DXEngine
     public:
         void Plan(Scene* scene, const ExtractionCamera& camera, const ShadowSettings& settings,
                   const SceneExtraction& extraction, ShadowFrame& out, RenderStatistics& stats);
+
+        // Fills ShadowFrame::instances and every view's `draws` from its `casters` lists (pure; public so tests can call it).
+        static void BuildDraws(ShadowFrame& frame);
 
     private:
         struct CullVolume

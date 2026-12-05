@@ -5,7 +5,7 @@
 #include "camera/Camera.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/shader/ShaderProgram.h"
-#include "renderer/ConstantBufferTypes.h"     // TransfomBufferData, BoneMatrixBuffer, BindSlot
+#include "renderer/ConstantBufferTypes.h"     // FrameConstants, DrawConstants, BoneMatrixBuffer, BindSlot
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 
@@ -18,13 +18,31 @@ namespace DXEngine
                   "SRV_Lights collides with the material texture slots (t0..t31)");
     static_assert(SRV_Lights < SRV_ClusterRanges && SRV_ClusterRanges < SRV_LightIndices, "engine-wide SRV slots are in order");
     static_assert(SRV_LightIndices < SRV_ShadowAtlas && SRV_ShadowAtlas < SRV_ShadowViews, "engine-wide SRV slots are in order");
+    static_assert(SRV_ShadowViews < SRV_Instances, "engine-wide SRV slots are in order");
 
     bool MeshDrawer::Initialize(FrameContext& ctx)
     {
         auto& cache = *ctx.services->resources;
-        m_TransformCB = cache.GetOrCreateConstantBuffer("Forward.Transform", sizeof(TransfomBufferData));
-        m_BoneCB      = cache.GetOrCreateConstantBuffer("Forward.Bones",     sizeof(BoneMatrixBuffer));
-        return m_TransformCB && m_BoneCB;
+        m_FrameCB = cache.GetOrCreateConstantBuffer("Forward.Frame", sizeof(FrameConstants));
+        m_DrawCB  = cache.GetOrCreateConstantBuffer("Forward.Draw",  sizeof(DrawConstants));
+        m_BoneCB  = cache.GetOrCreateConstantBuffer("Forward.Bones", sizeof(BoneMatrixBuffer));
+        return m_FrameCB && m_DrawCB && m_BoneCB;
+    }
+
+    void MeshDrawer::LoadCamera(FrameContext& ctx)
+    {
+        if (ctx.camera)
+        {
+            XMStoreFloat4x4(&m_View, ctx.camera->GetViewMatrix());
+            XMStoreFloat4x4(&m_Proj, ctx.camera->GetProjectionMatrix());
+            m_CameraPos = ctx.camera->GetPositionFloat3();
+        }
+        else
+        {
+            XMStoreFloat4x4(&m_View, XMMatrixIdentity());
+            XMStoreFloat4x4(&m_Proj, XMMatrixIdentity());
+            m_CameraPos = XMFLOAT3{ 0, 0, 0 };
+        }
     }
 
     void MeshDrawer::BeginPass(FrameContext& ctx)
@@ -34,21 +52,23 @@ namespace DXEngine
         m_LastMaterial = nullptr;
         m_LastMesh     = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
+        m_LastBones    = nullptr;
         m_Time         = ctx.totalTime;
         m_Kind         = DrawKind::Scene;
         m_ReceiveShadows = 1.0f;
+        m_InstanceLimit = ctx.instanceCount;
 
-        if (ctx.camera)
-        {
-            XMStoreFloat4x4(&m_View, ctx.camera->GetViewMatrix());
-            XMStoreFloat4x4(&m_Proj, ctx.camera->GetProjectionMatrix());
-            m_CameraPos = ctx.camera->GetPositionFloat3();
-        }
+        LoadCamera(ctx);
+        UploadFrameConstants();                        // once per pass: every draw of it reads the same b0
 
         // Bindings that stay the same for the whole pass are set ONCE here.
-        m_Cmd->SetConstantBuffer(m_TransformCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
-        m_Cmd->SetConstantBuffer(m_TransformCB.get(), CB_Transform, RHI::ShaderStage::Pixel);   // PS reads CameraPosition
-        m_Cmd->SetConstantBuffer(m_BoneCB.get(),      CB_Bones,     RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Pixel);   // PS reads View and CameraPosition
+        m_Cmd->SetConstantBuffer(m_DrawCB.get(),  CB_Draw,      RHI::ShaderStage::Vertex);  // instance base
+        m_Cmd->SetConstantBuffer(m_DrawCB.get(),  CB_Draw,      RHI::ShaderStage::Pixel);   // receive shadows
+        m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
+        // the world matrices of this view's objects. Null UNBINDS, so a frame without instances reads nothing stale.
+        m_Cmd->SetBuffer(ctx.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
 
         if (ctx.lightBuffer)
             m_Cmd->SetConstantBuffer(ctx.lightBuffer, CB_Scene_Lights, RHI::ShaderStage::Pixel);
@@ -96,6 +116,7 @@ namespace DXEngine
         m_LastMaterial = nullptr;
         m_LastMesh     = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
+        m_LastBones    = nullptr;
         m_Kind         = DrawKind::ShadowCaster;
         m_DepthBias    = depthBias;
         m_SlopeBias    = slopeBias;
@@ -104,18 +125,25 @@ namespace DXEngine
         m_Time         = ctx.totalTime;
         m_ReceiveShadows = 0.0f;
         m_CameraPos    = XMFLOAT3{ 0, 0, 0 };
+        m_InstanceLimit = ctx.shadows.instanceCount;
 
-        // the caster shader reads b0 (WVP, or View * Projection for skinned meshes) and b1 (bones): nothing else
-        m_Cmd->SetConstantBuffer(m_TransformCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
-        m_Cmd->SetConstantBuffer(m_BoneCB.get(),      CB_Bones,     RHI::ShaderStage::Vertex);
+        // the caster shader reads b0 (ViewProjection), b8 (instance base), the shadow instance buffer and b1 (bones): nothing else
+        XMStoreFloat4x4(&m_View, XMMatrixIdentity());
+        XMStoreFloat4x4(&m_Proj, XMMatrixIdentity());
+        UploadFrameConstants();                        // SetDepthViewProj replaces it for every view
+        m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_DrawCB.get(),  CB_Draw,      RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
+        m_Cmd->SetBuffer(ctx.shadows.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
     }
 
     void MeshDrawer::SetDepthViewProj(const XMFLOAT4X4& lightViewProj)
     {
-        // The vertex shaders compute WVP = World * View * Projection (skinned meshes too: World is their Animator's).
-        // Putting the light's matrix in View and the identity in Projection gives all of them the light's clip space.
+        // The vertex shaders compute clip = (local * World) * ViewProjection (skinned meshes too: World is their Animator's).
+        // Putting the light's matrix in View and the identity in Projection makes ViewProjection the light's clip space for all of them.
         m_View = lightViewProj;
         XMStoreFloat4x4(&m_Proj, XMMatrixIdentity());
+        UploadFrameConstants();                        // once per VIEW, not per caster
     }
 
     RHI::IPipeline* MeshDrawer::DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull)
@@ -138,13 +166,15 @@ namespace DXEngine
         return m_DepthPipeline;
     }
 
-    bool MeshDrawer::DrawDepth(FrameContext& ctx, const DrawItem& item)
+    bool MeshDrawer::DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t firstInstance, uint32_t instanceCount)
     {
-        if (!item.mesh || !m_Cmd) return false;
+        if (!caster.mesh || !m_Cmd) return false;
+        instanceCount = ClipInstanceCount(firstInstance, instanceCount, m_InstanceLimit);
+        if (instanceCount == 0) return false;
 
         // double-sided materials (cull none) cast from both faces; everything else is drawn the way the camera sees it
-        const RHI::CullMode cull = item.material ? item.material->GetCullMode() : RHI::CullMode::Back;
-        RHI::IPipeline* pipeline = DepthPipelineFor(ctx, *item.mesh, cull);
+        const RHI::CullMode cull = caster.material ? caster.material->GetCullMode() : RHI::CullMode::Back;
+        RHI::IPipeline* pipeline = DepthPipelineFor(ctx, *caster.mesh, cull);
         if (!pipeline) return false;
 
         if (pipeline != m_LastPipeline)
@@ -153,16 +183,9 @@ namespace DXEngine
             m_LastPipeline = pipeline;
         }
 
-        SubmitGeometry(ctx, item);
+        UploadBonesFor(*caster.mesh, caster.boneMatrices);
+        IssueDraw(ctx, *caster.mesh, caster.submeshIndex, firstInstance, instanceCount);
         return true;
-    }
-
-    void MeshDrawer::SubmitGeometry(FrameContext& ctx, const DrawItem& item)
-    {
-        UploadBonesFor(item);
-
-        UploadTransform(item.world);
-        IssueDraw(ctx, *item.mesh, item.submeshIndex);
     }
 
     // ------------------------------------------------------------------
@@ -175,23 +198,23 @@ namespace DXEngine
         m_LastMaterial = nullptr;
         m_LastMesh     = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
+        m_LastBones    = nullptr;
         m_Kind         = DrawKind::Prepass;
         m_Time         = ctx.totalTime;
         m_ReceiveShadows = 0.0f;
+        m_InstanceLimit = ctx.instanceCount;
         m_PrepassMaterial = nullptr;
         m_PrepassMesh     = nullptr;
         m_PrepassPipeline = nullptr;
 
         // the colour pass uploads exactly these matrices: the same inputs to the same vertex shader give the same depth
-        if (ctx.camera)
-        {
-            XMStoreFloat4x4(&m_View, ctx.camera->GetViewMatrix());
-            XMStoreFloat4x4(&m_Proj, ctx.camera->GetProjectionMatrix());
-            m_CameraPos = ctx.camera->GetPositionFloat3();
-        }
+        LoadCamera(ctx);
+        UploadFrameConstants();
 
-        m_Cmd->SetConstantBuffer(m_TransformCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
-        m_Cmd->SetConstantBuffer(m_BoneCB.get(),      CB_Bones,     RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_DrawCB.get(),  CB_Draw,      RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
+        m_Cmd->SetBuffer(ctx.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
     }
 
     RHI::IPipeline* MeshDrawer::PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material)
@@ -213,6 +236,8 @@ namespace DXEngine
     bool MeshDrawer::DrawPrepass(FrameContext& ctx, const DrawItem& item)
     {
         if (!item.mesh || !item.material || !m_Cmd) return false;
+        const uint32_t instanceCount = ClipInstanceCount(item.firstInstance, item.instanceCount, m_InstanceLimit);
+        if (instanceCount == 0) return false;            // its instances were not uploaded: the colour pass skips it too
 
         RHI::IPipeline* pipeline = PrepassPipelineFor(ctx, *item.mesh, *item.material);
         if (!pipeline) return false;
@@ -223,7 +248,8 @@ namespace DXEngine
             m_LastPipeline = pipeline;
         }
 
-        SubmitGeometry(ctx, item);
+        UploadBonesFor(*item.mesh, item.boneMatrices);
+        IssueDraw(ctx, *item.mesh, item.submeshIndex, item.firstInstance, instanceCount);
         return true;
     }
 
@@ -232,12 +258,14 @@ namespace DXEngine
     {
         if (!item.mesh || !item.material || !m_Cmd) return;
 
+        // instances past the uploaded range read nothing valid: draw only the ones that exist (none = skip the draw)
+        const uint32_t instanceCount = ClipInstanceCount(item.firstInstance, item.instanceCount, m_InstanceLimit);
+        if (instanceCount == 0) return;
+
         m_ReceiveShadows = item.receivesShadows ? 1.0f : 0.0f;
 
-        UploadBonesFor(item);
-
-        UploadTransform(item.world);
-        DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.depthPrepassed);
+        UploadBonesFor(*item.mesh, item.boneMatrices);
+        DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.depthPrepassed, item.firstInstance, instanceCount);
     }
 
     // The shader variant of a material on a mesh: the colour pass and the depth pre-pass must pick the SAME program, so
@@ -258,7 +286,8 @@ namespace DXEngine
         return program;
     }
 
-    void MeshDrawer::DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, bool afterPrepass)
+    void MeshDrawer::DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex,
+                              bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount)
     {
         auto& svc = *ctx.services;
 
@@ -285,38 +314,46 @@ namespace DXEngine
         }
 
         // 3) geometry
-        IssueDraw(ctx, mesh, submeshIndex);
+        IssueDraw(ctx, mesh, submeshIndex, firstInstance, instanceCount);
     }
 
     // ------------------------------------------------------------------
-    void MeshDrawer::UploadTransform(const XMFLOAT4X4& worldF)
+    void MeshDrawer::UploadFrameConstants()
     {
-        const XMMATRIX world = XMLoadFloat4x4(&worldF);
-        const XMMATRIX view  = XMLoadFloat4x4(&m_View);
-        const XMMATRIX proj  = XMLoadFloat4x4(&m_Proj);
+        const XMMATRIX view = XMLoadFloat4x4(&m_View);
+        const XMMATRIX proj = XMLoadFloat4x4(&m_Proj);
 
         // C++ (DirectXMath) is row-vector; HLSL cbuffers default to column-major -> transpose on upload.
-        TransfomBufferData cb;
-        cb.WVP        = XMMatrixTranspose(world * view * proj);
-        cb.Model      = XMMatrixTranspose(world);
-        cb.View       = XMMatrixTranspose(view);
-        cb.Projection = XMMatrixTranspose(proj);
+        FrameConstants cb;
+        cb.View           = XMMatrixTranspose(view);
+        cb.Projection     = XMMatrixTranspose(proj);
+        cb.ViewProjection = XMMatrixTranspose(view * proj);
         cb.cameraPosition = m_CameraPos;
-        cb.time       = m_Time;
-        cb.receiveShadows = m_ReceiveShadows;
-        cb.padding[0] = cb.padding[1] = cb.padding[2] = 0.0f;
-        m_TransformCB->Update(&cb, sizeof(cb), 0);
+        cb.time           = m_Time;
+        m_FrameCB->Update(&cb, sizeof(cb), 0);
     }
 
-    void MeshDrawer::UploadBonesFor(const DrawItem& item)
+    void MeshDrawer::UploadDrawConstants(uint32_t instanceBase)
     {
-        if (item.IsSkinned())
+        DrawConstants cb;
+        cb.instanceBase   = instanceBase;
+        cb.receiveShadows = m_ReceiveShadows;
+        cb.padding[0] = cb.padding[1] = 0.0f;
+        m_DrawCB->Update(&cb, sizeof(cb), 0);
+    }
+
+    void MeshDrawer::UploadBonesFor(const Mesh& mesh, const std::vector<XMFLOAT4X4>* bones)
+    {
+        if (bones && !bones->empty())
         {
-            UploadBones(item);
+            if (bones == m_LastBones) return;                    // b1 already holds this pose (same character, next submesh)
+            UploadBones(*bones);
+            m_LastBones = bones;
+            m_BonesAreIdentity = false;
             return;
         }
 
-        const auto& resource = item.mesh ? item.mesh->GetResource() : nullptr;
+        const auto& resource = mesh.GetResource();
         if (!resource || !resource->GetVertexData() ||
             !resource->GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::BlendWeights))
             return;                                              // a static mesh: its shader never reads b1
@@ -329,17 +366,17 @@ namespace DXEngine
         for (size_t i = 0; i < 128; ++i) data.boneMatrices[i] = identity;
         m_BoneCB->Update(&data, sizeof(data), 0);
         m_BonesAreIdentity = true;
+        m_LastBones = nullptr;
     }
 
-    void MeshDrawer::UploadBones(const DrawItem& item)
+    void MeshDrawer::UploadBones(const std::vector<XMFLOAT4X4>& bones)
     {
-        m_BonesAreIdentity = false;
         BoneMatrixBuffer data;
         XMFLOAT4X4 identity;
         XMStoreFloat4x4(&identity, XMMatrixIdentity());
 
-        const size_t n = std::min<size_t>(item.boneMatrices->size(), 128);
-        for (size_t i = 0; i < n; ++i)   data.boneMatrices[i] = (*item.boneMatrices)[i];   // already GPU-ready (AnimationEvaluator)
+        const size_t n = std::min<size_t>(bones.size(), 128);
+        for (size_t i = 0; i < n; ++i)   data.boneMatrices[i] = bones[i];   // already GPU-ready (AnimationEvaluator)
         for (size_t i = n; i < 128; ++i) data.boneMatrices[i] = identity;
 
         m_BoneCB->Update(&data, sizeof(data), 0);
@@ -363,7 +400,7 @@ namespace DXEngine
                 m_Cmd->SetTexture(textures[slot].get(), slot, RHI::ShaderStage::Pixel);
     }
 
-    void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex)
+    void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t firstInstance, uint32_t instanceCount)
     {
         if (&mesh != m_LastMesh)
         {
@@ -371,6 +408,11 @@ namespace DXEngine
             m_LastMesh = &mesh;
         }
         if (!mesh.GetBuffers().IsValid()) return;   // upload failed: skip instead of drawing garbage
+        if (instanceCount == 0) return;
+
+        // The only per-draw constant upload. SV_InstanceID counts from 0 in every draw, so the shader adds the base
+        // itself and startInstance stays 0.
+        UploadDrawConstants(firstInstance);
 
         const MeshResource& res = *mesh.GetResource();
 
@@ -385,22 +427,31 @@ namespace DXEngine
                 start = sm.indexStart;
                 count = sm.indexCount;              // submesh indices are absolute -> baseVertex 0
             }
-            m_Cmd->DrawIndexed(count, start, 0);
-            if (m_Kind == DrawKind::Scene) ctx.stats.trianglesRendered += count / 3;
+            m_Cmd->DrawIndexedInstanced(count, instanceCount, start, 0, 0);
+            if (m_Kind == DrawKind::Scene) ctx.stats.trianglesRendered += (count / 3) * instanceCount;
         }
         else
         {
             const uint32_t vertices = static_cast<uint32_t>(res.GetVertexData()->GetVertexCount());
-            m_Cmd->Draw(vertices, 0);
-            if (m_Kind == DrawKind::Scene) ctx.stats.trianglesRendered += vertices / 3;
+            m_Cmd->DrawInstanced(vertices, instanceCount, 0, 0);
+            if (m_Kind == DrawKind::Scene) ctx.stats.trianglesRendered += (vertices / 3) * instanceCount;
         }
         // shadow caster and pre-pass draws are their own numbers: they are not scene draw calls, and adding them would
         // hide what the scene itself costs
         switch (m_Kind)
         {
-        case DrawKind::ShadowCaster: ++ctx.stats.shadowCasterDraws; break;
-        case DrawKind::Prepass:      ++ctx.stats.depthPrepassDraws; break;
-        default:                     ++ctx.stats.drawCalls;         break;
+        case DrawKind::ShadowCaster:
+            ++ctx.stats.shadowCasterDraws;
+            ctx.stats.shadowCasterInstances += instanceCount;
+            break;
+        case DrawKind::Prepass:
+            ++ctx.stats.depthPrepassDraws;
+            break;
+        default:
+            ++ctx.stats.drawCalls;
+            ctx.stats.instancesDrawn += instanceCount;
+            if (instanceCount > 1) ++ctx.stats.instancedDraws;
+            break;
         }
     }
 }

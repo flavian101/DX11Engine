@@ -1,4 +1,4 @@
-// Renderer-side logic that needs no GPU: scene extraction (culling, routing, sorting, material resolution).
+// Renderer-side logic that needs no GPU: scene extraction (culling, routing, sorting, instancing, material resolution).
 // (Light packing has its own tests: light_tests.cpp.) Uses the real Mesh / Material / Scene classes; meshes are created without a device.
 #include "renderer/Core/SceneTarget.h"
 #include "renderer/Systems/SceneExtraction.h"
@@ -63,6 +63,12 @@ static Result Run(Scene& scene, const ExtractionCamera& cam, const SceneExtracti
     return r;
 }
 
+// The world matrix of instance `k` of a draw (matrices live in BatchQueue::instances, not in the DrawItem).
+static const XMFLOAT4X4& WorldOf(const BatchQueue& q, const DrawItem& d, uint32_t k = 0)
+{
+    return q.instances[d.firstInstance + k].world;
+}
+
 // ------------------------------------------------------------ extraction
 static void TestCulling()
 {
@@ -112,7 +118,9 @@ static void TestSkyRoutingAndFollowing()
     const XMFLOAT3 eye{ 3, 4, 5 };
     auto r = Run(scene, MakeCamera(eye, { 3, 4, 100 }));
     CHECK(r.q.background.size() == 1 && r.q.opaque.empty());             // never culled, though "far away"
-    CHECK(Near(r.q.background[0].world._41, 3) && Near(r.q.background[0].world._42, 4) && Near(r.q.background[0].world._43, 5));
+    const XMFLOAT4X4& skyWorld = WorldOf(r.q, r.q.background[0]);
+    CHECK(Near(skyWorld._41, 3) && Near(skyWorld._42, 4) && Near(skyWorld._43, 5));
+    CHECK(r.q.background[0].instanceCount == 1);
 }
 
 static void TestTransparentAndOpaqueOrdering()
@@ -132,8 +140,9 @@ static void TestTransparentAndOpaqueOrdering()
     CHECK(r.q.transparent[0].distanceToCamera > r.q.transparent[1].distanceToCamera &&
           r.q.transparent[1].distanceToCamera > r.q.transparent[2].distanceToCamera);   // far to near
 
-    CHECK(r.q.opaque.size() == 4);
-    // opaque items that share a material are adjacent (fewer state changes)
+    // four objects, but a and b each become ONE instanced draw (same mesh + material)
+    CHECK(BatchQueue::CountInstances(r.q.opaque) == 4 && r.q.opaque.size() == 2);
+    // opaque draws that share a material are adjacent (fewer state changes)
     int changes = 0;
     for (size_t i = 1; i < r.q.opaque.size(); ++i) if (r.q.opaque[i].material != r.q.opaque[i - 1].material) ++changes;
     CHECK(changes == 1);
@@ -261,18 +270,19 @@ static void TestSkinnedMeshDrawsInTheAnimatorsSpace()
     int skinned = 0, plain = 0;
     for (auto& i : r.q.opaque)
     {
-        if (i.IsSkinned()) { ++skinned; CHECK(Near(i.world._41, 5) && Near(i.world._42, 0) && Near(i.world._43, 0)); }   // the rig's, not (5,2,0)
-        else               { ++plain;   CHECK(Near(i.world._41, 0) && Near(i.world._42, 0) && Near(i.world._43, 3)); }   // its own
+        const XMFLOAT4X4& w = WorldOf(r.q, i);
+        if (i.IsSkinned()) { ++skinned; CHECK(Near(w._41, 5) && Near(w._42, 0) && Near(w._43, 0)); }   // the rig's, not (5,2,0)
+        else               { ++plain;   CHECK(Near(w._41, 0) && Near(w._42, 0) && Near(w._43, 3)); }   // its own
     }
     CHECK(skinned == 1 && plain == 1);
 
     rig.Get<TransformComponent>().position = { -4, 1, 2 };                     // move the character
     r = Run(scene, cam);
     for (auto& i : r.q.opaque)
-        if (i.IsSkinned()) CHECK(Near(i.world._41, -4) && Near(i.world._42, 1) && Near(i.world._43, 2));
+        if (i.IsSkinned()) CHECK(Near(WorldOf(r.q, i)._41, -4) && Near(WorldOf(r.q, i)._42, 1) && Near(WorldOf(r.q, i)._43, 2));
 
     // the shadow pass draws the same thing in the same place
-    std::vector<DrawItem> items; std::vector<DirectX::BoundingSphere> bounds;
+    std::vector<ShadowCaster> items; std::vector<DirectX::BoundingSphere> bounds;
     SceneExtraction().ExtractShadowCasters(scene, items, bounds);
     int shadowSkinned = 0;
     for (size_t k = 0; k < items.size(); ++k)
@@ -289,14 +299,201 @@ static void TestExtractionReusesCapacity()
 {
     Scene scene;
     auto mesh = MakeCube(); auto material = MakeMaterial("lit");
-    for (int i = 0; i < 50; ++i) AddMesh(scene, "n", { float(i % 5), 0, float(i / 5) }, mesh, material);
+    auto other = MakeMaterial("other");
+    for (int i = 0; i < 50; ++i) AddMesh(scene, "n", { float(i % 5), 0, float(i / 5) }, mesh, i % 2 ? material : other);
     BatchQueue q; RenderStatistics st; SceneExtraction ex;
     TransformSystem::Update(scene);
     ex.Extract(scene, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }), q, st);
-    const size_t cap = q.opaque.capacity();
+    const size_t drawCap = q.opaque.capacity(), instanceCap = q.instances.capacity();
+    CHECK(q.opaque.size() == 2 && q.instances.size() == 50);
     st.Reset();
     ex.Extract(scene, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }), q, st);
-    CHECK(q.opaque.capacity() == cap && q.opaque.size() == 50);
+    CHECK(q.opaque.capacity() == drawCap && q.instances.capacity() == instanceCap);
+    CHECK(q.opaque.size() == 2 && q.instances.size() == 50);
+}
+
+// ------------------------------------------------------------ instancing (C4 / C5)
+// Identical static opaque objects become ONE draw of N instances; the matrices are in the instance list, in the order the
+// vertex shader reads them (nearest first).
+static void TestIdenticalObjectsBecomeOneInstancedDraw()
+{
+    Scene scene;
+    auto mesh = MakeCube(); auto material = MakeMaterial("lit");
+    for (int i = 0; i < 20; ++i)
+        AddMesh(scene, "n", { (float(i) - 10.0f) * 0.25f, 0, float((i * 7) % 20) }, mesh, material);   // scrambled depth order, all in view
+    const ExtractionCamera cam = MakeCamera({ 0, 0, -10 }, { 0, 0, 0 });
+    auto r = Run(scene, cam);
+
+    CHECK(r.q.opaque.size() == 1);
+    const DrawItem& d = r.q.opaque[0];
+    CHECK(d.instanceCount == 20 && d.firstInstance == 0 && r.q.instances.size() == 20);
+    CHECK(r.stats.objectsSubmitted == 20);
+
+    // every entity's matrix is in the list, nearest first (so the draw's own distance is the nearest one)
+    std::set<int> xs;
+    float last = -1.0f;
+    for (uint32_t k = 0; k < d.instanceCount; ++k)
+    {
+        const XMFLOAT4X4& w = WorldOf(r.q, d, k);
+        xs.insert(int(std::lround(w._41 * 4.0f)));
+        const float dx = w._41 - cam.position.x, dy = w._42 - cam.position.y, dz = w._43 - cam.position.z;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        CHECK(dist >= last - 1e-3f);
+        last = dist;
+    }
+    CHECK(xs.size() == 20);
+    const XMFLOAT4X4& first = WorldOf(r.q, d, 0);
+    CHECK(Near(d.distanceToCamera, std::sqrt((first._41 - cam.position.x) * (first._41 - cam.position.x) +
+                                             (first._42 - cam.position.y) * (first._42 - cam.position.y) +
+                                             (first._43 - cam.position.z) * (first._43 - cam.position.z)), 1e-2f));
+}
+
+// The roadmap's exit criterion for C5 (the CPU half; the GPU half is in the manual checklist): 10 000 identical cubes
+// are a handful of draw calls, not 10 000.
+static void TestTenThousandCubesAreAHandfulOfDraws()
+{
+    Scene scene;
+    auto mesh = MakeCube(); auto material = MakeMaterial("lit");
+    for (int i = 0; i < 10000; ++i)
+        AddMesh(scene, "cube", { float(i % 100) * 3.0f, 0, float(i / 100) * 3.0f }, mesh, material);
+    SceneExtraction ex;
+    ExtractionConfig cfg; cfg.frustumCulling = false;          // all 10 000 are drawn: the worst case for the old path
+    ex.SetConfig(cfg);
+    auto r = Run(scene, MakeCamera({ 150, 50, -50 }, { 150, 0, 150 }), ex);
+
+    CHECK(r.q.opaque.size() == 1 && r.q.opaque[0].instanceCount == 10000);
+    CHECK(BatchQueue::CountInstances(r.q.opaque) == 10000 && r.q.instances.size() == 10000);
+    CHECK(r.stats.objectsSubmitted == 10000 && r.stats.objectsCulled == 0);
+}
+
+// Only the objects that survive culling are instanced.
+static void TestCullingRemovesInstances()
+{
+    Scene scene;
+    auto mesh = MakeCube(); auto material = MakeMaterial("lit");
+    for (int i = 0; i < 3; ++i) AddMesh(scene, "in",  { float(i), 0, 0 }, mesh, material);
+    AddMesh(scene, "behind", { 0, 0, -50 }, mesh, material);
+    AddMesh(scene, "side", { 500, 0, 0 }, mesh, material);
+    auto r = Run(scene, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }));
+    CHECK(r.q.opaque.size() == 1 && r.q.opaque[0].instanceCount == 3 && r.q.instances.size() == 3);
+    CHECK(r.stats.objectsSubmitted == 5 && r.stats.objectsCulled == 2);
+}
+
+// Anything that differs in mesh, material or receivesShadows is a different draw; what is equal is merged even when the
+// entities were created interleaved.
+static void TestInstancingSplitsWhatDiffers()
+{
+    Scene scene;
+    auto meshA = MakeCube(), meshB = MakeCube();
+    auto m1 = MakeMaterial("m1"), m2 = MakeMaterial("m2");
+    AddMesh(scene, "a1", { -3, 0, 0 }, meshA, m1);
+    AddMesh(scene, "b1", { -2, 0, 0 }, meshB, m1);            // other mesh
+    AddMesh(scene, "a2", { -1, 0, 0 }, meshA, m1);
+    AddMesh(scene, "c1", {  0, 0, 0 }, meshA, m2);            // other material
+    AddMesh(scene, "a3", {  1, 0, 0 }, meshA, m1);
+    Entity noShadow = AddMesh(scene, "d1", { 2, 0, 0 }, meshA, m1);
+    noShadow.Get<MeshRendererComponent>().receivesShadows = false;   // other draw constant (b8)
+    auto r = Run(scene, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }));
+
+    CHECK(r.q.opaque.size() == 4 && BatchQueue::CountInstances(r.q.opaque) == 6);
+    uint32_t a1 = 0, a1NoShadow = 0, b = 0, c = 0;
+    for (const DrawItem& d : r.q.opaque)
+    {
+        if (d.mesh == meshA && d.material == m1) (d.receivesShadows ? a1 : a1NoShadow) += d.instanceCount;
+        else if (d.mesh == meshB) b += d.instanceCount;
+        else if (d.material == m2) c += d.instanceCount;
+    }
+    CHECK(a1 == 3 && a1NoShadow == 1 && b == 1 && c == 1);
+    // the instance list has exactly one entry per drawn object, and the ranges of the draws tile it without overlap
+    CHECK(r.q.instances.size() == 6);
+    uint32_t covered = 0;
+    for (const DrawItem& d : r.q.opaque) covered += d.instanceCount;
+    CHECK(covered == r.q.instances.size());
+}
+
+// Transparent objects keep their far-to-near order (a merged draw could not), skinned ones carry their own pose.
+static void TestTransparentAndSkinnedAreNeverMerged()
+{
+    Scene scene;
+    auto mesh = MakeCube();
+    auto glass = MakeMaterial("glass", true);
+    for (int i = 0; i < 4; ++i) AddMesh(scene, "g", { 0, 0, float(i * 5) }, mesh, glass);
+    auto r = Run(scene, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }));
+    CHECK(r.q.transparent.size() == 4 && r.q.instances.size() == 4);
+    for (size_t i = 0; i < r.q.transparent.size(); ++i)
+    {
+        CHECK(r.q.transparent[i].instanceCount == 1);
+        CHECK(Near(WorldOf(r.q, r.q.transparent[i])._43, float((3 - int(i)) * 5)));   // far first, and the matrix belongs to its draw
+    }
+
+    Scene rigs;
+    auto body = MakeCube(); auto material = MakeMaterial("lit");
+    for (int i = 0; i < 2; ++i)
+    {
+        Entity rig = rigs.CreateEntity("rig");
+        rig.Get<TransformComponent>().position = { float(i) * 3.0f, 0, 0 };
+        rig.Add<AnimatorComponent>().boneMatrices.assign(4, TransformComponent::Identity());
+        Entity skinnedEntity = AddMesh(rigs, "body", { 0, 0, 0 }, body, material, rig);   // the SAME mesh + material twice
+        skinnedEntity.Add<SkinnedMeshComponent>();
+    }
+    auto sr = Run(rigs, MakeCamera({ 0, 0, -10 }, { 0, 0, 0 }));
+    CHECK(sr.q.opaque.size() == 2);
+    for (const DrawItem& d : sr.q.opaque) CHECK(d.IsSkinned() && d.instanceCount == 1);
+    CHECK(sr.q.instances.size() == 2);
+}
+
+// C4: a DrawItem used to be built (two shared_ptr copies) for every object. Now it is built once per DRAW, so a thousand
+// objects add one reference to the mesh and one to the material, not a thousand.
+static void TestReferenceCountsAreTouchedOncePerDraw()
+{
+    Scene scene;
+    auto mesh = MakeCube(); auto material = MakeMaterial("lit");
+    for (int i = 0; i < 1000; ++i) AddMesh(scene, "n", { float(i % 40), 0, float(i / 40) }, mesh, material);
+    SceneExtraction ex;
+    ExtractionConfig cfg; cfg.frustumCulling = false;
+    ex.SetConfig(cfg);
+
+    const long meshRefs = mesh.use_count(), materialRefs = material.use_count();
+    BatchQueue q; RenderStatistics st;
+    TransformSystem::Update(scene);
+    ex.Extract(scene, MakeCamera({ 20, 20, -20 }, { 20, 0, 12 }), q, st);
+    CHECK(q.opaque.size() == 1 && q.opaque[0].instanceCount == 1000);
+    CHECK(mesh.use_count() == meshRefs + 1 && material.use_count() == materialRefs + 1);
+    q.Clear();
+    CHECK(mesh.use_count() == meshRefs && material.use_count() == materialRefs);       // and the queue lets go of them
+}
+
+// Shadow casters are sorted by (mesh, submesh, cull mode) so ShadowPlanner can merge neighbours.
+static void TestShadowCastersAreGroupedForInstancing()
+{
+    Scene scene;
+    auto meshA = MakeCube(), meshB = MakeCube();
+    auto back = MakeMaterial("back"), none = MakeMaterial("none");
+    none->SetCullMode(RHI::CullMode::None);
+    AddMesh(scene, "a1", { 0, 0, 0 }, meshA, back); AddMesh(scene, "b1", { 1, 0, 0 }, meshB, back);
+    AddMesh(scene, "a2", { 2, 0, 0 }, meshA, none); AddMesh(scene, "b2", { 3, 0, 0 }, meshB, back);
+    AddMesh(scene, "a3", { 4, 0, 0 }, meshA, back);
+    TransformSystem::Update(scene);
+
+    std::vector<ShadowCaster> items; std::vector<DirectX::BoundingSphere> bounds;
+    SceneExtraction().ExtractShadowCasters(scene, items, bounds);
+    CHECK(items.size() == 5 && bounds.size() == 5);
+
+    // runs of (mesh, cull) never reappear later in the list
+    std::set<std::pair<const Mesh*, int>> seen;
+    const Mesh* lastMesh = nullptr; int lastCull = -1;
+    for (const ShadowCaster& c : items)
+    {
+        const int cull = int(c.material->GetCullMode());
+        if (c.mesh != lastMesh || cull != lastCull)
+        {
+            CHECK(seen.insert({ c.mesh, cull }).second);
+            lastMesh = c.mesh; lastCull = cull;
+        }
+    }
+    CHECK(seen.size() == 3);                                   // (A, back), (A, none), (B, back)
+    for (size_t k = 0; k < items.size(); ++k)                  // bounds still travel with their caster
+        CHECK(Near(bounds[k].Center.x, items[k].world._41, 1e-3f));
 }
 
 // ------------------------------------------------------------ scene target (the editor's viewport texture)
@@ -576,6 +773,13 @@ int main()
         { "extraction: skinned bones optional and safe",       TestSkinnedBonesAreOptionalAndSafe },
         { "extraction: skinned mesh is drawn in the animator's space", TestSkinnedMeshDrawsInTheAnimatorsSpace },
         { "extraction: no per-frame reallocation",             TestExtractionReusesCapacity },
+        { "instancing: identical objects are one draw",        TestIdenticalObjectsBecomeOneInstancedDraw },
+        { "instancing: 10 000 cubes are a handful of draws",   TestTenThousandCubesAreAHandfulOfDraws },
+        { "instancing: culling removes instances",             TestCullingRemovesInstances },
+        { "instancing: splits what differs, merges the rest",  TestInstancingSplitsWhatDiffers },
+        { "instancing: transparent and skinned never merge",   TestTransparentAndSkinnedAreNeverMerged },
+        { "instancing: one reference count per draw, not per object", TestReferenceCountsAreTouchedOncePerDraw },
+        { "instancing: shadow casters are grouped by mesh + cull mode", TestShadowCastersAreGroupedForInstancing },
         { "scene target: size resolution",                     TestSceneTargetSize },
         { "mesh: primitives carry tangents (normal maps work)", TestPrimitivesHaveTangents },
         { "mesh: cylinder uses every vertex, caps are flat", TestCylinderVerticesAndCaps },

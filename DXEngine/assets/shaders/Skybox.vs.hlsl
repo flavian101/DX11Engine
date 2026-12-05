@@ -3,6 +3,7 @@
 struct SkyboxVertexInput
 {
     float3 position : POSITION;
+    uint instanceId : SV_InstanceID;
 #if HAS_NORMAL_ATTRIBUTE
     float3 normal : NORMAL;
 #endif
@@ -22,7 +23,7 @@ SkyboxVertexOutput main(SkyboxVertexInput input)
     SkyboxVertexOutput output;
     
     // Transform vertex to clip space
-    output.position = mul(float4(input.position, 1.0f), WVP);
+    output.position = mul(mul(float4(input.position, 1.0f), LoadWorldMatrix(input.instanceId)), ViewProjection);
     
     // Use local position as texture coordinates for cubemap sampling
     output.texCoord = input.position;

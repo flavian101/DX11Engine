@@ -15,6 +15,15 @@ namespace DXEngine
     // ------------------------------------------------------------------
     // ONE depth render of the shadow pass: a rectangle (tile) of the atlas plus the casters that touch it.
     // ------------------------------------------------------------------
+    // One draw of the shadow pass: `instanceCount` casters that share mesh, submesh and cull mode, whose world
+    // matrices are consecutive in ShadowFrame::instances. `caster` is the first of them and supplies mesh / material / bones.
+    struct ShadowDraw
+    {
+        uint32_t caster        = 0;     // index into ShadowFrame::casters
+        uint32_t firstInstance = 0;     // index into ShadowFrame::instances
+        uint32_t instanceCount = 1;
+    };
+
     struct ShadowView
     {
         enum class Kind : uint8_t { Cascade, Spot, PointFace };
@@ -24,6 +33,7 @@ namespace DXEngine
         DirectX::XMFLOAT4X4 viewProj;                       // world -> light clip, NOT transposed
         uint32_t            x = 0, y = 0, size = 0;         // the tile, in atlas pixels (square)
         std::vector<uint32_t> casters;                      // indices into ShadowFrame::casters
+        std::vector<ShadowDraw> draws;                      // the same casters, grouped into instanced draws (what ShadowPass draws)
     };
 
     // Where a light's shadow views are, so LightPacking can write them into the light buffers.
@@ -46,7 +56,8 @@ namespace DXEngine
     // ==================================================================
     struct ShadowFrame
     {
-        std::vector<DrawItem>      casters;      // each opaque shadow caster ONCE, however many views see it
+        std::vector<ShadowCaster>  casters;      // each opaque shadow caster ONCE, however many views see it
+        std::vector<InstanceGPU>   instances;    // the casters' matrices as the views draw them: every view's draws are consecutive runs
         std::vector<ShadowView>    views;
         std::vector<ShadowViewGPU> gpuViews;     // views[i] <-> gpuViews[i]
         ShadowLightTable           lights;
@@ -54,6 +65,8 @@ namespace DXEngine
 
         RHI::ITexture* atlas          = nullptr; // null when nothing was planned (shaders never read it then)
         RHI::IBuffer*  viewBuffer     = nullptr; // StructuredBuffer<ShadowView>, SRV_ShadowViews
+        RHI::IBuffer*  instanceBuffer = nullptr; // StructuredBuffer<InstanceData>, SRV_Instances while the shadow pass runs
+        uint32_t       instanceCount  = 0;       // elements of instanceBuffer that hold valid data (written by InstanceSystem)
         RHI::IBuffer*  constantBuffer = nullptr; // ShadowConstants, b5
 
         bool HasWork() const { return atlas && !views.empty(); }
@@ -61,11 +74,13 @@ namespace DXEngine
         void Clear()
         {
             casters.clear();
+            instances.clear();
             views.clear();
             gpuViews.clear();
             lights.clear();
             atlasSize = 0;
             atlas = nullptr; viewBuffer = nullptr; constantBuffer = nullptr;
+            instanceBuffer = nullptr; instanceCount = 0;
         }
     };
 }
