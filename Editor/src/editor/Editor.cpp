@@ -281,6 +281,11 @@ namespace DXEngine
         Notify("Play stopped: " + why);
     }
 
+    void Editor::ApplyEnvironment()
+    {
+        if (m_Ctx.scene) m_EnvironmentSync.Update(*m_Ctx.scene, Renderer::Get());
+    }
+
     void Editor::SetUiEnabled(bool enabled)
     {
         if (m_Enabled == enabled) return;
@@ -426,7 +431,7 @@ namespace DXEngine
         m_Inspector.OnImGui(m_Ctx, &m_ShowInspector);
         m_Viewport.OnImGui(m_Ctx, &m_ShowViewport);
         m_SecondView.OnImGui(m_Ctx, &m_ShowSecondView);
-        RendererPanel::OnImGui(&m_ShowRenderer);
+        RendererPanel::OnImGui(m_Ctx.scene, &m_EnvironmentSync, &m_ShowRenderer);
         m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden
         m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
         DrawShortcutsWindow();

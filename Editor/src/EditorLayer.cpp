@@ -178,6 +178,7 @@ void EditorLayer::OnUpdate(float dt)
 	AnimationSystem::Update(m_Scene, dt);             // advance animations (before transforms are derived)
 	TransformSystem::Update(m_Scene);                 // derive world matrices (only what changed); the renderer does not do it
 
+	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
 	Renderer::Get().BeginScene(m_CameraController->GetCamera());
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	Renderer::Get().EndScene();

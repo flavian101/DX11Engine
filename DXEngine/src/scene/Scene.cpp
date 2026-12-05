@@ -39,6 +39,7 @@ namespace DXEngine
     {
         m_Registry.clear();
         m_ByUuid.clear();
+        m_Environment = SceneEnvironment();
     }
 
     Entity Scene::CreateEntity(const std::string& name, Entity parent)

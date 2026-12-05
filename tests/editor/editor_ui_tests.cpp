@@ -14,6 +14,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
 #include "editor/RendererPanel.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
 #include "editor/ImGuizmoGizmo.h"
 #include "editor/ViewportMath.h"
 #include "editor/HierarchyPanel.h"
@@ -1118,17 +1119,30 @@ static void TestRendererPanel()
     Renderer::Get().SetEnvironment(RenderEnvironment());
     const RenderEnvironment before = Renderer::Get().GetEnvironment();
 
+    Scene scene;
+    EnvironmentSync sync;
     bool open = true;
     for (int i = 0; i < 4; ++i)
-        Frame([&] { RendererPanel::OnImGui(&open); });
-    // looking at the panel changes nothing
+        Frame([&] { RendererPanel::OnImGui(&scene, &sync, &open); });
+    // looking at the panel changes nothing: not the renderer, and not the scene (it is what gets saved)
     const RenderEnvironment after = Renderer::Get().GetEnvironment();
     CHECK(after.exposureEV == before.exposureEV && after.toneMapper == before.toneMapper && after.gamma == before.gamma && after.shadows.enabled == before.shadows.enabled &&
           after.shadows.cascadeCount == before.shadows.cascadeCount && after.lightCulling == before.lightCulling &&
           after.depthPrepass == before.depthPrepass);
+    CHECK(scene.GetEnvironment() == SceneEnvironment());
+
+    // a scene with a sky recipe is shown, not modified
+    SceneEnvironment recipe;
+    recipe.sky = SceneEnvironment::Sky::Procedural; recipe.sunElevation = 0.3f; recipe.exposureEV = 1.0f;
+    scene.SetEnvironment(recipe);
+    Frame([&] { RendererPanel::OnImGui(&scene, &sync, &open); });
+    CHECK(scene.GetEnvironment() == recipe);
+
+    // no scene, no sync: the panel still draws (the settings are then the renderer's alone)
+    Frame([&] { RendererPanel::OnImGui(nullptr, nullptr, &open); });
 
     open = false;
-    Frame([&] { RendererPanel::OnImGui(&open); });                              // closed: draws nothing, no crash
+    Frame([&] { RendererPanel::OnImGui(&scene, &sync, &open); });               // closed: draws nothing, no crash
 }
 
 // ------------------------------------------------------------ the hierarchy, used like a user would
