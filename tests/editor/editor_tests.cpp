@@ -929,6 +929,19 @@ static void TestSceneIO()
     const auto tooBig = SceneIO::ReadTextFile(huge, back);
     CHECK(!tooBig.ok && back.empty() && tooBig.error.find("not a scene file") != std::string::npos);
 
+    // backups: a copy next to the file, and an earlier backup is never overwritten
+    const std::string original = (dir / "keep.dxscene").generic_string();
+    CHECK(SceneIO::WriteTextFile(original, "version 1").ok);
+    const auto b1 = SceneIO::BackupFile(original);
+    CHECK(b1.ok && b1.backup == original + ".bak" && SceneIO::ReadTextFile(b1.backup, back).ok && back == "version 1");
+    CHECK(SceneIO::WriteTextFile(original, "version 2").ok);
+    const auto b2 = SceneIO::BackupFile(original);
+    CHECK(b2.ok && b2.backup == original + ".bak2" && SceneIO::ReadTextFile(b2.backup, back).ok && back == "version 2");
+    CHECK(SceneIO::ReadTextFile(b1.backup, back).ok && back == "version 1");                                        // the first one is untouched
+    const auto none = SceneIO::BackupFile((dir / "never_existed.dxscene").generic_string());
+    CHECK(none.ok && none.backup.empty());                                                                          // nothing to copy: not an error
+    CHECK(SceneIO::BackupFile("").ok);
+
     // the extension
     CHECK(SceneIO::WithSceneExtension("level") == "level.dxscene" && SceneIO::WithSceneExtension("dir/level") == "dir/level.dxscene");
     CHECK(SceneIO::WithSceneExtension("level.dxscene") == "level.dxscene" && SceneIO::WithSceneExtension("level.json") == "level.json");

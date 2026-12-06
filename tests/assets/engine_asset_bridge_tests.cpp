@@ -147,6 +147,51 @@ static void TestModelParts()
     CHECK(!bridge.ResolveMesh("model/models/horse.fbx#material/0"));
 }
 
+// "Unload (what is in the scene stays)" and Reimport replace the asset the scene's entities were made from. The entities keep
+// working, so a save must still be able to name their meshes: before, it dropped them (and the editor wrote that scene over the file).
+static void TestUnloadedAndReimportedModelsStayNameable()
+{
+    Fixture f; auto bridge = f.Bridge();
+    const std::string path = f.root + "/models/horse.fbx";
+    auto model = bridge.ResolveModel("models/horse.fbx");
+    CHECK(model && f.library.Count() == 1);
+    if (!model) return;
+    std::shared_ptr<Mesh> body = model->meshes[0].mesh, tail = model->meshes[1].mesh;
+    std::shared_ptr<Material> coat = model->materials[0];
+    std::shared_ptr<Skeleton> skeleton = model->skeleton;
+    model.reset();
+
+    // unload: the library forgets the model, the scene (here: these pointers) still holds its parts
+    CHECK(f.library.Remove(path) && f.library.Count() == 0 && !f.library.Retired().empty());
+    CHECK(bridge.NameMesh(*body) == "model/models/horse.fbx#mesh/0" && bridge.NameMesh(*tail) == "model/models/horse.fbx#mesh/1");
+    CHECK(bridge.NameMaterial(*coat) == "model/models/horse.fbx#material/0");
+    CHECK(bridge.NameModelOfSkeleton(*skeleton) == "models/horse.fbx");
+
+    // the name still resolves: the file is imported again (once) and the scene's instance gets the new asset's mesh
+    auto again = bridge.ResolveMesh(bridge.NameMesh(*body));
+    CHECK(again && again != body && f.imports == 2);
+
+    // a re-import replaces the asset in place: the first import's parts are retired, the new ones named from the library
+    const int importsBefore = f.imports;
+    CHECK(f.importer.Import(f.library, f.log, path, true).model && f.imports == importsBefore + 1);
+    CHECK(bridge.NameMesh(*again) == "model/models/horse.fbx#mesh/0");             // still alive in 'again' ...
+    std::shared_ptr<Mesh> current = f.library.Find(path)->asset->meshes[1].mesh;
+    CHECK(bridge.NameMesh(*current) == "model/models/horse.fbx#mesh/1");           // ... and the library's own
+    CHECK(bridge.NameMesh(*body) == "model/models/horse.fbx#mesh/0");              // the first import's mesh too: retired when it was unloaded
+
+    // nothing is kept alive by the table: when the scene lets go, the names go with it
+    std::weak_ptr<Mesh> watch = tail;
+    tail.reset();
+    CHECK(watch.expired());
+
+    // a scene saved after all that still holds its model instances
+    Scene scene;
+    Entity e = scene.CreateEntity("horse body");
+    { MeshRendererComponent r; r.mesh = body; e.Add<MeshRendererComponent>(r); }
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty() && saved.text.find("model/models/horse.fbx#mesh/0") != std::string::npos);
+}
+
 static void TestTextureNames()
 {
     Fixture f; auto bridge = f.Bridge();
@@ -278,6 +323,7 @@ int main()
     const Test tests[] = {
         { "generated meshes: name and rebuild",           TestGeneratedMeshes },
         { "model parts: import on demand, both ways",     TestModelParts },
+        { "unloaded / re-imported models stay nameable",  TestUnloadedAndReimportedModelsStayNameable },
         { "texture names (files, cube maps, no device)",  TestTextureNames },
         { "a scene through two bridges",                  TestSceneThroughTwoBridges },
         { "reuse: a live scene hands out its textures",   TestReuseTexturesOfALiveScene },

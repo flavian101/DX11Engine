@@ -111,6 +111,9 @@ namespace DXEngine
         void ApplyHistoryRequests();
         void ReportHistoryRefusal(const UndoHistory::Outcome& outcome);
         void SetUiEnabled(bool enabled);                // the editor's panels or the full-window scene (Play and Stop use it)
+        // The device assets are created on. m_Ctx.device is only set once the first frame is drawn, but a scene file is opened
+        // before that (OpenLastScene): falls back to the renderer's own device so that a model is imported then too.
+        std::shared_ptr<RHI::IGraphicsDevice> Device() const;
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
         void RememberScene(const std::string& path);      // the scene file changed: it is the starting scene next time

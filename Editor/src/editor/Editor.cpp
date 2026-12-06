@@ -27,7 +27,7 @@ namespace DXEngine
         m_Ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
         m_Prefs = LoadEditorPrefs();
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
-        m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return m_Ctx.device; }));
+        m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }));
 
         // Scene files: the real dialogs, the engine's asset bridge (names are relative to the working directory, where the editor
         // finds its assets), and the Assets panel's log for what saving and loading have to say.
@@ -43,10 +43,14 @@ namespace DXEngine
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
     }
 
+    std::shared_ptr<RHI::IGraphicsDevice> Editor::Device() const
+    {
+        return m_Ctx.device ? m_Ctx.device : Renderer::PrimaryDevice();
+    }
+
     std::unique_ptr<IAssetBridge> Editor::MakeBridge()
     {
-        auto device = m_Ctx.device ? m_Ctx.device : Renderer::PrimaryDevice();
-        return std::make_unique<EngineAssetBridge>(device, m_Ctx.models, m_Assets.Importer(), m_Assets.MutableLog(), ProjectRoot());
+        return std::make_unique<EngineAssetBridge>(Device(), m_Ctx.models, m_Assets.Importer(), m_Assets.MutableLog(), ProjectRoot());
     }
 
     std::string Editor::ProjectRoot() const

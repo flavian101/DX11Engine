@@ -619,6 +619,42 @@ static void TestSceneFileOpenPath()
     CHECK(!files.HasPending() && scene.EntityCount() == 1);
 }
 
+// A file that opens with problems (here: a model that cannot be imported, so its attachments are dropped) must not be overwritten
+// by the first save without a trace: the original is kept as .bak, once. A file that opened cleanly makes no backup.
+static void TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems()
+{
+    UiEnv ui;
+    EditorTheme::Apply(1.0f);
+    FileEnv env;                                        // its importer has no loader: every model import fails, like a missing file
+    SceneFileController& files = *env.controller;
+
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    scene.CreateEntity("clean");
+    const std::string clean = env.dir + "/clean.dxscene";
+    env.saveAnswer = clean;
+    CHECK(files.Save(ctx));
+    CHECK(files.OpenFile(ctx, clean));
+    CHECK(files.Save(ctx) && !std::filesystem::exists(clean + ".bak"));          // opened without problems: no backup
+
+    const std::string broken = env.dir + "/broken.dxscene";
+    const std::string text =
+        "{ \"format\": \"dxengine.scene\", \"version\": 1, \"entities\": [ { \"id\": \"0000000000000001\", \"name\": \"horse\", "
+        "\"meshRenderer\": { \"mesh\": \"model/models/horse.fbx#mesh/0\", \"materials\": [] } } ] }";
+    CHECK(SceneIO::WriteTextFile(broken, text).ok);
+
+    CHECK(files.OpenFile(ctx, broken) && scene.EntityCount() == 1 && env.Logged("could not be loaded"));
+    CHECK(!scene.Wrap(scene.Registry().view<NameComponent>().begin()[0]).Has<MeshRendererComponent>());     // dropped on load
+    CHECK(files.Save(ctx));                                                       // writes the scene without the mesh ...
+    std::string back;
+    CHECK(SceneIO::ReadTextFile(broken + ".bak", back).ok && back == text);       // ... and keeps what the file said
+    CHECK(env.Logged("kept as"));
+    CHECK(SceneIO::ReadTextFile(broken, back).ok && back.find("horse.fbx") == std::string::npos);
+
+    CHECK(files.Save(ctx) && !std::filesystem::exists(broken + ".bak2"));         // once per opening, not on every save
+}
+
 static void TestViewportWithCamera()
 {
     static NoInput noInput;
@@ -1936,6 +1972,7 @@ int main()
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
         { "scene files: new, open, save, the question",     TestSceneFileController },
         { "scene files: open a chosen path",                TestSceneFileOpenPath },
+        { "scene files: the original of a damaged file is kept", TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems },
         { "imgui: captures while a button is held",         TestImGuiCapturesWhileAButtonIsHeld },
         { "camera: input gate",                             TestCameraInputGate },
         { "theme: scale applies, never compounds",          TestThemeScaling },
