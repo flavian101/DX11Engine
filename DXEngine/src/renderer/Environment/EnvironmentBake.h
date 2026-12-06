@@ -22,6 +22,7 @@
 //     r = m / (N - 1). The shader uses the same rule (mip = roughness * (N - 1)), and N is passed to it, not assumed.
 // ============================================================================
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -79,6 +80,20 @@ namespace DXEngine::EnvBake
     // An equirectangular HDR image (RGBA floats, linear) -> a cube with a full mip chain. 'rotationY' turns the environment
     // around the vertical axis (radians). Fireflies are not removed: an HDR sun stays a sun.
     CubeImage EquirectToCube(const float* rgba, int width, int height, int cubeSize, float rotationY = 0.0f);
+
+    // Six square face images (RGBA floats, linear) -> a cube with a full mip chain: the faces of a skybox made of six pictures.
+    // 'faces' are in Direct3D order (+X -X +Y -Y +Z -Z) and each is faceSize x faceSize with its first texel at the TOP LEFT, exactly
+    // how a face is uploaded as a cube texture, so the cube baked here looks like the skybox that is drawn from the same pictures.
+    // They are resampled to 'cubeSize' (area average when smaller, bilinear when larger). Null face = black.
+    CubeImage CubeFromFaces(const std::array<const float*, 6>& faces, int faceSize, int cubeSize);
+
+    // A picture of 8 bits cannot hold a sun: its brightest value is 1.0, so a sun and a white cloud are the same, and everything
+    // lit or reflected by it is flat (a metal reflects a grey sky with no highlight). This puts back what the format threw away, the
+    // way inverse tone mapping does: only values near white are raised. The luminance l between 'knee' and 1 scales the texel by
+    //     1 + (boost - 1) * smoothstep(knee, 1, l)^2
+    // so darks and mid tones are untouched and a pure white texel becomes 'boost' times brighter. boost <= 1 changes nothing. Applies to
+    // mip 0 and rebuilds the mips (call it on a cube made from an 8-bit source, never on an HDR one).
+    void ExpandHighlights(CubeImage& cube, float boost, float knee = 0.8f);
 
     // A sky made from numbers, for when there is no HDR file: a gradient from the horizon to the zenith, a ground colour below,
     // and a sun disc that is much brighter than 1.0 (so it shows up in reflections and tone maps like a real sun).

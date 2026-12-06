@@ -31,12 +31,13 @@ namespace DXEngine::ImageDecode
     };
 
     // The same file formats as floating point RGBA, NOT clamped: what an HDR environment needs (a sun is hundreds of times
-    // brighter than 1.0). Values are linear light. An 8-bit file is converted to linear.
+    // brighter than 1.0). Values are linear light. An 8-bit file is converted to linear with the exact sRGB curve (alpha is not).
     struct FloatImage
     {
         int width = 0;
         int height = 0;
         std::vector<float> rgba;         // width * height * 4
+        bool hdrSource = false;          // the file held floating point data (.hdr, .exr). false = 8 bits: nothing above 1.0 exists in it
         std::string error;               // why it failed (empty on success)
 
         bool ok() const { return error.empty() && width > 0 && height > 0 && rgba.size() == size_t(width) * height * 4; }

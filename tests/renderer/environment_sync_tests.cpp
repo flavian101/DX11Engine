@@ -88,6 +88,87 @@ static void TestBuildSkyFromAnImage()
     std::filesystem::remove(bad);
 }
 
+// A 24-bit BMP of one colour (stb_image reads it): the six faces of a skybox, made by hand.
+static std::string WriteFace(const std::filesystem::path& dir, const char* name, int size, unsigned char value)
+{
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path file = dir / name;
+    const int rowBytes = (size * 3 + 3) / 4 * 4;
+    const uint32_t imageBytes = static_cast<uint32_t>(rowBytes * size), fileBytes = 54 + imageBytes;
+    std::ofstream out(file, std::ios::binary);
+    auto u32 = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+    auto u16 = [&](uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+    out.write("BM", 2); u32(fileBytes); u32(0); u32(54);
+    u32(40); u32(size); u32(size); u16(1); u16(24); u32(0); u32(imageBytes); u32(0); u32(0); u32(0); u32(0);
+    std::string row(static_cast<size_t>(rowBytes), static_cast<char>(value));
+    for (int y = 0; y < size; ++y) out.write(row.data(), rowBytes);
+    return file.generic_string();
+}
+
+static void TestBuildSkyFromSixFaces()
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "dxengine_env_cube_tests" / "Skybox";
+    std::filesystem::remove_all(dir.parent_path());
+
+    SceneEnvironment cube;
+    cube.sky = SceneEnvironment::Sky::Cube;
+    cube.ldrHighlightBoost = 1.0f;                                       // first without the boost: what the pictures say
+    const char* names[6] = { "back.bmp", "bottom.bmp", "front.bmp", "left.bmp", "right.bmp", "top.bmp" };
+    for (int i = 0; i < 6; ++i) cube.cubeFaces[i] = WriteFace(dir, names[i], 8, static_cast<unsigned char>(i == 5 ? 255 : 128));
+
+    auto built = Environment::BuildSky(cube, 512);
+    CHECK(built.ok() && built.cube.size == 8 && built.name == "Skybox (6 images)");               // no bigger than the faces
+    // face 5 is white, the others grey 128 (0.2159 linear by the sRGB curve): every face landed where the order says
+    const float grey = built.cube.Texel(0, 0, 3, 3)[0], white = built.cube.Texel(5, 0, 3, 3)[0];
+    CHECK(Near(grey, 0.2159f, 2e-3f) && Near(white, 1.0f, 2e-3f) && Near(built.cube.Texel(4, 0, 0, 0)[2], 0.2159f, 2e-3f));
+
+    // the boost: white (a clipped sun or cloud) rises, the grey faces do not
+    SceneEnvironment boosted = cube; boosted.ldrHighlightBoost = 6.0f;
+    built = Environment::BuildSky(boosted, 512);
+    CHECK(built.ok() && Near(built.cube.Texel(5, 0, 3, 3)[0], 6.0f, 0.05f) && Near(built.cube.Texel(0, 0, 3, 3)[0], 0.2159f, 2e-3f));
+
+    // a bigger request than the pictures allow is capped; a smaller one is honoured
+    CHECK(Environment::BuildSky(cube, 4).cube.size == 4);
+
+    // SameSky: the faces and the boost are what costs a bake
+    CHECK(cube.SameSky(cube) && !cube.SameSky(boosted));
+    SceneEnvironment other = cube; other.cubeFaces[2] = "elsewhere.png";
+    CHECK(!cube.SameSky(other));
+    SceneEnvironment lighting = cube; lighting.exposureEV = 1.0f; lighting.ambientIntensity = 0.5f;
+    CHECK(cube.SameSky(lighting) && cube != lighting);                                             // lighting changes never rebake
+
+    // failures say which file, and never crash
+    SceneEnvironment missing = cube; missing.cubeFaces[3] = "definitely/not/here.png";
+    built = Environment::BuildSky(missing, 512);
+    CHECK(!built.ok() && built.error.find("not/here.png") != std::string::npos && built.cube.Empty());
+    WriteFace(dir, "small.bmp", 4, 128);
+    SceneEnvironment mismatched = cube; mismatched.cubeFaces[1] = (dir / "small.bmp").generic_string();
+    built = Environment::BuildSky(mismatched, 512);
+    CHECK(!built.ok() && built.error.find("same size") != std::string::npos);
+    SceneEnvironment empty; empty.sky = SceneEnvironment::Sky::Cube;                                // no faces at all
+    CHECK(!Environment::BuildSky(empty, 512).ok());
+
+    std::filesystem::remove_all(dir.parent_path());
+}
+
+// An 8-bit panorama gets the same boost; a .hdr keeps its own range untouched by it.
+static void TestBoostOnlyForEightBitImages()
+{
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "dxengine_env_boost_tests";
+    std::filesystem::remove_all(dir);
+    const std::string hdr = WriteTinyHdr(dir);                                                       // (2, 1, 0.5)
+    const std::string ldr = WriteFace(dir, "white.bmp", 8, 255);
+
+    SceneEnvironment a; a.sky = SceneEnvironment::Sky::Image; a.imagePath = hdr; a.ldrHighlightBoost = 1.0f;
+    SceneEnvironment b = a; b.ldrHighlightBoost = 8.0f;
+    CHECK(Near(Mean(Environment::BuildSky(a, 16).cube), Mean(Environment::BuildSky(b, 16).cube), 1e-3f));    // HDR: the boost is not applied
+
+    a.imagePath = b.imagePath = ldr;
+    const double plain = Mean(Environment::BuildSky(a, 16).cube), boosted = Mean(Environment::BuildSky(b, 16).cube);
+    CHECK(plain > 2.9 && plain < 3.1 && boosted > 23.0 && boosted < 25.0);                          // white (1 + 1 + 1) x 8
+    std::filesystem::remove_all(dir);
+}
+
 static void TestToneMapperNames()
 {
     for (uint32_t i = 0; i < kToneMapperCount; ++i)
@@ -149,6 +230,8 @@ int main()
         { "environment sync: sun direction",                   TestSunDirection },
         { "environment sync: building the sky",                TestBuildSky },
         { "environment sync: a sky from an image file",        TestBuildSkyFromAnImage },
+        { "environment sync: a sky from six pictures",         TestBuildSkyFromSixFaces },
+        { "environment sync: the boost is for 8-bit pictures", TestBoostOnlyForEightBitImages },
         { "environment sync: tone mapper names",               TestToneMapperNames },
         { "environment sync: only the scene's lighting is copied", TestLightingIsCopiedAndNothingElse },
         { "environment sync: stored paths",                    TestStoredPath },

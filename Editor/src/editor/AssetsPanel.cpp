@@ -14,6 +14,7 @@
 #include "resources/texture/TextureNaming.h"
 #include "scene/Components.h"
 #include "scene/SceneFactory.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -308,8 +309,17 @@ namespace DXEngine
             }
             material->SetTexture(TextureSlot::Environment, std::move(texture));
         }
+
+        // The same six pictures are also the scene's LIGHT: baked into the diffuse light and the reflections of every lit object. Without
+        // this the dome is only a picture, and metals (which are all reflection) have nothing around them to show.
+        SceneEnvironment environment = ctx.scene->GetEnvironment();
+        environment.sky = SceneEnvironment::Sky::Cube;
+        const std::string root = std::filesystem::current_path().generic_string();
+        for (size_t i = 0; i < 6; ++i) environment.cubeFaces[i] = Environment::StoredPath(faces[i], root);
+        ctx.scene->SetEnvironment(environment);
+
         ctx.MarkEdited();
-        m_Status = "The sky is now " + entry.name;
+        m_Status = "The sky is now " + entry.name + " (it lights the scene too)";
         m_Log.Info(m_Status);
     }
 

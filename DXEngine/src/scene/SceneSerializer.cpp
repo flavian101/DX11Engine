@@ -444,6 +444,7 @@ namespace DXEngine
             {
             case SceneEnvironment::Sky::Procedural: return "procedural";
             case SceneEnvironment::Sky::Image:      return "image";
+            case SceneEnvironment::Sky::Cube:       return "cube";
             default:                                return "none";
             }
         }
@@ -461,6 +462,14 @@ namespace DXEngine
                    .Set("sunRadiance", e.sunRadiance).Set("brightness", e.skyBrightness);
             else if (e.sky == SceneEnvironment::Sky::Image)
                 sky.Set("path", e.imagePath);
+            else if (e.sky == SceneEnvironment::Sky::Cube)
+            {
+                Value faces = Value::MakeArray();
+                for (const std::string& face : e.cubeFaces) faces.Push(face);
+                sky.Set("faces", faces);
+            }
+            if ((e.sky == SceneEnvironment::Sky::Image || e.sky == SceneEnvironment::Sky::Cube) && e.ldrHighlightBoost != d.ldrHighlightBoost)
+                sky.Set("ldrBoost", e.ldrHighlightBoost);
             if (e.sky != SceneEnvironment::Sky::None) j.Set("sky", sky);
 
             if (e.ambientColor.x != d.ambientColor.x || e.ambientColor.y != d.ambientColor.y || e.ambientColor.z != d.ambientColor.z)
@@ -532,8 +541,25 @@ namespace DXEngine
                     }
                     else warnings.push_back("environment.sky is an image without a path, no sky");
                 }
+                else if (type == "cube")
+                {
+                    const Value& faces = sky["faces"];
+                    bool valid = faces.IsArray() && faces.Size() == 6;
+                    for (size_t i = 0; valid && i < 6; ++i) valid = faces.At(i).IsString() && !faces.At(i).AsString().empty();
+                    if (valid)
+                    {
+                        e.sky = SceneEnvironment::Sky::Cube;
+                        for (size_t i = 0; i < 6; ++i) e.cubeFaces[i] = faces.At(i).AsString();
+                    }
+                    else warnings.push_back("environment.sky is a cube map without six face paths, no sky");
+                }
                 else if (type != "none")
                     warnings.push_back("environment.sky has an unknown type '" + type + "', no sky");
+                if (sky.IsObject() && sky.Has("ldrBoost"))
+                {
+                    if (!sky["ldrBoost"].IsNumber()) warnings.push_back("environment.sky.ldrBoost is not a number, kept the default");
+                    else { const float v = sky["ldrBoost"].AsFloat(); if (v == v) e.ldrHighlightBoost = std::min(std::max(v, 1.0f), 64.0f); }
+                }
             }
             return e;
         }

@@ -1,5 +1,6 @@
 #pragma once
 #include <DirectXMath.h>
+#include <array>
 #include <string>
 
 namespace DXEngine
@@ -16,7 +17,7 @@ namespace DXEngine
     // ==================================================================
     struct SceneEnvironment
     {
-        enum class Sky { None, Procedural, Image };
+        enum class Sky { None, Procedural, Image, Cube };
 
         // ---- the sky ----
         Sky   sky = Sky::None;                  // None: the flat ambient colour lights the scene
@@ -28,6 +29,14 @@ namespace DXEngine
         // Image: an equirectangular .hdr / .exr (or an ordinary image), as a path RELATIVE to the project folder when it is
         // inside it, so a project can be moved
         std::string imagePath;
+        // Cube: a skybox made of six pictures (the folder the Content Browser calls a skybox). Paths relative to the project folder,
+        // in the order ImageLoader::LoadCubeMap takes them (slice order: the faces of the sky dome's own cube map), so the sky that
+        // lights the scene is the one the dome draws.
+        std::array<std::string, 6> cubeFaces;
+        // Pictures of 8 bits (a PNG skybox, a JPG panorama) cannot hold a sun: their brightest value is 1.0, and a scene lit by them
+        // is flat (metals reflect a grey sky with no highlight). This raises the texels near white, 1 = off, N = a white texel becomes
+        // N times brighter (EnvBake::ExpandHighlights). Has no effect on a .hdr / .exr image, which has its own range.
+        float ldrHighlightBoost = 4.0f;
 
         // ---- the lighting that goes with it ----
         DirectX::XMFLOAT3 ambientColor{ 0.2f, 0.25f, 0.3f };
@@ -57,7 +66,8 @@ namespace DXEngine
             case Sky::None:       return true;
             case Sky::Procedural: return sunElevation == o.sunElevation && sunAzimuth == o.sunAzimuth &&
                                          sunRadiance == o.sunRadiance && skyBrightness == o.skyBrightness;
-            case Sky::Image:      return imagePath == o.imagePath;
+            case Sky::Image:      return imagePath == o.imagePath && ldrHighlightBoost == o.ldrHighlightBoost;
+            case Sky::Cube:       return cubeFaces == o.cubeFaces && ldrHighlightBoost == o.ldrHighlightBoost;
             }
             return true;
         }

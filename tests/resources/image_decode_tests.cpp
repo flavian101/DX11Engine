@@ -199,6 +199,17 @@ static void FloatDecode()
     FloatImage radiance = DecodeFloatMemory(hdr.data(), hdr.size(), "one.hdr");
     CHECK(radiance.ok() && radiance.width == 1 && radiance.height == 1);
     CHECK(radiance.ok() && std::fabs(radiance.rgba[0] - 2.0f) < 0.05f && std::fabs(radiance.rgba[1] - 1.0f) < 0.05f && std::fabs(radiance.rgba[2] - 0.5f) < 0.05f);
+    CHECK(radiance.hdrSource && y.hdrSource && rgba.hdrSource);                                    // floating point files say so
+
+    // an 8-bit picture: not an HDR source (nothing above 1.0 can be in it), and linear by the EXACT sRGB curve, not a gamma 2.2 power
+    // (sRGB 188/255 is 0.5026 linear; a 2.2 power gives 0.511)
+    const uint8_t bmp[] = { 'B', 'M', 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,                          // file header: 58 bytes, pixels at 54
+                            40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 4, 0, 0, 0, // 1 x 1, 24 bits
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            188, 188, 188, 0 };                                                       // B G R + row padding
+    FloatImage ldr = DecodeFloatMemory(bmp, sizeof(bmp), "grey.bmp");
+    CHECK(ldr.ok() && !ldr.hdrSource && ldr.width == 1 && ldr.height == 1);
+    CHECK(ldr.ok() && std::fabs(ldr.rgba[0] - 0.5026f) < 0.002f && std::fabs(ldr.rgba[2] - 0.5026f) < 0.002f && std::fabs(ldr.rgba[3] - 1.0f) < 1e-6f);
 }
 
 int main()

@@ -40,8 +40,38 @@ namespace DXEngine
                     break;
                 }
                 built.cube = EnvBake::EquirectToCube(image.rgba.data(), image.width, image.height, cubeSize);
+                if (!image.hdrSource) EnvBake::ExpandHighlights(built.cube, environment.ldrHighlightBoost);     // an 8-bit picture has no sun
                 const size_t slash = environment.imagePath.find_last_of("/\\");
                 built.name = slash == std::string::npos ? environment.imagePath : environment.imagePath.substr(slash + 1);
+                if (built.cube.Empty()) built.error = built.name + ": could not be turned into a sky";
+                break;
+            }
+            case SceneEnvironment::Sky::Cube:
+            {
+                std::array<ImageDecode::FloatImage, 6> faces;
+                bool hdr = false;
+                for (size_t i = 0; i < 6 && built.error.empty(); ++i)
+                {
+                    faces[i] = ImageDecode::DecodeFloatFile(environment.cubeFaces[i]);
+                    if (!faces[i].ok())
+                        built.error = environment.cubeFaces[i] + ": " + (faces[i].error.empty() ? std::string("could not be read") : faces[i].error);
+                    else if (faces[i].width != faces[i].height || faces[i].width != faces[0].width)
+                        built.error = environment.cubeFaces[i] + ": the six faces of a cube map must be square and all the same size (this one is " +
+                                      std::to_string(faces[i].width) + " x " + std::to_string(faces[i].height) + ")";
+                    hdr = hdr || faces[i].hdrSource;
+                }
+                if (!built.error.empty()) break;
+
+                // no bigger than the faces are, and a power of two (the mips and the prefilter want one)
+                const int faceSize = faces[0].width;
+                int size = 4;
+                while (size * 2 <= faceSize && size * 2 <= cubeSize) size *= 2;
+                std::array<const float*, 6> pixels;
+                for (size_t i = 0; i < 6; ++i) pixels[i] = faces[i].rgba.data();
+                built.cube = EnvBake::CubeFromFaces(pixels, faceSize, size);
+                if (!hdr) EnvBake::ExpandHighlights(built.cube, environment.ldrHighlightBoost);
+                const std::filesystem::path folder = std::filesystem::path(environment.cubeFaces[0]).parent_path();
+                built.name = (folder.filename().empty() ? std::string("Cube map") : folder.filename().string()) + " (6 images)";
                 if (built.cube.Empty()) built.error = built.name + ": could not be turned into a sky";
                 break;
             }

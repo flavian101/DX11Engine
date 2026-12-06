@@ -269,6 +269,89 @@ static void TestProceduralSky()
 }
 
 // ---- half floats: what is uploaded
+// A skybox made of six pictures: each face lands on its own cube face, the right way up, whatever its size.
+static void TestCubeFromFaces()
+{
+    // six 4 x 4 faces, every texel carrying (face, x, y) so a misplaced texel is visible
+    std::vector<float> data[6];
+    std::array<const float*, 6> faces{};
+    for (int f = 0; f < 6; ++f)
+    {
+        data[f].resize(4 * 4 * 4);
+        for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x)
+        { float* t = &data[f][(y * 4 + x) * 4]; t[0] = float(f); t[1] = float(x); t[2] = float(y); t[3] = 1.0f; }
+        faces[f] = data[f].data();
+    }
+    const CubeImage same = CubeFromFaces(faces, 4, 4);
+    CHECK(same.size == 4 && same.mipCount == MipCountFor(4));
+    bool exact = true;
+    for (int f = 0; f < 6; ++f) for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x)
+    { const float* t = same.Texel(f, 0, x, y); exact = exact && t[0] == float(f) && t[1] == float(x) && t[2] == float(y); }
+    CHECK(exact);                                                    // same size: copied, no flip, no rotation, face i stays face i
+
+    // smaller: the average of what each texel covers (2 x 2 blocks here), so the mean of the picture is unchanged
+    const CubeImage half = CubeFromFaces(faces, 4, 2);
+    CHECK(half.size == 2 && Near(half.Texel(3, 0, 0, 0)[0], 3.0f) && Near(half.Texel(3, 0, 0, 0)[1], 0.5f) && Near(half.Texel(3, 0, 1, 1)[2], 2.5f));
+    CHECK(Near(MeanOf(half, 0, 1), MeanOf(same, 0, 1)));
+
+    // larger: smooth, between the source values, never outside them
+    const CubeImage big = CubeFromFaces(faces, 4, 8);
+    float lo = 1e9f, hi = -1e9f;
+    for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) { const float v = big.Texel(2, 0, x, y)[1]; lo = std::min(lo, v); hi = std::max(hi, v); }
+    CHECK(big.size == 8 && lo >= 0.0f && hi <= 3.0f && Near(lo, 0.0f) && Near(hi, 3.0f));
+
+    // a missing face is black, bad sizes give an empty cube
+    faces[4] = nullptr;
+    const CubeImage hole = CubeFromFaces(faces, 4, 4);
+    CHECK(hole.Texel(4, 0, 2, 2)[0] == 0.0f && hole.Texel(4, 0, 2, 2)[3] == 1.0f && hole.Texel(5, 0, 2, 2)[0] == 5.0f);
+    CHECK(CubeFromFaces(faces, 0, 4).Empty() && CubeFromFaces(faces, 4, 0).Empty());
+
+    // the cube that comes out is a normal one: a uniform picture lights like a uniform sky (the white furnace)
+    std::vector<float> grey(4 * 4 * 4, 0.5f);
+    std::array<const float*, 6> all; all.fill(grey.data());
+    const CubeImage uniform = CubeFromFaces(all, 4, 4);
+    const SH9 sh = ProjectSH9(uniform);
+    CHECK(Near(EvalDiffuseSH(sh, Vec3(0, 1, 0)).x, 0.5f, 5e-3f));
+}
+
+// An 8-bit sky has no sun: ExpandHighlights puts one back, and touches nothing that is not near white.
+static void TestExpandHighlights()
+{
+    CubeImage c = UniformCube(8, 0.4f, 0.4f, 0.4f);
+    float* sun = c.Texel(2, 0, 3, 3); sun[0] = sun[1] = sun[2] = 1.0f;          // one clipped white texel
+    float* cloud = c.Texel(2, 0, 5, 5); cloud[0] = cloud[1] = cloud[2] = 0.9f;
+    float* dark = c.Texel(2, 0, 1, 1); dark[0] = dark[1] = dark[2] = 0.05f;
+
+    CubeImage plain = c; ExpandHighlights(plain, 1.0f);                         // boost 1 = off
+    CHECK(plain.data == c.data);
+    CubeImage off = c; ExpandHighlights(off, 0.5f); CHECK(off.data == c.data);  // never darkens
+
+    CubeImage boosted = c; ExpandHighlights(boosted, 8.0f);
+    CHECK(Near(boosted.Texel(2, 0, 3, 3)[0], 8.0f));                            // white: exactly 'boost' times
+    CHECK(Near(boosted.Texel(2, 0, 0, 0)[0], 0.4f) && Near(boosted.Texel(2, 0, 1, 1)[0], 0.05f));   // mid tones and darks untouched
+    const float cl = boosted.Texel(2, 0, 5, 5)[0];
+    CHECK(cl > 0.9f && cl < 8.0f);                                              // between: raised, but far less than the sun
+
+    // monotonic: a brighter input never ends up darker than a dimmer one
+    float previous = -1.0f; bool monotonic = true;
+    for (int i = 0; i <= 100; ++i)
+    {
+        CubeImage one = UniformCube(1, i / 100.0f, i / 100.0f, i / 100.0f);
+        ExpandHighlights(one, 6.0f);
+        const float v = one.Texel(0, 0, 0, 0)[0];
+        monotonic = monotonic && v >= previous - 1e-6f; previous = v;
+    }
+    CHECK(monotonic);
+
+    // the mips are rebuilt from the boosted texels: the whole picture's mean light went up, and the chain still averages
+    CHECK(MeanOf(boosted, 0, 0) > MeanOf(c, 0, 0));
+    CHECK(Near(MeanOf(boosted, boosted.mipCount - 1, 0), MeanOf(boosted, 0, 0), 1e-3f));
+
+    // and that is what shows in a metal: the sun now reaches the diffuse light and a rough reflection with a real peak
+    const SH9 a = ProjectSH9(c), b = ProjectSH9(boosted);
+    CHECK(EvalDiffuseSH(b, Normalize(FaceTexelDirection(2, 0.4f, 0.4f))).x > EvalDiffuseSH(a, Normalize(FaceTexelDirection(2, 0.4f, 0.4f))).x);
+}
+
 static void TestHalfFloats()
 {
     for (float v : { 0.0f, 1.0f, -1.0f, 0.5f, 2.0f, 0.1f, 123.456f, 65504.0f, 6.1e-5f, 5.96e-8f, 3.14159f, 1024.0f, 0.0009765625f })
@@ -308,6 +391,8 @@ int main()
     TestBrdfLut();
     TestAmbientEnergy();
     TestProceduralSky();
+    TestCubeFromFaces();
+    TestExpandHighlights();
     TestHalfFloats();
 
     if (g_failed) { std::printf("environment_bake_tests: %d check(s) FAILED\n", g_failed); return 1; }
