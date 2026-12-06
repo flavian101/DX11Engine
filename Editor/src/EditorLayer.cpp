@@ -89,6 +89,7 @@ void EditorLayer::BuildDefaultScene()
 		grass->SetTexture(TextureSlot::Diffuse, ImageLoader::LoadForSlot(*device, "assets/textures/grass.jpg",       TextureSlot::Diffuse));
 		grass->SetTexture(TextureSlot::Normal,  ImageLoader::LoadForSlot(*device, "assets/textures/grassNormal.jpg", TextureSlot::Normal));
 		grass->SetTextureScale({ 80.0f, 80.0f });
+		grass->SetRoughness(0.95f);                                  // grass is matte: at the default 0.5 it mirrored 10-13% of the sky at low angles
 		Entity ground = SceneFactory::CreatePlane(m_Scene, device, "Ground", 1.0f, 1.0f, grass);
 		ground.Get<TransformComponent>().scale = { 500.0f, 1.0f, 500.0f };
 		ground.Get<MeshRendererComponent>().castsShadows = false;   // a 500 m plane in every shadow view would only cost; it RECEIVES shadows

@@ -25,7 +25,7 @@ namespace DXEngine
             const float height = std::sin(environment.sunElevation);
             sky.sunDirection = EnvBake::Vec3(c * std::cos(environment.sunAzimuth), height, c * std::sin(environment.sunAzimuth));
             sky.sunRadiance = environment.sunRadiance;
-            sky.intensity   = environment.skyBrightness;
+            sky.intensity   = environment.skyBrightness * kClearSkyCalibration;     // 1 = a clear day next to a sun of kSunReferenceIntensity
 
             // The sky follows the sun. Before, only the disc moved: lowering the sun left a bright blue noon sky around it, so the
             // elevation slider seemed to do nothing. Close to the horizon the light crosses more air: the sun reddens, the sky darkens
@@ -94,6 +94,11 @@ namespace DXEngine
                 if (built.cube.Empty()) built.error = built.name + ": could not be turned into a sky";
                 break;
             }
+            }
+            if (built.ok())
+            {
+                const EnvBake::Vec3 up = EnvBake::EvalDiffuseSH(EnvBake::ProjectSH9(built.cube), EnvBake::Vec3(0.0f, 1.0f, 0.0f));
+                built.skyLightUp = 0.2126f * up.x + 0.7152f * up.y + 0.0722f * up.z;
             }
             return built;
         }

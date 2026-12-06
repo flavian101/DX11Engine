@@ -622,6 +622,8 @@ static void TestEnvironmentLoadRepairs()
     CHECK(ok1 && Near(e1.exposureEV, 20.0f) && Near(e1.iblIntensity, 0.0f) && Near(e1.ambientIntensity, 100.0f));      // clamped, not trusted
     auto [okR, eR] = load("{ \"reflectionIntensity\": -2, \"skyIntensity\": 1e9 }");
     CHECK(okR && Near(eR.reflectionIntensity, 0.0f) && Near(eR.skyIntensity, 100.0f));
+    auto [okR2, eR2] = load("{ \"reflectionIntensity\": 5 }");
+    CHECK(okR2 && Near(eR2.reflectionIntensity, 1.0f));                                       // a reflection multiplier only dims
 
     auto [ok2, e2] = load("{ \"exposureEV\": \"bright\", \"ambientColor\": [1, 2], \"toneMapper\": 7 }", &warnings);
     CHECK(ok2 && e2 == SceneEnvironment() && warnings.size() == 3);                                                    // wrong types: defaults, said so

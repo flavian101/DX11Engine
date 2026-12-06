@@ -29,7 +29,7 @@ namespace DXEngine
         out.ambientColor     = env.ambientColor;
         out.ambientIntensity = env.ambientIntensity;
         out.iblIntensity     = env.iblIntensity;
-        out.reflectionIntensity = env.reflectionIntensity;
+        out.reflectionIntensity = std::min(std::max(env.reflectionIntensity, 0.0f), 1.0f);   // a reflection can only be dimmed
         out.skyIntensity     = env.skyIntensity;
 
         localLights.clear();                                          // keeps the capacity

@@ -29,7 +29,10 @@ static void TestEnvironmentOnly()
     CHECK(PackLights(nullptr, env, { 0, 0, 0 }, data, local) == 0);
     CHECK(data.directionalLightCount == 0 && data.localLightCount == 0 && local.empty());
     CHECK(Near(data.iblIntensity, 0.7f) && Near(data.ambientIntensity, 0.25f));
-    CHECK(Near(data.reflectionIntensity, 0.5f) && Near(data.skyIntensity, 2.0f));        // the other two IBL terms reach the shader too
+    CHECK(Near(data.reflectionIntensity, 0.5f) && Near(data.skyIntensity, 2.0f));
+    { RenderEnvironment loud = env; loud.reflectionIntensity = 3.0f; SceneLightData d2; std::vector<LightGPU> l2;
+      PackLights(nullptr, loud, { 0, 0, 0 }, d2, l2);
+      CHECK(Near(d2.reflectionIntensity, 1.0f)); }                                       // never above 1, whatever the setting        // the other two IBL terms reach the shader too
     // neutral by default: a uniform sky of radiance L must light a white surface with L
     const RenderEnvironment fresh;
     CHECK(Near(fresh.iblIntensity, 1.0f) && Near(fresh.reflectionIntensity, 1.0f) && Near(fresh.skyIntensity, 1.0f));

@@ -499,7 +499,7 @@ namespace DXEngine
             };
             number("ambientIntensity", e.ambientIntensity, 0.0f, 100.0f);
             number("iblIntensity", e.iblIntensity, 0.0f, 100.0f);
-            number("reflectionIntensity", e.reflectionIntensity, 0.0f, 100.0f);
+            number("reflectionIntensity", e.reflectionIntensity, 0.0f, 1.0f);     // only ever dims
             number("skyIntensity", e.skyIntensity, 0.0f, 100.0f);
             number("exposureEV", e.exposureEV, -20.0f, 20.0f);
             if (j.Has("ambientColor"))
