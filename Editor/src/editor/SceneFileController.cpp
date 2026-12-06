@@ -82,6 +82,7 @@ namespace DXEngine
             ctx.scene->Clear();
             ctx.selection.Clear();
             m_Path.clear();
+            m_OpenedWithProblems = false;
             RememberBaseline(ctx);
             Report("new scene", false);
             Replaced();
@@ -107,6 +108,18 @@ namespace DXEngine
         if (!bridge) return false;
 
         const SceneSerializer::SaveResult saved = SceneSerializer::Save(*ctx.scene, *bridge);
+
+        // A file that opened with problems is about to be replaced by what the scene holds NOW, which lacks whatever could not be
+        // loaded (a model whose file moved, a texture that failed). Keep the original once, so that nothing is lost for good.
+        if (m_OpenedWithProblems && path == m_Path)
+        {
+            const SceneIO::BackupResult backup = SceneIO::BackupFile(path);
+            if (!backup.ok) { Report("save failed: " + backup.error + " (the file was not replaced)", true); return false; }
+            if (!backup.backup.empty())
+                Report("save: the file had problems when it was opened, the original is kept as '" + backup.backup + "'", true);
+            m_OpenedWithProblems = false;
+        }
+
         const SceneIO::IoResult io = SceneIO::WriteTextFile(path, saved.text);
         if (!io.ok) { Report("save failed: " + io.error, true); return false; }     // the old file, if any, is intact
 
@@ -133,6 +146,7 @@ namespace DXEngine
         if (!r.ok) { Report("open failed: " + r.error, true); return false; }            // the scene is untouched
 
         for (const std::string& w : r.warnings) Report("open: " + w, true);
+        m_OpenedWithProblems = !r.warnings.empty();
         ctx.selection.Clear();                                                          // its entity is not in the loaded scene
         TransformSystem::Update(*ctx.scene);                                            // world matrices are not saved
         m_Path = path;

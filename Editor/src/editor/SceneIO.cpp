@@ -65,6 +65,24 @@ namespace DXEngine
             return r;
         }
 
+        BackupResult BackupFile(const std::string& path)
+        {
+            BackupResult r;
+            std::error_code ec;
+            if (path.empty() || !fs::is_regular_file(fs::path(path), ec)) { r.ok = true; return r; }     // nothing to keep
+
+            std::string target = path + ".bak";
+            for (int n = 2; fs::exists(fs::path(target), ec) && n < 1000; ++n)
+                target = path + ".bak" + std::to_string(n);
+            if (fs::exists(fs::path(target), ec)) { r.error = "too many backups of '" + path + "'"; return r; }
+
+            fs::copy_file(fs::path(path), fs::path(target), fs::copy_options::none, ec);
+            if (ec) { r.error = "cannot copy '" + path + "' to '" + target + "': " + ec.message(); return r; }
+            r.ok = true;
+            r.backup = target;
+            return r;
+        }
+
         std::string WithSceneExtension(const std::string& path)
         {
             if (path.empty()) return path;

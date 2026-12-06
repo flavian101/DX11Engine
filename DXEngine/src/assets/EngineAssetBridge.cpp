@@ -42,6 +42,11 @@ namespace DXEngine
                 for (size_t i = 0; i < model.asset->meshes.size(); ++i)
                     if (model.asset->meshes[i].mesh.get() == &mesh)
                         return AssetNames::ModelPartName(StoredPathOf(model), ModelPart::Mesh, i);
+        // not in a model of the library any more (unloaded, or imported again): the scene's instances still have a name
+        for (const RetiredModel& model : m_Models.Retired())
+            for (size_t i = 0; i < model.meshes.size(); ++i)
+                if (model.meshes[i].lock().get() == &mesh)
+                    return AssetNames::ModelPartName(AssetNames::ToStoredPath(model.path, m_Root), ModelPart::Mesh, i);
         return {};
     }
 
@@ -52,6 +57,10 @@ namespace DXEngine
                 for (size_t i = 0; i < model.asset->materials.size(); ++i)
                     if (model.asset->materials[i].get() == &material)
                         return AssetNames::ModelPartName(StoredPathOf(model), ModelPart::Material, i);
+        for (const RetiredModel& model : m_Models.Retired())
+            for (size_t i = 0; i < model.materials.size(); ++i)
+                if (model.materials[i].lock().get() == &material)
+                    return AssetNames::ModelPartName(AssetNames::ToStoredPath(model.path, m_Root), ModelPart::Material, i);
         return {};
     }
 
@@ -60,6 +69,9 @@ namespace DXEngine
         for (const ImportedModel& model : m_Models.All())
             if (model.asset && model.asset->skeleton.get() == &skeleton)
                 return StoredPathOf(model);
+        for (const RetiredModel& model : m_Models.Retired())
+            if (model.skeleton.lock().get() == &skeleton)
+                return AssetNames::ToStoredPath(model.path, m_Root);
         return {};
     }
 

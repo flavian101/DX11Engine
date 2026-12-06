@@ -27,6 +27,9 @@ namespace DXEngine
     // 'device' may be null: naming works, and so does creating generated meshes (they upload when first drawn); textures cannot be
     // loaded then (ResolveTexture returns null and says so in the log).
     //
+    // A model that was unloaded or imported again still names the instances that were made from it (ModelLibrary::Retired), so
+    // "Unload (what is in the scene stays)" does not mean "and is lost when the scene is saved".
+    //
     // What cannot be saved: a mesh that is neither generated nor part of a library model, a texture that is not a file or a cube
     // map made of files (a texture embedded in a model belongs to the model's materials, which are saved by name). Naming returns ""
     // for them and the scene serializer says so.

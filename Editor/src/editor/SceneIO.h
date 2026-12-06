@@ -24,6 +24,16 @@ namespace DXEngine
         IoResult WriteTextFile(const std::string& path, const std::string& text);
         IoResult ReadTextFile(const std::string& path, std::string& text);        // 'text' is left empty on failure
 
+        // Copies 'path' to "<path>.bak" (or ".bak2", ".bak3", ... when that exists: an earlier backup is never overwritten, it may be the
+        // only good copy). 'backup' is the file made. ok with an empty 'backup' = there was nothing to copy (no such file).
+        struct BackupResult
+        {
+            bool ok = false;
+            std::string backup;
+            std::string error;
+        };
+        BackupResult BackupFile(const std::string& path);
+
         // "scene" -> "scene.dxscene"; a name that already has an extension is left alone ("level.json" stays).
         std::string WithSceneExtension(const std::string& path);
     }

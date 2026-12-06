@@ -77,6 +77,9 @@ namespace DXEngine
         std::string m_RequestedPath;         // OpenPath: the file to open once the question about unsaved changes is answered
         std::string m_Baseline;              // the text of the last save / load; empty = never
         bool m_HasBaseline = false;
+        // The file was opened with problems (an attachment that could not be loaded is not in the scene, so the next save of that
+        // file would write it without): the first save over it keeps the original next to it as "<file>.bak".
+        bool m_OpenedWithProblems = false;
         Action m_Pending = Action::None;
         bool m_OpenPopup = false;
     };
