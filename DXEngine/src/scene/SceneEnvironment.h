@@ -44,7 +44,9 @@ namespace DXEngine
         // light intensity, with the sky itself drawn by its own material):
         //   iblIntensity         the sky's light on every surface, diffuse AND reflections. 1 = neutral: a uniform sky of radiance L
         //                        lights a white surface with L (the white-furnace identity).
-        //   reflectionIntensity  a further multiplier on the reflections only (tame a too-shiny sky without darkening the scene)
+        //   reflectionIntensity  0..1, a further multiplier on the reflections only: it can only DIM them (as Unity's reflection multiplier
+        //                        does), because a knob that invents light is how a scene gets washed out. To make a surface shinier,
+        //                        lower its roughness; to light the scene more, raise iblIntensity or the lights.
         //   skyIntensity         the sky dome as the camera sees it, and nothing else: lowering the lighting does not turn the sky black
         // ambientColor x ambientIntensity is a flat fill. With a sky it is a FLOOR under the diffuse light, per channel: it lifts only
         // what the sky leaves darker than it (shadows, undersides) and never adds to a sky-lit surface (a sum would wash the picture

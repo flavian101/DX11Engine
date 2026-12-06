@@ -75,7 +75,7 @@ namespace DXEngine
                 changed |= PropertyGrid::Slider("Ambient fill", env.ambientIntensity, 0.0f, 2.0f);
                 // 1 = neutral (a uniform sky of radiance L lights a white surface with L); the sky dome has its own slider
                 changed |= PropertyGrid::Slider("IBL strength", env.iblIntensity, 0.0f, 4.0f);
-                changed |= PropertyGrid::Slider("Reflections", env.reflectionIntensity, 0.0f, 4.0f);
+                changed |= PropertyGrid::Slider("Reflections", env.reflectionIntensity, 0.0f, 1.0f);      // dims only
                 changed |= PropertyGrid::Slider("Sky dome", env.skyIntensity, 0.0f, 4.0f);
                 changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
 
@@ -252,6 +252,15 @@ namespace DXEngine
             const std::string status = sync ? sync->Status() : std::string("No environment sync: the sky is not applied.");
             if (sync && sync->StatusIsError()) ImGui::TextColored(EditorTheme::Colors().danger, "%s", status.c_str());
             else                               ImGui::TextDisabled("%s", status.c_str());
+            // The number to balance a sky against the sun by (an HDR image has its own scale; nothing else shows it): the sky's light on a white
+            // surface facing up, next to what a sun lights a white surface with (intensity pi gives 1.0 facing it; times the sine of its height).
+            if (sync && sync->SkyLightUp() > 0.0f)
+            {
+                const float skyUp = sync->SkyLightUp() * current.iblIntensity;
+                ImGui::TextDisabled("Sky light on a white surface facing up: %.2f  (a clear day: about 0.18 next to a sun of intensity %.1f at 45 degrees; "
+                                    "much more and the shadows fill in and the picture goes flat, so lower IBL strength)",
+                                    skyUp, Environment::kSunReferenceIntensity);
+            }
             if (current.sky == SceneEnvironment::Sky::Image)
                 ImGui::TextDisabled("Image: %s", current.imagePath.c_str());
             else if (current.sky == SceneEnvironment::Sky::Cube)

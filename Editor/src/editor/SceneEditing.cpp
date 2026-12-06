@@ -283,6 +283,9 @@ namespace DXEngine
 
             LightComponent light;
             light.type = type;
+            // A sun that reads 1.0 on a white surface facing it (intensity pi, see Environment::kSunReferenceIntensity): at the old default of 1
+            // a new sun lit a white surface with 0.32, less than the sky around it, and every scene started out flat.
+            if (type == LightType::Directional) light.intensity = 3.14159265f;
             e.Add<LightComponent>(light);
 
             TransformComponent& t = e.Get<TransformComponent>();

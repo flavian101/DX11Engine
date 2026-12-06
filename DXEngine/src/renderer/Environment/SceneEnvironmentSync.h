@@ -21,6 +21,18 @@ namespace DXEngine
     // ==================================================================
     namespace Environment
     {
+        // THE LIGHT UNITS, in one place. A directional light of intensity I lights a white surface facing it with I / pi, so intensity pi is
+        // "a sun that reads 1.0" (the roadmap's unit: sun about pi to 2 pi). The sky lights a white surface with its own radiance (a uniform
+        // sky of radiance L gives L). A clear day has its skylight at roughly a QUARTER of the sun's direct light on a horizontal surface
+        // (sun 100 klux x sin(elevation), sky 15-20 klux), so for a sun of kSunReferenceIntensity at 45 degrees (0.71) the sky should light
+        // a white surface facing up with about 0.18.
+        constexpr float kSunReferenceIntensity = 3.14159265f;
+        // The procedural sky's colours (EnvBake::ProceduralSky) are a gradient picked to LOOK like a day sky; at brightness 1 they light a
+        // white surface facing up with 0.48, nearly three times what that sun/sky ratio allows: the sky out-shone the sun, every shadow was
+        // filled in and the picture was flat. This brings skyBrightness = 1 to the physical ratio (0.48 * 0.4 = 0.19). The dome shows the
+        // same cube, so it stays a believable blue (zenith about 0.06 / 0.14 / 0.34 linear before tone mapping).
+        constexpr float kClearSkyCalibration = 0.4f;
+
         // A procedural sky's parameters from the scene's (the sun's direction from elevation and azimuth).
         EnvBake::ProceduralSky ProceduralSkyFor(const SceneEnvironment& environment);
 
@@ -29,6 +41,9 @@ namespace DXEngine
             EnvBake::CubeImage cube;
             std::string name;        // for the log and the status line
             std::string error;       // why there is no cube ("" with an empty cube = the scene has no sky)
+            // What the sky does to a WHITE surface facing up (luminance of the diffuse light, see kSunReferenceIntensity for the scale). The
+            // number to balance a sky against a sun by: any HDR image has its own scale, and this is the only way to see it.
+            float skyLightUp = 0.0f;
             bool ok() const { return error.empty() && !cube.Empty(); }
         };
         // None: an empty result without an error. Procedural: the sky. Image: the file is decoded and turned into a cube
@@ -60,6 +75,7 @@ namespace DXEngine
         void Invalidate() { m_HasApplied = false; }
 
         const std::string& Status() const { return m_Status; }       // one line for the UI: what the sky is, or why there is none
+        float SkyLightUp() const { return m_SkyLightUp; }            // BuiltSky::skyLightUp of the sky shown; 0 = no sky
         bool StatusIsError() const { return m_StatusIsError; }
 
     private:
@@ -67,5 +83,6 @@ namespace DXEngine
         bool m_HasApplied = false;
         std::string m_Status = "No environment: the flat ambient colour lights the scene.";
         bool m_StatusIsError = false;
+        float m_SkyLightUp = 0.0f;
     };
 }

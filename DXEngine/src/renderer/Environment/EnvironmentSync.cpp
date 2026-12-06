@@ -17,6 +17,7 @@ namespace DXEngine
             if (wanted.sky == SceneEnvironment::Sky::None)
             {
                 renderer.SetEnvironmentMap(nullptr);
+                m_SkyLightUp = 0.0f;
                 m_Status = "No environment: the flat ambient colour lights the scene.";
                 m_StatusIsError = false;
             }
@@ -31,6 +32,7 @@ namespace DXEngine
                 }
 
                 renderer.SetEnvironmentMap(map);       // a failure shows no sky rather than the previous scene's
+                m_SkyLightUp = map ? built.skyLightUp : 0.0f;
                 if (map)
                 {
                     m_Status = built.name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";

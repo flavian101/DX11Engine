@@ -428,6 +428,9 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    The flat ambient colour is no longer ignored while there is a sky: it is a **diffuse-only floor** under the sky's light (`max` per
    channel: it lifts the shadows and undersides, never a sky-lit surface, which a sum would wash out; never reflected, which is what
    flattens metals). Without a sky it is still the whole environment.
+   **Rebuilt, see `docs/LIGHTING.md`:** the BRDF is `brdf.hlsli`, the environment is `ibl.hlsli` (controls applied in one place), the
+   reflection multiplier is 0..1 and only dims, the procedural sky is calibrated to a quarter of a sun of intensity pi, and the panel
+   prints the sky's light so any HDR can be balanced by number. Occlusion of the sky light and reflection probes are the open items.
    **Sky from six pictures:** `Sky::Cube` bakes the faces of a skybox (the Content Browser's "Set as sky" now does this, the Renderer
    panel has "Light from sky dome images") with `EnvBake::CubeFromFaces`, so the light is the picture that is drawn. An 8-bit
    source has nothing above 1.0, so `EnvBake::ExpandHighlights` raises the texels near white (`ldrHighlightBoost`, default 4; not

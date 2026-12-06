@@ -24,7 +24,7 @@ static void TestSunDirection()
     e.sunElevation = 0.6f; e.sunAzimuth = 2.0f; e.sunRadiance = 33.0f; e.skyBrightness = 2.5f;
     sky = Environment::ProceduralSkyFor(e);
     const float length = std::sqrt(sky.sunDirection.x * sky.sunDirection.x + sky.sunDirection.y * sky.sunDirection.y + sky.sunDirection.z * sky.sunDirection.z);
-    CHECK(Near(length, 1.0f) && Near(sky.sunRadiance, 33.0f) && Near(sky.intensity, 2.5f));
+    CHECK(Near(length, 1.0f) && Near(sky.sunRadiance, 33.0f) && Near(sky.intensity, 2.5f * Environment::kClearSkyCalibration));
 }
 
 static double Mean(const EnvBake::CubeImage& cube)
@@ -35,6 +35,21 @@ static double Mean(const EnvBake::CubeImage& cube)
 }
 
 // The sky follows the sun: a low sun gives a dark, warm sky and a red sun; high up it is the plain noon sky the numbers describe.
+// The sky and the sun are balanced: at the default settings the sky lights a white surface facing up with a QUARTER of what a sun of
+// intensity pi at 45 degrees does. (Before, the sky gave about 0.48 against the sun's 0.71: it out-shone the shadows away.)
+static void TestSkyIsBalancedAgainstTheSun()
+{
+    SceneEnvironment e; e.sky = SceneEnvironment::Sky::Procedural; e.sunElevation = 0.785f;       // 45 degrees, skyBrightness 1
+    const Environment::BuiltSky built = Environment::BuildSky(e, 64);
+    CHECK(built.ok());
+    const float sunOnHorizontal = Environment::kSunReferenceIntensity / 3.14159265f * std::sin(0.785f);     // intensity / pi, times sin(elevation)
+    const float ratio = built.skyLightUp / sunOnHorizontal;
+    CHECK(built.skyLightUp > 0.12f && built.skyLightUp < 0.26f && ratio > 0.15f && ratio < 0.40f);
+    SceneEnvironment brighter = e; brighter.skyBrightness = 2.0f;
+    CHECK(Near(Environment::BuildSky(brighter, 64).skyLightUp, 2.0f * built.skyLightUp, 0.02f));   // the brightness scales the light linearly
+    CHECK(Environment::BuildSky(SceneEnvironment(), 64).skyLightUp == 0.0f);                          // no sky: no readout
+}
+
 static void TestSkyFollowsTheSun()
 {
     auto luminance = [](const EnvBake::Vec3& v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
@@ -263,6 +278,7 @@ int main()
         { "environment sync: sun direction",                   TestSunDirection },
         { "environment sync: building the sky",                TestBuildSky },
         { "environment sync: the sky follows the sun",         TestSkyFollowsTheSun },
+        { "environment sync: the sky is balanced to the sun",  TestSkyIsBalancedAgainstTheSun },
         { "environment sync: a sky from an image file",        TestBuildSkyFromAnImage },
         { "environment sync: a sky from six pictures",         TestBuildSkyFromSixFaces },
         { "environment sync: the boost is for 8-bit pictures", TestBoostOnlyForEightBitImages },
