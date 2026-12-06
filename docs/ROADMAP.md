@@ -425,8 +425,9 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    **Environment controls, the way engines split them** (done in code and tests, GPU check pending): `iblIntensity` is the sky's light on
    surfaces, diffuse and reflections, and **1 is neutral** (it used to default to 0.8, which broke the white-furnace identity);
    `reflectionIntensity` is a further multiplier on the reflections only; `skyIntensity` is the dome as the camera sees it.
-   The flat ambient colour is no longer ignored while there is a sky: it is a **diffuse-only fill** added under the sky's light (a floor
-   for the shadows; never added to reflections, which is what flattens metals). Without a sky it is still the whole environment.
+   The flat ambient colour is no longer ignored while there is a sky: it is a **diffuse-only floor** under the sky's light (`max` per
+   channel: it lifts the shadows and undersides, never a sky-lit surface, which a sum would wash out; never reflected, which is what
+   flattens metals). Without a sky it is still the whole environment.
    **Sky from six pictures:** `Sky::Cube` bakes the faces of a skybox (the Content Browser's "Set as sky" now does this, the Renderer
    panel has "Light from sky dome images") with `EnvBake::CubeFromFaces`, so the light is the picture that is drawn. An 8-bit
    source has nothing above 1.0, so `EnvBake::ExpandHighlights` raises the texels near white (`ldrHighlightBoost`, default 4; not

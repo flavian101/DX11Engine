@@ -91,6 +91,15 @@ namespace DXEngine
                 changed |= PropertyGrid::Checkbox("Depth pre-pass", env.depthPrepass);
                 PropertyGrid::End();
             }
+            // Back to the neutral values (IBL 1, reflections 1, sky 1, a faint ambient floor): the starting point for judging a scene.
+            if (ImGui::Button("Reset ambient, IBL and sky"))
+            {
+                const RenderEnvironment neutral;
+                env.ambientColor = neutral.ambientColor;           env.ambientIntensity = neutral.ambientIntensity;
+                env.iblIntensity = neutral.iblIntensity;           env.reflectionIntensity = neutral.reflectionIntensity;
+                env.skyIntensity = neutral.skyIntensity;
+                changed = true;
+            }
             return changed;
         }
 

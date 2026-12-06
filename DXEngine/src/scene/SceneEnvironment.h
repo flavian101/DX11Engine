@@ -46,8 +46,10 @@ namespace DXEngine
         //                        lights a white surface with L (the white-furnace identity).
         //   reflectionIntensity  a further multiplier on the reflections only (tame a too-shiny sky without darkening the scene)
         //   skyIntensity         the sky dome as the camera sees it, and nothing else: lowering the lighting does not turn the sky black
-        // ambientColor x ambientIntensity is a flat fill. With a sky it is ADDED to the diffuse light only (a floor for the shadows;
-        // added to reflections it would flatten every metal); without a sky it is the whole environment, diffuse and reflected.
+        // ambientColor x ambientIntensity is a flat fill. With a sky it is a FLOOR under the diffuse light, per channel: it lifts only
+        // what the sky leaves darker than it (shadows, undersides) and never adds to a sky-lit surface (a sum would wash the picture
+        // out); it is not reflected (in a metal it would flatten the reflection). Without a sky it is the whole environment, diffuse
+        // and reflected.
         float ambientIntensity = 0.1f;
         float iblIntensity        = 1.0f;
         float reflectionIntensity = 1.0f;
