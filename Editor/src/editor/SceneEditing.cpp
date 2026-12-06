@@ -257,6 +257,23 @@ namespace DXEngine
             return group;
         }
 
+        Entity AimDirectionalLightAtSun(Scene& scene, const DirectX::XMFLOAT3& towardSun)
+        {
+            if (towardSun.x * towardSun.x + towardSun.y * towardSun.y + towardSun.z * towardSun.z < 1e-8f) return Entity();
+            const auto& ids = scene.Registry().storage<IdComponent>();                 // creation order: "the first" is the oldest
+            const std::vector<entt::entity> order(ids.data(), ids.data() + ids.size());
+            for (entt::entity id : order)
+            {
+                Entity e = scene.Wrap(id);
+                const LightComponent* light = e.TryGet<LightComponent>();
+                TransformComponent* transform = e.TryGet<TransformComponent>();
+                if (!light || light->type != LightType::Directional || !transform) continue;
+                transform->SetForward({ -towardSun.x, -towardSun.y, -towardSun.z });
+                return e;
+            }
+            return Entity();
+        }
+
         Entity CreateLight(Scene& scene, LightType type, Entity parent)
         {
             const char* name = type == LightType::Directional ? "Directional Light"

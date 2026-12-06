@@ -58,6 +58,11 @@ namespace DXEngine
         Entity CreateEmpty(Scene& scene, const std::string& name, Entity parent = Entity());
         Entity CreateLight(Scene& scene, LightType type, Entity parent = Entity());
 
+        // Turns the FIRST directional light (in creation order) so that it shines from the sun: 'towardSun' is the way from the scene to
+        // the sun (it need not be unit length), the light travels the other way. Only its rotation changes (an intensity or colour the
+        // user chose stays). Returns the light, or an invalid Entity when the scene has no directional light or the direction is zero.
+        Entity AimDirectionalLightAtSun(Scene& scene, const DirectX::XMFLOAT3& towardSun);
+
         // A mesh entity with a default grey lit material of its own (materials are shared assets: a new object must not
         // change the look of the ones already in the scene). Cube 1 x 1 x 1, sphere of diameter 1, plane 10 x 10.
         // 'device' uploads the mesh to the GPU; null keeps it on the CPU (tests do that).

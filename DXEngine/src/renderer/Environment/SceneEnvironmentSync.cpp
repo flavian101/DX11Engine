@@ -9,14 +9,33 @@ namespace DXEngine
 {
     namespace Environment
     {
+        namespace
+        {
+            float SmoothStep(float edge0, float edge1, float x)
+            {
+                const float t = std::min(std::max((x - edge0) / (edge1 - edge0), 0.0f), 1.0f);
+                return t * t * (3.0f - 2.0f * t);
+            }
+        }
+
         EnvBake::ProceduralSky ProceduralSkyFor(const SceneEnvironment& environment)
         {
-            EnvBake::ProceduralSky sky;
+            EnvBake::ProceduralSky sky;                      // its colours are a clear noon
             const float c = std::cos(environment.sunElevation);
-            sky.sunDirection = EnvBake::Vec3(c * std::cos(environment.sunAzimuth), std::sin(environment.sunElevation),
-                                             c * std::sin(environment.sunAzimuth));
+            const float height = std::sin(environment.sunElevation);
+            sky.sunDirection = EnvBake::Vec3(c * std::cos(environment.sunAzimuth), height, c * std::sin(environment.sunAzimuth));
             sky.sunRadiance = environment.sunRadiance;
             sky.intensity   = environment.skyBrightness;
+
+            // The sky follows the sun. Before, only the disc moved: lowering the sun left a bright blue noon sky around it, so the
+            // elevation slider seemed to do nothing. Close to the horizon the light crosses more air: the sun reddens, the sky darkens
+            // overhead and glows warm near the horizon. (A tuned gradient, not a physical sky model.) 'day' is 1 from about 20 degrees up.
+            const float day  = SmoothStep(0.0f, 0.35f, height);
+            const float warm = 1.0f - SmoothStep(0.0f, 0.5f, height);                       // 1 at the horizon, 0 from 30 degrees up
+            sky.zenith   = EnvBake::Lerp(EnvBake::Vec3(0.02f, 0.04f, 0.12f), sky.zenith, day);
+            sky.horizon  = EnvBake::Lerp(EnvBake::Vec3(0.70f, 0.34f, 0.18f), sky.horizon, day);
+            sky.ground   = sky.ground * (0.3f + 0.7f * day);
+            sky.sunColor = EnvBake::Lerp(sky.sunColor, EnvBake::Vec3(1.0f, 0.42f, 0.14f), warm);
             return sky;
         }
 

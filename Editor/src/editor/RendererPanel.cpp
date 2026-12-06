@@ -3,6 +3,7 @@
 #include "EditorTheme.h"
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
+#include "SceneEditing.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
@@ -112,10 +113,12 @@ namespace DXEngine
             return false;
         }
 
-        // The scene's image based lighting: a procedural sky or an HDR image. The scene stores the RECIPE (and saves it with
-        // the file); EnvironmentSync bakes it, on the CPU, about a second, so it happens on a button, never while a slider is dragged.
-        void DrawSky(Scene* scene, const EnvironmentSync* sync)
+        // The scene's image based lighting: a procedural sky, an HDR image or six pictures. The scene stores the RECIPE (and saves it
+        // with the file); EnvironmentSync bakes it, on the CPU, about a second, so it happens when a slider is LET GO or a button is
+        // pressed, never while a slider is dragged. True when the scene was changed (the editor records an undo step).
+        bool DrawSky(Scene* scene, const EnvironmentSync* sync)
         {
+            bool edited = false;
             static SceneEnvironment pending;          // the sliders' values, until "Build" commits them to the scene
             static SceneEnvironment lastSeen;
             static std::string fileError;
@@ -123,7 +126,7 @@ namespace DXEngine
             if (!scene)
             {
                 ImGui::TextDisabled("No scene: nothing to attach a sky to.");
-                return;
+                return false;
             }
             const SceneEnvironment current = scene->GetEnvironment();
             if (current != lastSeen)                  // the scene changed under the panel (open, undo, play): show its values
@@ -132,25 +135,57 @@ namespace DXEngine
                 lastSeen = current;
             }
 
-            if (PropertyGrid::Begin("sky"))
+            auto commit = [&](SceneEnvironment next) { scene->SetEnvironment(next); fileError.clear(); edited = true; };
+
+            // The sun in the sky is also where the light comes from: pointing the scene's directional light at it keeps the sky, the
+            // diffuse light (which has the sun in it) and the shadows telling the same story. Without it the sun sliders only move a
+            // picture of the sun and the shadows stay where they were, which reads as "the settings do nothing".
+            static bool aimLight = true;
+            auto aim = [&](const SceneEnvironment& sun)
             {
-                PropertyGrid::Slider("Sun elevation", pending.sunElevation, 0.0f, 1.55f);
-                PropertyGrid::Slider("Sun azimuth", pending.sunAzimuth, -3.14f, 3.14f);
-                PropertyGrid::Slider("Sun radiance", pending.sunRadiance, 0.0f, 400.0f, "%.0f");
-                PropertyGrid::Slider("Sky brightness", pending.skyBrightness, 0.1f, 4.0f);
-                PropertyGrid::End();
-            }
-
-            auto commit = [&](SceneEnvironment next) { scene->SetEnvironment(next); fileError.clear(); };
-
-            if (ImGui::Button("Build procedural sky"))
+                const EnvBake::Vec3 d = Environment::ProceduralSkyFor(sun).sunDirection;
+                if (SceneEditing::AimDirectionalLightAtSun(*scene, DirectX::XMFLOAT3(d.x, d.y, d.z)).IsValid()) edited = true;
+            };
+            // the sun sliders' values as a procedural sky of the scene
+            auto procedural = [&]()
             {
                 SceneEnvironment next = current;
                 next.sky = SceneEnvironment::Sky::Procedural;
                 next.sunElevation = pending.sunElevation; next.sunAzimuth = pending.sunAzimuth;
                 next.sunRadiance = pending.sunRadiance;   next.skyBrightness = pending.skyBrightness;
-                commit(next);
+                return next;
+            };
+
+            bool released = false;                    // a slider was let go: the sky is rebuilt (while dragging it only shows the number)
+            if (PropertyGrid::Begin("sky"))
+            {
+                PropertyGrid::Slider("Sun elevation", pending.sunElevation, 0.0f, 1.55f);
+                released |= ImGui::IsItemDeactivatedAfterEdit();
+                PropertyGrid::Slider("Sun azimuth", pending.sunAzimuth, -3.14f, 3.14f);
+                released |= ImGui::IsItemDeactivatedAfterEdit();
+                PropertyGrid::Slider("Sun radiance", pending.sunRadiance, 0.0f, 400.0f, "%.0f");
+                released |= ImGui::IsItemDeactivatedAfterEdit();
+                PropertyGrid::Slider("Sky brightness", pending.skyBrightness, 0.1f, 4.0f);
+                released |= ImGui::IsItemDeactivatedAfterEdit();
+                PropertyGrid::End();
             }
+            ImGui::Checkbox("Aim the first directional light at the sun", &aimLight);
+            if (released && current.sky == SceneEnvironment::Sky::Procedural)       // editing a procedural sky: it follows the sliders
+            {
+                const SceneEnvironment next = procedural();
+                commit(next);
+                if (aimLight) aim(next);
+            }
+
+            if (ImGui::Button("Build procedural sky"))
+            {
+                const SceneEnvironment next = procedural();
+                commit(next);
+                if (aimLight) aim(next);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Aim light at sun"))
+                aim(current.sky == SceneEnvironment::Sky::Procedural ? current : procedural());
             ImGui::SameLine();
             if (ImGui::Button("Load HDR image..."))
             {
@@ -194,9 +229,9 @@ namespace DXEngine
             if (PropertyGrid::Begin("ldr"))
             {
                 PropertyGrid::Slider("HDR highlight boost", pending.ldrHighlightBoost, 1.0f, 32.0f, "%.1f");
-                const bool released = ImGui::IsItemDeactivatedAfterEdit();
+                const bool boostReleased = ImGui::IsItemDeactivatedAfterEdit();
                 PropertyGrid::End();
-                if (released && (current.sky == SceneEnvironment::Sky::Image || current.sky == SceneEnvironment::Sky::Cube))
+                if (boostReleased && (current.sky == SceneEnvironment::Sky::Image || current.sky == SceneEnvironment::Sky::Cube))
                 {
                     SceneEnvironment next = current;
                     next.ldrHighlightBoost = pending.ldrHighlightBoost;
@@ -213,6 +248,7 @@ namespace DXEngine
             else if (current.sky == SceneEnvironment::Sky::Cube)
                 ImGui::TextDisabled("Six images: %s ...", current.cubeFaces[0].c_str());
             ImGui::TextDisabled("Saved with the scene. The sky draws only if the scene has a sky dome; its light and reflections apply to every lit object either way.");
+            return edited;
         }
 
         // The last pass of every picture: the scene is linear HDR light, this is how it becomes what the screen shows.
@@ -366,14 +402,15 @@ namespace DXEngine
         }
     }
 
-    void RendererPanel::OnImGui(Scene* scene, const EnvironmentSync* sync, bool* open)
+    bool RendererPanel::OnImGui(Scene* scene, const EnvironmentSync* sync, bool* open)
     {
-        if (open && !*open) return;
+        if (open && !*open) return false;
         if (!ImGui::Begin("Renderer", open))
         {
             ImGui::End();
-            return;
+            return false;
         }
+        bool sceneEdited = false;
 
         RenderEnvironment env = Renderer::Get().GetEnvironment();
         bool changed = false;
@@ -394,7 +431,7 @@ namespace DXEngine
             changed |= DrawEnvironment(env);
 
         if (ImGui::CollapsingHeader("Sky and image based lighting", ImGuiTreeNodeFlags_DefaultOpen))
-            DrawSky(scene, sync);
+            sceneEdited |= DrawSky(scene, sync);
 
         if (ImGui::CollapsingHeader("Tone mapping", ImGuiTreeNodeFlags_DefaultOpen))
             changed |= DrawToneMapping(env);
@@ -441,5 +478,6 @@ namespace DXEngine
         }
 
         ImGui::End();
+        return sceneEdited;
     }
 }
