@@ -25,6 +25,8 @@
 #ifndef SURFACE_HLSLI
 #define SURFACE_HLSLI
 
+#include "ibl.hlsli"
+
 // Pixels with alpha below this are discarded when ENABLE_ALPHA_TEST is on. 0.5 is the cut-out convention (leaves, fences);
 // a BLENDED material only wants to skip pixels that would be invisible anyway: ShaderCache then defines this as 0.1 (the Blended feature).
 #ifndef ALPHA_TEST_THRESHOLD
@@ -127,34 +129,6 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
     return s;
 }
 
-// The diffuse lighting of a surface facing N, from the scene's environment: the cosine-weighted light from all around divided by
-// pi, so Lambert's  albedo * this  is right (a uniform environment of radiance L gives exactly L). The coefficients come
-// pre-multiplied by the SH basis constants and the cosine lobe (EnvBake::PackSH9ForShader).
-float3 EvalEnvDiffuse(float3 n)
-{
-    const float x = n.x, y = n.y, z = n.z;
-    const float3 e = envSH[0].rgb
-                   + envSH[1].rgb * y + envSH[2].rgb * z + envSH[3].rgb * x
-                   + envSH[4].rgb * (x * y) + envSH[5].rgb * (y * z) + envSH[6].rgb * (3.0 * z * z - 1.0)
-                   + envSH[7].rgb * (x * z) + envSH[8].rgb * (x * x - y * y);
-    return max(e, 0.0);                                 // SH can ring below zero next to a very bright sun
-}
-
-// Lagarde & de Rousiers (Frostbite 2014): how much an ambient occlusion value dims a REFLECTION. A narrow, smooth lobe seen head on
-// is hardly dimmed by occlusion that comes from a wide angle; a rough one is dimmed like diffuse light. Mirrored by EnvBake::SpecularOcclusion.
-float SpecularOcclusion(float NdotV, float ao, float roughness)
-{
-    return saturate(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao);
-}
-
-// A reflection that points INTO the surface's own geometry (a bumpy normal map turns the mirror direction below the real
-// surface) cannot see the sky: fade it out (Filament's horizon occlusion).
-float HorizonOcclusion(float3 R, float3 geometricNormal)
-{
-    const float h = saturate(1.0 + dot(R, geometricNormal));
-    return h * h;
-}
-
 // ==========================================================================================================
 // Lighting: ambient + every directional / local light + image-based lighting + emissive.
 // Returns LINEAR HDR colour, exactly what the shader writes: tone mapping and the display encoding are the last pass's job (Tonemap.ps.hlsl).
@@ -169,16 +143,9 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
 
     const float NdotV = max(dot(N, V), 0.001);
 
-    // ---------------- ambient: the scene's environment, or a flat colour ----------------
-    // Energy accounting (EnvBake::ComputeAmbientWeights is the tested CPU copy):
-    //   E        what one bounce of the surface reflects of the sky (split-sum: F0 * A + B)
-    //   diffuse  gets what the surface did NOT reflect (1 - E)
-    //   specular gets E, plus the energy a rough surface loses to multiple scattering (compensation)
-    // so under a uniform white sky a white rough metal is white, and a white rough plastic is white, not brighter.
-    const float2 envAB = EnvBrdf(NdotV, s.roughness);
-    const float3 E = F0 * envAB.x + envAB.y;
-    const float3 comp = EnergyCompensation(F0, envAB);
-
+    // ---------------- the environment (ibl.hlsli): the scene's sky, or a flat ambient colour ----------------
+    // Energy accounting (EnvBake::ShadeEnvironment is the tested CPU copy): diffuse gets what the surface did NOT reflect, specular gets
+    // what it did plus the energy a rough surface loses to multiple scattering, so no material returns more light than it receives.
 #if HAS_NORMAL_ATTRIBUTE
     const float3 Ng = normalize(input.normal);          // the geometry's normal, before any normal map
 #else
@@ -186,27 +153,9 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
 #endif
     const float3 R = reflect(-V, N);
 
-    float3 diffuseLight, specularLight;
-    if (envMipCount > 0.5)
-    {
-        // image based lighting: the SH of the sky for diffuse; the sky blurred for this roughness for the mirror direction. The mip is
-        // picked from the cube's own mip count.
-        // The flat ambient colour is a FLOOR under the sky's diffuse light (a minimum, as engines use it): it lifts only what the sky
-        // leaves darker than it (the shadows, the undersides) and leaves a sky-lit surface alone. Added on top instead, it would lift
-        // EVERYTHING by its value and wash the picture out. Diffuse only: never reflected, because a flat colour in a metal's
-        // reflection is exactly what makes it look flat.
-        diffuseLight  = max(EvalEnvDiffuse(N) * iblIntensity, ambientColor * ambientIntensity);
-        specularLight = envSpecular.SampleLevel(standardSampler, R, s.roughness * (envMipCount - 1.0)).rgb * (iblIntensity * reflectionIntensity);
-    }
-    else
-    {
-        // No environment: the ambient colour is a uniform environment, lit diffuse AND reflected (without the reflection a metal is
-        // black wherever no light highlight lands, and the ambient slider does nothing for it).
-        diffuseLight = specularLight = ambientColor * ambientIntensity;
-    }
-
-    float3 color = diffuseLight * albedo * (1.0 - E) * s.occlusion
-                 + specularLight * E * comp * SpecularOcclusion(NdotV, s.occlusion, s.roughness) * HorizonOcclusion(R, Ng);
+    const EnvironmentLight sky = EvaluateEnvironmentLight(N, R, s.roughness);
+    float3 color = ShadeEnvironment(sky, albedo, F0, EnvBrdf(NdotV, s.roughness), s.occlusion,
+                                    SpecularOcclusion(NdotV, s.occlusion, s.roughness), HorizonOcclusion(R, Ng));
 
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
