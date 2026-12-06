@@ -107,12 +107,14 @@ static void TestLightingIsCopiedAndNothingElse()
 {
     SceneEnvironment scene;
     scene.ambientColor = { 0.9f, 0.1f, 0.4f }; scene.ambientIntensity = 0.7f; scene.iblIntensity = 2.0f;
+    scene.reflectionIntensity = 0.5f; scene.skyIntensity = 3.0f;
     scene.exposureEV = 1.5f; scene.toneMapper = "REINHARD";
 
     RenderEnvironment env;
     env.gamma = 2.6f; env.lightCulling = LightCullingMode::None; env.depthPrepass = false;            // renderer-owned settings
     Environment::ApplyLighting(scene, env);
     CHECK(Near(env.ambientColor.x, 0.9f) && Near(env.ambientIntensity, 0.7f) && Near(env.iblIntensity, 2.0f));
+    CHECK(Near(env.reflectionIntensity, 0.5f) && Near(env.skyIntensity, 3.0f));
     CHECK(Near(env.exposureEV, 1.5f) && env.toneMapper == ToneMapper::Reinhard);
     CHECK(Near(env.gamma, 2.6f) && env.lightCulling == LightCullingMode::None && !env.depthPrepass);   // untouched
 
@@ -120,12 +122,14 @@ static void TestLightingIsCopiedAndNothingElse()
     RenderEnvironment fresh, applied;
     Environment::ApplyLighting(SceneEnvironment(), applied);
     CHECK(Near(applied.ambientColor.y, fresh.ambientColor.y) && Near(applied.ambientIntensity, fresh.ambientIntensity) &&
-          Near(applied.iblIntensity, fresh.iblIntensity) && Near(applied.exposureEV, fresh.exposureEV) && applied.toneMapper == fresh.toneMapper);
+          Near(applied.iblIntensity, fresh.iblIntensity) && Near(applied.reflectionIntensity, fresh.reflectionIntensity) &&
+          Near(applied.skyIntensity, fresh.skyIntensity) && Near(applied.exposureEV, fresh.exposureEV) && applied.toneMapper == fresh.toneMapper);
 
     // ReadLighting is the inverse and keeps the sky it was given
     SceneEnvironment base; base.sky = SceneEnvironment::Sky::Image; base.imagePath = "sky.hdr";
     const SceneEnvironment back = Environment::ReadLighting(env, base);
     CHECK(back.sky == SceneEnvironment::Sky::Image && back.imagePath == "sky.hdr" && back.toneMapper == "REINHARD" && Near(back.exposureEV, 1.5f));
+    CHECK(Near(back.reflectionIntensity, 0.5f) && Near(back.skyIntensity, 3.0f));
 }
 
 static void TestStoredPath()

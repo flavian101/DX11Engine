@@ -191,8 +191,10 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
     {
         // image based lighting: the SH of the sky for diffuse; the sky blurred for this roughness for the mirror direction. The mip is
         // picked from the cube's own mip count.
-        diffuseLight  = EvalEnvDiffuse(N) * iblIntensity;
-        specularLight = envSpecular.SampleLevel(standardSampler, R, s.roughness * (envMipCount - 1.0)).rgb * iblIntensity;
+        // The flat ambient colour is a FILL on top of the sky, diffuse only: it lifts the shadows (a floor, as engines use it) but is
+        // never reflected, because a flat colour in a metal's reflection is exactly what makes it look flat.
+        diffuseLight  = EvalEnvDiffuse(N) * iblIntensity + ambientColor * ambientIntensity;
+        specularLight = envSpecular.SampleLevel(standardSampler, R, s.roughness * (envMipCount - 1.0)).rgb * (iblIntensity * reflectionIntensity);
     }
     else
     {

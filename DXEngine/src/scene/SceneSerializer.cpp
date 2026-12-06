@@ -467,6 +467,8 @@ namespace DXEngine
                 j.Set("ambientColor", Floats(&e.ambientColor.x, 3));
             if (e.ambientIntensity != d.ambientIntensity) j.Set("ambientIntensity", e.ambientIntensity);
             if (e.iblIntensity != d.iblIntensity)         j.Set("iblIntensity", e.iblIntensity);
+            if (e.reflectionIntensity != d.reflectionIntensity) j.Set("reflectionIntensity", e.reflectionIntensity);
+            if (e.skyIntensity != d.skyIntensity)         j.Set("skyIntensity", e.skyIntensity);
             if (e.exposureEV != d.exposureEV)             j.Set("exposureEV", e.exposureEV);
             if (e.toneMapper != d.toneMapper)             j.Set("toneMapper", e.toneMapper);
             return j;
@@ -488,6 +490,8 @@ namespace DXEngine
             };
             number("ambientIntensity", e.ambientIntensity, 0.0f, 100.0f);
             number("iblIntensity", e.iblIntensity, 0.0f, 100.0f);
+            number("reflectionIntensity", e.reflectionIntensity, 0.0f, 100.0f);
+            number("skyIntensity", e.skyIntensity, 0.0f, 100.0f);
             number("exposureEV", e.exposureEV, -20.0f, 20.0f);
             if (j.Has("ambientColor"))
             {
