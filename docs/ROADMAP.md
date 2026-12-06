@@ -141,8 +141,9 @@ assets.
   between machines with its assets. A name a file could never honestly make (a sphere with a million segments) is refused when read.
   A model's material EDITED in the editor is saved as "that model's material": the model's own values come back on load (known limit).
 * **The environment** (`SceneEnvironment`, the sky and lighting recipe) is an optional `"environment"` object: `sky` (`{"type": "procedural",
-  "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}` or `{"type": "image", "path"}`; absent = no sky), `ambientColor`,
-  `ambientIntensity`, `iblIntensity`, `exposureEV` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
+  "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}`, `{"type": "image", "path"}` or `{"type": "cube", "faces": [six paths]}`,
+  the last two with an optional `ldrBoost`; absent = no sky), `ambientColor`,
+  `ambientIntensity`, `iblIntensity`, `reflectionIntensity`, `skyIntensity`, `exposureEV` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
   defaults is written, so a scene that never touched it saves exactly what it did before; a file without the key loads the defaults
   (loading replaces the whole picture); numbers are clamped on load. An image path is relative to the project root when inside it.
 * **Not saved:** world matrices and bone matrices (derived: run `TransformSystem` / `AnimationSystem` after loading), the animator's
@@ -409,7 +410,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    changes (the backend cannot render to one cube face or mip, or bind a UAV, yet) and every function is testable and
    reusable as the reference for a later GPU bake. Cost: about a second at 512 / 256 in a release build, blocking.
 4. *Sky from the same HDR source*: **done.** The sky dome draws the scene's sky cube (above 1.0 where the HDR is), scaled by
-   the IBL strength. The Renderer panel can build a procedural sky (sun direction, radiance, brightness), load an HDR image
+   its own `skyIntensity` (not the IBL strength: lowering the lighting must not turn the sky black). The Renderer panel can build a procedural sky (sun direction, radiance, brightness), load an HDR image
    (.hdr, .exr) or remove the environment. **The environment is saved in the scene file** (done in code and tests, GPU check pending): the
    scene owns a `SceneEnvironment` (a recipe: the sky is none / procedural with its sun and brightness / an HDR file path, plus the
    ambient colour and strength, IBL strength, exposure and tone mapper), the Renderer panel edits it there, and `EnvironmentSync`
@@ -421,6 +422,18 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    on bumpy normals. Direct lights and the environment share one BRDF (`EnergyCompensation` / `EnvBrdf` in `common.hlsli`);
    the energy accounting has a tested CPU copy (`EnvBake::ComputeAmbientWeights`). Clear-coat and sheen: not built, no
    material needs them.
+   **Environment controls, the way engines split them** (done in code and tests, GPU check pending): `iblIntensity` is the sky's light on
+   surfaces, diffuse and reflections, and **1 is neutral** (it used to default to 0.8, which broke the white-furnace identity);
+   `reflectionIntensity` is a further multiplier on the reflections only; `skyIntensity` is the dome as the camera sees it.
+   The flat ambient colour is no longer ignored while there is a sky: it is a **diffuse-only fill** added under the sky's light (a floor
+   for the shadows; never added to reflections, which is what flattens metals). Without a sky it is still the whole environment.
+   **Sky from six pictures:** `Sky::Cube` bakes the faces of a skybox (the Content Browser's "Set as sky" now does this, the Renderer
+   panel has "Light from sky dome images") with `EnvBake::CubeFromFaces`, so the light is the picture that is drawn. An 8-bit
+   source has nothing above 1.0, so `EnvBake::ExpandHighlights` raises the texels near white (`ldrHighlightBoost`, default 4; not
+   applied to .hdr / .exr); 8-bit files now decode with the exact sRGB curve. A real HDR is still better than any boost.
+   **Procedural sky:** the colours follow the sun's height, sliders apply when released, and the first directional light can be aimed
+   at the sun (`SceneEditing::AimDirectionalLightAtSun`). Still open: a physical sky model (this is a tuned gradient), the sun
+   light's colour and intensity following the sky, clear-coat and sheen, and the GPU check of all of it.
 6. *Light units*: **decided and documented here, not yet enforced anywhere.** Radiance is scene-referred and relative:
    a surface of albedo 1 lit head on by a directional light of intensity I writes I / pi, so **I = pi gives exactly 1.0 (white)
    at EV 0**; a uniform sky of radiance L lights a white surface with L (the white-furnace identity the tests check). Point

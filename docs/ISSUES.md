@@ -112,6 +112,11 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Related:** I-08
 - **Exit:** Either sample a real LUT in the split-sum path or remove the slot and define.
 
+### I-35 — A scene's imported models were lost by the first save after opening it
+- **Status:** Fixed in code (tests added, editor build pending on the author's machine)
+- **Problem:** The editor's model loader read `m_Ctx.device`, which is only set during the first frame; `OpenLastScene` runs earlier, so every model of the last scene failed to import ("no graphics device"), its attachments were dropped, and the next Save wrote the file without them. Separately, "Unload" and Reimport replaced the library's asset, leaving the scene's instances without a name to save under.
+- **Fix:** one `Editor::Device()` fallback for loader and bridge; `ModelLibrary::Retired` (weak pointers, keeps nothing alive) lets the bridge name parts of replaced assets; a file that opened with warnings is copied to `<file>.bak` before the first save over it.
+
 ### I-11 — Ambient-as-environment hack for metals without IBL
 - **Status:** Fixed in code (the flat ambient colour is still a uniform environment, but it reflects through the real BRDF table and is only used while no environment is set)
 - **Area:** `surface.hlsli` ShadeSurface
