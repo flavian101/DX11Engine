@@ -142,6 +142,72 @@ namespace DXEngine::EnvBake
         return cube;
     }
 
+    CubeImage CubeFromFaces(const std::array<const float*, 6>& faces, int faceSize, int cubeSize)
+    {
+        if (faceSize <= 0 || cubeSize <= 0) return CubeImage();
+        CubeImage cube = MakeCube(cubeSize, MipCountFor(cubeSize));
+        const float scale = static_cast<float>(faceSize) / static_cast<float>(cubeSize);        // source texels per cube texel
+        for (int face = 0; face < 6; ++face)
+        {
+            const float* src = faces[face];
+            for (int y = 0; y < cubeSize; ++y)
+                for (int x = 0; x < cubeSize; ++x)
+                {
+                    float* out = cube.Texel(face, 0, x, y);
+                    if (!src) { out[0] = out[1] = out[2] = 0.0f; out[3] = 1.0f; continue; }
+                    float rgb[3] = { 0, 0, 0 };
+                    if (scale > 1.0f)
+                    {
+                        // smaller: the average of the source texels this one covers (nothing is skipped, no aliasing)
+                        const int x0 = static_cast<int>(std::floor(x * scale)), y0 = static_cast<int>(std::floor(y * scale));
+                        const int x1 = std::min(faceSize, std::max(x0 + 1, static_cast<int>(std::ceil((x + 1) * scale))));
+                        const int y1 = std::min(faceSize, std::max(y0 + 1, static_cast<int>(std::ceil((y + 1) * scale))));
+                        int n = 0;
+                        for (int sy = y0; sy < y1; ++sy)
+                            for (int sx = x0; sx < x1; ++sx)
+                            {
+                                const float* t = src + (size_t(sy) * faceSize + sx) * 4;
+                                rgb[0] += t[0]; rgb[1] += t[1]; rgb[2] += t[2]; ++n;
+                            }
+                        for (float& c : rgb) c /= static_cast<float>(n);
+                    }
+                    else
+                    {
+                        // same size or larger: bilinear between the four nearest source texels (texel centres)
+                        const float fx = std::max(0.0f, (x + 0.5f) * scale - 0.5f), fy = std::max(0.0f, (y + 0.5f) * scale - 0.5f);
+                        const int ix = std::min(faceSize - 1, static_cast<int>(fx)), iy = std::min(faceSize - 1, static_cast<int>(fy));
+                        const int jx = std::min(faceSize - 1, ix + 1), jy = std::min(faceSize - 1, iy + 1);
+                        const float tx = fx - ix, ty = fy - iy;
+                        const float* a = src + (size_t(iy) * faceSize + ix) * 4; const float* b = src + (size_t(iy) * faceSize + jx) * 4;
+                        const float* c = src + (size_t(jy) * faceSize + ix) * 4; const float* d = src + (size_t(jy) * faceSize + jx) * 4;
+                        for (int k = 0; k < 3; ++k)
+                            rgb[k] = (a[k] * (1 - tx) + b[k] * tx) * (1 - ty) + (c[k] * (1 - tx) + d[k] * tx) * ty;
+                    }
+                    out[0] = rgb[0]; out[1] = rgb[1]; out[2] = rgb[2]; out[3] = 1.0f;
+                }
+        }
+        BuildMips(cube);
+        return cube;
+    }
+
+    void ExpandHighlights(CubeImage& cube, float boost, float knee)
+    {
+        if (cube.Empty() || !(boost > 1.0f)) return;
+        knee = std::min(std::max(knee, 0.0f), 0.99f);
+        for (int face = 0; face < 6; ++face)
+            for (int y = 0; y < cube.size; ++y)
+                for (int x = 0; x < cube.size; ++x)
+                {
+                    float* t = cube.Texel(face, 0, x, y);
+                    const float luminance = 0.2126f * t[0] + 0.7152f * t[1] + 0.0722f * t[2];
+                    float s = std::min(std::max((luminance - knee) / (1.0f - knee), 0.0f), 1.0f);
+                    s = s * s * (3.0f - 2.0f * s);                       // smoothstep(knee, 1, l)
+                    const float scale = 1.0f + (boost - 1.0f) * s * s;
+                    t[0] *= scale; t[1] *= scale; t[2] *= scale;
+                }
+        BuildMips(cube);
+    }
+
     CubeImage MakeProceduralSky(const ProceduralSky& sky, int cubeSize)
     {
         CubeImage cube = MakeCube(cubeSize, MipCountFor(cubeSize));

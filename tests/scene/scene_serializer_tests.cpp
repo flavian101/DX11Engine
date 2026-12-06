@@ -533,6 +533,35 @@ static void TestEnvironmentRoundTrip()
     CHECK(loadedImage.GetEnvironment().sky == SceneEnvironment::Sky::Image && loadedImage.GetEnvironment().imagePath == "textures/sky/studio.hdr");
 }
 
+// A skybox of six pictures is saved as its recipe: the six paths (relative, as given) and the boost, in the loader's order.
+static void TestCubeEnvironmentRoundTrip()
+{
+    FakeBridge bridge;
+    Scene scene;
+    scene.CreateEntity("only");
+    SceneEnvironment cube = SomeEnvironment();
+    cube.sky = SceneEnvironment::Sky::Cube;
+    cube.cubeFaces = { "assets/textures/Skybox/back.png", "assets/textures/Skybox/bottom.png", "assets/textures/Skybox/front.png",
+                       "assets/textures/Skybox/left.png", "assets/textures/Skybox/right.png", "assets/textures/Skybox/top.png" };
+    cube.ldrHighlightBoost = 6.0f;
+    scene.SetEnvironment(cube);
+
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.text.find("\"cube\"") != std::string::npos && saved.text.find("Skybox/top.png") != std::string::npos);
+    CHECK(saved.text.find("sunElevation") == std::string::npos && saved.text.find("\"path\"") == std::string::npos);   // nothing of the other kinds
+    Scene loaded;
+    const auto result = SceneSerializer::Load(saved.text, loaded, bridge);
+    CHECK(result.ok && result.warnings.empty());
+    CHECK(loaded.GetEnvironment() == cube && loaded.GetEnvironment().cubeFaces[0] == "assets/textures/Skybox/back.png" &&
+          loaded.GetEnvironment().cubeFaces[5] == "assets/textures/Skybox/top.png" && Near(loaded.GetEnvironment().ldrHighlightBoost, 6.0f));
+    CHECK(SceneSerializer::Save(loaded, bridge).text == saved.text);
+
+    // the default boost is not written
+    cube.ldrHighlightBoost = SceneEnvironment().ldrHighlightBoost;
+    scene.SetEnvironment(cube);
+    CHECK(SceneSerializer::Save(scene, bridge).text.find("ldrBoost") == std::string::npos);
+}
+
 // A scene that never touched its environment saves exactly what it saved before the environment existed.
 static void TestDefaultEnvironmentWritesNothing()
 {
@@ -606,6 +635,16 @@ static void TestEnvironmentLoadRepairs()
     auto [ok5, e5] = load("{ \"sky\": { \"type\": \"procedural\", \"sunElevation\": 9, \"sunRadiance\": -5 } }");
     CHECK(ok5 && e5.sky == SceneEnvironment::Sky::Procedural && e5.sunElevation < 1.6f && Near(e5.sunRadiance, 0.0f));
 
+    // a cube map sky needs six face paths
+    auto [ok7, e7] = load("{ \"sky\": { \"type\": \"cube\", \"faces\": [\"a.png\", \"b.png\"] } }", &warnings);
+    CHECK(ok7 && e7.sky == SceneEnvironment::Sky::None && warnings.size() == 1);
+    auto [ok8, e8] = load("{ \"sky\": { \"type\": \"cube\", \"faces\": [\"a\", \"b\", \"c\", \"\", \"e\", \"f\"] } }", &warnings);
+    CHECK(ok8 && e8.sky == SceneEnvironment::Sky::None && warnings.size() == 1);                                       // an empty face is no face
+    auto [ok9, e9] = load("{ \"sky\": { \"type\": \"image\", \"path\": \"s.jpg\", \"ldrBoost\": 1000 } }");
+    CHECK(ok9 && e9.sky == SceneEnvironment::Sky::Image && Near(e9.ldrHighlightBoost, 64.0f));                         // clamped
+    auto [ok10, e10] = load("{ \"sky\": { \"type\": \"image\", \"path\": \"s.jpg\", \"ldrBoost\": 0.2 } }");
+    CHECK(ok10 && Near(e10.ldrHighlightBoost, 1.0f));                                                                  // never darkens
+
     auto [ok6, e6] = load("\"sunny\"", &warnings);
     CHECK(ok6 && e6 == SceneEnvironment() && warnings.size() == 1);                                                    // not even an object
 }
@@ -642,6 +681,7 @@ int main()
         { "10000 entities",                              TestLargeScene },
         { "environment: saved and loaded back",          TestEnvironmentRoundTrip },
         { "environment: the default writes nothing",     TestDefaultEnvironmentWritesNothing },
+        { "environment: a cube map sky",                 TestCubeEnvironmentRoundTrip },
         { "environment: loading replaces it",            TestLoadingReplacesTheEnvironment },
         { "environment: bad values are repaired",        TestEnvironmentLoadRepairs },
         { "environment: sky vs settings",                TestSkyComparison },

@@ -174,18 +174,43 @@ namespace DXEngine::ImageDecode
                 return image;
             image.width = w; image.height = h;
             image.rgba.assign(pixels, pixels + size_t(w) * h * 4);
+            image.hdrSource = true;
             free(pixels);
             return image;
         }
 
-        // Radiance .hdr is read as it is; an 8-bit file comes out linear (stb undoes a gamma 2.2: close enough for a sky made from a photo)
         const int bytes = static_cast<int>(std::min<size_t>(size, 0x7fffffff));
         int w = 0, h = 0, channels = 0;
-        float* pixels = stbi_loadf_from_memory(data, bytes, &w, &h, &channels, 4);
-        if (!pixels) { image.error = "could not decode '" + name + "': " + stbi_failure_reason(); return image; }
+        if (stbi_is_hdr_from_memory(data, bytes))
+        {
+            // Radiance .hdr is read as it is
+            float* pixels = stbi_loadf_from_memory(data, bytes, &w, &h, &channels, 4);
+            if (!pixels) { image.error = "could not decode '" + name + "': " + stbi_failure_reason(); return image; }
+            image.width = w; image.height = h;
+            image.rgba.assign(pixels, pixels + size_t(w) * h * 4);
+            image.hdrSource = true;
+            stbi_image_free(pixels);
+            return image;
+        }
+
+        // An 8-bit picture: the exact sRGB curve to linear (stbi_loadf would apply a gamma 2.2 power, which is a little off in the darks:
+        // for a sky that is lit and reflected, a wrong dark is a wrong shadow colour).
+        stbi_uc* decoded = stbi_load_from_memory(data, bytes, &w, &h, &channels, STBI_rgb_alpha);
+        if (!decoded) { image.error = "could not decode '" + name + "': " + stbi_failure_reason(); return image; }
+        float lut[256];
+        for (int i = 0; i < 256; ++i)
+        {
+            const float c = static_cast<float>(i) / 255.0f;
+            lut[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
         image.width = w; image.height = h;
-        image.rgba.assign(pixels, pixels + size_t(w) * h * 4);
-        stbi_image_free(pixels);
+        image.rgba.resize(size_t(w) * h * 4);
+        for (size_t i = 0; i < size_t(w) * h; ++i)
+        {
+            for (int c = 0; c < 3; ++c) image.rgba[i * 4 + c] = lut[decoded[i * 4 + c]];
+            image.rgba[i * 4 + 3] = static_cast<float>(decoded[i * 4 + 3]) / 255.0f;
+        }
+        stbi_image_free(decoded);
         return image;
     }
 

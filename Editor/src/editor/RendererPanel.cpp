@@ -11,6 +11,10 @@
 #include "scene/Scene.h"
 #include <filesystem>
 #include "resources/texture/ImageDecode.h"
+#include "assets/AssetNames.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "RHI/GraphicsDevice.h"
 
 #include "imgui.h"
 
@@ -89,6 +93,25 @@ namespace DXEngine
             return changed;
         }
 
+        // The six pictures of the sky dome's cube map, from the name the texture was loaded under ("cube:a|b|c|d|e|f"). False when the
+        // scene has no sky dome, or its sky is not made of six files.
+        bool DomeCubeFaces(Scene& scene, std::array<std::string, 6>& faces)
+        {
+            for (entt::entity id : scene.Registry().view<SkyboxComponent>())
+            {
+                Entity sky(id, &scene);
+                const MeshRendererComponent* renderer = sky.TryGet<MeshRendererComponent>();
+                if (!renderer) continue;
+                std::shared_ptr<Material> material;
+                if (!renderer->materials.empty()) material = renderer->materials[0];
+                else if (renderer->mesh)          material = renderer->mesh->GetMaterial(0);
+                if (!material) continue;
+                const std::shared_ptr<RHI::ITexture> texture = material->GetTexture(TextureSlot::Environment);
+                if (texture && AssetNames::ParseCubeMapName(texture->GetDebugName(), faces)) return true;
+            }
+            return false;
+        }
+
         // The scene's image based lighting: a procedural sky or an HDR image. The scene stores the RECIPE (and saves it with
         // the file); EnvironmentSync bakes it, on the CPU, about a second, so it happens on a button, never while a slider is dragged.
         void DrawSky(Scene* scene, const EnvironmentSync* sync)
@@ -142,6 +165,23 @@ namespace DXEngine
                 }
             }
             ImGui::SameLine();
+            // The pictures the sky dome is drawn from, as the light of the scene: without this the dome is only a picture and every
+            // lit object, metals above all, has nothing around it to reflect.
+            std::array<std::string, 6> domeFaces;
+            const bool haveDomeFaces = DomeCubeFaces(*scene, domeFaces);
+            ImGui::BeginDisabled(!haveDomeFaces);
+            if (ImGui::Button("Light from sky dome images"))
+            {
+                SceneEnvironment next = current;
+                next.sky = SceneEnvironment::Sky::Cube;
+                const std::string root = std::filesystem::current_path().generic_string();
+                for (size_t i = 0; i < 6; ++i) next.cubeFaces[i] = Environment::StoredPath(domeFaces[i], root);
+                commit(next);
+            }
+            ImGui::EndDisabled();
+            if (!haveDomeFaces && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("The scene has no sky dome made of six image files.\nSet one from the Content Browser (a skybox folder > Set as sky).");
+            ImGui::SameLine();
             if (ImGui::Button("Remove"))
             {
                 SceneEnvironment next = current;
@@ -149,11 +189,29 @@ namespace DXEngine
                 commit(next);
             }
 
+            // Pictures of 8 bits end at 1.0: a sun and a white cloud are the same value, and every reflection is flat. This raises what
+            // is near white (it needs a rebake: applied when the slider is let go).
+            if (PropertyGrid::Begin("ldr"))
+            {
+                PropertyGrid::Slider("HDR highlight boost", pending.ldrHighlightBoost, 1.0f, 32.0f, "%.1f");
+                const bool released = ImGui::IsItemDeactivatedAfterEdit();
+                PropertyGrid::End();
+                if (released && (current.sky == SceneEnvironment::Sky::Image || current.sky == SceneEnvironment::Sky::Cube))
+                {
+                    SceneEnvironment next = current;
+                    next.ldrHighlightBoost = pending.ldrHighlightBoost;
+                    commit(next);
+                }
+            }
+            ImGui::TextDisabled("For 8-bit images and six-picture skies only: how much brighter a white texel becomes (1 = off). A .hdr / .exr has its own range.");
+
             const std::string status = sync ? sync->Status() : std::string("No environment sync: the sky is not applied.");
             if (sync && sync->StatusIsError()) ImGui::TextColored(EditorTheme::Colors().danger, "%s", status.c_str());
             else                               ImGui::TextDisabled("%s", status.c_str());
             if (current.sky == SceneEnvironment::Sky::Image)
                 ImGui::TextDisabled("Image: %s", current.imagePath.c_str());
+            else if (current.sky == SceneEnvironment::Sky::Cube)
+                ImGui::TextDisabled("Six images: %s ...", current.cubeFaces[0].c_str());
             ImGui::TextDisabled("Saved with the scene. The sky draws only if the scene has a sky dome; its light and reflections apply to every lit object either way.");
         }
 
