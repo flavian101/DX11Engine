@@ -381,6 +381,38 @@ static void TestCreateLights()
     CHECK(SceneEditing::CopyName("Cube") == "Cube (Copy)");
 }
 
+// The procedural sun and the scene's directional light tell one story: the light travels away from the sun.
+static void TestAimDirectionalLightAtSun()
+{
+    Scene scene;
+    CHECK(!SceneEditing::AimDirectionalLightAtSun(scene, { 0, 1, 0 }).IsValid());                       // no light at all
+    Entity point = SceneEditing::CreateLight(scene, LightType::Point);
+    CHECK(!SceneEditing::AimDirectionalLightAtSun(scene, { 0, 1, 0 }).IsValid());                       // a point light is not a sun
+
+    Entity first = SceneEditing::CreateLight(scene, LightType::Directional);
+    Entity second = SceneEditing::CreateLight(scene, LightType::Directional);
+    first.Get<LightComponent>().intensity = 3.5f;
+    const DirectX::XMFLOAT4 secondBefore = second.Get<TransformComponent>().rotation;
+
+    const DirectX::XMFLOAT3 towardSun = { 0.6f, 0.8f, 0.0f };                                           // up and to +X (not unit length is fine: scaled below)
+    const Entity aimed = SceneEditing::AimDirectionalLightAtSun(scene, { towardSun.x * 5, towardSun.y * 5, towardSun.z * 5 });
+    CHECK(aimed == first);                                                                              // the first one, in creation order
+    TransformSystem::Update(scene);
+    const DirectX::XMFLOAT3 f = first.Get<TransformComponent>().WorldForward();
+    CHECK(std::fabs(f.x + 0.6f) < 1e-3f && std::fabs(f.y + 0.8f) < 1e-3f && std::fabs(f.z) < 1e-3f);    // it shines AWAY from the sun
+    CHECK(first.Get<LightComponent>().intensity == 3.5f);                                               // only the rotation changed
+    const DirectX::XMFLOAT4 secondAfter = second.Get<TransformComponent>().rotation;
+    CHECK(secondAfter.x == secondBefore.x && secondAfter.y == secondBefore.y && secondAfter.z == secondBefore.z && secondAfter.w == secondBefore.w);
+
+    // a sun straight overhead: the light shines straight down
+    SceneEditing::AimDirectionalLightAtSun(scene, { 0, 1, 0 });
+    TransformSystem::Update(scene);
+    CHECK(first.Get<TransformComponent>().WorldForward().y < -0.999f);
+
+    CHECK(!SceneEditing::AimDirectionalLightAtSun(scene, { 0, 0, 0 }).IsValid());                       // no direction: nothing happens
+    (void)point;
+}
+
 // ------------------------------------------------------------ euler editing
 static void TestEulerRoundTrip()
 {
@@ -966,6 +998,7 @@ int main()
         { "reparent: cycles and foreign entities refused",  TestReparentRejectsCyclesAndForeignEntities },
         { "gizmo write-back: world matrix -> local TRS",    TestApplyWorldMatrix },
         { "create: lights and empties",                     TestCreateLights },
+        { "aim the directional light at the sun",           TestAimDirectionalLightAtSun },
         { "add component: imported mesh, add model",        TestAddImportedMeshAndInstantiateModel },
         { "duplicate: an animated model gets its own Animator", TestDuplicateAnimatedModel },
         { "add component: mesh renderer on an entity",      TestAddMeshRendererToExistingEntity },

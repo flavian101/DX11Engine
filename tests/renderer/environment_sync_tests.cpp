@@ -34,6 +34,39 @@ static double Mean(const EnvBake::CubeImage& cube)
     return n ? sum / double(n) : 0.0;
 }
 
+// The sky follows the sun: a low sun gives a dark, warm sky and a red sun; high up it is the plain noon sky the numbers describe.
+static void TestSkyFollowsTheSun()
+{
+    auto luminance = [](const EnvBake::Vec3& v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
+    SceneEnvironment noon; noon.sunElevation = 1.2f;
+    SceneEnvironment low = noon; low.sunElevation = 0.05f;
+    SceneEnvironment horizon = noon; horizon.sunElevation = 0.0f;
+
+    const EnvBake::ProceduralSky plain;                                                  // the defaults are a clear noon
+    const EnvBake::ProceduralSky high = Environment::ProceduralSkyFor(noon);
+    CHECK(Near(high.zenith.z, plain.zenith.z) && Near(high.horizon.x, plain.horizon.x) && Near(high.sunColor.y, plain.sunColor.y));   // high up: untouched
+
+    const EnvBake::ProceduralSky dusk = Environment::ProceduralSkyFor(low), set = Environment::ProceduralSkyFor(horizon);
+    CHECK(luminance(dusk.zenith) < 0.5f * luminance(high.zenith));                       // the sky overhead is darker
+    CHECK(dusk.sunColor.z < high.sunColor.z && dusk.sunColor.x >= dusk.sunColor.z * 2.0f);   // the sun is redder
+    CHECK(dusk.horizon.x > dusk.horizon.z && luminance(dusk.ground) < luminance(high.ground));  // warm near the horizon, a darker ground
+    CHECK(Near(set.sunColor.y, 0.42f) && Near(set.zenith.z, 0.12f));                     // on the horizon: all the way
+
+    // monotonic: a higher sun never makes the zenith darker
+    float previous = -1.0f; bool monotonic = true;
+    for (int i = 0; i <= 30; ++i)
+    {
+        SceneEnvironment e; e.sunElevation = 1.55f * i / 30.0f;
+        const float l = luminance(Environment::ProceduralSkyFor(e).zenith);
+        monotonic = monotonic && l >= previous - 1e-6f; previous = l;
+    }
+    CHECK(monotonic);
+
+    // the baked sky really changes: the same sun disc, a different picture
+    SceneEnvironment a = noon, b = noon; a.sky = b.sky = SceneEnvironment::Sky::Procedural; b.sunElevation = 0.05f;
+    CHECK(Mean(Environment::BuildSky(a, 16).cube) > 1.3 * Mean(Environment::BuildSky(b, 16).cube));
+}
+
 static void TestBuildSky()
 {
     SceneEnvironment none;
@@ -229,6 +262,7 @@ int main()
     struct { const char* name; void (*fn)(); } tests[] = {
         { "environment sync: sun direction",                   TestSunDirection },
         { "environment sync: building the sky",                TestBuildSky },
+        { "environment sync: the sky follows the sun",         TestSkyFollowsTheSun },
         { "environment sync: a sky from an image file",        TestBuildSkyFromAnImage },
         { "environment sync: a sky from six pictures",         TestBuildSkyFromSixFaces },
         { "environment sync: the boost is for 8-bit pictures", TestBoostOnlyForEightBitImages },
