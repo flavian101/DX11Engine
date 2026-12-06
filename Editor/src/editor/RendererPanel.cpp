@@ -65,9 +65,13 @@ namespace DXEngine
             bool changed = false;
             if (PropertyGrid::Begin("environment"))
             {
-                changed |= PropertyGrid::Color3("Ambient colour", &env.ambientColor.x);
-                changed |= PropertyGrid::Slider("Ambient", env.ambientIntensity, 0.0f, 2.0f);
-                changed |= PropertyGrid::Slider("IBL strength", env.iblIntensity, 0.0f, 4.0f);   // scales the environment's light, reflections and sky
+                // With a sky the ambient is a diffuse-only fill under the sky's light; without one it is the whole environment.
+                changed |= PropertyGrid::Color3("Ambient fill colour", &env.ambientColor.x);
+                changed |= PropertyGrid::Slider("Ambient fill", env.ambientIntensity, 0.0f, 2.0f);
+                // 1 = neutral (a uniform sky of radiance L lights a white surface with L); the sky dome has its own slider
+                changed |= PropertyGrid::Slider("IBL strength", env.iblIntensity, 0.0f, 4.0f);
+                changed |= PropertyGrid::Slider("Reflections", env.reflectionIntensity, 0.0f, 4.0f);
+                changed |= PropertyGrid::Slider("Sky dome", env.skyIntensity, 0.0f, 4.0f);
                 changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
 
                 static const char* kModes[] = { "None (every pixel loops all lights)", "Clustered", "Cluster heat map" };

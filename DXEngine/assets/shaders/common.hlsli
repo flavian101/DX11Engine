@@ -194,7 +194,9 @@ cbuffer SceneLightData : register(b3)
     float3 ambientColor;
     float ambientIntensity;
     float iblIntensity;
-    float3 globalPadding;
+    float reflectionIntensity;
+    float skyIntensity;
+    float globalPadding;
     
     // Directional lights (max 4). 64 bytes each; mirrors DirectionalLightGPU in utils/ConstantBufferTypes.h.
     // The cascade matrices are NOT here: every shadow view lives in the shadowViews buffer (t36), and a directional

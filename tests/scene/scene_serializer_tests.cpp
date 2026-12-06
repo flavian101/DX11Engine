@@ -501,7 +501,7 @@ static SceneEnvironment SomeEnvironment()
     e.sky = SceneEnvironment::Sky::Procedural;
     e.sunElevation = 0.4f; e.sunAzimuth = 2.0f; e.sunRadiance = 120.0f; e.skyBrightness = 1.5f;
     e.ambientColor = { 0.5f, 0.25f, 0.125f }; e.ambientIntensity = 0.3f;
-    e.iblIntensity = 1.25f; e.exposureEV = -1.5f; e.toneMapper = "UNCHARTED2";
+    e.iblIntensity = 1.25f; e.reflectionIntensity = 0.6f; e.skyIntensity = 2.5f; e.exposureEV = -1.5f; e.toneMapper = "UNCHARTED2";
     return e;
 }
 
@@ -546,6 +546,7 @@ static void TestDefaultEnvironmentWritesNothing()
     scene.SetEnvironment(onlyExposure);
     const std::string text = SceneSerializer::Save(scene, bridge).text;
     CHECK(text.find("exposureEV") != std::string::npos && text.find("iblIntensity") == std::string::npos && text.find("\"sky\"") == std::string::npos);
+    CHECK(text.find("reflectionIntensity") == std::string::npos && text.find("skyIntensity") == std::string::npos);
 }
 
 // Loading a scene replaces the whole picture: a file without an environment has the default one, it does not inherit.
@@ -590,6 +591,8 @@ static void TestEnvironmentLoadRepairs()
 
     auto [ok1, e1] = load("{ \"exposureEV\": 500, \"iblIntensity\": -3, \"ambientIntensity\": 1000 }");
     CHECK(ok1 && Near(e1.exposureEV, 20.0f) && Near(e1.iblIntensity, 0.0f) && Near(e1.ambientIntensity, 100.0f));      // clamped, not trusted
+    auto [okR, eR] = load("{ \"reflectionIntensity\": -2, \"skyIntensity\": 1e9 }");
+    CHECK(okR && Near(eR.reflectionIntensity, 0.0f) && Near(eR.skyIntensity, 100.0f));
 
     auto [ok2, e2] = load("{ \"exposureEV\": \"bright\", \"ambientColor\": [1, 2], \"toneMapper\": 7 }", &warnings);
     CHECK(ok2 && e2 == SceneEnvironment() && warnings.size() == 3);                                                    // wrong types: defaults, said so

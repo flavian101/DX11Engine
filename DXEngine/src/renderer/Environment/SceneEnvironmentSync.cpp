@@ -67,6 +67,8 @@ namespace DXEngine
             into.ambientColor     = environment.ambientColor;
             into.ambientIntensity = environment.ambientIntensity;
             into.iblIntensity     = environment.iblIntensity;
+            into.reflectionIntensity = environment.reflectionIntensity;
+            into.skyIntensity     = environment.skyIntensity;
             into.exposureEV       = environment.exposureEV;
             into.toneMapper       = ParseToneMapper(environment.toneMapper);
         }
@@ -77,6 +79,8 @@ namespace DXEngine
             result.ambientColor     = from.ambientColor;
             result.ambientIntensity = from.ambientIntensity;
             result.iblIntensity     = from.iblIntensity;
+            result.reflectionIntensity = from.reflectionIntensity;
+            result.skyIntensity     = from.skyIntensity;
             result.exposureEV       = from.exposureEV;
             result.toneMapper       = ToneMapperId(from.toneMapper);
             return result;

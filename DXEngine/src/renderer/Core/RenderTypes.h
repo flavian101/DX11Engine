@@ -132,7 +132,9 @@ namespace DXEngine
     {
         DirectX::XMFLOAT3 ambientColor{ 0.2f, 0.25f, 0.3f };
         float ambientIntensity = 0.1f;
-        float iblIntensity     = 0.8f;
+        float iblIntensity        = 1.0f;    // the environment's light on surfaces (diffuse and reflections); 1 = neutral
+        float reflectionIntensity = 1.0f;    // times iblIntensity, reflections only
+        float skyIntensity        = 1.0f;    // the sky dome as drawn, independent of the lighting
         // The scene is drawn as linear HDR light; the last pass of every picture turns it into what the screen shows:
         // light * 2^exposureEV, then the tone mapping curve, then the display encoding (gamma 2.2 = the exact sRGB curve).
         ToneMapper toneMapper  = ToneMapper::ACESFilmic;

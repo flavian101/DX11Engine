@@ -184,7 +184,9 @@ namespace DXEngine {
 
         // IBL parameters. (Exposure and gamma are not here any more: the tone-mapping pass owns them, see ToneMapConstants.)
         float iblIntensity;
-        float padding2[3];
+        float reflectionIntensity;    // times iblIntensity, for the reflections only
+        float skyIntensity;           // the sky dome's brightness (not a lighting term)
+        float padding2;
 
         // Light arrays
         std::array<DirectionalLightGPU, MAX_DIRECTIONAL_LIGHTS> directionalLights;

@@ -23,7 +23,8 @@ float4 main(SkyboxPixelInput input) : SV_Target
     // Add emissive contribution (useful for glowing skies)
     skyColor.rgb += emissiveColor.rgb * emissiveIntensity;
     
-    // The sky is light like everything else: linear HDR, scaled by the environment strength. Exposure and tone mapping are the
-    // last pass's job, so a sky above 1.0 (a sun) tone maps like the lit surfaces it lights.
-    return float4(skyColor.rgb * iblIntensity, 1.0); // Skybox is always opaque
+    // The sky is light like everything else: linear HDR. Exposure and tone mapping are the last pass's job, so a sky above 1.0
+    // (a sun) tone maps like the lit surfaces it lights. Its brightness is its own setting: the IBL strength is how much the sky
+    // LIGHTS the scene, and turning that down must not turn the sky black.
+    return float4(skyColor.rgb * skyIntensity, 1.0); // Skybox is always opaque
 }

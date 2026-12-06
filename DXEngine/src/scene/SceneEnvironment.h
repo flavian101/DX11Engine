@@ -31,8 +31,18 @@ namespace DXEngine
 
         // ---- the lighting that goes with it ----
         DirectX::XMFLOAT3 ambientColor{ 0.2f, 0.25f, 0.3f };
+        // How the environment lights, split the way engines split it (Unity: intensity multiplier + reflection multiplier; Unreal: sky
+        // light intensity, with the sky itself drawn by its own material):
+        //   iblIntensity         the sky's light on every surface, diffuse AND reflections. 1 = neutral: a uniform sky of radiance L
+        //                        lights a white surface with L (the white-furnace identity).
+        //   reflectionIntensity  a further multiplier on the reflections only (tame a too-shiny sky without darkening the scene)
+        //   skyIntensity         the sky dome as the camera sees it, and nothing else: lowering the lighting does not turn the sky black
+        // ambientColor x ambientIntensity is a flat fill. With a sky it is ADDED to the diffuse light only (a floor for the shadows;
+        // added to reflections it would flatten every metal); without a sky it is the whole environment, diffuse and reflected.
         float ambientIntensity = 0.1f;
-        float iblIntensity     = 0.8f;          // scales the sky's light, reflections and the sky dome
+        float iblIntensity        = 1.0f;
+        float reflectionIntensity = 1.0f;
+        float skyIntensity        = 1.0f;
         float exposureEV       = 0.0f;          // in stops
         // By the name the shader uses (tonemap.hlsli: LINEAR, REINHARD, ACES_FILMIC, ACES_FITTED, UNCHARTED2): a name in a file
         // survives a change in the order of the enumerators
@@ -56,7 +66,8 @@ namespace DXEngine
         {
             return SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
-                   iblIntensity == o.iblIntensity && exposureEV == o.exposureEV && toneMapper == o.toneMapper;
+                   iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
+                   exposureEV == o.exposureEV && toneMapper == o.toneMapper;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }
     };

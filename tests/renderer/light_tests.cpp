@@ -24,11 +24,15 @@ static Entity AddPoint(Scene& scene, XMFLOAT3 pos, float range = 10.0f, float in
 // ------------------------------------------------------------ environment + directional
 static void TestEnvironmentOnly()
 {
-    RenderEnvironment env; env.iblIntensity = 0.7f; env.ambientIntensity = 0.25f;
+    RenderEnvironment env; env.iblIntensity = 0.7f; env.ambientIntensity = 0.25f; env.reflectionIntensity = 0.5f; env.skyIntensity = 2.0f;
     SceneLightData data; std::vector<LightGPU> local;
     CHECK(PackLights(nullptr, env, { 0, 0, 0 }, data, local) == 0);
     CHECK(data.directionalLightCount == 0 && data.localLightCount == 0 && local.empty());
     CHECK(Near(data.iblIntensity, 0.7f) && Near(data.ambientIntensity, 0.25f));
+    CHECK(Near(data.reflectionIntensity, 0.5f) && Near(data.skyIntensity, 2.0f));        // the other two IBL terms reach the shader too
+    // neutral by default: a uniform sky of radiance L must light a white surface with L
+    const RenderEnvironment fresh;
+    CHECK(Near(fresh.iblIntensity, 1.0f) && Near(fresh.reflectionIntensity, 1.0f) && Near(fresh.skyIntensity, 1.0f));
 }
 
 static void TestDirectionalAimsAlongForward()

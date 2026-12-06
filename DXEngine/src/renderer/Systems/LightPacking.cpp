@@ -29,6 +29,8 @@ namespace DXEngine
         out.ambientColor     = env.ambientColor;
         out.ambientIntensity = env.ambientIntensity;
         out.iblIntensity     = env.iblIntensity;
+        out.reflectionIntensity = env.reflectionIntensity;
+        out.skyIntensity     = env.skyIntensity;
 
         localLights.clear();                                          // keeps the capacity
         if (!scene) return 0;
