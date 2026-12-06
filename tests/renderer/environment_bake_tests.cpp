@@ -352,6 +352,84 @@ static void TestExpandHighlights()
     CHECK(EvalDiffuseSH(b, Normalize(FaceTexelDirection(2, 0.4f, 0.4f))).x > EvalDiffuseSH(a, Normalize(FaceTexelDirection(2, 0.4f, 0.4f))).x);
 }
 
+// The environment's light on a surface (ibl.hlsli, CPU copy). These are the properties that were broken when the picture looked washed out:
+// a surface must never return more light than it receives, a matte material must not mirror the sky, and the controls only do what their
+// names say (a reflection multiplier that dims reflections, an ambient that is a floor and never a sum).
+static void TestEnvironmentLighting()
+{
+    const int n = 32;
+    const std::vector<float> lut = IntegrateBrdfLut(n, 128);
+    auto ab = [&](float nv, float rough, float& a, float& b)
+    {
+        const int i = std::min(n - 1, int(nv * n)), j = std::min(n - 1, int(rough * n));
+        a = lut[(size_t(j) * n + i) * 2 + 0]; b = lut[(size_t(j) * n + i) * 2 + 1];
+    };
+    const Vec3 sky(1, 1, 1);                                   // a uniform white sky of radiance 1 (the white furnace)
+    EnvironmentControls neutral;                               // IBL 1, reflections 1, no ambient
+
+    float worstGain = 0.0f, worstLoss = 1.0f, matteSpecular = 0.0f;
+    for (float metallic : { 0.0f, 0.5f, 1.0f })
+        for (float roughness : { 0.05f, 0.2f, 0.5f, 0.8f, 1.0f })
+            for (float nv : { 0.05f, 0.2f, 0.5f, 1.0f })
+            {
+                float a, b; ab(nv, roughness, a, b);
+                const Vec3 base(1, 1, 1);                       // a white material: it reflects every bit of light it gets
+                const Vec3 f0 = Vec3(0.04f, 0.04f, 0.04f) * (1.0f - metallic) + base * metallic;
+                const Vec3 albedo = base * (1.0f - metallic);
+                const EnvironmentLight light = ControlledEnvironmentLight(sky, sky, neutral, true);
+                const Vec3 out = ShadeEnvironment(light, albedo, f0, a, b, 1.0f, 1.0f, 1.0f);
+                worstGain = std::max(worstGain, out.x - 1.0f);
+                if (metallic != 0.5f) worstLoss = std::min(worstLoss, out.x);     // (a half metal is not a real material: it loses energy in every PBR engine)
+                if (metallic == 0.0f && roughness >= 0.9f)       // a matte dielectric: how much of the sky is MIRRORED?
+                    matteSpecular = std::max(matteSpecular, ComputeAmbientWeights(f0, a, b).specular.x);
+            }
+    CHECK(worstGain < 0.02f);                                   // nothing returns more light than it receives (a few % of table error)
+    CHECK(worstLoss > 0.90f);                                   // and a white surface under a white sky is white, not dark
+    CHECK(matteSpecular < 0.06f);                               // a matte plastic (roughness 0.9+) mirrors at most a few % of the sky at ANY angle
+    // ... but a semi-gloss one (roughness 0.5, the material default) mirrors 10-13% of it near grazing angles: Fresnel, correct, and exactly
+    // what a ground plane seen from a low camera shows. It is why a generous IBL strength x reflection multiplier hazes the whole ground.
+    { float a, b; ab(0.05f, 0.5f, a, b);
+      const float semi = ComputeAmbientWeights(Vec3(0.04f, 0.04f, 0.04f), a, b).specular.x;
+      CHECK(semi > 0.09f && semi < 0.16f); }
+
+    // the controls
+    const Vec3 dSky(0.4f, 0.4f, 0.4f), sSky(0.8f, 0.8f, 0.8f);
+    EnvironmentControls c; c.ambient = Vec3(0.2f, 0.2f, 0.2f);
+    EnvironmentLight lit = ControlledEnvironmentLight(dSky, sSky, c, true);
+    CHECK(Near(lit.diffuse.x, 0.4f) && Near(lit.specular.x, 0.8f));                         // a bright sky: the ambient floor changes NOTHING
+    lit = ControlledEnvironmentLight(Vec3(0.05f, 0.05f, 0.05f), sSky, c, true);
+    CHECK(Near(lit.diffuse.x, 0.2f) && Near(lit.specular.x, 0.8f));                         // a dark corner is lifted to the floor, not above it
+    c.ambient = Vec3(0.9f, 0.9f, 0.9f);
+    CHECK(Near(ControlledEnvironmentLight(dSky, sSky, c, true).specular.x, 0.8f));          // the ambient is never reflected while there is a sky
+    lit = ControlledEnvironmentLight(dSky, sSky, c, false);
+    CHECK(Near(lit.diffuse.x, 0.9f) && Near(lit.specular.x, 0.9f));                         // no sky: the ambient IS the environment, both ways
+
+    EnvironmentControls half; half.ibl = 2.0f; half.reflection = 0.5f;
+    lit = ControlledEnvironmentLight(dSky, sSky, half, true);
+    CHECK(Near(lit.diffuse.x, 0.8f) && Near(lit.specular.x, 0.8f));                         // IBL doubles both, reflections halve only the mirror
+    EnvironmentControls off; off.reflection = 0.0f;
+    lit = ControlledEnvironmentLight(dSky, sSky, off, true);
+    CHECK(Near(lit.diffuse.x, 0.4f) && lit.specular.x == 0.0f);
+
+    // a reflection multiplier below 1 can only make a surface darker, whatever it is made of
+    bool monotonic = true;
+    for (float metallic : { 0.0f, 1.0f })
+        for (float rough : { 0.1f, 0.6f })
+        {
+            float a, b; ab(0.3f, rough, a, b);
+            const Vec3 base(0.8f, 0.6f, 0.4f);
+            const Vec3 f0 = Vec3(0.04f, 0.04f, 0.04f) * (1.0f - metallic) + base * metallic, albedo = base * (1.0f - metallic);
+            float previous = 1e9f;
+            for (float r : { 1.0f, 0.75f, 0.5f, 0.25f, 0.0f })
+            {
+                EnvironmentControls k; k.reflection = r;
+                const Vec3 out = ShadeEnvironment(ControlledEnvironmentLight(dSky, sSky, k, true), albedo, f0, a, b, 1.0f, 1.0f, 1.0f);
+                monotonic = monotonic && out.x <= previous + 1e-6f; previous = out.x;
+            }
+        }
+    CHECK(monotonic);
+}
+
 static void TestHalfFloats()
 {
     for (float v : { 0.0f, 1.0f, -1.0f, 0.5f, 2.0f, 0.1f, 123.456f, 65504.0f, 6.1e-5f, 5.96e-8f, 3.14159f, 1024.0f, 0.0009765625f })
@@ -393,6 +471,7 @@ int main()
     TestProceduralSky();
     TestCubeFromFaces();
     TestExpandHighlights();
+    TestEnvironmentLighting();
     TestHalfFloats();
 
     if (g_failed) { std::printf("environment_bake_tests: %d check(s) FAILED\n", g_failed); return 1; }

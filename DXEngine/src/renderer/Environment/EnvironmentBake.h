@@ -153,7 +153,7 @@ namespace DXEngine::EnvBake
     //   specular   = E * comp             comp = 1 + F0 * (1 / (A + B) - 1) gives back the energy a rough surface loses to
     //                                     multiple scattering between microfacets (Fdez-Aguera 2019), tinted by F0
     // For a white metal (F0 = 1, albedo 0) specularWeight is exactly 1: a rough metal under a white sky is white, not dark.
-    // renderer assets/shaders/surface.hlsli (ShadeSurface) and common.hlsli (EvaluateDirectLight) compute the same numbers.
+    // renderer assets/shaders/ibl.hlsli (ShadeEnvironment) and common.hlsli (EvaluateDirectLight) compute the same numbers.
     struct AmbientWeights { Vec3 diffuse; Vec3 specular; Vec3 energyCompensation; };
     inline AmbientWeights ComputeAmbientWeights(const Vec3& f0, float a, float b)
     {
@@ -164,6 +164,37 @@ namespace DXEngine::EnvBake
         w.diffuse  = Vec3(1.0f - e.x, 1.0f - e.y, 1.0f - e.z);
         w.specular = Vec3(e.x * w.energyCompensation.x, e.y * w.energyCompensation.y, e.z * w.energyCompensation.z);
         return w;
+    }
+
+    // ------------------------------------------------------------------ the environment's light on a surface (ibl.hlsli, CPU copy)
+    // Step 1, EvaluateEnvironmentLight: the sky as the pixel sees it (skyDiffuse = what EvalEnvDiffuse returns, skySpecular = the
+    // prefiltered cube in the mirror direction) with the environment's controls applied. THE place the controls are applied.
+    struct EnvironmentControls
+    {
+        float ibl        = 1.0f;       // the environment's exposure: diffuse AND reflections
+        float reflection = 1.0f;       // 0..1: only ever dims the reflections
+        Vec3  ambient;                 // ambientColor * ambientIntensity
+    };
+    struct EnvironmentLight { Vec3 diffuse; Vec3 specular; };
+    inline EnvironmentLight ControlledEnvironmentLight(const Vec3& skyDiffuse, const Vec3& skySpecular, const EnvironmentControls& c, bool hasSky)
+    {
+        EnvironmentLight l;
+        if (!hasSky) { l.diffuse = c.ambient; l.specular = c.ambient; return l; }          // a flat ambient is a uniform environment
+        l.diffuse  = Vec3(std::max(skyDiffuse.x * c.ibl, c.ambient.x), std::max(skyDiffuse.y * c.ibl, c.ambient.y),
+                          std::max(skyDiffuse.z * c.ibl, c.ambient.z));                     // the ambient is a FLOOR, never a sum
+        const float r = c.ibl * c.reflection;
+        l.specular = Vec3(skySpecular.x * r, skySpecular.y * r, skySpecular.z * r);
+        return l;
+    }
+    // Step 2, ShadeEnvironment: how much of that light the material takes (the weights above plus occlusion). Radiance out.
+    inline Vec3 ShadeEnvironment(const EnvironmentLight& light, const Vec3& albedo, const Vec3& f0, float a, float b,
+                                 float occlusion, float specularOcclusion, float horizon)
+    {
+        const AmbientWeights w = ComputeAmbientWeights(f0, a, b);
+        const float s = specularOcclusion * horizon;
+        return Vec3(light.diffuse.x * albedo.x * w.diffuse.x * occlusion + light.specular.x * w.specular.x * s,
+                    light.diffuse.y * albedo.y * w.diffuse.y * occlusion + light.specular.y * w.specular.y * s,
+                    light.diffuse.z * albedo.z * w.diffuse.z * occlusion + light.specular.z * w.specular.z * s);
     }
 
     // Lagarde & de Rousiers (Frostbite 2014): how much an ambient occlusion value dims a REFLECTION. A narrow, smooth lobe seen head on
