@@ -879,6 +879,65 @@ static void TestOverrideKeepsItsNameAndAnUnchangedOneIsJustAName()
     CHECK(mb.IsOverride() && std::memcmp(&mb.GetProperties(), &f.bark->GetProperties(), sizeof(MaterialProperties)) == 0);
 }
 
+
+// ------------------------------------------------------------------------------------------------ cut-out materials
+// RenderState::alphaTest (leaves, grass, fences) is part of a material's saved "state".
+
+static void TestAlphaTestRoundTrips()
+{
+    OverrideScene f;
+    // a scene that never uses a cut-out keeps the text it always had: no key at all
+    auto solid = MaterialFactory::CreateLitMaterial("solid");
+    Entity a = f.AddObject("a", { solid });
+    const auto plain = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(plain.warnings.empty() && CountOf(plain.text, "alphaTest") == 0);
+
+    auto leaf = MaterialFactory::CreateCutoutMaterial("leaf");
+    Entity b = f.AddObject("b", { leaf });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "alphaTest") == 1);                  // only the cut-out says it
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const Material& ma = *loaded.FindByUuid(f.scene.GetUuid(a)).Get<MeshRendererComponent>().materials[0];
+    const Material& mb = *loaded.FindByUuid(f.scene.GetUuid(b)).Get<MeshRendererComponent>().materials[0];
+    CHECK(!ma.IsAlphaTest());
+    CHECK(mb.IsAlphaTest() && mb.GetCullMode() == RHI::CullMode::None && mb.GetRenderQueue() == RenderQueue::Opaque && !mb.IsBlended());
+    CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
+}
+
+static void TestAnOverrideCanTurnAlphaTestOnAndOff()
+{
+    OverrideScene f;
+    // the model's material is a cut-out (a leaf): one override turns it OFF, another leaves it alone
+    f.bark->SetRenderState(RenderState::Cutout());
+    auto solidCopy = MaterialFactory::CreateOverride(f.bark);
+    solidCopy->SetAlphaTest(false);                                                           // an absent key would keep the parent's true
+    auto untouched = MaterialFactory::CreateOverride(f.bark);
+    Entity off = f.AddObject("off", { solidCopy });
+    Entity same = f.AddObject("same", { untouched });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "\"alphaTest\"") == 1);              // only the override that differs writes a state
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    CHECK(!loaded.FindByUuid(f.scene.GetUuid(off)).Get<MeshRendererComponent>().materials[0]->IsAlphaTest());
+    CHECK(loaded.FindByUuid(f.scene.GetUuid(same)).Get<MeshRendererComponent>().materials[0]->IsAlphaTest());
+    CHECK(f.bark->IsAlphaTest());                                                             // the shared material was not touched
+
+    // and the other way round: a solid model material, an override that makes it a cut-out
+    OverrideScene g;
+    auto cut = MaterialFactory::CreateOverride(g.bark);
+    cut->SetAlphaTest(true);
+    Entity e = g.AddObject("e", { cut });
+    const auto saved2 = SceneSerializer::Save(g.scene, g.bridge);
+    Scene loaded2;
+    CHECK(Load(saved2.text, loaded2, g.bridge).ok);
+    const Material& m = *loaded2.FindByUuid(g.scene.GetUuid(e)).Get<MeshRendererComponent>().materials[0];
+    CHECK(m.IsAlphaTest() && m.IsOverride() && m.GetParent() == g.bark && !g.bark->IsAlphaTest());
+    CHECK(SameText(saved2.text, SceneSerializer::Save(loaded2, g.bridge).text));
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -906,6 +965,8 @@ int main()
         { "override: a parent that is gone",             TestOverrideWhoseMaterialIsGone },
         { "override: a texture without a file warns",    TestOverrideTextureWithoutAFileWarns },
         { "override: name, and an unchanged override",   TestOverrideKeepsItsNameAndAnUnchangedOneIsJustAName },
+        { "cut-out: alpha test is saved only when on",   TestAlphaTestRoundTrips },
+        { "cut-out: an override can turn it on and off", TestAnOverrideCanTurnAlphaTestOnAndOff },
     };
     for (const Test& t : tests)
     {

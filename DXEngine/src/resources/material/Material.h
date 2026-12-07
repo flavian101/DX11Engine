@@ -53,6 +53,8 @@ namespace DXEngine {
 		RHI::BlendMode GetBlendMode() const { return m_State.blend; }
 		void SetCullMode(RHI::CullMode mode) { m_State.cull = mode; }
 		RHI::CullMode GetCullMode() const { return m_State.cull; }
+		void SetAlphaTest(bool on) { m_State.alphaTest = on; }     // cut-out: see RenderState::alphaTest
+		bool IsAlphaTest() const   { return m_State.alphaTest; }
 		void SetDepthTest(RHI::DepthTestMode mode) { m_State.depthTest = mode; }
 		RHI::DepthTestMode GetDepthTest() const { return m_State.depthTest; }
 
@@ -133,6 +135,7 @@ namespace DXEngine {
 		static std::shared_ptr<Material> CreateSkyboxMaterial(const std::string& name = "Skybox");
 		// Transparent = the Lit shading model + a blended RenderState (there is no separate "transparent" shader).
 		static std::shared_ptr<Material> CreateTransparentMaterial(const std::string& name = "Transparent");
+		static std::shared_ptr<Material> CreateCutoutMaterial(const std::string& name = "Cutout");      // Lit + RenderState::Cutout (leaves, grass, fences)
 
 		// An override of 'source' (see Material::GetParent): a new material with the same shading model, values, textures and render
 		// state. Overriding an override gives a COPY of it that has the same parent (the chain is never longer than one), which is

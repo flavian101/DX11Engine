@@ -78,15 +78,24 @@ namespace DXEngine
         DepthWriteMode     depthWrite = DepthWriteMode::Auto;
         RenderQueue        queue      = RenderQueue::Auto;
 
+        // CUT-OUT (alpha test, "mask"): a pixel whose alpha is below 0.5 is thrown away, every other pixel is fully solid. That is
+        // what leaves, grass, fences and chain-link are: a card with a hole-shaped picture on it. It is NOT blending, so a cut-out
+        // surface stays in the opaque queue, writes depth, needs no back-to-front sorting and can be instanced like any solid
+        // object. (Blending such a card instead sorts wrongly and lets the sky show through the leaves' edges.)
+        // It may be combined with a blend mode (hard edge + soft body); alone it is the usual foliage case.
+        bool               alphaTest  = false;
+
         bool operator==(const RenderState& o) const
         {
-            return blend == o.blend && cull == o.cull && depthTest == o.depthTest && depthWrite == o.depthWrite && queue == o.queue;
+            return blend == o.blend && cull == o.cull && depthTest == o.depthTest && depthWrite == o.depthWrite && queue == o.queue
+                && alphaTest == o.alphaTest;
         }
         bool operator!=(const RenderState& o) const { return !(*this == o); }
 
         // Presets for the common cases (a material starts from one of these and may change any field afterwards).
         static RenderState Opaque();     // the defaults
         static RenderState Blended();    // alpha blending; depth write resolves to off
+        static RenderState Cutout();     // alpha test, opaque queue, depth write on, drawn from both sides (a leaf card is seen from behind too)
         static RenderState Sky();        // inside-out dome behind everything: cull front, depth LessEqual, Background queue
         static RenderState Overlay();    // screen-space UI: no depth test, alpha blending, UI queue, no culling
     };
@@ -96,7 +105,8 @@ namespace DXEngine
     bool        ResolveDepthWrite(const RenderState& state);      // On / Off win; Auto = Opaque blend && a depth test
 
     // Does a draw with this state take part in the depth pre-pass? Only solid geometry that writes depth with the normal
-    // "nearer wins" test: opaque queue, depth write on, depth test Less or LessEqual. Everything else (blended, no depth
+    // "nearer wins" test: opaque queue, depth write on, depth test Less or LessEqual. Everything else (cut-out: the pre-pass has no pixel shader to discard the holes, so it
+    // would write depth for the whole card; blended, no depth
     // write, no depth test, a reversed test, the sky, UI) draws exactly as it did without a pre-pass.
     bool        UsesDepthPrepass(const RenderState& state);
 }

@@ -842,6 +842,72 @@ static void TestCopyValuesKeepsIdentity()
     CHECK(o->GetName() == "b");
 }
 
+
+// ------------------------------------------------------------------------------------------------ cut-out (alpha test)
+// A cut-out material (leaves, grass, fences) is SOLID with holes: opaque queue, depth write, no sorting. Everything below pins
+// what that means for the helpers every pass reads, so the pipeline, the extraction and the shadow pass cannot disagree.
+
+static void TestCutoutRenderState()
+{
+    const RenderState cut = RenderState::Cutout();
+    CHECK(cut.alphaTest && !IsBlended(cut));
+    CHECK(ResolveRenderQueue(cut) == RenderQueue::Opaque);          // NOT the transparent queue: no back-to-front sorting
+    CHECK(ResolveDepthWrite(cut));                                   // solid: it hides what is behind it
+    CHECK(cut.cull == RHI::CullMode::None);                          // the back of a leaf card is a leaf too
+    CHECK(!UsesDepthPrepass(cut));                                   // the pre-pass has no pixel shader: it would fill the holes
+
+    // the same state without the flag IS pre-passed: the flag is the only difference
+    RenderState solid = cut; solid.alphaTest = false;
+    CHECK(UsesDepthPrepass(solid));
+    CHECK(solid != cut && !(solid == cut));                          // part of the state's identity (an override compares it)
+    CHECK(RenderState::Opaque() == RenderState{} && !RenderState::Opaque().alphaTest);   // nothing is cut out by default
+
+    // alpha test with blending: hard holes AND a blended body. It is blended (transparent queue, no depth write), so no pre-pass either
+    RenderState both = RenderState::Blended(); both.alphaTest = true;
+    CHECK(IsBlended(both) && ResolveRenderQueue(both) == RenderQueue::Transparent && !ResolveDepthWrite(both) && !UsesDepthPrepass(both));
+}
+
+static void TestCutoutMaterial()
+{
+    auto leaf = MaterialFactory::CreateCutoutMaterial("leaf");
+    CHECK(leaf->GetName() == "leaf" && leaf->GetShadingModel() == ShadingModel::Lit);
+    CHECK(leaf->IsAlphaTest() && !leaf->IsBlended() && leaf->GetRenderQueue() == RenderQueue::Opaque);
+    CHECK(leaf->GetRenderState() == RenderState::Cutout());
+
+    auto plain = MaterialFactory::CreateLitMaterial("plain");
+    CHECK(!plain->IsAlphaTest());
+    plain->SetAlphaTest(true);                                       // any material can be switched
+    CHECK(plain->IsAlphaTest() && plain->GetBlendMode() == RHI::BlendMode::Opaque && plain->GetCullMode() == RHI::CullMode::Back);
+    plain->SetAlphaTest(false);
+    CHECK(!plain->IsAlphaTest());
+
+    // an override of a cut-out is a cut-out, and switching it off there leaves the shared material alone
+    auto o = MaterialFactory::CreateOverride(leaf);
+    CHECK(o->IsAlphaTest());
+    o->SetAlphaTest(false);
+    CHECK(!o->IsAlphaTest() && leaf->IsAlphaTest());
+}
+
+static void TestImportedRenderState()
+{
+    const RenderState solid = RenderState{};
+    // no alphaMode (every format but glTF): the old rule, blended below 1
+    CHECK(ImportedRenderState("", 1.0f, false) == solid);
+    CHECK(ImportedRenderState("", 0.5f, false) == RenderState::Blended());
+    CHECK(ImportedRenderState("", 1.0f, true) == solid);             // double-sided alone changes nothing for a solid material
+
+    // glTF MASK: a cut-out, even when the base colour factor has alpha below 1 (that would otherwise make it BLENDED)
+    const RenderState masked = ImportedRenderState("MASK", 1.0f, true);
+    CHECK(masked.alphaTest && !IsBlended(masked) && masked.cull == RHI::CullMode::None);
+    CHECK(ImportedRenderState("MASK", 0.4f, true).alphaTest && !IsBlended(ImportedRenderState("MASK", 0.4f, true)));
+    CHECK(ImportedRenderState("MASK", 1.0f, false).cull == RHI::CullMode::Back);     // it honours the file: one-sided stays one-sided
+
+    // glTF BLEND: blended even at factor 1 (the alpha lives in the texture); OPAQUE ignores a stray factor
+    CHECK(ImportedRenderState("BLEND", 1.0f, false) == RenderState::Blended());
+    CHECK(ImportedRenderState("OPAQUE", 0.3f, false) == solid);
+    CHECK(ImportedRenderState("something else", 0.5f, false) == RenderState::Blended());   // unknown: the old rule
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -889,6 +955,9 @@ int main()
         { "override: starts as a copy, then independent",           TestOverrideStartsAsACopy },
         { "override: an override of an override is a copy",         TestOverrideOfAnOverrideIsACopyWithTheSameParent },
         { "override: CopyValuesFrom keeps model and parent",        TestCopyValuesKeepsIdentity },
+        { "cut-out: the render state resolves to solid with holes", TestCutoutRenderState },
+        { "cut-out: material, factory, override",                   TestCutoutMaterial },
+        { "cut-out: what an importer makes of the file's alpha",    TestImportedRenderState },
     };
     for (auto& t : tests)
     {

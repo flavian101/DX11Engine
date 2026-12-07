@@ -184,7 +184,8 @@ namespace DXEngine {
         // Feature Analysis
         uint32_t AnalyzeVertexLayout(const VertexLayout& layout);
         // blended: the material's RenderState alpha-blends (it needs the Blended feature, whatever the shading model)
-        uint32_t CombineFeatures(uint32_t layoutFeatures, ShadingModel model, bool blended);
+        // alphaTest: the material's RenderState is a cut-out (the AlphaTest feature: pixels below alpha 0.5 are discarded)
+        uint32_t CombineFeatures(uint32_t layoutFeatures, ShadingModel model, bool blended, bool alphaTest);
 
         // Statistics
         const ShaderCacheStats& GetStats() const { return m_Stats; }

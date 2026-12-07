@@ -5,6 +5,7 @@
 #include "RHI/GraphicsDevice.h"
 #include "renderer/Renderer.h"
 #include "MaterialMapPlan.h"
+#include <assimp/GltfMaterial.h>      // AI_MATKEY_GLTF_ALPHAMODE
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -84,11 +85,21 @@ namespace DXEngine
 
 	RenderState MaterialProcessor::DetermineRenderState(const aiMaterial* material) const
 	{
-		RenderState state;
+		if (!material) return RenderState{};
+
 		float opacity = 1.0f;
-		if (material && material->Get(AI_MATKEY_OPACITY, opacity) == AI_SUCCESS && opacity < 1.0f)
-			state = RenderState::Blended();
-		return state;
+		if (material->Get(AI_MATKEY_OPACITY, opacity) != AI_SUCCESS) opacity = 1.0f;
+
+		// glTF says how its alpha is meant (OPAQUE / MASK / BLEND); no other format does, and then the string stays empty.
+		std::string alphaMode;
+		aiString mode;
+		if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, mode) == AI_SUCCESS) alphaMode = mode.C_Str();
+
+		int twoSided = 0;
+		if (material->Get(AI_MATKEY_TWOSIDED, twoSided) != AI_SUCCESS) twoSided = 0;
+
+		// the decision itself is a pure function (MaterialMapPlan.h), tested without assimp
+		return ImportedRenderState(alphaMode, opacity, twoSided != 0);
 	}
 
 	MaterialProcessor::FileFactors MaterialProcessor::LoadBasicProperties(std::shared_ptr<Material> mat, const aiMaterial* aiMat)
