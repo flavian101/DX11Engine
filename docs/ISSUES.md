@@ -166,11 +166,11 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** Shared display transform policy (with an explicit “raw” option if needed).
 
 ### I-17 — Imported material edits not fully round-tripped
-- **Status:** Open
-- **Area:** Scene serializer / asset bridge
-- **Problem:** Model materials edited in the editor save as the model’s material; original model values can return on load (known limit).
+- **Status:** Fixed in code and tests (GPU check pending): a model's material is never edited in place; the first edit gives the object a material OVERRIDE (`MaterialFactory::CreateOverride`, copy on write) that the scene file saves as the model material's name + only what differs
+- **Area:** Scene serializer / asset bridge / Inspector
+- **Problem:** Model materials edited in the editor save as the model’s material; original model values can return on load (known limit). The Inspector did not even show the materials of a loaded model (the renderer's list is empty: the mesh's own are used).
 - **Related:** —
-- **Exit:** Overrides stored as entity-owned materials or explicit override records.
+- **Exit:** Overrides stored as entity-owned materials or explicit override records. Done as records: `{"ref": "model/x#material/0", "roughness": 0.35, "textures": {"Normal": null}}` in the scene's `materials` table. Not done: an override copies the model's values when it is made and does not follow the shared material while the editor runs (it does when the scene is loaded again); a per-instance tint that does not break draw merging belongs in the instance data (WP-instancing), not in a material per object.
 
 ---
 

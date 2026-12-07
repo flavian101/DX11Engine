@@ -30,7 +30,11 @@ namespace DXEngine
                 // into them dangling.
                 const TransformComponent transform = source.Get<TransformComponent>();
                 const bool hasRenderer = source.Has<MeshRendererComponent>();
-                const MeshRendererComponent renderer = hasRenderer ? source.Get<MeshRendererComponent>() : MeshRendererComponent{};
+                MeshRendererComponent renderer = hasRenderer ? source.Get<MeshRendererComponent>() : MeshRendererComponent{};
+                // A material override belongs to ONE object (Material::GetParent): the copy gets an override of its own, or recolouring
+                // the copy would recolour the original too. Materials that are not overrides stay shared, as they always were.
+                for (std::shared_ptr<Material>& material : renderer.materials)
+                    if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
                 const bool hasLight = source.Has<LightComponent>();
                 const LightComponent light = hasLight ? source.Get<LightComponent>() : LightComponent{};
                 const bool hasAnimator = source.Has<AnimatorComponent>();
