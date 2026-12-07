@@ -6,8 +6,10 @@ namespace DXEngine
 {
     // The "Inspector" window: the selected entity, component by component, in a label | control grid (PropertyGrid).
     // The header holds the kind icon, the name and "Add component"; every component is a collapsible section (the removable
-    // ones have a close button). Materials are shared assets: editing one changes every object that uses it, and the panel says
-    // so. Material edits go through Material's setters (they mark the GPU copy as outdated).
+    // ones have a close button). A model's materials are shared by every object made from it, so they are never written to: the
+    // first change of one gives THIS object an override (MaterialFactory::CreateOverride, copy on write) and edits that, and the
+    // panel says which of the two it shows. A material set on the renderer itself is edited in place. Material edits go through
+    // Material's setters (they mark the GPU copy as outdated).
     class InspectorPanel
     {
     public:
@@ -27,5 +29,6 @@ namespace DXEngine
         bool   m_UniformScale = false;
         bool   m_RemoveLight = false;
         bool   m_RemoveRenderer = false;
+        bool   m_MaterialEdited = false;   // an edit that is not a value widget (a texture, an override made or reset): the scene needs an undo step
     };
 }

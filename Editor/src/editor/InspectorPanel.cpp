@@ -13,6 +13,7 @@
 #include "PlatformDialogs.h"
 
 #include "imgui.h"
+#include <functional>
 
 namespace DXEngine
 {
@@ -52,9 +53,22 @@ namespace DXEngine
         const char* const kDepthNames[]   = { "Off", "Less", "Less or equal", "Greater", "Greater or equal", "Equal", "Not equal", "Always" };
         const char* const kChannelNames[] = { "R", "G", "B", "A" };
 
+        // Where an edit of the material on screen goes. The panel SHOWS one material but may not WRITE to it: a model's material is
+        // shared, so the first call makes this object's override and returns that (see DrawMeshRenderer). Every write below goes
+        // through it, never through the material that is drawn.
+        using EditMaterial = std::function<Material&()>;
+
+        // Whose material the one on screen is, which decides what an edit does and what the panel tells the user.
+        enum class MaterialOrigin
+        {
+            FromModel,      // the mesh's own: shared. The first edit makes an override
+            Override,       // this object's override of a model material
+            Own,            // set on the renderer itself: edited in place (shared with whatever else uses the same object)
+        };
+
         // One row per texture slot: Browse / Replace and Clear. The image is decoded FOR THAT SLOT, so colour textures come
         // in as sRGB and data textures (normal, roughness, ...) as linear without the user having to think about it.
-        void TextureRow(Material& m, TextureSlot slot, const char* label, const char* tooltip = nullptr)
+        void TextureRow(Material& m, const EditMaterial& edit, TextureSlot slot, const char* label, const char* tooltip = nullptr)
         {
             PropertyGrid::Label(label, tooltip);
             ImGui::PushID(static_cast<int>(slot));
@@ -66,35 +80,35 @@ namespace DXEngine
                 {
                     if (auto device = Renderer::PrimaryDevice())
                         if (auto texture = ImageLoader::LoadForSlot(*device, path, slot))
-                            m.SetTexture(slot, texture);
+                            edit().SetTexture(slot, texture);
                 }
             }
             if (bound)
             {
                 ImGui::SameLine();
                 if (ImGui::Button("Clear"))
-                    m.SetTexture(slot, nullptr);
+                    edit().SetTexture(slot, nullptr);
             }
             ImGui::PopID();
         }
 
         // Which channel of a data map carries its values (a glTF "metallicRoughness" image: roughness in G, metallic in B).
-        void ChannelRow(Material& m, TextureSlot slot, const char* label)
+        void ChannelRow(Material& m, const EditMaterial& edit, TextureSlot slot, const char* label)
         {
             if (!m.GetTexture(slot)) return;
             int channel = m.GetDataChannel(slot);
             if (PropertyGrid::Combo(label, channel, kChannelNames, 4))
-                m.SetDataChannel(slot, channel);
+                edit().SetDataChannel(slot, channel);
         }
 
-        void DrawMaterial(Material& m, int index, bool meshHasTangents)
+        void DrawMaterial(Material& m, const EditMaterial& edit, MaterialOrigin origin, bool& resetRequested, int index, bool meshHasTangents)
         {
             MaterialProperties& p = m.GetProperties();       // read here, written only through the setters below
             const bool lit = m.GetShadingModel() == ShadingModel::Lit;
             const bool shaded = lit || m.GetShadingModel() == ShadingModel::Emissive || m.GetShadingModel() == ShadingModel::Unlit;
 
             // the title carries a colour swatch, so a long list can be told apart at a glance
-            const std::string title = "     " + m.GetName() + "##mat" + std::to_string(index);
+            const std::string title = "     " + m.GetName() + (origin == MaterialOrigin::Override ? "  (edited)" : "") + "###mat" + std::to_string(index);   // "###": the ID ignores the label, so the node keeps its open state and a drag in progress when the first edit makes the override
             const ImVec2 start = ImGui::GetCursorScreenPos();
             const bool open = ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
             const float h = ImGui::GetTextLineHeight();
@@ -109,34 +123,34 @@ namespace DXEngine
                 PropertyGrid::Text("Shading", "%s", ShadingModelName(m.GetShadingModel()));
 
                 DirectX::XMFLOAT4 diffuse = p.diffuseColor;
-                if (PropertyGrid::Color4("Colour", &diffuse.x)) m.SetDiffuseColor(diffuse);
+                if (PropertyGrid::Color4("Colour", &diffuse.x)) edit().SetDiffuseColor(diffuse);
 
                 if (lit)
                 {
                     float metallic = p.metallic, roughness = p.roughness;
-                    if (PropertyGrid::Slider("Metallic", metallic, 0.0f, 1.0f))   m.SetMetallic(metallic);
-                    if (PropertyGrid::Slider("Roughness", roughness, 0.0f, 1.0f)) m.SetRoughness(roughness);
+                    if (PropertyGrid::Slider("Metallic", metallic, 0.0f, 1.0f))   edit().SetMetallic(metallic);
+                    if (PropertyGrid::Slider("Roughness", roughness, 0.0f, 1.0f)) edit().SetRoughness(roughness);
 
                     float occlusion = p.occlusionStrength;
-                    if (PropertyGrid::Slider("Occlusion", occlusion, 0.0f, 1.0f)) m.SetOcculsionStrength(occlusion);
+                    if (PropertyGrid::Slider("Occlusion", occlusion, 0.0f, 1.0f)) edit().SetOcculsionStrength(occlusion);
 
                     float normalStrength = p.normalScale;
-                    if (PropertyGrid::Float("Normal strength", normalStrength, 0.01f, 0.0f, 4.0f)) m.SetNormalScale(normalStrength);
+                    if (PropertyGrid::Float("Normal strength", normalStrength, 0.01f, 0.0f, 4.0f)) edit().SetNormalScale(normalStrength);
 
                     bool flipY = m.GetNormalFlipY();
-                    if (PropertyGrid::Checkbox("Flip normal Y", flipY)) m.SetNormalFlipY(flipY);
+                    if (PropertyGrid::Checkbox("Flip normal Y", flipY)) edit().SetNormalFlipY(flipY);
                 }
 
                 if (shaded)
                 {
                     DirectX::XMFLOAT4 emissive = p.emissiveColor;
-                    if (PropertyGrid::Color3("Emissive", &emissive.x, true)) m.SetEmissiveColor(emissive);
+                    if (PropertyGrid::Color3("Emissive", &emissive.x, true)) edit().SetEmissiveColor(emissive);
                     float intensity = p.emissiveIntensity;
-                    if (PropertyGrid::Float("Emissive power", intensity, 0.05f, 0.0f, 100.0f)) m.SetEmissiveIntensity(intensity);
+                    if (PropertyGrid::Float("Emissive power", intensity, 0.05f, 0.0f, 100.0f)) edit().SetEmissiveIntensity(intensity);
                 }
 
                 float alpha = p.alpha;
-                if (PropertyGrid::Slider("Alpha", alpha, 0.0f, 1.0f)) m.SetAlpha(alpha);
+                if (PropertyGrid::Slider("Alpha", alpha, 0.0f, 1.0f)) edit().SetAlpha(alpha);
                 PropertyGrid::End();
             }
 
@@ -147,11 +161,11 @@ namespace DXEngine
                 {
                     float tu = p.textureScale.x, tv = p.textureScale.y;
                     const bool tilingChanged = PropertyGrid::Float("Tiling U", tu, 0.05f, 0.01f, 1000.0f) | PropertyGrid::Float("Tiling V", tv, 0.05f, 0.01f, 1000.0f);
-                    if (tilingChanged) m.SetTextureScale({ tu, tv });
+                    if (tilingChanged) edit().SetTextureScale({ tu, tv });
 
                     float ou = p.textureOffset.x, ov = p.textureOffset.y;
                     const bool offsetChanged = PropertyGrid::Float("Offset U", ou, 0.01f, -1000.0f, 1000.0f) | PropertyGrid::Float("Offset V", ov, 0.01f, -1000.0f, 1000.0f);
-                    if (offsetChanged) m.SetTextureOffset({ ou, ov });
+                    if (offsetChanged) edit().SetTextureOffset({ ou, ov });
                     PropertyGrid::End();
                 }
                 ImGui::TreePop();
@@ -162,34 +176,34 @@ namespace DXEngine
             {
                 if (PropertyGrid::Begin("textures"))
                 {
-                    TextureRow(m, TextureSlot::Diffuse, "Base colour");
+                    TextureRow(m, edit, TextureSlot::Diffuse, "Base colour");
                     if (lit)
                     {
-                        TextureRow(m, TextureSlot::Normal, "Normal");
-                        TextureRow(m, TextureSlot::Specular, "Packed (ORM)", "R = occlusion, G = roughness, B = metallic (glTF style). Ignored when a roughness or metallic map is set.");
-                        TextureRow(m, TextureSlot::Roughness, "Roughness");
-                        ChannelRow(m, TextureSlot::Roughness, "  Roughness channel");
-                        TextureRow(m, TextureSlot::Metallic, "Metallic");
-                        ChannelRow(m, TextureSlot::Metallic, "  Metallic channel");
-                        TextureRow(m, TextureSlot::AmbientOcclusion, "Occlusion");
-                        ChannelRow(m, TextureSlot::AmbientOcclusion, "  Occlusion channel");
-                        TextureRow(m, TextureSlot::Height, "Height (parallax)");
+                        TextureRow(m, edit, TextureSlot::Normal, "Normal");
+                        TextureRow(m, edit, TextureSlot::Specular, "Packed (ORM)", "R = occlusion, G = roughness, B = metallic (glTF style). Ignored when a roughness or metallic map is set.");
+                        TextureRow(m, edit, TextureSlot::Roughness, "Roughness");
+                        ChannelRow(m, edit, TextureSlot::Roughness, "  Roughness channel");
+                        TextureRow(m, edit, TextureSlot::Metallic, "Metallic");
+                        ChannelRow(m, edit, TextureSlot::Metallic, "  Metallic channel");
+                        TextureRow(m, edit, TextureSlot::AmbientOcclusion, "Occlusion");
+                        ChannelRow(m, edit, TextureSlot::AmbientOcclusion, "  Occlusion channel");
+                        TextureRow(m, edit, TextureSlot::Height, "Height (parallax)");
                         if (m.GetTexture(TextureSlot::Height))
                         {
                             float heightScale = p.heightScale;
-                            if (PropertyGrid::Float("  Height scale", heightScale, 0.001f, 0.0f, 0.2f, "%.3f")) m.SetHeightScale(heightScale);
+                            if (PropertyGrid::Float("  Height scale", heightScale, 0.001f, 0.0f, 0.2f, "%.3f")) edit().SetHeightScale(heightScale);
                         }
-                        TextureRow(m, TextureSlot::DetailDiffuse, "Detail colour");
-                        TextureRow(m, TextureSlot::DetailNormal, "Detail normal");
+                        TextureRow(m, edit, TextureSlot::DetailDiffuse, "Detail colour");
+                        TextureRow(m, edit, TextureSlot::DetailNormal, "Detail normal");
                         if (m.GetTexture(TextureSlot::DetailDiffuse) || m.GetTexture(TextureSlot::DetailNormal))
                         {
                             float du = p.detailScale.x, dv = p.detailScale.y;
                             const bool detailChanged = PropertyGrid::Float("  Detail tiling U", du, 0.05f, 0.01f, 1000.0f) | PropertyGrid::Float("  Detail tiling V", dv, 0.05f, 0.01f, 1000.0f);
-                            if (detailChanged) m.SetDetailTextureScale({ du, dv });
+                            if (detailChanged) edit().SetDetailTextureScale({ du, dv });
                         }
                     }
-                    TextureRow(m, TextureSlot::Emissive, "Emissive");
-                    TextureRow(m, TextureSlot::Opacity, "Opacity");
+                    TextureRow(m, edit, TextureSlot::Emissive, "Emissive");
+                    TextureRow(m, edit, TextureSlot::Opacity, "Opacity");
                     PropertyGrid::End();
                 }
 
@@ -216,13 +230,25 @@ namespace DXEngine
                     if (PropertyGrid::Combo("Blending", blend, kBlendNames, 5))  { state.blend = static_cast<RHI::BlendMode>(blend);        changed = true; }
                     if (PropertyGrid::Combo("Culling", cull, kCullNames, 3))     { state.cull = static_cast<RHI::CullMode>(cull);           changed = true; }
                     if (PropertyGrid::Combo("Depth test", depth, kDepthNames, 8)){ state.depthTest = static_cast<RHI::DepthTestMode>(depth); changed = true; }
-                    if (changed) m.SetRenderState(state);
+                    if (changed) edit().SetRenderState(state);
                     PropertyGrid::End();
                 }
                 ImGui::TreePop();
             }
 
-            ImGui::TextDisabled("Shared: this changes every object that uses it.");
+            switch (origin)
+            {
+            case MaterialOrigin::FromModel:
+                ImGui::TextDisabled("From the model. Your first change gives this object its own copy.");
+                break;
+            case MaterialOrigin::Override:
+                ImGui::TextDisabled("Changed for this object only.");
+                if (ImGui::Button("Reset to the model's material")) resetRequested = true;
+                break;
+            case MaterialOrigin::Own:
+                ImGui::TextDisabled("Shared: this changes every object that uses it.");
+                break;
+            }
             ImGui::TreePop();
         }
     }
@@ -292,6 +318,7 @@ namespace DXEngine
         // removals requested by the section headers' close buttons: after everything was drawn
         if (m_RemoveLight)    { e.Remove<LightComponent>();        m_RemoveLight = false;    ctx.MarkEdited(); }
         if (m_RemoveRenderer) { e.Remove<MeshRendererComponent>(); m_RemoveRenderer = false; ctx.MarkEdited(); }
+        if (m_MaterialEdited) { m_MaterialEdited = false; ctx.MarkEdited(); }
 
         ImGui::End();
     }
@@ -453,17 +480,49 @@ namespace DXEngine
             PropertyGrid::End();
         }
 
-        if (mr.materials.empty())
-            ImGui::TextDisabled("Uses the mesh's own material.");
+        const size_t submeshes = mr.mesh ? mr.mesh->GetSubmeshCount() : 0;
+        if (submeshes == 0 && mr.materials.empty())
+            ImGui::TextDisabled("No materials.");
         else
             ImGui::SeparatorText("Materials");
         bool meshHasTangents = true;
         if (mr.mesh && mr.mesh->GetResource())
             if (const VertexData* vertexData = mr.mesh->GetResource()->GetVertexData())
                 meshHasTangents = vertexData->GetLayout().HasAttribute(RHI::VertexAttributeType::Tangent);
-        for (size_t i = 0; i < mr.materials.size(); ++i)
-            if (mr.materials[i])
-                DrawMaterial(*mr.materials[i], static_cast<int>(i), meshHasTangents);
+
+        // One block per submesh. A submesh draws with this object's own entry when it has one, else with the mesh's material (the
+        // renderer does the same). The mesh's material belongs to the model, which every object made from it shares (assets are
+        // shared and immutable), so it is never written to: the first change makes an OVERRIDE for this object (copy on write)
+        // and edits that. The scene file keeps it as "the model's material + what changed" (SceneSerializer), so the edit comes
+        // back after a reload and an undo.
+        // (entries the renderer holds beyond the mesh's submeshes are shown too, as they always were)
+        const size_t rows = std::max(submeshes, mr.materials.size());
+        for (size_t si = 0; si < rows; ++si)
+        {
+            const bool hasEntry = si < mr.materials.size() && mr.materials[si];
+            const std::shared_ptr<Material> shown = hasEntry ? mr.materials[si]
+                                                  : (si < submeshes ? mr.mesh->GetMaterial(si) : nullptr);   // (a copy: it stays alive through the frame)
+            if (!shown) continue;
+            const MaterialOrigin origin = !hasEntry ? MaterialOrigin::FromModel
+                                        : shown->IsOverride() ? MaterialOrigin::Override : MaterialOrigin::Own;
+
+            const EditMaterial edit = [&, si]() -> Material&
+            {
+                m_MaterialEdited = true;
+                if (mr.materials.size() <= si) mr.materials.resize(si + 1);        // entries before it stay "the mesh's own" (null)
+                std::shared_ptr<Material>& slot = mr.materials[si];
+                if (!slot) slot = MaterialFactory::CreateOverride(mr.mesh->GetMaterial(si));
+                return *slot;
+            };
+
+            bool resetRequested = false;
+            DrawMaterial(*shown, edit, origin, resetRequested, static_cast<int>(si), meshHasTangents);
+            if (resetRequested && si < mr.materials.size())        // after the call: the block above may still be using the override
+            {
+                mr.materials[si].reset();
+                m_MaterialEdited = true;
+            }
+        }
         ImGui::TreePop();
     }
 
