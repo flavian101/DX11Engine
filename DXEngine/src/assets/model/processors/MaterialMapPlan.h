@@ -12,6 +12,7 @@
 //   * A classic specular colour map was put into the packed AO/roughness/metallic slot: wrong data in the wrong place.
 // ============================================================================
 #include "resources/material/MaterialSlots.h"
+#include "resources/material/MaterialTypes.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -59,4 +60,15 @@ namespace DXEngine
     bool NameHintsRoughness(const std::string& file);    // "x_rough.exr", "roughness"
     bool NameHintsNormal(const std::string& file);       // "x_nor_gl.exr", "normal", "nrm"
     bool NameHintsDirectX(const std::string& file);      // "x_nor_dx.png", "directx": green channel points down
+
+    // How an imported material is DRAWN (its RenderState), from what the file says about alpha. Pure, so it is tested without assimp.
+    //   alphaMode  glTF's "OPAQUE" / "MASK" / "BLEND" ("" when the file has none: every other format)
+    //   opacity    the material's opacity factor (1 = solid)
+    //   twoSided   the file's double-sided flag
+    // MASK is a cut-out (RenderState::Cutout, solid with holes): the artist chose a hard edge, so a baseColor alpha below 1 must NOT
+    // turn it into a blended material. BLEND is blended even when the factor is 1 (the alpha comes from the texture). Without an
+    // alphaMode the old rule holds: blended when the opacity is below 1. A cut-out honours the file's double-sided flag, because
+    // a leaf card is nearly always drawn from both sides; solid and blended materials keep the engine's default (cull back), which is
+    // what the importer always did.
+    RenderState ImportedRenderState(const std::string& alphaMode, float opacity, bool twoSided);
 }

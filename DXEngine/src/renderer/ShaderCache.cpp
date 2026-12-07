@@ -113,7 +113,7 @@ namespace DXEngine
 		ShaderVariantKey key;
 		key.model = material->GetShadingModel();
 		key.layoutHash = layout.GetHash();
-		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended());
+		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended(), material->IsAlphaTest());
 		key.textureMask = material->GetTextureMask();      // which textures it has: decided by the slot table
 
 		// Try to get cached variant (the layout is only read when it has to be compiled)
@@ -467,7 +467,7 @@ namespace DXEngine
 		return features;
 	}
 
-	uint32_t ShaderCache::CombineFeatures(uint32_t layoutFeatures, ShadingModel model, bool blended)
+	uint32_t ShaderCache::CombineFeatures(uint32_t layoutFeatures, ShadingModel model, bool blended, bool alphaTest)
 	{
 		uint32_t combined = layoutFeatures;
 
@@ -480,6 +480,11 @@ namespace DXEngine
 		// would be invisible anyway.
 		if (blended)
 			combined |= ShaderFeature::Blended;
+
+		// Cut-out (alpha test) is render state too: any model can have holes. It is part of the variant key, so a material that
+		// switches it on gets its own variant and every other material keeps the one it had.
+		if (alphaTest)
+			combined |= ShaderFeature::AlphaTest;
 
 		return combined;
 	}
@@ -511,8 +516,11 @@ namespace DXEngine
 			defines << "#define ENABLE_SHADOWS 1\n";
 		if ((features & ShaderFeature::AlphaTest) || (features & ShaderFeature::Blended))
 			defines << "#define ENABLE_ALPHA_TEST 1\n";
-		if (features & ShaderFeature::Blended)
-			defines << "#define ALPHA_TEST_THRESHOLD 0.1\n";      // (cut-out materials keep surface.hlsli's 0.5)
+		// Two different jobs for the same discard. A CUT-OUT material wants the hard 0.5 of the cut-out convention (the shaders'
+		// default, so nothing is defined). A BLENDED one only wants to skip pixels that would be invisible anyway: 0.1. A material
+		// that is both asked for the cut-out explicitly, so its holes are where the artist painted them.
+		if ((features & ShaderFeature::Blended) && !(features & ShaderFeature::AlphaTest))
+			defines << "#define ALPHA_TEST_THRESHOLD 0.1\n";
 
 		return defines.str();
 	}
@@ -543,13 +551,13 @@ namespace DXEngine
 				ShaderVariantKey key;
 				key.model = model;
 				key.layoutHash = layout.GetHash();
-				key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false);   // no textures: mask 0
+				key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false, false);   // no textures: mask 0
 
 				if (CreateShaderVariant(key, layout)) {
 					variantsCompiled++;
 				}
 				if (model == ShadingModel::Lit) {          // the blended twin (glass, fades)
-					key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, true);
+					key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, true, false);
 					if (CreateShaderVariant(key, layout)) variantsCompiled++;
 				}
 			}
@@ -565,7 +573,7 @@ namespace DXEngine
 		ShaderVariantKey key;
 		key.model = model;
 		key.layoutHash = layout.GetHash();
-		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false);
+		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false, false);
 
 		CreateShaderVariant(key, layout);
 	}

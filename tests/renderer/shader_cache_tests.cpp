@@ -305,6 +305,73 @@ static void TestVariantsAreCompiledOnceEach()
     CHECK(env.cache->GetShaderForMaterial(Lit(), nullptr) != nullptr);                       // no material: the fallback, not a crash
 }
 
+// A CUT-OUT material (RenderState::alphaTest) is its own variant: the pixel shader discards below alpha 0.5, the shaders' own default,
+// so the cut-out defines the switch and NOT a threshold. A blended material keeps its soft 0.1. One that is both gets the cut-out's.
+static void TestCutoutVariants()
+{
+    Env env;
+    CHECK(env.initialized);
+    const VertexLayout litLayout = Lit();
+
+    Material solid("solid", ShadingModel::Lit);
+    auto opaque = env.cache->GetShaderForMaterial(litLayout, &solid);
+    CHECK(opaque && env.Compiled().size() == 2);
+    CHECK(env.cache->GetStats().totalVariants == 1);
+
+    Material leaf("leaf", ShadingModel::Lit);
+    leaf.SetRenderState(RenderState::Cutout());
+    auto cutout = env.cache->GetShaderForMaterial(litLayout, &leaf);
+    CHECK(cutout && cutout != opaque && env.device->compiles.size() == 2);                      // another variant, compiled
+    if (env.device->compiles.size() != 2) return;                                                // (nothing to read below: a clean FAIL, not a crash)
+    CHECK(env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1"));                                       // the pixel shader discards ...
+    CHECK(!env.SourceHas(1, "ALPHA_TEST_THRESHOLD"));                                            // ... at the shaders' own 0.5
+    env.Compiled();
+
+    // another cut-out material of the same shape shares it; switching the flag off gives the solid program back
+    Material leaf2("another leaf", ShadingModel::Lit);
+    leaf2.SetAlphaTest(true);
+    CHECK(env.cache->GetShaderForMaterial(litLayout, &leaf2) == cutout && env.device->compiles.empty());
+    leaf2.SetAlphaTest(false);
+    CHECK(env.cache->GetShaderForMaterial(litLayout, &leaf2) == opaque && env.device->compiles.empty());
+
+    // the texture mask still splits cut-outs (a leaf with and without a picture are different shaders)
+    Material picture("picture", ShadingModel::Lit);
+    picture.SetRenderState(RenderState::Cutout());
+    picture.SetTexture(TextureSlot::Diffuse, std::make_shared<FakeTexture>());
+    auto textured = env.cache->GetShaderForMaterial(litLayout, &picture);
+    CHECK(textured && textured != cutout && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(1, "#define HAS_DIFFUSE_TEXTURE 1") && env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1"));
+    env.Compiled();
+
+    // blended: the soft 0.1, as before
+    Material glass("glass", ShadingModel::Lit);
+    glass.SetBlendMode(RHI::BlendMode::AlphaBlend);
+    auto blended = env.cache->GetShaderForMaterial(litLayout, &glass);
+    CHECK(blended && blended != cutout && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(1, "#define ALPHA_TEST_THRESHOLD 0.1") && env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1"));
+    env.Compiled();
+
+    // both: the artist asked for holes, so the cut-out's threshold wins, and it is a variant of its own
+    Material both("both", ShadingModel::Lit);
+    both.SetBlendMode(RHI::BlendMode::AlphaBlend);
+    both.SetAlphaTest(true);
+    auto hybrid = env.cache->GetShaderForMaterial(litLayout, &both);
+    CHECK(hybrid && hybrid != blended && hybrid != cutout && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1") && !env.SourceHas(1, "ALPHA_TEST_THRESHOLD"));
+
+    // it works for every shading model that reads a material, not just Lit
+    Material unlitLeaf("unlit leaf", ShadingModel::Unlit);
+    unlitLeaf.SetAlphaTest(true);
+    env.Compiled();
+    auto flatCut = env.cache->GetShaderForMaterial(litLayout, &unlitLeaf);
+    CHECK(flatCut && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1"));
+}
+
 static void TestFailuresFallBack()
 {
     Env env;
@@ -637,6 +704,7 @@ int main()
         { "variant key: four integers",                   TestKey },
         { "features of a layout",                         TestFeaturesOfALayout },
         { "variants: compiled once each, with what they need", TestVariantsAreCompiledOnceEach },
+        { "cut-out: its own variant, the hard threshold",  TestCutoutVariants },
         { "failures: nothing cached, no crash",           TestFailuresFallBack },
         { "reload: rebuilds what depends on the file",    TestReloadRebuildsWhatDependsOnTheFile },
         { "includes are found",                           TestIncludesAreFound },

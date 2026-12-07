@@ -31,14 +31,15 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 **Goal:** Real cut-out materials and correct blended behaviour; stop forcing alpha-tested content into the blended path.
 
 ### I-01 — `ShaderFeature::AlphaTest` is never set
-- **Status:** Open
+- **Status:** Fixed in code and tests (GPU check pending): `RenderState::alphaTest` (`RenderState::Cutout()`, `Material::SetAlphaTest`, `MaterialFactory::CreateCutoutMaterial`, a checkbox in the Inspector, saved in the scene's `state`). `ShaderCache::CombineFeatures` turns it into `ShaderFeature::AlphaTest`, so a cut-out is its own variant. The importer makes glTF `alphaMode` MASK a cut-out (double-sided honoured) and BLEND blended (`ImportedRenderState`, tested without assimp; the assimp lines themselves are not compiled in the tests).
 - **Area:** ShaderCache, Material, RenderState
 - **Problem:** The feature bit and `ENABLE_ALPHA_TEST` path exist. Nothing in C++ sets `ShaderFeature::AlphaTest`. Cut-out (leaves, fences, grass) can only be approximated by blending.
 - **Related:** I-02, I-03
 - **Exit:** A material (or import rule) can request AlphaTest; variant compiles with threshold 0.5; depth write stays on; no transparent sort required.
+- **Not done:** the threshold is the fixed 0.5 of the cut-out convention; glTF's `alphaCutoff` is ignored (a per-material cutoff needs one more float in the material constant buffer). The shadow of a cut-out is I-03.
 
 ### I-02 — Cut-out forced into Blended
-- **Status:** Open
+- **Status:** Fixed in code and tests (GPU check pending): a cut-out resolves to the opaque queue with depth write on and no sorting; blended materials keep the soft 0.1; one that is both gets the cut-out's 0.5. A cut-out is left out of the depth pre-pass (the pre-pass has no pixel shader, so it would write depth for the holes too).
 - **Area:** Material / extraction / pipelines
 - **Problem:** Blended materials get soft alpha-test (threshold 0.1), no depth write, transparent queue. Wrong for mask materials.
 - **Related:** I-01
@@ -207,7 +208,7 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** Optional: separate receive-shadows feature if variant count must drop; or keep as-is and document cost.
 
 ### I-22 — AlphaTest flag dead in variant key
-- **Status:** Open
+- **Status:** Fixed with I-01: the variant key carries `AlphaTest`, so a cut-out and a solid material no longer share a program.
 - **Area:** ShaderFeature
 - **Problem:** Same as I-01 from the cache side.
 - **Related:** I-01

@@ -48,6 +48,14 @@ namespace DXEngine
         return s;
     }
 
+    RenderState RenderState::Cutout()
+    {
+        RenderState s;
+        s.alphaTest = true;
+        s.cull      = RHI::CullMode::None;      // the other side of a leaf card is a leaf too
+        return s;
+    }
+
     RenderState RenderState::Sky()
     {
         RenderState s;
@@ -77,7 +85,8 @@ namespace DXEngine
 
     bool UsesDepthPrepass(const RenderState& state)
     {
-        return ResolveRenderQueue(state) == RenderQueue::Opaque &&
+        return !state.alphaTest &&                      // a cut-out card must not write depth where it has holes
+               ResolveRenderQueue(state) == RenderQueue::Opaque &&
                ResolveDepthWrite(state) &&
                (state.depthTest == RHI::DepthTestMode::Less || state.depthTest == RHI::DepthTestMode::LessEqual);
     }

@@ -235,6 +235,13 @@ namespace DXEngine {
 		return mat;
 	}
 
+	std::shared_ptr<Material> MaterialFactory::CreateCutoutMaterial(const std::string& name)
+	{
+		auto mat = CreateLitMaterial(name);
+		mat->SetRenderState(RenderState::Cutout());
+		return mat;
+	}
+
 
 	std::shared_ptr<Material> MaterialFactory::CreateOverride(const std::shared_ptr<Material>& source)
 	{

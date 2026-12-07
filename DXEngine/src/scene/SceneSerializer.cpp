@@ -93,11 +93,14 @@ namespace DXEngine
                 std::unordered_map<const Material*, int> inlineIndex;
             };
 
-            Value RenderStateToJson(const RenderState& s)
+            // "alphaTest" is written when it is on, so a scene that never uses cut-outs keeps the text it always had. An override
+            // that TURNS IT OFF must say so (explicitAlphaTest): a key that is missing there would keep the parent's true.
+            Value RenderStateToJson(const RenderState& s, bool explicitAlphaTest = false)
             {
                 Value o = Value::MakeObject();
                 o.Set("blend", NameOf(kBlend, s.blend)).Set("cull", NameOf(kCull, s.cull)).Set("depthTest", NameOf(kDepthTest, s.depthTest))
                  .Set("depthWrite", NameOf(kDepthWrite, s.depthWrite)).Set("queue", NameOf(kQueue, s.queue));
+                if (s.alphaTest || explicitAlphaTest) o.Set("alphaTest", s.alphaTest);
                 return o;
             }
 
@@ -120,7 +123,7 @@ namespace DXEngine
                     if (field.count == 1) o.Set(field.name, values[0]);
                     else                  o.Set(field.name, Floats(values, field.count));
                 }
-                if (m.GetRenderState() != base.GetRenderState()) o.Set("state", RenderStateToJson(m.GetRenderState()));
+                if (m.GetRenderState() != base.GetRenderState()) o.Set("state", RenderStateToJson(m.GetRenderState(), true));
 
                 Value textures = Value::MakeObject();
                 const auto& mine = m.GetTextures();
@@ -306,6 +309,7 @@ namespace DXEngine
                 read("depthTest", kDepthTest, s.depthTest);
                 read("depthWrite", kDepthWrite, s.depthWrite);
                 read("queue", kQueue, s.queue);
+                if (v.Has("alphaTest")) s.alphaTest = v["alphaTest"].AsBool(s.alphaTest);
             }
 
             // A material of the file's table is either written in full or an OVERRIDE of a model's material: { "ref": ..., + only what

@@ -153,4 +153,17 @@ namespace DXEngine
         }
         return plan;
     }
+
+    RenderState ImportedRenderState(const std::string& alphaMode, float opacity, bool twoSided)
+    {
+        if (alphaMode == "MASK")
+        {
+            RenderState state = RenderState::Cutout();
+            state.cull = twoSided ? RHI::CullMode::None : RHI::CullMode::Back;
+            return state;
+        }
+        if (alphaMode == "BLEND" || (alphaMode != "OPAQUE" && opacity < 1.0f))
+            return RenderState::Blended();
+        return RenderState{};
+    }
 }
