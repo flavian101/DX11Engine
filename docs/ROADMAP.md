@@ -131,7 +131,12 @@ assets.
   before children, roots in creation order, so save -> load -> save gives the same text.
 * **Assets are identified by NAME** (a path-like string), not by id. The names are the `IAssetBridge`'s business; the serializer treats
   them as opaque. A named material is `{"ref": name}`; an unnamed one is written once into the `materials` table and entities point
-  at it with `{"material": index}` (sharing survives); `null` means "the mesh's own material". Decision: names, like Godot's `res://`
+  at it with `{"material": index}` (sharing survives); `null` means "the mesh's own material". A **material override** (`Material::GetParent`:
+  one object's own copy of a model's material, made by the Inspector on the first edit) is a table entry too, written as the model
+  material's name plus ONLY the keys that differ: `{"ref": "model/horse.fbx#material/0", "roughness": 0.35, "state": {..}, "textures":
+  {"Normal": null}}` (a texture of `null` was taken away). Loading starts from a copy of the named material, so every key that is not
+  there keeps following the model; a model that cannot be loaded drops the override with a warning (the entity falls back to the mesh's own
+  material). An override of a material the bridge has no name for is written in full. Decision: names, like Godot's `res://`
   paths, because they need no extra files; an asset id (a `.meta` file next to each asset) is the upgrade when moving or renaming files
   becomes a daily pain.
 * **The names the engine writes** (`AssetNames`, `EngineAssetBridge`): generated meshes carry all their parameters

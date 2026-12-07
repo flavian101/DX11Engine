@@ -668,6 +668,217 @@ static void TestSkyComparison()
     CHECK(none1.SameSky(none2));
 }
 
+
+// ------------------------------------------------------------------------------------------------ material overrides
+// A model's material is shared; a material OVERRIDE (Material::GetParent) is one object's own copy of it. The file stores the
+// model material's name + only what differs, so an edit survives a reload and everything else keeps following the model.
+
+static const char* kBarkName = "model/tree.fbx#material/0";
+
+struct OverrideScene
+{
+    FakeBridge bridge;
+    std::shared_ptr<Mesh> cube;
+    std::shared_ptr<Material> bark;                          // the model's material: shared, saved by name
+    Scene scene;
+
+    OverrideScene()
+    {
+        cube = bridge.AddMesh("primitive/cube?size=1");
+        bark = std::make_shared<Material>("bark", ShadingModel::Lit);
+        bark->SetDiffuseColor({ 0.3f, 0.2f, 0.1f, 1.0f });
+        bark->SetSpecularColor({ 0.5f, 0.5f, 0.5f, 1.0f });
+        bark->SetMetallic(0.1f);
+        bark->SetRoughness(0.8f);
+        bridge.materials[kBarkName] = bark;
+        for (const char* n : { "textures/bark.jpg", "textures/bark_n.jpg", "textures/moss.jpg", "textures/glow.jpg" })
+            bridge.textures[n] = std::make_shared<FakeTexture>(n);
+        bark->SetTexture(TextureSlot::Diffuse, bridge.textures["textures/bark.jpg"]);
+        bark->SetTexture(TextureSlot::Normal, bridge.textures["textures/bark_n.jpg"]);
+    }
+
+    Entity AddObject(const char* name, std::vector<std::shared_ptr<Material>> materials)
+    {
+        Entity e = scene.CreateEntity(name);
+        MeshRendererComponent r; r.mesh = cube; r.materials = std::move(materials);
+        e.Add<MeshRendererComponent>(r);
+        return e;
+    }
+};
+
+static size_t CountOf(const std::string& text, const std::string& needle)
+{
+    size_t n = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + needle.size())) ++n;
+    return n;
+}
+
+static void TestOverrideSavesOnlyWhatDiffers()
+{
+    OverrideScene f;
+    auto o = MaterialFactory::CreateOverride(f.bark);
+    o->SetRoughness(0.35f);
+    o->SetDiffuseColor({ 0.1f, 0.5f, 0.1f, 1.0f });
+    o->SetTexture(TextureSlot::Normal, nullptr);                                  // taken away
+    o->SetTexture(TextureSlot::Emissive, f.bridge.textures["textures/glow.jpg"]); // added
+    o->SetBlendMode(RHI::BlendMode::AlphaBlend);
+    Entity tree = f.AddObject("tree", { o });
+    const Uuid id = f.scene.GetUuid(tree);
+
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(CountOf(saved.text, kBarkName) == 1);                                   // it names the material it changes ...
+    CHECK(CountOf(saved.text, "\"roughness\"") == 1 && CountOf(saved.text, "\"diffuse\"") == 1);
+    CHECK(CountOf(saved.text, "\"specular\"") == 0 && CountOf(saved.text, "\"metallic\"") == 0);   // ... and says nothing about what it did not change
+    CHECK(CountOf(saved.text, "textures/bark.jpg") == 0 && CountOf(saved.text, "textures/glow.jpg") == 1);
+
+    Scene loaded;
+    const auto r = Load(saved.text, loaded, f.bridge);
+    CHECK(r.ok && r.warnings.empty());
+    const MeshRendererComponent* mr = loaded.FindByUuid(id).TryGet<MeshRendererComponent>();
+    CHECK(mr && mr->materials.size() == 1 && mr->materials[0]);
+    Material& m = *mr->materials[0];
+    CHECK(m.IsOverride() && m.GetParent() == f.bark && &m != f.bark.get());      // an override of the SAME shared material again
+    CHECK(m.GetName() == "bark");
+    CHECK(m.GetProperties().roughness == 0.35f && m.GetProperties().diffuseColor.y == 0.5f);      // the edits came back
+    CHECK(m.GetProperties().specularColor.x == 0.5f && m.GetProperties().metallic == 0.1f);        // the rest is the model's
+    CHECK(m.GetTexture(TextureSlot::Diffuse) == f.bridge.textures["textures/bark.jpg"]);           // followed the parent
+    CHECK(m.GetTexture(TextureSlot::Normal) == nullptr);                                           // taken away
+    CHECK(m.GetTexture(TextureSlot::Emissive) == f.bridge.textures["textures/glow.jpg"]);
+    CHECK(m.GetTextureMask() == o->GetTextureMask());
+    CHECK(m.GetBlendMode() == RHI::BlendMode::AlphaBlend && m.GetCullMode() == f.bark->GetCullMode());
+    CHECK(f.bark->GetProperties().roughness == 0.8f && f.bark->GetTexture(TextureSlot::Normal));  // the shared material was not touched
+
+    CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));                     // nothing drifts
+}
+
+static void TestOverrideFollowsItsParent()
+{
+    OverrideScene f;
+    auto o = MaterialFactory::CreateOverride(f.bark);
+    o->SetRoughness(0.35f);                                                       // the only edit
+    Entity tree = f.AddObject("tree", { o });
+    const Uuid id = f.scene.GetUuid(tree);
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+
+    // the model is improved later (re-imported, in real life): everything the override did not change follows
+    f.bark->SetMetallic(0.9f);
+    f.bark->SetDiffuseColor({ 1.0f, 1.0f, 0.0f, 1.0f });
+    f.bark->SetTexture(TextureSlot::Diffuse, f.bridge.textures["textures/moss.jpg"]);
+    f.bark->SetRoughness(0.5f);                                                   // (the override still says 0.35)
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    Material& m = *loaded.FindByUuid(id).Get<MeshRendererComponent>().materials[0];
+    CHECK(m.GetProperties().metallic == 0.9f && m.GetProperties().diffuseColor.y == 1.0f);
+    CHECK(m.GetTexture(TextureSlot::Diffuse) == f.bridge.textures["textures/moss.jpg"]);
+    CHECK(m.GetProperties().roughness == 0.35f);
+}
+
+static void TestOverrideIsNotRoundedByClamps()
+{
+    // Setters clamp (roughness >= 0.04). A value the file does not name must not pass through one: it stays exactly the parent's.
+    OverrideScene f;
+    f.bark->GetProperties().roughness = 0.0f;                                     // written without a setter, as an importer may
+    auto o = MaterialFactory::CreateOverride(f.bark);
+    o->SetAlpha(0.5f);
+    Entity tree = f.AddObject("tree", { o });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(CountOf(saved.text, "\"alpha\"") == 1 && CountOf(saved.text, "\"roughness\"") == 0);
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const Material& m = *loaded.FindByUuid(f.scene.GetUuid(tree)).Get<MeshRendererComponent>().materials[0];
+    CHECK(m.GetProperties().roughness == 0.0f && m.GetProperties().alpha == 0.5f);
+}
+
+static void TestOverrideSharedBetweenObjectsStaysShared()
+{
+    OverrideScene f;
+    auto o = MaterialFactory::CreateOverride(f.bark);
+    o->SetMetallic(1.0f);
+    auto other = MaterialFactory::CreateOverride(f.bark);                          // a second, different override of the same material
+    other->SetMetallic(0.5f);
+    Entity a = f.AddObject("a", { o });
+    Entity b = f.AddObject("b", { o });
+    Entity c = f.AddObject("c", { nullptr, other });                               // "the mesh's own" first, an override second
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, kBarkName) == 2);          // one record per override, not per object
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const auto& ma = loaded.FindByUuid(f.scene.GetUuid(a)).Get<MeshRendererComponent>().materials;
+    const auto& mb = loaded.FindByUuid(f.scene.GetUuid(b)).Get<MeshRendererComponent>().materials;
+    const auto& mc = loaded.FindByUuid(f.scene.GetUuid(c)).Get<MeshRendererComponent>().materials;
+    CHECK(ma.size() == 1 && mb.size() == 1 && ma[0] == mb[0] && ma[0]->GetProperties().metallic == 1.0f);
+    CHECK(mc.size() == 2 && mc[0] == nullptr && mc[1] && mc[1] != ma[0] && mc[1]->GetProperties().metallic == 0.5f);
+    CHECK(mc[1]->GetParent() == f.bark && ma[0]->GetParent() == f.bark);
+}
+
+static void TestOverrideOfAMaterialWithoutAFileNameIsWrittenInFull()
+{
+    OverrideScene f;
+    auto loose = std::make_shared<Material>("made by code", ShadingModel::Lit);    // the bridge has no name for it
+    loose->SetMetallic(0.25f);
+    auto o = MaterialFactory::CreateOverride(loose);
+    o->SetRoughness(0.6f);
+    Entity e = f.AddObject("e", { o });
+
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(CountOf(saved.text, "\"specular\"") == 1 && CountOf(saved.text, "\"ref\"") == 0);   // nothing to point at: all the values
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const Material& m = *loaded.FindByUuid(f.scene.GetUuid(e)).Get<MeshRendererComponent>().materials[0];
+    CHECK(!m.IsOverride() && m.GetProperties().metallic == 0.25f && m.GetProperties().roughness == 0.6f);
+}
+
+static void TestOverrideWhoseMaterialIsGone()
+{
+    OverrideScene f;
+    auto o = MaterialFactory::CreateOverride(f.bark);
+    o->SetRoughness(0.35f);
+    Entity tree = f.AddObject("tree", { o });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+
+    f.bridge.unloadable.insert(kBarkName);                                         // the model cannot be loaded any more
+    Scene loaded;
+    const auto r = Load(saved.text, loaded, f.bridge);
+    CHECK(r.ok && HasWarning(r.warnings, "could not be loaded"));
+    const auto& materials = loaded.FindByUuid(f.scene.GetUuid(tree)).Get<MeshRendererComponent>().materials;
+    CHECK(materials.size() == 1 && materials[0] == nullptr);                       // back to "the mesh's own": nothing to change
+}
+
+static void TestOverrideTextureWithoutAFileWarns()
+{
+    OverrideScene f;
+    auto o = MaterialFactory::CreateOverride(f.bark);
+    o->SetTexture(TextureSlot::Emissive, std::make_shared<FakeTexture>("painted in memory"));
+    f.AddObject("tree", { o });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(HasWarning(saved.warnings, "has no file"));                               // the same rule as any inline material
+}
+
+static void TestOverrideKeepsItsNameAndAnUnchangedOneIsJustAName()
+{
+    OverrideScene f;
+    auto renamed = MaterialFactory::CreateOverride(f.bark);
+    renamed->SetName("mossy bark");
+    auto untouched = MaterialFactory::CreateOverride(f.bark);
+    Entity a = f.AddObject("a", { renamed });
+    Entity b = f.AddObject("b", { untouched });
+
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "mossy bark") == 1);
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const Material& ma = *loaded.FindByUuid(f.scene.GetUuid(a)).Get<MeshRendererComponent>().materials[0];
+    const Material& mb = *loaded.FindByUuid(f.scene.GetUuid(b)).Get<MeshRendererComponent>().materials[0];
+    CHECK(ma.GetName() == "mossy bark" && mb.GetName() == "bark");
+    CHECK(mb.IsOverride() && std::memcmp(&mb.GetProperties(), &f.bark->GetProperties(), sizeof(MaterialProperties)) == 0);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -687,6 +898,14 @@ int main()
         { "environment: loading replaces it",            TestLoadingReplacesTheEnvironment },
         { "environment: bad values are repaired",        TestEnvironmentLoadRepairs },
         { "environment: sky vs settings",                TestSkyComparison },
+        { "override: only what differs is saved",        TestOverrideSavesOnlyWhatDiffers },
+        { "override: the rest follows the model",        TestOverrideFollowsItsParent },
+        { "override: values the file does not name are not clamped", TestOverrideIsNotRoundedByClamps },
+        { "override: sharing and sparse lists",          TestOverrideSharedBetweenObjectsStaysShared },
+        { "override: a parent without a name is written in full", TestOverrideOfAMaterialWithoutAFileNameIsWrittenInFull },
+        { "override: a parent that is gone",             TestOverrideWhoseMaterialIsGone },
+        { "override: a texture without a file warns",    TestOverrideTextureWithoutAFileWarns },
+        { "override: name, and an unchanged override",   TestOverrideKeepsItsNameAndAnUnchangedOneIsJustAName },
     };
     for (const Test& t : tests)
     {

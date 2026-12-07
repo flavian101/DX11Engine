@@ -5,6 +5,7 @@
 #include "serialization/Json.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
+#include "resources/material/MaterialFields.h"
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
 #include <cmath>
@@ -100,8 +101,55 @@ namespace DXEngine
                 return o;
             }
 
+            // A material OVERRIDE (Material::GetParent) of a material the bridge can name is written as that name and only what
+            // differs from it: { "ref": "model/horse.fbx#material/0", "roughness": 0.9, "textures": { "Normal": null } }.
+            // Everything not written follows the model's material when the file is loaded again. A value is "different" when
+            // its bits differ; a texture is different when it is another object (null = taken away).
+            Value OverrideToJson(const Material& m, const std::string& parentName, SaveContext& ctx, const std::string& owner)
+            {
+                const Material& base = *m.GetParent();
+                Value o = Value::MakeObject();
+                o.Set("ref", parentName);
+                if (m.GetName() != base.GetName()) o.Set("name", m.GetName());
+
+                for (const MaterialFieldInfo& field : MaterialFields::All())
+                {
+                    if (!MaterialFields::Differs(field, base.GetProperties(), m.GetProperties())) continue;
+                    float values[4] = {};
+                    MaterialFields::Read(field, m.GetProperties(), values);
+                    if (field.count == 1) o.Set(field.name, values[0]);
+                    else                  o.Set(field.name, Floats(values, field.count));
+                }
+                if (m.GetRenderState() != base.GetRenderState()) o.Set("state", RenderStateToJson(m.GetRenderState()));
+
+                Value textures = Value::MakeObject();
+                const auto& mine = m.GetTextures();
+                const auto& theirs = base.GetTextures();
+                for (const SlotInfo& info : MaterialSlots::All())
+                {
+                    const size_t i = static_cast<size_t>(info.slot);
+                    const RHI::ITexture* a = i < mine.size() ? mine[i].get() : nullptr;
+                    const RHI::ITexture* b = i < theirs.size() ? theirs[i].get() : nullptr;
+                    if (a == b) continue;
+                    if (!a) { textures.Set(info.name, Value()); continue; }          // taken away: null
+                    const std::string name = ctx.bridge.NameTexture(*a, info.slot);
+                    if (name.empty())
+                        ctx.warnings.push_back("the " + std::string(info.name) + " texture of material '" + m.GetName() + "' (" + owner + ") has no file and was not saved");
+                    else
+                        textures.Set(info.name, name);
+                }
+                if (textures.Size() > 0) o.Set("textures", textures);
+                return o;
+            }
+
             Value MaterialToJson(const Material& m, SaveContext& ctx, const std::string& owner)
             {
+                if (m.IsOverride())
+                {
+                    const std::string parentName = ctx.bridge.NameMaterial(*m.GetParent());
+                    if (!parentName.empty()) return OverrideToJson(m, parentName, ctx, owner);
+                    // the material it overrides has no name a file can use: nothing to refer to, so the values are written in full
+                }
                 const MaterialProperties& p = m.GetProperties();
                 Value o = Value::MakeObject();
                 o.Set("name", m.GetName());
@@ -260,19 +308,37 @@ namespace DXEngine
                 read("queue", kQueue, s.queue);
             }
 
+            // A material of the file's table is either written in full or an OVERRIDE of a model's material: { "ref": ..., + only what
+            // differs } (see OverrideToJson). An override starts as a copy of the material it names, so a key that is not in the
+            // file keeps following that material; only the keys that are there are applied. nullptr = its parent could not be
+            // loaded (the entity then falls back to the mesh's own material, which is what it did before it had an override).
             std::shared_ptr<Material> MaterialFromJson(const Value& j, LoadContext& ctx, size_t index)
             {
-                const std::string name = j["name"].IsString() ? j["name"].AsString() : "Material";
+                std::shared_ptr<Material> parent;
+                if (j.Has("ref"))
+                {
+                    const std::string ref = j["ref"].AsString();
+                    parent = ctx.Cached(ctx.namedMaterials, ctx.triedMaterials, ref, [&](const std::string& n) { return ctx.bridge.ResolveMaterial(n); });
+                    if (!parent)
+                    {
+                        ctx.warnings.push_back("material #" + std::to_string(index) + ": the material '" + ref + "' it changes could not be loaded, the mesh's own is used");
+                        return nullptr;
+                    }
+                }
+
+                const std::string name = j["name"].IsString() ? j["name"].AsString() : (parent ? parent->GetName() : "Material");
                 const std::string owner = "'" + name + "' (#" + std::to_string(index) + ")";
 
                 ShadingModel model = ShadingModel::Lit;
-                if (j.Has("shading") && !ShadingModels::Parse(j["shading"].AsString(), model))
+                if (!parent && j.Has("shading") && !ShadingModels::Parse(j["shading"].AsString(), model))      // an override keeps the shading model of its parent
                 {
                     ctx.warnings.push_back("material " + owner + ": unknown shading model '" + j["shading"].AsString() + "', used Lit");
                     model = ShadingModel::Lit;
                 }
-                auto m = std::make_shared<Material>(name, model);
-                const MaterialProperties defaults = m->GetProperties();
+                std::shared_ptr<Material> m = parent ? MaterialFactory::CreateOverride(parent) : std::make_shared<Material>(name, model);
+                if (parent) m->SetName(name);
+                const MaterialProperties defaults = m->GetProperties();      // an override's defaults are its parent's values
+                const auto want = [&](const char* key) { return !parent || j.Has(key); };   // an override applies only what the file says
                 MaterialProperties p = defaults;
 
                 const auto vec = [&](const char* key, float* dst, size_t n)
@@ -293,15 +359,29 @@ namespace DXEngine
                 vec("dataChannels", &p.dataChannels.x, 4);
 
                 // through the setters: they clamp and tell the material its buffer is stale
-                m->SetDiffuseColor(p.diffuseColor); m->SetSpecularColor(p.specularColor); m->SetEmissiveColor(p.emissiveColor);
-                m->SetShininess(p.shininess); m->SetMetallic(p.metallic); m->SetRoughness(p.roughness); m->SetAlpha(p.alpha);
-                m->SetNormalScale(p.normalScale); m->SetHeightScale(p.heightScale); m->SetOcculsionStrength(p.occlusionStrength); m->SetEmissiveIntensity(p.emissiveIntensity);
-                m->SetTextureScale(p.textureScale); m->SetTextureOffset(p.textureOffset);
-                m->SetDetailTextureScale(p.detailScale); m->SetDetailTextureOffset(p.detailOffset);
-                m->SetDataChannel(TextureSlot::Roughness, static_cast<int>(p.dataChannels.x));
-                m->SetDataChannel(TextureSlot::Metallic, static_cast<int>(p.dataChannels.y));
-                m->SetDataChannel(TextureSlot::AmbientOcclusion, static_cast<int>(p.dataChannels.z));
-                m->SetNormalFlipY(p.dataChannels.w > 0.5f);
+                // (for an override only the keys of the file: a setter that clamps must not touch a value the file did not name)
+                if (want("diffuse"))   m->SetDiffuseColor(p.diffuseColor);
+                if (want("specular"))  m->SetSpecularColor(p.specularColor);
+                if (want("emissive"))  m->SetEmissiveColor(p.emissiveColor);
+                if (want("shininess")) m->SetShininess(p.shininess);
+                if (want("metallic"))  m->SetMetallic(p.metallic);
+                if (want("roughness")) m->SetRoughness(p.roughness);
+                if (want("alpha"))     m->SetAlpha(p.alpha);
+                if (want("normalScale"))       m->SetNormalScale(p.normalScale);
+                if (want("heightScale"))       m->SetHeightScale(p.heightScale);
+                if (want("occlusionStrength")) m->SetOcculsionStrength(p.occlusionStrength);
+                if (want("emissiveIntensity")) m->SetEmissiveIntensity(p.emissiveIntensity);
+                if (want("textureScale"))  m->SetTextureScale(p.textureScale);
+                if (want("textureOffset")) m->SetTextureOffset(p.textureOffset);
+                if (want("detailScale"))   m->SetDetailTextureScale(p.detailScale);
+                if (want("detailOffset"))  m->SetDetailTextureOffset(p.detailOffset);
+                if (want("dataChannels"))
+                {
+                    m->SetDataChannel(TextureSlot::Roughness, static_cast<int>(p.dataChannels.x));
+                    m->SetDataChannel(TextureSlot::Metallic, static_cast<int>(p.dataChannels.y));
+                    m->SetDataChannel(TextureSlot::AmbientOcclusion, static_cast<int>(p.dataChannels.z));
+                    m->SetNormalFlipY(p.dataChannels.w > 0.5f);
+                }
 
                 RenderState state = m->GetRenderState();
                 ReadRenderState(j["state"], state, ctx, owner);
@@ -313,6 +393,7 @@ namespace DXEngine
                     TextureSlot slot = TextureSlot::Count;
                     for (const SlotInfo& info : MaterialSlots::All()) if (key == info.name) slot = info.slot;
                     if (slot == TextureSlot::Count) { ctx.warnings.push_back("material " + owner + ": unknown texture slot '" + key + "'"); continue; }
+                    if (textures[key].IsNull()) { m->SetTexture(slot, nullptr); continue; }          // an override that took the texture away
                     auto texture = ctx.bridge.ResolveTexture(textures[key].AsString(), slot);
                     if (!texture) ctx.warnings.push_back("material " + owner + ": the " + key + " texture '" + textures[key].AsString() + "' could not be loaded");
                     else m->SetTexture(slot, texture);
