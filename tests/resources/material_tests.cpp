@@ -6,6 +6,7 @@
 #include "renderer/ConstantBufferTypes.h"
 #include "resources/texture/ImageMips.h"
 #include "resources/material/Material.h"
+#include "resources/material/MaterialFields.h"
 #include "assets/model/processors/MaterialMapPlan.h"
 #include <map>
 #include "resources/material/MaterialSlots.h"
@@ -727,6 +728,120 @@ static void TestDataChannelsOfAMaterial()
     CHECK(m.GetDataChannel(TextureSlot::Diffuse) == 0 && p.dataChannels.x == 1.0f);
 }
 
+
+// ------------------------------------------------------------------------------------------------ overrides
+// A model's material is shared; an OVERRIDE is a material of one object that remembers the shared one (Material::GetParent).
+
+static bool SameBytes(const MaterialProperties& a, const MaterialProperties& b) { return std::memcmp(&a, &b, sizeof(MaterialProperties)) == 0; }
+
+static void TestFieldTableCoversTheStruct()
+{
+    // Every byte of MaterialProperties belongs to exactly one row: a field added to the struct without a row (which would be
+    // left out when an override is compared with its parent and silently lose an edit) fails here.
+    std::vector<int> covered(sizeof(MaterialProperties), 0);
+    std::set<std::string> names;
+    for (const MaterialFieldInfo& f : MaterialFields::All())
+    {
+        CHECK(f.count == 1 || f.count == 2 || f.count == 4);
+        CHECK(f.offset % sizeof(float) == 0 && f.offset + f.count * sizeof(float) <= sizeof(MaterialProperties));
+        CHECK(IsIdentifier(f.name) && names.insert(f.name).second);        // a key of a scene file: valid and unique
+        for (uint32_t b = 0; b < f.count * sizeof(float); ++b) ++covered[f.offset + b];
+    }
+    for (const int c : covered) CHECK(c == 1);
+}
+
+static void TestFieldDiffersReadWrite()
+{
+    MaterialProperties a, b;
+    for (const MaterialFieldInfo& f : MaterialFields::All()) CHECK(!MaterialFields::Differs(f, a, b));
+
+    // change one field at a time (the LAST float of it, so a compare that stops early would miss it)
+    for (const MaterialFieldInfo& changed : MaterialFields::All())
+    {
+        MaterialProperties c = a;
+        float values[4] = {};
+        MaterialFields::Read(changed, c, values);
+        values[changed.count - 1] += 0.25f;
+        MaterialFields::Write(changed, c, values);
+
+        for (const MaterialFieldInfo& f : MaterialFields::All())
+            CHECK(MaterialFields::Differs(f, a, c) == (&f == &changed));    // only that row differs
+        float back[4] = {};
+        MaterialFields::Read(changed, c, back);
+        CHECK(back[changed.count - 1] == values[changed.count - 1]);
+    }
+
+    // bit for bit: a NaN equals itself, 0 and -0 are different
+    MaterialProperties n = a, m = a;
+    n.roughness = m.roughness = std::nanf("");
+    const MaterialFieldInfo* rough = nullptr;
+    for (const MaterialFieldInfo& f : MaterialFields::All()) if (std::string(f.name) == "roughness") rough = &f;
+    CHECK(rough && !MaterialFields::Differs(*rough, n, m));
+    n.roughness = 0.0f; m.roughness = -0.0f;
+    CHECK(rough && MaterialFields::Differs(*rough, n, m));
+}
+
+static void TestOverrideStartsAsACopy()
+{
+    auto parent = MaterialFactory::CreatePBRMaterial("wood");
+    parent->SetDiffuseColor({ 0.4f, 0.3f, 0.2f, 1.0f });
+    parent->SetRoughness(0.7f);
+    parent->SetTextureScale({ 3.0f, 2.0f });
+    auto albedo = Tex();
+    parent->SetTexture(TextureSlot::Diffuse, albedo);
+    parent->SetBlendMode(RHI::BlendMode::AlphaBlend);
+
+    auto o = MaterialFactory::CreateOverride(parent);
+    CHECK(o && o != parent);
+    CHECK(o->IsOverride() && o->GetParent() == parent && !parent->IsOverride());
+    CHECK(o->GetName() == "wood" && o->GetShadingModel() == parent->GetShadingModel());
+    CHECK(SameBytes(o->GetProperties(), parent->GetProperties()));
+    CHECK(o->GetTexture(TextureSlot::Diffuse) == albedo && o->GetTextureMask() == parent->GetTextureMask());
+    CHECK(o->GetRenderState() == parent->GetRenderState());
+
+    // from here on they are two materials: an edit of the override leaves the shared one alone ...
+    o->SetRoughness(0.1f);
+    o->SetTexture(TextureSlot::Diffuse, nullptr);
+    o->SetBlendMode(RHI::BlendMode::Opaque);
+    CHECK(parent->GetRoughness() == 0.7f && parent->GetTexture(TextureSlot::Diffuse) == albedo && parent->GetBlendMode() == RHI::BlendMode::AlphaBlend);
+    CHECK(parent->GetTextureMask() != o->GetTextureMask());
+    // ... and the copy was taken at creation, it does not follow the shared one afterwards
+    parent->SetMetallic(1.0f);
+    CHECK(o->GetMetallic() == 0.0f);
+
+    CHECK(MaterialFactory::CreateOverride(nullptr) == nullptr);
+}
+
+static void TestOverrideOfAnOverrideIsACopyWithTheSameParent()
+{
+    auto parent = MaterialFactory::CreateLitMaterial("stone");
+    auto first = MaterialFactory::CreateOverride(parent);
+    first->SetRoughness(0.33f);
+    first->SetDiffuseColor({ 1.0f, 0.0f, 0.0f, 1.0f });
+
+    // what duplicating an object does: the copy has its own material, with the same values and the same parent (no chain)
+    auto copy = MaterialFactory::CreateOverride(first);
+    CHECK(copy != first && copy->GetParent() == parent);
+    CHECK(SameBytes(copy->GetProperties(), first->GetProperties()));
+    copy->SetRoughness(0.9f);
+    CHECK(first->GetRoughness() == 0.33f);                     // editing the copy does not touch the original
+}
+
+static void TestCopyValuesKeepsIdentity()
+{
+    auto parent = MaterialFactory::CreateLitMaterial("a");
+    auto o = MaterialFactory::CreateOverride(parent);
+    auto other = MaterialFactory::CreateEmissiveMaterial("b");
+    other->SetEmissiveIntensity(7.0f);
+
+    o->CopyValuesFrom(*other);
+    CHECK(o->GetName() == "b" && o->GetProperties().emissiveIntensity == 7.0f);
+    CHECK(o->GetShadingModel() == ShadingModel::Lit);          // the shading model is fixed: it chooses the shader
+    CHECK(o->GetParent() == parent);                           // and the parent is not a value
+    o->CopyValuesFrom(*o);                                     // itself: nothing happens
+    CHECK(o->GetName() == "b");
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -769,6 +884,11 @@ int main()
         { "material: the shading model never changes",              TestMaterialModelIsFixed },
         { "material: render state is the source of truth",          TestMaterialRenderStateIsTheSourceOfTruth },
         { "material: factories produce the right model + state",    TestFactories },
+        { "override: the field table covers every byte of the struct", TestFieldTableCoversTheStruct },
+        { "override: field compare / read / write",                 TestFieldDiffersReadWrite },
+        { "override: starts as a copy, then independent",           TestOverrideStartsAsACopy },
+        { "override: an override of an override is a copy",         TestOverrideOfAnOverrideIsACopyWithTheSameParent },
+        { "override: CopyValuesFrom keeps model and parent",        TestCopyValuesKeepsIdentity },
     };
     for (auto& t : tests)
     {
