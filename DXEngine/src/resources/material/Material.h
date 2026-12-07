@@ -88,6 +88,20 @@ namespace DXEngine {
 		void SetDetailTextureScale(const DirectX::XMFLOAT2& scale);
 		void SetDetailTextureOffset(const DirectX::XMFLOAT2& offset);
 
+		// ========== Override: a material that belongs to ONE object and is based on a shared one ==========
+		// A model's materials are shared by every object made from that model (assets are shared and immutable), so editing one
+		// in place changes them all, and a scene file can only say "the model's material" for it. An OVERRIDE is the answer: an
+		// ordinary Material (own constant buffer, own values) that started as a copy of the shared one and remembers it. The
+		// scene file then saves "that model material + what differs" (SceneSerializer), so an edit survives a reload and
+		// whatever was not edited keeps following the model.
+		// Create one with MaterialFactory::CreateOverride. A material that is no override has no parent.
+		const std::shared_ptr<Material>& GetParent() const { return m_Parent; }
+		bool IsOverride() const { return m_Parent != nullptr; }
+
+		// Takes over name, values, textures and render state of 'source'. NOT its shading model (fixed for the life of a
+		// material: it chooses the shader), its identity or its parent. The constant buffer is refreshed at the next draw.
+		void CopyValuesFrom(const Material& source);
+
 	private:
 		std::string m_Name;
 		uint32_t m_ID;
@@ -100,6 +114,9 @@ namespace DXEngine {
 		bool m_Dirty = true;
 
 		RenderState m_State;             // see RenderState: the pipeline, the draw order and the shadow pass all read this
+
+		std::shared_ptr<Material> m_Parent;   // the shared material this one overrides (null = not an override), see GetParent()
+		friend class MaterialFactory;
 
 		static uint32_t s_NextID;
 	};
@@ -116,6 +133,11 @@ namespace DXEngine {
 		static std::shared_ptr<Material> CreateSkyboxMaterial(const std::string& name = "Skybox");
 		// Transparent = the Lit shading model + a blended RenderState (there is no separate "transparent" shader).
 		static std::shared_ptr<Material> CreateTransparentMaterial(const std::string& name = "Transparent");
+
+		// An override of 'source' (see Material::GetParent): a new material with the same shading model, values, textures and render
+		// state. Overriding an override gives a COPY of it that has the same parent (the chain is never longer than one), which is
+		// what duplicating an object needs. Null in, null out.
+		static std::shared_ptr<Material> CreateOverride(const std::shared_ptr<Material>& source);
 
 
 		// Create material from config

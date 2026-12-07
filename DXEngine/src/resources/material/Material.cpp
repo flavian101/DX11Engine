@@ -16,6 +16,17 @@ namespace DXEngine {
 	Material::~Material()
 	{}
 
+	void Material::CopyValuesFrom(const Material& source)
+	{
+		if (&source == this) return;
+		m_Name       = source.m_Name;
+		m_Properties = source.m_Properties;
+		m_Textures   = source.m_Textures;
+		m_TextureMask = source.m_TextureMask;
+		m_State      = source.m_State;
+		m_Dirty      = true;            // our own constant buffer has not seen these values
+	}
+
 	void Material::SetTexture(TextureSlot slot, std::shared_ptr < RHI::ITexture> texture)
 	{
 		if (!MaterialSlots::IsValid(slot))
@@ -224,4 +235,13 @@ namespace DXEngine {
 		return mat;
 	}
 
+
+	std::shared_ptr<Material> MaterialFactory::CreateOverride(const std::shared_ptr<Material>& source)
+	{
+		if (!source) return nullptr;
+		auto result = std::make_shared<Material>(source->GetName(), source->GetShadingModel());
+		result->CopyValuesFrom(*source);
+		result->m_Parent = source->m_Parent ? source->m_Parent : source;      // never a chain: an override of an override has the original as parent
+		return result;
+	}
 }

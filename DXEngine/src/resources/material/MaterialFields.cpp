@@ -1,0 +1,61 @@
+#include "dxpch.h"
+#include "MaterialFields.h"
+#include <cstddef>
+#include <cstring>
+
+namespace DXEngine
+{
+    namespace MaterialFields
+    {
+        namespace
+        {
+            // The order is the order in the struct (and so in the constant buffer). The names are the keys SceneSerializer writes.
+#define DX_FIELD(key, member, floats) { key, static_cast<uint32_t>(offsetof(MaterialProperties, member)), floats }
+            const std::vector<MaterialFieldInfo> kFields = {
+                DX_FIELD("diffuse",           diffuseColor,      4),
+                DX_FIELD("specular",          specularColor,     4),
+                DX_FIELD("emissive",          emissiveColor,     4),
+                DX_FIELD("shininess",         shininess,         1),
+                DX_FIELD("metallic",          metallic,          1),
+                DX_FIELD("roughness",         roughness,         1),
+                DX_FIELD("alpha",             alpha,             1),
+                DX_FIELD("normalScale",       normalScale,       1),
+                DX_FIELD("heightScale",       heightScale,       1),
+                DX_FIELD("occlusionStrength", occlusionStrength, 1),
+                DX_FIELD("emissiveIntensity", emissiveIntensity, 1),
+                DX_FIELD("textureScale",      textureScale,      2),
+                DX_FIELD("textureOffset",     textureOffset,     2),
+                DX_FIELD("detailScale",       detailScale,       2),
+                DX_FIELD("detailOffset",      detailOffset,      2),
+                DX_FIELD("dataChannels",      dataChannels,      4),
+            };
+#undef DX_FIELD
+
+            const float* At(const MaterialProperties& p, const MaterialFieldInfo& f)
+            {
+                return reinterpret_cast<const float*>(reinterpret_cast<const unsigned char*>(&p) + f.offset);
+            }
+            float* At(MaterialProperties& p, const MaterialFieldInfo& f)
+            {
+                return reinterpret_cast<float*>(reinterpret_cast<unsigned char*>(&p) + f.offset);
+            }
+        }
+
+        const std::vector<MaterialFieldInfo>& All() { return kFields; }
+
+        bool Differs(const MaterialFieldInfo& field, const MaterialProperties& a, const MaterialProperties& b)
+        {
+            return std::memcmp(At(a, field), At(b, field), field.count * sizeof(float)) != 0;
+        }
+
+        void Read(const MaterialFieldInfo& field, const MaterialProperties& from, float* out)
+        {
+            std::memcpy(out, At(from, field), field.count * sizeof(float));
+        }
+
+        void Write(const MaterialFieldInfo& field, MaterialProperties& to, const float* in)
+        {
+            std::memcpy(At(to, field), in, field.count * sizeof(float));
+        }
+    }
+}
