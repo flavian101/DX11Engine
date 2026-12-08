@@ -46,11 +46,12 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** AlphaTest materials stay in opaque (or dedicated) queue with depth write; only true translucent use Blended.
 
 ### I-03 — No alpha-tested shadow casters
-- **Status:** Open
+- **Status:** Fixed in code and tests (GPU check pending): a cut-out caster is drawn with a pixel shader (`ShadowCaster.ps.hlsl`) that discards the pixels the colour pass discards: `diffuseColor.a x alpha x diffuse texture.a x opacity map` against the same `ALPHA_TEST_THRESHOLD` (now defined once, in `common.hlsli`). The caster VS passes the UV on (`SHADOW_ALPHA_TEST`). `ShaderCache::GetShadowCasterShader(layout, cutout)` has 10 programs (static/skinned solid, plus cut-out x skinned x which of the two alpha textures exist, only when the mesh has UVs); hot reload covers them. The planner merges cut-out casters only when they share the material, and extraction sorts one run per picture. All shader variants were compiled with dxc against the real generated declarations.
 - **Area:** Shadow pass, MeshDrawer, extraction
 - **Problem:** Transparent materials never cast; there is no alpha-test shadow path either. Foliage shadows are missing or solid wrong.
 - **Related:** I-01
 - **Exit:** Shadow caster VS/PS (or clip in existing caster) honours opacity/diffuse alpha when material is AlphaTest.
+- **Not done:** the vertex colour's alpha and a parallax-shifted UV are not part of the shadow's alpha (they are in the colour pass); casters with different material objects never share an instanced draw, even with the same picture (a forest of leaf materials is one draw per material, not one in total).
 
 ---
 

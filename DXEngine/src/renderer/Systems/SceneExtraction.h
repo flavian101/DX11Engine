@@ -72,6 +72,7 @@ namespace DXEngine
             ShadowCaster             caster;
             DirectX::BoundingSphere  sphere;
             int                      cull;        // RHI::CullMode as an int (sort key)
+            const Material*          cutout = nullptr;   // the caster's material when it is a cut-out (sort key: one run per picture)
             uint32_t                 order;       // original position: keeps the sort deterministic
         };
 

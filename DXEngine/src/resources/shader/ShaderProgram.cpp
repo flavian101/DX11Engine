@@ -10,9 +10,9 @@ namespace DXEngine {
 	ShaderProgram::~ShaderProgram()
 	{
 	}
-	std::shared_ptr<ShaderProgram> ShaderProgram::CreateDepthOnly(std::shared_ptr<RHI::IShader> vs)
+	std::shared_ptr<ShaderProgram> ShaderProgram::CreateDepthOnly(std::shared_ptr<RHI::IShader> vs, std::shared_ptr<RHI::IShader> ps)
 	{
-		auto program = std::make_shared<ShaderProgram>(std::move(vs), nullptr);
+		auto program = std::make_shared<ShaderProgram>(std::move(vs), std::move(ps));
 		program->m_DepthOnly = true;
 		return program;
 	}

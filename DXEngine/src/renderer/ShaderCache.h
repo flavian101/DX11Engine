@@ -141,10 +141,20 @@ namespace DXEngine {
         std::shared_ptr<ShaderProgram> GetShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout);
         std::shared_ptr<ShaderProgram> GetFallbackShader(ShadingModel model);
 
-        // The depth-only vertex shader the shadow pass draws casters with (ShadowCaster.vs.hlsl). Two variants only:
+        // The depth-only program the shadow pass draws casters with (ShadowCaster.vs.hlsl). Two variants for solid casters:
         // static and skinned (decided by the mesh's vertex layout), because a depth pass needs nothing but the position.
+        //
+        // `cutout` is the caster's material when it is a CUT-OUT (RenderState::alphaTest; null for everything else): the program
+        // then also has a pixel shader (ShadowCaster.ps.hlsl) that discards the holes of the material's picture, so a leaf card
+        // casts the shadow of its leaf. Only the two slots that decide alpha split the variants (diffuse texture, opacity map),
+        // and only when the mesh has UVs to read them with: a cut-out without pictures is one variant per layout kind.
         // Returns nullptr when the shader cannot be compiled.
-        std::shared_ptr<ShaderProgram> GetShadowCasterShader(const VertexLayout& layout);
+        std::shared_ptr<ShaderProgram> GetShadowCasterShader(const VertexLayout& layout, const Material* cutout = nullptr);
+
+        // Which of the kShadowCasterVariants programs this is. Pure (tested). Solid: 0 static, 1 skinned. Cut-out:
+        // 2 + skinned + 2 * pictures, pictures = 1 (diffuse texture) | 2 (opacity map), 0 when the mesh has no UV.
+        static constexpr size_t kShadowCasterVariants = 10;
+        static size_t ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint32_t textureMask);
 
         // A fullscreen post-process program: Fullscreen.vs.hlsl (one triangle made from the vertex index, no vertex buffer) plus the
         // given pixel shader file (e.g. "Tonemap.ps.hlsl"). Built on the first request and kept; hot reload rebuilds it when either
@@ -265,8 +275,8 @@ namespace DXEngine {
         std::unordered_map<std::string, ShaderEntry> m_BaseShaders;
         std::unordered_map<ShaderVariantKey, VariantEntry, ShaderVariantKeyHash> m_VariantCache;
         std::unordered_map<ShadingModel, std::shared_ptr<ShaderProgram>> m_FallbackShaders;
-        std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[2];   // [0] static, [1] skinned
-        std::vector<std::string> m_ShadowCasterDependencies[2];
+        std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[kShadowCasterVariants];   // see ShadowCasterVariant
+        std::vector<std::string> m_ShadowCasterDependencies[kShadowCasterVariants];
         struct PostEntry { std::shared_ptr<ShaderProgram> program; std::vector<std::string> dependencies; };
         std::unordered_map<std::string, PostEntry> m_PostPrograms;   // by pixel shader file name
 

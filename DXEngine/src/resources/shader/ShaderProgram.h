@@ -11,7 +11,9 @@ namespace DXEngine {
 		~ShaderProgram();
 
 		// A program with NO pixel shader (shadow maps, depth pre-pass): the pipeline only writes depth.
-		static std::shared_ptr<ShaderProgram> CreateDepthOnly(std::shared_ptr<RHI::IShader> vs);
+		// A program for passes that write depth and no colour. `ps` is optional: the shadow pass draws a CUT-OUT caster with a pixel
+		// shader that only discards the holes of its picture (ShadowCaster.ps.hlsl); everything else has none.
+		static std::shared_ptr<ShaderProgram> CreateDepthOnly(std::shared_ptr<RHI::IShader> vs, std::shared_ptr<RHI::IShader> ps = nullptr);
 		bool IsDepthOnly() const { return m_DepthOnly; }
 
 
@@ -22,7 +24,7 @@ namespace DXEngine {
 			if (!m_VertexShader || !m_VertexShader->IsCompiled())
 				return false;
 			// a depth-only program is valid WITHOUT a pixel shader; every other program needs one
-			return m_DepthOnly || (m_PixelShader && m_PixelShader->IsCompiled());
+			return m_DepthOnly ? (!m_PixelShader || m_PixelShader->IsCompiled()) : (m_PixelShader && m_PixelShader->IsCompiled());      // a depth-only program may have no pixel shader, but one it has must be compiled
 		}
 	private:
 		std::shared_ptr<RHI::IShader> m_VertexShader;

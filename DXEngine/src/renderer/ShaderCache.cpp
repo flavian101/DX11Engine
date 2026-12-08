@@ -74,8 +74,7 @@ namespace DXEngine
 		m_BaseShaders.clear();
 		m_VariantCache.clear();
 		m_FallbackShaders.clear();
-		m_ShadowCasterPrograms[0].reset();
-		m_ShadowCasterPrograms[1].reset();
+		for (auto& program : m_ShadowCasterPrograms) program.reset();
 		m_PostPrograms.clear();
 		m_FileTimestamps.clear();
 
@@ -126,10 +125,25 @@ namespace DXEngine
 		return shader;
 	}
 
-	std::shared_ptr<ShaderProgram> ShaderCache::GetShadowCasterShader(const VertexLayout& layout)
+	size_t ShaderCache::ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint32_t textureMask)
+	{
+		if (!cutout)
+			return skinned ? 1 : 0;
+		// The pictures that decide a cut-out's alpha. Without UVs there is nothing to read them with, so they cannot split variants.
+		uint32_t pictures = 0;
+		if (hasTexCoords)
+		{
+			if (MaterialSlots::Has(textureMask, TextureSlot::Diffuse)) pictures |= 1;
+			if (MaterialSlots::Has(textureMask, TextureSlot::Opacity)) pictures |= 2;
+		}
+		return 2 + (skinned ? 1 : 0) + 2 * static_cast<size_t>(pictures);
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::GetShadowCasterShader(const VertexLayout& layout, const Material* cutout)
 	{
 		const bool skinned = layout.HasAttribute(RHI::VertexAttributeType::BlendWeights);
-		const size_t index = skinned ? 1 : 0;
+		const bool hasUV   = layout.HasAttribute(RHI::VertexAttributeType::TexCoord0);
+		const size_t index = ShadowCasterVariant(skinned, cutout != nullptr, hasUV, cutout ? cutout->GetTextureMask() : 0);
 
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 		if (m_ShadowCasterPrograms[index])
@@ -145,22 +159,44 @@ namespace DXEngine
 
 	std::shared_ptr<ShaderProgram> ShaderCache::BuildShadowCaster(size_t index, std::vector<std::string>* dependencies)
 	{
-		const std::string path = m_Config.shaderDirectory + "ShadowCaster.vs.hlsl";
-		const std::string defines = index == 1 ? "#define HAS_SKINNING_ATTRIBUTES 1\n" : "";
+		// the variant number says everything (ShadowCasterVariant): solid 0 / 1, cut-out 2 + skinned + 2 * pictures
+		const bool cutout  = index >= 2;
+		const bool skinned = cutout ? ((index - 2) & 1) != 0 : index == 1;
+		const uint32_t pictures = cutout ? static_cast<uint32_t>((index - 2) >> 1) : 0;
 
-		std::shared_ptr<RHI::IShader> vs;
+		std::string defines;
+		if (skinned) defines += "#define HAS_SKINNING_ATTRIBUTES 1\n";
+		if (cutout)
+		{
+			defines += "#define SHADOW_ALPHA_TEST 1\n";
+			if (pictures != 0)
+			{
+				uint32_t mask = 0;
+				if (pictures & 1) mask |= MaterialSlots::MaskBit(TextureSlot::Diffuse);
+				if (pictures & 2) mask |= MaterialSlots::MaskBit(TextureSlot::Opacity);
+				defines += "#define HAS_TEXCOORDS_ATTRIBUTE 1\n";                 // the UV is passed on to be read
+				defines += MaterialSlots::GenerateTextureDefines(mask);             // HAS_DIFFUSE_TEXTURE / HAS_OPACITY_MAP, from the slot table
+			}
+		}
+
+		const std::string vsPath = m_Config.shaderDirectory + "ShadowCaster.vs.hlsl";
+		const std::string psPath = m_Config.shaderDirectory + "ShadowCaster.ps.hlsl";
+
+		std::shared_ptr<RHI::IShader> vs, ps;
 		try
 		{
-			vs = CompileShaderFromFile(path, RHI::ShaderStage::Vertex, defines, dependencies);
+			vs = CompileShaderFromFile(vsPath, RHI::ShaderStage::Vertex, defines, dependencies);
+			if (cutout)
+				ps = CompileShaderFromFile(psPath, RHI::ShaderStage::Pixel, defines, dependencies);     // only a cut-out has one
 		}
 		catch (const std::exception& e)
 		{
 			LogError("Shadow caster shader failed to compile: " + std::string(e.what()));
 		}
-		if (!vs)
+		if (!vs || (cutout && !ps))
 			return nullptr;
 
-		auto program = ShaderProgram::CreateDepthOnly(vs);
+		auto program = ShaderProgram::CreateDepthOnly(vs, ps);
 		if (!program || !program->IsValid())
 			return nullptr;
 		if (dependencies) WatchFiles(*dependencies);
@@ -583,10 +619,8 @@ namespace DXEngine
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 
 		m_VariantCache.clear();
-		m_ShadowCasterPrograms[0].reset();
-		m_ShadowCasterPrograms[1].reset();
-		m_ShadowCasterDependencies[0].clear();
-		m_ShadowCasterDependencies[1].clear();
+		for (auto& program : m_ShadowCasterPrograms) program.reset();
+		for (auto& dependencies : m_ShadowCasterDependencies) dependencies.clear();
 		m_PostPrograms.clear();
 		m_FallbackShaders.clear();
 		m_FailedVariants.clear();
@@ -650,8 +684,12 @@ namespace DXEngine
 				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
 			for (const auto& [key, entry] : m_FailedVariants)
 				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
-			for (size_t i = 0; i < 2; ++i)
-				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i])) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.vs.hlsl"));
+			for (size_t i = 0; i < kShadowCasterVariants; ++i)
+				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i]))
+				{
+					rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.vs.hlsl"));
+					if (i >= 2) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));
+				}
 			for (const auto& [name, entry] : m_PostPrograms)
 				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "Fullscreen.vs.hlsl")); rebuilding.insert(NormalizePath(m_Config.shaderDirectory + name)); }
 			for (auto it = m_Errors.begin(); it != m_Errors.end(); )
@@ -676,7 +714,7 @@ namespace DXEngine
 				entry.dependencies = std::move(dependencies);      // (the files it was being made from are the ones to watch)
 			}
 		}
-		for (size_t i = 0; i < 2; ++i) {
+		for (size_t i = 0; i < kShadowCasterVariants; ++i) {
 			if (!m_ShadowCasterPrograms[i] || !dependsOn(m_ShadowCasterDependencies[i])) continue;
 			std::vector<std::string> dependencies;
 			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
@@ -709,7 +747,7 @@ namespace DXEngine
 			else ++failed;
 			entry.dependencies = std::move(dependencies);
 		}
-		for (size_t i = 0; i < 2; ++i) {
+		for (size_t i = 0; i < kShadowCasterVariants; ++i) {
 			if (!m_ShadowCasterPrograms[i]) continue;
 			std::vector<std::string> dependencies;
 			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }

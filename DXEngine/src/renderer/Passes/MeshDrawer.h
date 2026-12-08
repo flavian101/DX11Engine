@@ -55,6 +55,9 @@ namespace DXEngine
         void SetDepthViewProj(const DirectX::XMFLOAT4X4& lightViewProj);          // uploads b0 for the next view
         // Draws `instanceCount` casters whose matrices are consecutive in ctx.shadows.instances from `firstInstance`;
         // `caster` supplies the mesh, the cull mode and the bones. True when something was drawn.
+        // A CUT-OUT caster (its material has alphaTest) is drawn with a pixel shader that discards the holes of the material's
+        // picture, so its material is bound here too (constant buffer b2 + textures, like the colour pass); the planner keeps
+        // casters with different cut-out materials in different draws.
         bool DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t firstInstance, uint32_t instanceCount);
 
     private:
@@ -73,7 +76,7 @@ namespace DXEngine
                       bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount);
         void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t firstInstance, uint32_t instanceCount);
         std::shared_ptr<ShaderProgram> ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material);
-        RHI::IPipeline* DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull);
+        RHI::IPipeline* DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull, const Material* cutout);
         RHI::IPipeline* PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material);
 
         std::shared_ptr<RHI::IBuffer> m_FrameCB;          // b0, per pass
@@ -104,6 +107,7 @@ namespace DXEngine
         float               m_SlopeBias = 0.0f;
         const Mesh*         m_DepthMesh = nullptr;       // the pipeline below was built for this mesh + cull mode
         RHI::CullMode       m_DepthCull = RHI::CullMode::Back;
+        const Material*     m_DepthCutout = nullptr;     // ... and for this cut-out material (null = a solid caster)
         RHI::IPipeline*     m_DepthPipeline = nullptr;   // owned by the ResourceCache
 
         // the depth pre-pass pipeline of the last (material, mesh): items arrive sorted by exactly that, so the shader

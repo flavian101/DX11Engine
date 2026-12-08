@@ -466,7 +466,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   (192 m of hills, 250 placeholder trees standing on them, a low sun with shadows; the camera cannot go under the ground).
   The terrain mesh has no scene-file name yet, so a scene holding one is saved with a warning and the editor refuses Play / Undo on it.
 * Next, in this order, each its own step:
-  1. Alpha-tested materials and shadows (I-01..I-03): leaves and grass as cut-out quads, not blended. In the camera pass this is done in code and tests (GPU check pending): `RenderState::alphaTest`, a cut-out variant with the 0.5 threshold, opaque queue, depth write, left out of the depth pre-pass. The shadow of a cut-out (I-03) is the next patch.
+  1. Alpha-tested materials and shadows (I-01..I-03): leaves and grass as cut-out quads, not blended. In the camera pass this is done in code and tests (GPU check pending): `RenderState::alphaTest`, a cut-out variant with the 0.5 threshold, opaque queue, depth write, left out of the depth pre-pass. Its shadow (I-03) has the holes of its picture too: a pixel shader for cut-out casters, 10 caster programs, one draw per picture.
   2. GPU instancing (C5): hundreds of trees today are hundreds of draws; thousands of grass blades need a handful.
   3. Terrain material: two or three textures (grass, dirt, rock) blended by a mask painted per sample, instead of one colour.
   4. Distance fog as a real setting (the old hack was removed in A3 because nothing could enable it): the mood of a dark forest.

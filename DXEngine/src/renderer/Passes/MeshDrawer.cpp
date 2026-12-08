@@ -121,6 +121,7 @@ namespace DXEngine
         m_DepthBias    = depthBias;
         m_SlopeBias    = slopeBias;
         m_DepthMesh    = nullptr;
+        m_DepthCutout  = nullptr;
         m_DepthPipeline = nullptr;
         m_Time         = ctx.totalTime;
         m_ReceiveShadows = 0.0f;
@@ -135,6 +136,10 @@ namespace DXEngine
         m_Cmd->SetConstantBuffer(m_DrawCB.get(),  CB_Draw,      RHI::ShaderStage::Vertex);
         m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
         m_Cmd->SetBuffer(ctx.shadows.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
+
+        // a CUT-OUT caster's pixel shader samples the material's picture: the same sampler the colour pass reads it with
+        if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
+            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
     }
 
     void MeshDrawer::SetDepthViewProj(const XMFLOAT4X4& lightViewProj)
@@ -146,13 +151,14 @@ namespace DXEngine
         UploadFrameConstants();                        // once per VIEW, not per caster
     }
 
-    RHI::IPipeline* MeshDrawer::DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull)
+    RHI::IPipeline* MeshDrawer::DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull, const Material* cutout)
     {
-        if (&mesh == m_DepthMesh && cull == m_DepthCull)
+        if (&mesh == m_DepthMesh && cull == m_DepthCull && cutout == m_DepthCutout)
             return m_DepthPipeline;                                   // casters are sorted by mesh: this is the usual case
 
         m_DepthMesh = &mesh;
         m_DepthCull = cull;
+        m_DepthCutout = cutout;
         m_DepthPipeline = nullptr;
 
         const auto& resource = mesh.GetResource();
@@ -160,7 +166,7 @@ namespace DXEngine
 
         auto& svc = *ctx.services;
         const VertexLayout& layout = resource->GetVertexData()->GetLayout();
-        std::shared_ptr<ShaderProgram> program = svc.shaders->GetShadowCasterShader(layout);
+        std::shared_ptr<ShaderProgram> program = svc.shaders->GetShadowCasterShader(layout, cutout);
         std::shared_ptr<RHI::IPipeline> pipeline = svc.resources->GetDepthOnlyPipeline(mesh, program, cull, m_DepthBias, m_SlopeBias);
         m_DepthPipeline = pipeline.get();                            // the ResourceCache keeps it alive
         return m_DepthPipeline;
@@ -174,13 +180,21 @@ namespace DXEngine
 
         // double-sided materials (cull none) cast from both faces; everything else is drawn the way the camera sees it
         const RHI::CullMode cull = caster.material ? caster.material->GetCullMode() : RHI::CullMode::Back;
-        RHI::IPipeline* pipeline = DepthPipelineFor(ctx, *caster.mesh, cull);
+        const bool cutout = caster.CutoutMaterial() != nullptr;
+        RHI::IPipeline* pipeline = DepthPipelineFor(ctx, *caster.mesh, cull, caster.CutoutMaterial());
         if (!pipeline) return false;
 
         if (pipeline != m_LastPipeline)
         {
             m_Cmd->SetPipeline(pipeline);
             m_LastPipeline = pipeline;
+        }
+
+        // a cut-out is drawn with ITS picture: bind the material when it changes (solid casters read no material)
+        if (cutout && caster.material != m_LastMaterial)
+        {
+            BindMaterial(ctx, *caster.material);
+            m_LastMaterial = caster.material;
         }
 
         UploadBonesFor(*caster.mesh, caster.boneMatrices);

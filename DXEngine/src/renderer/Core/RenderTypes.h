@@ -72,12 +72,16 @@ namespace DXEngine
     struct ShadowCaster
     {
         Mesh*                     mesh = nullptr;
-        Material*                 material = nullptr;   // only its cull mode matters to a depth render
+        Material*                 material = nullptr;   // its cull mode, and, for a cut-out, its picture (see CutoutMaterial)
         uint32_t                  submeshIndex = 0;
         DirectX::XMFLOAT4X4       world;         // NOT transposed
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices = nullptr;   // non-owning, valid for the frame
 
         bool IsSkinned() const { return boneMatrices && !boneMatrices->empty(); }
+
+        // The material when this caster is a CUT-OUT (RenderState::alphaTest), else null. A cut-out casts the shadow of its
+        // picture, so two cut-outs are the same draw only when they share the material (the texture and the alpha are in it).
+        const Material* CutoutMaterial() const;
     };
 
     // ------------------------------------------------------------------

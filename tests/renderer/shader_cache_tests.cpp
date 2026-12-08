@@ -133,6 +133,7 @@ struct Env
             for (const char* file : { info.vertexShader, info.pixelShader })
                 std::ofstream(dir + file) << "// " << file << "\n#include \"common.hlsli\"\n#include \"surface.hlsli\"\n";
         std::ofstream(dir + "ShadowCaster.vs.hlsl") << "#include \"common.hlsli\"\n";
+        std::ofstream(dir + "ShadowCaster.ps.hlsl") << "#include \"common.hlsli\"\n";      // the pixel shader of a cut-out caster
         device = std::make_shared<FakeDevice>();
         cache = std::make_unique<ShaderCache>(device);
         ShaderCacheConfig config;
@@ -655,6 +656,100 @@ static void TestShadowCasterIsWatchedToo()
     CHECK(env.cache->GetShadowCasterShader(Lit()) == current && env.cache->ErrorCount() >= 1);
 }
 
+// ------------------------------------------------------------------------------------------------ cut-out shadow casters
+// A cut-out casts the shadow of its picture: its caster program has a pixel shader that discards the holes. Only what decides the
+// alpha splits the variants (diffuse texture, opacity map), and only when the mesh has UVs to read them with.
+
+static void TestShadowCasterVariantNumbers()
+{
+    const uint32_t diffuse = MaterialSlots::MaskBit(TextureSlot::Diffuse), opacity = MaterialSlots::MaskBit(TextureSlot::Opacity);
+    const uint32_t other   = MaterialSlots::MaskBit(TextureSlot::Normal) | MaterialSlots::MaskBit(TextureSlot::Specular);
+
+    // solid casters: two programs, whatever the material or the UVs
+    CHECK(ShaderCache::ShadowCasterVariant(false, false, true, diffuse) == 0);
+    CHECK(ShaderCache::ShadowCasterVariant(true,  false, false, 0) == 1);
+
+    std::set<size_t> variants;
+    variants.insert(0); variants.insert(1);
+    for (const bool skinned : { false, true })
+        for (const uint32_t mask : { 0u, diffuse, opacity, diffuse | opacity })
+        {
+            const size_t v = ShaderCache::ShadowCasterVariant(skinned, true, true, mask);
+            CHECK(v >= 2 && v < ShaderCache::kShadowCasterVariants);
+            variants.insert(v);
+            CHECK(ShaderCache::ShadowCasterVariant(skinned, true, true, mask | other) == v);         // the slots that do not decide alpha do not split
+            CHECK(ShaderCache::ShadowCasterVariant(skinned, true, false, mask) == ShaderCache::ShadowCasterVariant(skinned, true, true, 0));   // no UV: no picture
+        }
+    CHECK(variants.size() == ShaderCache::kShadowCasterVariants);                                       // all of them are reachable, none is shared
+}
+
+static void TestCutoutShadowCasterPrograms()
+{
+    Env env;
+    env.cache->EnableHotReload(true);
+    auto solid = env.cache->GetShadowCasterShader(Lit());
+    CHECK(solid && solid->IsDepthOnly() && solid->GetPixelShader() == nullptr);                      // solid casters: no pixel shader, as before
+    env.Compiled();
+
+    // a cut-out without a picture: the pixel shader tests the material's own alpha only, so no UV and no texture
+    Material bare("bare leaf", ShadingModel::Lit);
+    bare.SetAlphaTest(true);
+    auto plain = env.cache->GetShadowCasterShader(Lit(), &bare);
+    CHECK(plain && plain != solid && plain->IsDepthOnly() && plain->GetPixelShader() != nullptr && plain->IsValid());
+    CHECK(env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(0, "#define SHADOW_ALPHA_TEST 1") && env.SourceHas(1, "#define SHADOW_ALPHA_TEST 1"));
+    CHECK(!env.SourceHas(0, "HAS_TEXCOORDS_ATTRIBUTE") && !env.SourceHas(1, "HAS_DIFFUSE_TEXTURE"));
+    CHECK(env.Compiled() == (std::vector<std::string>{ "ShadowCaster.vs.hlsl(vs)", "ShadowCaster.ps.hlsl(ps)" }));
+
+    // with a diffuse picture: UVs are passed on and the texture is read
+    Material picture("leaf", ShadingModel::Lit);
+    picture.SetAlphaTest(true);
+    picture.SetTexture(TextureSlot::Diffuse, std::make_shared<FakeTexture>());
+    auto textured = env.cache->GetShadowCasterShader(Lit(), &picture);
+    CHECK(textured && textured != plain && textured != solid && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    for (const size_t stage : { size_t(0), size_t(1) })
+        CHECK(env.SourceHas(stage, "#define SHADOW_ALPHA_TEST 1") && env.SourceHas(stage, "#define HAS_TEXCOORDS_ATTRIBUTE 1") && env.SourceHas(stage, "#define HAS_DIFFUSE_TEXTURE 1") && !env.SourceHas(stage, "HAS_OPACITY_MAP"));
+    env.Compiled();
+
+    // the same shape shares the program (another material, another normal map: nothing that decides alpha)
+    Material sibling("another leaf", ShadingModel::Lit);
+    sibling.SetAlphaTest(true);
+    sibling.SetTexture(TextureSlot::Diffuse, std::make_shared<FakeTexture>());
+    sibling.SetTexture(TextureSlot::Normal, std::make_shared<FakeTexture>());
+    CHECK(env.cache->GetShadowCasterShader(Lit(), &sibling) == textured && env.device->compiles.empty());
+    // a mesh WITHOUT UVs cannot read a picture: it uses the picture-less program
+    VertexLayout noUV; noUV.Position(); noUV.Finalize();
+    auto noPicture = env.cache->GetShadowCasterShader(noUV, &picture);
+    CHECK(noPicture != textured && noPicture == plain && env.device->compiles.empty());           // the same program as the picture-less one: nothing new is compiled
+    CHECK(env.cache->GetShadowCasterShader(noUV, &bare) == plain);
+
+    // an opacity map is another variant, and with both pictures yet another
+    Material opaque("opacity", ShadingModel::Lit);
+    opaque.SetAlphaTest(true);
+    opaque.SetTexture(TextureSlot::Opacity, std::make_shared<FakeTexture>());
+    auto withOpacity = env.cache->GetShadowCasterShader(Lit(), &opaque);
+    CHECK(withOpacity && withOpacity != textured && withOpacity != plain && env.SourceHas(1, "#define HAS_OPACITY_MAP 1") && !env.SourceHas(1, "HAS_DIFFUSE_TEXTURE"));
+    env.Compiled();
+    opaque.SetTexture(TextureSlot::Diffuse, std::make_shared<FakeTexture>());
+    auto both = env.cache->GetShadowCasterShader(Lit(), &opaque);
+    CHECK(both && both != withOpacity && both != textured && env.SourceHas(1, "#define HAS_OPACITY_MAP 1") && env.SourceHas(1, "#define HAS_DIFFUSE_TEXTURE 1"));
+    env.Compiled();
+
+    // a skinned cut-out is a program of its own
+    auto skinned = env.cache->GetShadowCasterShader(Skinned(), &picture);
+    CHECK(skinned && skinned != textured && env.SourceHas(0, "#define HAS_SKINNING_ATTRIBUTES 1") && env.SourceHas(1, "#define SHADOW_ALPHA_TEST 1"));
+    env.Compiled();
+
+    // hot reload: the pixel shader is watched. Editing it rebuilds every cut-out program and leaves the solid one alone
+    env.Touch("ShadowCaster.ps.hlsl");
+    env.Frames(30);
+    CHECK(env.Compiled().size() == 2 * 5);                                                         // 5 cut-out programs (plain, textured, opacity, both, skinned), vs + ps each
+    CHECK(env.cache->GetShadowCasterShader(Lit()) == solid && env.device->compiles.empty());
+    CHECK(env.cache->GetShadowCasterShader(Lit(), &picture) != textured);
+}
+
 static void TestPruning()
 {
     Env env;
@@ -713,6 +808,8 @@ int main()
         { "compile errors are kept until fixed",          TestCompileErrorsAreKeptUntilFixed },
         { "a failed reload keeps the old program",        TestAFailedReloadKeepsTheOldProgram },
         { "the shadow caster is watched too",             TestShadowCasterIsWatchedToo },
+        { "cut-out caster: variant numbers",              TestShadowCasterVariantNumbers },
+        { "cut-out caster: programs, defines, hot reload", TestCutoutShadowCasterPrograms },
         { "pruning",                                      TestPruning },
         { "a cache hit allocates nothing",                TestAHitAllocatesNothing },
     };

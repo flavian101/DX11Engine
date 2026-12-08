@@ -27,11 +27,7 @@
 
 #include "ibl.hlsli"
 
-// Pixels with alpha below this are discarded when ENABLE_ALPHA_TEST is on. 0.5 is the cut-out convention (leaves, fences);
-// a BLENDED material only wants to skip pixels that would be invisible anyway: ShaderCache then defines this as 0.1 (the Blended feature).
-#ifndef ALPHA_TEST_THRESHOLD
-    #define ALPHA_TEST_THRESHOLD 0.5
-#endif
+// ALPHA_TEST_THRESHOLD (what is discarded when ENABLE_ALPHA_TEST is on) is defined in common.hlsli, shared with ShadowCaster.ps.hlsl.
 
 struct Surface
 {

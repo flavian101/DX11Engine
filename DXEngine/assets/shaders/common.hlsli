@@ -92,6 +92,13 @@
 #define ENABLE_ALPHA_TEST 0
 #endif
 
+// Pixels with alpha below this are discarded (ENABLE_ALPHA_TEST in the colour pass, always in the shadow caster's pixel shader).
+// 0.5 is the cut-out convention (leaves, fences); a BLENDED material only wants to skip pixels that would be invisible anyway:
+// ShaderCache then defines this as 0.1 (the Blended feature). One definition, so a cut-out's shadow has the holes of its picture.
+#ifndef ALPHA_TEST_THRESHOLD
+    #define ALPHA_TEST_THRESHOLD 0.5
+#endif
+
 
 //Common constants
 static const float PI = 3.14159265359;
