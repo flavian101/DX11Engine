@@ -46,7 +46,13 @@ namespace DXEngine {
 
         // Properties
         bool IsValid() const;
-        size_t GetSubmeshCount() const;
+        size_t GetSubmeshCount() const;      // the explicit submesh ranges: 0 for a mesh that is simply drawn whole
+
+        // How many draws ONE instance of this mesh makes (and how many material slots it can have): one per submesh range, or ONE
+        // when it has no ranges, because the whole mesh is then a single draw. Everything that walks a mesh's submeshes (the
+        // extraction of draws and of shadow casters, the Inspector's material list) asks this, so none of them can disagree
+        // about a mesh that has no ranges: a list built from GetSubmeshCount() alone is EMPTY for it.
+        size_t GetDrawnSubmeshCount() const;
         size_t GetVertexCount()const;
         size_t GetIndexCount()const;
         bool HasMaterial(size_t submeshIndex = 0) const;
