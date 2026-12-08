@@ -29,6 +29,38 @@ float Rng::Next01()
     return static_cast<float>(NextU32() >> 8u) * (1.0f / 16777216.0f);   // 24 bits are exact in a float
 }
 
+// ---- curves, gradients, wind ---------------------------------------------------------------------------------------------------------------------
+float Curve::Eval(float t, float fallback) const
+{
+    if (keys.empty()) return fallback;
+    if (!(t > keys.front().t)) return keys.front().value;   // before the first key, and a t that is not a number
+    if (t >= keys.back().t) return keys.back().value;
+    std::size_t i = 0;
+    while (i + 1 < keys.size() && !(t < keys[i + 1].t)) ++i;   // the segment keys[i].t <= t < keys[i+1].t (never of zero width)
+    const float span = keys[i + 1].t - keys[i].t;
+    const float f = (t - keys[i].t) / span;
+    return keys[i].value + (keys[i + 1].value - keys[i].value) * f;
+}
+
+Float3 Gradient::Eval(float t) const
+{
+    if (keys.empty()) return { 1.0f, 1.0f, 1.0f };
+    if (!(t > keys.front().t)) return keys.front().rgb;
+    if (t >= keys.back().t) return keys.back().rgb;
+    std::size_t i = 0;
+    while (i + 1 < keys.size() && !(t < keys[i + 1].t)) ++i;
+    const float f = (t - keys[i].t) / (keys[i + 1].t - keys[i].t);
+    const Float3& a = keys[i].rgb;
+    const Float3& b = keys[i + 1].rgb;
+    return { a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f };
+}
+
+Float3 WindVelocity(float directionDegrees, float speed)
+{
+    const float radians = directionDegrees * (3.14159265358979f / 180.0f);
+    return { std::cos(radians) * speed, 0.0f, std::sin(radians) * speed };   // 0 = +X, 90 = +Z: the convention of the waves and WindSettings
+}
+
 // ---- settings ----------------------------------------------------------------------------------------------------------------------------------
 namespace {
 float Fin(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
@@ -36,6 +68,37 @@ float Limit(float v, float lo, float hi, float fallback) { return std::clamp(Fin
 Float3 Limit3(const Float3& v, float lo, float hi, const Float3& fallback)
 {
     return { Limit(v.x, lo, hi, fallback.x), Limit(v.y, lo, hi, fallback.y), Limit(v.z, lo, hi, fallback.z) };
+}
+void ClampCurve(Curve& curve, float lo, float hi, float defaultValue)
+{
+    auto& k = curve.keys;
+    k.erase(std::remove_if(k.begin(), k.end(), [](const CurveKey& key) { return !std::isfinite(key.t) || !std::isfinite(key.value); }), k.end());
+    for (CurveKey& key : k) { key.t = std::clamp(key.t, 0.0f, 1.0f); key.value = std::clamp(key.value, lo, hi); }
+    std::stable_sort(k.begin(), k.end(), [](const CurveKey& a, const CurveKey& b) { return a.t < b.t; });
+    if (static_cast<int>(k.size()) > EmitterSettings::kCurveKeysMax) k.resize(EmitterSettings::kCurveKeysMax);
+    if (k.empty()) curve = Curve::Constant(defaultValue);
+}
+
+void ClampGradient(Gradient& gradient)
+{
+    auto& k = gradient.keys;
+    k.erase(std::remove_if(k.begin(), k.end(), [](const ColorKey& key) { return !std::isfinite(key.t) || !std::isfinite(key.rgb.x) || !std::isfinite(key.rgb.y) || !std::isfinite(key.rgb.z); }), k.end());
+    for (ColorKey& key : k) {
+        key.t = std::clamp(key.t, 0.0f, 1.0f);
+        key.rgb = { std::clamp(key.rgb.x, 0.0f, EmitterSettings::kColorMax), std::clamp(key.rgb.y, 0.0f, EmitterSettings::kColorMax), std::clamp(key.rgb.z, 0.0f, EmitterSettings::kColorMax) };
+    }
+    std::stable_sort(k.begin(), k.end(), [](const ColorKey& a, const ColorKey& b) { return a.t < b.t; });
+    if (static_cast<int>(k.size()) > EmitterSettings::kCurveKeysMax) k.resize(EmitterSettings::kCurveKeysMax);
+    if (k.empty()) gradient = Gradient::Constant({ 1.0f, 1.0f, 1.0f });
+}
+
+// A direction of length 1; anything that is not a usable direction (not finite, or nearly zero) becomes `fallback`.
+Float3 UnitOr(const Float3& v, const Float3& fallback)
+{
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return fallback;
+    const double len = std::sqrt(static_cast<double>(v.x) * v.x + static_cast<double>(v.y) * v.y + static_cast<double>(v.z) * v.z);
+    if (!(len > 1e-6)) return fallback;
+    return { static_cast<float>(v.x / len), static_cast<float>(v.y / len), static_cast<float>(v.z / len) };
 }
 }  // namespace
 
@@ -52,6 +115,23 @@ void EmitterSettings::Clamp()
     velocityJitter = Limit3(velocityJitter, 0.0f, kSpeedMax, defaults.velocityJitter);
     gravity = Limit3(gravity, -kGravityMax, kGravityMax, defaults.gravity);
     drag = Limit(drag, 0.0f, kDragMax, defaults.drag);
+    windInfluence = Limit(windInfluence, 0.0f, kWindInfluenceMax, defaults.windInfluence);
+
+    const ShapeSettings& ds = defaults.shape;
+    shape.type = (shape.type == ShapeType::Box || shape.type == ShapeType::Cone || shape.type == ShapeType::Line) ? shape.type : ShapeType::Point;
+    shape.axis = UnitOr(shape.axis, ds.axis);
+    shape.boxSize = Limit3(shape.boxSize, 0.0f, kShapeSizeMax, ds.boxSize);
+    shape.radius = Limit(shape.radius, 0.0f, kShapeSizeMax, ds.radius);
+    shape.length = Limit(shape.length, 0.0f, kShapeSizeMax, ds.length);
+    shape.spreadDegrees = Limit(shape.spreadDegrees, 0.0f, kSpreadMax, ds.spreadDegrees);
+    shape.launchSpeedMin = Limit(shape.launchSpeedMin, 0.0f, kSpeedMax, ds.launchSpeedMin);
+    shape.launchSpeedMax = Limit(shape.launchSpeedMax, 0.0f, kSpeedMax, ds.launchSpeedMax);
+    if (shape.launchSpeedMax < shape.launchSpeedMin) shape.launchSpeedMax = shape.launchSpeedMin;
+
+    ClampCurve(sizeOverLife, 0.0f, kSizeMax, 1.0f);
+    ClampGradient(colorOverLife);
+    ClampCurve(alphaOverLife, 0.0f, 1.0f, 1.0f);
+    sizeVariation = Limit(sizeVariation, 0.0f, 1.0f, defaults.sizeVariation);
 
     // Bursts: drop the ones that can never fire (no particles, negative or not-a-number time), keep the time order, keep at most kBurstsMax.
     bursts.erase(std::remove_if(bursts.begin(), bursts.end(), [](const Burst& b) { return b.count <= 0 || !std::isfinite(b.time) || b.time < 0.0f; }), bursts.end());
@@ -68,6 +148,7 @@ Emitter::Emitter(const EmitterSettings& settings)
 {
     settings_ = settings;
     settings_.Clamp();
+    UpdateBasis();
     Reset();
 }
 
@@ -107,7 +188,8 @@ void Emitter::Reset()
 void Emitter::SetSettings(const EmitterSettings& settings)
 {
     settings_ = settings;
-    settings_.Clamp();   // the seed applies at the next Reset: re-seeding in the middle of a run would not be the same effect
+    settings_.Clamp();
+    UpdateBasis();       // the seed applies at the next Reset: re-seeding in the middle of a run would not be the same effect
     const std::size_t capacity = static_cast<std::size_t>(settings_.maxParticles);
     if (positions_.size() > capacity) {
         positions_.resize(capacity); velocities_.resize(capacity); ages_.resize(capacity); lifetimes_.resize(capacity); randoms_.resize(capacity);
@@ -119,6 +201,38 @@ void Emitter::SetSettings(const EmitterSettings& settings)
     }
     finished_ = settings_.duration > 0.0f && !settings_.loop && ticks_ >= static_cast<std::uint64_t>(DurationTicks());
     SkipPastBursts();
+}
+
+void Emitter::UpdateBasis()
+{
+    // local Y = the axis; local X = axis x helper (the helper is world +Z, or world +X when the axis is nearly along Z); local Z = X x Y. For the
+    // default axis (+Y) that gives X = world X and Z = world Z.
+    const Float3& y = settings_.shape.axis;
+    const Float3 helper = std::abs(y.z) < 0.9f ? Float3{ 0.0f, 0.0f, 1.0f } : Float3{ 1.0f, 0.0f, 0.0f };
+    const Float3 x = UnitOr({ y.y * helper.z - y.z * helper.y, y.z * helper.x - y.x * helper.z, y.x * helper.y - y.y * helper.x }, { 1.0f, 0.0f, 0.0f });
+    basisX_ = x;
+    basisZ_ = { x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x };
+}
+
+void Emitter::SetWind(const Float3& windVelocity)
+{
+    auto fix = [](float v) { return std::isfinite(v) ? std::clamp(v, -EmitterSettings::kWindMax, EmitterSettings::kWindMax) : 0.0f; };
+    wind_ = { fix(windVelocity.x), fix(windVelocity.y), fix(windVelocity.z) };
+}
+
+void Emitter::SampleAppearance(Appearance& out) const
+{
+    const std::size_t n = positions_.size();
+    out.sizes.resize(n);
+    out.colors.resize(n);
+    out.alphas.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const float t = std::clamp(ages_[i] / lifetimes_[i], 0.0f, 1.0f);   // lifetimes are at least kLifetimeMin: never a division by zero
+        const float variation = 1.0f + settings_.sizeVariation * (2.0f * randoms_[i] - 1.0f);
+        out.sizes[i] = settings_.sizeOverLife.Eval(t, 1.0f) * variation;
+        out.colors[i] = settings_.colorOverLife.Eval(t);
+        out.alphas[i] = settings_.alphaOverLife.Eval(t, 1.0f);
+    }
 }
 
 void Emitter::Remove(std::size_t i)
@@ -143,7 +257,53 @@ void Emitter::Spawn()
     velocity.y = v.y + j.y * (2.0f * rng_.Next01() - 1.0f);
     velocity.z = v.z + j.z * (2.0f * rng_.Next01() - 1.0f);
     const float random = rng_.Next01();
-    positions_.push_back(origin_);
+
+    // The shape (P2): the numbers it needs are drawn AFTER the five above, in this order: the position (Box: x, y, z; Cone: radius, angle; Line: along),
+    // then, only if it launches (launchSpeedMax > 0): the direction (only if spreadDegrees > 0: how far from the axis, then the angle around it),
+    // then the speed (only if min < max). A shape that has nothing to draw draws nothing, so effects made before P2 are unchanged.
+    const ShapeSettings& sh = settings_.shape;
+    const Float3& ay = sh.axis;
+    Float3 position = origin_;
+    switch (sh.type) {
+    case ShapeType::Box: {
+        const float ux = (rng_.Next01() - 0.5f) * sh.boxSize.x;
+        const float uy = (rng_.Next01() - 0.5f) * sh.boxSize.y;
+        const float uz = (rng_.Next01() - 0.5f) * sh.boxSize.z;
+        position.x += basisX_.x * ux + ay.x * uy + basisZ_.x * uz;
+        position.y += basisX_.y * ux + ay.y * uy + basisZ_.y * uz;
+        position.z += basisX_.z * ux + ay.z * uy + basisZ_.z * uz;
+        break; }
+    case ShapeType::Cone: {
+        const float r = sh.radius * std::sqrt(rng_.Next01());          // the square root makes the births even over the AREA, not crowded at the centre
+        const float phi = 6.28318530717959f * rng_.Next01();
+        const float ux = r * std::cos(phi), uz = r * std::sin(phi);
+        position.x += basisX_.x * ux + basisZ_.x * uz;
+        position.y += basisX_.y * ux + basisZ_.y * uz;
+        position.z += basisX_.z * ux + basisZ_.z * uz;
+        break; }
+    case ShapeType::Line: {
+        const float ux = (rng_.Next01() - 0.5f) * sh.length;
+        position.x += basisX_.x * ux; position.y += basisX_.y * ux; position.z += basisX_.z * ux;
+        break; }
+    case ShapeType::Point:
+        break;
+    }
+    if (sh.launchSpeedMax > 0.0f) {
+        Float3 dir = ay;
+        if (sh.spreadDegrees > 0.0f) {
+            // Even over the cap of the sphere that the cone cuts out: cos(angle from the axis) is spread evenly between cos(spread) and 1.
+            const float cosMax = std::cos(sh.spreadDegrees * (3.14159265358979f / 180.0f));
+            const float cosA = 1.0f + rng_.Next01() * (cosMax - 1.0f);
+            const float sinA = std::sqrt(std::max(0.0f, 1.0f - cosA * cosA));
+            const float phi = 6.28318530717959f * rng_.Next01();
+            const float cx = std::cos(phi) * sinA, cz = std::sin(phi) * sinA;
+            dir = { ay.x * cosA + basisX_.x * cx + basisZ_.x * cz, ay.y * cosA + basisX_.y * cx + basisZ_.y * cz, ay.z * cosA + basisX_.z * cx + basisZ_.z * cz };
+        }
+        const float speed = sh.launchSpeedMax > sh.launchSpeedMin ? rng_.Range(sh.launchSpeedMin, sh.launchSpeedMax) : sh.launchSpeedMin;
+        velocity.x += dir.x * speed; velocity.y += dir.y * speed; velocity.z += dir.z * speed;
+    }
+
+    positions_.push_back(position);
     velocities_.push_back(velocity);
     ages_.push_back(0.0f);
     lifetimes_.push_back(lifetime);
@@ -169,14 +329,15 @@ void Emitter::Step()
 
     // 2. Age and move (semi-implicit Euler: the velocity changes first, then the position moves with the NEW velocity).
     const float keep = std::exp(-settings_.drag * h);   // drag as a factor per step: the same pull at any step size
+    const float windPull = 1.0f - std::exp(-settings_.windInfluence * h);   // the share of the gap to the wind closed in one step; exactly 0 without influence
     const Float3& g = settings_.gravity;
     for (std::size_t i = 0; i < positions_.size();) {
         ages_[i] += h;
         if (ages_[i] >= lifetimes_[i]) { Remove(i); continue; }   // the particle swapped into slot i has not been aged yet: look at slot i again
         Float3& v = velocities_[i];
-        v.x = (v.x + g.x * h) * keep;
-        v.y = (v.y + g.y * h) * keep;
-        v.z = (v.z + g.z * h) * keep;
+        float vx = v.x + g.x * h, vy = v.y + g.y * h, vz = v.z + g.z * h;
+        vx += (wind_.x - vx) * windPull; vy += (wind_.y - vy) * windPull; vz += (wind_.z - vz) * windPull;
+        v.x = vx * keep; v.y = vy * keep; v.z = vz * keep;
         positions_[i].x += v.x * h;
         positions_[i].y += v.y * h;
         positions_[i].z += v.z * h;
