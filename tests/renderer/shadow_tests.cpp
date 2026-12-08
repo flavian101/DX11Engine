@@ -810,6 +810,83 @@ static void TestBuildDrawsKeepsWhatDiffersApart()
 }
 
 // The whole planner: a thousand identical cubes in front of the sun are a handful of draws per cascade.
+
+// ------------------------------------------------------------------------------------------------ cut-out casters
+// A cut-out (alpha test) casts the shadow of its PICTURE, so its draw needs its material: two cut-outs are the same draw only
+// when they share it, and a solid caster never merges with one (it has no pixel shader).
+
+static void TestCutoutCastersAreSeparateDraws()
+{
+    auto mesh = MakeCube();
+    auto solid = MakeMaterial(), leafA = MakeMaterial(), leafB = MakeMaterial();
+    leafA->SetAlphaTest(true);
+    leafB->SetAlphaTest(true);
+
+    ShadowFrame f;
+    f.casters.push_back(MakeCaster(mesh, solid, 0));       // 0 \ solid casters merge, as before
+    f.casters.push_back(MakeCaster(mesh, solid, 1));       // 1 /
+    f.casters.push_back(MakeCaster(mesh, leafA, 2));       // 2 \ the same cut-out merges
+    f.casters.push_back(MakeCaster(mesh, leafA, 3));       // 3 /
+    f.casters.push_back(MakeCaster(mesh, leafB, 4));       // 4   another cut-out material: another picture
+    f.casters.push_back(MakeCaster(mesh, solid, 5));       // 5   solid again: not a neighbour of 0 and 1
+    f.views.resize(1);
+    f.views[0].casters = { 0, 1, 2, 3, 4, 5 };
+    ShadowPlanner::BuildDraws(f);
+
+    const auto& d = f.views[0].draws;
+    CHECK(d.size() == 4);
+    CHECK(d.size() == 4 && d[0].caster == 0 && d[0].instanceCount == 2);
+    CHECK(d.size() == 4 && d[1].caster == 2 && d[1].instanceCount == 2);
+    CHECK(d.size() == 4 && d[2].caster == 4 && d[2].instanceCount == 1);
+    CHECK(d.size() == 4 && d[3].caster == 5 && d[3].instanceCount == 1);
+
+    // the question every pass asks
+    CHECK(f.casters[0].CutoutMaterial() == nullptr && f.casters[2].CutoutMaterial() == leafA.get() && f.casters[4].CutoutMaterial() == leafB.get());
+    ShadowCaster noMaterial; CHECK(noMaterial.CutoutMaterial() == nullptr);
+}
+
+static void TestCutoutCastersAreExtractedAndGrouped()
+{
+    auto mesh = MakeCube();
+    auto solid = MakeMaterial(), leafA = MakeMaterial(), leafB = MakeMaterial(), fog = MakeMaterial(/*transparent*/ true);
+    leafA->SetAlphaTest(true);
+    leafB->SetAlphaTest(true);
+    fog->SetAlphaTest(true);                                    // blended AND cut-out: transparent, so it does not cast (as glass does not)
+
+    Scene scene;
+    float x = 0;
+    for (const auto& m : { leafA, solid, leafB, leafA, solid, fog })        // deliberately mixed
+    {
+        Entity e = scene.CreateEntity("caster");
+        e.Get<TransformComponent>().position = { x += 2.0f, 0, 10 };
+        auto& r = e.Add<MeshRendererComponent>();
+        r.mesh = mesh; r.materials = { m };
+    }
+    TransformSystem::Update(scene);
+
+    std::vector<ShadowCaster> items; std::vector<DirectX::BoundingSphere> bounds;
+    SceneExtraction().ExtractShadowCasters(scene, items, bounds);
+    CHECK(items.size() == 5);                                   // 2 solid + 2 leafA + 1 leafB, not the blended one
+
+    // sorted so that one material is one run: three runs, solid first (it has no cut-out material)
+    size_t runs = 0;
+    for (size_t i = 0; i < items.size(); ++i)
+        if (i == 0 || items[i].material != items[i - 1].material) ++runs;
+    CHECK(runs == 3);
+    CHECK(!items.empty() && items[0].CutoutMaterial() == nullptr && items[1].CutoutMaterial() == nullptr);
+
+    // and that is what the planner turns into draws: 2 solid, 2 of one leaf, 1 of the other
+    ShadowFrame f;
+    f.casters = items;
+    f.views.resize(1);
+    for (uint32_t i = 0; i < f.casters.size(); ++i) f.views[0].casters.push_back(i);
+    ShadowPlanner::BuildDraws(f);
+    std::vector<uint32_t> counts;
+    for (const ShadowDraw& d : f.views[0].draws) counts.push_back(d.instanceCount);
+    std::sort(counts.begin(), counts.end());
+    CHECK(counts == (std::vector<uint32_t>{ 1, 2, 2 }));
+}
+
 static void TestPlannerTurnsSharedCastersIntoInstancedDraws()
 {
     Scene scene;
@@ -963,6 +1040,8 @@ int main()
         { "casters: point faces are culled per face",               TestPointFaceCastersAreCulledPerFace },
         { "casters: neighbours merge into instanced draws per view", TestBuildDrawsMergesNeighboursPerView },
         { "casters: what differs stays in separate draws",           TestBuildDrawsKeepsWhatDiffersApart },
+        { "casters: cut-outs are separate draws per picture",        TestCutoutCastersAreSeparateDraws },
+        { "casters: cut-outs are extracted and grouped",             TestCutoutCastersAreExtractedAndGrouped },
         { "casters: the planner instances shared casters",           TestPlannerTurnsSharedCastersIntoInstancedDraws },
         { "lights: buffers point at the right views and tiles",     TestLightBuffersPointAtTheRightViews },
         { "planner: silly settings are sanitised",                  TestSettingsAreSanitised },

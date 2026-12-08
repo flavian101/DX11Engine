@@ -188,7 +188,7 @@ namespace DXEngine
 
         RHI::PipelineDesc desc;
         desc.vertexShader         = program->GetVertexShader();
-        desc.pixelShader          = nullptr;     // depth only
+        desc.pixelShader          = program->GetPixelShader();     // depth only: none, except a cut-out's, which only discards (ShadowCaster.ps.hlsl)
         desc.inputLayout          = layout.GetAttributes();
         desc.rasterizer.cullMode  = key.cullMode;
         desc.rasterizer.depthBias = depthBias;

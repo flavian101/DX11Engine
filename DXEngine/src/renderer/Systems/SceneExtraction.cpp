@@ -257,18 +257,20 @@ namespace DXEngine
                 c.caster.boneMatrices = skin.bones;
                 c.sphere              = sphere;
                 c.cull                = static_cast<int>(material->GetCullMode());
+                c.cutout              = c.caster.CutoutMaterial();
                 c.order               = static_cast<uint32_t>(m_CasterScratch.size());
                 m_CasterScratch.push_back(c);
             }
         }
 
-        // Sort by (mesh, submesh, cull mode): consecutive draws share vertex/index buffers AND pipeline, so the planner
+        // Sort by (mesh, submesh, cull mode, cut-out material): consecutive draws share vertex/index buffers AND pipeline, so the planner
         // can turn neighbours into instanced draws. `order` keeps the result deterministic.
         std::sort(m_CasterScratch.begin(), m_CasterScratch.end(), [](const CasterCandidate& a, const CasterCandidate& b)
         {
             if (a.caster.mesh != b.caster.mesh)                 return PtrLess(a.caster.mesh, b.caster.mesh);
             if (a.caster.submeshIndex != b.caster.submeshIndex) return a.caster.submeshIndex < b.caster.submeshIndex;
             if (a.cull != b.cull)                               return a.cull < b.cull;
+            if (a.cutout != b.cutout)                           return PtrLess(a.cutout, b.cutout);   // solid first (null), then one run per cut-out picture
             return a.order < b.order;
         });
         items.reserve(m_CasterScratch.size());

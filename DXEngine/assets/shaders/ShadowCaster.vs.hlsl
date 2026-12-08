@@ -15,8 +15,16 @@
 //
 // Defines (from ShaderCache::GetShadowCasterShader):
 //   HAS_SKINNING_ATTRIBUTES  the mesh has bone indices/weights
+//   SHADOW_ALPHA_TEST        the caster is a CUT-OUT (RenderState::alphaTest): ShadowCaster.ps.hlsl discards the holes of its picture
+//   HAS_TEXCOORDS_ATTRIBUTE  (cut-out only) the picture is read, so the UV is passed on (raw: the pixel shader applies the
+//                            material's scale and offset, like the colour pass does)
 
 #include "common.hlsli"
+
+#ifndef SHADOW_ALPHA_TEST
+#define SHADOW_ALPHA_TEST 0
+#endif
+#define SHADOW_PASSES_UV (SHADOW_ALPHA_TEST && HAS_TEXCOORDS_ATTRIBUTE)
 
 struct ShadowVSInput
 {
@@ -26,10 +34,26 @@ struct ShadowVSInput
     uint4  blendIndices : BLENDINDICES;
     float4 blendWeights : BLENDWEIGHT;
 #endif
+#if SHADOW_PASSES_UV
+    float2 texCoord : TEXCOORD0;
+#endif
 };
 
-float4 main(ShadowVSInput input) : SV_POSITION
+// Without SHADOW_ALPHA_TEST this is just the position, as before.
+struct ShadowVSOutput
 {
+    float4 position : SV_POSITION;
+#if SHADOW_PASSES_UV
+    float2 texCoord : TEXCOORD0;
+#endif
+};
+
+ShadowVSOutput main(ShadowVSInput input)
+{
+    ShadowVSOutput output;
+#if SHADOW_PASSES_UV
+    output.texCoord = input.texCoord;
+#endif
     float4 localPos = float4(input.position, 1.0f);
     const float4x4 world = LoadWorldMatrix(input.instanceId);
 
@@ -52,8 +76,9 @@ float4 main(ShadowVSInput input) : SV_POSITION
                 skinnedPos += weights[i] * mul(localPos, BoneMatrices[boneIndex]);
         }
     }
-    return mul(mul(skinnedPos, world), ViewProjection);
+    output.position = mul(mul(skinnedPos, world), ViewProjection);
 #else
-    return mul(mul(localPos, world), ViewProjection);
+    output.position = mul(mul(localPos, world), ViewProjection);
 #endif
+    return output;
 }
