@@ -141,7 +141,7 @@ namespace DXEngine
             const float dx = center.x - camera.position.x, dy = center.y - camera.position.y, dz = center.z - camera.position.z;
             const float distance = isSky ? 0.0f : std::sqrt(dx * dx + dy * dy + dz * dz);
 
-            const size_t submeshCount = std::max<size_t>(1, renderer.mesh->GetSubmeshCount());
+            const size_t submeshCount = renderer.mesh->GetDrawnSubmeshCount();
             for (size_t si = 0; si < submeshCount; ++si)
             {
                 // one material per submesh: the renderer's own entry, else the mesh's
@@ -240,7 +240,7 @@ namespace DXEngine
             DirectX::BoundingSphere sphere = WorldSphere(*renderer.mesh, world);
             sphere.Radius *= m_Config.boundsMargin;
 
-            const size_t submeshCount = std::max<size_t>(1, renderer.mesh->GetSubmeshCount());
+            const size_t submeshCount = renderer.mesh->GetDrawnSubmeshCount();
             for (size_t si = 0; si < submeshCount; ++si)
             {
                 const std::shared_ptr<Material>& material =

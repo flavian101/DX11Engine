@@ -483,7 +483,7 @@ namespace DXEngine
             PropertyGrid::End();
         }
 
-        const size_t submeshes = mr.mesh ? mr.mesh->GetSubmeshCount() : 0;
+        const size_t submeshes = mr.mesh ? mr.mesh->GetDrawnSubmeshCount() : 0;     // (not GetSubmeshCount: that is 0 for a mesh drawn whole)
         if (submeshes == 0 && mr.materials.empty())
             ImGui::TextDisabled("No materials.");
         else
@@ -500,12 +500,14 @@ namespace DXEngine
         // back after a reload and an undo.
         // (entries the renderer holds beyond the mesh's submeshes are shown too, as they always were)
         const size_t rows = std::max(submeshes, mr.materials.size());
+        size_t blocks = 0;
         for (size_t si = 0; si < rows; ++si)
         {
             const bool hasEntry = si < mr.materials.size() && mr.materials[si];
             const std::shared_ptr<Material> shown = hasEntry ? mr.materials[si]
                                                   : (si < submeshes ? mr.mesh->GetMaterial(si) : nullptr);   // (a copy: it stays alive through the frame)
             if (!shown) continue;
+            ++blocks;
             const MaterialOrigin origin = !hasEntry ? MaterialOrigin::FromModel
                                         : shown->IsOverride() ? MaterialOrigin::Override : MaterialOrigin::Own;
 
@@ -526,6 +528,8 @@ namespace DXEngine
                 m_MaterialEdited = true;
             }
         }
+        if (blocks == 0 && rows > 0)        // a header with nothing under it looks like a bug: say what is going on
+            ImGui::TextDisabled("This mesh has no material of its own, and none is set on this object.");
         ImGui::TreePop();
     }
 

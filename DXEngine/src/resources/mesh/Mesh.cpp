@@ -120,6 +120,11 @@ namespace DXEngine {
         return m_Resource ? m_Resource->GetSubMeshCount() : 0;
     }
 
+    size_t Mesh::GetDrawnSubmeshCount() const
+    {
+        return std::max<size_t>(1, GetSubmeshCount());
+    }
+
     size_t Mesh::GetVertexCount()const
     {
         return m_Resource ? m_Resource->GetVertexData()->GetVertexCount() : 0;

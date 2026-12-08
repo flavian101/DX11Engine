@@ -759,10 +759,42 @@ static void TestSkinningDataSurvivesTheLayout()
     }
 }
 
+// A mesh with no submesh ranges is drawn whole: ONE draw, one material slot. The Inspector listed "No materials" for every such mesh
+// (a loaded model with one material is the usual case) because it used the raw range count, 0. The count every pass uses is now
+// one function; this pins it, and ties it to what extraction really draws.
+static void TestAMeshWithoutRangesHasOneMaterialSlot()
+{
+    auto whole = MakeCube();                                              // no ranges
+    CHECK(whole->GetSubmeshCount() == 0 && whole->GetDrawnSubmeshCount() == 1);
+
+    auto parts = MakeCube();                                              // three ranges
+    parts->GetResource()->AddSubMesh("a", 0, 6, 0);
+    parts->GetResource()->AddSubMesh("b", 6, 6, 0);
+    parts->GetResource()->AddSubMesh("c", 12, 6, 0);
+    CHECK(parts->GetSubmeshCount() == 3 && parts->GetDrawnSubmeshCount() == 3);
+
+    Mesh nothing(nullptr, nullptr);                                       // no resource at all: nothing to draw, but the rule still holds
+    CHECK(nothing.GetSubmeshCount() == 0 && nothing.GetDrawnSubmeshCount() == 1);
+
+    // extraction draws exactly that many submeshes (one entry per submesh, each its own material so none are merged)
+    for (const auto& mesh : { whole, parts })
+    {
+        Scene scene;
+        Entity e = scene.CreateEntity("m");
+        e.Get<TransformComponent>().position = { 0, 0, 5 };
+        auto& r = e.Add<MeshRendererComponent>();
+        r.mesh = mesh;
+        for (size_t i = 0; i < mesh->GetDrawnSubmeshCount(); ++i) r.materials.push_back(MakeMaterial("slot"));
+        auto result = Run(scene, MakeCamera({ 0, 0, 0 }, { 0, 0, 5 }));
+        CHECK(result.q.opaque.size() == mesh->GetDrawnSubmeshCount());
+    }
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
         { "extraction: frustum culling",                       TestCulling },
+        { "mesh: no ranges = one drawn submesh = one material slot", TestAMeshWithoutRangesHasOneMaterialSlot },
         { "extraction: culling uses the mesh's real size",     TestCullingUsesTheMeshSize },
         { "extraction: parent transform affects culling",      TestScaleAndParentAffectCulling },
         { "extraction: sky routing, follows camera, no cull",  TestSkyRoutingAndFollowing },
