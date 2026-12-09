@@ -41,6 +41,13 @@ namespace DXEngine
         //   featureSize: width in metres of the biggest hill; each octave is half as wide and half as tall.
         void FillNoise(uint32_t seed, float amplitude, float featureSize, uint32_t octaves);
 
+        // The ground from a PICTURE: 'samples' is width x height 16-bit grey values, row 0 = the TOP of the picture (a heightmap).
+        // The picture is laid on the grid as a map seen from above: its top is the far side (+z), its left is -x, so a picture
+        // that gets brighter to the right gives ground that rises towards +x. Every sample of this grid takes the value under it
+        // (bilinear, so the picture and the grid may have different sizes), black = baseHeight, white = baseHeight + heightScale.
+        // Nothing is done for an empty picture.
+        void FillFromGrid16(const uint16_t* samples, uint32_t width, uint32_t height, float baseHeight, float heightScale);
+
     private:
         uint32_t m_Columns, m_Rows;
         float m_Spacing;

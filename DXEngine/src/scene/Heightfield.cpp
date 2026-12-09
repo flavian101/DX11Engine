@@ -61,6 +61,27 @@ namespace DXEngine
         nz = -dhdz / len;
     }
 
+    void Heightfield::FillFromGrid16(const uint16_t* samples, uint32_t width, uint32_t height, float baseHeight, float heightScale)
+    {
+        if (!samples || width == 0 || height == 0)
+            return;
+
+        const auto value = [&](uint32_t x, uint32_t y) { return static_cast<float>(samples[size_t(y) * width + x]) / 65535.0f; };
+        for (uint32_t row = 0; row < m_Rows; ++row)
+            for (uint32_t column = 0; column < m_Columns; ++column)
+            {
+                // where this sample sits in the picture, in picture samples: x runs with the column, y runs AGAINST the row (top = +z)
+                const float px = m_Columns > 1 ? static_cast<float>(column) / (m_Columns - 1) * (width - 1) : 0.0f;
+                const float py = m_Rows > 1 ? (1.0f - static_cast<float>(row) / (m_Rows - 1)) * (height - 1) : 0.0f;
+                const uint32_t x0 = std::min(static_cast<uint32_t>(px), width - 1), y0 = std::min(static_cast<uint32_t>(py), height - 1);
+                const uint32_t x1 = std::min(x0 + 1, width - 1),                    y1 = std::min(y0 + 1, height - 1);
+                const float tx = px - static_cast<float>(x0), ty = py - static_cast<float>(y0);
+                const float top    = value(x0, y0) + (value(x1, y0) - value(x0, y0)) * tx;
+                const float bottom = value(x0, y1) + (value(x1, y1) - value(x0, y1)) * tx;
+                At(column, row) = baseHeight + heightScale * (top + (bottom - top) * ty);
+            }
+    }
+
     void Heightfield::FillNoise(uint32_t seed, float amplitude, float featureSize, uint32_t octaves)
     {
         octaves = std::max(octaves, 1u);

@@ -1,0 +1,73 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+
+namespace DXEngine
+{
+    class Heightfield;
+    class Mesh;
+
+    // ==================================================================
+    // TerrainSettings: everything that makes a terrain, as plain data. A scene file stores THIS, not the ground itself: the
+    // Heightfield and the mesh are built from it when the scene is loaded (TerrainBuilder), so a terrain is a few numbers (and a
+    // heightmap file name) instead of a mesh nothing can name. Change a number, build again: the same settings always give the
+    // same ground, on every machine.
+    //
+    // Two sources of ground:
+    //   Noise      rolling hills from a seed (Heightfield::FillNoise).
+    //   Heightmap  a picture of the ground (Heightfield::FillFromGrid16): a 16-bit PNG, or a raw .r16 file (what terrain tools
+    //              export). 16 bits, because 8 bits are 256 steps: over a 50 m hill that is 20 cm terraces.
+    // ==================================================================
+    struct TerrainSettings
+    {
+        enum class Source { Noise, Heightmap };
+
+        // Limits, so a typo cannot ask for a terrain that never finishes building or does not fit in memory. One mesh holds up
+        // to 1025 x 1025 samples (about a million vertices, two million triangles); a bigger ground needs it split into chunks.
+        static constexpr uint32_t kMinSamples = 2;
+        static constexpr uint32_t kMaxSamples = 1025;
+
+        Source   source   = Source::Noise;
+
+        // the grid: 'columns' x 'rows' samples, 'spacing' metres apart (see Heightfield). 0 = as many as the heightmap has.
+        uint32_t columns  = 129;
+        uint32_t rows     = 129;
+        float    spacing  = 1.5f;
+        float    uvRepeat = 1.0f;        // how many times a texture repeats over the whole terrain
+
+        // Source::Noise
+        uint32_t seed        = 3;
+        float    amplitude   = 12.0f;    // the highest hill, in metres
+        float    featureSize = 60.0f;    // the width of the biggest hill, in metres
+        uint32_t octaves     = 4;
+
+        // Source::Heightmap
+        std::string heightmap;           // the file, as the scene stores asset paths (relative to the project)
+        float    baseHeight  = 0.0f;     // black, in metres
+        float    heightScale = 50.0f;    // white minus black, in metres
+
+        // Brings every value into the range the rest of the engine relies on (finite, inside the limits). True when something
+        // had to change. 0 columns / rows mean "from the heightmap" and are only kept for that source.
+        bool Sanitize();
+
+        bool operator==(const TerrainSettings& o) const
+        {
+            return source == o.source && columns == o.columns && rows == o.rows && spacing == o.spacing && uvRepeat == o.uvRepeat
+                && seed == o.seed && amplitude == o.amplitude && featureSize == o.featureSize && octaves == o.octaves
+                && heightmap == o.heightmap && baseHeight == o.baseHeight && heightScale == o.heightScale;
+        }
+        bool operator!=(const TerrainSettings& o) const { return !(*this == o); }
+    };
+
+    // What building a terrain gives: the ground as data (gameplay asks it for heights, scatter places trees on it) and the mesh
+    // made from the same data. 'error' says why there is nothing when it could not be built.
+    struct TerrainBuild
+    {
+        std::shared_ptr<Heightfield> heightfield;
+        std::shared_ptr<Mesh>        mesh;
+        std::string                  error;
+
+        bool ok() const { return heightfield != nullptr && mesh != nullptr; }
+    };
+}

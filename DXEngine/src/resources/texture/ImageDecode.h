@@ -49,6 +49,20 @@ namespace DXEngine::ImageDecode
     Image DecodeFile(const std::string& path, TextureColorSpace colorSpace);
     Image DecodeMemory(const uint8_t* data, size_t size, const std::string& name, TextureColorSpace colorSpace);
 
+    // A picture as 16-bit grey values, for data that must not be rounded to 256 steps: a HEIGHTMAP (256 steps over a 50 m hill are
+    // 20 cm terraces). A 16-bit PNG keeps all its precision; an 8-bit file is widened (v * 257), so it still decodes, with the
+    // 256 steps it really has; a colour file becomes grey. Row 0 is the top of the picture.
+    struct Gray16Image
+    {
+        int width = 0;
+        int height = 0;
+        std::vector<uint16_t> samples;   // width * height
+        std::string error;               // why it failed (empty on success)
+
+        bool ok() const { return error.empty() && width > 0 && height > 0 && samples.size() == size_t(width) * height; }
+    };
+    Gray16Image DecodeGray16Memory(const uint8_t* data, size_t size, const std::string& name);
+
     // The compression named in an OpenEXR header ("ZIP", "DWAA", ...), or "" when 'data' is not an EXR file.
     std::string ExrCompressionName(const uint8_t* data, size_t size);
 

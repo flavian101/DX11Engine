@@ -1,0 +1,43 @@
+#pragma once
+#include "TerrainSettings.h"
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace DXEngine
+{
+    namespace RHI { class IGraphicsDevice; }
+
+    // ==================================================================
+    // TerrainBuilder: TerrainSettings -> the ground. No window, no GPU: the Heightfield is plain numbers, and the mesh is made
+    // by Mesh::CreateTerrain (which, like every mesh here, also works without a device, for tests).
+    //
+    // Files are read through a callback, so the SAME code serves the engine (a path in the project, see EngineAssetBridge),
+    // the editor and the tests (bytes from memory).
+    // ==================================================================
+    namespace TerrainBuilder
+    {
+        // "the bytes of this stored path" -> false when it cannot be read
+        using FileReader = std::function<bool(const std::string& storedPath, std::vector<uint8_t>& bytes)>;
+
+        // Reads a file exactly as named (relative to the working directory). A FileReader for code that has no project root.
+        bool ReadFile(const std::string& path, std::vector<uint8_t>& bytes);
+
+        // A heightmap picture. Raw ".r16" / ".raw" (16-bit little endian, square: what terrain tools export) is read here; every
+        // other name is an image file (PNG ...) and goes through ImageDecode::DecodeGray16Memory.
+        struct Heightmap
+        {
+            uint32_t width = 0, height = 0;
+            std::vector<uint16_t> samples;     // width * height, row 0 = the top of the picture
+        };
+        bool DecodeHeightmap(const std::string& name, const std::vector<uint8_t>& bytes, Heightmap& out, std::string* error);
+
+        // The ground for 'settings' (sanitised first: see TerrainSettings::Sanitize). null, with 'error' filled, when it cannot
+        // be built: no heightmap named, a file that cannot be read or decoded, a picture smaller than 2 x 2.
+        std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error);
+
+        // The ground and its mesh. 'device' may be null (a mesh with no GPU buffers: what tests use).
+        TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+    }
+}

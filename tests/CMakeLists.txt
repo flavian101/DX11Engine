@@ -61,6 +61,7 @@ dx_add_test(scene/picking_tests)                # what a click selects: exact tr
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(scene/terrain_scatter_tests)        # where trees go: slope, spacing, margin, same seed = same points
+dx_add_test(scene/terrain_tests)                # terrain settings -> ground: noise, 16-bit heightmaps (raw + PNG), limits, errors
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 
 dx_add_test(serialization/json_tests)           # the JSON model, writer and parser

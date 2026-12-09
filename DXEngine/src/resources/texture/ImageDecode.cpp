@@ -1,6 +1,7 @@
 // (no dxpch.h on purpose: nothing here needs the engine, so it also builds in the GPU-free tests)
 #include "ImageDecode.h"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -120,6 +121,21 @@ namespace DXEngine::ImageDecode
             return value < 10 ? kNames[value] : "unknown";
         }
         return "unknown";
+    }
+
+    Gray16Image DecodeGray16Memory(const uint8_t* data, size_t size, const std::string& name)
+    {
+        Gray16Image image;
+        if (!data || size == 0) { image.error = "'" + name + "' has no data"; return image; }
+        if (size > static_cast<size_t>(INT_MAX)) { image.error = "'" + name + "' is too large"; return image; }
+
+        int w = 0, h = 0, channels = 0;
+        stbi_us* decoded = stbi_load_16_from_memory(data, static_cast<int>(size), &w, &h, &channels, 1);     // 1 = one grey channel
+        if (!decoded) { image.error = "could not decode '" + name + "': " + stbi_failure_reason(); return image; }
+        image.width = w; image.height = h;
+        image.samples.assign(decoded, decoded + size_t(w) * h);
+        stbi_image_free(decoded);
+        return image;
     }
 
     Image DecodeMemory(const uint8_t* data, size_t size, const std::string& name, TextureColorSpace colorSpace)
