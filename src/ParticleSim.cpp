@@ -132,6 +132,7 @@ void EmitterSettings::Clamp()
     ClampGradient(colorOverLife);
     ClampCurve(alphaOverLife, 0.0f, 1.0f, 1.0f);
     sizeVariation = Limit(sizeVariation, 0.0f, 1.0f, defaults.sizeVariation);
+    render.Clamp();
 
     // Bursts: drop the ones that can never fire (no particles, negative or not-a-number time), keep the time order, keep at most kBurstsMax.
     bursts.erase(std::remove_if(bursts.begin(), bursts.end(), [](const Burst& b) { return b.count <= 0 || !std::isfinite(b.time) || b.time < 0.0f; }), bursts.end());
@@ -141,6 +142,20 @@ void EmitterSettings::Clamp()
     }
     std::stable_sort(bursts.begin(), bursts.end(), [](const Burst& a, const Burst& b) { return a.time < b.time; });
     if (static_cast<int>(bursts.size()) > kBurstsMax) bursts.resize(kBurstsMax);
+}
+
+void ParticleRenderSettings::Clamp()
+{
+    const ParticleRenderSettings defaults;
+    blend = (blend == ParticleBlend::Additive) ? ParticleBlend::Additive : ParticleBlend::Alpha;
+    sort = (sort == ParticleSort::Always || sort == ParticleSort::Never) ? sort : ParticleSort::Auto;
+    if (texture.size() > kTextureNameMax) texture.resize(kTextureNameMax);
+    flipbook.columns = std::clamp(flipbook.columns, 1, kFlipbookCellsMax);
+    flipbook.rows = std::clamp(flipbook.rows, 1, kFlipbookCellsMax);
+    flipbook.frames = std::clamp(flipbook.frames, 1, flipbook.columns * flipbook.rows);
+    flipbook.fps = Limit(flipbook.fps, 0.0f, kFpsMax, defaults.flipbook.fps);
+    size = Limit(size, 0.0f, kSizeMax, defaults.size);
+    randomRotation = Limit(randomRotation, 0.0f, 1.0f, defaults.randomRotation);
 }
 
 // ---- the emitter -------------------------------------------------------------------------------------------------------------------------------
