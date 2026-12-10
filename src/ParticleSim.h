@@ -27,6 +27,7 @@
 //    velocity toward the wind's velocity. Size, colour and alpha are curves of a particle's age / lifetime: they are not part of the simulation, they are
 //    sampled from it once per frame (SampleAppearance) for the renderer. Everything defaults to "off", so an effect made with P1 only is unchanged
 //    bit for bit. A shape draws only the random numbers it uses, AFTER the five of P1 (lifetime, jitter x y z, random).
+#include "ParticleRenderSettings.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -120,6 +121,9 @@ struct EmitterSettings {
     Gradient colorOverLife = Gradient::Constant({ 1.0f, 1.0f, 1.0f });
     Curve alphaOverLife = Curve::Constant(1.0f);
     float sizeVariation = 0.0f;                     // 0..1: each particle's size is scaled by 1 +- this, picked with its own random number
+
+    // --- how it is drawn (P3): blend, sort, sprite, flipbook, size. ParticleRenderSettings.h ---
+    ParticleRenderSettings render;
 
     // One source of truth for the valid ranges: Clamp() enforces them, the editor sliders will use them.
     static constexpr int kMaxParticlesMin = 1, kMaxParticlesMax = 100000;

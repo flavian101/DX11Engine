@@ -1,0 +1,54 @@
+#include "ParticleDemoEffects.h"
+
+namespace Particles {
+
+EmitterSettings CampfireEffect()
+{
+    EmitterSettings s;
+    s.maxParticles = 400;
+    s.seed = 7;
+    s.spawnRate = 80.0f;
+    s.lifetimeMin = 0.9f; s.lifetimeMax = 1.6f;
+    s.startVelocity = { 0.0f, 0.8f, 0.0f };
+    s.velocityJitter = { 0.25f, 0.2f, 0.25f };
+    s.gravity = { 0.0f, 1.5f, 0.0f };          // hot gas accelerates UP
+    s.drag = 0.9f;
+    s.shape.type = ShapeType::Cone;
+    s.shape.radius = 0.25f;
+    s.shape.spreadDegrees = 10.0f;
+    s.shape.launchSpeedMin = 0.3f; s.shape.launchSpeedMax = 0.8f;
+    s.sizeOverLife.keys = { {0.0f, 0.5f}, {0.25f, 1.0f}, {1.0f, 0.15f} };
+    s.sizeVariation = 0.35f;
+    s.colorOverLife.keys = { {0.0f, {6.0f, 3.2f, 0.8f}}, {0.35f, {3.0f, 0.9f, 0.12f}}, {1.0f, {0.4f, 0.05f, 0.02f}} };   // above 1: HDR, the tone mapper brings it back
+    s.alphaOverLife.keys = { {0.0f, 0.0f}, {0.08f, 1.0f}, {0.6f, 0.7f}, {1.0f, 0.0f} };
+    s.render.blend = ParticleBlend::Additive;
+    s.render.size = 0.9f;
+    return s;
+}
+
+EmitterSettings SmokeEffect()
+{
+    EmitterSettings s;
+    s.maxParticles = 200;
+    s.seed = 11;
+    s.spawnRate = 12.0f;
+    s.lifetimeMin = 3.0f; s.lifetimeMax = 5.0f;
+    s.startVelocity = { 0.0f, 1.0f, 0.0f };
+    s.velocityJitter = { 0.3f, 0.15f, 0.3f };
+    s.gravity = { 0.0f, 0.2f, 0.0f };
+    s.drag = 0.4f;
+    s.shape.type = ShapeType::Cone;
+    s.shape.radius = 0.3f;
+    s.shape.spreadDegrees = 15.0f;
+    s.shape.launchSpeedMin = 0.2f; s.shape.launchSpeedMax = 0.6f;
+    s.sizeOverLife.keys = { {0.0f, 0.6f}, {1.0f, 2.6f} };
+    s.sizeVariation = 0.3f;
+    s.colorOverLife.keys = { {0.0f, {0.35f, 0.33f, 0.30f}}, {1.0f, {0.12f, 0.12f, 0.12f}} };
+    s.alphaOverLife.keys = { {0.0f, 0.0f}, {0.15f, 0.5f}, {1.0f, 0.0f} };
+    s.render.blend = ParticleBlend::Alpha;
+    s.render.size = 1.2f;
+    s.render.randomRotation = 1.0f;
+    return s;
+}
+
+}  // namespace Particles
