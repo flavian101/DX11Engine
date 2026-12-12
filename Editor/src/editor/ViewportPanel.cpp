@@ -248,7 +248,7 @@ namespace DXEngine
                 if (const ParticleEmitterComponent* emitter = e.TryGet<ParticleEmitterComponent>())
                 {
                     // the shape's axis: the way a cone launches, the way a box or a line is turned (orange: the particles' colour in the Hierarchy)
-                    const Particles::Float3& a = emitter->settings.shape.axis;
+                    const Particles::Float3& a = emitter->runtime.emitter ? emitter->runtime.emitter->WorldShapeAxis() : emitter->settings.shape.axis;   // turned with the entity
                     line(c, { c.x + a.x * 1.5f, c.y + a.y * 1.5f, c.z + a.z * 1.5f }, IM_COL32(255, 153, 77, 255), 2.0f);
                 }
                 ImVec2 p;

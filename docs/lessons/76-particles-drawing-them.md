@@ -47,7 +47,7 @@ The engine side is the same shape as every other system here:
 
 **Not checked, and the real risks:** nothing has run on a GPU, and the Windows build and the Windows-only tests (the editor tests and the scene file test, which need the D3D headers) were not run. The engine compiles shaders with the older FXC compiler at shader model 5, not DXC; DXC at 6.0 is the repo's agreed check, but FXC is the one that will actually run. Whether the pipeline state is created, whether the structured buffer binds, and whether the picture looks right are all the editor check (roadmap P3): add a Campfire and a Smoke from the Add menu and look.
 
-**Known limits (on purpose, for later steps):** particles are unlit; soft particles and the flickering light are P5; wind is not connected (the scene has no wind setting); the entity's rotation does not turn the shape (the axis is edited in the Inspector); an emitter cannot be picked by clicking in the viewport, like a light, only through the Hierarchy.
+**Known limits (on purpose, for later steps):** particles are unlit; soft particles and the flickering light are P5; wind is not connected (the scene has no wind setting); an emitter cannot be picked by clicking in the viewport, like a light, only through the Hierarchy.
 
 ## Check yourself
 

@@ -227,6 +227,37 @@ void Emitter::UpdateBasis()
     const Float3 x = UnitOr({ y.y * helper.z - y.z * helper.y, y.z * helper.x - y.x * helper.z, y.x * helper.y - y.y * helper.x }, { 1.0f, 0.0f, 0.0f });
     basisX_ = x;
     basisZ_ = { x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x };
+
+    // Into the world: the shape's frame turned by the entity's rotation (the identity rotation changes nothing: x * 1 + y * 0 + z * 0).
+    const auto turn = [this](const Float3& v) {
+        return Float3{ rotX_.x * v.x + rotY_.x * v.y + rotZ_.x * v.z,
+                       rotX_.y * v.x + rotY_.y * v.y + rotZ_.y * v.z,
+                       rotX_.z * v.x + rotY_.z * v.y + rotZ_.z * v.z };
+    };
+    shapeX_ = turn(basisX_);
+    shapeY_ = turn(y);
+    shapeZ_ = turn(basisZ_);
+}
+
+void Emitter::SetOrientation(const Float3& right, const Float3& up)
+{
+    const auto finite = [](const Float3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+    const auto lengthSq = [](const Float3& v) { return v.x * v.x + v.y * v.y + v.z * v.z; };
+    Float3 x = { 1.0f, 0.0f, 0.0f }, y = { 0.0f, 1.0f, 0.0f }, z = { 0.0f, 0.0f, 1.0f };
+    if (finite(right) && finite(up) && lengthSq(up) > 1e-12f) {
+        y = UnitOr(up, y);
+        // right, made perpendicular to up. If it was (nearly) along up it leaves nothing: any direction across up will do, chosen the same way every time.
+        const float d = right.x * y.x + right.y * y.y + right.z * y.z;
+        Float3 across = { right.x - y.x * d, right.y - y.y * d, right.z - y.z * d };
+        if (lengthSq(across) < 1e-12f) {
+            const Float3 helper = std::abs(y.z) < 0.9f ? Float3{ 0.0f, 0.0f, 1.0f } : Float3{ 1.0f, 0.0f, 0.0f };
+            across = { y.y * helper.z - y.z * helper.y, y.z * helper.x - y.x * helper.z, y.x * helper.y - y.y * helper.x };
+        }
+        x = UnitOr(across, { 1.0f, 0.0f, 0.0f });
+        z = { x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x };
+    }
+    rotX_ = x; rotY_ = y; rotZ_ = z;
+    UpdateBasis();
 }
 
 void Emitter::SetWind(const Float3& windVelocity)
@@ -277,28 +308,28 @@ void Emitter::Spawn()
     // then, only if it launches (launchSpeedMax > 0): the direction (only if spreadDegrees > 0: how far from the axis, then the angle around it),
     // then the speed (only if min < max). A shape that has nothing to draw draws nothing, so effects made before P2 are unchanged.
     const ShapeSettings& sh = settings_.shape;
-    const Float3& ay = sh.axis;
+    const Float3& ay = shapeY_;   // the shape's frame in the world (the settings' axis and its local X and Z, turned by SetOrientation)
     Float3 position = origin_;
     switch (sh.type) {
     case ShapeType::Box: {
         const float ux = (rng_.Next01() - 0.5f) * sh.boxSize.x;
         const float uy = (rng_.Next01() - 0.5f) * sh.boxSize.y;
         const float uz = (rng_.Next01() - 0.5f) * sh.boxSize.z;
-        position.x += basisX_.x * ux + ay.x * uy + basisZ_.x * uz;
-        position.y += basisX_.y * ux + ay.y * uy + basisZ_.y * uz;
-        position.z += basisX_.z * ux + ay.z * uy + basisZ_.z * uz;
+        position.x += shapeX_.x * ux + ay.x * uy + shapeZ_.x * uz;
+        position.y += shapeX_.y * ux + ay.y * uy + shapeZ_.y * uz;
+        position.z += shapeX_.z * ux + ay.z * uy + shapeZ_.z * uz;
         break; }
     case ShapeType::Cone: {
         const float r = sh.radius * std::sqrt(rng_.Next01());          // the square root makes the births even over the AREA, not crowded at the centre
         const float phi = 6.28318530717959f * rng_.Next01();
         const float ux = r * std::cos(phi), uz = r * std::sin(phi);
-        position.x += basisX_.x * ux + basisZ_.x * uz;
-        position.y += basisX_.y * ux + basisZ_.y * uz;
-        position.z += basisX_.z * ux + basisZ_.z * uz;
+        position.x += shapeX_.x * ux + shapeZ_.x * uz;
+        position.y += shapeX_.y * ux + shapeZ_.y * uz;
+        position.z += shapeX_.z * ux + shapeZ_.z * uz;
         break; }
     case ShapeType::Line: {
         const float ux = (rng_.Next01() - 0.5f) * sh.length;
-        position.x += basisX_.x * ux; position.y += basisX_.y * ux; position.z += basisX_.z * ux;
+        position.x += shapeX_.x * ux; position.y += shapeX_.y * ux; position.z += shapeX_.z * ux;
         break; }
     case ShapeType::Point:
         break;
@@ -312,7 +343,7 @@ void Emitter::Spawn()
             const float sinA = std::sqrt(std::max(0.0f, 1.0f - cosA * cosA));
             const float phi = 6.28318530717959f * rng_.Next01();
             const float cx = std::cos(phi) * sinA, cz = std::sin(phi) * sinA;
-            dir = { ay.x * cosA + basisX_.x * cx + basisZ_.x * cz, ay.y * cosA + basisX_.y * cx + basisZ_.y * cz, ay.z * cosA + basisX_.z * cx + basisZ_.z * cz };
+            dir = { ay.x * cosA + shapeX_.x * cx + shapeZ_.x * cz, ay.y * cosA + shapeX_.y * cx + shapeZ_.y * cz, ay.z * cosA + shapeX_.z * cx + shapeZ_.z * cz };
         }
         const float speed = sh.launchSpeedMax > sh.launchSpeedMin ? rng_.Range(sh.launchSpeedMin, sh.launchSpeedMax) : sh.launchSpeedMin;
         velocity.x += dir.x * speed; velocity.y += dir.y * speed; velocity.z += dir.z * speed;

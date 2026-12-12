@@ -1,4 +1,4 @@
-// Tests for the emission shapes, the launch cone and the wind (roadmap P2, lesson 75).
+// Tests for the emission shapes, the launch cone and the wind (roadmap P2, lesson 75) and for the entity's rotation turning the shape (P4).
 // The births are random, so the shape tests are STATISTICAL: a seeded generator makes them repeatable (never flaky), and the bounds are wide enough
 // for 20 000 births to pass with room to spare and narrow enough to fail when the births are spread wrongly.
 #include "particles/ParticleSim.h"
@@ -377,6 +377,134 @@ static void TestDeterminismWithShapes()
     CHECK(SameState(a, b) && SameState(a, c));
 }
 
+// ---- the entity's rotation (P4): it turns the SHAPE; start velocity, gravity and wind stay in the world
+static bool Vec3Near(const Float3& v, double x, double y, double z, double tol = 1e-4) { return Near(v.x, x, tol) && Near(v.y, y, tol) && Near(v.z, z, tol); }
+
+static void TestOrientationTurnsTheLaunchAxis()
+{
+    EmitterSettings s = Quiet(100);
+    s.shape.type = ShapeType::Point;
+    s.shape.launchSpeedMin = s.shape.launchSpeedMax = 2.0f;                  // launched along the axis, no spread
+    Emitter e(s);
+    CHECK(Vec3Near(e.WorldShapeAxis(), 0, 1, 0));                            // no rotation: the settings' axis
+    e.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });                             // the entity's up points along world +X
+    CHECK(Vec3Near(e.WorldShapeAxis(), 1, 0, 0));
+    e.Update(kStep);
+    CHECK(e.Count() == 100);
+    for (std::size_t i = 0; i < e.Count(); ++i) CHECK(Vec3Near(e.Velocities()[i], 2, 0, 0));
+
+    // a cone's spread stays a cone around the TURNED axis: every launch direction is within the spread of +X
+    EmitterSettings c = Quiet(2000);
+    c.shape.type = ShapeType::Cone; c.shape.radius = 0.0f; c.shape.spreadDegrees = 30.0f;
+    c.shape.launchSpeedMin = c.shape.launchSpeedMax = 1.0f;
+    Emitter f(c);
+    f.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });
+    f.Update(kStep);
+    double worst = 1.0;
+    for (const Float3& v : f.Velocities()) worst = std::min(worst, static_cast<double>(v.x));      // cos of the angle from +X (speed 1)
+    CHECK(f.Count() == 2000 && worst >= std::cos(30.0 * kPi / 180.0) - 1e-4 && worst < std::cos(25.0 * kPi / 180.0));   // inside the cone, and it reaches its edge
+}
+
+static void TestOrientationTurnsTheShapeItself()
+{
+    // a line along the shape's local X, 4 m long: turned so local X is world Z, the births spread along Z
+    EmitterSettings line = Quiet(4000);
+    line.shape.type = ShapeType::Line; line.shape.length = 4.0f;
+    Emitter a(line);
+    a.SetOrientation({ 0, 0, 1 }, { 0, 1, 0 });
+    a.Update(kStep);
+    float minZ = 1e9f, maxZ = -1e9f, maxXY = 0.0f;
+    for (const Float3& p : a.Positions()) { minZ = std::min(minZ, p.z); maxZ = std::max(maxZ, p.z); maxXY = std::max(maxXY, std::max(std::abs(p.x), std::abs(p.y))); }
+    CHECK(minZ < -1.9f && maxZ > 1.9f && minZ >= -2.0f - 1e-4f && maxZ <= 2.0f + 1e-4f && maxXY < 1e-4f);
+
+    // the disc of a cone lies across its axis: the axis turned to world Z puts the births in the XY plane
+    EmitterSettings disc = Quiet(4000);
+    disc.shape.type = ShapeType::Cone; disc.shape.radius = 3.0f;
+    Emitter b(disc);
+    b.SetOrientation({ 1, 0, 0 }, { 0, 0, 1 });
+    b.Update(kStep);
+    float maxZ2 = 0.0f, maxR = 0.0f;
+    for (const Float3& p : b.Positions()) { maxZ2 = std::max(maxZ2, std::abs(p.z)); maxR = std::max(maxR, std::sqrt(p.x * p.x + p.y * p.y)); }
+    CHECK(maxZ2 < 1e-4f && maxR > 2.8f && maxR <= 3.0f + 1e-4f);
+
+    // the settings' own axis is turned too: a local axis of +Z, with the entity's up along world +X, is world -Y (local Z = X cross Y of the frame)
+    EmitterSettings own = Quiet(10);
+    own.shape.axis = { 0, 0, 1 };
+    Emitter c(own);
+    c.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });
+    CHECK(Vec3Near(c.WorldShapeAxis(), 0, -1, 0));
+}
+
+static void TestOrientationLeavesTheWorldSpaceNumbersAlone()
+{
+    EmitterSettings s = Quiet(50);
+    s.shape.type = ShapeType::Point;                                         // launches nothing: only the start velocity and gravity act
+    s.startVelocity = { 0.0f, 3.0f, 0.0f };
+    s.gravity = { 0.0f, -1.0f, 0.0f };
+    Emitter e(s);
+    e.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });
+    e.Update(kStep);
+    for (const Float3& v : e.Velocities()) CHECK(Near(v.x, 0.0, 1e-5) && Near(v.y, 3.0 - kStep, 1e-4) && Near(v.z, 0.0, 1e-5));
+}
+
+static void TestOrientationOnlyAffectsNewBirths()
+{
+    EmitterSettings s = Quiet(10);
+    s.bursts = { { 0.0f, 10 }, { 0.5f, 10 } };
+    s.maxParticles = 20;
+    s.shape.type = ShapeType::Point;
+    s.shape.launchSpeedMin = s.shape.launchSpeedMax = 2.0f;
+    Emitter e(s);
+    RunSeconds(e, 0.25, 0.05f);                                              // the first burst
+    e.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });
+    RunSeconds(e, 0.5, 0.05f);                                               // the second burst
+    CHECK(e.Count() == 20);
+    for (std::size_t i = 0; i < 10; ++i) CHECK(Vec3Near(e.Velocities()[i], 0, 2, 0));          // born before: still going up
+    for (std::size_t i = 10; i < 20; ++i) CHECK(Vec3Near(e.Velocities()[i], 2, 0, 0));         // born after: along the turned axis
+}
+
+static void TestOrientationInputIsForgiving()
+{
+    EmitterSettings s = Quiet(10);
+    Emitter e(s);
+    e.SetOrientation({ 3, 3, 0 }, { 0, 2, 0 });                              // not unit length, right not perpendicular to up: 'up' is kept
+    CHECK(Vec3Near(e.WorldShapeAxis(), 0, 1, 0));
+
+    EmitterSettings line = Quiet(500);
+    line.shape.type = ShapeType::Line; line.shape.length = 2.0f;
+    Emitter l(line);
+    l.SetOrientation({ 3, 3, 0 }, { 0, 2, 0 });                              // right minus its part along up = (3, 0, 0): the line lies along world X
+    l.Update(kStep);
+    float maxYZ = 0.0f, maxX = 0.0f;
+    for (const Float3& p : l.Positions()) { maxX = std::max(maxX, std::abs(p.x)); maxYZ = std::max(maxYZ, std::max(std::abs(p.y), std::abs(p.z))); }
+    CHECK(maxX > 0.9f && maxYZ < 1e-4f);
+
+    e.SetOrientation({ 0, 1, 0 }, { 0, 1, 0 });                              // right parallel to up: some direction across it is chosen, nothing breaks
+    CHECK(Vec3Near(e.WorldShapeAxis(), 0, 1, 0));
+    e.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });
+    CHECK(Vec3Near(e.WorldShapeAxis(), 1, 0, 0));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    e.SetOrientation({ nan, 0, 0 }, { 1, 0, 0 });                            // broken: no rotation
+    CHECK(Vec3Near(e.WorldShapeAxis(), 0, 1, 0));
+    e.SetOrientation({ 0, 0, -1 }, { 1, 0, 0 });
+    e.SetOrientation({ 1, 0, 0 }, { 0, 0, 0 });                              // zero up: no rotation
+    CHECK(Vec3Near(e.WorldShapeAxis(), 0, 1, 0));
+}
+
+static void TestIdentityOrientationChangesNothing()
+{
+    EmitterSettings s = Quiet(300);
+    s.shape.type = ShapeType::Cone; s.shape.radius = 1.0f; s.shape.spreadDegrees = 40.0f;
+    s.shape.launchSpeedMin = 1.0f; s.shape.launchSpeedMax = 3.0f;
+    s.shape.axis = { 0.3f, 0.8f, -0.5f };
+    s.spawnRate = 30.0f;
+    Emitter plain(s), turned(s);
+    turned.SetOrientation({ 1, 0, 0 }, { 0, 1, 0 });
+    RunSeconds(plain, 1.0, 0.05f);
+    RunSeconds(turned, 1.0, 0.05f);
+    CHECK(SameState(plain, turned));                                         // bit for bit: the identity is exact
+}
+
 int main()
 {
     TestNothingToDrawDrawsNothing();
@@ -387,6 +515,12 @@ int main()
     TestClampShape();
     TestWind();
     TestDeterminismWithShapes();
+    TestOrientationTurnsTheLaunchAxis();
+    TestOrientationTurnsTheShapeItself();
+    TestOrientationLeavesTheWorldSpaceNumbersAlone();
+    TestOrientationOnlyAffectsNewBirths();
+    TestOrientationInputIsForgiving();
+    TestIdentityOrientationChangesNothing();
     if (g_failures == 0) std::printf("particle_shape_tests: all passed\n");
     return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

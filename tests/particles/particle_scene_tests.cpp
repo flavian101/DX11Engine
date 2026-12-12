@@ -154,6 +154,46 @@ static void TestTheSceneUpdateFollowsTheTransformHierarchy()
     CHECK(ParticleSystem::AliveCount(c) == 10);
 }
 
+static void TestTheEmitterFollowsTheEntitysRotation()
+{
+    using namespace DirectX;
+    Scene scene;
+    Entity parent = scene.CreateEntity("parent");
+    Entity fire = scene.CreateEntity("fire", parent);
+    XMStoreFloat4(&parent.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(0.3f, 0.5f, XM_PIDIV2));   // turned about every axis
+    parent.Get<TransformComponent>().scale = { 2.0f, 3.0f, 0.5f };                                                      // and scaled unevenly: scale must not matter
+    ParticleEmitterComponent c = SteadyEmitter();
+    c.settings.spawnRate = 0.0f;
+    c.settings.bursts = { { 0.0f, 20 } };
+    c.settings.shape.type = Particles::ShapeType::Point;
+    c.settings.shape.launchSpeedMin = c.settings.shape.launchSpeedMax = 4.0f;
+    fire.Add<ParticleEmitterComponent>(c);
+
+    TransformSystem::Update(scene);
+    ParticleSystem::Update(scene, 0.05f);
+    const ParticleEmitterComponent& e = fire.Get<ParticleEmitterComponent>();
+    CHECK(ParticleSystem::AliveCount(e) == 20);
+
+    // the launch goes along the entity's own up in the world: row 1 of its world matrix, made unit length
+    const XMFLOAT4X4& w = fire.Get<TransformComponent>().world;
+    const XMVECTOR up = XMVector3Normalize(XMVectorSet(w._21, w._22, w._23, 0.0f));
+    const XMVECTOR expected = XMVectorScale(up, 4.0f);
+    CHECK(Near(XMVectorGetX(expected), 0.0) == false || Near(XMVectorGetY(expected), 4.0) == false);                 // it really is turned (not plain +Y)
+    for (const Particles::Float3& v : e.runtime.emitter->Velocities())
+        CHECK(Near(v.x, XMVectorGetX(expected), 1e-3) && Near(v.y, XMVectorGetY(expected), 1e-3) && Near(v.z, XMVectorGetZ(expected), 1e-3));
+    CHECK(Near(std::sqrt(e.runtime.emitter->Velocities()[0].x * e.runtime.emitter->Velocities()[0].x + e.runtime.emitter->Velocities()[0].y * e.runtime.emitter->Velocities()[0].y +
+                         e.runtime.emitter->Velocities()[0].z * e.runtime.emitter->Velocities()[0].z), 4.0, 1e-3));   // the speed is the speed: scale did not stretch it
+
+    // an emitter that is only moved (the position overload) is not turned
+    ParticleEmitterComponent plain = SteadyEmitter();
+    plain.settings.spawnRate = 0.0f;
+    plain.settings.bursts = { { 0.0f, 5 } };
+    plain.settings.shape.type = Particles::ShapeType::Point;
+    plain.settings.shape.launchSpeedMin = plain.settings.shape.launchSpeedMax = 4.0f;
+    ParticleSystem::UpdateEmitter(plain, { 0.0f, 0.0f, 0.0f }, 0.05f);
+    for (const Particles::Float3& v : plain.runtime.emitter->Velocities()) CHECK(Near(v.x, 0.0, 1e-4) && Near(v.y, 4.0, 1e-4) && Near(v.z, 0.0, 1e-4));
+}
+
 // ------------------------------------------------------------------------------------------------ ParticleExtraction
 static ExtractionCamera LookingDownZ(float x = 0.0f)
 {
@@ -289,6 +329,7 @@ int main()
         { "system: restart",                                           TestRestart },
         { "component: a copy starts without particles",                TestACopyStartsWithoutParticles },
         { "system: follows the transform hierarchy",                   TestTheSceneUpdateFollowsTheTransformHierarchy },
+        { "system: the shape follows the entity's rotation",           TestTheEmitterFollowsTheEntitysRotation },
         { "extraction: the camera's forward direction",                TestCameraForward },
         { "extraction: only visible emitters, from the right place",   TestExtractionPacksVisibleEmitters },
         { "extraction: far effects first, ranges tile the array",      TestExtractionOrdersEffectsFarToNear },

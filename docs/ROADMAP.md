@@ -487,7 +487,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 
 * P1, P2 (done, tested natively): `DXEngine/src/particles/`: the fixed-step emitter, seeded random numbers, bursts, shapes, wind, size / alpha / colour curves.
 * P3 (done in code and tests, **GPU check pending**): drawing. `ParticleEmitterComponent`, `ParticleSystem`, `ParticleExtraction`, `ParticlePass` (one instanced draw per emitter, premultiplied or additive, depth read-only), the shaders, the scene file form (undo and Play need it), and the editor's Add menu and **Inspector section** to look at an effect while editing it. The first P3 commits were written against another source tree: their files were in a top-level `src/` no target compiled, using classes and shader helpers this renderer does not have; they were ported here, and the particle code has since been compiled and tested against THIS tree.
-* P4 (not done): rotation of the entity turning the shape, wind from the scene, picking an emitter in the viewport, more presets.
+* P4 (started): **done:** the entity's rotation turns the shape (`Emitter::SetOrientation`: the cone's axis and the box / disc / line; the start velocity, gravity and wind stay in the world, so smoke still rises however the campfire is turned; scale is ignored; the viewport draws the turned axis). **Not done:** wind from the scene, picking an emitter in the viewport, more presets.
 * P5 (not done): soft particles (read the scene depth), a flickering light for fire.
 
 ## 5. Verification status

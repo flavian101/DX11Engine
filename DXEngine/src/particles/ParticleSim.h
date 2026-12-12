@@ -164,6 +164,15 @@ public:
     void SetOrigin(const Float3& origin) { origin_ = origin; }   // where particles are born (world space); a moving emitter leaves a trail
     const Float3& Origin() const { return origin_; }
 
+    // The entity's rotation: where its local X ('right') and Y ('up') point in the world. It turns the SHAPE (the axis a cone launches along, and the
+    // box, disc or line around it) into the world; it does NOT turn the start velocity, the gravity or the wind, which are world-space numbers (smoke
+    // still rises, and fire still rises, however the campfire is turned). The vectors need not be unit length or exactly perpendicular (a scaled
+    // entity): 'up' is kept, 'right' is made perpendicular to it and Z follows. A broken vector (zero, NaN) means no rotation. Only particles born
+    // AFTER the call are affected. The default is no rotation.
+    void SetOrientation(const Float3& right, const Float3& up);
+    // The shape's axis in the world (the settings' axis turned by the orientation): the way a cone launches, what the editor draws.
+    const Float3& WorldShapeAxis() const { return shapeY_; }
+
     // The scene's wind as a velocity in m/s (world space), pushed in by the scene; a number that is not finite is taken as 0. It only acts when
     // settings.windInfluence > 0: each step the velocity moves toward it by the share 1 - exp(-windInfluence * dt), the same at any step size.
     void SetWind(const Float3& windVelocity);
@@ -203,6 +212,8 @@ private:
     Float3 origin_;
     Float3 wind_;
     Float3 basisX_ = { 1.0f, 0.0f, 0.0f }, basisZ_ = { 0.0f, 0.0f, 1.0f };   // the shape's local X and Z (local Y is settings_.shape.axis)
+    Float3 rotX_ = { 1.0f, 0.0f, 0.0f }, rotY_ = { 0.0f, 1.0f, 0.0f }, rotZ_ = { 0.0f, 0.0f, 1.0f };   // the entity's rotation: its X, Y, Z in the world (a rotation matrix's columns)
+    Float3 shapeX_ = { 1.0f, 0.0f, 0.0f }, shapeY_ = { 0.0f, 1.0f, 0.0f }, shapeZ_ = { 0.0f, 0.0f, 1.0f };   // the shape's frame in the WORLD: what births and launches use
     Rng rng_;
     std::vector<Float3> positions_, velocities_;
     std::vector<float> ages_, lifetimes_, randoms_;
