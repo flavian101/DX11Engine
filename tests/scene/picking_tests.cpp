@@ -48,11 +48,11 @@ static void TestSmallObjectInsideABigBox()
 {
     Scene scene;
     Entity big   = Add(scene, "big sphere", { 0, 0, 0 }, Sphere(5.0f));
-    Entity small = Add(scene, "small cube", { 4, 4, 0 }, Cube(0.5f));      // |(4,4)| = 5.66 > 5: outside the sphere, inside its box
+    Entity smallCube = Add(scene, "small cube", { 4, 4, 0 }, Cube(0.5f));  // |(4,4)| = 5.66 > 5: outside the sphere, inside its box
     TransformSystem::Update(scene);
 
     const PickResult corner = ScenePicking::Raycast(scene, MakeRay({ 4, 4, 20 }, { 0, 0, -1 }));
-    CHECK(corner && corner.entity == small);
+    CHECK(corner && corner.entity == smallCube);
     CHECK(Near(corner.distance, 20.0f - 0.25f));                           // a world distance, to the cube's near face
 
     const PickResult centre = ScenePicking::Raycast(scene, MakeRay({ 0, 0, 20 }, { 0, 0, -1 }));
@@ -68,11 +68,11 @@ static void TestRotatedObjectsHaveTightBoxes()
 {
     Scene scene;
     Entity bar  = Add(scene, "bar", { 0, 0, 0 }, Cube(1.0f), { 10, 0.2f, 0.2f }, { 0, 0, XM_PIDIV4 });
-    Entity near = Add(scene, "lamp", { 3, -3, 0 }, Cube(0.5f));            // inside the bar's world-space box, 4 units from the bar
+    Entity nearLamp = Add(scene, "lamp", { 3, -3, 0 }, Cube(0.5f));       // inside the bar's world-space box, 4 units from the bar
     TransformSystem::Update(scene);
 
     const PickResult lamp = ScenePicking::Raycast(scene, MakeRay({ 3, -3, 20 }, { 0, 0, -1 }));
-    CHECK(lamp && lamp.entity == near);
+    CHECK(lamp && lamp.entity == nearLamp);
     const PickResult onBar = ScenePicking::Raycast(scene, MakeRay({ 3, 3, 20 }, { 0, 0, -1 }));      // on the diagonal
     CHECK(onBar && onBar.entity == bar);
 }
@@ -167,8 +167,8 @@ static void TestClickToleranceFindsThinObjects()
 
     CHECK(ScenePicking::Pick(scene, camera, cx, cy, W, H, 0.0f).entity == wire);                // dead centre: exact
     CHECK(!ScenePicking::Pick(scene, camera, cx + 3.0f, cy, W, H, 0.0f));                       // 3 px aside, no tolerance: nothing
-    const PickResult near = ScenePicking::Pick(scene, camera, cx + 3.0f, cy, W, H);            // the default tolerance
-    CHECK(near && near.entity == wire);
+    const PickResult nearHit = ScenePicking::Pick(scene, camera, cx + 3.0f, cy, W, H);         // the default tolerance
+    CHECK(nearHit && nearHit.entity == wire);
     CHECK(!ScenePicking::Pick(scene, camera, cx + 40.0f, cy, W, H));                           // far away stays empty
 }
 
