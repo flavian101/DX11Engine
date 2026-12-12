@@ -1,8 +1,11 @@
 // Terrain: TerrainSettings -> the ground (noise, or a 16-bit heightmap), and the mesh made from it. No GPU, no window, no files:
 // heightmap "files" are bytes in memory, handed to the builder through the same FileReader the engine uses for real files.
+#include "scene/Scene.h"
+#include "scene/SceneFactory.h"
 #include "scene/TerrainBuilder.h"
 #include "scene/Heightfield.h"
 #include "resources/mesh/Mesh.h"
+#include "resources/material/Material.h"
 #include "resources/texture/ImageDecode.h"
 #include <cmath>
 #include <cstdio>
@@ -213,6 +216,67 @@ static void TestBuildMakesTheMeshToo()
     CHECK(!missing.ok() && !missing.heightfield && !missing.mesh && !missing.error.empty());
 }
 
+static void TestCreateTerrainFromSettings()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 17; s.rows = 9; s.spacing = 2.0f; s.seed = 11;
+    auto grass = MaterialFactory::CreateLitMaterial("grass");
+    std::string error;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "Ground", s, grass, &error);
+    CHECK(ground && error.empty());
+    const TerrainComponent* t = ground ? ground.TryGet<TerrainComponent>() : nullptr;
+    const MeshRendererComponent* r = ground ? ground.TryGet<MeshRendererComponent>() : nullptr;
+    CHECK(t && t->settings == s && t->heightfield && t->heightfield->Columns() == 17 && t->mesh);
+    CHECK(r && r->mesh == t->mesh && r->materials.size() == 1 && r->materials[0] == grass);          // it draws its own mesh, with the material given
+
+    // settings out of range are repaired, and what is stored is what was built
+    TerrainSettings wild; wild.columns = 99999; wild.rows = 3;
+    Entity big = SceneFactory::CreateTerrain(scene, nullptr, "Big", wild);
+    CHECK(big && big.Get<TerrainComponent>().settings.columns == TerrainSettings::kMaxSamples);
+    CHECK(big && big.Get<TerrainComponent>().heightfield->Columns() == TerrainSettings::kMaxSamples);
+
+    // a ground that cannot be built creates NOTHING (no half terrain in the scene) and says why
+    const size_t before = scene.EntityCount();
+    TerrainSettings missing = FromPicture("nowhere.r16");
+    std::string why;
+    Entity none = SceneFactory::CreateTerrain(scene, nullptr, "Nothing", missing, nullptr, &why);
+    CHECK(!none && scene.EntityCount() == before && !why.empty());
+}
+
+static void TestSetTerrainRebuildsInPlace()
+{
+    Scene scene;
+    TerrainSettings a; a.columns = 9; a.rows = 9; a.seed = 1;
+    auto grass = MaterialFactory::CreateLitMaterial("grass");
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "Ground", a, grass);
+    auto& renderer = ground.Get<MeshRendererComponent>();
+    renderer.castsShadows = false;                                  // a choice the user made: it must survive a rebuild
+    const auto oldMesh = ground.Get<TerrainComponent>().mesh;
+    const auto oldField = ground.Get<TerrainComponent>().heightfield;
+
+    TerrainSettings b = a; b.seed = 2; b.columns = 17; b.rows = 17;
+    CHECK(SceneFactory::SetTerrain(ground, b, TerrainBuilder::Build(b, nullptr, nullptr)));
+    const TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(t.settings == b && t.heightfield != oldField && t.mesh != oldMesh && t.heightfield->Columns() == 17);
+    CHECK(renderer.mesh == t.mesh);                                 // it draws the NEW ground ...
+    CHECK(renderer.materials.size() == 1 && renderer.materials[0] == grass && !renderer.castsShadows);   // ... with what it had
+
+    // a mesh the user chose on purpose is not taken away
+    auto chosen = TerrainBuilder::Build(a, nullptr, nullptr).mesh;
+    renderer.mesh = chosen;
+    TerrainSettings c = b; c.seed = 3;
+    CHECK(SceneFactory::SetTerrain(ground, c, TerrainBuilder::Build(c, nullptr, nullptr)));
+    CHECK(renderer.mesh == chosen && ground.Get<TerrainComponent>().settings == c);
+
+    // refusals change nothing: a failed build, and an entity that is no terrain
+    const TerrainSettings kept = ground.Get<TerrainComponent>().settings;
+    CHECK(!SceneFactory::SetTerrain(ground, a, TerrainBuild{}) && ground.Get<TerrainComponent>().settings == kept);
+    Entity plain = scene.CreateEntity("plain");
+    CHECK(!SceneFactory::SetTerrain(plain, a, TerrainBuilder::Build(a, nullptr, nullptr)));
+    CHECK(!SceneFactory::SetTerrain(Entity{}, a, TerrainBuilder::Build(a, nullptr, nullptr)));
+}
+
 int main()
 {
     TestSettingsAreBroughtIntoRange();
@@ -221,6 +285,8 @@ int main()
     TestPngHeightmaps();
     TestBuildErrorsSaySomething();
     TestBuildMakesTheMeshToo();
+    TestCreateTerrainFromSettings();
+    TestSetTerrainRebuildsInPlace();
     std::printf(g_failed ? "terrain_tests: %d FAILED\n" : "terrain_tests: all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

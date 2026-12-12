@@ -125,6 +125,8 @@ assets.
       "meshRenderer": { "mesh": "primitive/cube?size=2", "materials": [ {"ref": "model/horse.fbx#material/0"}, {"material": 0}, null ],
                         "visible": true, "castsShadows": true, "receivesShadows": true },
       "skinned": true, "skybox": true,
+      "terrain": { "source": "noise", "columns": 129, "rows": 129, "spacing": 1.5, "uvRepeat": 1, "seed": 3, "amplitude": 12,
+                   "featureSize": 60, "octaves": 4, "heightmap": "", "baseHeight": 0, "heightScale": 50 },
       "particles": { "playing": true, "maxParticles": 1000, "spawnRate": 40, "shape": {..}, "sizeOverLife": [[0, 1], ..], "render": { "blend": "additive", "texture": "", .. } },
       "animator": { "model": "models/horse.fbx", "clip": 1, "speed": 1, "mode": "loop", "playing": true, "time": 0.75 } }
   ]
@@ -149,6 +151,11 @@ assets.
   file path or `cube:<six paths>`. Paths are stored relative to the project root (`ProjectRoot`, the working directory once the application has entered it) with `/`, so a scene moves
   between machines with its assets. A name a file could never honestly make (a sphere with a million segments) is refused when read.
   A model's material EDITED in the editor is saved as "that model's material": the model's own values come back on load (known limit).
+* **A terrain is its SETTINGS** (`TerrainComponent`, `TerrainSettings`): source (`noise` or `heightmap`), grid, noise numbers, heightmap file name,
+  base height and scale. The ground (`Heightfield`) and the mesh are not stored: `IAssetBridge::BuildTerrain` builds them when the scene is
+  loaded, so the same file gives the same ground. The entity's mesh renderer writes `"terrainMesh": true` when it draws that mesh (a mesh the
+  user swapped in is saved by name as usual). Settings out of range are repaired with a warning; a terrain that cannot be built (a missing
+  heightmap) is left out with a warning and the rest of the scene loads.
 * **The environment** (`SceneEnvironment`, the sky and lighting recipe) is an optional `"environment"` object: `sky` (`{"type": "procedural",
   "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}`, `{"type": "image", "path"}` or `{"type": "cube", "faces": [six paths]}`,
   the last two with an optional `ldrBoost`; absent = no sky), `ambientColor`,
@@ -469,13 +476,17 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
   places: spacing, slope limit, edge margin), `MeshResource / Mesh / SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp`
   (192 m of hills, 250 placeholder trees standing on them, a low sun with shadows; the camera cannot go under the ground).
-  The terrain mesh has no scene-file name yet, so a scene holding one is saved with a warning and the editor refuses Play / Undo on it.
+  A terrain is saved as its settings (see below), so a scene holding one saves, loads, undoes and plays like any other.
 * Next, in this order, each its own step:
   1. Alpha-tested materials and shadows (I-01..I-03): leaves and grass as cut-out quads, not blended. In the camera pass this is done in code and tests (GPU check pending): `RenderState::alphaTest`, a cut-out variant with the 0.5 threshold, opaque queue, depth write, left out of the depth pre-pass. Its shadow (I-03) has the holes of its picture too: a pixel shader for cut-out casters, 10 caster programs, one draw per picture.
   2. GPU instancing (C5): hundreds of trees today are hundreds of draws; thousands of grass blades need a handful.
   3. Terrain material: two or three textures (grass, dirt, rock) blended by a mask painted per sample, instead of one colour.
   4. Distance fog as a real setting (the old hack was removed in A3 because nothing could enable it): the mood of a dark forest.
-  5. A name for terrains (a generator + its parameters, like `primitive/...`), so a forest scene saves, loads and plays in the editor.
+  5. *Done in code and tests (GPU check pending):* terrains are saved. `TerrainComponent` holds `TerrainSettings` (noise, or a 16-bit heightmap: a PNG or a raw
+     `.r16` / `.raw`); the scene file stores only those numbers and loading builds the ground and its mesh again (`TerrainBuilder`, through the asset
+     bridge, so a heightmap path is read from the project). The mesh renderer of a terrain says `"terrainMesh": true` instead of naming a mesh. Editor:
+     Create > Terrain, a Terrain section in the Inspector (edit a draft, Apply rebuilds). Limits: one mesh holds up to 1025 x 1025 samples; a bigger
+     ground needs chunks (not built). The picture's top is +z and its left -x. Trees scattered earlier are separate objects and do not follow a rebuild.
   6. A player: `CameraComponent` (D4), a character that walks on `Heightfield::HeightAt`, collision with trunks.
   7. Hand-made pieces (ruins, bridges, a bonfire) imported as models and placed in the editor: the terrain is the ground, not the level.
 * *Exit:* `Game` opens, you fly over hills; every tree's foot touches the ground, none stands on a steep slope, the camera never goes

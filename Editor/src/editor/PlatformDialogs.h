@@ -16,6 +16,9 @@ namespace DXEngine::PlatformDialogs
     // Same contract as OpenImageFile: the chosen path (UTF-8) or an empty string when cancelled; the current directory is left as it was.
     std::string OpenEnvironmentFile();
 
+    // The system "Open file" dialog for a heightmap: a 16-bit PNG, or a raw .r16 / .raw. Same contract as OpenImageFile.
+    std::string OpenHeightmapFile();
+
     // Shows the file in the system's file browser (Explorer: the file selected); a folder is opened. Does nothing for a path that does not exist.
     void RevealInFileBrowser(const std::string& path);
 

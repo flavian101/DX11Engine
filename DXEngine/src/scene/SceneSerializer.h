@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "scene/TerrainSettings.h"
 
 namespace DXEngine
 {
@@ -52,6 +53,17 @@ namespace DXEngine
         // may take from that scene what it can hand out again, so that a texture which was read from a file is not read a second
         // time. Nothing to do by default; the scene is only looked at.
         virtual void Reuse(Scene& alive) { (void)alive; }
+
+        // The ground and the mesh of a terrain, built from its settings (a scene file stores the settings, not the ground). The
+        // bridge knows where the project's files are, which a heightmap needs. A bridge that cannot build terrain says so:
+        // loading then warns and the terrain is left out.
+        virtual TerrainBuild BuildTerrain(const TerrainSettings& settings)
+        {
+            (void)settings;
+            TerrainBuild none;
+            none.error = "this bridge cannot build terrain";
+            return none;
+        }
     };
 
     // ==================================================================

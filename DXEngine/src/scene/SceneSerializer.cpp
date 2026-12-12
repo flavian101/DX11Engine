@@ -39,6 +39,7 @@ namespace DXEngine
             }
 
             const EnumName<LightType> kLightTypes[] = { { LightType::Directional, "directional" }, { LightType::Point, "point" }, { LightType::Spot, "spot" } };
+            const EnumName<TerrainSettings::Source> kTerrainSources[] = { { TerrainSettings::Source::Noise, "noise" }, { TerrainSettings::Source::Heightmap, "heightmap" } };
             const EnumName<PlaybackMode> kModes[] = { { PlaybackMode::Once, "once" }, { PlaybackMode::Loop, "loop" }, { PlaybackMode::PingPong, "pingpong" } };
             const EnumName<RHI::BlendMode> kBlend[] = {
                 { RHI::BlendMode::Opaque, "Opaque" }, { RHI::BlendMode::AlphaBlend, "AlphaBlend" }, { RHI::BlendMode::Additive, "Additive" },
@@ -102,6 +103,20 @@ namespace DXEngine
                 o.Set("blend", NameOf(kBlend, s.blend)).Set("cull", NameOf(kCull, s.cull)).Set("depthTest", NameOf(kDepthTest, s.depthTest))
                  .Set("depthWrite", NameOf(kDepthWrite, s.depthWrite)).Set("queue", NameOf(kQueue, s.queue));
                 if (s.alphaTest || explicitAlphaTest) o.Set("alphaTest", s.alphaTest);
+                return o;
+            }
+
+            // A terrain is stored as its SETTINGS: the ground and the mesh are built from them when the scene is loaded. Everything is
+            // written, whichever source is in use, so switching source in the editor and back does not lose the other one's numbers.
+            Value TerrainToJson(const TerrainSettings& s)
+            {
+                Value o = Value::MakeObject();
+                o.Set("source", NameOf(kTerrainSources, s.source));
+                o.Set("columns", static_cast<double>(s.columns)).Set("rows", static_cast<double>(s.rows));
+                o.Set("spacing", s.spacing).Set("uvRepeat", s.uvRepeat);
+                o.Set("seed", static_cast<double>(s.seed)).Set("amplitude", s.amplitude).Set("featureSize", s.featureSize)
+                 .Set("octaves", static_cast<double>(s.octaves));
+                o.Set("heightmap", s.heightmap).Set("baseHeight", s.baseHeight).Set("heightScale", s.heightScale);
                 return o;
             }
 
@@ -226,15 +241,21 @@ namespace DXEngine
                 if (e.Has<SkyboxComponent>())    o.Set("skybox", true);
                 if (e.Has<SkinnedMeshComponent>()) o.Set("skinned", true);
 
+                // the terrain's settings; its mesh is not named (it is built from them), see "terrainMesh" below
+                const TerrainComponent* terrain = e.TryGet<TerrainComponent>();
+                if (terrain) o.Set("terrain", TerrainToJson(terrain->settings));
+
                 if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>())
                 {
-                    const std::string meshName = r->mesh ? ctx.bridge.NameMesh(*r->mesh) : std::string();
-                    if (meshName.empty())
+                    const bool terrainMesh = terrain && r->mesh && r->mesh == terrain->mesh;
+                    const std::string meshName = r->mesh && !terrainMesh ? ctx.bridge.NameMesh(*r->mesh) : std::string();
+                    if (meshName.empty() && !terrainMesh)
                         ctx.warnings.push_back(std::string(r->mesh ? "the mesh of " : "the mesh renderer of ") + who + (r->mesh ? " has no name a file can use" : " has no mesh") + ": it was not saved");
                     else
                     {
                         Value rj = Value::MakeObject();
-                        rj.Set("mesh", meshName);
+                        if (terrainMesh) rj.Set("terrainMesh", true);        // the mesh the terrain above builds, not one with a name
+                        else             rj.Set("mesh", meshName);
                         Value materials = Value::MakeArray();
                         for (const auto& m : r->materials)
                         {
@@ -298,6 +319,27 @@ namespace DXEngine
                     return r;
                 }
             };
+
+            // A value that is missing keeps the default; one that is out of range is repaired (TerrainSettings::Sanitize) with a warning.
+            TerrainSettings TerrainFromJson(const Value& j, LoadContext& ctx, const std::string& who)
+            {
+                TerrainSettings s;
+                if (j.Has("source") && !ParseEnum(kTerrainSources, j["source"].AsString(), s.source))
+                    ctx.warnings.push_back(who + ": unknown terrain source '" + j["source"].AsString() + "', used noise");
+                const auto count = [&](const char* key, uint32_t& field)
+                {
+                    if (!j.Has(key)) return;
+                    const double v = j[key].AsNumber(static_cast<double>(field));
+                    field = v < 0.0 ? 0u : v > 4294967295.0 ? 4294967295u : static_cast<uint32_t>(v);
+                };
+                count("columns", s.columns); count("rows", s.rows); count("seed", s.seed); count("octaves", s.octaves);
+                s.spacing = j["spacing"].AsFloat(s.spacing);         s.uvRepeat = j["uvRepeat"].AsFloat(s.uvRepeat);
+                s.amplitude = j["amplitude"].AsFloat(s.amplitude);   s.featureSize = j["featureSize"].AsFloat(s.featureSize);
+                s.baseHeight = j["baseHeight"].AsFloat(s.baseHeight); s.heightScale = j["heightScale"].AsFloat(s.heightScale);
+                if (j.Has("heightmap")) s.heightmap = j["heightmap"].AsString();
+                if (s.Sanitize()) ctx.warnings.push_back(who + ": some terrain settings were out of range and were repaired");
+                return s;
+            }
 
             void ReadRenderState(const Value& v, RenderState& s, LoadContext& ctx, const std::string& owner)
             {
@@ -471,13 +513,34 @@ namespace DXEngine
                 if (j["skybox"].AsBool())  e.Add<SkyboxComponent>();
                 if (j["skinned"].AsBool()) e.Add<SkinnedMeshComponent>();
 
+                // ---- terrain: the settings are in the file, the ground and its mesh are built now
+                std::shared_ptr<Mesh> terrainMesh;
+                if (j["terrain"].IsObject())
+                {
+                    TerrainComponent t;
+                    t.settings = TerrainFromJson(j["terrain"], ctx, who);
+                    const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
+                    if (!built.ok())
+                        ctx.warnings.push_back(who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "), it has no terrain");
+                    else
+                    {
+                        t.heightfield = built.heightfield;
+                        t.mesh = built.mesh;
+                        terrainMesh = built.mesh;
+                        e.Add<TerrainComponent>(std::move(t));
+                    }
+                }
+
                 // ---- mesh renderer
                 if (j["meshRenderer"].IsObject())
                 {
                     const Value& rj = j["meshRenderer"];
+                    const bool drawsTerrain = rj["terrainMesh"].AsBool();
                     const std::string meshName = rj["mesh"].AsString();
-                    auto mesh = ctx.Cached(ctx.meshes, ctx.triedMeshes, meshName, [&](const std::string& n) { return ctx.bridge.ResolveMesh(n); });
-                    if (!mesh) ctx.warnings.push_back(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
+                    auto mesh = drawsTerrain ? terrainMesh
+                              : ctx.Cached(ctx.meshes, ctx.triedMeshes, meshName, [&](const std::string& n) { return ctx.bridge.ResolveMesh(n); });
+                    if (!mesh && drawsTerrain) ctx.warnings.push_back(who + ": the terrain it draws is not there, it has no mesh renderer");
+                    else if (!mesh) ctx.warnings.push_back(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
                     else
                     {
                         MeshRendererComponent r;

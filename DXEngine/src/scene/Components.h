@@ -12,6 +12,7 @@
 // ============================================================================
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
+#include "scene/TerrainSettings.h"
 #include <DirectXMath.h>
 #include <cmath>
 #include <cstring>
@@ -26,6 +27,7 @@ namespace DXEngine
 {
     class Mesh;       // only forward-declared: the scene core has no GPU dependency
     class Material;
+    class Heightfield;
 
     struct NameComponent
     {
@@ -250,6 +252,19 @@ namespace DXEngine
 
     // The sky: drawn first, follows the camera, never culled.
     struct SkyboxComponent {};
+
+    // ------------------------------------------------------------------
+    // Terrain: ground described by a few numbers (TerrainSettings: noise, or a 16-bit heightmap file). The Heightfield (what
+    // gameplay asks for heights, what trees are scattered on) and the mesh are BUILT from the settings, and are what is drawn
+    // by the entity's MeshRenderer. A scene file stores the settings only: loading builds the ground again, so a terrain
+    // saves, loads and duplicates like any other object. Change the settings, build again (TerrainBuilder::Build).
+    // ------------------------------------------------------------------
+    struct TerrainComponent
+    {
+        TerrainSettings settings;
+        std::shared_ptr<Heightfield> heightfield;     // built from the settings; shared by a duplicate (it is never edited in place)
+        std::shared_ptr<Mesh> mesh;                   // the one the MeshRenderer draws; the scene file says "the terrain's mesh", not a name
+    };
 
     // ------------------------------------------------------------------
     // Light: a light source. Position and direction come from the entity's Transform

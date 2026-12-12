@@ -2,6 +2,7 @@
 #include "Scene.h"
 #include <array>
 #include <memory>
+#include "scene/TerrainBuilder.h"
 #include <string>
 
 namespace DXEngine
@@ -36,6 +37,19 @@ namespace DXEngine
         // Ground made from a height grid, one mesh, one entity at the origin. 'uvRepeat' = how many times the texture tiles across it.
         Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
                              const Heightfield& heightfield, std::shared_ptr<Material> material = nullptr, float uvRepeat = 1.0f);
+
+        // Ground from SETTINGS (noise, or a 16-bit heightmap file): the ground and its mesh are built (TerrainBuilder), and the
+        // entity gets a TerrainComponent next to its MeshRenderer, so a scene with it can be saved and loaded. 'reader' finds a
+        // heightmap's file (default: the path as given, from the working directory). An invalid Entity, nothing created and
+        // 'error' filled when the ground cannot be built (no heightmap, unreadable file ...).
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
+                             const TerrainSettings& settings, std::shared_ptr<Material> material = nullptr, std::string* error = nullptr,
+                             const TerrainBuilder::FileReader& reader = TerrainBuilder::ReadFile);
+
+        // Gives an existing terrain entity new ground: the settings, the heightfield and the mesh of 'build'. The entity's mesh
+        // renderer keeps its materials and flags; it is switched to the new mesh only if it was drawing the old terrain's (a mesh
+        // the user chose on purpose is left alone). False, changing nothing, when the entity has no terrain or the build failed.
+        bool SetTerrain(Entity entity, const TerrainSettings& settings, const TerrainBuild& build);
 
         // A sky dome textured with six cube faces (see ImageLoader::LoadCubeMap for the face order).
         Entity CreateSky(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device,

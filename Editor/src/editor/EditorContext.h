@@ -6,7 +6,10 @@
 #include "scene/Scene.h"
 #include "ViewportMath.h"
 #include "assets/model/ModelLibrary.h"
+#include "scene/TerrainSettings.h"
+#include <functional>
 #include <memory>
+#include <string>
 
 namespace DXEngine
 {
@@ -48,6 +51,13 @@ namespace DXEngine
         // in red; the Renderer panel lists them with the compiler's messages.
         size_t shaderErrors = 0;
         void MarkEdited() { editsPending = true; }
+
+        // Builds the ground and the mesh of a terrain the way a scene load does (the editor sets it: it goes through the same
+        // asset bridge, so a heightmap path means the same thing here and in a saved scene). Empty until the editor is running.
+        std::function<TerrainBuild(const TerrainSettings&)> buildTerrain;
+
+        // The folder asset paths are stored relative to (the editor's project root); the heightmap picker needs it.
+        std::string projectRoot;
 
         // Something selected an entity from outside the hierarchy (a click in the viewport): the hierarchy opens the
         // chain above it and scrolls to it, then clears this.

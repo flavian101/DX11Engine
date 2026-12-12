@@ -93,6 +93,10 @@ namespace DXEngine
 
         Entity CreatePrimitive(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Primitive primitive, Entity parent = Entity());
 
+        // A terrain with the default settings (129 x 129 noise hills, 192 m across): the ground, its mesh, a grass-coloured material.
+        // It only RECEIVES shadows (a ground that casts its own would shade itself). Edit it in the Inspector (Terrain section).
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity());
+
         // A light stress test: 'count' point lights scattered over a square of 'extent' units around the origin, under one
         // parent entity ("Stress Test Lights"), so it shows as ONE row in the hierarchy and one Delete removes it all.
         // The same seed gives the same scene, so frame times of two runs compare. Returns the parent.

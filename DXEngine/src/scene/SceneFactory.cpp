@@ -43,6 +43,39 @@ namespace DXEngine
             return CreateMesh(scene, name, Mesh::CreateTerrain(device, heightfield, uvRepeat), std::move(material));
         }
 
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
+                             const TerrainSettings& settings, std::shared_ptr<Material> material, std::string* error,
+                             const TerrainBuilder::FileReader& reader)
+        {
+            TerrainSettings clean = settings;
+            clean.Sanitize();
+            TerrainBuild built = TerrainBuilder::Build(clean, reader, device);
+            if (!built.ok())
+            {
+                if (error) *error = built.error;
+                return Entity{};
+            }
+            Entity entity = CreateMesh(scene, name, built.mesh, std::move(material));
+            entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, built.mesh });
+            return entity;
+        }
+
+        bool SetTerrain(Entity entity, const TerrainSettings& settings, const TerrainBuild& build)
+        {
+            if (!entity || !build.ok()) return false;
+            TerrainComponent* terrain = entity.TryGet<TerrainComponent>();
+            if (!terrain) return false;
+
+            MeshRendererComponent* renderer = entity.TryGet<MeshRendererComponent>();
+            const bool drewTheTerrain = renderer && renderer->mesh == terrain->mesh;       // before the component forgets its old mesh
+            terrain->settings = settings;
+            terrain->settings.Sanitize();
+            terrain->heightfield = build.heightfield;
+            terrain->mesh = build.mesh;
+            if (drewTheTerrain) renderer->mesh = build.mesh;
+            return true;
+        }
+
         Entity CreateSky(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device,
                          const std::array<std::string, 6>& faces, float radius)
         {

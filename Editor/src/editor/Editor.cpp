@@ -396,6 +396,12 @@ namespace DXEngine
 
         m_Ctx.flying = IsFlying();
         m_Ctx.device = Renderer::Get().GetDevice();
+        if (!m_Ctx.buildTerrain)
+        {
+            // terrain is built through the same bridge a scene load uses, so a heightmap path means the same thing in both
+            m_Ctx.projectRoot = ProjectRoot();
+            m_Ctx.buildTerrain = [this](const TerrainSettings& settings) { return MakeBridge()->BuildTerrain(settings); };
+        }
 
         if (!m_HistoryStarted) StartHistory();              // first frame, or the scene was replaced by New / Open
         ApplyHistoryRequests();                             // before anything is drawn: undo replaces the scene's contents

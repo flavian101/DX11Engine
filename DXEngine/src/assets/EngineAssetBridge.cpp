@@ -2,6 +2,7 @@
 #include "EngineAssetBridge.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/Scene.h"
+#include "scene/TerrainBuilder.h"
 #include "RHI/GraphicsDevice.h"
 #include "AssetNames.h"
 #include "resources/texture/ImageLoader.h"
@@ -192,5 +193,17 @@ namespace DXEngine
         if (!texture) m_Log.Warning("scene: the texture '" + name + "' could not be loaded");
         else m_Textures.emplace(key, texture);
         return texture;
+    }
+
+    TerrainBuild EngineAssetBridge::BuildTerrain(const TerrainSettings& settings)
+    {
+        // a heightmap is a file of the project, found the way a texture is (the stored path is relative to the root)
+        const TerrainBuilder::FileReader read = [this](const std::string& stored, std::vector<uint8_t>& bytes)
+        {
+            return TerrainBuilder::ReadFile(AssetNames::FromStoredPath(stored, m_Root), bytes);
+        };
+        TerrainBuild built = TerrainBuilder::Build(settings, read, m_Device);
+        if (!built.ok()) m_Log.Warning("scene: the terrain could not be built: " + built.error);
+        return built;
     }
 }

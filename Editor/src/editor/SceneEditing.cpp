@@ -43,6 +43,10 @@ namespace DXEngine
                 const bool hasParticles = source.Has<ParticleEmitterComponent>();
                 const ParticleEmitterComponent particles = hasParticles ? source.Get<ParticleEmitterComponent>() : ParticleEmitterComponent{};   // the copy runs its own simulation (see ParticleEmitterRuntime)
                 const bool isSkinned = source.Has<SkinnedMeshComponent>();
+                // A terrain copies by sharing what was built from it: the ground and the mesh are never edited in place (SetTerrain
+                // swaps in new ones), and the copy's renderer still draws the same mesh as its terrain, so it is saved as a terrain too.
+                const bool hasTerrain = source.Has<TerrainComponent>();
+                const TerrainComponent terrain = hasTerrain ? source.Get<TerrainComponent>() : TerrainComponent{};
                 const std::vector<Entity> children = scene.GetChildren(source);
 
                 Entity copy = scene.CreateEntity(name, parent);
@@ -52,6 +56,7 @@ namespace DXEngine
                 if (hasAnimator) copy.Add<AnimatorComponent>(animator);
                 if (hasParticles) copy.Add<ParticleEmitterComponent>(particles);
                 if (isSkinned)   copy.Add<SkinnedMeshComponent>();
+                if (hasTerrain)  copy.Add<TerrainComponent>(terrain);
 
                 for (Entity child : children)
                     CloneSubtree(scene, child, copy, child.Get<NameComponent>().name);
@@ -242,6 +247,19 @@ namespace DXEngine
         {
             Entity e = CreateEmpty(scene, PrimitiveName(primitive), parent);
             AddMeshRenderer(scene, device, e, primitive);
+            return e;
+        }
+
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent)
+        {
+            auto grass = MaterialFactory::CreateLitMaterial("Terrain");
+            grass->SetDiffuseColor({ 0.18f, 0.3f, 0.14f, 1.0f });
+            grass->SetRoughness(0.95f);
+
+            Entity e = SceneFactory::CreateTerrain(scene, device, "Terrain", TerrainSettings{}, grass);
+            if (!e.IsValid()) return Entity();                       // cannot happen for noise: nothing was created
+            e.Get<MeshRendererComponent>().castsShadows = false;
+            if (parent.IsValid()) scene.SetParent(e, parent);
             return e;
         }
 

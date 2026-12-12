@@ -3,6 +3,8 @@
 #include "particles/ParticleDemoEffects.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
+#include "scene/Heightfield.h"
+#include "scene/TerrainBuilder.h"
 #include "scene/TransformSystem.h"
 #include "serialization/Json.h"
 #include "resources/mesh/Mesh.h"
@@ -63,6 +65,21 @@ struct FakeBridge : IAssetBridge
     std::map<std::string, std::shared_ptr<FakeTexture>> textures;  // files that exist
     std::set<std::string> unloadable;                              // names whose loading fails
     int meshResolves = 0, textureResolves = 0;
+
+    // terrain: built by the real TerrainBuilder, heightmap "files" are bytes in memory (the bridge of the engine reads the project's files)
+    std::map<std::string, std::vector<uint8_t>> files;
+    int terrainBuilds = 0;
+    TerrainBuild BuildTerrain(const TerrainSettings& settings) override
+    {
+        ++terrainBuilds;
+        return TerrainBuilder::Build(settings, [this](const std::string& path, std::vector<uint8_t>& bytes)
+        {
+            const auto it = files.find(path);
+            if (it == files.end()) return false;
+            bytes = it->second;
+            return true;
+        }, nullptr);
+    }
 
     std::shared_ptr<Mesh> AddMesh(const std::string& name)
     {
@@ -1029,6 +1046,142 @@ static void TestParticleEmitterLoadRepairs()
     }
 }
 
+// ------------------------------------------------------------------------------------------------ terrain
+// A terrain is saved as its SETTINGS; loading builds the ground and its mesh again (the bridge knows where the files are).
+
+static Entity AddTerrain(OverrideScene& f, const TerrainSettings& settings, const char* name = "ground")
+{
+    TerrainBuild built = TerrainBuilder::Build(settings, nullptr, nullptr);
+    Entity e = f.scene.CreateEntity(name);
+    TerrainComponent t;
+    t.settings = settings; t.heightfield = built.heightfield; t.mesh = built.mesh;
+    e.Add<TerrainComponent>(t);
+    MeshRendererComponent r; r.mesh = built.mesh; r.materials = { MaterialFactory::CreateLitMaterial("grass") };
+    e.Add<MeshRendererComponent>(r);
+    return e;
+}
+
+static void TestTerrainRoundTrips()
+{
+    OverrideScene f;
+    TerrainSettings settings;
+    settings.columns = 33; settings.rows = 17; settings.spacing = 2.5f; settings.seed = 4000000000u;      // (a seed above 2^31 survives)
+    settings.amplitude = 7.5f; settings.featureSize = 41.0f; settings.octaves = 3; settings.uvRepeat = 6.0f;
+    Entity ground = AddTerrain(f, settings);
+    const Uuid id = f.scene.GetUuid(ground);
+
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(CountOf(saved.text, "\"terrain\"") == 1 && CountOf(saved.text, "terrainMesh") == 1);          // settings + "the terrain's mesh"
+    CHECK(CountOf(saved.text, "\"heightfield\"") == 0 && CountOf(saved.text, "primitive/") == 0);      // no ground, no mesh name in the file
+
+    Scene loaded;
+    const auto r = Load(saved.text, loaded, f.bridge);
+    CHECK(r.ok && r.warnings.empty() && f.bridge.terrainBuilds == 1);
+    Entity back = loaded.FindByUuid(id);
+    const TerrainComponent* t = back.TryGet<TerrainComponent>();
+    CHECK(t && t->settings == settings);
+    CHECK(t && t->heightfield && t->heightfield->Columns() == 33 && t->heightfield->Rows() == 17);
+    Heightfield direct(33, 17, 2.5f);
+    direct.FillNoise(4000000000u, 7.5f, 41.0f, 3);
+    CHECK(t && t->heightfield && t->heightfield->At(20, 9) == direct.At(20, 9));                       // the same ground, built again
+    const MeshRendererComponent* mr = back.TryGet<MeshRendererComponent>();
+    CHECK(mr && t && mr->mesh && mr->mesh == t->mesh && mr->mesh->GetVertexCount() == 33u * 17u);      // it draws the terrain's own mesh
+    CHECK(mr && mr->materials.size() == 1 && mr->materials[0]);
+    CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
+}
+
+static void TestHeightmapTerrainRoundTrips()
+{
+    OverrideScene f;
+    f.bridge.files["terrain/hills.r16"] = std::vector<uint8_t>{ 0,0, 0,32, 0,64,   0,0, 0,32, 0,64,   0,0, 0,32, 0,64 };   // 3 x 3, brighter to the right
+    TerrainSettings s;
+    s.source = TerrainSettings::Source::Heightmap;
+    s.heightmap = "terrain/hills.r16"; s.columns = 0; s.rows = 0; s.spacing = 1.0f; s.baseHeight = 2.0f; s.heightScale = 100.0f;
+    TerrainBuild built = f.bridge.BuildTerrain(s);                                       // built through the bridge, which knows the "files"
+    CHECK(built.ok() && built.heightfield->Columns() == 3);
+    Entity ground = f.scene.CreateEntity("ground");
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.mesh });
+    MeshRendererComponent mr0; mr0.mesh = built.mesh; mr0.materials = { MaterialFactory::CreateLitMaterial("grass") };
+    ground.Add<MeshRendererComponent>(mr0);
+
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "terrain/hills.r16") == 1);
+    Scene loaded;
+    const auto r = Load(saved.text, loaded, f.bridge);
+    CHECK(r.ok && r.warnings.empty());
+    const TerrainComponent* t = loaded.FindByUuid(f.scene.GetUuid(ground)).TryGet<TerrainComponent>();
+    CHECK(t && t->settings == s && t->heightfield);
+    CHECK(t && t->heightfield && t->heightfield->At(0, 1) == 2.0f);                      // black = the base height
+    CHECK(t && t->heightfield && t->heightfield->At(2, 1) > t->heightfield->At(1, 1) && t->heightfield->At(1, 1) > 2.0f);   // rises to the right
+}
+
+static void TestTerrainThatCannotBeBuilt()
+{
+    OverrideScene f;
+    f.bridge.files["terrain/hills.r16"] = std::vector<uint8_t>{ 0,0, 0,32, 0,64,   0,0, 0,32, 0,64,   0,0, 0,32, 0,64 };
+    TerrainSettings s; s.source = TerrainSettings::Source::Heightmap; s.heightmap = "terrain/hills.r16"; s.columns = s.rows = 0;
+    TerrainBuild built = f.bridge.BuildTerrain(s);
+    Entity ground = f.scene.CreateEntity("ground");
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.mesh });
+    MeshRendererComponent r; r.mesh = built.mesh; ground.Add<MeshRendererComponent>(r);
+    Entity other = f.AddObject("tree", { MaterialFactory::CreateLitMaterial("bark2") });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty());
+
+    f.bridge.files.clear();                                                              // the heightmap is gone
+    Scene loaded;
+    const auto result = Load(saved.text, loaded, f.bridge);
+    CHECK(result.ok);                                                                    // the scene still loads ...
+    CHECK(HasWarning(result.warnings, "terrain could not be built") && HasWarning(result.warnings, "could not be read"));
+    CHECK(HasWarning(result.warnings, "terrain it draws is not there"));
+    Entity back = loaded.FindByUuid(f.scene.GetUuid(ground));
+    CHECK(back && !back.Has<TerrainComponent>() && !back.Has<MeshRendererComponent>());  // ... without the ground ...
+    CHECK(loaded.FindByUuid(f.scene.GetUuid(other)).Has<MeshRendererComponent>());       // ... and with everything else
+
+    // a bridge that cannot build terrain at all (the interface's default) says so
+    struct NoTerrain : FakeBridge { TerrainBuild BuildTerrain(const TerrainSettings& s) override { return IAssetBridge::BuildTerrain(s); } } plain;
+    Scene third;
+    const auto r3 = Load(saved.text, third, plain);
+    CHECK(r3.ok && HasWarning(r3.warnings, "cannot build terrain"));
+}
+
+static void TestTerrainSettingsOutOfRangeAreRepaired()
+{
+    OverrideScene f;
+    TerrainSettings wild;                                                                // a hand-edited file: far outside the limits
+    wild.columns = 90000; wild.rows = 9; wild.spacing = -4.0f; wild.octaves = 0;
+    Entity ground = f.scene.CreateEntity("ground");
+    TerrainComponent t; t.settings = wild;
+    TerrainBuild built = TerrainBuilder::Build(TerrainSettings{}, nullptr, nullptr);
+    t.heightfield = built.heightfield; t.mesh = built.mesh;
+    ground.Add<TerrainComponent>(t);
+    MeshRendererComponent r; r.mesh = built.mesh; ground.Add<MeshRendererComponent>(r);
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+
+    Scene loaded;
+    const auto result = Load(saved.text, loaded, f.bridge);
+    CHECK(result.ok && HasWarning(result.warnings, "out of range"));
+    const TerrainComponent* back = loaded.FindByUuid(f.scene.GetUuid(ground)).TryGet<TerrainComponent>();
+    CHECK(back && back->settings.columns == TerrainSettings::kMaxSamples && back->settings.spacing >= 0.01f && back->settings.octaves == 1);
+}
+
+static void TestTerrainWhoseMeshWasReplacedIsSavedByName()
+{
+    OverrideScene f;
+    Entity ground = AddTerrain(f, TerrainSettings{});
+    ground.Get<MeshRendererComponent>().mesh = f.cube;                                   // the user swapped the mesh for a named one
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "terrainMesh") == 0 && CountOf(saved.text, "primitive/cube") == 1);
+    CHECK(CountOf(saved.text, "\"terrain\"") == 1);                                      // the terrain itself is still there
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    Entity back = loaded.FindByUuid(f.scene.GetUuid(ground));
+    CHECK(back.Has<TerrainComponent>() && back.Get<MeshRendererComponent>().mesh == f.cube);
+    CHECK(back.Get<TerrainComponent>().mesh != f.cube);                                  // (the component's own mesh is not what is drawn)
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -1060,6 +1213,11 @@ int main()
         { "cut-out: an override can turn it on and off", TestAnOverrideCanTurnAlphaTestOnAndOff },
         { "particle emitter: saved and loaded back",     TestParticleEmitterRoundTrip },
         { "particle emitter: bad values are repaired",   TestParticleEmitterLoadRepairs },
+        { "terrain: saved as settings, rebuilt on load",  TestTerrainRoundTrips },
+        { "terrain: a heightmap file",                    TestHeightmapTerrainRoundTrips },
+        { "terrain: one that cannot be built",            TestTerrainThatCannotBeBuilt },
+        { "terrain: settings out of range are repaired",  TestTerrainSettingsOutOfRangeAreRepaired },
+        { "terrain: a replaced mesh is saved by name",    TestTerrainWhoseMeshWasReplacedIsSavedByName },
     };
     for (const Test& t : tests)
     {

@@ -34,9 +34,12 @@ namespace DXEngine
     // map made of files (a texture embedded in a model belongs to the model's materials, which are saved by name). Naming returns ""
     // for them and the scene serializer says so.
     //
-    // KNOWN LIMIT: edits made to a MODEL's material (its roughness, say) are not part of the scene: the scene says "the material
-    // that model has", and the model's own values come back on load. A material of your own (created or duplicated in the editor)
-    // is saved by value.
+    // A model's material is shared, so an edit to it is made on an OVERRIDE owned by one object (Material::GetParent): the scene
+    // then says "that model's material + what differs", and the edit comes back on load. A material of your own (created or
+    // duplicated in the editor) is saved by value.
+    //
+    // A TERRAIN is not named at all: the scene stores its settings, and BuildTerrain makes the ground and its mesh from them
+    // (a heightmap file is read from the project, like a texture).
     // ==================================================================
     class EngineAssetBridge : public IAssetBridge
     {
@@ -53,6 +56,7 @@ namespace DXEngine
         std::shared_ptr<Material> ResolveMaterial(const std::string& name) override;
         std::shared_ptr<RHI::ITexture> ResolveTexture(const std::string& name, TextureSlot slot) override;
         std::shared_ptr<ModelAsset> ResolveModel(const std::string& name) override;
+        TerrainBuild BuildTerrain(const TerrainSettings& settings) override;
 
         // The textures of the scene's materials are remembered under the names saving would give them: loading the same names
         // afterwards returns those textures, and a file the scene already shows (the 8k moon) is not decoded again. (A scene

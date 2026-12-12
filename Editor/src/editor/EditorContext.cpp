@@ -50,6 +50,7 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "Cube"))   place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Cube, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Sphere")) place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Sphere, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Plane"))  place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Plane, parent));
+        if (IconItem(Icon::Mesh, pal.kindMesh, "Terrain")) place(SceneEditing::CreateTerrain(scene, ctx.device, parent));
         ImGui::EndDisabled();
 
         ImGui::SeparatorText("Light");

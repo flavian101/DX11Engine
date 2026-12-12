@@ -12,6 +12,8 @@
 #include "resources/texture/ImageLoader.h"
 #include "renderer/Renderer.h"
 #include "PlatformDialogs.h"
+#include "assets/AssetNames.h"
+#include "scene/SceneFactory.h"
 
 #include "imgui.h"
 #include <functional>
@@ -307,6 +309,7 @@ namespace DXEngine
         if (e.Has<LightComponent>())        DrawLight(e);
         if (e.Has<ParticleEmitterComponent>()) DrawParticleEmitter(ctx, e);
         if (e.Has<AnimatorComponent>())     DrawAnimator(e);
+        if (e.Has<TerrainComponent>())      DrawTerrain(e, ctx);
 
         const EditorTheme::Palette& pal = EditorTheme::Colors();
         ImGui::PushStyleColor(ImGuiCol_Text, pal.textDim);
@@ -584,6 +587,117 @@ namespace DXEngine
         if (DrawParticleEmitterSection(e.Get<ParticleEmitterComponent>(), &remove))
             ctx.MarkEdited();                       // a value changed: the scene needs an undo step
         if (remove) m_RemoveParticles = true;
+    }
+
+    // The Terrain: the numbers the ground is built from (TerrainSettings), edited on a draft and built when Apply is pressed. The
+    // build goes through the editor's asset bridge (EditorContext::buildTerrain), exactly as a scene load does, so a heightmap path
+    // means the same thing here and in a saved scene. Trees scattered earlier stay where they are: they are separate objects.
+    void InspectorPanel::DrawTerrain(Entity e, EditorContext& ctx)
+    {
+        if (!Section("Terrain", nullptr)) return;      // no remove button: the entity's mesh is the terrain, delete the entity instead
+
+        const TerrainComponent& terrain = e.Get<TerrainComponent>();
+        if (e != m_TerrainDraftEntity || terrain.settings != m_TerrainDraftSource)
+        {
+            m_TerrainDraft = terrain.settings;
+            m_TerrainDraftSource = terrain.settings;
+            m_TerrainDraftEntity = e;
+            m_TerrainError.clear();
+        }
+        TerrainSettings& draft = m_TerrainDraft;
+
+        // a whole-number field (a count, a seed) in the grid's label | control layout
+        const auto counter = [](const char* label, uint32_t& value, uint32_t min, uint32_t max, const char* tooltip = nullptr)
+        {
+            PropertyGrid::Label(label, tooltip);
+            ImGui::PushID(label);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            const bool changed = ImGui::DragScalar("##v", ImGuiDataType_U32, &value, 0.5f, &min, &max);
+            ImGui::PopID();
+            return changed;
+        };
+
+        if (PropertyGrid::Begin("terrain"))
+        {
+            static const char* kSources[] = { "Noise (hills)", "Heightmap (16-bit picture)" };
+            int source = draft.source == TerrainSettings::Source::Noise ? 0 : 1;
+            if (PropertyGrid::Combo("Source", source, kSources, 2))
+                draft.source = source == 0 ? TerrainSettings::Source::Noise : TerrainSettings::Source::Heightmap;
+            const bool fromPicture = draft.source == TerrainSettings::Source::Heightmap;
+
+            const uint32_t lowest = fromPicture ? 0 : TerrainSettings::kMinSamples;
+            counter("Columns", draft.columns, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples across. 0 = as many as the picture has." : "Samples across (x).");
+            counter("Rows", draft.rows, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples deep. 0 = as many as the picture has." : "Samples deep (z).");
+            PropertyGrid::Float("Spacing", draft.spacing, 0.05f, 0.01f, 1000.0f, "%.2f m");
+            PropertyGrid::Float("Texture repeat", draft.uvRepeat, 0.1f, 0.01f, 1000.0f, "%.1f x");
+
+            if (!fromPicture)
+            {
+                counter("Seed", draft.seed, 0, 4294967295u, "The same seed always gives the same hills.");
+                PropertyGrid::Float("Hill height", draft.amplitude, 0.1f, 0.0f, 10000.0f, "%.1f m");
+                PropertyGrid::Float("Hill width", draft.featureSize, 0.5f, 0.01f, 100000.0f, "%.1f m");
+                counter("Detail", draft.octaves, 1, 8, "Layers of finer bumps on top of the hills.");
+            }
+            else
+            {
+                PropertyGrid::Label("File", "A 16-bit PNG or a raw .r16 / .raw (little endian, square). 8-bit pictures work but give 256 steps: visible terraces.");
+                ImGui::PushID("heightmapfile");
+                if (ImGui::Button("Choose...", ImVec2(-FLT_MIN, 0)))
+                {
+                    const std::string picked = PlatformDialogs::OpenHeightmapFile();
+                    if (!picked.empty()) draft.heightmap = AssetNames::ToStoredPath(picked, ctx.projectRoot);
+                }
+                ImGui::PopID();
+                PropertyGrid::Label("");
+                if (draft.heightmap.empty()) ImGui::TextDisabled("no file chosen");
+                else                         ImGui::TextWrapped("%s", draft.heightmap.c_str());
+
+                PropertyGrid::Float("Black is", draft.baseHeight, 0.1f, -10000.0f, 10000.0f, "%.1f m");
+                PropertyGrid::Float("White is", draft.heightScale, 0.1f, 0.0f, 10000.0f, "%.1f m above black");
+            }
+
+            TerrainSettings clean = draft;
+            clean.Sanitize();
+            if (clean.columns != 0 && clean.rows != 0)
+                PropertyGrid::Text("Size", "%.0f m x %.0f m   (%u x %u samples)", (clean.columns - 1) * clean.spacing, (clean.rows - 1) * clean.spacing, clean.columns, clean.rows);
+            else
+                PropertyGrid::Text("Size", "from the picture");
+            PropertyGrid::End();
+        }
+
+        TerrainSettings clean = draft;
+        clean.Sanitize();
+        const bool changed = clean != terrain.settings;
+        ImGui::BeginDisabled(!changed);
+        if (ImGui::Button("Apply"))
+        {
+            if (!ctx.buildTerrain)
+                m_TerrainError = "The editor cannot build terrain yet.";
+            else
+            {
+                const TerrainBuild built = ctx.buildTerrain(clean);
+                if (SceneFactory::SetTerrain(e, clean, built))
+                {
+                    m_TerrainError.clear();
+                    ctx.MarkEdited();                       // the new ground is part of the scene: an undo step
+                }
+                else
+                    m_TerrainError = built.error.empty() ? std::string("The terrain could not be built.") : built.error;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Revert")) { draft = terrain.settings; m_TerrainError.clear(); }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled(changed ? "Not applied yet" : "Up to date");
+
+        if (!m_TerrainError.empty())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors().danger);
+            ImGui::TextWrapped("%s", m_TerrainError.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::TreePop();
     }
 
     // The Animator: which clip plays, how fast, how it repeats, and where it is. The buttons and fields only change the

@@ -22,6 +22,7 @@ namespace DXEngine
         void DrawLight(Entity e);
         void DrawParticleEmitter(EditorContext& ctx, Entity e);
         void DrawAnimator(Entity e);
+        void DrawTerrain(Entity e, EditorContext& ctx);
 
         TransformEditing::EulerCache m_Euler;
         Entity m_LastEntity;               // the entity the Euler cache belongs to
@@ -31,6 +32,13 @@ namespace DXEngine
         bool   m_RemoveLight = false;
         bool   m_RemoveRenderer = false;
         bool   m_RemoveParticles = false;
+        // Terrain: the numbers are edited on a DRAFT and built only when Apply is pressed (rebuilding the ground and its mesh for every
+        // tick of a slider would be slow on a big grid). The draft is taken again when another entity is selected or the component's
+        // settings changed by something else (undo, a scene load).
+        TerrainSettings m_TerrainDraft;
+        TerrainSettings m_TerrainDraftSource;     // the component's settings when the draft was taken
+        Entity          m_TerrainDraftEntity;
+        std::string     m_TerrainError;           // why the last Apply failed (empty = fine)
         bool   m_MaterialEdited = false;   // an edit that is not a value widget (a texture, an override made or reset): the scene needs an undo step
     };
 }
