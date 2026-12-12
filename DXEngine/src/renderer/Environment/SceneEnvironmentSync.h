@@ -2,6 +2,8 @@
 #include "EnvironmentBake.h"
 #include "renderer/Core/RenderTypes.h"
 #include "scene/SceneEnvironment.h"
+#include <future>
+#include <memory>
 #include <string>
 
 namespace DXEngine
@@ -72,13 +74,22 @@ namespace DXEngine
         void Update(const Scene& scene, Renderer& renderer);
 
         // Forget what was applied: the next Update applies everything again (a new device, a renderer that was reset).
-        void Invalidate() { m_HasApplied = false; }
+        void Invalidate() { m_HasApplied = false; m_Job = {}; }
+
+        // A new sky is being baked on a worker thread; the previous one stays on screen until it is ready.
+        bool IsBuilding() const { return m_Job.valid(); }
 
         const std::string& Status() const { return m_Status; }       // one line for the UI: what the sky is, or why there is none
         float SkyLightUp() const { return m_SkyLightUp; }            // BuiltSky::skyLightUp of the sky shown; 0 = no sky
         bool StatusIsError() const { return m_StatusIsError; }
 
     private:
+        struct Job;                                     // a baked sky, not yet uploaded
+        void Show(const Job& job, Renderer& renderer);
+
+        std::future<std::shared_ptr<Job>> m_Job;
+        SceneEnvironment m_JobSky;                      // what m_Job is baking
+        SceneEnvironment m_Sky;                         // the sky now shown (or that failed)
         SceneEnvironment m_Applied;
         bool m_HasApplied = false;
         std::string m_Status = "No environment: the flat ambient colour lights the scene.";

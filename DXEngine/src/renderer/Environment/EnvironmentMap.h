@@ -32,6 +32,16 @@ namespace DXEngine
     public:
         // Bakes on the CPU (about a second in a release build; it blocks the caller) and uploads. nullptr when 'source' is empty or the
         // device refuses the textures. 'source' needs a mip chain (EquirectToCube / MakeProceduralSky make one).
+        // The two halves of Bake. Prepare is pure CPU work (the slow part; safe on a worker thread), Upload creates the
+        // textures and must run on the thread that owns the device context.
+        struct Prepared
+        {
+            EnvBake::CubeImage sky, specular;
+            EnvironmentConstants constants{};
+        };
+        static Prepared Prepare(const EnvBake::CubeImage& source, const EnvironmentQuality& quality = {});
+        static std::shared_ptr<EnvironmentMap> Upload(RHI::IGraphicsDevice& device, const Prepared& prepared, const std::string& name);
+
         static std::shared_ptr<EnvironmentMap> Bake(RHI::IGraphicsDevice& device, const EnvBake::CubeImage& source,
                                                     const std::string& name, const EnvironmentQuality& quality = {});
 

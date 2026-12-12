@@ -3,56 +3,90 @@
 #include "EnvironmentMap.h"
 #include "renderer/Renderer.h"
 #include "scene/Scene.h"
+#include <chrono>
 
 namespace DXEngine
 {
+    struct EnvironmentSync::Job
+    {
+        Environment::BuiltSky built;
+        EnvironmentMap::Prepared prepared;
+    };
+
+    void EnvironmentSync::Show(const Job& job, Renderer& renderer)
+    {
+        std::shared_ptr<EnvironmentMap> map;
+        if (job.built.ok())
+            if (auto device = renderer.GetDevice())
+                map = EnvironmentMap::Upload(*device, job.prepared, job.built.name);
+
+        renderer.SetEnvironmentMap(map);       // a failure shows no sky rather than the previous scene's
+        m_SkyLightUp = map ? job.built.skyLightUp : 0.0f;
+        m_StatusIsError = !map;
+        if (map)
+            m_Status = job.built.name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";
+        else
+            m_Status = !job.built.error.empty() ? job.built.error : std::string("Could not build the environment (see the output log).");
+    }
+
     void EnvironmentSync::Update(const Scene& scene, Renderer& renderer)
     {
         const SceneEnvironment& wanted = scene.GetEnvironment();
-        if (m_HasApplied && wanted == m_Applied) return;
+        const bool first = !m_HasApplied;
 
-        // 1. the sky, only when it is not the one already shown
-        if (!m_HasApplied || !wanted.SameSky(m_Applied))
+        // 1. a bake that has finished: upload it, unless the scene has moved on to another sky meanwhile
+        if (m_Job.valid() && m_Job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            const std::shared_ptr<Job> job = m_Job.get();
+            if (wanted.SameSky(m_JobSky))
+            {
+                Show(*job, renderer);
+                m_Sky = m_JobSky;
+            }
+        }
+
+        // 2. the sky, only when it is not the one already shown (or on its way)
+        if (first || !wanted.SameSky(m_Sky))
         {
             if (wanted.sky == SceneEnvironment::Sky::None)
             {
                 renderer.SetEnvironmentMap(nullptr);
+                m_Sky = wanted;
                 m_SkyLightUp = 0.0f;
                 m_Status = "No environment: the flat ambient colour lights the scene.";
                 m_StatusIsError = false;
             }
-            else
+            else if (!m_Job.valid())        // one bake at a time: a newer request starts when this one is done
             {
-                const Environment::BuiltSky built = Environment::BuildSky(wanted);
-                std::shared_ptr<EnvironmentMap> map;
-                if (built.ok())
+                const bool canBake = renderer.GetDevice() != nullptr;
+                auto bake = [sky = wanted, canBake]
                 {
-                    auto device = renderer.GetDevice();
-                    if (device) map = EnvironmentMap::Bake(*device, built.cube, built.name);
-                }
-
-                renderer.SetEnvironmentMap(map);       // a failure shows no sky rather than the previous scene's
-                m_SkyLightUp = map ? built.skyLightUp : 0.0f;
-                if (map)
+                    auto job = std::make_shared<Job>();
+                    job->built = Environment::BuildSky(sky);
+                    if (canBake && job->built.ok()) job->prepared = EnvironmentMap::Prepare(job->built.cube);
+                    return job;
+                };
+                if (first)                  // start-up: the first picture has its sky
                 {
-                    m_Status = built.name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";
-                    m_StatusIsError = false;
+                    Show(*bake(), renderer);
+                    m_Sky = wanted;
                 }
                 else
                 {
-                    m_Status = !built.error.empty() ? built.error : std::string("Could not build the environment (see the output log).");
-                    m_StatusIsError = true;
+                    m_JobSky = wanted;
+                    m_Job = std::async(std::launch::async, bake);
                 }
             }
         }
 
-        // 2. the lighting settings: free, applied at once
-        RenderEnvironment env = renderer.GetEnvironment();
-        Environment::ApplyLighting(wanted, env);
-        renderer.SetEnvironment(env);
-
-        // Remembered even when the sky failed: a missing file is reported once, not retried every frame.
-        m_Applied = wanted;
+        // 3. the lighting settings: free, applied at once
+        if (first || wanted != m_Applied)
+        {
+            RenderEnvironment env = renderer.GetEnvironment();
+            Environment::ApplyLighting(wanted, env);
+            renderer.SetEnvironment(env);
+            m_Applied = wanted;
+        }
         m_HasApplied = true;
     }
 }

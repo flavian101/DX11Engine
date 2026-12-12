@@ -69,6 +69,8 @@ namespace DXEngine
 		void SetPitchLimit(float limitRadians) { m_PitchLimit = limitRadians; }
 		float GetPithLimit() { return m_PitchLimit; }
 
+		float GetFieldOfView() const { return m_FieldOfView; }     // vertical, radians
+		float GetAspectRatio() const { return m_AspectRatio; }
 		float GetNearPlane() { return m_NearPlane; }
 		float GetFarPlane() { return m_FarPlane; }
 

@@ -70,13 +70,22 @@ namespace DXEngine {
 		}
 
 
+		// The requested size is the CLIENT area (what is rendered and clicked), not the outer window with its title bar and
+		// borders. Treating one as the other stretches the back buffer into a smaller area and every click lands off target.
+		RECT outer = { 0, 0, m_Width, m_Height };
+		AdjustWindowRectEx(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0);
+		RECT work = {};
+		SystemParametersInfo(SPI_GETWORKAREA, 0, &work, 0);
+		const int outerW = (std::min)(static_cast<int>(outer.right - outer.left), static_cast<int>(work.right - work.left));
+		const int outerH = (std::min)(static_cast<int>(outer.bottom - outer.top), static_cast<int>(work.bottom - work.top));
+
 		hwnd = CreateWindowEx(
 			NULL,
 			windowClass,
 			windowTitle,
 			WS_OVERLAPPEDWINDOW,
 			CW_USEDEFAULT, CW_USEDEFAULT,
-			m_Width, m_Height,
+			outerW, outerH,
 			NULL,
 			NULL,
 			hInstance,
@@ -92,6 +101,12 @@ namespace DXEngine {
 
 		ShowWindow(hwnd, nShowWnd);
 		UpdateWindow(hwnd);
+
+		// what the swap chain must be created with: the client size Windows actually gave us
+		RECT client = {};
+		GetClientRect(hwnd, &client);
+		m_Width = client.right;
+		m_Height = client.bottom;
 
 		Input::Init(new WindowsInput(hwnd));
 
@@ -154,6 +169,7 @@ namespace DXEngine {
 		{
 			int newW = LOWORD(lParam);
 			int newH = HIWORD(lParam);
+			if (newW > 0 && newH > 0) { m_Width = newW; m_Height = newH; }
 
 			// 1) Construct the event
 			WindowResizeEvent e(newW, newH);
@@ -166,6 +182,13 @@ namespace DXEngine {
 			return e.Handled
 				? 0
 				: DefWindowProc(hWnd, msg, wParam, lParam);
+		}
+		case WM_GETMINMAXINFO:
+		{
+			// below this the editor's panels cannot be laid out usefully
+			auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
+			limits->ptMinTrackSize = { 960, 600 };
+			return 0;
 		}
 		case WM_MOUSEMOVE:
 		{

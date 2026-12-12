@@ -32,9 +32,14 @@ namespace DXEngine
     {
         if (source.Empty())
             return nullptr;
+        return Upload(device, Prepare(source, quality), name);
+    }
 
-        auto map = std::shared_ptr<EnvironmentMap>(new EnvironmentMap());
-        map->m_Name = name;
+    EnvironmentMap::Prepared EnvironmentMap::Prepare(const EnvBake::CubeImage& source, const EnvironmentQuality& quality)
+    {
+        Prepared out;
+        if (source.Empty())
+            return out;
 
         // the sky itself, capped at the requested size (a 4k HDRI does not need to cost 100 MB)
         const EnvBake::CubeImage* sky = &source;
@@ -60,17 +65,28 @@ namespace DXEngine
         EnvBake::Vec3 packed[9];
         EnvBake::PackSH9ForShader(sh, packed);
         for (int i = 0; i < 9; ++i)
-            map->m_Constants.sh[i] = DirectX::XMFLOAT4(packed[i].x, packed[i].y, packed[i].z, 0.0f);
+            out.constants.sh[i] = DirectX::XMFLOAT4(packed[i].x, packed[i].y, packed[i].z, 0.0f);
 
         // specular: the sky blurred once per roughness, one mip each
         const int specularSize = std::min(quality.specularSize, sky->size);
         const int mipCount = EnvBake::MipCountFor(specularSize);
-        const EnvBake::CubeImage specular = EnvBake::PrefilterGGX(*sky, specularSize, mipCount, quality.sampleCount);
-        map->m_MipCount = specular.mipCount;
-        map->m_Constants.prefilterMipCount = static_cast<float>(specular.mipCount);
+        out.specular = EnvBake::PrefilterGGX(*sky, specularSize, mipCount, quality.sampleCount);
+        out.constants.prefilterMipCount = static_cast<float>(out.specular.mipCount);
+        out.sky = *sky;
+        return out;
+    }
 
-        map->m_Sky      = UploadCube(device, *sky, name + ".Sky");
-        map->m_Specular = UploadCube(device, specular, name + ".Specular");
+    std::shared_ptr<EnvironmentMap> EnvironmentMap::Upload(RHI::IGraphicsDevice& device, const Prepared& prepared, const std::string& name)
+    {
+        if (prepared.sky.Empty())
+            return nullptr;
+
+        auto map = std::shared_ptr<EnvironmentMap>(new EnvironmentMap());
+        map->m_Name      = name;
+        map->m_Constants = prepared.constants;
+        map->m_MipCount  = prepared.specular.mipCount;
+        map->m_Sky       = UploadCube(device, prepared.sky, name + ".Sky");
+        map->m_Specular  = UploadCube(device, prepared.specular, name + ".Specular");
         if (!map->m_Sky || !map->m_Specular)
             return nullptr;
         return map;
