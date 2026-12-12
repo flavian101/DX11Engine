@@ -1,5 +1,5 @@
 #pragma once
-// The particle simulation core (roadmap P1). Pure: no Direct3D, no DirectXMath. Tests: tests/particle_sim_test.cpp.
+// The particle simulation core (roadmap P1). Pure: no Direct3D, no DirectXMath. Tests: tests/particles/particle_sim_tests.cpp.
 //
 // THE IDEAS, in the order they depend on each other (lesson 74):
 //
@@ -32,7 +32,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace Particles {
+namespace DXEngine::Particles {
 
 struct Float3 { float x = 0.0f, y = 0.0f, z = 0.0f; };
 
@@ -214,4 +214,4 @@ private:
     bool finished_ = false;          // a non-looping cycle has run out
 };
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

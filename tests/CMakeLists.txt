@@ -83,6 +83,12 @@ dx_add_test(renderer/gpu_timings_tests)         # the GPU profiler's bookkeeping
 dx_add_test(renderer/environment_bake_tests)  # image based lighting maths: cube faces, equirect, SH9 diffuse, GGX prefilter, BRDF table, white furnace
 dx_add_test(renderer/tonemap_tests)             # tone mapping curves (C++ copy of the shader's), exposure in stops, the HLSL names the same enumerators
 
+dx_add_test(particles/particle_sim_tests)       # the emitter: fixed step, seeded random numbers, bursts, limits (pure: no scene, no GPU)
+dx_add_test(particles/particle_curves_tests)    # size / alpha curves and the colour gradient over a particle's life
+dx_add_test(particles/particle_shape_tests)     # where particles are born and launched: point, box, cone, line; wind
+dx_add_test(particles/particle_render_tests)    # particles -> GPU instances: sort, culling of the invisible, flipbook, and the C++ <-> HLSL layout / register contract (reads Particle.*.hlsl)
+dx_add_test(particles/particle_scene_tests)     # the emitter COMPONENT: ParticleSystem, copying, the scene file form, extraction (camera, frustum)
+
 dx_add_test(rhi/rhi_tests)                      # RHI rules that need no device (buffer description validation)
 
 dx_add_test(resources/material_tests)           # texture slot table, Material's derived texture mask, colour-space aware mips; reads the HLSL (SHADER_DIR)

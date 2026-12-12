@@ -1,12 +1,12 @@
 // Tests for the curves over a particle's life and for SampleAppearance (roadmap P2, lesson 75).
-#include "ParticleSim.h"
+#include "particles/ParticleSim.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
 
-using namespace Particles;
+using namespace DXEngine::Particles;
 
 static int g_failures = 0;
 #define CHECK(condition) do { if (!(condition)) { std::printf("FAILED line %d: %s\n", __LINE__, #condition); ++g_failures; } } while (0)
@@ -198,6 +198,6 @@ int main()
     TestCurveEval();
     TestClampCurves();
     TestSampleAppearance();
-    if (g_failures == 0) std::printf("particle_curves_test: all passed\n");
+    if (g_failures == 0) std::printf("particle_curves_tests: all passed\n");
     return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

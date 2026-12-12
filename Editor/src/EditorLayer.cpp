@@ -2,6 +2,7 @@
 #include "editor/ImGuiLayer.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/material/Material.h"
+#include "scene/ParticleSystem.h"
 #include <cmath>
 
 using namespace DXEngine;
@@ -178,6 +179,7 @@ void EditorLayer::OnUpdate(float dt)
 	m_CameraController->Update(dt);                   // (the editor decides when the camera listens: Editor::SetCamera)
 	AnimationSystem::Update(m_Scene, dt);             // advance animations (before transforms are derived)
 	TransformSystem::Update(m_Scene);                 // derive world matrices (only what changed); the renderer does not do it
+	ParticleSystem::Update(m_Scene, dt);              // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
 	Renderer::Get().BeginScene(m_CameraController->GetCamera());

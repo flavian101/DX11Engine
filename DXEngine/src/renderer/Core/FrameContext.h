@@ -1,4 +1,5 @@
 #pragma once
+#include "ParticleBatch.h"
 #include "RenderTypes.h"
 #include "ShadowTypes.h"
 #include <DirectXCollision.h>
@@ -45,6 +46,7 @@ namespace DXEngine
     //  WHO WRITES WHAT (this table is the contract):
     //   Renderer::Render            -> camera, cmd, targets, clear colour, scene, environment (one view at a time)
     //   SceneExtraction             -> batches (culling + material resolution + sorting)
+    //   ParticleExtraction          -> particles (every visible emitter's living particles, packed for the GPU)
     //   ShadowSystem                -> shadows (casters, views, atlas + buffers), shadow stats
     //   InstanceSystem              -> instanceBuffer / instanceCount (and shadows.instanceBuffer / instanceCount)
     //   LightSystem                 -> lightBuffer, localLightBuffer, clusterBuffer, clusterRangeBuffer, lightIndexBuffer, stats
@@ -128,6 +130,9 @@ namespace DXEngine
             RHI::ITexture* brdfLut   = nullptr;
         } ibl;
 
+        // ---- produced by ParticleExtraction (after SceneExtraction: it needs the same camera) ----
+        ParticleBatch particles;                    // the living, visible particles of every emitter, drawn by ParticlePass
+
         // ---- produced by passes ----
         RenderStatistics stats;
 
@@ -138,6 +143,7 @@ namespace DXEngine
             totalTime = total;
             scene.Clear();
             batches.Clear();
+            particles.Clear();
             shadows.Clear();
             instanceBuffer = nullptr;
             instanceCount = 0;

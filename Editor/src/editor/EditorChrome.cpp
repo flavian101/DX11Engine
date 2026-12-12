@@ -152,9 +152,10 @@ namespace DXEngine
                 {
                     ImGui::TextUnformatted(e.Get<NameComponent>().name.c_str());
                     ImGui::SameLine();
-                    ImGui::TextColored(pal.textDim, "%s%s%s",
+                    ImGui::TextColored(pal.textDim, "%s%s%s%s",
                                        e.Has<MeshRendererComponent>() ? " mesh" : "",
                                        e.Has<LightComponent>() ? " light" : "",
+                                       e.Has<ParticleEmitterComponent>() ? " particles" : "",
                                        e.Has<SkyboxComponent>() ? " sky" : "");
                 }
                 else

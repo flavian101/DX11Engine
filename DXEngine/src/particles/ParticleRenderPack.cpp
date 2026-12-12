@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace Particles {
+namespace DXEngine::Particles {
 
 float FlipbookFrame(const FlipbookSettings& f, float age, float lifetime, float random)
 {
@@ -106,4 +106,4 @@ PackResult InstancePacker::Pack(const Emitter& emitter, const CameraView& camera
     return result;
 }
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

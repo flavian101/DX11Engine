@@ -24,6 +24,7 @@
 #include "scene/TerrainScatter.h"
 #include "scene/ScenePicking.h"
 #include "scene/AnimationSystem.h"
+#include "scene/ParticleSystem.h"
 #include "scene/TransformSystem.h"
 #include "scene/GameRuntime.h"
 #include "scene/SceneSnapshot.h"

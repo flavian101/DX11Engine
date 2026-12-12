@@ -1,8 +1,8 @@
 // Tests for getting particles ready for the GPU (roadmap P3, lesson 76): the instance layout (checked against the SHADER's text), the flipbook frame, the
 // sort, what is left out, the bounds, and the render settings' limits. Nothing here needs a GPU.
-#include "ParticleDemoEffects.h"
-#include "ParticleRenderPack.h"
-#include "ShaderSlots.h"
+#include "particles/ParticleDemoEffects.h"
+#include "particles/ParticleRenderPack.h"
+#include "renderer/ConstantBufferTypes.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-using namespace Particles;
+using namespace DXEngine::Particles;
 
 static int g_failures = 0;
 #define CHECK(condition) do { if (!(condition)) { std::printf("FAILED line %d: %s\n", __LINE__, #condition); ++g_failures; } } while (0)
@@ -26,25 +26,19 @@ static const float kStep = static_cast<float>(kStepSeconds);
 // ---- finding and reading a shader file -----------------------------------------------------------------------------------------------------------
 static std::string ReadShader(const char* name)
 {
-    namespace fs = std::filesystem;
-    std::vector<fs::path> candidates;
-    candidates.push_back(fs::path(__FILE__).parent_path().parent_path() / "shaders" / name);   // next to this test, wherever the build runs
-    candidates.push_back(fs::path("shaders") / name);
-    candidates.push_back(fs::path("..") / "shaders" / name);
-    for (const fs::path& p : candidates) {
-        std::ifstream in(p, std::ios::binary);
-        if (!in) continue;
-        std::stringstream text;
-        text << in.rdbuf();
-        return text.str();
-    }
-    return std::string();
+    std::ifstream in(std::string(SHADER_DIR) + name, std::ios::binary);   // SHADER_DIR: DXEngine/assets/shaders/, set by tests/CMakeLists.txt
+    if (!in) return std::string();
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
 }
 
 // "float3 position;" -> the size in bytes of an HLSL type made of floats.
 static int HlslSize(const std::string& type)
 {
-    if (type == "float") return 4;
+    if (type == "float" || type == "uint") return 4;
+    if (type == "uint2") return 8;
+    if (type == "uint3") return 12;
     if (type.size() == 6 && type.compare(0, 5, "float") == 0 && type[5] >= '1' && type[5] <= '4') return 4 * (type[5] - '0');
     return -1;
 }
@@ -100,18 +94,35 @@ static void TestLayoutAgreesWithTheShader()
     }
     CHECK(offset == static_cast<int>(sizeof(ParticleInstance)));   // and the shader's structure is exactly as long as ours
 
-    // The constant buffer: two float4 registers, the same size as ParticleDrawConstants, at the register the CPU binds it to.
+    // The constant buffer: the same fields as ParticleDrawConstants, the same size, at the register the renderer binds it to (CB_Particle).
     const std::vector<Field> cb = ParseFields(hlsli, "cbuffer ParticleDraw");
-    CHECK(cb.size() == 2 && cb[0].type == "float4" && cb[1].type == "float4");
-    CHECK(cb.size() * 16 == sizeof(ParticleDrawConstants));
-    char registerText[32];
-    std::snprintf(registerText, sizeof(registerText), "register(b%u)", Slots::kCbParticle);
-    CHECK(hlsli.find(std::string("cbuffer ParticleDraw : ") + registerText) != std::string::npos);
+    CHECK(cb.size() == 4);
+    if (cb.size() == 4) {
+        CHECK(cb[0].type == "float4" && cb[0].name == "flipbook");
+        CHECK(cb[1].type == "float4" && cb[1].name == "particleFlags");
+        CHECK(cb[2].type == "uint" && cb[2].name == "ParticleBase");
+        CHECK(cb[3].type == "uint3");
+    }
+    int cbBytes = 0;
+    for (const Field& f : cb) cbBytes += HlslSize(f.type);
+    CHECK(cbBytes == static_cast<int>(sizeof(ParticleDrawConstants)));
+    CHECK(offsetof(ParticleDrawConstants, flags) == 16 && offsetof(ParticleDrawConstants, instanceBase) == 32);
+    const std::string cbRegister = "register(b" + std::to_string(DXEngine::CB_Particle) + ")";
+    CHECK(hlsli.find("cbuffer ParticleDraw : " + cbRegister) != std::string::npos);
 
-    // The instance buffer is read at the slot the CPU binds it to.
-    const std::string vs = ReadShader("particle_vs.hlsl");
-    std::snprintf(registerText, sizeof(registerText), "register(t%u)", Slots::kSrvParticleInstances);
-    CHECK(vs.find("StructuredBuffer<ParticleInstance> instances : " + std::string(registerText)) != std::string::npos);
+    // The instance buffer is read at the slot the renderer binds it to (SRV_ParticleInstances), and the slots collide with nothing.
+    const std::string vs = ReadShader("Particle.vs.hlsl");
+    CHECK(!vs.empty());
+    CHECK(vs.find("StructuredBuffer<ParticleInstance> ParticleInstances : register(t" + std::to_string(DXEngine::SRV_ParticleInstances) + ")") != std::string::npos);
+    CHECK(vs.find("ParticleInstances[ParticleBase + instanceId]") != std::string::npos);   // SV_InstanceID does not include the draw's first instance
+    CHECK(DXEngine::SRV_ParticleInstances >= 32);                                          // t0..t31 are the material textures
+    CHECK(DXEngine::SRV_ParticleInstances != DXEngine::SRV_Instances && DXEngine::SRV_ParticleInstances != DXEngine::SRV_PostSource);
+    CHECK(DXEngine::CB_Particle != DXEngine::CB_Cluster_Data && DXEngine::CB_Particle != DXEngine::CB_Environment && DXEngine::CB_Particle != DXEngine::CB_Draw);
+
+    // The pixel shader uses the sprite sheet the shader prelude declares at t0 (it must not declare a second one) and the real constants.
+    const std::string ps = ReadShader("Particle.ps.hlsl");
+    CHECK(!ps.empty());
+    CHECK(ps.find("diffuseTexture") != std::string::npos && ps.find("register(t0)") == std::string::npos);
 }
 
 // ---- the flipbook ---------------------------------------------------------------------------------------------------------------------------------
@@ -463,6 +474,6 @@ int main()
     TestInstanceValuesAndBounds();
     TestConstantsAndLimits();
     TestDemoEffects();
-    if (g_failures == 0) std::printf("particle_render_test: all passed\n");
+    if (g_failures == 0) std::printf("particle_render_tests: all passed\n");
     return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

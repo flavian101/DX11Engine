@@ -4,9 +4,9 @@
 // to run in a steady state without dropping births. They are numbers, not code paths: nothing in the engine knows what a campfire is.
 #include "ParticleSim.h"
 
-namespace Particles {
+namespace DXEngine::Particles {
 
 EmitterSettings CampfireEffect();   // Additive blend: hot colours, rising, fading in and out, ~70 particles alive
 EmitterSettings SmokeEffect();      // Alpha blend: dark grey puffs that grow and fade, sorted far to near, ~50 alive
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

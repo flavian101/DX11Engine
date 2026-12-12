@@ -121,6 +121,14 @@ namespace DXEngine
         // still be tone mapped). 'program' comes from ShaderCache::GetPostProcessShader. Draw it with Draw(3).
         std::shared_ptr<RHI::IPipeline> GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program);
 
+        // The pipeline that draws particle quads (ParticlePass): no vertex buffer or input layout, no culling (a quad faces the camera:
+        // both sides, whatever the winding), the depth buffer is READ but never written (a puff or a glow must not hide what is drawn after
+        // it; this renderer's depth is the standard 0 = near, 1 = far, so the test is LessEqual) and the blend of the effect. 'blend' is
+        // Premultiplied (ONE, INV_SRC_ALPHA: smoke, dust) or Additive (ONE, ONE: fire, sparks): the pixel shader returns rgb * alpha, so
+        // ONE serves both. 'program' comes from ShaderCache::GetParticleShader. Draw it with DrawInstanced(6, count). Respects the
+        // wireframe switch like the scene pipelines do.
+        std::shared_ptr<RHI::IPipeline> GetParticlePipeline(const std::shared_ptr<ShaderProgram>& program, RHI::BlendMode blend);
+
         // Named depth texture (a render target AND shader-readable: the shadow atlas). Same name + same shape => same
         // texture; a different shape REPLACES it. Returns nullptr when the device refuses.
         std::shared_ptr<RHI::ITexture> GetOrCreateDepthTexture(const std::string& name, uint32_t width, uint32_t height,

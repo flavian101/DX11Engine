@@ -58,6 +58,13 @@ namespace DXEngine
         Entity CreateEmpty(Scene& scene, const std::string& name, Entity parent = Entity());
         Entity CreateLight(Scene& scene, LightType type, Entity parent = Entity());
 
+        // A particle emitter: an entity with a ParticleEmitterComponent at the origin of its parent (the caller places it). The presets are
+        // ready-made settings (ParticleDemoEffects.h); Empty is the default EmitterSettings, a small fountain of soft dots.
+        enum class EmitterPreset { Empty, Campfire, Smoke };
+        const char* EmitterPresetName(EmitterPreset preset);                  // "Empty emitter", "Campfire", "Smoke"
+        ParticleEmitterComponent MakeEmitter(EmitterPreset preset);
+        Entity CreateParticleEmitter(Scene& scene, EmitterPreset preset, Entity parent = Entity());
+
         // Turns the FIRST directional light (in creation order) so that it shines from the sun: 'towardSun' is the way from the scene to
         // the sun (it need not be unit length), the light travels the other way. Only its rotation changes (an intensity or colour the
         // user chose stays). Returns the light, or an invalid Entity when the scene has no directional light or the direction is zero.

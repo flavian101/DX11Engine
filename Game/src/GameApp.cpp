@@ -38,6 +38,7 @@ public:
         KeepCameraAboveGround();
         AnimationSystem::Update(m_Scene, dt);
         TransformSystem::Update(m_Scene);
+        ParticleSystem::Update(m_Scene, dt);
 
         Renderer::Get().BeginScene(m_Camera->GetCamera());
         Renderer::Get().Submit(m_Scene);

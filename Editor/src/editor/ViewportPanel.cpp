@@ -245,6 +245,12 @@ namespace DXEngine
                         const XMFLOAT3 f = e.Get<TransformComponent>().WorldForward();
                         line(c, { c.x + f.x * 2.0f, c.y + f.y * 2.0f, c.z + f.z * 2.0f }, IM_COL32(255, 230, 80, 255), 2.0f);
                     }
+                if (const ParticleEmitterComponent* emitter = e.TryGet<ParticleEmitterComponent>())
+                {
+                    // the shape's axis: the way a cone launches, the way a box or a line is turned (orange: the particles' colour in the Hierarchy)
+                    const Particles::Float3& a = emitter->settings.shape.axis;
+                    line(c, { c.x + a.x * 1.5f, c.y + a.y * 1.5f, c.z + a.z * 1.5f }, IM_COL32(255, 153, 77, 255), 2.0f);
+                }
                 ImVec2 p;
                 if (project(c, p)) dl->AddCircle(p, 6.0f, outline, 16, 1.5f);
             }

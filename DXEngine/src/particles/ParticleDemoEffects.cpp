@@ -1,6 +1,6 @@
 #include "ParticleDemoEffects.h"
 
-namespace Particles {
+namespace DXEngine::Particles {
 
 EmitterSettings CampfireEffect()
 {
@@ -51,4 +51,4 @@ EmitterSettings SmokeEffect()
     return s;
 }
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

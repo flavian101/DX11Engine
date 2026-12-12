@@ -4,6 +4,7 @@
 #include "TransformEditing.h"
 #include "scene/TransformSystem.h"
 #include "resources/mesh/Mesh.h"
+#include "particles/ParticleDemoEffects.h"
 #include "resources/material/Material.h"
 #include <random>
 
@@ -39,6 +40,8 @@ namespace DXEngine
                 const LightComponent light = hasLight ? source.Get<LightComponent>() : LightComponent{};
                 const bool hasAnimator = source.Has<AnimatorComponent>();
                 const AnimatorComponent animator = hasAnimator ? source.Get<AnimatorComponent>() : AnimatorComponent{};   // the copy gets its own playback (see AnimatorRuntime)
+                const bool hasParticles = source.Has<ParticleEmitterComponent>();
+                const ParticleEmitterComponent particles = hasParticles ? source.Get<ParticleEmitterComponent>() : ParticleEmitterComponent{};   // the copy runs its own simulation (see ParticleEmitterRuntime)
                 const bool isSkinned = source.Has<SkinnedMeshComponent>();
                 const std::vector<Entity> children = scene.GetChildren(source);
 
@@ -47,6 +50,7 @@ namespace DXEngine
                 if (hasRenderer) copy.Add<MeshRendererComponent>(renderer);
                 if (hasLight)    copy.Add<LightComponent>(light);
                 if (hasAnimator) copy.Add<AnimatorComponent>(animator);
+                if (hasParticles) copy.Add<ParticleEmitterComponent>(particles);
                 if (isSkinned)   copy.Add<SkinnedMeshComponent>();
 
                 for (Entity child : children)
@@ -276,6 +280,31 @@ namespace DXEngine
                 return e;
             }
             return Entity();
+        }
+
+        const char* EmitterPresetName(EmitterPreset preset)
+        {
+            switch (preset)
+            {
+            case EmitterPreset::Campfire: return "Campfire";
+            case EmitterPreset::Smoke:    return "Smoke";
+            default:                      return "Empty emitter";
+            }
+        }
+
+        ParticleEmitterComponent MakeEmitter(EmitterPreset preset)
+        {
+            ParticleEmitterComponent emitter;
+            if (preset == EmitterPreset::Campfire)   emitter.settings = Particles::CampfireEffect();
+            else if (preset == EmitterPreset::Smoke) emitter.settings = Particles::SmokeEffect();
+            return emitter;
+        }
+
+        Entity CreateParticleEmitter(Scene& scene, EmitterPreset preset, Entity parent)
+        {
+            Entity e = CreateEmpty(scene, preset == EmitterPreset::Empty ? "Particle Emitter" : EmitterPresetName(preset), parent);
+            e.Add<ParticleEmitterComponent>(MakeEmitter(preset));
+            return e;
         }
 
         Entity CreateLight(Scene& scene, LightType type, Entity parent)

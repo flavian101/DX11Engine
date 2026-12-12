@@ -177,6 +177,9 @@ namespace DXEngine
         uint32_t shadowCasterDraws   = 0;  // draw calls of the shadow pass                    (written by ShadowPass)
         uint32_t shadowCasterInstances = 0;// casters those draws drew (one caster is drawn once per view that sees it)
         uint32_t depthPrepassDraws   = 0;  // draw calls of the depth pre-pass                 (written by DepthPrepass)
+        uint32_t particleEmitters    = 0;  // emitters that had something to draw               (written by ParticleExtraction)
+        uint32_t particlesDrawn      = 0;  // particles sent to the GPU (one quad each)
+        uint32_t particlesDropped    = 0;  // particles over kMaxParticleInstances that were not drawn (0 in a healthy scene)
 
         void Reset() { *this = RenderStatistics{}; }
 
@@ -193,6 +196,12 @@ namespace DXEngine
                 oss << "  " << instancesDropped << " instances DROPPED: over the instance limit\n";
             if (depthPrepassDraws)
                 oss << "  depth pre-pass: " << depthPrepassDraws << " draws\n";
+            if (particleEmitters || particlesDropped)
+            {
+                oss << "  particles: " << particlesDrawn << " in " << particleEmitters << " emitters";
+                if (particlesDropped) oss << " (" << particlesDropped << " DROPPED: over the particle limit)";
+                oss << "\n";
+            }
             oss
                 << "  lights: " << directionalLights << " directional, " << localLights << " local";
             if (lightsDropped) oss << " (" << lightsDropped << " DROPPED: over the limit)";

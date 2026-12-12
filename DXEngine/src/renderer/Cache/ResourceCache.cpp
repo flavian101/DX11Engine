@@ -375,6 +375,45 @@ namespace DXEngine
         return pipeline;
     }
 
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetParticlePipeline(const std::shared_ptr<ShaderProgram>& program, RHI::BlendMode blend)
+    {
+        if (!program || !program->IsValid())
+            return nullptr;
+        if (blend != RHI::BlendMode::Additive)
+            blend = RHI::BlendMode::Premultiplied;               // the only two blends a particle has
+
+        PipelineKey key;
+        key.program          = program.get();
+        key.vertexLayoutHash = 0;                            // no vertex data at all
+        key.cullMode         = RHI::CullMode::None;
+        key.blendMode        = blend;
+        key.depthTest        = RHI::DepthTestMode::LessEqual;
+        key.depthWrite       = false;
+        key.wireframe        = m_Wireframe;
+        if (auto it = m_Pipelines.find(key); it != m_Pipelines.end())
+            return it->second.pipeline;
+
+        RHI::PipelineDesc desc;
+        desc.vertexShader         = program->GetVertexShader();
+        desc.pixelShader          = program->GetPixelShader();
+        desc.rasterizer.cullMode  = RHI::CullMode::None;
+        desc.rasterizer.wireframe = m_Wireframe;
+        desc.depthTest            = RHI::DepthTestMode::LessEqual;
+        desc.depthWrite           = false;
+        desc.blendMode            = blend;
+        desc.topology             = RHI::PrimitiveTopology::TriangleList;
+        desc.debugName            = blend == RHI::BlendMode::Additive ? "Pipeline_Particles_Additive" : "Pipeline_Particles_Alpha";
+
+        auto pipeline = m_Device->CreatePipeline(desc);
+        if (!pipeline || !pipeline->IsValid())
+        {
+            OutputDebugStringA("ERROR: ResourceCache: the particle pipeline could not be created\n");
+            return nullptr;
+        }
+        m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
+        return pipeline;
+    }
+
     RHI::ISampler* ResourceCache::GetLinearClampSampler()
     {
         if (!m_LinearClampSampler)

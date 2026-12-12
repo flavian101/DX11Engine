@@ -19,6 +19,9 @@
 #include "editor/ViewportMath.h"
 #include "editor/HierarchyPanel.h"
 #include "editor/InspectorPanel.h"
+#include "editor/InspectorParticles.h"
+#include "editor/SceneEditing.h"
+#include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
 #include "camera/Camera.h"
 #include "camera/CameraController.h"
@@ -270,6 +273,45 @@ static void TestInspectorPanel()
 
     open = false;
     Frame([&] { panel.OnImGui(ctx, &open); });
+}
+
+// The particle emitter section (roadmap P3): every preset, drawn while the effect runs, with every sub heading open and the settings edited.
+static void TestInspectorParticleEmitter()
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx; Populate(scene, ctx);
+    InspectorPanel panel;
+    bool open = true;
+
+    const SceneEditing::EmitterPreset presets[] = { SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Smoke };
+    for (SceneEditing::EmitterPreset preset : presets)
+    {
+        Entity e = SceneEditing::CreateParticleEmitter(scene, preset);
+        ctx.selection.Set(e);
+        for (int i = 0; i < 4; ++i)
+        {
+            ParticleSystem::Update(scene, 0.05f);                                 // so the "alive of" line has a running emitter to describe
+            Frame([&] { panel.OnImGui(ctx, &open); });
+        }
+        CHECK(e.Get<ParticleEmitterComponent>().runtime.emitter != nullptr);
+    }
+
+    // with every sub heading open ALL the widgets are submitted: motion, shape, the curves and the gradient (ImGui's assertions are the oracle)
+    Entity e = SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire);
+    e.Get<ParticleEmitterComponent>().settings.render.texture = "textures/spark.png";       // the flipbook rows
+    e.Get<ParticleEmitterComponent>().settings.render.flipbook = { 4, 4, 16, false, 12.0f, true, true };
+    ctx.selection.Set(e);
+    for (int i = 0; i < 3; ++i)
+    {
+        g_particleInspectorOpensEveryGroup = true;
+        Frame([&] { panel.OnImGui(ctx, &open); });
+        g_particleInspectorOpensEveryGroup = false;
+    }
+
+    // a paused emitter, a settings change pending, a finished one: all draw
+    ParticleEmitterComponent& c = e.Get<ParticleEmitterComponent>();
+    c.playing = false; c.MarkChanged(); c.settings.duration = 0.2f; c.settings.loop = false;
+    for (int i = 0; i < 12; ++i) { ParticleSystem::Update(scene, 0.05f); Frame([&] { panel.OnImGui(ctx, &open); }); }
 }
 
 static void TestViewportPanel()
@@ -1967,6 +2009,7 @@ int main()
     struct { const char* name; void (*fn)(); } tests[] = {
         { "hierarchy panel: rows, reveal, every selection", TestHierarchyPanel },
         { "inspector panel: every entity kind",             TestInspectorPanel },
+        { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },

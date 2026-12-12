@@ -42,11 +42,12 @@ Application::Render
 ```
 CPU systems (fill the FrameContext)
   SceneExtraction   scene + camera -> batches (background / opaque / transparent), culling, sorting, merging identical draws
+  ParticleExtraction  scene + camera -> the living, visible particles of every emitter, packed into one array (after SceneExtraction: same camera)
   ShadowSystem      which lights cast, atlas tiles, casters per view (grouped into instanced draws)   (before LightSystem: light buffers point at its views)
   InstanceSystem    the world matrices of every draw -> the instance buffers (after extraction and shadows)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
-  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> ForwardPass(transparent) -> TonemapPass
+  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> ForwardPass(transparent) -> ParticlePass -> TonemapPass
 ```
 
 The scene is drawn as **linear HDR light** into `targets.color`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
@@ -77,6 +78,8 @@ submitted completely, so they share everything that is not a target (device, cac
 | t37 / t38 / t39 | image based lighting: prefiltered reflections (`TextureCube`, RGBA16F, mip m = roughness m / (n - 1)) / BRDF table (`Texture2D<float2>`, RG16F) / the sky (`TextureCube`, RGBA16F) | `EnvironmentSystem` (the `EnvironmentMap`) |
 | t40 | the HDR scene (`Texture2D<float4>`), read by the tone-mapping pass only | `TonemapPass` |
 | t41 | `StructuredBuffer<InstanceData>`: the world matrix of every drawn object, four float4 rows (`InstanceGPU`, 64 bytes), VERTEX stage only. A draw of N identical objects is one draw of N instances; the vertex shader reads `Instances[InstanceBase + SV_InstanceID]` (D3D does not add the start instance to `SV_InstanceID`). The shadow pass binds its own buffer here | `InstanceSystem` (bound by `MeshDrawer`) |
+| b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
+| t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -122,6 +125,7 @@ assets.
       "meshRenderer": { "mesh": "primitive/cube?size=2", "materials": [ {"ref": "model/horse.fbx#material/0"}, {"material": 0}, null ],
                         "visible": true, "castsShadows": true, "receivesShadows": true },
       "skinned": true, "skybox": true,
+      "particles": { "playing": true, "maxParticles": 1000, "spawnRate": 40, "shape": {..}, "sizeOverLife": [[0, 1], ..], "render": { "blend": "additive", "texture": "", .. } },
       "animator": { "model": "models/horse.fbx", "clip": 1, "speed": 1, "mode": "loop", "playing": true, "time": 0.75 } }
   ]
 }
@@ -151,6 +155,7 @@ assets.
   `ambientIntensity`, `iblIntensity`, `reflectionIntensity`, `skyIntensity`, `exposureEV` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
   defaults is written, so a scene that never touched it saves exactly what it did before; a file without the key loads the defaults
   (loading replaces the whole picture); numbers are clamped on load. An image path is relative to the project root when inside it.
+* **Particle emitter** (`ParticleSerialization`): the settings and `playing` / `timeScale`; never the running simulation (a loaded effect starts again from its seed). Needed for undo and for Play / Stop, which both go through the scene file. Bad values are repaired and reported as warnings; numbers are clamped like the Inspector's ranges.
 * **Not saved:** world matrices and bone matrices (derived: run `TransformSystem` / `AnimationSystem` after loading), the animator's
   controller (a cache), the selection.
 * **Loading** is all or nothing for the FILE (malformed text, another format, a version newer than the build: nothing changes, and the
@@ -478,6 +483,13 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 
 ---
 
+### Particles (their own series, P1 to P5; lessons 74 to 76)
+
+* P1, P2 (done, tested natively): `DXEngine/src/particles/`: the fixed-step emitter, seeded random numbers, bursts, shapes, wind, size / alpha / colour curves.
+* P3 (done in code and tests, **GPU check pending**): drawing. `ParticleEmitterComponent`, `ParticleSystem`, `ParticleExtraction`, `ParticlePass` (one instanced draw per emitter, premultiplied or additive, depth read-only), the shaders, the scene file form (undo and Play need it), and the editor's Add menu and **Inspector section** to look at an effect while editing it. The first P3 commits were written against another source tree: their files were in a top-level `src/` no target compiled, using classes and shader helpers this renderer does not have; they were ported here, and the particle code has since been compiled and tested against THIS tree.
+* P4 (not done): rotation of the entity turning the shape, wind from the scene, picking an emitter in the viewport, more presets.
+* P5 (not done): soft particles (read the scene depth), a flickering light for fire.
+
 ## 5. Verification status
 
 * GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render
@@ -504,6 +516,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   Open again and look at the sky and the reflections; undo / redo across a sky change; Play and Stop; a scene whose HDR file was moved (the panel
   shows the error once and the scene has no sky).
 * Instancing (C4 / C5) was merged onto the P4b work and checked like the rest of P4a: `render_tests`, `shadow_tests`, `instance_tests`, `light_tests`, `cluster_tests`, `tonemap_tests`, `shader_cache_tests` and `scene_serializer_tests` were run natively on Linux with a stand-in precompiled header; the changed renderer files were compile-checked with MinGW; the cbuffer layouts were read back from the compiled shaders (DXC reflection). **Never run on a GPU**: look at (a) a scene of thousands of copies of one mesh (the stats line shows draws and objects: 10 000 cubes should be a handful of draws), (b) the horse and its shadow (skinning with the bones uploaded once per pass), (c) objects with different `receivesShadows` next to each other, (d) a second view (View 2) and a resize, (e) instances far outside the frustum disappearing from the batch.
+* Particles (P3): `particle_*_tests` and `particle_scene_tests` were run natively on Linux (the scene tests with a stand-in precompiled header and the real frustum function). The two shaders compile with DXC at SM 6.0 with warnings as errors and their bindings were read back from the compiled code (`b10`, `t42`, the cbuffer's 48 bytes). The Inspector section ran in a native ImGui harness under AddressSanitizer. Compile-checked with MinGW: the engine and editor files that changed, the editor tests. **Not run:** the Windows build, `scene_serializer_tests` / `editor_tests` / `editor_ui_tests` (they need the D3D headers), anything on a GPU (and FXC, the compiler that really runs). Look at: Add > Effects > Campfire and Smoke, edit values in the Inspector and watch the viewport; Pause and Restart; undo an edit; Play and Stop; duplicate an emitter; save and reopen the scene; the `particles` line in the stats and in the Performance panel.
 * Shaders: every permutation (static and skinned vertex shaders, the shadow caster, the Lit / Unlit / Emissive / Skybox pixel
   shaders) compiles with DXC at shader model 6.0. That checks the HLSL, not the engine's real D3DCompile (shader model 5).
 * The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`); that cannot say whether the UI looks right.

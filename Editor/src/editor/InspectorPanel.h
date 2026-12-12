@@ -20,6 +20,7 @@ namespace DXEngine
         void DrawTransform(Entity e);
         void DrawMeshRenderer(Entity e);
         void DrawLight(Entity e);
+        void DrawParticleEmitter(EditorContext& ctx, Entity e);
         void DrawAnimator(Entity e);
 
         TransformEditing::EulerCache m_Euler;
@@ -29,6 +30,7 @@ namespace DXEngine
         bool   m_UniformScale = false;
         bool   m_RemoveLight = false;
         bool   m_RemoveRenderer = false;
+        bool   m_RemoveParticles = false;
         bool   m_MaterialEdited = false;   // an edit that is not a value widget (a texture, an override made or reset): the scene needs an undo step
     };
 }

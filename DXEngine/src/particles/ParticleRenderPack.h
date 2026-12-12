@@ -1,9 +1,9 @@
 #pragma once
-// Getting the particles of an Emitter ready for the GPU (roadmap P3). Pure: no Direct3D, no DirectXMath. Tests: tests/particle_render_test.cpp.
+// Getting the particles of an Emitter ready for the GPU (roadmap P3). Pure: no Direct3D, no DirectXMath. Tests: tests/particles/particle_render_tests.cpp.
 //
 // THE IDEAS:
 //
-// 1. ONE FLAT ARRAY. The renderer (ParticleRenderer.cpp) does not know what an emitter is. Each frame this file turns the living particles into an
+// 1. ONE FLAT ARRAY. The renderer (ParticlePass.cpp) does not know what an emitter is. Each frame this file turns the living particles into an
 //    array of 48-byte ParticleInstance, the renderer copies it into one dynamic buffer, and ONE draw call (6 vertices x N instances) draws all of
 //    them. The vertex shader makes each quad's corners from the vertex number, so there is no vertex buffer and no index buffer.
 //
@@ -15,16 +15,16 @@
 //    The key is the depth along the camera's forward direction (what a flat sprite is in front of), not the distance to the camera. Ties keep the
 //    particle order, so the same particles always give the same array.
 //
-// 4. THE CPU AND THE GPU AGREE ON A LAYOUT BY TEXT. ParticleInstance and ParticleDrawConstants are declared here AND in shaders/particle_vs.hlsl. The test
+// 4. THE CPU AND THE GPU AGREE ON A LAYOUT BY TEXT. ParticleInstance and ParticleDrawConstants are declared here AND in DXEngine/assets/shaders/particle.hlsli. The test
 //    reads the shader file and checks the fields are the same and in the same order, so a change to one that forgets the other fails before any GPU runs.
 #include "ParticleSim.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-namespace Particles {
+namespace DXEngine::Particles {
 
-// One particle as the GPU reads it. 48 bytes, no padding surprises: the HLSL twin is `ParticleInstance` in shaders/particle_vs.hlsl.
+// One particle as the GPU reads it. 48 bytes, no padding surprises: the HLSL twin is `ParticleInstance` in DXEngine/assets/shaders/particle.hlsli.
 struct ParticleInstance {
     float position[3];   // world space, metres
     float size;          // metres across: ParticleRenderSettings::size x the size curve x the particle's own variation
@@ -33,14 +33,16 @@ struct ParticleInstance {
     float rotation;      // radians, turned about the view direction
     float pad[2];
 };
-static_assert(sizeof(ParticleInstance) == 48, "ParticleInstance is read by the GPU as a 48-byte structure (shaders/particle_vs.hlsl)");
+static_assert(sizeof(ParticleInstance) == 48, "ParticleInstance is read by the GPU as a 48-byte structure (DXEngine/assets/shaders/particle.hlsli)");
 
-// The numbers that are the same for every particle of one draw. 32 bytes: the HLSL twin is `cbuffer ParticleDraw` in shaders/particle_vs.hlsl.
+// The numbers that are the same for every particle of one draw. 48 bytes: the HLSL twin is `cbuffer ParticleDraw` in particle.hlsli.
 struct ParticleDrawConstants {
-    float flipbook[4];   // columns, rows, frames, blendFrames (0 or 1)
-    float flags[4];      // x: 1 when a texture is bound, y: 1 when the blend is additive, z and w: unused (P5: soft particle distance)
+    float flipbook[4];            // columns, rows, frames, blendFrames (0 or 1)
+    float flags[4];               // x: 1 when a texture is bound, y: 1 when the blend is additive, z and w: unused (P5: soft particle distance)
+    std::uint32_t instanceBase;   // where this draw's first particle is in the shared instance buffer (SV_InstanceID starts at 0 in every draw)
+    std::uint32_t padding[3];
 };
-static_assert(sizeof(ParticleDrawConstants) == 32, "a constant buffer is a whole number of 16-byte registers");
+static_assert(sizeof(ParticleDrawConstants) == 48, "a constant buffer is a whole number of 16-byte registers");
 
 // Where the camera is and where it looks (a unit vector), in world space.
 struct CameraView {
@@ -77,4 +79,4 @@ private:
     std::vector<std::uint32_t> order_;
 };
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

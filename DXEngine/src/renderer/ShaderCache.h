@@ -162,6 +162,12 @@ namespace DXEngine {
         // Returns nullptr when it cannot be compiled (the error is in GetErrors()).
         std::shared_ptr<ShaderProgram> GetPostProcessShader(const std::string& pixelShaderFile);
 
+        // The program that draws particles: Particle.vs.hlsl (camera-facing quads made from SV_VertexID and SV_InstanceID, the particles
+        // read from a structured buffer: no vertex buffer, no input layout) plus Particle.ps.hlsl. Kept and hot-reloaded exactly like a
+        // post-process program (it IS one in the cache; only its vertex shader differs). nullptr when it cannot be compiled.
+        std::shared_ptr<ShaderProgram> GetParticleShader();
+        static constexpr const char* kParticlePixelShader = "Particle.ps.hlsl";
+
         // Base shader loading (without variants)
         bool LoadBaseShader(const std::string& name,
             const std::string& vsPath,
@@ -240,6 +246,7 @@ namespace DXEngine {
         std::shared_ptr<ShaderProgram> BuildShadowCaster(size_t index, std::vector<std::string>* dependencies);
 
         std::shared_ptr<ShaderProgram> BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies);
+        static std::string VertexShaderOfPostProgram(const std::string& pixelShaderFile);   // Fullscreen.vs.hlsl, or Particle.vs.hlsl for the particle pixel shader
         void CollectDependencies(const std::string& path, const std::string& source, std::vector<std::string>& out, int depth);
         void RecordCompileResult(const std::string& file, const std::string& defines, bool ok, const std::string& message);
         void WatchFiles(const std::vector<std::string>& files);

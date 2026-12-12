@@ -11,11 +11,13 @@
 #include "Core/GpuProfiler.h"
 #include "Passes/DepthPrepass.h"
 #include "Passes/ForwardPass.h"
+#include "Passes/ParticlePass.h"
 #include "Passes/ShadowPass.h"
 #include "Passes/TonemapPass.h"
 #include "Systems/EnvironmentSystem.h"
 #include "Systems/InstanceSystem.h"
 #include "Systems/LightSystem.h"
+#include "Systems/ParticleExtraction.h"
 #include "Systems/SceneExtraction.h"
 #include "Systems/ShadowSystem.h"
 
@@ -50,6 +52,7 @@ namespace DXEngine
         RenderGraph  graph;                              // GPU passes
 
         SceneExtraction extraction;                      // CPU systems, run by Render
+        ParticleExtraction particleExtraction;           // the living particles of every visible emitter, packed for ParticlePass
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         InstanceSystem  instances;                       // AFTER extraction + shadows: it uploads their matrices
         LightSystem     lights;
@@ -143,6 +146,7 @@ namespace DXEngine
         g.graph.AddPass<ForwardPass>("background",  ForwardPass::Queue::Background);
         g.graph.AddPass<ForwardPass>("opaque",      ForwardPass::Queue::Opaque);
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
+        g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
 
         if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
@@ -286,6 +290,7 @@ namespace DXEngine
             DirectX::XMStoreFloat4x4(&ec.projection, f.camera->GetProjectionMatrix());
             ec.position = f.camera->GetPositionFloat3();
             g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats);   // scene -> batches
+            g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats);   // emitters -> one array of particle quads
             g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
         }
         g.instances.Upload(f);                                              // world matrices of every draw -> instance buffers

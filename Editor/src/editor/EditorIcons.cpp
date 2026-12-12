@@ -108,6 +108,14 @@ namespace DXEngine
                 l->AddCircleFilled(sp(0, 0), size * 0.17f, col);
                 Rays(l, sp, 0.0f, 0.0f, 0.27f, 0.42f, 8, col, th);
                 break;
+            case Icon::Particles:    // a puff of dots, bigger at the bottom, smaller as they rise
+                l->AddCircleFilled(sp(-0.12f, 0.28f), size * 0.13f, col);
+                l->AddCircleFilled(sp(0.18f, 0.20f), size * 0.10f, col);
+                l->AddCircleFilled(sp(-0.20f, -0.02f), size * 0.085f, col);
+                l->AddCircleFilled(sp(0.06f, -0.08f), size * 0.075f, col);
+                l->AddCircleFilled(sp(0.28f, -0.22f), size * 0.06f, col);
+                l->AddCircleFilled(sp(-0.04f, -0.34f), size * 0.055f, col);
+                break;
             case Icon::Spot:         // a cone of light
                 l->AddTriangle(sp(0, -0.40f), sp(-0.34f, 0.32f), sp(0.34f, 0.32f), col, th);
                 l->AddLine(sp(-0.34f, 0.32f), sp(0.34f, 0.32f), col, th);

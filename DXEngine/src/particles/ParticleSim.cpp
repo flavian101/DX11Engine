@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace Particles {
+namespace DXEngine::Particles {
 
 // ---- the random number generator ---------------------------------------------------------------------------------------------------------------
 void Rng::Seed(std::uint64_t seed)
@@ -263,7 +263,7 @@ void Emitter::Remove(std::size_t i)
 void Emitter::Spawn()
 {
     if (positions_.size() >= static_cast<std::size_t>(settings_.maxParticles)) { ++dropped_; return; }   // a dropped birth draws no numbers
-    // THE ORDER OF THE DRAWS IS PART OF THE FILE FORMAT of a recorded effect: lifetime, jitter x, y, z, random. (tests/particle_sim_test.cpp pins it)
+    // THE ORDER OF THE DRAWS IS PART OF THE FILE FORMAT of a recorded effect: lifetime, jitter x, y, z, random. (tests/particles/particle_sim_tests.cpp pins it)
     const float lifetime = rng_.Range(settings_.lifetimeMin, settings_.lifetimeMax);
     const Float3& v = settings_.startVelocity;
     const Float3& j = settings_.velocityJitter;
@@ -384,4 +384,4 @@ void Emitter::Update(float dt)
     for (int s = 0; s < steps; ++s) Step();
 }
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

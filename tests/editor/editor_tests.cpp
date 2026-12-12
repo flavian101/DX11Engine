@@ -16,6 +16,7 @@
 #include "scene/AnimationSystem.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/TransformSystem.h"
+#include "scene/ParticleSystem.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include <cmath>
@@ -379,6 +380,39 @@ static void TestCreateLights()
     Entity empty = SceneEditing::CreateEmpty(scene, "Empty");
     CHECK(empty.IsValid() && NameOf(empty) == "Empty" && !empty.Has<LightComponent>());
     CHECK(SceneEditing::CopyName("Cube") == "Cube (Copy)");
+}
+
+// Particle emitters (roadmap P3): created with a preset, duplicated with a simulation of their own.
+static void TestCreateAndDuplicateParticleEmitters()
+{
+    Scene scene;
+    Entity holder = scene.CreateEntity("holder");
+
+    Entity empty = SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Empty, holder);
+    CHECK(empty.Has<ParticleEmitterComponent>() && NameOf(empty) == "Particle Emitter" && scene.GetParent(empty) == holder);
+    Entity fire = SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire);
+    Entity smoke = SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Smoke);
+    CHECK(NameOf(fire) == "Campfire" && NameOf(smoke) == "Smoke" && !scene.GetParent(fire).IsValid());
+    CHECK(fire.Get<ParticleEmitterComponent>().settings.render.blend == Particles::ParticleBlend::Additive);      // fire glows
+    CHECK(smoke.Get<ParticleEmitterComponent>().settings.render.blend == Particles::ParticleBlend::Alpha);        // smoke hides
+    CHECK(!fire.Get<ParticleEmitterComponent>().runtime.emitter);                                                 // nothing runs until the system does
+    CHECK(std::string(SceneEditing::EmitterPresetName(SceneEditing::EmitterPreset::Empty)) == "Empty emitter");
+
+    // run it, then duplicate: the copy has the settings but its own (not yet started) simulation
+    for (int i = 0; i < 10; ++i) ParticleSystem::Update(scene, 0.05f);
+    CHECK(ParticleSystem::AliveCount(fire.Get<ParticleEmitterComponent>()) > 0);
+    CHECK(SceneEditing::CanDuplicate(scene, fire));
+    Entity copy = SceneEditing::Duplicate(scene, fire);
+    CHECK(copy.IsValid() && copy.Has<ParticleEmitterComponent>() && NameOf(copy) == "Campfire (Copy)");
+    CHECK(!copy.Get<ParticleEmitterComponent>().runtime.emitter);
+    CHECK(copy.Get<ParticleEmitterComponent>().settings.spawnRate == fire.Get<ParticleEmitterComponent>().settings.spawnRate);
+
+    // they are independent: editing one changes nothing in the other
+    copy.Get<ParticleEmitterComponent>().settings.spawnRate = 3.0f;
+    copy.Get<ParticleEmitterComponent>().MarkChanged();
+    CHECK(fire.Get<ParticleEmitterComponent>().settings.spawnRate != 3.0f);
+    ParticleSystem::Update(scene, 0.05f);
+    CHECK(fire.Get<ParticleEmitterComponent>().runtime.emitter.get() != copy.Get<ParticleEmitterComponent>().runtime.emitter.get());
 }
 
 // The procedural sun and the scene's directional light tell one story: the light travels away from the sun.
@@ -998,6 +1032,7 @@ int main()
         { "reparent: cycles and foreign entities refused",  TestReparentRejectsCyclesAndForeignEntities },
         { "gizmo write-back: world matrix -> local TRS",    TestApplyWorldMatrix },
         { "create: lights and empties",                     TestCreateLights },
+        { "create: particle emitters, duplicate",           TestCreateAndDuplicateParticleEmitters },
         { "aim the directional light at the sun",           TestAimDirectionalLightAtSun },
         { "add component: imported mesh, add model",        TestAddImportedMeshAndInstantiateModel },
         { "duplicate: an animated model gets its own Animator", TestDuplicateAnimatedModel },

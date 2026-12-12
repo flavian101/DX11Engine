@@ -1,10 +1,10 @@
 #pragma once
 // How a particle emitter is DRAWN (roadmap P3). Plain data, no Direct3D: it lives inside EmitterSettings so that one preset (P6) or one
 // scene entry (P4) holds the whole effect. The numbers that make the effect move are in ParticleSim.h; these only say how it looks.
-// Tests: tests/particle_render_test.cpp.
+// Tests: tests/particles/particle_render_tests.cpp.
 #include <string>
 
-namespace Particles {
+namespace DXEngine::Particles {
 
 // How a particle's colour joins what is already on the screen.
 enum class ParticleBlend : int {
@@ -46,4 +46,4 @@ struct ParticleRenderSettings {
     void Clamp();
 };
 
-}  // namespace Particles
+}  // namespace DXEngine::Particles

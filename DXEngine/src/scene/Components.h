@@ -10,6 +10,7 @@
 // This replaces the Model class, which mixed all of this in one object using flags
 // plus optional pointers that could disagree (the crash in Model::Update).
 // ============================================================================
+#include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
 #include <DirectXMath.h>
 #include <cmath>
@@ -211,6 +212,41 @@ namespace DXEngine
     // A mesh drawn with bones: it uses the bone matrices of the nearest Animator among its ancestors (found when it is
     // drawn, so reparenting or duplicating a model never leaves a dangling reference). No Animator above = drawn unskinned.
     struct SkinnedMeshComponent {};
+
+    // ------------------------------------------------------------------
+    // ParticleEmitter: a source of particles at the entity's position (roadmap P3). The SETTINGS are plain data (the Inspector edits them,
+    // the scene file stores them, duplicating an entity copies them); the Emitter that simulates is RUNTIME state, built by ParticleSystem
+    // when it is missing, like the Animator's controller. A copy of the component therefore starts with no particles.
+    //
+    // How a change reaches the simulation: write 'settings' and call MarkChanged() (the Inspector does); the next ParticleSystem::Update gives
+    // the emitter the new numbers WITHOUT restarting it, except the seed, which only applies at a restart (Restart()).
+    // ------------------------------------------------------------------
+    struct ParticleEmitterRuntime
+    {
+        std::shared_ptr<Particles::Emitter> emitter;     // null until the first ParticleSystem::Update
+
+        ParticleEmitterRuntime() = default;
+        ParticleEmitterRuntime(const ParticleEmitterRuntime&) {}                                  // a copy starts without particles
+        ParticleEmitterRuntime& operator=(const ParticleEmitterRuntime&) { emitter.reset(); return *this; }
+    };
+
+    struct ParticleEmitterComponent
+    {
+        Particles::EmitterSettings settings;
+        bool  playing   = true;       // false = frozen: nothing is born or moves, what is alive stays drawn (the Inspector's Pause)
+        float timeScale = 1.0f;       // 1 = real time; 0.1 shows a fast effect slowly, 2 shows a slow one quickly. 0..kTimeScaleMax
+
+        static constexpr float kTimeScaleMax = 10.0f;
+
+        // requests for the next ParticleSystem::Update (it clears them)
+        bool settingsChanged  = false;
+        bool restartRequested = false;
+
+        ParticleEmitterRuntime runtime;
+
+        void MarkChanged() { settingsChanged = true; }
+        void Restart()     { restartRequested = true; }
+    };
 
     // The sky: drawn first, follows the camera, never culled.
     struct SkyboxComponent {};

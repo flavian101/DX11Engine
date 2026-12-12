@@ -253,7 +253,8 @@ namespace DXEngine {
         CB_Post_Process = 6,       // For post-processing effects
         CB_Cluster_Data = 7,       // Light cluster grid (ClusterConstants)
         CB_Environment = 8,        // Image based lighting (EnvironmentConstants)
-        CB_Draw = 9                // DrawConstants: instance base + receiveShadows, the only per-draw upload
+        CB_Draw = 9,               // DrawConstants: instance base + receiveShadows, the only per-draw upload
+        CB_Particle = 10           // ParticleDrawConstants (particles/ParticleRenderPack.h): how one emitter's quads are drawn
     };
 
     // Shader-resource (t#) slots of ENGINE-WIDE buffers. t0..t31 belong to the material textures
@@ -270,5 +271,6 @@ namespace DXEngine {
         SRV_EnvSky         = 39,    // TextureCube envSky           the sky itself at full resolution (the sky dome draws it)
         SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
         SRV_Instances      = 41,    // StructuredBuffer<InstanceData> Instances        world matrix per drawn object (vertex stage)
+        SRV_ParticleInstances = 42, // StructuredBuffer<ParticleInstance> ParticleInstances  every particle of the frame, 48 bytes each (vertex stage)
     };
 }

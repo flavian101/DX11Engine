@@ -9,7 +9,7 @@ namespace DXEngine
     // ==================================================================
     enum class Icon
     {
-        Entity, Mesh, Light, Sun, Spot, Sky,                  // what an entity is
+        Entity, Mesh, Light, Sun, Spot, Sky, Particles,        // what an entity is
         Select, Move, Rotate, Scale,                          // tools
         Play, Stop,
         Eye, EyeOff, Search, Close, Plus, Wireframe, Shadow,  // actions

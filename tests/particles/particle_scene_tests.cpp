@@ -1,0 +1,306 @@
+// The particle emitter as a scene component (roadmap P3): ParticleSystem (what advances it), what a copy keeps, and ParticleExtraction (which
+// emitters reach the GPU, from where, in which order). No GPU: the extraction produces plain arrays.
+#include "particles/ParticleDemoEffects.h"
+#include "renderer/Systems/ParticleExtraction.h"
+#include "scene/ParticleSystem.h"
+#include "scene/Scene.h"
+#include "scene/TransformSystem.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <utility>
+#include <vector>
+
+using namespace DXEngine;
+
+static int g_failed = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAILED line %d: %s\n", __LINE__, #c); ++g_failed; } } while (0)
+static bool Near(double a, double b, double e = 1e-5) { return std::fabs(a - b) <= e; }
+
+// An emitter that is easy to reason about: 100 particles a second that live 10 s and are never dropped (maxParticles is large).
+static ParticleEmitterComponent SteadyEmitter()
+{
+    ParticleEmitterComponent c;
+    c.settings = Particles::EmitterSettings();
+    c.settings.spawnRate = 100.0f;
+    c.settings.lifetimeMin = c.settings.lifetimeMax = 10.0f;
+    c.settings.startVelocity = { 0.0f, 0.0f, 0.0f };
+    c.settings.gravity = { 0.0f, 0.0f, 0.0f };
+    c.settings.maxParticles = 5000;
+    return c;
+}
+
+
+// Runs 'seconds' of simulation as frames of 0.05 s (a real frame; one long frame would be cut by kMaxFrameSeconds, which TestAHitch... checks).
+static void Advance(ParticleEmitterComponent& c, float seconds, DirectX::XMFLOAT3 at = { 0.0f, 0.0f, 0.0f })
+{
+    const int frames = static_cast<int>(std::lround(seconds / 0.05f));
+    for (int i = 0; i < frames; ++i) ParticleSystem::UpdateEmitter(c, at, 0.05f);
+}
+static void AdvanceScene(Scene& scene, float seconds)
+{
+    const int frames = static_cast<int>(std::lround(seconds / 0.05f));
+    for (int i = 0; i < frames; ++i) ParticleSystem::Update(scene, 0.05f);
+}
+
+// ------------------------------------------------------------------------------------------------ ParticleSystem
+static void TestFirstUpdateBuildsTheEmitterAtTheEntity()
+{
+    ParticleEmitterComponent c = SteadyEmitter();
+    CHECK(!c.runtime.emitter && ParticleSystem::AliveCount(c) == 0);
+    Advance(c, 0.5f, { 1.0f, 2.0f, 3.0f });
+    CHECK(c.runtime.emitter != nullptr);
+    CHECK(ParticleSystem::AliveCount(c) == 50);                                      // 100 /s for half a second
+    const Particles::Float3 o = c.runtime.emitter->Origin();
+    CHECK(Near(o.x, 1.0) && Near(o.y, 2.0) && Near(o.z, 3.0));
+    for (const Particles::Float3& p : c.runtime.emitter->Positions())                // born where the entity is
+        CHECK(Near(p.x, 1.0) && Near(p.y, 2.0) && Near(p.z, 3.0));
+}
+
+static void TestPausedAndTimeScale()
+{
+    ParticleEmitterComponent a = SteadyEmitter(), b = SteadyEmitter(), frozen = SteadyEmitter();
+    a.timeScale = 2.0f;
+    frozen.playing = false;
+    Advance(a, 0.25f);
+    Advance(b, 0.5f);
+    Advance(frozen, 1.0f);
+    CHECK(ParticleSystem::AliveCount(a) == ParticleSystem::AliveCount(b));          // half a second at 2x = one second at 1x
+    CHECK(ParticleSystem::AliveCount(frozen) == 0);                                  // paused: nothing is born
+    frozen.playing = true;
+    Advance(frozen, 0.5f);
+    CHECK(ParticleSystem::AliveCount(frozen) == 50);                                 // and it goes on from where it stopped
+
+    ParticleEmitterComponent still = SteadyEmitter();
+    still.timeScale = 0.0f;
+    Advance(still, 1.0f);
+    CHECK(ParticleSystem::AliveCount(still) == 0);
+}
+
+static void TestAHitchDoesNotMakeAThousandParticles()
+{
+    ParticleEmitterComponent c = SteadyEmitter();
+    ParticleSystem::UpdateEmitter(c, {}, 30.0f);                                     // a breakpoint
+    CHECK(ParticleSystem::AliveCount(c) == static_cast<size_t>(100 * ParticleSystem::kMaxFrameSeconds));
+
+    ParticleEmitterComponent bad = SteadyEmitter();
+    ParticleSystem::UpdateEmitter(bad, {}, std::numeric_limits<float>::quiet_NaN());
+    ParticleSystem::UpdateEmitter(bad, {}, -1.0f);
+    ParticleSystem::UpdateEmitter(bad, {}, std::numeric_limits<float>::infinity());   // inf is not finite: nothing happens, nothing breaks
+    CHECK(ParticleSystem::AliveCount(bad) == 0);
+}
+
+static void TestSettingsChangeAppliesWithoutRestarting()
+{
+    ParticleEmitterComponent c = SteadyEmitter();
+    Advance(c, 0.5f);
+    const size_t before = ParticleSystem::AliveCount(c);
+    c.settings.spawnRate = 200.0f;
+    c.settings.seed = 999;                                                           // a seed only applies at a restart
+    c.MarkChanged();
+    Advance(c, 0.5f);
+    CHECK(!c.settingsChanged);
+    CHECK(ParticleSystem::AliveCount(c) == before + 100);                            // the old ones stayed, the new rate applied
+    CHECK(c.runtime.emitter->Settings().spawnRate == 200.0f);
+
+    // without MarkChanged an edit of the component is NOT seen (the contract: write, then MarkChanged)
+    c.settings.spawnRate = 0.0f;
+    Advance(c, 0.5f);
+    CHECK(c.runtime.emitter->Settings().spawnRate == 200.0f);
+}
+
+static void TestRestart()
+{
+    ParticleEmitterComponent c = SteadyEmitter();
+    Advance(c, 0.5f);
+    CHECK(ParticleSystem::AliveCount(c) == 50);
+    c.settings.spawnRate = 10.0f;
+    c.Restart();
+    Advance(c, 0.5f);
+    CHECK(!c.restartRequested);
+    CHECK(ParticleSystem::AliveCount(c) == 5);                                       // the old particles are gone, the new settings are in
+    CHECK(c.runtime.emitter->Spawned() == 5);
+}
+
+static void TestACopyStartsWithoutParticles()
+{
+    ParticleEmitterComponent a = SteadyEmitter();
+    Advance(a, 0.5f);
+    ParticleEmitterComponent b = a;                                                  // what Duplicate does
+    CHECK(!b.runtime.emitter);                                                       // its own simulation, from the start
+    CHECK(b.settings.spawnRate == a.settings.spawnRate && b.playing == a.playing);
+    Advance(b, 0.25f);
+    CHECK(ParticleSystem::AliveCount(b) == 25 && ParticleSystem::AliveCount(a) == 50);   // not the same Emitter
+    ParticleEmitterComponent c;
+    c = a;
+    CHECK(!c.runtime.emitter);
+}
+
+static void TestTheSceneUpdateFollowsTheTransformHierarchy()
+{
+    Scene scene;
+    Entity parent = scene.CreateEntity("parent");
+    Entity child = scene.CreateEntity("fire", parent);
+    parent.Get<TransformComponent>().position = { 10.0f, 0.0f, 0.0f };
+    child.Get<TransformComponent>().position = { 0.0f, 2.0f, 0.0f };
+    child.Add<ParticleEmitterComponent>(SteadyEmitter());
+    scene.CreateEntity("no emitter");                                                // entities without one are not touched
+
+    TransformSystem::Update(scene);
+    ParticleSystem::Update(scene, 0.1f);
+    const ParticleEmitterComponent& c = child.Get<ParticleEmitterComponent>();
+    CHECK(c.runtime.emitter && Near(c.runtime.emitter->Origin().x, 10.0) && Near(c.runtime.emitter->Origin().y, 2.0));
+    CHECK(ParticleSystem::AliveCount(c) == 10);
+}
+
+// ------------------------------------------------------------------------------------------------ ParticleExtraction
+static ExtractionCamera LookingDownZ(float x = 0.0f)
+{
+    using namespace DirectX;
+    ExtractionCamera cam;
+    cam.position = { x, 0.0f, 0.0f };
+    XMStoreFloat4x4(&cam.view, XMMatrixLookToLH(XMVectorSet(x, 0.0f, 0.0f, 1.0f), XMVectorSet(0, 0, 1, 0), XMVectorSet(0, 1, 0, 0)));
+    XMStoreFloat4x4(&cam.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 100.0f));
+    return cam;
+}
+
+static void TestCameraForward()
+{
+    using namespace DirectX;
+    DirectX::XMFLOAT4X4 view;
+    XMStoreFloat4x4(&view, XMMatrixLookToLH(XMVectorSet(5, 6, 7, 1), XMVectorSet(0, 0, 1, 0), XMVectorSet(0, 1, 0, 0)));
+    Particles::Float3 f = ParticleExtraction::CameraForward(view);
+    CHECK(Near(f.x, 0) && Near(f.y, 0) && Near(f.z, 1));
+
+    XMStoreFloat4x4(&view, XMMatrixLookToLH(XMVectorSet(-3, 1, 2, 1), XMVector3Normalize(XMVectorSet(1, 0, 1, 0)), XMVectorSet(0, 1, 0, 0)));
+    f = ParticleExtraction::CameraForward(view);                                     // a turned camera: still the way it looks, in the world
+    CHECK(Near(f.x, std::sqrt(0.5)) && Near(f.y, 0) && Near(f.z, std::sqrt(0.5)));
+
+    DirectX::XMFLOAT4X4 broken{};                                                    // all zero: no direction, +Z instead of NaN
+    f = ParticleExtraction::CameraForward(broken);
+    CHECK(Near(f.z, 1.0) && std::isfinite(f.x));
+}
+
+static Entity AddFire(Scene& scene, const char* name, DirectX::XMFLOAT3 at, Particles::ParticleBlend blend = Particles::ParticleBlend::Alpha)
+{
+    Entity e = scene.CreateEntity(name);
+    e.Get<TransformComponent>().position = at;
+    ParticleEmitterComponent c = SteadyEmitter();
+    c.settings.render.blend = blend;
+    c.settings.render.size = 1.0f;
+    e.Add<ParticleEmitterComponent>(c);
+    return e;
+}
+
+static void TestExtractionPacksVisibleEmitters()
+{
+    Scene scene;
+    Entity front = AddFire(scene, "front", { 0.0f, 0.0f, 10.0f });
+    AddFire(scene, "behind", { 0.0f, 0.0f, -10.0f });                                // behind the camera
+    AddFire(scene, "far left", { -500.0f, 0.0f, 10.0f });                            // far outside the view
+    TransformSystem::Update(scene);
+    AdvanceScene(scene, 0.5f);
+
+    ParticleExtraction extraction;
+    ParticleBatch batch;
+    RenderStatistics stats;
+    extraction.Extract(scene, LookingDownZ(), batch, stats);
+    CHECK(batch.draws.size() == 1);
+    CHECK(batch.instances.size() == 50);
+    CHECK(stats.particleEmitters == 1 && stats.particlesDrawn == 50 && stats.particlesDropped == 0);
+    if (batch.draws.size() == 1)
+    {
+        CHECK(batch.draws[0].firstInstance == 0 && batch.draws[0].instanceCount == 50);
+        CHECK(batch.draws[0].render == &front.Get<ParticleEmitterComponent>().runtime.emitter->Settings().render);   // the emitter's own settings, not a copy
+        CHECK(Near(batch.draws[0].distance, 10.0, 0.5));
+        CHECK(Near(batch.instances[0].position[2], 10.0));
+        CHECK(Near(batch.instances[0].size, 1.0));
+    }
+
+    // the camera turns to the others: what was outside is now seen, what was inside is not
+    batch.Clear();
+    stats = RenderStatistics{};
+    extraction.Extract(scene, LookingDownZ(-500.0f), batch, stats);
+    CHECK(batch.draws.size() == 1 && batch.draws[0].render != nullptr);
+    CHECK(batch.draws.size() == 1 && Near(batch.instances[0].position[0], -500.0));
+}
+
+static void TestExtractionOrdersEffectsFarToNear()
+{
+    Scene scene;
+    AddFire(scene, "near", { 0.0f, 0.0f, 5.0f });
+    AddFire(scene, "far", { 0.0f, 0.0f, 50.0f });
+    AddFire(scene, "middle", { 0.0f, 0.0f, 20.0f }, Particles::ParticleBlend::Additive);
+    TransformSystem::Update(scene);
+    AdvanceScene(scene, 0.2f);
+
+    ParticleExtraction extraction;
+    ParticleBatch batch;
+    RenderStatistics stats;
+    extraction.Extract(scene, LookingDownZ(), batch, stats);
+    CHECK(batch.draws.size() == 3);
+    for (size_t i = 1; i < batch.draws.size(); ++i) CHECK(batch.draws[i - 1].distance >= batch.draws[i].distance);
+    // the ranges tile the shared array: sorted by where they start, each begins where the last one ended (no gap, no overlap)
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;
+    for (const ParticleDraw& d : batch.draws) ranges.push_back({ d.firstInstance, d.instanceCount });
+    std::sort(ranges.begin(), ranges.end());
+    uint32_t next = 0;
+    for (const auto& r : ranges) { CHECK(r.first == next); next = r.first + r.second; }
+    CHECK(next == batch.instances.size() && next == 60);
+}
+
+static void TestExtractionSkipsWhatHasNothingToDraw()
+{
+    Scene scene;
+    Entity idle = AddFire(scene, "never ran", { 0.0f, 0.0f, 10.0f });               // no Update yet: no emitter, no particles
+    Entity noParticles = AddFire(scene, "alive but empty", { 0.0f, 0.0f, 10.0f });
+    noParticles.Get<ParticleEmitterComponent>().settings.spawnRate = 0.0f;
+    TransformSystem::Update(scene);
+    ParticleSystem::UpdateEmitter(noParticles.Get<ParticleEmitterComponent>(), { 0, 0, 10 }, 1.0f);
+
+    ParticleExtraction extraction;
+    ParticleBatch batch;
+    RenderStatistics stats;
+    batch.instances.resize(7);                                                       // 'out' is cleared first
+    extraction.Extract(scene, LookingDownZ(), batch, stats);
+    CHECK(batch.Empty() && batch.instances.empty());
+    CHECK(stats.particleEmitters == 0 && stats.particlesDrawn == 0);
+    (void)idle;
+}
+
+static void TestBufferCapacityGrowsInPowersOfTwo()
+{
+    CHECK(ParticleBufferCapacityFor(0) == kMinParticleCapacity);
+    CHECK(ParticleBufferCapacityFor(kMinParticleCapacity) == kMinParticleCapacity);
+    CHECK(ParticleBufferCapacityFor(kMinParticleCapacity + 1) == 2 * kMinParticleCapacity);
+    CHECK(ParticleBufferCapacityFor(5000) == 8192);
+    CHECK(ParticleBufferCapacityFor(0xFFFFFFFFu) == kMaxParticleInstances);          // never above the safety net
+}
+
+int main()
+{
+    struct Test { const char* name; void (*fn)(); };
+    const Test tests[] = {
+        { "system: the first update builds the emitter at the entity", TestFirstUpdateBuildsTheEmitterAtTheEntity },
+        { "system: pause and the preview speed",                       TestPausedAndTimeScale },
+        { "system: a hitch or a bad delta makes no flood",             TestAHitchDoesNotMakeAThousandParticles },
+        { "system: a settings change does not restart",                TestSettingsChangeAppliesWithoutRestarting },
+        { "system: restart",                                           TestRestart },
+        { "component: a copy starts without particles",                TestACopyStartsWithoutParticles },
+        { "system: follows the transform hierarchy",                   TestTheSceneUpdateFollowsTheTransformHierarchy },
+        { "extraction: the camera's forward direction",                TestCameraForward },
+        { "extraction: only visible emitters, from the right place",   TestExtractionPacksVisibleEmitters },
+        { "extraction: far effects first, ranges tile the array",      TestExtractionOrdersEffectsFarToNear },
+        { "extraction: nothing alive, nothing drawn",                  TestExtractionSkipsWhatHasNothingToDraw },
+        { "instance buffer capacity",                                  TestBufferCapacityGrowsInPowersOfTwo },
+    };
+    for (const Test& t : tests)
+    {
+        const int before = g_failed;
+        t.fn();
+        std::printf("%s  %s\n", g_failed == before ? "PASS" : "FAIL", t.name);
+    }
+    std::printf(g_failed ? "\n%d check(s) FAILED\n" : "\nAll particle scene tests passed\n", g_failed);
+    return g_failed ? 1 : 0;
+}

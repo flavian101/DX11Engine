@@ -28,6 +28,7 @@ namespace DXEngine
             ImVec4 kindMesh     { 0.55f, 0.74f, 0.98f, 1.00f };
             ImVec4 kindLight    { 1.00f, 0.84f, 0.38f, 1.00f };
             ImVec4 kindSky      { 0.70f, 0.58f, 0.95f, 1.00f };
+            ImVec4 kindParticles { 1.00f, 0.60f, 0.30f, 1.00f };
             ImVec4 kindEmpty    { 0.62f, 0.64f, 0.69f, 1.00f };
             // asset kinds (Content Browser): models and skyboxes share kindMesh / kindSky
             ImVec4 kindTexture  { 0.42f, 0.80f, 0.55f, 1.00f };

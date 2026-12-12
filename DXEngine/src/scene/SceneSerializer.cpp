@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneSerializer.h"
 #include "Scene.h"
+#include "ParticleSerialization.h"
 #include "assets/model/ModelAsset.h"
 #include "serialization/Json.h"
 #include "resources/mesh/Mesh.h"
@@ -218,6 +219,9 @@ namespace DXEngine
                       .Set("innerCone", l->innerConeDegrees).Set("outerCone", l->outerConeDegrees).Set("castsShadows", l->castsShadows);
                     o.Set("light", lj);
                 }
+
+                if (const ParticleEmitterComponent* p = e.TryGet<ParticleEmitterComponent>())
+                    o.Set("particles", ParticleSerialization::ToJson(*p));
 
                 if (e.Has<SkyboxComponent>())    o.Set("skybox", true);
                 if (e.Has<SkinnedMeshComponent>()) o.Set("skinned", true);
@@ -454,6 +458,14 @@ namespace DXEngine
                     num("intensity", l.intensity); num("range", l.range); num("innerCone", l.innerConeDegrees); num("outerCone", l.outerConeDegrees);
                     l.castsShadows = lj["castsShadows"].AsBool(l.castsShadows);
                     e.Add<LightComponent>(l);
+                }
+
+                // ---- particle emitter
+                if (j["particles"].IsObject())
+                {
+                    ParticleEmitterComponent emitter;
+                    ParticleSerialization::FromJson(j["particles"], emitter, ctx.warnings, who);
+                    e.Add<ParticleEmitterComponent>(std::move(emitter));
                 }
 
                 if (j["skybox"].AsBool())  e.Add<SkyboxComponent>();

@@ -4,6 +4,7 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
+#include "InspectorParticles.h"
 #include "scene/AnimationSystem.h"
 #include "assets/model/ModelAsset.h"
 #include "resources/mesh/Mesh.h"
@@ -304,6 +305,7 @@ namespace DXEngine
         DrawTransform(e);
         if (e.Has<MeshRendererComponent>()) DrawMeshRenderer(e);
         if (e.Has<LightComponent>())        DrawLight(e);
+        if (e.Has<ParticleEmitterComponent>()) DrawParticleEmitter(ctx, e);
         if (e.Has<AnimatorComponent>())     DrawAnimator(e);
 
         const EditorTheme::Palette& pal = EditorTheme::Colors();
@@ -321,6 +323,7 @@ namespace DXEngine
         // removals requested by the section headers' close buttons: after everything was drawn
         if (m_RemoveLight)    { e.Remove<LightComponent>();        m_RemoveLight = false;    ctx.MarkEdited(); }
         if (m_RemoveRenderer) { e.Remove<MeshRendererComponent>(); m_RemoveRenderer = false; ctx.MarkEdited(); }
+        if (m_RemoveParticles) { e.Remove<ParticleEmitterComponent>(); m_RemoveParticles = false; ctx.MarkEdited(); }
         if (m_MaterialEdited) { m_MaterialEdited = false; ctx.MarkEdited(); }
 
         ImGui::End();
@@ -372,6 +375,18 @@ namespace DXEngine
                         LightComponent light;
                         light.type = t.type;
                         e.Add<LightComponent>(light);
+                        ctx.MarkEdited();
+                    }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Particle emitter", !e.Has<ParticleEmitterComponent>()))
+            {
+                static const SceneEditing::EmitterPreset kPresets[] = {
+                    SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Smoke };
+                for (SceneEditing::EmitterPreset preset : kPresets)
+                    if (ImGui::MenuItem(SceneEditing::EmitterPresetName(preset)))
+                    {
+                        e.Add<ParticleEmitterComponent>(SceneEditing::MakeEmitter(preset));
                         ctx.MarkEdited();
                     }
                 ImGui::EndMenu();
@@ -561,6 +576,14 @@ namespace DXEngine
             PropertyGrid::End();
         }
         ImGui::TreePop();
+    }
+
+    void InspectorPanel::DrawParticleEmitter(EditorContext& ctx, Entity e)
+    {
+        bool remove = false;
+        if (DrawParticleEmitterSection(e.Get<ParticleEmitterComponent>(), &remove))
+            ctx.MarkEdited();                       // a value changed: the scene needs an undo step
+        if (remove) m_RemoveParticles = true;
     }
 
     // The Animator: which clip plays, how fast, how it repeats, and where it is. The buttons and fields only change the

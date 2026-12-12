@@ -203,6 +203,17 @@ namespace DXEngine
 		return program;
 	}
 
+	std::string ShaderCache::VertexShaderOfPostProgram(const std::string& pixelShaderFile)
+	{
+		// Both draw with no vertex buffer: the vertex shader builds its geometry from SV_VertexID (and SV_InstanceID).
+		return pixelShaderFile == kParticlePixelShader ? "Particle.vs.hlsl" : "Fullscreen.vs.hlsl";
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::GetParticleShader()
+	{
+		return GetPostProcessShader(kParticlePixelShader);
+	}
+
 	std::shared_ptr<ShaderProgram> ShaderCache::GetPostProcessShader(const std::string& pixelShaderFile)
 	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
@@ -223,7 +234,7 @@ namespace DXEngine
 		try
 		{
 			// both are compiled even when the first fails: both errors are reported
-			vs = CompileShaderFromFile(m_Config.shaderDirectory + "Fullscreen.vs.hlsl", RHI::ShaderStage::Vertex, std::string(), dependencies);
+			vs = CompileShaderFromFile(m_Config.shaderDirectory + VertexShaderOfPostProgram(pixelShaderFile), RHI::ShaderStage::Vertex, std::string(), dependencies);
 			ps = CompileShaderFromFile(m_Config.shaderDirectory + pixelShaderFile, RHI::ShaderStage::Pixel, std::string(), dependencies);
 		}
 		catch (const std::exception& e)

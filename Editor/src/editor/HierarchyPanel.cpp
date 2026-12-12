@@ -18,6 +18,7 @@ namespace DXEngine
             const EditorTheme::Palette& p = EditorTheme::Colors();
             if (const LightComponent* l = e.TryGet<LightComponent>())
                 return { l->type == LightType::Directional ? Icon::Sun : l->type == LightType::Spot ? Icon::Spot : Icon::Light, p.kindLight };
+            if (e.Has<ParticleEmitterComponent>()) return { Icon::Particles, p.kindParticles };
             if (e.Has<SkyboxComponent>())       return { Icon::Sky, p.kindSky };
             if (e.Has<MeshRendererComponent>()) return { Icon::Mesh, p.kindMesh };
             return { Icon::Entity, p.kindEmpty };

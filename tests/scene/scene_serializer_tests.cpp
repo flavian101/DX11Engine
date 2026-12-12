@@ -1,5 +1,6 @@
 // SceneSerializer: scene <-> text, with a fake asset bridge (no GPU, no files).
 #include "assets/model/ModelAsset.h"
+#include "particles/ParticleDemoEffects.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "scene/TransformSystem.h"
@@ -938,6 +939,96 @@ static void TestAnOverrideCanTurnAlphaTestOnAndOff()
     CHECK(SameText(saved2.text, SceneSerializer::Save(loaded2, g.bridge).text));
 }
 
+// ------------------------------------------------------------------------------------------------ particle emitters (roadmap P3)
+static void TestParticleEmitterRoundTrip()
+{
+    FakeBridge bridge;
+    Scene scene;
+    Entity fire = scene.CreateEntity("fire");
+    ParticleEmitterComponent emitter;
+    emitter.settings = Particles::CampfireEffect();
+    emitter.settings.seed = 4242;
+    emitter.settings.bursts = { { 0.0f, 30 }, { 1.5f, 10 } };
+    emitter.settings.duration = 3.0f;
+    emitter.settings.loop = false;
+    emitter.settings.shape.type = Particles::ShapeType::Cone;
+    emitter.settings.shape.axis = { 0.0f, 0.0f, 1.0f };
+    emitter.settings.shape.spreadDegrees = 25.0f;
+    emitter.settings.shape.launchSpeedMin = 1.0f;
+    emitter.settings.shape.launchSpeedMax = 2.5f;
+    emitter.settings.render.texture = "textures/spark.png";
+    emitter.settings.render.flipbook = { 4, 4, 16, false, 24.0f, true, false };
+    emitter.playing = false;
+    emitter.timeScale = 0.5f;
+    fire.Add<ParticleEmitterComponent>(emitter);
+    scene.CreateEntity("plain");
+
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(saved.text.find("\"particles\"") != std::string::npos);
+
+    Scene other;
+    const auto r = Load(saved.text, other, bridge);
+    CHECK(r.ok && r.warnings.empty() && r.entities == 2);
+
+    int found = 0;
+    for (auto [id, c] : other.Registry().view<ParticleEmitterComponent>().each())
+    {
+        ++found;
+        const Particles::EmitterSettings& a = emitter.settings;
+        const Particles::EmitterSettings& b = c.settings;
+        CHECK(!c.playing && Near(c.timeScale, 0.5f));
+        CHECK(b.seed == 4242 && b.maxParticles == a.maxParticles && Near(b.spawnRate, a.spawnRate));
+        CHECK(b.bursts.size() == 2 && b.bursts[1].count == 10 && Near(b.bursts[1].time, 1.5f));
+        CHECK(Near(b.duration, 3.0f) && !b.loop);
+        CHECK(b.shape.type == Particles::ShapeType::Cone && Near(b.shape.axis.z, 1.0f) && Near(b.shape.spreadDegrees, 25.0f));
+        CHECK(Near(b.shape.launchSpeedMin, 1.0f) && Near(b.shape.launchSpeedMax, 2.5f));
+        CHECK(b.sizeOverLife.keys.size() == a.sizeOverLife.keys.size() && b.colorOverLife.keys.size() == a.colorOverLife.keys.size());
+        CHECK(b.render.blend == a.render.blend && b.render.texture == "textures/spark.png");
+        CHECK(b.render.flipbook.columns == 4 && b.render.flipbook.frames == 16 && !b.render.flipbook.overLife &&
+              Near(b.render.flipbook.fps, 24.0f) && b.render.flipbook.randomStart && !b.render.flipbook.blendFrames);
+        CHECK(!c.runtime.emitter);                       // only the settings are a file's business: the effect starts again
+    }
+    CHECK(found == 1);                                   // the plain entity got no emitter
+
+    const auto again = SceneSerializer::Save(other, bridge);
+    CHECK(again.text == saved.text);                     // saving what was loaded gives the same text
+}
+
+static void TestParticleEmitterLoadRepairs()
+{
+    FakeBridge bridge;
+    const char* text = R"({
+      "format": "dxengine.scene", "version": 1,
+      "entities": [
+        { "id": "00000000000000a1", "name": "bad emitter",
+          "particles": { "maxParticles": 0, "spawnRate": "fast", "lifetime": [1], "seed": -5, "timeScale": 99,
+                         "bursts": "none", "sizeOverLife": [[0, 1], [1]], "gravity": [0, 1],
+                         "shape": { "type": "torus", "spread": 500 },
+                         "render": { "blend": "plasma", "sort": 3, "size": -4, "flipbook": { "columns": 999 } } } }
+      ]
+    })";
+    Scene scene;
+    const auto r = Load(text, scene, bridge);
+    CHECK(r.ok && r.entities == 1);
+    CHECK(r.warnings.size() >= 8);                       // every mistake is named, none is silent
+    for (auto [id, c] : scene.Registry().view<ParticleEmitterComponent>().each())
+    {
+        const Particles::EmitterSettings& s = c.settings;
+        CHECK(s.maxParticles >= Particles::EmitterSettings::kMaxParticlesMin);       // out of range: clamped
+        CHECK(Near(s.spawnRate, Particles::EmitterSettings().spawnRate));            // wrong kind: the default
+        CHECK(Near(s.lifetimeMin, Particles::EmitterSettings().lifetimeMin));
+        CHECK(s.seed == Particles::EmitterSettings().seed);
+        CHECK(Near(c.timeScale, 1.0f));
+        CHECK(s.bursts.empty());
+        CHECK(s.sizeOverLife.keys.size() == 1 && Near(s.sizeOverLife.keys[0].value, 1.0f));   // a bad list is not half read
+        CHECK(Near(s.gravity.y, Particles::EmitterSettings().gravity.y));
+        CHECK(s.shape.type == Particles::ShapeType::Point && s.shape.spreadDegrees <= Particles::EmitterSettings::kSpreadMax);
+        CHECK(s.render.blend == Particles::ParticleBlend::Alpha && s.render.size >= 0.0f);
+        CHECK(s.render.flipbook.columns <= Particles::ParticleRenderSettings::kFlipbookCellsMax);
+    }
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -967,6 +1058,8 @@ int main()
         { "override: name, and an unchanged override",   TestOverrideKeepsItsNameAndAnUnchangedOneIsJustAName },
         { "cut-out: alpha test is saved only when on",   TestAlphaTestRoundTrips },
         { "cut-out: an override can turn it on and off", TestAnOverrideCanTurnAlphaTestOnAndOff },
+        { "particle emitter: saved and loaded back",     TestParticleEmitterRoundTrip },
+        { "particle emitter: bad values are repaired",   TestParticleEmitterLoadRepairs },
     };
     for (const Test& t : tests)
     {
