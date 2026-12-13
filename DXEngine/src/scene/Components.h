@@ -256,16 +256,19 @@ namespace DXEngine
     struct SkyboxComponent {};
 
     // ------------------------------------------------------------------
-    // Terrain: ground described by a few numbers (TerrainSettings: noise, or a 16-bit heightmap file). The Heightfield (what
-    // gameplay asks for heights, what trees are scattered on) and the mesh are BUILT from the settings, and are what is drawn
-    // by the entity's MeshRenderer. A scene file stores the settings only: loading builds the ground again, so a terrain
-    // saves, loads and duplicates like any other object. Change the settings, build again (TerrainBuilder::Build).
+    // Terrain: ground described by a few numbers (TerrainSettings: noise, a 16-bit heightmap file) or sculpted by hand (kept as
+    // data, see TerrainData.h). The Heightfield (what gameplay asks for heights, what trees are scattered on) and the chunk meshes
+    // are BUILT from the settings. The entity's MeshRenderer keeps the material and the shadow / visible flags; while its 'mesh' is
+    // empty the terrain is drawn from 'chunks' (only those in view), one draw per chunk. A scene file stores the settings only:
+    // loading builds the ground again, so a terrain saves, loads and duplicates like any other object.
     // ------------------------------------------------------------------
     struct TerrainComponent
     {
         TerrainSettings settings;
-        std::shared_ptr<Heightfield> heightfield;     // built from the settings; shared by a duplicate (it is never edited in place)
-        std::shared_ptr<Mesh> mesh;                   // the one the MeshRenderer draws; the scene file says "the terrain's mesh", not a name
+        // A duplicate shares this with its original until one of them is sculpted: the tool then gives that terrain its own copy
+        // first (Heightfield copies share tiles, so that is cheap), and the other one is never touched.
+        std::shared_ptr<Heightfield> heightfield;
+        std::vector<TerrainChunkMesh> chunks;         // what is drawn; rebuilt chunk by chunk while sculpting
     };
 
     // ------------------------------------------------------------------

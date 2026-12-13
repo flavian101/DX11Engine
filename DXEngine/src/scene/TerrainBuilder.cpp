@@ -1,11 +1,13 @@
 #include "dxpch.h"
 #include "TerrainBuilder.h"
+#include "TerrainData.h"
 #include "Heightfield.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/texture/ImageDecode.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 
 namespace DXEngine::TerrainBuilder
@@ -36,6 +38,46 @@ namespace DXEngine::TerrainBuilder
         bytes.resize(static_cast<size_t>(size));
         file.seekg(0);
         return size == 0 || static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), size));
+    }
+
+    bool WriteFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error)
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path target(path);
+        if (target.has_parent_path()) fs::create_directories(target.parent_path(), ec);
+        if (ec) { Fail(error, "could not create the folder '" + target.parent_path().string() + "': " + ec.message()); return false; }
+
+        const fs::path temp = fs::path(path + ".tmp");
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            if (!out) { Fail(error, "could not write '" + temp.string() + "'"); return false; }
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            out.flush();
+            if (!out) { fs::remove(temp, ec); Fail(error, "could not write '" + temp.string() + "' (disk full?)"); return false; }
+        }
+        fs::rename(temp, target, ec);                         // replaces an existing file
+        if (ec)
+        {
+            fs::remove(target, ec);                           // (some systems refuse to rename over a file)
+            ec.clear();
+            fs::rename(temp, target, ec);
+            if (ec) { fs::remove(temp, ec); Fail(error, "could not replace '" + path + "': " + ec.message()); return false; }
+        }
+        return true;
+    }
+
+    bool PeekTerrainRevision(const std::string& path, uint32_t& revision)
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return false;
+        uint8_t header[12] = {};
+        in.read(reinterpret_cast<char*>(header), sizeof header);
+        if (in.gcount() != static_cast<std::streamsize>(sizeof header)) return false;
+        const auto u32 = [&](int at) { return uint32_t(header[at]) | uint32_t(header[at + 1]) << 8 | uint32_t(header[at + 2]) << 16 | uint32_t(header[at + 3]) << 24; };
+        if (u32(0) != 0x52545844u) return false;               // "DXTR"
+        revision = u32(8);
+        return true;
     }
 
     bool DecodeHeightmap(const std::string& name, const std::vector<uint8_t>& bytes, Heightmap& out, std::string* error)
@@ -85,6 +127,23 @@ namespace DXEngine::TerrainBuilder
             return field;
         }
 
+        if (settings.source == TerrainSettings::Source::Data)
+        {
+            if (settings.dataId == 0) { Fail(error, "the sculpted terrain has no ground (no data id)"); return nullptr; }
+            TerrainDataStore& store = TerrainDataStore::Instance();
+            if (const auto kept = store.Get(settings.dataId, settings.revision))
+                return std::make_shared<Heightfield>(*kept);                         // a copy that shares every tile: cheap
+
+            // not in memory (a new session): the file the last save wrote
+            const std::string file = TerrainFile::PathFor(settings.dataId);
+            std::vector<uint8_t> bytes;
+            if (!reader || !reader(file, bytes)) { Fail(error, "the sculpted ground '" + file + "' is not in memory and could not be read"); return nullptr; }
+            TerrainFile::Loaded loaded = TerrainFile::Read(bytes);
+            if (!loaded.ok()) { Fail(error, "'" + file + "': " + loaded.error); return nullptr; }
+            store.Put(settings.dataId, settings.revision, *loaded.ground);            // under the revision the scene names
+            return loaded.ground;
+        }
+
         if (settings.heightmap.empty()) { Fail(error, "the terrain has no heightmap file"); return nullptr; }
         if (!reader) { Fail(error, "the heightmap '" + settings.heightmap + "' cannot be read here"); return nullptr; }
 
@@ -124,8 +183,8 @@ namespace DXEngine::TerrainBuilder
         clean.Sanitize();
         result.heightfield = BuildHeightfield(clean, reader, &result.error);
         if (!result.heightfield) return result;
-        result.mesh = Mesh::CreateTerrain(device, *result.heightfield, clean.uvRepeat);
-        if (!result.mesh) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); }
+        result.chunks = BuildChunkMeshes(*result.heightfield, clean.chunkCells, clean.uvRepeat, device);
+        if (result.chunks.empty()) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); }
         return result;
     }
 }

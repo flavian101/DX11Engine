@@ -443,6 +443,7 @@ namespace DXEngine
         m_Viewport.OnImGui(m_Ctx, &m_ShowViewport);
         m_SecondView.OnImGui(m_Ctx, &m_ShowSecondView);
         if (RendererPanel::DrawEnvironment(m_Ctx.scene, &m_EnvironmentSync, &m_ShowEnvironment)) m_Ctx.MarkEdited();
+        TerrainToolsPanel::OnImGui(m_Ctx, &m_ShowTerrainTools);        // marks the edit itself when it creates a terrain
         RendererPanel::OnImGui(&m_ShowRenderer, m_Ctx.camera.get());
         RendererPanel::Statistics(&m_ShowStatistics);
         if (m_Ctx.camera && m_Ctx.camera->GetMoveSpeed() != m_Prefs.flySpeed && !ImGui::IsAnyItemActive())
@@ -543,6 +544,7 @@ namespace DXEngine
             ImGui::MenuItem("Viewport",  nullptr, &m_ShowViewport);
             ImGui::MenuItem("View 2",    nullptr, &m_ShowSecondView);
             ImGui::MenuItem("Environment", nullptr, &m_ShowEnvironment);
+            ImGui::MenuItem(TerrainToolsPanel::kWindowTitle, nullptr, &m_ShowTerrainTools);
             ImGui::MenuItem("Renderer",  nullptr, &m_ShowRenderer);
             ImGui::MenuItem("Statistics", nullptr, &m_ShowStatistics);
             ImGui::MenuItem(AssetsPanel::kWindowTitle, nullptr, &m_ShowAssets);
@@ -604,6 +606,8 @@ namespace DXEngine
                 { "Left drag (viewport)", "Select everything inside the box" },
                 { "Ctrl + A", "Select all" },
                 { "Q  W  E  R", "Select / move / rotate / scale tool" },
+                { "T", "Terrain sculpt tools on / off (a terrain is selected)" },
+                { "1 2 3 4   [ ]", "While sculpting: Raise, Lower, Smooth, Flatten;  brush smaller / bigger" },
                 { "F", "Frame the selection" },
                 { "F2", "Rename (hierarchy)" },
                 { "Ctrl + Z  /  Ctrl + Y", "Undo / redo (Ctrl + Shift + Z also redoes)" },
@@ -674,6 +678,7 @@ namespace DXEngine
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
             ImGui::DockBuilderDockWindow("Environment", right);
+            ImGui::DockBuilderDockWindow(TerrainToolsPanel::kWindowTitle, right);
             ImGui::DockBuilderDockWindow("Renderer", right);
             ImGui::DockBuilderDockWindow("Statistics", bottom);
             ImGui::DockBuilderFinish(dockId);

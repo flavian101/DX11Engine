@@ -5,6 +5,8 @@
 #include "scene/Scene.h"
 #include "scene/AnimationSystem.h"
 #include "scene/TransformSystem.h"
+#include "scene/SceneFactory.h"
+#include "scene/TerrainBuilder.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/MeshResource.h"
@@ -790,6 +792,55 @@ static void TestAMeshWithoutRangesHasOneMaterialSlot()
     }
 }
 
+// A terrain is drawn as its chunks: only those in the camera's view become draws, each is its own draw (they are different meshes),
+// a renderer that has a mesh of its own is drawn as that mesh, and hiding the renderer hides the terrain.
+static void TestTerrainIsDrawnChunkByChunk()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 257; s.rows = 257; s.spacing = 1.0f; s.amplitude = 0.0f; s.chunkCells = 64;       // 256 m, 4 x 4 chunks of 64 m
+    auto grass = MakeMaterial("grass");
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, grass);
+    CHECK(ground && ground.Get<TerrainComponent>().chunks.size() == 16);
+
+    // standing at the west edge looking east: the far plane (100 m) ends before the east half of the ground
+    Result looking = Run(scene, MakeCamera({ -140, 20, -64 }, { -100, 0, -64 }));
+    CHECK(!looking.q.opaque.empty() && looking.q.opaque.size() < 16);        // the chunks in view, not all of them
+    for (const DrawItem& d : looking.q.opaque) CHECK(d.instanceCount == 1 && d.material == grass);
+    CHECK(looking.stats.objectsCulled + looking.q.opaque.size() == 16);
+
+    // above the whole ground looking straight down at it: every chunk is seen
+    ExtractionCamera down;
+    XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(0, 300, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
+    XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
+    down.position = { 0, 300, 0 };
+    Result all = Run(scene, down);
+    CHECK(all.q.opaque.size() == 16);
+    CHECK(all.stats.objectsSubmitted == 16 && all.stats.objectsCulled == 0);
+
+    // the same chunks are shadow casters (opaque material), one per chunk
+    std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
+    SceneExtraction().ExtractShadowCasters(scene, casters, bounds);
+    CHECK(casters.size() == 16 && bounds.size() == 16);
+    ground.Get<MeshRendererComponent>().castsShadows = false;
+    SceneExtraction().ExtractShadowCasters(scene, casters, bounds);
+    CHECK(casters.empty());
+
+    ground.Get<MeshRendererComponent>().visible = false;                      // hidden: nothing
+    CHECK(Run(scene, down).q.opaque.empty());
+    ground.Get<MeshRendererComponent>().visible = true;
+
+    // moving the entity moves every chunk: far to the side, none is in view any more
+    ground.Get<TransformComponent>().position = { 5000, 0, 0 };
+    CHECK(Run(scene, down).q.opaque.empty());
+    ground.Get<TransformComponent>().position = { 0, 0, 0 };
+
+    // a mesh set on the renderer on purpose is drawn instead of the chunks (once, not 17 times)
+    ground.Get<MeshRendererComponent>().mesh = MakeCube();
+    Result chosen = Run(scene, down);
+    CHECK(chosen.q.opaque.size() == 1);
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -812,6 +863,7 @@ int main()
         { "instancing: transparent and skinned never merge",   TestTransparentAndSkinnedAreNeverMerged },
         { "instancing: one reference count per draw, not per object", TestReferenceCountsAreTouchedOncePerDraw },
         { "instancing: shadow casters are grouped by mesh + cull mode", TestShadowCastersAreGroupedForInstancing },
+        { "extraction: a terrain is drawn chunk by chunk",       TestTerrainIsDrawnChunkByChunk },
         { "scene target: size resolution",                     TestSceneTargetSize },
         { "mesh: primitives carry tangents (normal maps work)", TestPrimitivesHaveTangents },
         { "mesh: cylinder uses every vertex, caps are flat", TestCylinderVerticesAndCaps },

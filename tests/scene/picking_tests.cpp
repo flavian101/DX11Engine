@@ -4,6 +4,8 @@
 #include "scene/ScenePicking.h"
 #include "scene/Ray.h"
 #include "scene/TransformSystem.h"
+#include "scene/SceneFactory.h"
+#include "scene/Heightfield.h"
 #include "camera/Camera.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -207,6 +209,30 @@ static void TestPickFollowsTheCamera()
     CHECK(!ScenePicking::Pick(scene, camera, W / 2.0f, H / 2.0f, W, H));
 }
 
+// A terrain has no mesh of its own to test triangles of (256 chunk meshes): the ray is tested against the ground itself.
+static void TestTerrainIsPickedByItsGround()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 129; s.rows = 129; s.spacing = 1.0f; s.amplitude = 0.0f;           // flat, 128 m across, centred on the origin
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, nullptr);
+    Entity cube = Add(scene, "cube", { 10, 1, 0 }, Cube(2.0f));
+    TransformSystem::Update(scene);
+
+    PickResult down = ScenePicking::Raycast(scene, MakeRay({ -20, 30, 5 }, { 0, -1, 0 }));
+    CHECK(down.entity == ground && Near(down.distance, 30.0f));                      // straight down onto the ground
+    CHECK(ScenePicking::Raycast(scene, MakeRay({ 500, 30, 5 }, { 0, -1, 0 })).entity != ground);   // beside it
+    CHECK(!ScenePicking::Raycast(scene, MakeRay({ -20, -5, 5 }, { 0, 1, 0 })));                    // from under it: its back is not drawn
+    CHECK(ScenePicking::Raycast(scene, MakeRay({ 10, 30, 0 }, { 0, -1, 0 })).entity == cube);      // the cube stands on it and is nearer
+
+    // moved and scaled: the ray is tested in the terrain's own space
+    ground.Get<TransformComponent>().position = { 0, 4, 0 };
+    ground.Get<TransformComponent>().scale = { 2, 2, 2 };
+    TransformSystem::Update(scene);
+    PickResult moved = ScenePicking::Raycast(scene, MakeRay({ 100, 30, 0 }, { 0, -1, 0 }));          // x = 100 is inside the doubled 256 m
+    CHECK(moved.entity == ground && Near(moved.distance, 26.0f));
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -218,6 +244,7 @@ int main()
         { "picking: hidden, sky and collapsed are ignored",       TestUnpickableThingsAreIgnored },
         { "picking: click tolerance finds thin objects",          TestClickToleranceFindsThinObjects },
         { "picking: a click picks what is drawn under it",        TestPickFollowsTheCamera },
+        { "picking: a terrain is picked by its ground",           TestTerrainIsPickedByItsGround },
     };
     for (auto& t : tests)
     {

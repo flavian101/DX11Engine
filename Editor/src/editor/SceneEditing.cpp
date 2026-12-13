@@ -250,13 +250,14 @@ namespace DXEngine
             return e;
         }
 
-        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent)
+        Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent,
+                             const TerrainSettings& settings, const std::string& name)
         {
             auto grass = MaterialFactory::CreateLitMaterial("Terrain");
             grass->SetDiffuseColor({ 0.18f, 0.3f, 0.14f, 1.0f });
             grass->SetRoughness(0.95f);
 
-            Entity e = SceneFactory::CreateTerrain(scene, device, "Terrain", TerrainSettings{}, grass);
+            Entity e = SceneFactory::CreateTerrain(scene, device, name, settings, grass);
             if (!e.IsValid()) return Entity();                       // cannot happen for noise: nothing was created
             e.Get<MeshRendererComponent>().castsShadows = false;
             if (parent.IsValid()) scene.SetParent(e, parent);

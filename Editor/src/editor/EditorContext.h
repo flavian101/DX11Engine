@@ -7,6 +7,7 @@
 #include "ViewportMath.h"
 #include "assets/model/ModelLibrary.h"
 #include "scene/TerrainSettings.h"
+#include "scene/TerrainSculpt.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -55,6 +56,15 @@ namespace DXEngine
         // Builds the ground and the mesh of a terrain the way a scene load does (the editor sets it: it goes through the same
         // asset bridge, so a heightmap path means the same thing here and in a saved scene). Empty until the editor is running.
         std::function<TerrainBuild(const TerrainSettings&)> buildTerrain;
+
+        // The terrain sculpt tools: while 'active' a left drag over the selected terrain in the viewport sculpts it (instead of selecting)
+        // and the viewport draws the brush on the ground. The Terrain Tools panel edits it, the viewport reads it.
+        struct TerrainToolState
+        {
+            bool active = false;
+            TerrainTool tool = TerrainTool::Raise;
+            TerrainBrush brush;
+        } terrainTools;
 
         // The folder asset paths are stored relative to (the editor's project root); the heightmap picker needs it.
         std::string projectRoot;

@@ -5,6 +5,7 @@
 #include "scene/SceneSerializer.h"
 #include "scene/Heightfield.h"
 #include "scene/TerrainBuilder.h"
+#include "scene/TerrainData.h"
 #include "scene/TransformSystem.h"
 #include "serialization/Json.h"
 #include "resources/mesh/Mesh.h"
@@ -1107,9 +1108,9 @@ static Entity AddTerrain(OverrideScene& f, const TerrainSettings& settings, cons
     TerrainBuild built = TerrainBuilder::Build(settings, nullptr, nullptr);
     Entity e = f.scene.CreateEntity(name);
     TerrainComponent t;
-    t.settings = settings; t.heightfield = built.heightfield; t.mesh = built.mesh;
+    t.settings = settings; t.heightfield = built.heightfield; t.chunks = built.chunks;
     e.Add<TerrainComponent>(t);
-    MeshRendererComponent r; r.mesh = built.mesh; r.materials = { MaterialFactory::CreateLitMaterial("grass") };
+    MeshRendererComponent r; r.materials = { MaterialFactory::CreateLitMaterial("grass") };       // no mesh of its own: the chunks are drawn
     e.Add<MeshRendererComponent>(r);
     return e;
 }
@@ -1139,7 +1140,7 @@ static void TestTerrainRoundTrips()
     direct.FillNoise(4000000000u, 7.5f, 41.0f, 3);
     CHECK(t && t->heightfield && t->heightfield->At(20, 9) == direct.At(20, 9));                       // the same ground, built again
     const MeshRendererComponent* mr = back.TryGet<MeshRendererComponent>();
-    CHECK(mr && t && mr->mesh && mr->mesh == t->mesh && mr->mesh->GetVertexCount() == 33u * 17u);      // it draws the terrain's own mesh
+    CHECK(mr && !mr->mesh && t && t->chunks.size() == 1 && t->chunks[0].mesh->GetVertexCount() == 33u * 17u);   // it draws the terrain's chunks
     CHECK(mr && mr->materials.size() == 1 && mr->materials[0]);
     CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
 }
@@ -1154,8 +1155,8 @@ static void TestHeightmapTerrainRoundTrips()
     TerrainBuild built = f.bridge.BuildTerrain(s);                                       // built through the bridge, which knows the "files"
     CHECK(built.ok() && built.heightfield->Columns() == 3);
     Entity ground = f.scene.CreateEntity("ground");
-    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.mesh });
-    MeshRendererComponent mr0; mr0.mesh = built.mesh; mr0.materials = { MaterialFactory::CreateLitMaterial("grass") };
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.chunks });
+    MeshRendererComponent mr0; mr0.materials = { MaterialFactory::CreateLitMaterial("grass") };
     ground.Add<MeshRendererComponent>(mr0);
 
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
@@ -1176,8 +1177,8 @@ static void TestTerrainThatCannotBeBuilt()
     TerrainSettings s; s.source = TerrainSettings::Source::Heightmap; s.heightmap = "terrain/hills.r16"; s.columns = s.rows = 0;
     TerrainBuild built = f.bridge.BuildTerrain(s);
     Entity ground = f.scene.CreateEntity("ground");
-    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.mesh });
-    MeshRendererComponent r; r.mesh = built.mesh; ground.Add<MeshRendererComponent>(r);
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.chunks });
+    MeshRendererComponent r; ground.Add<MeshRendererComponent>(r);
     Entity other = f.AddObject("tree", { MaterialFactory::CreateLitMaterial("bark2") });
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
     CHECK(saved.warnings.empty());
@@ -1207,9 +1208,9 @@ static void TestTerrainSettingsOutOfRangeAreRepaired()
     Entity ground = f.scene.CreateEntity("ground");
     TerrainComponent t; t.settings = wild;
     TerrainBuild built = TerrainBuilder::Build(TerrainSettings{}, nullptr, nullptr);
-    t.heightfield = built.heightfield; t.mesh = built.mesh;
+    t.heightfield = built.heightfield; t.chunks = built.chunks;
     ground.Add<TerrainComponent>(t);
-    MeshRendererComponent r; r.mesh = built.mesh; ground.Add<MeshRendererComponent>(r);
+    MeshRendererComponent r; ground.Add<MeshRendererComponent>(r);
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
 
     Scene loaded;
@@ -1232,7 +1233,60 @@ static void TestTerrainWhoseMeshWasReplacedIsSavedByName()
     CHECK(Load(saved.text, loaded, f.bridge).ok);
     Entity back = loaded.FindByUuid(f.scene.GetUuid(ground));
     CHECK(back.Has<TerrainComponent>() && back.Get<MeshRendererComponent>().mesh == f.cube);
-    CHECK(back.Get<TerrainComponent>().mesh != f.cube);                                  // (the component's own mesh is not what is drawn)
+    CHECK(back.Get<TerrainComponent>().chunks.size() == 1);                              // (its chunks are built, but the chosen mesh is what is drawn)
+}
+
+static void TestSculptedTerrainRoundTrips()
+{
+    OverrideScene f;
+    TerrainDataStore& store = TerrainDataStore::Instance();
+    const uint64_t id = store.NewId();
+    Heightfield ground(33, 17, 2.0f);
+    ground.FillNoise(5, 8.0f, 20.0f, 3);
+    store.Put(id, 1, ground);
+    ground.At(4, 4) = 50.0f;
+    store.Put(id, 2, ground);                                                            // the same ground one sculpt stroke later
+
+    TerrainSettings s;
+    s.source = TerrainSettings::Source::Data; s.dataId = id; s.revision = 2; s.columns = 33; s.rows = 17; s.spacing = 2.0f;
+    Entity e = AddTerrain(f, s);
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    const std::string hex = TerrainFile::PathFor(id).substr(9, 16);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "\"data\"") == 1 && CountOf(saved.text, hex) == 1);      // the id and the revision, not the heights
+    CHECK(saved.text.size() < 4000);
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const TerrainComponent* t = loaded.FindByUuid(f.scene.GetUuid(e)).TryGet<TerrainComponent>();
+    CHECK(t && t->settings == s && t->heightfield && t->heightfield->At(4, 4) == 50.0f);
+    CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
+
+    // what Undo does: the text of an earlier stroke names the earlier revision, and the ground of that moment comes back
+    TerrainSettings earlier = s; earlier.revision = 1;
+    Entity e2 = AddTerrain(f, earlier, "earlier");
+    const auto text1 = SceneSerializer::Save(f.scene, f.bridge).text;
+    Scene undone;
+    CHECK(Load(text1, undone, f.bridge).ok);
+    const TerrainComponent* t1 = undone.FindByUuid(f.scene.GetUuid(e2)).TryGet<TerrainComponent>();
+    CHECK(t1 && t1->heightfield && t1->heightfield->At(4, 4) != 50.0f && t1->heightfield->At(4, 4) == store.Get(id, 1)->At(4, 4));
+
+    // a new session: the store is empty, the file the last save wrote is read instead
+    store.Forget(id);
+    f.bridge.files[TerrainFile::PathFor(id)] = TerrainFile::Write(ground, 2);
+    Scene reopened;
+    const auto r = Load(saved.text, reopened, f.bridge);
+    CHECK(r.ok && r.warnings.size() <= 1);
+    const TerrainComponent* t2 = reopened.FindByUuid(f.scene.GetUuid(e)).TryGet<TerrainComponent>();
+    CHECK(t2 && t2->heightfield && t2->heightfield->At(4, 4) == 50.0f);
+    CHECK(store.Has(id, 2));                                                             // and kept for the next undo
+
+    // no store, no file: the terrain is left out with a reason, the rest of the scene loads
+    store.Forget(id);
+    f.bridge.files.clear();
+    Scene lost;
+    const auto r2 = Load(saved.text, lost, f.bridge);
+    CHECK(r2.ok && HasWarning(r2.warnings, "terrain could not be built") && !lost.FindByUuid(f.scene.GetUuid(e)).Has<TerrainComponent>());
+    store.Forget(id);
 }
 
 int main()
@@ -1273,6 +1327,7 @@ int main()
         { "terrain: one that cannot be built",            TestTerrainThatCannotBeBuilt },
         { "terrain: settings out of range are repaired",  TestTerrainSettingsOutOfRangeAreRepaired },
         { "terrain: a replaced mesh is saved by name",    TestTerrainWhoseMeshWasReplacedIsSavedByName },
+        { "sculpted terrain: store, revisions, file",     TestSculptedTerrainRoundTrips },
     };
     for (const Test& t : tests)
     {

@@ -184,6 +184,34 @@ namespace DXEngine
             }
         }
 
+        // ---- terrain: one candidate per chunk in view. A chunk is its own mesh, so none of them merge; culling them one by one is the point:
+        // a terrain 2 km across is 256 chunks and the camera sees a handful.
+        for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+        {
+            if (!renderer.visible || renderer.mesh) continue;                  // a mesh set on purpose is drawn by the loop above
+            for (const TerrainChunkMesh& chunk : terrain.chunks)
+            {
+                if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
+                ++stats.objectsSubmitted;
+
+                const DirectX::BoundingSphere sphere = WorldSphere(*chunk.mesh, transform.world);
+                if (m_Config.frustumCulling && frustum.Contains(DirectX::BoundingSphere(sphere.Center, sphere.Radius * m_Config.boundsMargin)) == DISJOINT)
+                {
+                    ++stats.objectsCulled;
+                    continue;
+                }
+
+                const std::shared_ptr<Material>& material = (!renderer.materials.empty() && renderer.materials[0]) ? renderer.materials[0] : chunk.mesh->GetMaterial(0);
+                if (!material) continue;
+                const RenderQueue queue = material->GetRenderQueue();
+                if (queue != RenderQueue::Transparent && queue != RenderQueue::Opaque) continue;
+
+                const float dx = sphere.Center.x - camera.position.x, dy = sphere.Center.y - camera.position.y, dz = sphere.Center.z - camera.position.z;
+                Candidate c{ &chunk.mesh, &material, nullptr, transform.world, std::sqrt(dx * dx + dy * dy + dz * dz), 0u, renderer.receivesShadows };
+                (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
+            }
+        }
+
         std::sort(m_OpaqueScratch.begin(), m_OpaqueScratch.end(), OpaqueLess<Candidate>);
         std::sort(m_TransparentScratch.begin(), m_TransparentScratch.end(), TransparentLess<Candidate>);
 
@@ -256,6 +284,31 @@ namespace DXEngine
                 c.caster.world        = world;
                 c.caster.boneMatrices = skin.bones;
                 c.sphere              = sphere;
+                c.cull                = static_cast<int>(material->GetCullMode());
+                c.cutout              = c.caster.CutoutMaterial();
+                c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                m_CasterScratch.push_back(c);
+            }
+        }
+
+        // terrain: every chunk casts (the shadow pass culls against the light's volume with each chunk's own sphere)
+        for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+        {
+            if (!renderer.visible || !renderer.castsShadows || renderer.mesh) continue;
+            for (const TerrainChunkMesh& chunk : terrain.chunks)
+            {
+                if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
+                const std::shared_ptr<Material>& material = (!renderer.materials.empty() && renderer.materials[0]) ? renderer.materials[0] : chunk.mesh->GetMaterial(0);
+                if (!material || material->GetRenderQueue() != RenderQueue::Opaque) continue;
+
+                CasterCandidate c;
+                c.caster.mesh         = chunk.mesh.get();
+                c.caster.material     = material.get();
+                c.caster.submeshIndex = 0;
+                c.caster.world        = transform.world;
+                c.caster.boneMatrices = nullptr;
+                c.sphere              = WorldSphere(*chunk.mesh, transform.world);
+                c.sphere.Radius      *= m_Config.boundsMargin;
                 c.cull                = static_cast<int>(material->GetCullMode());
                 c.cutout              = c.caster.CutoutMaterial();
                 c.order               = static_cast<uint32_t>(m_CasterScratch.size());

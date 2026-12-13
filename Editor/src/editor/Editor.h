@@ -8,6 +8,7 @@
 #include "SceneFileController.h"
 #include "InspectorPanel.h"
 #include "RendererPanel.h"
+#include "TerrainToolsPanel.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SecondViewPanel.h"
 #include "ViewportPanel.h"
@@ -154,6 +155,7 @@ namespace DXEngine
         bool  m_ShowSecondView = false;      // View > View 2: the scene through a second camera
         bool  m_ShowRenderer  = true;
         bool  m_ShowEnvironment = true;
+        bool  m_ShowTerrainTools = true;
         bool  m_ShowStatistics = true;
         int   m_FocusInspector = 0;          // frames until the Inspector is brought to the front of a new layout
         EnvironmentSync m_EnvironmentSync;

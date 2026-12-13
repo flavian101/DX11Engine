@@ -210,10 +210,10 @@ static void TestBuildMakesTheMeshToo()
     TerrainBuild build = TerrainBuilder::Build(s, nullptr, nullptr);                 // no device: a mesh without GPU buffers
     CHECK(build.ok() && build.error.empty());
     CHECK(build.heightfield && build.heightfield->Columns() == 9 && build.heightfield->Rows() == 5);
-    CHECK(build.mesh && build.mesh->GetVertexCount() == 9u * 5u);                     // one vertex per sample
+    CHECK(build.chunks.size() == 1 && build.chunks[0].mesh && build.chunks[0].mesh->GetVertexCount() == 9u * 5u);     // one chunk, one vertex per sample
 
     TerrainBuild missing = TerrainBuilder::Build(FromPicture("nowhere.r16"), ReaderOf(Files{}), nullptr);
-    CHECK(!missing.ok() && !missing.heightfield && !missing.mesh && !missing.error.empty());
+    CHECK(!missing.ok() && !missing.heightfield && missing.chunks.empty() && !missing.error.empty());
 }
 
 static void TestCreateTerrainFromSettings()
@@ -227,8 +227,8 @@ static void TestCreateTerrainFromSettings()
     CHECK(ground && error.empty());
     const TerrainComponent* t = ground ? ground.TryGet<TerrainComponent>() : nullptr;
     const MeshRendererComponent* r = ground ? ground.TryGet<MeshRendererComponent>() : nullptr;
-    CHECK(t && t->settings == s && t->heightfield && t->heightfield->Columns() == 17 && t->mesh);
-    CHECK(r && r->mesh == t->mesh && r->materials.size() == 1 && r->materials[0] == grass);          // it draws its own mesh, with the material given
+    CHECK(t && t->settings == s && t->heightfield && t->heightfield->Columns() == 17 && !t->chunks.empty());
+    CHECK(r && !r->mesh && r->materials.size() == 1 && r->materials[0] == grass);                     // its chunks are drawn, with the material given
 
     // settings out of range are repaired, and what is stored is what was built
     TerrainSettings wild; wild.columns = 99999; wild.rows = 3;
@@ -252,18 +252,18 @@ static void TestSetTerrainRebuildsInPlace()
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "Ground", a, grass);
     auto& renderer = ground.Get<MeshRendererComponent>();
     renderer.castsShadows = false;                                  // a choice the user made: it must survive a rebuild
-    const auto oldMesh = ground.Get<TerrainComponent>().mesh;
+    const auto oldChunks = ground.Get<TerrainComponent>().chunks;
     const auto oldField = ground.Get<TerrainComponent>().heightfield;
 
     TerrainSettings b = a; b.seed = 2; b.columns = 17; b.rows = 17;
     CHECK(SceneFactory::SetTerrain(ground, b, TerrainBuilder::Build(b, nullptr, nullptr)));
     const TerrainComponent& t = ground.Get<TerrainComponent>();
-    CHECK(t.settings == b && t.heightfield != oldField && t.mesh != oldMesh && t.heightfield->Columns() == 17);
-    CHECK(renderer.mesh == t.mesh);                                 // it draws the NEW ground ...
+    CHECK(t.settings == b && t.heightfield != oldField && !t.chunks.empty() && t.chunks[0].mesh != oldChunks[0].mesh && t.heightfield->Columns() == 17);
+    CHECK(!renderer.mesh && t.chunks.size() == 1);                  // it draws the NEW ground (its chunks) ...
     CHECK(renderer.materials.size() == 1 && renderer.materials[0] == grass && !renderer.castsShadows);   // ... with what it had
 
     // a mesh the user chose on purpose is not taken away
-    auto chosen = TerrainBuilder::Build(a, nullptr, nullptr).mesh;
+    auto chosen = TerrainBuilder::Build(a, nullptr, nullptr).chunks[0].mesh;
     renderer.mesh = chosen;
     TerrainSettings c = b; c.seed = 3;
     CHECK(SceneFactory::SetTerrain(ground, c, TerrainBuilder::Build(c, nullptr, nullptr)));

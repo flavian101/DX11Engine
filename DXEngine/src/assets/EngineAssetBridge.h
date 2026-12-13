@@ -57,6 +57,7 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> ResolveTexture(const std::string& name, TextureSlot slot) override;
         std::shared_ptr<ModelAsset> ResolveModel(const std::string& name) override;
         TerrainBuild BuildTerrain(const TerrainSettings& settings) override;
+        bool SaveTerrainData(const TerrainSettings& settings, std::string* error) override;
 
         // The textures of the scene's materials are remembered under the names saving would give them: loading the same names
         // afterwards returns those textures, and a file the scene already shows (the 8k moon) is not decoded again. (A scene

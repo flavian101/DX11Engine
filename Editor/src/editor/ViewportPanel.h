@@ -2,6 +2,8 @@
 #include "EditorContext.h"
 #include "ViewportMath.h"
 #include "imgui.h"
+#include "scene/TerrainEditing.h"
+#include <memory>
 
 namespace DXEngine
 {
@@ -20,6 +22,8 @@ namespace DXEngine
     //   middle button     fly the camera (handled by Application: cursor capture); WASD move
     //   Q W E R           select / move / rotate / scale tool          (while the viewport has focus, not flying)
     //   F                 bring the selection into view
+    //   T                 terrain sculpt tools on / off (a terrain is selected); 1 2 3 4 pick Raise / Lower / Smooth / Flatten, [ ] change the
+    //                     brush size. While they are on, left drag sculpts the selected terrain instead of selecting (see TerrainEditing)
     //   Del, Ctrl+D       delete, duplicate the selection (a selected parent takes its selected children along: nothing twice)
     // The tool buttons live in the toolbar (EditorChrome); the viewport itself stays clean: the picture, the outline, the gizmo
     // and, while flying, the camera speed.
@@ -45,6 +49,10 @@ namespace DXEngine
         void DrawSelectionOutline(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH);
         void HandleShortcuts(EditorContext& ctx);
         void DrawFlyHud(EditorContext& ctx, float imageX, float imageY, float imageW);
+        // The brush: where the mouse touches the selected terrain, the ring drawn there and the stroke under the left button. True when it
+        // owns the mouse this frame (the viewport then does no picking and no box).
+        bool HandleTerrainBrush(EditorContext& ctx, Entity terrain, float imageX, float imageY, float imageW, float imageH);
+        void EndStroke(EditorContext& ctx);
         void FinishClickOrBox(EditorContext& ctx, const ImVec2& mouse, float imageX, float imageY, float imageW, float imageH);
 
         ViewportMath::Size m_Size;
@@ -52,6 +60,7 @@ namespace DXEngine
 
         // a left press in the picture is a click (pick) or the start of a box; which one is known when the button is released
         bool   m_Pressing = false;
+        std::unique_ptr<TerrainEditing::Stroke> m_Stroke;     // the sculpt stroke under the left button, while there is one
         bool   m_Boxing = false;                     // the mouse moved far enough from the press: it is a box
         ImVec2 m_PressPos;
     };

@@ -151,11 +151,17 @@ assets.
   file path or `cube:<six paths>`. Paths are stored relative to the project root (`ProjectRoot`, the working directory once the application has entered it) with `/`, so a scene moves
   between machines with its assets. A name a file could never honestly make (a sphere with a million segments) is refused when read.
   A model's material EDITED in the editor is saved as "that model's material": the model's own values come back on load (known limit).
-* **A terrain is its SETTINGS** (`TerrainComponent`, `TerrainSettings`): source (`noise` or `heightmap`), grid, noise numbers, heightmap file name,
-  base height and scale. The ground (`Heightfield`) and the mesh are not stored: `IAssetBridge::BuildTerrain` builds them when the scene is
-  loaded, so the same file gives the same ground. The entity's mesh renderer writes `"terrainMesh": true` when it draws that mesh (a mesh the
-  user swapped in is saved by name as usual). Settings out of range are repaired with a warning; a terrain that cannot be built (a missing
-  heightmap) is left out with a warning and the rest of the scene loads.
+* **A terrain is its SETTINGS** (`TerrainComponent`, `TerrainSettings`): source (`noise`, `heightmap` or `data`), grid, noise numbers, heightmap file
+  name, base height and scale, `chunkCells` (written only when it is not 64). The ground (`Heightfield`) and the chunk meshes are not stored:
+  `IAssetBridge::BuildTerrain` builds them when the scene is loaded, so the same file gives the same ground. The entity's mesh renderer has no mesh of its
+  own and writes `"terrainMesh": true` (the chunks are drawn; a mesh the user swapped in is saved by name as usual and drawn instead). Settings out of range
+  are repaired with a warning; a terrain that cannot be built (a missing heightmap) is left out with a warning and the rest of the scene loads.
+  **Sculpted terrain** (`"source": "data"`): hand-painted ground has no numbers to rebuild it from, so the scene stores `"dataId"` (16 hex digits: a JSON
+  number cannot hold 64 bits) and `"revision"`. The heights live in `TerrainDataStore` (memory, one immutable `Heightfield` per id + revision; tiles are
+  shared between versions, so a stroke costs the tiles it touched) and in the project file `terrains/<dataId>.terrain` (`TerrainFile`: a 24-byte header, then
+  32-bit floats), written by **File > Save** before the scene text (`IAssetBridge::SaveTerrainData`; a failure stops the save with the old scene intact) and
+  read when a scene is opened in a new session. Undo, redo and a play session need nothing more than the text: it names a revision and the store has it
+  (the newest 300 are kept, undo keeps 128). Old `.terrain` files of a deleted terrain are not cleaned up (known limit).
 * **The environment** (`SceneEnvironment`, the sky and lighting recipe) is an optional `"environment"` object: `sky` (`{"type": "procedural",
   "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}`, `{"type": "image", "path"}` or `{"type": "cube", "faces": [six paths]}`,
   the last two with an optional `ldrBoost`; absent = no sky), `ambientColor`,
@@ -485,11 +491,10 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   5. *Done in code and tests (GPU check pending):* terrains are saved. `TerrainComponent` holds `TerrainSettings` (noise, or a 16-bit heightmap: a PNG or a raw
      `.r16` / `.raw`); the scene file stores only those numbers and loading builds the ground and its mesh again (`TerrainBuilder`, through the asset
      bridge, so a heightmap path is read from the project). The mesh renderer of a terrain says `"terrainMesh": true` instead of naming a mesh. Editor:
-     Create > Terrain, a Terrain section in the Inspector (edit a draft, Apply rebuilds). Limits: one mesh holds up to 1025 x 1025 samples; a bigger
-     ground needs chunks: the layout is built (`TerrainChunks::Split`: windows on the one Heightfield that share their border samples,
+     Create > Terrain, a Terrain section in the Inspector (edit a draft, Apply rebuilds). Limits: up to 1025 x 1025 samples per terrain (a bigger world is several terrains side by side); the ground is drawn in chunks (see T1 below): the layout is built (`TerrainChunks::Split`: windows on the one Heightfield that share their border samples,
      each with its lowest and highest height; run natively), each chunk has its own mesh in the terrain's space
      (`TerrainBuilder::BuildChunkMeshes`: positions, UVs, normals and tangents come from the whole ground, so a shared border is the same vertex in both
-     chunks; run natively, ASan/UBSan). Not done: drawing and culling the chunks, the chunk-size setting, saving it, the editor. The picture's top is +z and its left -x. Trees scattered earlier are separate objects and do not follow a rebuild.
+     chunks; run natively, ASan/UBSan). *Since T1 (below) the chunks are drawn, culled, saved and edited.* The picture's top is +z and its left -x. Trees scattered earlier are separate objects and do not follow a rebuild.
   6. A player: `CameraComponent` (D4), a character that walks on `Heightfield::HeightAt`, collision with trunks.
   7. Hand-made pieces (ruins, bridges, a bonfire) imported as models and placed in the editor: the terrain is the ground, not the level.
 * *Exit:* `Game` opens, you fly over hills; every tree's foot touches the ground, none stands on a steep slope, the camera never goes
@@ -523,6 +528,34 @@ needs the one before it):
   colour, a material value), a clip asset, a timeline panel in the editor to record and scrub; the scene's own animation, not only bones.
 * A4 (not done): **animation events** (a callback at a time in a clip: a footstep, a hit frame) and root motion.
 
+### Terrain and world building (its own series, T1 to T4)
+
+The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:
+
+* T1 (done; **tests run natively for the data / maths, GPU / editor check pending**): **sculpting.**
+  * *Data.* `Heightfield` keeps its heights in 64 x 64 tiles shared between copies (copy on write): a copy of a ground is a few pointers, a write splits
+    one tile. (Read through a `const Heightfield&`: writing through a non-const one detaches the tile it reads.) `TerrainDataStore` (versions by id +
+    revision, never reuses a revision after an undo, keeps the newest 300), `TerrainFile` (the `.terrain` format, refuses cut, foreign, newer and
+    absurd files, turns a NaN height into 0). Test: `terrain_sculpt_tests`.
+  * *Drawing.* A terrain is drawn as its chunks (`TerrainComponent::chunks`, 64 cells wide by default, `chunkCells` 4 to 256): `SceneExtraction` culls each
+    chunk against the frustum (and the light's volume for shadows), so a 2 km ground is 256 meshes of which the camera sees a handful. Entity bounds and
+    picking use the ground itself (`TerrainRaycast`: a ray marched in half-sample steps, then bisected), not 256 meshes' triangles. Tests: `render_tests`
+    (`TestTerrainIsDrawnChunkByChunk`), `picking_tests`.
+  * *Tools.* `TerrainSculpt`: Raise, Lower, Smooth (reads the ground as it was before the stamp: no order effects), Flatten (to the height under the first
+    point of the stroke); a brush has a radius, a strength and a hardness; a stroke fills the mouse path with stamps a quarter radius apart and shares the
+    frame's time between them, so the result does not depend on the frame rate (test). `TerrainEditing::Stroke`: the first stroke turns a noise or
+    heightmap terrain into sculpted data, gives a duplicate its own data id (it forks; the original is untouched), rebuilds only the chunks that have a changed
+    sample or sit next to one, and publishes a revision when the mouse is released: ONE undo step per stroke. Test: `terrain_edit_tests`.
+  * *Editor.* A **Terrain** window (create a flat or hilly terrain of 256 m to 4 km; tool, brush), key **T** toggles the tools with a terrain selected,
+    **1 2 3 4** choose the tool, **[ ]** the brush size; the viewport draws the brush on the ground (the edge and where full strength ends) and left drag sculpts
+    instead of selecting while it is on. The Inspector's Terrain section shows a sculpted ground's grid and version (its size cannot be edited) and has the chunk size.
+* T2 (not done): **several textures.** Splat layers painted per sample (up to 8: two RGBA8 weight maps), albedo + normal per layer with its own tiling, a
+  terrain shader that blends them, a paint tool and a layer list in the Terrain window. Needs GPU checking: the first step that does.
+* T3 (not done): **fog.** Distance + height fog as a scene setting (colour, or the sky's horizon colour so it follows the time of day; density, height falloff,
+  start distance, sun in-scatter), applied in every shader that draws into the HDR target. The old hack was removed in A3 because nothing could switch it on.
+* T4 (not done): terrain level of detail (far chunks with fewer vertices), foliage / rock scatter as a brush, water planes, holes (caves), heightmap
+  export, stitching neighbouring terrains.
+
 ## 5. Verification status
 
 * GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render
@@ -536,6 +569,12 @@ needs the one before it):
 * P6 (forest): `heightfield_tests` and `terrain_scatter_tests` were run natively on Linux; `Mesh`, `MeshResource`, `SceneFactory`,
   `ForestScene.cpp` and `GameApp.cpp` were syntax-checked with MinGW (`-fsyntax-only`). Nothing of it has been built with MSVC or run
   on a GPU: build `Game`, fly around, and look at the trees' feet, the slopes and the shadows first.
+* T1 (terrain sculpting): `terrain_sculpt_tests` (tiles, store, file, brush, raycast, which chunks an edit touches), `heightfield_tests`, `terrain_chunks_tests` and
+  `terrain_scatter_tests` were run natively on Linux. Everything that needs `Mesh` / `Scene` / ImGui (`TerrainEditing`, `SceneExtraction`, `ScenePicking`, the serializer, the
+  bridge, the Terrain window, the viewport brush, the Inspector) was compile-checked with MinGW, and `terrain_edit_tests`, `terrain_tests`, `scene_serializer_tests`,
+  `render_tests`, `picking_tests` were written and type-checked but **not run** (they need the D3D headers): run `ctest` first. **Never run:** sculpt a real terrain (does a stroke
+  feel right at 60 fps with the brush at 40 m? do the chunk borders stay seamless while sculpting?), Ctrl+Z after a stroke, Save, close, reopen (`terrains/<id>.terrain` next to the
+  working directory), Play and Stop on a sculpted scene, the brush ring on steep ground, the old noise terrain of an existing scene (it must look and shadow as before).
 * **Never executed on a real GPU or window** (check by running the Editor): File > Save / Open / New on the real starting scene (the sky's six faces,
   the 8k moon, an imported model with its animator; Save As in a folder that does not exist yet; "unsaved changes"), the Windows file dialogs, multi-selection in the real editor (Ctrl / Shift click in the hierarchy and the viewport, a box drag, Ctrl+A, the gizmo moving a group, Delete / Duplicate / drag on several, the status bar count; whether a box drag over a crowded scene feels right and whether the primary's outline is easy to tell from the others), undo / redo in the real editor (Ctrl+Z / Ctrl+Y and the Edit menu after a drag of a value, a gizmo drag, a create, a delete, a duplicate, a reparent, adding a component; one step per gesture; the selection and the expanded rows after an undo; how long a step takes with the stress test on), the Editor and the Game started from another folder (a shortcut, a terminal: `ProjectRoot` + `Main.h`), the Editor reopening the last scene on the next start (and the demo scene when that file is deleted),
   the new `Renderer` / `RenderView` path (main view

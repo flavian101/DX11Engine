@@ -64,6 +64,18 @@ namespace DXEngine
             none.error = "this bridge cannot build terrain";
             return none;
         }
+
+        // Writes the heights of a SCULPTED terrain (TerrainSettings::Source::Data) to the project, where BuildTerrain reads them back in a
+        // new session ("terrains/<id>.terrain"). The scene text only names them (id + revision), so a save must call this for every sculpted
+        // terrain BEFORE it writes the scene: a scene file without its ground is a scene with a hole. True when the file is there (or the
+        // settings are not sculpted data: nothing to write); false with 'error' when it could not be written. A bridge with no project
+        // folder to write to says so.
+        virtual bool SaveTerrainData(const TerrainSettings& settings, std::string* error)
+        {
+            if (settings.source != TerrainSettings::Source::Data) return true;
+            if (error) *error = "this bridge cannot save terrain data";
+            return false;
+        }
     };
 
     // ==================================================================

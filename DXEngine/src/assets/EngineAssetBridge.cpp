@@ -3,6 +3,7 @@
 #include "assets/model/ModelAsset.h"
 #include "scene/Scene.h"
 #include "scene/TerrainBuilder.h"
+#include "scene/TerrainData.h"
 #include "RHI/GraphicsDevice.h"
 #include "AssetNames.h"
 #include "resources/texture/ImageLoader.h"
@@ -205,5 +206,21 @@ namespace DXEngine
         TerrainBuild built = TerrainBuilder::Build(settings, read, m_Device);
         if (!built.ok()) m_Log.Warning("scene: the terrain could not be built: " + built.error);
         return built;
+    }
+
+    bool EngineAssetBridge::SaveTerrainData(const TerrainSettings& settings, std::string* error)
+    {
+        if (settings.source != TerrainSettings::Source::Data) return true;
+        const auto ground = TerrainDataStore::Instance().Get(settings.dataId, settings.revision);
+        if (!ground)
+        {
+            if (error) *error = "the sculpted ground (version " + std::to_string(settings.revision) + ") is no longer in memory";
+            return false;
+        }
+
+        const std::string file = AssetNames::FromStoredPath(TerrainFile::PathFor(settings.dataId), m_Root);
+        uint32_t onDisk = 0;
+        if (TerrainBuilder::PeekTerrainRevision(file, onDisk) && onDisk == settings.revision) return true;     // already this version: do not write 4 MB again
+        return TerrainBuilder::WriteFile(file, TerrainFile::Write(*ground, settings.revision), error);
     }
 }

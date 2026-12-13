@@ -1,6 +1,8 @@
 #include "dxpch.h"
 #include "ScenePicking.h"
 #include "Ray.h"
+#include "Heightfield.h"
+#include "TerrainRaycast.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
@@ -229,6 +231,24 @@ namespace DXEngine
                 {
                     best.entity = scene.Wrap(c.entity);
                     best.distance = hit;
+                }
+            }
+
+            // ---- 3. terrain: the ground is tested as a surface (its heights), not as the triangles of 256 chunk meshes. A terrain with a
+            // mesh of its own set on purpose was handled above.
+            for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+            {
+                if (!renderer.visible || renderer.mesh || !terrain.heightfield) continue;
+                XMVECTOR determinant;
+                const XMMATRIX inverse = XMMatrixInverse(&determinant, transform.World());
+                if (std::fabs(XMVectorGetX(determinant)) < 1e-18f) continue;
+                const XMVECTOR o = XMVector3Transform(worldRay.Origin, inverse), d = XMVector3TransformNormal(direction, inverse);
+                float t;
+                if (TerrainRaycast::Cast(*terrain.heightfield, XMVectorGetX(o), XMVectorGetY(o), XMVectorGetZ(o),
+                                         XMVectorGetX(d), XMVectorGetY(d), XMVectorGetZ(d), best.distance, t) && t < best.distance)
+                {
+                    best.entity = scene.Wrap(entity);
+                    best.distance = t;
                 }
             }
             return best;

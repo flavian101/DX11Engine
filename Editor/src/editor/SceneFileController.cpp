@@ -1,7 +1,9 @@
 #include "dxpch.h"
 #include "SceneFileController.h"
 #include "SceneIO.h"
+#include "scene/TerrainData.h"
 #include "scene/TransformSystem.h"
+#include <set>
 #include "imgui.h"
 #include <filesystem>
 
@@ -80,6 +82,7 @@ namespace DXEngine
         if (action == Action::New)
         {
             ctx.scene->Clear();
+            TerrainDataStore::Instance().Clear();                // nothing names the old scene's sculpted grounds any more
             ctx.selection.Clear();
             m_Path.clear();
             m_OpenedWithProblems = false;
@@ -106,6 +109,14 @@ namespace DXEngine
         if (!m_Hooks.makeBridge) return false;
         auto bridge = m_Hooks.makeBridge();
         if (!bridge) return false;
+
+        // Sculpted ground first: the scene text only names it ("this data, version 7"), so the heights must be in the project before
+        // the file that points at them. A failure here stops the save with the old scene file intact.
+        for (auto [id, terrain] : ctx.scene->Registry().view<TerrainComponent>().each())
+        {
+            std::string why;
+            if (!bridge->SaveTerrainData(terrain.settings, &why)) { Report("save failed: the terrain's ground could not be saved: " + why + " (the scene file was not replaced)", true); return false; }
+        }
 
         const SceneSerializer::SaveResult saved = SceneSerializer::Save(*ctx.scene, *bridge);
 
@@ -147,6 +158,13 @@ namespace DXEngine
 
         for (const std::string& w : r.warnings) Report("open: " + w, true);
         m_OpenedWithProblems = !r.warnings.empty();
+        {
+            // only what the opened scene names can be asked for again (undo history starts over): the rest of the sculpted grounds go
+            std::set<uint64_t> named;
+            for (auto [id, terrain] : ctx.scene->Registry().view<TerrainComponent>().each())
+                if (terrain.settings.source == TerrainSettings::Source::Data) named.insert(terrain.settings.dataId);
+            TerrainDataStore::Instance().RetainOnly(named);
+        }
         ctx.selection.Clear();                                                          // its entity is not in the loaded scene
         TransformSystem::Update(*ctx.scene);                                            // world matrices are not saved
         m_Path = path;

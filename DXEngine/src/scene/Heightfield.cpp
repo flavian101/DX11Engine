@@ -31,9 +31,64 @@ namespace DXEngine
     }
 
     Heightfield::Heightfield(uint32_t columns, uint32_t rows, float spacing)
-        : m_Columns(std::max(columns, 2u)), m_Rows(std::max(rows, 2u)), m_Spacing(spacing > 0.0f ? spacing : 1.0f),
-          m_Heights(static_cast<size_t>(m_Columns) * m_Rows, 0.0f)
+        : m_Columns(std::max(columns, 2u)), m_Rows(std::max(rows, 2u)), m_Spacing(spacing > 0.0f ? spacing : 1.0f)
     {
+        m_TilesX = (m_Columns + kTile - 1) / kTile;
+        m_TilesY = (m_Rows + kTile - 1) / kTile;
+        m_Tiles.resize(static_cast<size_t>(m_TilesX) * m_TilesY);
+        // A new ground is flat: every tile starts as the one shared zero tile, so a fresh 4097 x 4097 ground costs one tile until it is written.
+        const auto zero = std::make_shared<Tile>();
+        for (auto& tile : m_Tiles) tile = zero;
+    }
+
+    uint32_t Heightfield::PrivateTileCount() const
+    {
+        uint32_t count = 0;
+        for (const auto& tile : m_Tiles) if (tile.use_count() == 1) ++count;
+        return count;
+    }
+
+    bool Heightfield::SharesTileWith(const Heightfield& other, uint32_t column, uint32_t row) const
+    {
+        if (column >= m_Columns || row >= m_Rows || column >= other.m_Columns || row >= other.m_Rows) return false;
+        const size_t a = (row / kTile) * m_TilesX + column / kTile;
+        const size_t b = (row / kTile) * other.m_TilesX + column / kTile;
+        return m_Tiles[a] == other.m_Tiles[b];
+    }
+
+    void Heightfield::CopyOut(std::vector<float>& out) const
+    {
+        out.resize(static_cast<size_t>(m_Columns) * m_Rows);
+        for (uint32_t row = 0; row < m_Rows; ++row)
+            for (uint32_t column = 0; column < m_Columns; ++column)
+                out[static_cast<size_t>(row) * m_Columns + column] = At(column, row);
+    }
+
+    void Heightfield::CopyIn(const float* heights)
+    {
+        if (!heights) return;
+        for (uint32_t row = 0; row < m_Rows; ++row)
+            for (uint32_t column = 0; column < m_Columns; ++column)
+            {
+                const float v = heights[static_cast<size_t>(row) * m_Columns + column];
+                if (static_cast<const Heightfield&>(*this).At(column, row) != v) At(column, row) = v;     // an untouched tile stays shared
+            }
+    }
+
+    void Heightfield::RangeIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1, float& lowest, float& highest) const
+    {
+        lowest = highest = 0.0f;
+        column1 = std::min(column1, m_Columns - 1);
+        row1 = std::min(row1, m_Rows - 1);
+        if (column0 > column1 || row0 > row1) return;
+        lowest = highest = At(column0, row0);
+        for (uint32_t row = row0; row <= row1; ++row)
+            for (uint32_t column = column0; column <= column1; ++column)
+            {
+                const float v = At(column, row);
+                lowest = std::min(lowest, v);
+                highest = std::max(highest, v);
+            }
     }
 
     float Heightfield::HeightAt(float x, float z) const

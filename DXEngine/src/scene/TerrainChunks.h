@@ -1,10 +1,12 @@
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace DXEngine
 {
     class Heightfield;
+    class Mesh;
 
     // ==================================================================
     // A terrain too big for one mesh is cut into CHUNKS: square pieces of the height grid, each of which becomes its own mesh.
@@ -25,6 +27,13 @@ namespace DXEngine
         float    minHeight = 0.0f, maxHeight = 0.0f;   // over every sample of the chunk, edges included
     };
 
+    // A chunk and the mesh drawn for it: what a terrain entity holds (TerrainComponent::chunks) and the extraction culls one by one.
+    struct TerrainChunkMesh
+    {
+        TerrainChunk chunk;
+        std::shared_ptr<Mesh> mesh;
+    };
+
     namespace TerrainChunks
     {
         // How many CELLS (not samples) one chunk is wide. 64 cells = 65 x 65 = 4225 vertices: small enough to cull and to rebuild
@@ -40,6 +49,14 @@ namespace DXEngine
         // How many chunks it takes to cover a row (or column) of 'samples' samples: the last one is smaller when the cells do not
         // divide evenly. Always at least 1.
         uint32_t CountAlong(uint32_t samples, uint32_t chunkCells);
+
+        // The indices (into Split's result) of every chunk that has a sample in the rectangle of samples [column0, column1] x [row0, row1]
+        // (clipped to the ground). A sample on a shared border is in two chunks and both are listed. To redraw after an edit pass the
+        // edited rectangle grown by one sample: a normal looks at its neighbours, so the sample next to an edit changed too.
+        std::vector<uint32_t> Touching(const Heightfield& ground, uint32_t chunkCells, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1);
+
+        // The chunk 'index' of Split(ground, chunkCells), computed alone (not the whole list): used to rebuild one chunk after an edit.
+        TerrainChunk Describe(const Heightfield& ground, uint32_t chunkCells, uint32_t index);
 
         // Every chunk of 'ground', row by row from the (-x, -z) corner: chunk (ix, iz) is at index iz * CountAlong(columns) + ix.
         std::vector<TerrainChunk> Split(const Heightfield& ground, uint32_t chunkCells);

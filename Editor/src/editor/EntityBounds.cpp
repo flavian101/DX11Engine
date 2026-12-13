@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "EntityBounds.h"
 #include "resources/mesh/Mesh.h"
+#include "scene/Heightfield.h"
 #include "ViewportMath.h"
 
 namespace DXEngine
@@ -16,10 +17,23 @@ namespace DXEngine
         out.center = t.WorldPosition();
 
         const MeshRendererComponent* mr = entity.TryGet<MeshRendererComponent>();
-        if (!mr || !mr->mesh)
+        const TerrainComponent* terrain = entity.TryGet<TerrainComponent>();
+        const bool drawsChunks = terrain && terrain->heightfield && (!mr || !mr->mesh);
+        if (!drawsChunks && (!mr || !mr->mesh))
             return out;                           // no mesh: a marker at the position
 
-        const BoundingBox& box = mr->mesh->GetBoundingBox();
+        BoundingBox terrainBox;
+        if (drawsChunks)
+        {
+            // the ground's own box: its extent in x / z, and the lowest and highest chunk in y
+            const Heightfield& ground = *terrain->heightfield;
+            float lowest = 0.0f, highest = 0.0f;
+            ground.RangeIn(0, 0, ground.Columns() - 1, ground.Rows() - 1, lowest, highest);
+            if (highest - lowest < 0.1f) highest = lowest + 0.1f;                // a flat ground still has a box to select
+            terrainBox.min = XMFLOAT3(-ground.Width() * 0.5f, lowest, -ground.Depth() * 0.5f);
+            terrainBox.max = XMFLOAT3(ground.Width() * 0.5f, highest, ground.Depth() * 0.5f);
+        }
+        const BoundingBox& box = drawsChunks ? terrainBox : mr->mesh->GetBoundingBox();
         const XMMATRIX world = t.World();
         XMVECTOR sum = XMVectorZero();
         for (int i = 0; i < 8; ++i)

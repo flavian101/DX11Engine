@@ -55,8 +55,9 @@ namespace DXEngine
                 if (error) *error = built.error;
                 return Entity{};
             }
-            Entity entity = CreateMesh(scene, name, built.mesh, std::move(material));
-            entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, built.mesh });
+            // the renderer has no mesh of its own: the terrain is drawn from its chunks, and the renderer carries the material and flags
+            Entity entity = CreateMesh(scene, name, nullptr, std::move(material));
+            entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks) });
             return entity;
         }
 
@@ -66,13 +67,11 @@ namespace DXEngine
             TerrainComponent* terrain = entity.TryGet<TerrainComponent>();
             if (!terrain) return false;
 
-            MeshRendererComponent* renderer = entity.TryGet<MeshRendererComponent>();
-            const bool drewTheTerrain = renderer && renderer->mesh == terrain->mesh;       // before the component forgets its old mesh
+            // the mesh renderer keeps its materials and flags (and a mesh someone put there on purpose: then that is drawn, not the chunks)
             terrain->settings = settings;
             terrain->settings.Sanitize();
             terrain->heightfield = build.heightfield;
-            terrain->mesh = build.mesh;
-            if (drewTheTerrain) renderer->mesh = build.mesh;
+            terrain->chunks = build.chunks;
             return true;
         }
 

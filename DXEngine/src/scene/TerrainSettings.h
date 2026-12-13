@@ -2,11 +2,12 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
+#include "TerrainChunks.h"
 
 namespace DXEngine
 {
     class Heightfield;
-    class Mesh;
 
     // ==================================================================
     // TerrainSettings: everything that makes a terrain, as plain data. A scene file stores THIS, not the ground itself: the
@@ -14,17 +15,21 @@ namespace DXEngine
     // heightmap file name) instead of a mesh nothing can name. Change a number, build again: the same settings always give the
     // same ground, on every machine.
     //
-    // Two sources of ground:
+    // Three sources of ground:
     //   Noise      rolling hills from a seed (Heightfield::FillNoise).
     //   Heightmap  a picture of the ground (Heightfield::FillFromGrid16): a 16-bit PNG, or a raw .r16 file (what terrain tools
     //              export). 16 bits, because 8 bits are 256 steps: over a 50 m hill that is 20 cm terraces.
+    //   Data       ground SCULPTED by hand: no numbers rebuild it, so the heights are kept as data (TerrainData.h) under 'dataId', one
+    //              version per 'revision'. The scene stores the two numbers; the heights live in the TerrainDataStore and in the
+    //              project's "terrains/<id>.terrain" file. Sculpting a Noise or Heightmap terrain turns it into Data.
     // ==================================================================
     struct TerrainSettings
     {
-        enum class Source { Noise, Heightmap };
+        enum class Source { Noise, Heightmap, Data };
 
-        // Limits, so a typo cannot ask for a terrain that never finishes building or does not fit in memory. One mesh holds up
-        // to 1025 x 1025 samples (about a million vertices, two million triangles); a bigger ground needs it split into chunks.
+        // Limits, so a typo cannot ask for a terrain that never finishes building or does not fit in memory. The ground is drawn in
+        // chunks (TerrainChunks) and only the chunks in view are drawn. 1025 x 1025 samples is a million vertices (about 100 MB of
+        // meshes) and 256 chunks: 2 km a side at 2 m spacing, 4 km at 4 m. A bigger WORLD is several terrains side by side.
         static constexpr uint32_t kMinSamples = 2;
         static constexpr uint32_t kMaxSamples = 1025;
 
@@ -47,6 +52,13 @@ namespace DXEngine
         float    baseHeight  = 0.0f;     // black, in metres
         float    heightScale = 50.0f;    // white minus black, in metres
 
+        // Source::Data: which sculpted ground, and which version of it (0 = none yet). See TerrainDataStore.
+        uint64_t dataId   = 0;
+        uint32_t revision = 0;
+
+        // How many cells one drawn chunk is wide (TerrainChunks::ClampCells brings it inside its limits).
+        uint32_t chunkCells = 64;
+
         // Brings every value into the range the rest of the engine relies on (finite, inside the limits). True when something
         // had to change. 0 columns / rows mean "from the heightmap" and are only kept for that source.
         bool Sanitize();
@@ -55,19 +67,20 @@ namespace DXEngine
         {
             return source == o.source && columns == o.columns && rows == o.rows && spacing == o.spacing && uvRepeat == o.uvRepeat
                 && seed == o.seed && amplitude == o.amplitude && featureSize == o.featureSize && octaves == o.octaves
-                && heightmap == o.heightmap && baseHeight == o.baseHeight && heightScale == o.heightScale;
+                && heightmap == o.heightmap && baseHeight == o.baseHeight && heightScale == o.heightScale
+                && dataId == o.dataId && revision == o.revision && chunkCells == o.chunkCells;
         }
         bool operator!=(const TerrainSettings& o) const { return !(*this == o); }
     };
 
-    // What building a terrain gives: the ground as data (gameplay asks it for heights, scatter places trees on it) and the mesh
-    // made from the same data. 'error' says why there is nothing when it could not be built.
+    // What building a terrain gives: the ground as data (gameplay asks it for heights, scatter places trees on it) and the chunk
+    // meshes made from the same data. 'error' says why there is nothing when it could not be built.
     struct TerrainBuild
     {
-        std::shared_ptr<Heightfield> heightfield;
-        std::shared_ptr<Mesh>        mesh;
-        std::string                  error;
+        std::shared_ptr<Heightfield>  heightfield;
+        std::vector<TerrainChunkMesh> chunks;       // every chunk of the ground, row by row (TerrainChunks::Split order)
+        std::string                   error;
 
-        bool ok() const { return heightfield != nullptr && mesh != nullptr; }
+        bool ok() const { return heightfield != nullptr && !chunks.empty(); }
     };
 }

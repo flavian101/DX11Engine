@@ -25,6 +25,13 @@ namespace DXEngine
         // Reads a file exactly as named (relative to the working directory). A FileReader for code that has no project root.
         bool ReadFile(const std::string& path, std::vector<uint8_t>& bytes);
 
+        // Writes a file exactly as named, creating its folder. It writes "<path>.tmp" first and only when that is complete replaces the
+        // target, so a crash or a full disk costs the new file, never the old one. False (with 'error') when it fails.
+        bool WriteFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error);
+
+        // The 24-byte header of a file written by TerrainFile::Write: false when there is no such file or it is not ours.
+        bool PeekTerrainRevision(const std::string& path, uint32_t& revision);
+
         // A heightmap picture. Raw ".r16" / ".raw" (16-bit little endian, square: what terrain tools export) is read here; every
         // other name is an image file (PNG ...) and goes through ImageDecode::DecodeGray16Memory.
         struct Heightmap
@@ -38,17 +45,13 @@ namespace DXEngine
         // be built: no heightmap named, a file that cannot be read or decoded, a picture smaller than 2 x 2.
         std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error);
 
-        // The ground and its mesh. 'device' may be null (a mesh with no GPU buffers: what tests use).
+        // The ground and its chunk meshes (settings.chunkCells wide). 'device' may be null (meshes with no GPU buffers: what tests use).
         TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // A ground cut into chunks (TerrainChunks::Split) with one mesh per chunk. Together the meshes cover exactly the ground that
         // Mesh::CreateTerrain would draw as one, with no overlap and, because neighbours build their shared border from the same
         // numbers, no seam. 'device' may be null.
-        struct ChunkMesh
-        {
-            TerrainChunk chunk;
-            std::shared_ptr<Mesh> mesh;
-        };
+        using ChunkMesh = TerrainChunkMesh;
         std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
                                                 const std::shared_ptr<RHI::IGraphicsDevice>& device);
     }

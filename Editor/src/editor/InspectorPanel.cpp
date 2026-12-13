@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "InspectorPanel.h"
+#include "scene/TerrainChunks.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
@@ -497,6 +498,8 @@ namespace DXEngine
                 PropertyGrid::Text("Indices", "%zu", mr.mesh->GetIndexCount());
                 PropertyGrid::Text("Size", "%.2f x %.2f x %.2f", b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
             }
+            else if (const TerrainComponent* terrain = e.TryGet<TerrainComponent>())
+                PropertyGrid::Text("Mesh", "the terrain, %zu chunks", terrain->chunks.size());
             else
                 PropertyGrid::Text("Mesh", "none");
             PropertyGrid::End();
@@ -626,26 +629,46 @@ namespace DXEngine
 
         if (PropertyGrid::Begin("terrain"))
         {
-            static const char* kSources[] = { "Noise (hills)", "Heightmap (16-bit picture)" };
-            int source = draft.source == TerrainSettings::Source::Noise ? 0 : 1;
-            if (PropertyGrid::Combo("Source", source, kSources, 2))
-                draft.source = source == 0 ? TerrainSettings::Source::Noise : TerrainSettings::Source::Heightmap;
+            static const char* kSources[] = { "Noise (hills)", "Heightmap (16-bit picture)", "Sculpted by hand" };
+            const bool wasSculpted = terrain.settings.source == TerrainSettings::Source::Data;
+            // "Sculpted" is only offered for ground that already is (the first stroke of the sculpt tools makes a terrain sculpted); the
+            // other two are the ways to START OVER from numbers, which replaces the sculpted ground (Ctrl+Z brings it back)
+            const int sourceCount = wasSculpted ? 3 : 2;
+            int source = draft.source == TerrainSettings::Source::Noise ? 0 : draft.source == TerrainSettings::Source::Heightmap ? 1 : 2;
+            if (PropertyGrid::Combo("Source", source, kSources, sourceCount))
+            {
+                draft.source = source == 0 ? TerrainSettings::Source::Noise : source == 1 ? TerrainSettings::Source::Heightmap : TerrainSettings::Source::Data;
+                if (draft.source == TerrainSettings::Source::Data) { draft.dataId = terrain.settings.dataId; draft.revision = terrain.settings.revision; }
+            }
+            const bool sculpted = draft.source == TerrainSettings::Source::Data;
             const bool fromPicture = draft.source == TerrainSettings::Source::Heightmap;
 
-            const uint32_t lowest = fromPicture ? 0 : TerrainSettings::kMinSamples;
-            counter("Columns", draft.columns, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples across. 0 = as many as the picture has." : "Samples across (x).");
-            counter("Rows", draft.rows, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples deep. 0 = as many as the picture has." : "Samples deep (z).");
-            PropertyGrid::Float("Spacing", draft.spacing, 0.05f, 0.01f, 1000.0f, "%.2f m");
+            if (sculpted)
+            {
+                // the grid belongs to the data: it is shown, not edited (a different size would not be the same ground)
+                PropertyGrid::Text("Grid", "%u x %u samples, %.2f m apart", terrain.settings.columns, terrain.settings.rows, terrain.settings.spacing);
+                PropertyGrid::Text("Version", "%u", terrain.settings.revision);
+                if (ImGui::Button("Sculpt this terrain  (T)", ImVec2(-FLT_MIN, 0))) ctx.terrainTools.active = true;
+            }
+            else
+            {
+                const uint32_t lowest = fromPicture ? 0 : TerrainSettings::kMinSamples;
+                counter("Columns", draft.columns, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples across. 0 = as many as the picture has." : "Samples across (x).");
+                counter("Rows", draft.rows, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples deep. 0 = as many as the picture has." : "Samples deep (z).");
+                PropertyGrid::Float("Spacing", draft.spacing, 0.05f, 0.01f, 1000.0f, "%.2f m");
+            }
             PropertyGrid::Float("Texture repeat", draft.uvRepeat, 0.1f, 0.01f, 1000.0f, "%.1f x");
+            counter("Chunk size", draft.chunkCells, TerrainChunks::kMinCells, TerrainChunks::kMaxCells,
+                    "How many cells wide each drawn piece of the ground is. Smaller pieces are culled better and rebuilt faster while sculpting; bigger ones mean fewer draws.");
 
-            if (!fromPicture)
+            if (!sculpted && !fromPicture)
             {
                 counter("Seed", draft.seed, 0, 4294967295u, "The same seed always gives the same hills.");
                 PropertyGrid::Float("Hill height", draft.amplitude, 0.1f, 0.0f, 10000.0f, "%.1f m");
                 PropertyGrid::Float("Hill width", draft.featureSize, 0.5f, 0.01f, 100000.0f, "%.1f m");
                 counter("Detail", draft.octaves, 1, 8, "Layers of finer bumps on top of the hills.");
             }
-            else
+            else if (fromPicture)
             {
                 PropertyGrid::Label("File", "A 16-bit PNG or a raw .r16 / .raw (little endian, square). 8-bit pictures work but give 256 steps: visible terraces.");
                 ImGui::PushID("heightmapfile");

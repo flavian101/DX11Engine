@@ -10,6 +10,8 @@
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_map>
 
 namespace DXEngine
@@ -39,7 +41,7 @@ namespace DXEngine
             }
 
             const EnumName<LightType> kLightTypes[] = { { LightType::Directional, "directional" }, { LightType::Point, "point" }, { LightType::Spot, "spot" } };
-            const EnumName<TerrainSettings::Source> kTerrainSources[] = { { TerrainSettings::Source::Noise, "noise" }, { TerrainSettings::Source::Heightmap, "heightmap" } };
+            const EnumName<TerrainSettings::Source> kTerrainSources[] = { { TerrainSettings::Source::Noise, "noise" }, { TerrainSettings::Source::Heightmap, "heightmap" }, { TerrainSettings::Source::Data, "data" } };
             const EnumName<PlaybackMode> kModes[] = { { PlaybackMode::Once, "once" }, { PlaybackMode::Loop, "loop" }, { PlaybackMode::PingPong, "pingpong" } };
             const EnumName<RHI::BlendMode> kBlend[] = {
                 { RHI::BlendMode::Opaque, "Opaque" }, { RHI::BlendMode::AlphaBlend, "AlphaBlend" }, { RHI::BlendMode::Additive, "Additive" },
@@ -117,6 +119,14 @@ namespace DXEngine
                 o.Set("seed", static_cast<double>(s.seed)).Set("amplitude", s.amplitude).Set("featureSize", s.featureSize)
                  .Set("octaves", static_cast<double>(s.octaves));
                 o.Set("heightmap", s.heightmap).Set("baseHeight", s.baseHeight).Set("heightScale", s.heightScale);
+                if (s.source == TerrainSettings::Source::Data)
+                {
+                    // 64 bits do not fit a JSON number (a double keeps 53): the id is written as hex text
+                    char id[32];
+                    std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(s.dataId));
+                    o.Set("dataId", std::string(id)).Set("revision", static_cast<double>(s.revision));
+                }
+                if (s.chunkCells != TerrainSettings{}.chunkCells) o.Set("chunkCells", static_cast<double>(s.chunkCells));
                 return o;
             }
 
@@ -247,7 +257,7 @@ namespace DXEngine
 
                 if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>())
                 {
-                    const bool terrainMesh = terrain && r->mesh && r->mesh == terrain->mesh;
+                    const bool terrainMesh = terrain && !r->mesh;           // a terrain's renderer has no mesh: its chunks are drawn
                     const std::string meshName = r->mesh && !terrainMesh ? ctx.bridge.NameMesh(*r->mesh) : std::string();
                     if (meshName.empty() && !terrainMesh)
                         ctx.warnings.push_back(std::string(r->mesh ? "the mesh of " : "the mesh renderer of ") + who + (r->mesh ? " has no name a file can use" : " has no mesh") + ": it was not saved");
@@ -334,6 +344,8 @@ namespace DXEngine
                     field = v < 0.0 ? 0u : v > 4294967295.0 ? 4294967295u : static_cast<uint32_t>(v);
                 };
                 count("columns", s.columns); count("rows", s.rows); count("seed", s.seed); count("octaves", s.octaves);
+                count("revision", s.revision); count("chunkCells", s.chunkCells);
+                if (j.Has("dataId")) s.dataId = std::strtoull(j["dataId"].AsString().c_str(), nullptr, 16);
                 s.spacing = j["spacing"].AsFloat(s.spacing);         s.uvRepeat = j["uvRepeat"].AsFloat(s.uvRepeat);
                 s.amplitude = j["amplitude"].AsFloat(s.amplitude);   s.featureSize = j["featureSize"].AsFloat(s.featureSize);
                 s.baseHeight = j["baseHeight"].AsFloat(s.baseHeight); s.heightScale = j["heightScale"].AsFloat(s.heightScale);
@@ -515,7 +527,7 @@ namespace DXEngine
                 if (j["skinned"].AsBool()) e.Add<SkinnedMeshComponent>();
 
                 // ---- terrain: the settings are in the file, the ground and its mesh are built now
-                std::shared_ptr<Mesh> terrainMesh;
+                bool terrainBuilt = false;
                 if (j["terrain"].IsObject())
                 {
                     TerrainComponent t;
@@ -526,8 +538,8 @@ namespace DXEngine
                     else
                     {
                         t.heightfield = built.heightfield;
-                        t.mesh = built.mesh;
-                        terrainMesh = built.mesh;
+                        t.chunks = built.chunks;
+                        terrainBuilt = true;
                         e.Add<TerrainComponent>(std::move(t));
                     }
                 }
@@ -538,10 +550,10 @@ namespace DXEngine
                     const Value& rj = j["meshRenderer"];
                     const bool drawsTerrain = rj["terrainMesh"].AsBool();
                     const std::string meshName = rj["mesh"].AsString();
-                    auto mesh = drawsTerrain ? terrainMesh
+                    std::shared_ptr<Mesh> mesh = drawsTerrain ? nullptr
                               : ctx.Cached(ctx.meshes, ctx.triedMeshes, meshName, [&](const std::string& n) { return ctx.bridge.ResolveMesh(n); });
-                    if (!mesh && drawsTerrain) ctx.warnings.push_back(who + ": the terrain it draws is not there, it has no mesh renderer");
-                    else if (!mesh) ctx.warnings.push_back(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
+                    if (drawsTerrain && !terrainBuilt) ctx.warnings.push_back(who + ": the terrain it draws is not there, it has no mesh renderer");
+                    else if (!drawsTerrain && !mesh) ctx.warnings.push_back(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
                     else
                     {
                         MeshRendererComponent r;

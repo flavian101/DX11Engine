@@ -1,5 +1,7 @@
 #pragma once
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace DXEngine
@@ -11,6 +13,11 @@ namespace DXEngine
     //
     // Layout: 'columns' x 'rows' samples, 'spacing' metres apart, centred on the origin: x in [-Width/2, Width/2],
     // z in [-Depth/2, Depth/2]. Sample (column, row) sits at x = -Width/2 + column * spacing (same for z).
+    //
+    // The heights live in TILES of kTile x kTile samples, each shared (shared_ptr) between copies of the Heightfield and copied only
+    // when one of its samples is WRITTEN (copy on write). So a copy of a whole 4097 x 4097 ground is a few thousand pointers, and
+    // a sculpt stroke that touches six tiles costs six tiles of memory: that is what lets every stroke keep its own undoable
+    // version of the ground (TerrainDataStore). Reading never copies anything. Not thread safe: one thread writes at a time.
     // ==================================================================
     class Heightfield
     {
@@ -23,8 +30,26 @@ namespace DXEngine
         float Width() const { return (m_Columns - 1) * m_Spacing; }
         float Depth() const { return (m_Rows - 1) * m_Spacing; }
 
-        float& At(uint32_t column, uint32_t row) { return m_Heights[row * m_Columns + column]; }
-        float At(uint32_t column, uint32_t row) const { return m_Heights[row * m_Columns + column]; }
+        static constexpr uint32_t kTile = 64;
+
+        // Writing a sample first gives this Heightfield a private copy of the tile when another one still shares it. Do not keep the
+        // reference across a copy of the Heightfield or a write elsewhere that could re-share the tile.
+        float& At(uint32_t column, uint32_t row)
+        {
+            std::shared_ptr<Tile>& tile = m_Tiles[(row / kTile) * m_TilesX + column / kTile];
+            if (tile.use_count() > 1) tile = std::make_shared<Tile>(*tile);
+            return tile->h[(row % kTile) * kTile + column % kTile];
+        }
+        float At(uint32_t column, uint32_t row) const
+        {
+            return m_Tiles[(row / kTile) * m_TilesX + column / kTile]->h[(row % kTile) * kTile + column % kTile];
+        }
+
+        // Tiles this ground has that no other Heightfield shares (what an edit really costs), and in total. For tests and the stats.
+        uint32_t TileCount() const { return static_cast<uint32_t>(m_Tiles.size()); }
+        uint32_t PrivateTileCount() const;
+        // True when both grids have the same tile object at the tile holding (column, row): nothing was written there since the copy.
+        bool SharesTileWith(const Heightfield& other, uint32_t column, uint32_t row) const;
 
         // World x / z of a sample.
         float SampleX(uint32_t column) const { return -Width() * 0.5f + column * m_Spacing; }
@@ -52,9 +77,19 @@ namespace DXEngine
         // Nothing is done for an empty picture.
         void FillFromGrid16(const uint16_t* samples, uint32_t width, uint32_t height, float baseHeight, float heightScale);
 
+        // Every height, row by row (columns x rows floats), and back. The tiles are an implementation detail the files never see.
+        void CopyOut(std::vector<float>& out) const;
+        void CopyIn(const float* heights);                 // columns x rows floats
+
+        // Lowest and highest sample in the rectangle (inclusive, clipped to the grid). Both 0 when the rectangle is empty.
+        void RangeIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1, float& lowest, float& highest) const;
+
     private:
+        struct Tile { std::array<float, kTile * kTile> h{}; };
+
         uint32_t m_Columns, m_Rows;
         float m_Spacing;
-        std::vector<float> m_Heights;
+        uint32_t m_TilesX = 0, m_TilesY = 0;
+        std::vector<std::shared_ptr<Tile>> m_Tiles;
     };
 }
