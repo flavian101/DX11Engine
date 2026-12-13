@@ -596,6 +596,54 @@ static void TestDefaultEnvironmentWritesNothing()
     CHECK(text.find("reflectionIntensity") == std::string::npos && text.find("skyIntensity") == std::string::npos);
 }
 
+// Wind (particles, roadmap P4): saved with the environment, only when it blows, repaired when the file is wrong.
+static void TestWindIsSavedWithTheEnvironment()
+{
+    FakeBridge bridge;
+    Scene scene;
+    scene.CreateEntity("a");
+    SceneEnvironment breeze;
+    breeze.windSpeed = 7.5f;
+    breeze.windHeading = 1.25f;
+    scene.SetEnvironment(breeze);
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.text.find("windSpeed") != std::string::npos && saved.text.find("windHeading") != std::string::npos);
+    CHECK(saved.text.find("iblIntensity") == std::string::npos);          // nothing else came with it
+
+    Scene loaded;
+    const auto r = SceneSerializer::Load(saved.text, loaded, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    CHECK(loaded.GetEnvironment() == breeze && Near(loaded.GetEnvironment().windSpeed, 7.5f) && Near(loaded.GetEnvironment().windHeading, 1.25f));
+
+    // still air writes nothing: a scene that never had wind keeps its file as it was
+    breeze.windSpeed = 0.0f;
+    breeze.windHeading = 0.0f;
+    scene.SetEnvironment(breeze);
+    CHECK(SceneSerializer::Save(scene, bridge).text.find("wind") == std::string::npos);
+}
+
+static void TestWindLoadRepairs()
+{
+    FakeBridge bridge;
+    auto load = [&](const std::string& environmentJson, std::vector<std::string>* warnings = nullptr)
+    {
+        Scene empty;
+        std::string text = SceneSerializer::Save(empty, bridge).text;
+        text.insert(text.rfind('}'), ", \"environment\": " + environmentJson + "\n");
+        Scene s;
+        auto r = SceneSerializer::Load(text, s, bridge);
+        if (warnings) *warnings = r.warnings;
+        return std::make_pair(r.ok, s.GetEnvironment());
+    };
+    std::vector<std::string> warnings;
+    auto [ok1, e1] = load("{ \"windSpeed\": 5000, \"windHeading\": 99 }");
+    CHECK(ok1 && Near(e1.windSpeed, SceneEnvironment::kWindSpeedMax) && e1.windHeading <= 6.2832f + 1e-4f);       // clamped, not trusted
+    auto [ok2, e2] = load("{ \"windSpeed\": -4 }");
+    CHECK(ok2 && e2.windSpeed == 0.0f);
+    auto [ok3, e3] = load("{ \"windSpeed\": \"strong\" }", &warnings);
+    CHECK(ok3 && e3.windSpeed == 0.0f && !warnings.empty());               // the wrong kind: the default, and it says so
+}
+
 // Loading a scene replaces the whole picture: a file without an environment has the default one, it does not inherit.
 static void TestLoadingReplacesTheEnvironment()
 {
@@ -1197,6 +1245,8 @@ int main()
         { "10000 entities",                              TestLargeScene },
         { "environment: saved and loaded back",          TestEnvironmentRoundTrip },
         { "environment: the default writes nothing",     TestDefaultEnvironmentWritesNothing },
+        { "environment: wind is saved",                  TestWindIsSavedWithTheEnvironment },
+        { "environment: wind is repaired on load",       TestWindLoadRepairs },
         { "environment: a cube map sky",                 TestCubeEnvironmentRoundTrip },
         { "environment: loading replaces it",            TestLoadingReplacesTheEnvironment },
         { "environment: bad values are repaired",        TestEnvironmentLoadRepairs },

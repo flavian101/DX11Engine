@@ -654,6 +654,7 @@ namespace DXEngine
             if (e.skyIntensity != d.skyIntensity)         j.Set("skyIntensity", e.skyIntensity);
             if (e.exposureEV != d.exposureEV)             j.Set("exposureEV", e.exposureEV);
             if (e.toneMapper != d.toneMapper)             j.Set("toneMapper", e.toneMapper);
+            value("windSpeed", e.windSpeed, d.windSpeed);          value("windHeading", e.windHeading, d.windHeading);
             return j;
         }
 
@@ -684,6 +685,7 @@ namespace DXEngine
             number("sunSize", e.sunSize, 0.005f, 0.3f);            number("moonSize", e.moonSize, 0.005f, 0.3f);
             number("starBrightness", e.starBrightness, 0.0f, 10.0f);
             number("skyRotation", e.skyRotation, -6.2832f, 6.2832f);
+            number("windSpeed", e.windSpeed, 0.0f, SceneEnvironment::kWindSpeedMax);   number("windHeading", e.windHeading, -6.2832f, 6.2832f);
             auto color = [&](const char* key, DirectX::XMFLOAT3& out)
             {
                 if (!j.Has(key)) return;

@@ -1,6 +1,7 @@
 #pragma once
 #include <DirectXMath.h>
 #include <array>
+#include <cmath>
 #include <string>
 
 namespace DXEngine
@@ -78,6 +79,21 @@ namespace DXEngine
         // survives a change in the order of the enumerators
         std::string toneMapper = "ACES_FILMIC";
 
+        // ---- wind ----
+        // The scene's breeze, one for the whole scene: what pushes the particles whose emitter has a Wind influence above 0 (ParticleSystem).
+        // It is not part of the picture, so changing it never costs a bake. 0 m/s (the default) is still air.
+        float windSpeed   = 0.0f;               // m/s
+        float windHeading = 0.0f;               // radians, the way it blows TOWARD, like a compass seen from above: 0 = world +Z, +90 degrees = world +X
+        static constexpr float kWindSpeedMax = 100.0f;
+
+        // The wind as a velocity in the world (m/s). Horizontal. A speed or heading that is not finite is taken as still air.
+        DirectX::XMFLOAT3 WindVelocity() const
+        {
+            if (!std::isfinite(windSpeed) || !std::isfinite(windHeading) || windSpeed <= 0.0f) return { 0.0f, 0.0f, 0.0f };
+            const float speed = windSpeed < kWindSpeedMax ? windSpeed : kWindSpeedMax;
+            return { speed * std::sin(windHeading), 0.0f, speed * std::cos(windHeading) };
+        }
+
         // The sky is what costs a bake: the lighting settings are free to change.
         static bool Same(const DirectX::XMFLOAT3& a, const DirectX::XMFLOAT3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
@@ -105,7 +121,7 @@ namespace DXEngine
                    sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
-                   exposureEV == o.exposureEV && toneMapper == o.toneMapper;
+                   exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }
     };

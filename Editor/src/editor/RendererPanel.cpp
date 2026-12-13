@@ -281,6 +281,19 @@ namespace DXEngine
                 PropertyGrid::Note("Add a sky dome to see the sky itself; it already lights the scene.");
         }
 
+        // The scene's breeze: what moves particles whose emitter has a Wind influence above 0. Not part of the picture.
+        void WindSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Wind", false)) return;
+            if (PropertyGrid::Begin("wind"))
+            {
+                SliderRow("Speed", next.windSpeed, 0.0f, 30.0f, "%.1f m/s", "0 = still air. Ctrl+click to type a larger value.");
+                AngleRow("Direction", next.windHeading, -180.0f, 180.0f);
+                PropertyGrid::End();
+            }
+            PropertyGrid::Note("Blows toward 0 degrees = world +Z, 90 degrees = world +X. It pushes the particles of emitters whose Wind influence is above 0.");
+        }
+
         void ExposureSettings(SceneEnvironment& next)
         {
             if (!PropertyGrid::Section("Exposure and colour")) return;
@@ -565,6 +578,7 @@ namespace DXEngine
             }
             if (next.sky == Sky::Procedural) SkyAppearance(next);
             LightingSettings(*scene, next);
+            WindSettings(next);
             ExposureSettings(next);
 
             if (next != current)

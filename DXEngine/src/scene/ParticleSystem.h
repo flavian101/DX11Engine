@@ -19,7 +19,8 @@ namespace DXEngine
     //   3. settings changed         -> the new numbers apply to the running effect
     //   4. the origin follows the entity's world position (particles already alive stay where they are: a moving emitter leaves a trail), and the
     //      SHAPE follows its world rotation (the cone's axis, the box / disc / line; start velocity, gravity and wind stay in the world)
-    //   5. playing                  -> simulate dt * timeScale (a frame longer than kMaxFrameSeconds is cut: a breakpoint or a hitch must not
+    //   5. the scene's wind (SceneEnvironment::WindVelocity) is handed to the emitter; it only acts when the emitter's Wind influence is above 0
+    //   6. playing                  -> simulate dt * timeScale (a frame longer than kMaxFrameSeconds is cut: a breakpoint or a hitch must not
     //                                  make a thousand particles at once)
     // ==================================================================
     class ParticleSystem
@@ -31,9 +32,11 @@ namespace DXEngine
 
         // One emitter, the steps above (what Update does for each; the tests and the Inspector's preview use it directly). The matrix is the
         // entity's world matrix (row-vector: row 0 and row 1 are its X and Y in the world, row 3 its position); scale is ignored.
-        static void UpdateEmitterWorld(ParticleEmitterComponent& component, const DirectX::XMFLOAT4X4& world, float deltaSeconds);
+        static void UpdateEmitterWorld(ParticleEmitterComponent& component, const DirectX::XMFLOAT4X4& world, float deltaSeconds,
+                                       const DirectX::XMFLOAT3& wind = { 0.0f, 0.0f, 0.0f });
         // The same for an emitter that is only moved, never turned.
-        static void UpdateEmitter(ParticleEmitterComponent& component, const DirectX::XMFLOAT3& worldPosition, float deltaSeconds);
+        static void UpdateEmitter(ParticleEmitterComponent& component, const DirectX::XMFLOAT3& worldPosition, float deltaSeconds,
+                                  const DirectX::XMFLOAT3& wind = { 0.0f, 0.0f, 0.0f });
 
         // Living particles and what was never born because the emitter was full (0 when it has not run yet).
         static std::size_t AliveCount(const ParticleEmitterComponent& component);

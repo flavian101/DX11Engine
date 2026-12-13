@@ -194,6 +194,72 @@ static void TestTheEmitterFollowsTheEntitysRotation()
     for (const Particles::Float3& v : plain.runtime.emitter->Velocities()) CHECK(Near(v.x, 0.0, 1e-4) && Near(v.y, 4.0, 1e-4) && Near(v.z, 0.0, 1e-4));
 }
 
+
+// ------------------------------------------------------------------------------------------------ the scene's wind
+static void TestWindVelocityIsACompassHeading()
+{
+    SceneEnvironment e;
+    DirectX::XMFLOAT3 w = e.WindVelocity();
+    CHECK(w.x == 0.0f && w.y == 0.0f && w.z == 0.0f);                       // the default is still air
+    e.windSpeed = 10.0f;
+    w = e.WindVelocity();
+    CHECK(Near(w.x, 0.0) && Near(w.y, 0.0) && Near(w.z, 10.0));            // heading 0: toward +Z
+    e.windHeading = DirectX::XM_PIDIV2;
+    w = e.WindVelocity();
+    CHECK(Near(w.x, 10.0, 1e-4) && Near(w.z, 0.0, 1e-4));                  // 90 degrees: toward +X
+    e.windHeading = DirectX::XM_PI;
+    CHECK(Near(e.WindVelocity().z, -10.0, 1e-4));
+
+    e.windSpeed = 1.0e9f;                                                    // absurd: capped
+    CHECK(Near(std::sqrt(e.WindVelocity().x * e.WindVelocity().x + e.WindVelocity().z * e.WindVelocity().z), SceneEnvironment::kWindSpeedMax, 1e-2));
+    e.windSpeed = std::numeric_limits<float>::quiet_NaN();                   // broken: still air, never NaN into the simulation
+    CHECK(e.WindVelocity().x == 0.0f && e.WindVelocity().z == 0.0f);
+    e.windSpeed = 5.0f; e.windHeading = std::numeric_limits<float>::infinity();
+    CHECK(e.WindVelocity().x == 0.0f && e.WindVelocity().z == 0.0f);
+
+    SceneEnvironment a, b;                                                   // a wind change is a change (undo, and the panel's "write back only if different")
+    CHECK(a == b);
+    b.windSpeed = 1.0f;
+    CHECK(a != b);
+    b = a; b.windHeading = 0.5f;
+    CHECK(a != b);
+}
+
+static void TestTheScenesWindPushesTheParticles()
+{
+    Scene scene;
+    SceneEnvironment breeze;
+    breeze.windSpeed = 10.0f;
+    breeze.windHeading = DirectX::XM_PIDIV2;                                 // toward +X
+    scene.SetEnvironment(breeze);
+
+    Entity windy = scene.CreateEntity("windy");
+    ParticleEmitterComponent a = SteadyEmitter();
+    a.settings.windInfluence = 5.0f;                                         // 1 - exp(-5 t): almost the whole wind after a second
+    windy.Add<ParticleEmitterComponent>(a);
+    Entity sheltered = scene.CreateEntity("sheltered");
+    sheltered.Add<ParticleEmitterComponent>(SteadyEmitter());                // windInfluence 0: the wind does not reach it
+
+    TransformSystem::Update(scene);
+    AdvanceScene(scene, 1.5f);
+    const Particles::Emitter& w = *windy.Get<ParticleEmitterComponent>().runtime.emitter;
+    const Particles::Emitter& s = *sheltered.Get<ParticleEmitterComponent>().runtime.emitter;
+    CHECK(w.Count() > 0 && s.Count() > 0);
+    CHECK(Near(w.Wind().x, 10.0, 1e-4) && Near(w.Wind().z, 0.0, 1e-4));    // the emitter was handed the scene's wind
+    CHECK(Near(s.Wind().x, 10.0, 1e-4));                                     // (everyone is handed it; the influence decides)
+    const size_t oldest = 0;                                                 // born at the start: a second and a half in the wind
+    CHECK(w.Velocities()[oldest].x > 9.5f && w.Velocities()[oldest].x <= 10.0f + 1e-3f);
+    CHECK(Near(w.Velocities()[oldest].z, 0.0, 1e-3) && Near(w.Velocities()[oldest].y, 0.0, 1e-3));
+    for (const Particles::Float3& v : s.Velocities()) CHECK(v.x == 0.0f && v.y == 0.0f && v.z == 0.0f);   // influence 0: untouched
+
+    // the wind changes while it runs (the panel edits it): the next update uses the new one
+    breeze.windHeading = 0.0f;
+    scene.SetEnvironment(breeze);
+    AdvanceScene(scene, 1.5f);
+    CHECK(Near(w.Wind().x, 0.0, 1e-4) && Near(w.Wind().z, 10.0, 1e-4));
+    CHECK(w.Velocities()[oldest].z > 9.0f);                                  // the old particles turn toward it too
+}
+
 // ------------------------------------------------------------------------------------------------ ParticleExtraction
 static ExtractionCamera LookingDownZ(float x = 0.0f)
 {
@@ -330,6 +396,8 @@ int main()
         { "component: a copy starts without particles",                TestACopyStartsWithoutParticles },
         { "system: follows the transform hierarchy",                   TestTheSceneUpdateFollowsTheTransformHierarchy },
         { "system: the shape follows the entity's rotation",           TestTheEmitterFollowsTheEntitysRotation },
+        { "wind: the compass heading and the limits",                 TestWindVelocityIsACompassHeading },
+        { "wind: the scene's wind pushes the particles",              TestTheScenesWindPushesTheParticles },
         { "extraction: the camera's forward direction",                TestCameraForward },
         { "extraction: only visible emitters, from the right place",   TestExtractionPacksVisibleEmitters },
         { "extraction: far effects first, ranges tile the array",      TestExtractionOrdersEffectsFarToNear },

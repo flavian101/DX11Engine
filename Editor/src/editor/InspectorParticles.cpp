@@ -194,6 +194,7 @@ namespace DXEngine
                 changed |= PropertyGrid::Float("Wind influence", s.windInfluence, 0.01f, 0.0f, EmitterSettings::kWindInfluenceMax, "%.2f /s");
                 PropertyGrid::End();
             }
+            PropertyGrid::Note("Wind influence follows the scene's wind (Renderer panel > Wind). 0 = ignores it.");
             return changed;
         }
 
