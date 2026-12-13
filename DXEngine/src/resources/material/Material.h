@@ -28,7 +28,7 @@ namespace DXEngine {
 
 		//setTextures
 		void SetTexture(TextureSlot slot, std::shared_ptr <RHI::ITexture> texture);
-		std::shared_ptr<RHI::ITexture> GetTexture(TextureSlot slot);
+		std::shared_ptr<RHI::ITexture> GetTexture(TextureSlot slot) const;
 		const std::vector<std::shared_ptr<RHI::ITexture>>& GetTextures() const { return m_Textures; }   // index == TextureSlot == register
 
 		// Bit i set = a texture is bound in slot i. DERIVED from the textures themselves (SetTexture is its only writer), so

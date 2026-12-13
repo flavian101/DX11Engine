@@ -1,15 +1,29 @@
 #include "dxpch.h"
 #include "TerrainSplatGpu.h"
 #include "Components.h"
+#include "TerrainSculpt.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
 #include <vector>
 
 namespace DXEngine::TerrainSplatGpu
 {
-    bool Upload(const Splatmap& splat, const std::shared_ptr<RHI::IGraphicsDevice>& device, std::array<std::shared_ptr<RHI::ITexture>, 2>& textures)
+    bool Upload(const Splatmap& splat, const std::shared_ptr<RHI::IGraphicsDevice>& device, std::array<std::shared_ptr<RHI::ITexture>, 2>& textures,
+                const SampleRect* changed)
     {
         if (!device) return false;
+
+        const auto fits = [&](const std::shared_ptr<RHI::ITexture>& t) { return t && t->GetWidth() == splat.Columns() && t->GetHeight() == splat.Rows(); };
+        if (changed && fits(textures[0]) && fits(textures[1]))
+        {
+            if (changed->empty()) return true;
+            const uint32_t columns = changed->column1 - changed->column0 + 1, rows = changed->row1 - changed->row0 + 1;
+            std::vector<uint8_t> part[2];
+            splat.Pack(changed->column0, changed->row0, columns, rows, part[0], part[1]);
+            if (textures[0]->UpdateRegion(part[0].data(), changed->column0, changed->row0, columns, rows)
+                && textures[1]->UpdateRegion(part[1].data(), changed->column0, changed->row0, columns, rows))
+                return true;                                    // (else: a texture that cannot, so the whole image below)
+        }
 
         std::vector<uint8_t> images[2];
         splat.Pack(images[0], images[1]);

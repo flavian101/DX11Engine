@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace DXEngine
 {
@@ -62,6 +63,7 @@ namespace DXEngine
         // The textures of the scene's materials are remembered under the names saving would give them: loading the same names
         // afterwards returns those textures, and a file the scene already shows (the 8k moon) is not decoded again. (A scene
         // put back after a play session is the case: nothing it needs has to come from disk twice.)
+        // Its terrains are remembered too, so putting a scene back rebuilds only the ground that changed.
         void Reuse(Scene& alive) override;
 
     private:
@@ -77,5 +79,6 @@ namespace DXEngine
         Assets::ImportLog& m_Log;
         std::string        m_Root;
         std::unordered_map<std::string, std::shared_ptr<RHI::ITexture>> m_Textures;   // by name + colour space
+        std::vector<TerrainPrevious> m_PreviousTerrains;   // of the scene given to Reuse: unchanged chunks and paint images are taken over
     };
 }

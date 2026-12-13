@@ -111,6 +111,7 @@ dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real
 
 # ---- need a real D3D11 device (run by hand after touching src/RHI, the profiler or the importer) ------------------------
 dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the GPU profiler end to end
+dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows in the rendered picture
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
 
 # 'dx_tests' builds every test:  cmake --build build --target dx_tests

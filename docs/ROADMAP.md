@@ -549,7 +549,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Editor.* A **Terrain** window (create a flat or hilly terrain of 256 m to 4 km; tool, brush), key **T** toggles the tools with a terrain selected,
     **1 2 3 4** choose the tool, **[ ]** the brush size; the viewport draws the brush on the ground (the edge and where full strength ends) and left drag sculpts
     instead of selecting while it is on. The Inspector's Terrain section shows a sculpted ground's grid and version (its size cannot be edited) and has the chunk size.
-* T2 (done, shader and GPU path never run): **several textures.**
+* T2 (done; painting is checked on a real device by `terrain_paint_render_tests`, layer images and normal maps still unchecked): **several textures.**
   * *Data.* `Splatmap` (`scene/Splatmap.h`): per ground sample, 8 layer weights that always add up to 1. Stored as **16-bit** weights, tiled 64 x 64 and
     copy-on-write like the heightfield (a fresh map is one shared tile of "layer 0 everywhere"). 8 bits were tried first and lost small paint steps (a fast flick
     painted nothing); 8 bits are used only in the file and on the GPU. `TerrainPaint`: a brush stamp raises one layer and scales the others down in proportion
@@ -562,9 +562,19 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Editor.* The Terrain window has a fifth tool, **Paint** (key **5**), and a *Texture layers* section: "Use texture layers" converts the terrain's material,
     one row per layer (selected = the layer you paint), Colour and Normal Browse / Replace / Clear, tile size, Add layer (up to 8). New terrains start with the Terrain material.
     Painting is undoable (one step per stroke) and saved.
-  * *Limits.* Every mouse move uploads both whole weight images (about 8 MB on a 1025 x 1025 terrain: a dirty-rectangle upload is the next step); undo rebuilds
-    every chunk; the paint resolution is the ground grid (bilinear); layers are mapped by world position, so a rotated terrain rotates the lighting of normal maps;
+  * *Editing cost.* A mouse move packs and uploads only the rectangle under the brush (`ITexture::UpdateRegion`). Undo, redo and the end of a play session take over the
+    chunk meshes whose ground did not change, and the weight images when the paint did not change (`TerrainBuilder::Build` with the replaced scene's terrains).
+  * *Fixed.* Painting showed nothing: `D3D11Texture::CalculateMipSize` returned 0, so every in-place texture update copied row 0 into all rows.
+  * *Limits.* A paint undo that changes weights still uploads both whole images;
+    the paint resolution is the ground grid (bilinear); layers are mapped by world position, so a rotated terrain rotates the lighting of normal maps;
     a terrain with the Terrain material always has UV repeat 1; the `.terrain` file of a deleted terrain is not cleaned up.
+* T2b (not done): **terrain looks: rules and biomes.** Cliffs, rock, snow and the like are painted by hand in T2; nothing decides them from the ground yet.
+  Planned: (1) *Auto layers*, rules per layer that fill the paint from the ground (slope range: rock on cliffs; height range and a soft edge: snow above the
+  tree line, sand near the water; noise to break up the edges) with an "Apply rules" button that you can paint over afterwards, because a Souls-like region is
+  mostly hand-placed; (2) a *Slope blend* that shows the rock layer on steep ground without painting at all (so sculpting a cliff textures it at once);
+  (3) *Biome presets*: a named set of layers (textures, tile sizes, rules) such as Temperate, Swamp, Desert, Snowfield, Volcanic, applied with one click and
+  editable; (4) triplanar mapping for the steep layers so cliffs do not stretch; (5) per-layer roughness / height-based blending (mud pools in the dips).
+  This is the next step after T3 if you want regions to look right quickly.
 * T3 (not done): **fog.** Distance + height fog as a scene setting (colour, or the sky's horizon colour so it follows the time of day; density, height falloff,
   start distance, sun in-scatter), applied in every shader that draws into the HDR target. The old hack was removed in A3 because nothing could switch it on.
 * T4 (not done): terrain level of detail (far chunks with fewer vertices), foliage / rock scatter as a brush, water planes, holes (caves), heightmap

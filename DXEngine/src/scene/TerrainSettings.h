@@ -90,4 +90,11 @@ namespace DXEngine
 
         bool ok() const { return heightfield != nullptr && !chunks.empty(); }
     };
+
+    // A terrain that is about to be replaced, with the settings it was built from: what TerrainBuilder::Build may take over.
+    struct TerrainPrevious
+    {
+        TerrainSettings settings;
+        TerrainBuild    built;
+    };
 }

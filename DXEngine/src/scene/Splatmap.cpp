@@ -37,8 +37,24 @@ namespace DXEngine
             return out;
         }
 
-        // The weights of a sample as bytes that add up to 255.
+        // The weights of a mixed sample as bytes that add up to 255.
+        std::array<uint8_t, Splatmap::kLayers> Blend(const Splatmap::Weights& w);
+
+        // The weights of any sample as bytes that add up to 255.
         std::array<uint8_t, Splatmap::kLayers> ToBytes(const Splatmap::Weights& w)
+        {
+            // most samples are one whole layer (never painted, or painted over completely): no arithmetic for those
+            for (uint32_t i = 0; i < Splatmap::kLayers; ++i)
+                if (w[i] == Splatmap::kOne)
+                {
+                    std::array<uint8_t, Splatmap::kLayers> whole{};
+                    whole[i] = 255;
+                    return whole;
+                }
+            return Blend(w);
+        }
+
+        std::array<uint8_t, Splatmap::kLayers> Blend(const Splatmap::Weights& w)
         {
             std::array<double, Splatmap::kLayers> exact{};
             for (uint32_t i = 0; i < Splatmap::kLayers; ++i) exact[i] = w[i];
@@ -182,16 +198,31 @@ namespace DXEngine
 
     void Splatmap::Pack(std::vector<uint8_t>& a, std::vector<uint8_t>& b) const
     {
-        const size_t count = static_cast<size_t>(m_Columns) * m_Rows;
+        Pack(0, 0, m_Columns, m_Rows, a, b);
+    }
+
+    void Splatmap::Pack(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<uint8_t>& a, std::vector<uint8_t>& b) const
+    {
+        columns = column0 < m_Columns ? std::min(columns, m_Columns - column0) : 0;
+        rows    = row0 < m_Rows ? std::min(rows, m_Rows - row0) : 0;
+        const size_t count = static_cast<size_t>(columns) * rows;
         a.resize(count * 4);
         b.resize(count * 4);
         size_t i = 0;
-        for (uint32_t row = 0; row < m_Rows; ++row)
-            for (uint32_t column = 0; column < m_Columns; ++column, ++i)
+        for (uint32_t row = row0; row < row0 + rows; ++row)
+            for (uint32_t column = column0; column < column0 + columns; ++column, ++i)
             {
                 const auto bytes = ToBytes(At(column, row));
                 std::memcpy(&a[i * 4], bytes.data(), 4);
                 std::memcpy(&b[i * 4], bytes.data() + 4, 4);
             }
+    }
+
+    bool Splatmap::SameAs(const Splatmap& other) const
+    {
+        if (m_Columns != other.m_Columns || m_Rows != other.m_Rows) return false;
+        for (size_t i = 0; i < m_Tiles.size(); ++i)
+            if (m_Tiles[i] != other.m_Tiles[i] && m_Tiles[i]->w != other.m_Tiles[i]->w) return false;
+        return true;
     }
 }

@@ -31,7 +31,7 @@ namespace DXEngine
         bool WriteFile(const std::string& path, const std::vector<uint8_t>& bytes, std::string* error);
 
         // The 24-byte header of a file written by TerrainFile::Write: false when there is no such file or it is not ours.
-        bool PeekTerrainRevision(const std::string& path, uint32_t& revision);
+        bool PeekTerrainRevision(const std::string& path, uint32_t& revision, uint32_t* fileVersion = nullptr);
 
         // A heightmap picture. Raw ".r16" / ".raw" (16-bit little endian, square: what terrain tools export) is read here; every
         // other name is an image file (PNG ...) and goes through ImageDecode::DecodeGray16Memory.
@@ -51,7 +51,10 @@ namespace DXEngine
 
         // The ground and its chunk meshes (settings.chunkCells wide), and its painted texture layers with the two images they are drawn from
         // (see TerrainBuild). 'device' may be null (meshes and images with no GPU: what tests use).
-        TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // 'previous' (optional) are terrains that are about to be replaced (undo, the end of a play session): a chunk mesh whose ground did
+        // not change and paint images whose weights did not change are taken over from them, not made again.
+        TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device,
+                           const std::vector<TerrainPrevious>* previous = nullptr);
 
         // A ground cut into chunks (TerrainChunks::Split) with one mesh per chunk. Together the meshes cover exactly the ground that
         // Mesh::CreateTerrain would draw as one, with no overlap and, because neighbours build their shared border from the same

@@ -45,7 +45,7 @@ namespace DXEngine {
 
 		m_Dirty = true;
 	}
-	std::shared_ptr<RHI::ITexture> Material::GetTexture(TextureSlot slot)
+	std::shared_ptr<RHI::ITexture> Material::GetTexture(TextureSlot slot) const
 	{
 		return MaterialSlots::IsValid(slot) ? m_Textures[static_cast<size_t>(slot)] : nullptr;
 	}

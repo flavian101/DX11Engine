@@ -70,6 +70,9 @@ namespace DXEngine::RHI
 
 		//data Operations
 		virtual bool Update(const void* data, uint32_t mipLevel = 0, uint32_t arraySlice = 0) = 0;
+		// Writes a rectangle of mip 0 of an uncompressed 2D texture; 'data' holds just that rectangle, rows tightly packed. False when this
+		// texture cannot (then Update the whole of it).
+		virtual bool UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height) { (void)data; (void)x; (void)y; (void)width; (void)height; return false; }
 		virtual bool GenerateMips() = 0;
 
 		//Read back texture data

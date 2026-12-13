@@ -56,7 +56,7 @@ static void TestFirstStrokeMakesTheTerrainSculptedData()
     const auto before = TerrainDataStore::Instance().Get(t.settings.dataId, 1);
     const auto after = TerrainDataStore::Instance().Get(t.settings.dataId, 2);
     CHECK(before && after && Near(before->HeightAt(0, 0), 0.0f) && Near(after->HeightAt(0, 0), kStepHeight));
-    CHECK(before->SharesTileWith(*after, 5, 5));                             // far from the brush: the same tile, not a copy
+    CHECK(before->SharesTileWith(*after, 128, 128));                         // a tile the brush never reached: the same tile, not a copy
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
@@ -341,6 +341,41 @@ static void TestLayerCountFollowsTheTextures()
     CHECK(TerrainEditing::LayerCount(*m) == 3);
 }
 
+// Undo and the end of a play session build the terrain again: what did not change is taken over, not made again.
+static void TestRebuildingTakesOverWhatDidNotChange()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    const auto replaced = [&] { return std::vector<TerrainPrevious>{ { t.settings, TerrainBuild{ t.heightfield, t.chunks, t.splat, t.splatTextures, {} } } }; };
+
+    TerrainEditing::MakeSculptable(scene, ground);
+    const TerrainSettings flat = t.settings;
+    TerrainEditing::PaintStroke paint(scene, ground, 2, Brush(), nullptr);
+    paint.Move(0.0f, 0.0f, kFrame);
+    CHECK(paint.Finish());
+
+    // the paint undone: not one chunk is built again
+    auto previous = replaced();
+    TerrainBuild build = TerrainBuilder::Build(flat, {}, nullptr, &previous);
+    CHECK(build.ok() && build.chunks.size() == t.chunks.size());
+    for (size_t i = 0; i < build.chunks.size() && i < t.chunks.size(); ++i) CHECK(build.chunks[i].mesh == t.chunks[i].mesh);
+
+    // a sculpt stroke undone: the four middle chunks are, the twelve around them are taken over
+    TerrainEditing::Stroke raise(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
+    raise.Move(0.0f, 0.0f, kFrame);
+    CHECK(raise.Finish());
+    previous = replaced();
+    build = TerrainBuilder::Build(flat, {}, nullptr, &previous);
+    CHECK(build.ok() && build.chunks.size() == t.chunks.size());
+    int taken = 0;
+    for (size_t i = 0; i < build.chunks.size() && i < t.chunks.size(); ++i)
+        if (build.chunks[i].mesh == t.chunks[i].mesh) ++taken;
+    CHECK(taken == 12);
+    CHECK(Near(build.heightfield->HeightAt(0, 0), 0.0f));
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
 static void TestNonTerrainsAreRefused()
 {
     Scene scene;
@@ -367,6 +402,7 @@ int main()
         { "paint: a terrain gets its own layer material",         TestUseLayersGivesATerrainMaterial },
         { "paint: layers bring the texture repeat to 1",          TestUseLayersBringsTheUvRepeatToOne },
         { "paint: layer count follows the textures",              TestLayerCountFollowsTheTextures },
+        { "edit: rebuilding takes over what did not change",      TestRebuildingTakesOverWhatDidNotChange },
     };
     for (auto& t : tests)
     {

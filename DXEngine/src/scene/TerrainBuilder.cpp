@@ -68,7 +68,7 @@ namespace DXEngine::TerrainBuilder
         return true;
     }
 
-    bool PeekTerrainRevision(const std::string& path, uint32_t& revision)
+    bool PeekTerrainRevision(const std::string& path, uint32_t& revision, uint32_t* fileVersion)
     {
         std::ifstream in(path, std::ios::binary);
         if (!in) return false;
@@ -78,6 +78,7 @@ namespace DXEngine::TerrainBuilder
         const auto u32 = [&](int at) { return uint32_t(header[at]) | uint32_t(header[at + 1]) << 8 | uint32_t(header[at + 2]) << 16 | uint32_t(header[at + 3]) << 24; };
         if (u32(0) != 0x52545844u) return false;               // "DXTR"
         revision = u32(8);
+        if (fileVersion) *fileVersion = u32(4);
         return true;
     }
 
@@ -184,7 +185,47 @@ namespace DXEngine::TerrainBuilder
         return meshes;
     }
 
-    TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    namespace
+    {
+        // The chunk meshes of 'ground', taking over those of a previous terrain where the ground under them did not change.
+        std::vector<ChunkMesh> MeshesFor(const Heightfield& ground, const TerrainSettings& clean, const std::vector<TerrainPrevious>* previous,
+                                         const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        {
+            std::vector<const TerrainPrevious*> usable;      // same grid and same mesh settings; the same data first
+            if (previous)
+                for (const TerrainPrevious& p : *previous)
+                    if (p.built.heightfield && p.settings.uvRepeat == clean.uvRepeat
+                        && TerrainChunks::ClampCells(p.settings.chunkCells) == TerrainChunks::ClampCells(clean.chunkCells))
+                        usable.push_back(&p);
+            if (usable.empty()) return BuildChunkMeshes(ground, clean.chunkCells, clean.uvRepeat, device);
+            std::stable_partition(usable.begin(), usable.end(), [&](const TerrainPrevious* p) { return p->settings.dataId == clean.dataId; });
+
+            std::vector<ChunkMesh> meshes;
+            const std::vector<TerrainChunk> chunks = TerrainChunks::Split(ground, clean.chunkCells);
+            meshes.reserve(chunks.size());
+            for (size_t i = 0; i < chunks.size(); ++i)
+            {
+                const TerrainChunk& chunk = chunks[i];
+                // its own samples and one around them: a normal looks at its neighbours
+                const uint32_t column0 = chunk.firstColumn > 0 ? chunk.firstColumn - 1 : 0, row0 = chunk.firstRow > 0 ? chunk.firstRow - 1 : 0;
+                const uint32_t column1 = chunk.firstColumn + chunk.columns, row1 = chunk.firstRow + chunk.rows;
+                std::shared_ptr<Mesh> mesh;
+                for (const TerrainPrevious* p : usable)
+                    if (i < p->built.chunks.size() && p->built.chunks[i].mesh && ground.SameIn(*p->built.heightfield, column0, row0, column1, row1))
+                    {
+                        mesh = p->built.chunks[i].mesh;
+                        break;
+                    }
+                if (!mesh) mesh = Mesh::CreateTerrainChunk(device, ground, chunk, clean.uvRepeat);
+                if (!mesh) return {};
+                meshes.push_back(ChunkMesh{ chunk, std::move(mesh) });
+            }
+            return meshes;
+        }
+    }
+
+    TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device,
+                       const std::vector<TerrainPrevious>* previous)
     {
         TerrainBuild result;
         TerrainSettings clean = settings;
@@ -193,9 +234,19 @@ namespace DXEngine::TerrainBuilder
         if (!result.heightfield) return result;
         if (result.splat && (result.splat->Columns() != result.heightfield->Columns() || result.splat->Rows() != result.heightfield->Rows()))
             result.splat.reset();                                  // not this ground's grid: never trust it
-        result.chunks = BuildChunkMeshes(*result.heightfield, clean.chunkCells, clean.uvRepeat, device);
+        result.chunks = MeshesFor(*result.heightfield, clean, previous, device);
         if (result.chunks.empty()) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); result.splat.reset(); return result; }
-        if (result.splat) TerrainSplatGpu::Upload(*result.splat, device, result.splatTextures);
+        if (result.splat)
+        {
+            if (previous)
+                for (const TerrainPrevious& p : *previous)
+                    if (p.built.splat && p.built.splatTextures[0] && p.built.splatTextures[1] && result.splat->SameAs(*p.built.splat))
+                    {
+                        result.splatTextures = p.built.splatTextures;       // the same paint: the same images
+                        break;
+                    }
+            if (!result.splatTextures[0]) TerrainSplatGpu::Upload(*result.splat, device, result.splatTextures);
+        }
         return result;
     }
 }

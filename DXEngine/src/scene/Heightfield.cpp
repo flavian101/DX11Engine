@@ -56,6 +56,20 @@ namespace DXEngine
         return m_Tiles[a] == other.m_Tiles[b];
     }
 
+    bool Heightfield::SameIn(const Heightfield& other, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const
+    {
+        if (m_Columns != other.m_Columns || m_Rows != other.m_Rows || m_Spacing != other.m_Spacing) return false;
+        column1 = std::min(column1, m_Columns - 1);
+        row1 = std::min(row1, m_Rows - 1);
+        for (uint32_t row = row0; row <= row1; ++row)
+            for (uint32_t column = column0; column <= column1; ++column)
+            {
+                if (SharesTileWith(other, column, row)) { column |= kTile - 1; continue; }     // the rest of this tile's row is the same object
+                if (At(column, row) != other.At(column, row)) return false;
+            }
+        return true;
+    }
+
     void Heightfield::CopyOut(std::vector<float>& out) const
     {
         out.resize(static_cast<size_t>(m_Columns) * m_Rows);

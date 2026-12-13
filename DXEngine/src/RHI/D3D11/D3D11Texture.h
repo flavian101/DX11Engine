@@ -37,6 +37,7 @@ namespace DXEngine::RHI
 
 
         bool Update(const void* data, uint32_t mipLevel, uint32_t arraySlice) override;
+        bool UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
         bool ReadPixels(void* outData, uint32_t mipLevel = 0, uint32_t arraySlice = 0) override;
 
         bool GenerateMips() override;

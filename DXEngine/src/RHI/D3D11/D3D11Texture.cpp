@@ -382,7 +382,8 @@ namespace DXEngine::RHI
 
     uint32_t D3D11Texture::CalculateMipSize(uint32_t baseDimension, uint32_t mipLevel) const
     {
-        return 0;
+        // each mip is half the one above, never smaller than one texel
+        return mipLevel < 32 ? std::max(1u, baseDimension >> mipLevel) : 1u;
     }
 
     size_t D3D11Texture::CalculateCompressedSize(TextureFormat format, uint32_t width, uint32_t height)
@@ -453,6 +454,15 @@ namespace DXEngine::RHI
         }
 
         return false;
+    }
+
+    bool D3D11Texture::UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+    {
+        if (!data || !m_Texture2D || IsCompressedFormat(m_Desc.format) || width == 0 || height == 0 || x + width > m_Desc.width || y + height > m_Desc.height)
+            return false;
+        const D3D11_BOX box{ x, y, 0, x + width, y + height, 1 };
+        m_Context->UpdateSubresource(m_Texture2D.Get(), 0, &box, data, width * GetBytesPerPixel(m_Desc.format), 0);
+        return true;
     }
 
     bool D3D11Texture::ReadPixels(void* outData, uint32_t mipLevel, uint32_t arraySlice)

@@ -6,6 +6,7 @@
 namespace DXEngine
 {
     struct TerrainComponent;
+    struct SampleRect;
     class Material;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
@@ -17,7 +18,9 @@ namespace DXEngine
     {
         // Writes 'splat' into the two images, making them first when they are missing or of another size. False (and nothing changed) when
         // there is no device or the device cannot make them.
-        bool Upload(const Splatmap& splat, const std::shared_ptr<RHI::IGraphicsDevice>& device, std::array<std::shared_ptr<RHI::ITexture>, 2>& textures);
+        // With 'changed', images that are already there get only those samples written (what a brush stroke does every mouse move).
+        bool Upload(const Splatmap& splat, const std::shared_ptr<RHI::IGraphicsDevice>& device, std::array<std::shared_ptr<RHI::ITexture>, 2>& textures,
+                    const SampleRect* changed = nullptr);
 
         // Puts the terrain's two images into the material's splat slots, or takes them out when the terrain has none (then the shader shows layer 0 everywhere).
         // Cheap when nothing changed: it only compares pointers, so the renderer may call it every frame.

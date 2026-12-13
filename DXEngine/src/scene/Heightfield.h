@@ -51,6 +51,9 @@ namespace DXEngine
         // True when both grids have the same tile object at the tile holding (column, row): nothing was written there since the copy.
         bool SharesTileWith(const Heightfield& other, uint32_t column, uint32_t row) const;
 
+        // True when both grids have the same size and the same heights in the rectangle (inclusive, clipped to the grid).
+        bool SameIn(const Heightfield& other, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const;
+
         // World x / z of a sample.
         float SampleX(uint32_t column) const { return -Width() * 0.5f + column * m_Spacing; }
         float SampleZ(uint32_t row) const { return -Depth() * 0.5f + row * m_Spacing; }

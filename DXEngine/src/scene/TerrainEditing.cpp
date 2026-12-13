@@ -161,6 +161,10 @@ namespace DXEngine::TerrainEditing
             m_Terrain->splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
             m_Terrain->splatTextures = {};
         }
+        // a duplicate shares its original's images until now: paint written into them would show on both
+        for (auto [id, other] : scene.Registry().view<TerrainComponent>().each())
+            if (id != terrain.Id() && other.splatTextures[0] && other.splatTextures[0] == m_Terrain->splatTextures[0])
+                m_Terrain->splatTextures = {};
         if (!m_Terrain->splatTextures[0] || !m_Terrain->splatTextures[1])
             TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures);       // (no device: no images, the weights still change)
 
@@ -172,7 +176,7 @@ namespace DXEngine::TerrainEditing
         if (!m_Terrain || !m_Stroke) return false;
         const SampleRect rect = m_Stroke->Move(*m_Terrain->splat, x, z, dt);
         if (rect.empty()) return false;
-        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures);          // the whole image: simple, and a few MB at most
+        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures, &rect);   // only what the brush touched
         m_Changed = true;
         return true;
     }

@@ -70,6 +70,11 @@ namespace DXEngine
         // The two images the shader reads: layers 0..3 as RGBA of 'a', layers 4..7 as RGBA of 'b' (columns x rows x 4 bytes each, row 0 first).
         // The bytes of one sample add up to 255 as well (the shader divides by their sum anyway).
         void Pack(std::vector<uint8_t>& a, std::vector<uint8_t>& b) const;
+        // The same for one rectangle of samples (clipped to the grid): what a brush stroke uploads.
+        void Pack(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<uint8_t>& a, std::vector<uint8_t>& b) const;
+
+        // True when both maps have the same grid and the same weights everywhere (tiles they still share are not compared).
+        bool SameAs(const Splatmap& other) const;
 
     private:
         struct Tile { std::array<uint16_t, kTile * kTile * kLayers> w; };

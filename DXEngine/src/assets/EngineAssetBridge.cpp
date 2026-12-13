@@ -109,6 +109,9 @@ namespace DXEngine
 
     void EngineAssetBridge::Reuse(Scene& alive)
     {
+        m_PreviousTerrains.clear();
+        for (auto [entity, terrain] : alive.Registry().view<TerrainComponent>().each())
+            m_PreviousTerrains.push_back({ terrain.settings, TerrainBuild{ terrain.heightfield, terrain.chunks, terrain.splat, terrain.splatTextures, {} } });
         for (auto [entity, renderer] : alive.Registry().view<MeshRendererComponent>().each())
         {
             for (const std::shared_ptr<Material>& material : renderer.materials)
@@ -204,7 +207,7 @@ namespace DXEngine
         {
             return TerrainBuilder::ReadFile(AssetNames::FromStoredPath(stored, m_Root), bytes);
         };
-        TerrainBuild built = TerrainBuilder::Build(settings, read, m_Device);
+        TerrainBuild built = TerrainBuilder::Build(settings, read, m_Device, &m_PreviousTerrains);
         if (!built.ok()) m_Log.Warning("scene: the terrain could not be built: " + built.error);
         return built;
     }
@@ -220,8 +223,10 @@ namespace DXEngine
         }
 
         const std::string file = AssetNames::FromStoredPath(TerrainFile::PathFor(settings.dataId), m_Root);
-        uint32_t onDisk = 0;
-        if (TerrainBuilder::PeekTerrainRevision(file, onDisk) && onDisk == settings.revision) return true;     // already this version: do not write 4 MB again
-        return TerrainBuilder::WriteFile(file, TerrainFile::Write(*ground, settings.revision), error);
+        const auto paint = TerrainDataStore::Instance().GetSplat(settings.dataId, settings.revision);      // the painted layers go in the same file
+        uint32_t onDisk = 0, fileVersion = 0;
+        // already this version: do not write 4 MB again (unless the file is an old one without the paint this version has)
+        if (TerrainBuilder::PeekTerrainRevision(file, onDisk, &fileVersion) && onDisk == settings.revision && (!paint || fileVersion >= 2)) return true;
+        return TerrainBuilder::WriteFile(file, TerrainFile::Write(*ground, settings.revision, paint.get()), error);
     }
 }
