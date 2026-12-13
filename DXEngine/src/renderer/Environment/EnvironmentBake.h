@@ -107,6 +107,11 @@ namespace DXEngine::EnvBake
         float sunRadiance  = 60.0f;                   // of the disc; the sky is about 0.5
         float sunRadius    = 0.035f;                  // radians: bigger than the real sun (0.0047) so a small cube still resolves it
         float intensity    = 1.0f;                    // scales the whole sky
+        // night (both off by default)
+        Vec3  moonDirection { 0.0f, -1.0f, 0.0f };
+        float moonRadiance  = 0.0f;
+        float moonRadius    = 0.030f;
+        float starBrightness = 0.0f;
     };
     CubeImage MakeProceduralSky(const ProceduralSky& sky, int cubeSize);
 

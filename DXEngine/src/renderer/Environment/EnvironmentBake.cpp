@@ -213,6 +213,7 @@ namespace DXEngine::EnvBake
         CubeImage cube = MakeCube(cubeSize, MipCountFor(cubeSize));
         const Vec3 sun = Normalize(sky.sunDirection);
         const float cosSun = std::cos(sky.sunRadius);
+        const Vec3 moon = Normalize(sky.moonDirection);
         for (int face = 0; face < 6; ++face)
             for (int y = 0; y < cubeSize; ++y)
                 for (int x = 0; x < cubeSize; ++x)
@@ -232,6 +233,22 @@ namespace DXEngine::EnvBake
                         const float angle = std::acos(std::min(cosAngle, 1.0f));
                         const float edge = std::min(std::max((sky.sunRadius - angle) / (0.2f * sky.sunRadius), 0.0f), 1.0f);
                         color += Vec3(sky.sunColor.x, sky.sunColor.y, sky.sunColor.z) * (sky.sunRadiance * edge * sky.intensity);
+                    }
+                    // the moon: a cool disc
+                    if (sky.moonRadiance > 0.0f)
+                    {
+                        const float angle = std::acos(std::min(std::max(Dot(d, moon), -1.0f), 1.0f));
+                        const float edge = std::min(std::max((sky.moonRadius - angle) / (0.15f * sky.moonRadius), 0.0f), 1.0f);
+                        color += Vec3(0.80f, 0.85f, 1.0f) * (sky.moonRadiance * edge);
+                    }
+                    // stars: a few small cells of direction space, so they stay put whatever the cube's size
+                    if (sky.starBrightness > 0.0f && d.y > 0.02f)
+                    {
+                        const auto cell = [](float v) { return static_cast<unsigned>(static_cast<int>(std::floor(v * 180.0f))); };
+                        unsigned h = cell(d.x) * 73856093u ^ cell(d.y) * 19349663u ^ cell(d.z) * 83492791u;
+                        h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+                        if (h % 1000u < 3u)
+                            color += Vec3(1.0f, 1.0f, 1.0f) * (sky.starBrightness * (0.4f + 2.6f * ((h >> 10) % 100u) / 100.0f));
                     }
                     float* out = cube.Texel(face, 0, x, y);
                     out[0] = color.x; out[1] = color.y; out[2] = color.z; out[3] = 1.0f;

@@ -1,4 +1,5 @@
 #include "EditorLayer.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
 #include "editor/ImGuiLayer.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/material/Material.h"
@@ -178,6 +179,7 @@ void EditorLayer::OnUpdate(float dt)
 	m_Editor.Update(dt);                              // gameplay, while playing: it writes components, the systems below derive the rest
 	m_CameraController->Update(dt);                   // (the editor decides when the camera listens: Editor::SetCamera)
 	AnimationSystem::Update(m_Scene, dt);             // advance animations (before transforms are derived)
+	DXEngine::Environment::DriveCelestialLights(m_Scene);   // time of day -> the sun and moon lights
 	TransformSystem::Update(m_Scene);                 // derive world matrices (only what changed); the renderer does not do it
 	ParticleSystem::Update(m_Scene, dt);              // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 

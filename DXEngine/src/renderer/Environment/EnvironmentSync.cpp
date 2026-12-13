@@ -38,7 +38,9 @@ namespace DXEngine
         if (m_Job.valid() && m_Job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         {
             const std::shared_ptr<Job> job = m_Job.get();
-            if (wanted.SameSky(m_JobSky))
+            // a procedural sky is shown even when it is a step behind, so dragging the time of day previews live
+            const bool live = wanted.sky == SceneEnvironment::Sky::Procedural && m_JobSky.sky == wanted.sky;
+            if (live || wanted.SameSky(m_JobSky))
             {
                 Show(*job, renderer);
                 m_Sky = m_JobSky;
@@ -63,7 +65,13 @@ namespace DXEngine
                 {
                     auto job = std::make_shared<Job>();
                     job->built = Environment::BuildSky(sky);
-                    if (canBake && job->built.ok()) job->prepared = EnvironmentMap::Prepare(job->built.cube);
+                    EnvironmentQuality quality;
+                    if (sky.sky == SceneEnvironment::Sky::Procedural)        // smooth gradients: a small prefilter is enough, and quick
+                    {
+                        quality.specularSize = 128;
+                        quality.sampleCount = 64;
+                    }
+                    if (canBake && job->built.ok()) job->prepared = EnvironmentMap::Prepare(job->built.cube, quality);
                     return job;
                 };
                 if (first)                  // start-up: the first picture has its sky

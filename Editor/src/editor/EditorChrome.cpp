@@ -4,6 +4,7 @@
 #include "EditorTheme.h"
 #include "renderer/Renderer.h"
 #include "renderer/Core/RenderTypes.h"
+#include <algorithm>
 
 #include "imgui.h"
 #include "imgui_internal.h"      // BeginViewportSideBar, SeparatorEx
@@ -103,7 +104,9 @@ namespace DXEngine
                 const float buttons = ImGui::GetFrameHeight();
                 const float spacing = ImGui::GetStyle().ItemSpacing.x;
                 const float group = buttons * 3.0f + spacing * 5.0f + 1.0f;
-                ImGui::SameLine(ImGui::GetWindowWidth() - group - ImGui::GetStyle().WindowPadding.x);
+                ImGui::SameLine();
+                // right aligned when there is room, otherwise after the tools: never on top of them
+                ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - group - ImGui::GetStyle().WindowPadding.x));
 
                 bool wireframe = Renderer::Get().IsWireframeEnabled();
                 if (EditorIcons::Button("##wire", Icon::Wireframe, wireframe, "Wireframe"))
@@ -161,13 +164,6 @@ namespace DXEngine
                 else
                     ImGui::TextColored(pal.textDim, "Nothing selected");
 
-                // a hint for what the mouse is over
-                if (hint && hint[0])
-                {
-                    ImGui::SameLine(0.0f, 28.0f * scale);
-                    ImGui::TextColored(pal.textDim, "%s", hint);
-                }
-
                 // a shader that does not compile (it stays until it does; the Renderer panel has the messages)
                 if (ctx.shaderErrors > 0)
                 {
@@ -175,11 +171,19 @@ namespace DXEngine
                     ImGui::TextColored(pal.danger, "%zu shader error%s", ctx.shaderErrors, ctx.shaderErrors == 1 ? "" : "s");
                 }
 
-                // the numbers, right aligned
+                // the numbers, right aligned; then the hint, only if it fits between
                 char stats[160];
                 const RenderStatistics& st = Renderer::Get().GetStats();
                 FormatStats(stats, sizeof(stats), ImGui::GetIO().Framerate, ctx.scene ? ctx.scene->EntityCount() : 0, st.drawCalls, st.trianglesRendered);
-                ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - ImGui::GetStyle().WindowPadding.x);
+                const float statsX = ImGui::GetWindowWidth() - ImGui::CalcTextSize(stats).x - ImGui::GetStyle().WindowPadding.x;
+                ImGui::SameLine(0.0f, 28.0f * scale);
+                const float cursor = ImGui::GetCursorPosX();
+                if (hint && hint[0] && cursor + ImGui::CalcTextSize(hint).x + 28.0f * scale < statsX)
+                {
+                    ImGui::TextColored(pal.textDim, "%s", hint);
+                    ImGui::SameLine();
+                }
+                ImGui::SetCursorPosX((std::max)(cursor, statsX));
                 ImGui::TextColored(pal.textDim, "%s", stats);
 
                 ImGui::End();

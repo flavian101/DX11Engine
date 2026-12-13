@@ -68,6 +68,6 @@ namespace DXEngine
         bool m_BlockMouseEvents = true;
         bool m_MouseEnabled = true;
         // ImGui keeps the POINTER to the ini file name, so it needs storage that outlives the context.
-        std::string m_IniFile = "editor_layout.ini";
+        std::string m_IniFile = "editor_layout_v3.ini";
     };
 }

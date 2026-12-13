@@ -153,6 +153,9 @@ namespace DXEngine
         bool  m_ShowViewport  = true;
         bool  m_ShowSecondView = false;      // View > View 2: the scene through a second camera
         bool  m_ShowRenderer  = true;
+        bool  m_ShowEnvironment = true;
+        bool  m_ShowStatistics = true;
+        int   m_FocusInspector = 0;          // frames until the Inspector is brought to the front of a new layout
         EnvironmentSync m_EnvironmentSync;
         bool  m_ShowAssets    = true;
         bool  m_ShowShortcuts = false;

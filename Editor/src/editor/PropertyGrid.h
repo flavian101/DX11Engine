@@ -35,7 +35,15 @@ namespace DXEngine
         bool Color4(const char* label, float* rgba);
         bool Combo(const char* label, int& index, const char* const* items, int count);
 
-        // a read-only value
+        // a read-only value (wraps instead of running out of the panel)
         void Text(const char* label, const char* format, ...);
+
+        // ---- helpers for the space between grids ----
+        // A section header in the neutral panel colours (the accent is kept for selection).
+        bool Section(const char* label, bool defaultOpen = true);
+        // dim explanatory text, wrapped to the panel
+        void Note(const char* format, ...);
+        // Call between buttons: stays on the same line only if a button with 'nextLabel' still fits.
+        void SameLineIfFits(const char* nextLabel);
     }
 }

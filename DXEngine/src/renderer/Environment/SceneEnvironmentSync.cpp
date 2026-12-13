@@ -1,6 +1,8 @@
 #include "dxpch.h"
 #include "SceneEnvironmentSync.h"
 #include "resources/texture/ImageDecode.h"
+#include "scene/Scene.h"
+#include "scene/SceneFactory.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -24,7 +26,14 @@ namespace DXEngine
             const float c = std::cos(environment.sunElevation);
             const float height = std::sin(environment.sunElevation);
             sky.sunDirection = EnvBake::Vec3(c * std::cos(environment.sunAzimuth), height, c * std::sin(environment.sunAzimuth));
-            sky.sunRadiance = environment.sunRadiance;
+            // below the horizon the disc is gone (the ground is painted under it, the disc is not)
+            sky.sunRadiance = environment.sunRadiance * SmoothStep(-0.08f, 0.0f, height);
+            const auto v3 = [](const DirectX::XMFLOAT3& c3) { return EnvBake::Vec3(c3.x, c3.y, c3.z); };
+            sky.zenith  = v3(environment.zenithColor);
+            sky.horizon = v3(environment.horizonColor);
+            sky.ground  = v3(environment.groundColor);
+            sky.sunRadius  = environment.sunSize;
+            sky.moonRadius = environment.moonSize;
             sky.intensity   = environment.skyBrightness * kClearSkyCalibration;     // 1 = a clear day next to a sun of kSunReferenceIntensity
 
             // The sky follows the sun. Before, only the disc moved: lowering the sun left a bright blue noon sky around it, so the
@@ -36,7 +45,104 @@ namespace DXEngine
             sky.horizon  = EnvBake::Lerp(EnvBake::Vec3(0.70f, 0.34f, 0.18f), sky.horizon, day);
             sky.ground   = sky.ground * (0.3f + 0.7f * day);
             sky.sunColor = EnvBake::Lerp(sky.sunColor, EnvBake::Vec3(1.0f, 0.42f, 0.14f), warm);
+
+            // night: the glow goes, the sky turns deep blue, the moon (opposite the sun) and the stars come out
+            const float night = SmoothStep(0.0f, 0.25f, -height);
+            sky.zenith  = EnvBake::Lerp(sky.zenith,  EnvBake::Vec3(0.004f, 0.007f, 0.020f), night);
+            sky.horizon = EnvBake::Lerp(sky.horizon, EnvBake::Vec3(0.012f, 0.018f, 0.040f), night);
+            sky.ground  = sky.ground * (1.0f - 0.85f * night);
+            sky.moonDirection  = sky.sunDirection * -1.0f;
+            sky.moonRadiance   = 1.2f * SmoothStep(-0.05f, 0.1f, -height);
+            sky.starBrightness = environment.starBrightness * night;
             return sky;
+        }
+
+        void SetTimeOfDay(SceneEnvironment& environment, float hours)
+        {
+            constexpr float kPi = 3.14159265f, kNoonElevation = 1.0472f;         // 60 degrees
+            environment.dayNight  = true;
+            environment.timeOfDay = std::min(std::max(hours, 0.0f), 24.0f);
+            const float a = (environment.timeOfDay - 6.0f) / 24.0f * 2.0f * kPi;
+            const float x = std::cos(a), y = std::sin(a) * std::sin(kNoonElevation), z = std::sin(a) * std::cos(kNoonElevation);
+            const float c = std::cos(environment.sunHeading), s = std::sin(environment.sunHeading);
+            environment.sunElevation = std::asin(std::min(std::max(y, -1.0f), 1.0f));
+            environment.sunAzimuth   = std::atan2(s * x + c * z, c * x - s * z);
+        }
+
+        Celestial CelestialFor(const SceneEnvironment& environment)
+        {
+            const float c = std::cos(environment.sunElevation), height = std::sin(environment.sunElevation);
+            const DirectX::XMFLOAT3 sun(c * std::cos(environment.sunAzimuth), height, c * std::sin(environment.sunAzimuth));
+            const float warm = 1.0f - SmoothStep(0.0f, 0.5f, height);
+            Celestial out;
+            out.sun  = { sun, { 1.0f, 0.96f - 0.46f * warm, 0.90f - 0.68f * warm }, environment.sunStrength * SmoothStep(0.0f, 0.25f, height) };
+            out.moon = { { -sun.x, -sun.y, -sun.z }, { 0.55f, 0.65f, 1.0f }, environment.moonStrength * SmoothStep(0.0f, 0.25f, -height) };
+            return out;
+        }
+
+        namespace
+        {
+            // the directional lights in creation order
+            std::vector<Entity> DirectionalLights(Scene& scene)
+            {
+                std::vector<Entity> found;
+                const auto& ids = scene.Registry().storage<IdComponent>();
+                for (size_t i = 0; i < ids.size(); ++i)
+                {
+                    Entity e = scene.Wrap(ids.data()[i]);
+                    const LightComponent* light = e.TryGet<LightComponent>();
+                    if (light && light->type == LightType::Directional && e.TryGet<TransformComponent>() && e.TryGet<NameComponent>())
+                        found.push_back(e);
+                }
+                return found;
+            }
+        }
+
+        void EnsureCelestialLights(Scene& scene)
+        {
+            const std::vector<Entity> lights = DirectionalLights(scene);
+            auto named = [&](const char* name)
+            {
+                for (Entity e : lights)
+                    if (e.Get<NameComponent>().name == name) return true;
+                return false;
+            };
+            auto claim = [&](const char* name, const char* preferred, const char* notThis)
+            {
+                if (named(name)) return;
+                for (Entity e : lights)
+                {
+                    std::string& current = e.Get<NameComponent>().name;
+                    if (current == notThis || (preferred && current != preferred)) continue;
+                    current = name;
+                    return;
+                }
+                if (!preferred) SceneFactory::CreateDirectionalLight(scene, name, { 0.0f, -1.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 0.0f);
+            };
+            claim(kMoonLightName, "Moonlight", kSunLightName);       // an existing moonlight stays the moon
+            claim(kSunLightName, nullptr, kMoonLightName);
+            if (!named(kMoonLightName))
+                SceneFactory::CreateDirectionalLight(scene, kMoonLightName, { 0.0f, -1.0f, 0.0f }, { 0.55f, 0.65f, 1.0f }, 0.0f);
+        }
+
+        void DriveCelestialLights(Scene& scene)
+        {
+            const SceneEnvironment& environment = scene.GetEnvironment();
+            if (environment.sky != SceneEnvironment::Sky::Procedural || !environment.dayNight) return;
+            const Celestial sky = CelestialFor(environment);
+            const bool sunLeads = sky.sun.intensity >= sky.moon.intensity;
+            for (Entity e : DirectionalLights(scene))
+            {
+                const std::string& name = e.Get<NameComponent>().name;
+                const bool isSun = name == kSunLightName;
+                if (!isSun && name != kMoonLightName) continue;
+                const CelestialLight& from = isSun ? sky.sun : sky.moon;
+                e.Get<TransformComponent>().SetForward({ -from.towards.x, -from.towards.y, -from.towards.z });
+                LightComponent& light = e.Get<LightComponent>();
+                light.color = from.color;
+                light.intensity = from.intensity;
+                light.castsShadows = isSun == sunLeads;              // one shadow casting sky light at a time
+            }
         }
 
         BuiltSky BuildSky(const SceneEnvironment& environment, int cubeSize)
@@ -94,6 +200,25 @@ namespace DXEngine
                 if (built.cube.Empty()) built.error = built.name + ": could not be turned into a sky";
                 break;
             }
+            }
+            // a picture sky turned and tinted as the scene asks
+            const DirectX::XMFLOAT3 tint = environment.skyTint;
+            if (built.ok() && environment.sky != SceneEnvironment::Sky::Procedural &&
+                (environment.skyRotation != 0.0f || tint.x != 1.0f || tint.y != 1.0f || tint.z != 1.0f))
+            {
+                const float c = std::cos(environment.skyRotation), s = std::sin(environment.skyRotation);
+                EnvBake::CubeImage turned = EnvBake::MakeCube(built.cube.size, built.cube.mipCount);
+                for (int face = 0; face < 6; ++face)
+                    for (int y = 0; y < turned.size; ++y)
+                        for (int x = 0; x < turned.size; ++x)
+                        {
+                            const EnvBake::Vec3 d = EnvBake::FaceTexelDirection(face, (x + 0.5f) / turned.size, (y + 0.5f) / turned.size);
+                            const EnvBake::Vec3 v = EnvBake::SampleCube(built.cube, EnvBake::Vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z), 0.0f);
+                            float* out = turned.Texel(face, 0, x, y);
+                            out[0] = v.x * tint.x; out[1] = v.y * tint.y; out[2] = v.z * tint.z; out[3] = 1.0f;
+                        }
+                EnvBake::BuildMips(turned);
+                built.cube = std::move(turned);
             }
             if (built.ok())
             {

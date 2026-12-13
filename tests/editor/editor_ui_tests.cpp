@@ -1201,7 +1201,7 @@ static void TestRendererPanel()
     EnvironmentSync sync;
     bool open = true;
     for (int i = 0; i < 4; ++i)
-        Frame([&] { RendererPanel::OnImGui(&scene, &sync, &open); });
+        Frame([&] { RendererPanel::DrawEnvironment(&scene, &sync, &open); RendererPanel::OnImGui(&open); RendererPanel::Statistics(&open); });
     // looking at the panel changes nothing: not the renderer, and not the scene (it is what gets saved)
     const RenderEnvironment after = Renderer::Get().GetEnvironment();
     CHECK(after.exposureEV == before.exposureEV && after.toneMapper == before.toneMapper && after.gamma == before.gamma && after.shadows.enabled == before.shadows.enabled &&
@@ -1213,14 +1213,14 @@ static void TestRendererPanel()
     SceneEnvironment recipe;
     recipe.sky = SceneEnvironment::Sky::Procedural; recipe.sunElevation = 0.3f; recipe.exposureEV = 1.0f;
     scene.SetEnvironment(recipe);
-    Frame([&] { RendererPanel::OnImGui(&scene, &sync, &open); });
+    Frame([&] { RendererPanel::DrawEnvironment(&scene, &sync, &open); RendererPanel::OnImGui(&open); RendererPanel::Statistics(&open); });
     CHECK(scene.GetEnvironment() == recipe);
 
     // no scene, no sync: the panel still draws (the settings are then the renderer's alone)
-    Frame([&] { RendererPanel::OnImGui(nullptr, nullptr, &open); });
+    Frame([&] { RendererPanel::DrawEnvironment(nullptr, nullptr, &open); });
 
     open = false;
-    Frame([&] { RendererPanel::OnImGui(&scene, &sync, &open); });               // closed: draws nothing, no crash
+    Frame([&] { RendererPanel::DrawEnvironment(&scene, &sync, &open); RendererPanel::OnImGui(&open); RendererPanel::Statistics(&open); });               // closed: draws nothing, no crash
 }
 
 // ------------------------------------------------------------ the hierarchy, used like a user would

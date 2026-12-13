@@ -113,7 +113,7 @@ namespace DXEngine
             for (size_t i = 0; i < g.keys.size(); ++i)
             {
                 ImGui::PushID(static_cast<int>(i));
-                ImGui::SetNextItemWidth(70.0f);
+                ImGui::SetNextItemWidth(70.0f * EditorTheme::Scale());
                 changed |= ImGui::DragFloat("##t", &g.keys[i].t, 0.01f, 0.0f, 1.0f, "t %.2f");
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
@@ -163,7 +163,7 @@ namespace DXEngine
                 ImGui::PushID(static_cast<int>(i));
                 float time = s.bursts[i].time;
                 int count = s.bursts[i].count;
-                ImGui::SetNextItemWidth(90.0f);
+                ImGui::SetNextItemWidth(90.0f * EditorTheme::Scale());
                 if (ImGui::DragFloat("##time", &time, 0.01f, 0.0f, EmitterSettings::kDurationMax, "%.2f s")) { s.bursts[i].time = time; changed = true; }
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
@@ -283,10 +283,11 @@ namespace DXEngine
         // the section header, the same look as the other components
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_SpanAvailWidth |
                                    ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_DefaultOpen;
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
         const bool open = ImGui::TreeNodeEx("Particle emitter", flags);
         {
             const float h = ImGui::GetFrameHeight();
-            ImGui::SameLine(ImGui::GetWindowWidth() - h - ImGui::GetStyle().WindowPadding.x - ImGui::GetStyle().ItemSpacing.x * 0.5f);
+            ImGui::SameLine(right - h);
             if (EditorIcons::Button("##removeemitter", Icon::Close, false, "Remove component", h) && remove) *remove = true;
         }
         if (!open) return false;
@@ -308,7 +309,7 @@ namespace DXEngine
         if (c.runtime.emitter)
         {
             const Emitter& e = *c.runtime.emitter;
-            ImGui::Text("%zu alive of %d   born %llu   dropped %llu   t = %.1f s%s", e.Count(), e.Settings().maxParticles,
+            ImGui::TextWrapped("%zu alive of %d   born %llu   dropped %llu   t = %.1f s%s", e.Count(), e.Settings().maxParticles,
                         static_cast<unsigned long long>(e.Spawned()), static_cast<unsigned long long>(e.Dropped()), e.Time(),
                         e.IsFinished() ? "   (finished: Restart)" : "");
         }

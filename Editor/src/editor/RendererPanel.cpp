@@ -4,6 +4,7 @@
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
+#include "camera/CameraController.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
@@ -26,7 +27,7 @@ namespace DXEngine
         // Resolutions the renderer rounds to anyway (powers of two).
         bool ResolutionRow(const char* label, uint32_t& value)
         {
-            static const uint32_t kSizes[] = { 128, 256, 512, 1024, 2048, 4096 };
+            static const uint32_t kSizes[] = { 128, 256, 512, 1024, 2048, 4096, 8192 };
             PropertyGrid::Label(label);
             ImGui::PushID(label);
             bool changed = false;
@@ -65,44 +66,6 @@ namespace DXEngine
             ImGui::TextColored(EditorTheme::Colors().danger, "%u", count);
         }
 
-        bool DrawEnvironment(RenderEnvironment& env)
-        {
-            bool changed = false;
-            if (PropertyGrid::Begin("environment"))
-            {
-                // With a sky the ambient is a diffuse-only fill under the sky's light; without one it is the whole environment.
-                changed |= PropertyGrid::Color3("Ambient fill colour", &env.ambientColor.x);
-                changed |= PropertyGrid::Slider("Ambient fill", env.ambientIntensity, 0.0f, 2.0f);
-                // 1 = neutral (a uniform sky of radiance L lights a white surface with L); the sky dome has its own slider
-                changed |= PropertyGrid::Slider("IBL strength", env.iblIntensity, 0.0f, 4.0f);
-                changed |= PropertyGrid::Slider("Reflections", env.reflectionIntensity, 0.0f, 1.0f);      // dims only
-                changed |= PropertyGrid::Slider("Sky dome", env.skyIntensity, 0.0f, 4.0f);
-                changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
-
-                static const char* kModes[] = { "None (every pixel loops all lights)", "Clustered", "Cluster heat map" };
-                int mode = static_cast<int>(env.lightCulling);
-                if (PropertyGrid::Combo("Light culling", mode, kModes, 3))
-                {
-                    env.lightCulling = static_cast<LightCullingMode>(mode);
-                    changed = true;
-                }
-                // Draws the opaque geometry depth-only first so the lit pixel shader runs once per visible pixel.
-                // Costs a second vertex pass: worth it with overdraw and many lights, not for a near-empty scene.
-                changed |= PropertyGrid::Checkbox("Depth pre-pass", env.depthPrepass);
-                PropertyGrid::End();
-            }
-            // Back to the neutral values (IBL 1, reflections 1, sky 1, a faint ambient floor): the starting point for judging a scene.
-            if (ImGui::Button("Reset ambient, IBL and sky"))
-            {
-                const RenderEnvironment neutral;
-                env.ambientColor = neutral.ambientColor;           env.ambientIntensity = neutral.ambientIntensity;
-                env.iblIntensity = neutral.iblIntensity;           env.reflectionIntensity = neutral.reflectionIntensity;
-                env.skyIntensity = neutral.skyIntensity;
-                changed = true;
-            }
-            return changed;
-        }
-
         // The six pictures of the sky dome's cube map, from the name the texture was loaded under ("cube:a|b|c|d|e|f"). False when the
         // scene has no sky dome, or its sky is not made of six files.
         bool DomeCubeFaces(Scene& scene, std::array<std::string, 6>& faces)
@@ -122,225 +85,351 @@ namespace DXEngine
             return false;
         }
 
-        // The scene's image based lighting: a procedural sky, an HDR image or six pictures. The scene stores the RECIPE (and saves it
-        // with the file); EnvironmentSync bakes it, on the CPU, about a second, so it happens when a slider is LET GO or a button is
-        // pressed, never while a slider is dragged. True when the scene was changed (the editor records an undo step).
-        bool DrawSky(Scene* scene, const EnvironmentSync* sync)
+        // ---------------------------------------------------------------- Environment: what the scene saves
+        using Sky = SceneEnvironment::Sky;
+
+        bool SliderRow(const char* label, float& v, float lo, float hi, const char* format = "%.2f", const char* tooltip = nullptr)
         {
-            bool edited = false;
-            static SceneEnvironment pending;          // the sliders' values, until "Build" commits them to the scene
-            static SceneEnvironment lastSeen;
-            static std::string fileError;
-
-            if (!scene)
-            {
-                ImGui::TextDisabled("No scene: nothing to attach a sky to.");
-                return false;
-            }
-            const SceneEnvironment current = scene->GetEnvironment();
-            if (current != lastSeen)                  // the scene changed under the panel (open, undo, play): show its values
-            {
-                pending = current;
-                lastSeen = current;
-            }
-
-            auto commit = [&](SceneEnvironment next) { scene->SetEnvironment(next); fileError.clear(); edited = true; };
-
-            // The sun in the sky is also where the light comes from: pointing the scene's directional light at it keeps the sky, the
-            // diffuse light (which has the sun in it) and the shadows telling the same story. Without it the sun sliders only move a
-            // picture of the sun and the shadows stay where they were, which reads as "the settings do nothing".
-            static bool aimLight = true;
-            auto aim = [&](const SceneEnvironment& sun)
-            {
-                const EnvBake::Vec3 d = Environment::ProceduralSkyFor(sun).sunDirection;
-                if (SceneEditing::AimDirectionalLightAtSun(*scene, DirectX::XMFLOAT3(d.x, d.y, d.z)).IsValid()) edited = true;
-            };
-            // the sun sliders' values as a procedural sky of the scene
-            auto procedural = [&]()
-            {
-                SceneEnvironment next = current;
-                next.sky = SceneEnvironment::Sky::Procedural;
-                next.sunElevation = pending.sunElevation; next.sunAzimuth = pending.sunAzimuth;
-                next.sunRadiance = pending.sunRadiance;   next.skyBrightness = pending.skyBrightness;
-                return next;
-            };
-
-            bool released = false;                    // a slider was let go: the sky is rebuilt (while dragging it only shows the number)
-            if (PropertyGrid::Begin("sky"))
-            {
-                PropertyGrid::Slider("Sun elevation", pending.sunElevation, 0.0f, 1.55f);
-                released |= ImGui::IsItemDeactivatedAfterEdit();
-                PropertyGrid::Slider("Sun azimuth", pending.sunAzimuth, -3.14f, 3.14f);
-                released |= ImGui::IsItemDeactivatedAfterEdit();
-                PropertyGrid::Slider("Sun radiance", pending.sunRadiance, 0.0f, 400.0f, "%.0f");
-                released |= ImGui::IsItemDeactivatedAfterEdit();
-                PropertyGrid::Slider("Sky brightness", pending.skyBrightness, 0.1f, 4.0f);
-                released |= ImGui::IsItemDeactivatedAfterEdit();
-                PropertyGrid::End();
-            }
-            ImGui::Checkbox("Aim the first directional light at the sun", &aimLight);
-            if (released && current.sky == SceneEnvironment::Sky::Procedural)       // editing a procedural sky: it follows the sliders
-            {
-                const SceneEnvironment next = procedural();
-                commit(next);
-                if (aimLight) aim(next);
-            }
-
-            if (ImGui::Button("Build procedural sky"))
-            {
-                const SceneEnvironment next = procedural();
-                commit(next);
-                if (aimLight) aim(next);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Aim light at sun"))
-                aim(current.sky == SceneEnvironment::Sky::Procedural ? current : procedural());
-            ImGui::SameLine();
-            if (ImGui::Button("Load HDR image..."))
-            {
-                const std::string path = PlatformDialogs::OpenEnvironmentFile();
-                if (!path.empty())
-                {
-                    SceneEnvironment next = current;
-                    next.sky = SceneEnvironment::Sky::Image;
-                    // inside the project: stored relative, so the project folder can move
-                    next.imagePath = Environment::StoredPath(path, std::filesystem::current_path().generic_string());
-                    commit(next);
-                }
-            }
-            ImGui::SameLine();
-            // The pictures the sky dome is drawn from, as the light of the scene: without this the dome is only a picture and every
-            // lit object, metals above all, has nothing around it to reflect.
-            std::array<std::string, 6> domeFaces;
-            const bool haveDomeFaces = DomeCubeFaces(*scene, domeFaces);
-            ImGui::BeginDisabled(!haveDomeFaces);
-            if (ImGui::Button("Light from sky dome images"))
-            {
-                SceneEnvironment next = current;
-                next.sky = SceneEnvironment::Sky::Cube;
-                const std::string root = std::filesystem::current_path().generic_string();
-                for (size_t i = 0; i < 6; ++i) next.cubeFaces[i] = Environment::StoredPath(domeFaces[i], root);
-                commit(next);
-            }
-            ImGui::EndDisabled();
-            if (!haveDomeFaces && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("The scene has no sky dome made of six image files.\nSet one from the Content Browser (a skybox folder > Set as sky).");
-            ImGui::SameLine();
-            if (ImGui::Button("Remove"))
-            {
-                SceneEnvironment next = current;
-                next.sky = SceneEnvironment::Sky::None;
-                commit(next);
-            }
-
-            // Pictures of 8 bits end at 1.0: a sun and a white cloud are the same value, and every reflection is flat. This raises what
-            // is near white (it needs a rebake: applied when the slider is let go).
-            if (PropertyGrid::Begin("ldr"))
-            {
-                PropertyGrid::Slider("HDR highlight boost", pending.ldrHighlightBoost, 1.0f, 32.0f, "%.1f");
-                const bool boostReleased = ImGui::IsItemDeactivatedAfterEdit();
-                PropertyGrid::End();
-                if (boostReleased && (current.sky == SceneEnvironment::Sky::Image || current.sky == SceneEnvironment::Sky::Cube))
-                {
-                    SceneEnvironment next = current;
-                    next.ldrHighlightBoost = pending.ldrHighlightBoost;
-                    commit(next);
-                }
-            }
-            ImGui::TextDisabled("For 8-bit images and six-picture skies only: how much brighter a white texel becomes (1 = off). A .hdr / .exr has its own range.");
-
-            const std::string status = sync ? sync->Status() : std::string("No environment sync: the sky is not applied.");
-            if (sync && sync->StatusIsError()) ImGui::TextColored(EditorTheme::Colors().danger, "%s", status.c_str());
-            else                               ImGui::TextDisabled("%s", status.c_str());
-            // The number to balance a sky against the sun by (an HDR image has its own scale; nothing else shows it): the sky's light on a white
-            // surface facing up, next to what a sun lights a white surface with (intensity pi gives 1.0 facing it; times the sine of its height).
-            if (sync && sync->SkyLightUp() > 0.0f)
-            {
-                const float skyUp = sync->SkyLightUp() * current.iblIntensity;
-                ImGui::TextDisabled("Sky light on a white surface facing up: %.2f  (a clear day: about 0.18 next to a sun of intensity %.1f at 45 degrees; "
-                                    "much more and the shadows fill in and the picture goes flat, so lower IBL strength)",
-                                    skyUp, Environment::kSunReferenceIntensity);
-            }
-            if (current.sky == SceneEnvironment::Sky::Image)
-                ImGui::TextDisabled("Image: %s", current.imagePath.c_str());
-            else if (current.sky == SceneEnvironment::Sky::Cube)
-                ImGui::TextDisabled("Six images: %s ...", current.cubeFaces[0].c_str());
-            ImGui::TextDisabled("Saved with the scene. The sky draws only if the scene has a sky dome; its light and reflections apply to every lit object either way.");
-            return edited;
-        }
-
-        // The last pass of every picture: the scene is linear HDR light, this is how it becomes what the screen shows.
-        bool DrawToneMapping(RenderEnvironment& env)
-        {
-            bool changed = false;
-            if (PropertyGrid::Begin("tonemapping"))
-            {
-                const char* names[kToneMapperCount];
-                for (uint32_t i = 0; i < kToneMapperCount; ++i)
-                    names[i] = ToneMapperName(static_cast<ToneMapper>(i));
-                int mapper = static_cast<int>(env.toneMapper);
-                if (PropertyGrid::Combo("Tone mapper", mapper, names, static_cast<int>(kToneMapperCount)))
-                {
-                    env.toneMapper = static_cast<ToneMapper>(mapper);
-                    changed = true;
-                }
-                changed |= PropertyGrid::Slider("Exposure (EV)", env.exposureEV, -6.0f, 6.0f);
-                PropertyGrid::Text("Scale", "x %.3f", ExposureScale(env.exposureEV));
-                PropertyGrid::End();
-            }
+            PropertyGrid::Label(label, tooltip);
+            ImGui::PushID(label);
+            const bool changed = ImGui::SliderFloat("##v", &v, lo, hi, format);
+            ImGui::PopID();
             return changed;
         }
+
+        bool AngleRow(const char* label, float& radians, float lo, float hi)
+        {
+            PropertyGrid::Label(label);
+            ImGui::PushID(label);
+            const bool changed = ImGui::SliderAngle("##v", &radians, lo, hi);
+            ImGui::PopID();
+            return changed;
+        }
+
+        bool HasSkyDome(Scene& scene)
+        {
+            return !scene.Registry().view<SkyboxComponent>().empty();
+        }
+
+        // Picks where the sky comes from. Choices that need a file or a sky dome only take effect when they get one.
+        void SourcePicker(Scene& scene, SceneEnvironment& next, std::string& message)
+        {
+            static const char* kSources[] = { "None (flat ambient)", "Day and night", "HDR image", "Sky dome images" };
+            int source = static_cast<int>(next.sky);
+            if (PropertyGrid::Begin("source"))
+            {
+                const bool picked = PropertyGrid::Combo("Sky type", source, kSources, 4) && source != static_cast<int>(next.sky);
+                PropertyGrid::End();
+                if (!picked) return;
+            }
+            message.clear();
+            switch (static_cast<Sky>(source))
+            {
+            case Sky::None:
+                next.sky = Sky::None;
+                break;
+            case Sky::Procedural:
+                next.sky = Sky::Procedural;
+                Environment::SetTimeOfDay(next, next.timeOfDay);
+                Environment::EnsureCelestialLights(scene);
+                break;
+            case Sky::Image:
+            {
+                const std::string path = PlatformDialogs::OpenEnvironmentFile();
+                if (path.empty()) return;
+                next.sky = Sky::Image;
+                // inside the project: stored relative, so the project folder can move
+                next.imagePath = Environment::StoredPath(path, std::filesystem::current_path().generic_string());
+                break;
+            }
+            case Sky::Cube:
+            {
+                std::array<std::string, 6> faces;
+                if (!DomeCubeFaces(scene, faces))
+                {
+                    message = "The scene has no sky dome made of six images. Set one from the Content Browser (skybox folder > Set as sky).";
+                    return;
+                }
+                next.sky = Sky::Cube;
+                const std::string root = std::filesystem::current_path().generic_string();
+                for (size_t i = 0; i < 6; ++i) next.cubeFaces[i] = Environment::StoredPath(faces[i], root);
+                break;
+            }
+            }
+        }
+
+        void TimeOfDaySettings(Scene& scene, SceneEnvironment& next)
+        {
+            bool moved = false;
+            if (PropertyGrid::Begin("time"))
+            {
+                float hours = next.timeOfDay;
+                const int minutes = static_cast<int>(hours * 60.0f + 0.5f);
+                char clock[16];
+                snprintf(clock, sizeof(clock), "%02d:%02d", minutes / 60, minutes % 60);
+                PropertyGrid::Label("Time of day");
+                if (ImGui::SliderFloat("##time", &hours, 0.0f, 24.0f, clock)) { next.timeOfDay = hours; moved = true; }
+                PropertyGrid::End();
+            }
+            const struct { const char* name; float hour; } presets[] = { { "Dawn", 6.5f }, { "Noon", 12.0f }, { "Dusk", 17.6f }, { "Night", 0.0f } };
+            const float width = (ImGui::GetContentRegionAvail().x - 3.0f * ImGui::GetStyle().ItemSpacing.x) / 4.0f;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (i) ImGui::SameLine();
+                if (ImGui::Button(presets[i].name, ImVec2(width, 0.0f))) { next.timeOfDay = presets[i].hour; moved = true; }
+            }
+            if (PropertyGrid::Begin("path"))
+            {
+                if (AngleRow("Sun path", next.sunHeading, -180.0f, 180.0f)) moved = true;
+                if (next.dayNight)
+                {
+                    SliderRow("Sun light", next.sunStrength, 0.0f, 10.0f);
+                    SliderRow("Moon light", next.moonStrength, 0.0f, 2.0f);
+                }
+                PropertyGrid::End();
+            }
+            if (moved)
+            {
+                if (!next.dayNight) Environment::EnsureCelestialLights(scene);
+                Environment::SetTimeOfDay(next, next.timeOfDay);
+            }
+            if (next.dayNight)
+                PropertyGrid::Note("Drives the lights \"%s\" and \"%s\"; the brighter one casts the shadows.",
+                                   Environment::kSunLightName, Environment::kMoonLightName);
+            else
+                PropertyGrid::Note("This scene's lights were placed by hand. Change the time to let the sun and moon take over.");
+        }
+
+        void SkyAppearance(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Sky appearance", false)) return;
+            if (PropertyGrid::Begin("look"))
+            {
+                PropertyGrid::Color3("Zenith", &next.zenithColor.x);
+                PropertyGrid::Color3("Horizon", &next.horizonColor.x);
+                PropertyGrid::Color3("Ground", &next.groundColor.x);
+                SliderRow("Brightness", next.skyBrightness, 0.1f, 4.0f);
+                AngleRow("Sun size", next.sunSize, 0.5f, 8.0f);
+                AngleRow("Moon size", next.moonSize, 0.5f, 8.0f);
+                SliderRow("Stars", next.starBrightness, 0.0f, 3.0f);
+                PropertyGrid::End();
+            }
+            if (ImGui::Button("Reset appearance", ImVec2(-FLT_MIN, 0.0f)))
+            {
+                const SceneEnvironment d;
+                next.zenithColor = d.zenithColor;   next.horizonColor = d.horizonColor;   next.groundColor = d.groundColor;
+                next.skyBrightness = d.skyBrightness;
+                next.sunSize = d.sunSize;           next.moonSize = d.moonSize;           next.starBrightness = d.starBrightness;
+            }
+        }
+
+        void PictureSkySettings(SceneEnvironment& next)
+        {
+            const std::string& file = next.sky == Sky::Image ? next.imagePath : next.cubeFaces[0];
+            std::string extension = std::filesystem::path(file).extension().string();
+            for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool hdr = extension == ".hdr" || extension == ".exr";
+
+            if (PropertyGrid::Begin("picture"))
+            {
+                PropertyGrid::Text(next.sky == Sky::Image ? "Image" : "First face", "%s", file.c_str());
+                AngleRow("Rotation", next.skyRotation, -180.0f, 180.0f);
+                PropertyGrid::Color3("Tint", &next.skyTint.x);
+                if (!hdr)       // an HDR picture has its own range: the boost does nothing to it
+                    SliderRow("Highlight boost", next.ldrHighlightBoost, 1.0f, 32.0f, "%.1f", "Raises near white, so an 8-bit picture can light like a sky.");
+                PropertyGrid::End();
+            }
+            if (next.sky == Sky::Image && ImGui::Button("Load another image...", ImVec2(-FLT_MIN, 0.0f)))
+            {
+                const std::string path = PlatformDialogs::OpenEnvironmentFile();
+                if (!path.empty()) next.imagePath = Environment::StoredPath(path, std::filesystem::current_path().generic_string());
+            }
+        }
+
+        void SkyStatus(const EnvironmentSync* sync)
+        {
+            if (!sync) return;
+            if (sync->IsBuilding())
+                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-FLT_MIN, 0.0f), "Updating sky...");
+            else if (sync->StatusIsError())
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors().danger);
+                ImGui::TextWrapped("%s", sync->Status().c_str());
+                ImGui::PopStyleColor();
+            }
+        }
+
+        // only what acts on the picture: without a sky there is nothing for the sky's strengths to scale
+        void LightingSettings(Scene& scene, SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Ambient light")) return;
+            const bool sky = next.sky != Sky::None;
+            if (PropertyGrid::Begin("lighting"))
+            {
+                if (sky)
+                {
+                    SliderRow("Sky light", next.iblIntensity, 0.0f, 4.0f, "%.2f", "Image based lighting: the sky's light on every surface.");
+                    SliderRow("Reflections", next.reflectionIntensity, 0.0f, 1.0f, "%.2f", "Dims the sky's reflections only.");
+                    if (HasSkyDome(scene))
+                        SliderRow("Sky dome", next.skyIntensity, 0.0f, 4.0f, "%.2f", "How bright the sky looks. Lighting is not affected.");
+                }
+                PropertyGrid::Color3(sky ? "Fill colour" : "Colour", &next.ambientColor.x);
+                SliderRow(sky ? "Fill amount" : "Amount", next.ambientIntensity, 0.0f, 2.0f);
+                PropertyGrid::End();
+            }
+            if (sky && !HasSkyDome(scene))
+                PropertyGrid::Note("Add a sky dome to see the sky itself; it already lights the scene.");
+        }
+
+        void ExposureSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Exposure and colour")) return;
+            if (!PropertyGrid::Begin("exposure")) return;
+            const char* names[kToneMapperCount];
+            for (uint32_t i = 0; i < kToneMapperCount; ++i) names[i] = ToneMapperName(static_cast<ToneMapper>(i));
+            int mapper = static_cast<int>(Environment::ParseToneMapper(next.toneMapper));
+            if (PropertyGrid::Combo("Tone mapper", mapper, names, static_cast<int>(kToneMapperCount)))
+                next.toneMapper = Environment::ToneMapperId(static_cast<ToneMapper>(mapper));
+            SliderRow("Exposure", next.exposureEV, -6.0f, 6.0f, "%+.1f EV");
+            PropertyGrid::End();
+        }
+
+        // ---------------------------------------------------------------- Renderer: quality and the viewport
+        struct ShadowPreset { const char* name; uint32_t atlas, cascade, spot, point, softness; };
+        constexpr ShadowPreset kShadowPresets[] = {
+            { "Low",    2048,  512,  512, 256, 1 },
+            { "Medium", 4096, 1024, 1024, 512, 1 },
+            { "High",   8192, 2048, 2048, 1024, 2 },
+        };
 
         bool DrawShadows(ShadowSettings& sh)
         {
             bool changed = false;
+            int preset = 3;                                     // "Custom" until the numbers match one
+            for (int i = 0; i < 3; ++i)
+            {
+                const ShadowPreset& p = kShadowPresets[i];
+                if (sh.atlasSize == p.atlas && sh.cascadeResolution == p.cascade && sh.spotResolution == p.spot &&
+                    sh.pointFaceResolution == p.point && sh.pcfRadius == p.softness) preset = i;
+            }
             if (PropertyGrid::Begin("shadows"))
             {
-                changed |= PropertyGrid::Checkbox("Enabled", sh.enabled);
-                PropertyGrid::Text("Atlas", "%u x %u (set in code)", sh.atlasSize, sh.atlasSize);
+                changed |= PropertyGrid::Checkbox("Shadows", sh.enabled);
+                if (sh.enabled)
+                {
+                    const char* names[] = { "Low", "Medium", "High", "Custom" };
+                    if (PropertyGrid::Combo("Quality", preset, names, 4) && preset < 3)
+                    {
+                        const ShadowPreset& p = kShadowPresets[preset];
+                        sh.atlasSize = p.atlas; sh.cascadeResolution = p.cascade; sh.spotResolution = p.spot;
+                        sh.pointFaceResolution = p.point; sh.pcfRadius = p.softness;
+                        changed = true;
+                    }
+                    static const char* kSoft[] = { "Hard", "Soft", "Softer", "Softest" };
+                    int softness = static_cast<int>(sh.pcfRadius);
+                    if (PropertyGrid::Combo("Edges", softness, kSoft, 4)) { sh.pcfRadius = static_cast<uint32_t>(softness); changed = true; }
+                }
                 PropertyGrid::End();
             }
-            ImGui::BeginDisabled(!sh.enabled);
+            if (!sh.enabled) return changed;
 
-            ImGui::SeparatorText("Directional (cascades)");
+            ImGui::SeparatorText("Sun and moon");
             if (PropertyGrid::Begin("cascades"))
             {
-                changed |= IntSlider("Cascades", sh.cascadeCount, 1, 4);
-                changed |= ResolutionRow("Resolution", sh.cascadeResolution);
-                changed |= PropertyGrid::Float("Max distance", sh.maxDistance, 1.0f, 5.0f, 500.0f, "%.0f m");
-                changed |= PropertyGrid::Slider("Split lambda", sh.cascadeLambda, 0.0f, 1.0f);
-                changed |= PropertyGrid::Slider("Fade", sh.fadeFraction, 0.0f, 0.5f);
-                changed |= PropertyGrid::Checkbox("Snap to texels", sh.snapToTexels);
+                changed |= IntSlider("Shadowed lights", sh.maxShadowedDirectional, 0, 4);
+                if (sh.maxShadowedDirectional > 0)
+                {
+                    changed |= PropertyGrid::Float("Distance", sh.maxDistance, 1.0f, 5.0f, 500.0f, "%.0f m");
+                    changed |= IntSlider("Cascades", sh.cascadeCount, 1, 4);
+                    changed |= ResolutionRow("Resolution", sh.cascadeResolution);
+                    if (sh.cascadeCount > 1) changed |= PropertyGrid::Slider("Split balance", sh.cascadeLambda, 0.0f, 1.0f);
+                    changed |= PropertyGrid::Slider("Fade out", sh.fadeFraction, 0.0f, 0.5f);
+                }
                 PropertyGrid::End();
             }
 
-            ImGui::SeparatorText("Local lights");
+            ImGui::SeparatorText("Point and spot lights");
             if (PropertyGrid::Begin("local"))
             {
-                changed |= IntSlider("Max shadowed", sh.maxShadowedLocalLights, 0, 32);
-                changed |= ResolutionRow("Spot resolution", sh.spotResolution);
-                changed |= ResolutionRow("Point resolution", sh.pointFaceResolution);
+                changed |= IntSlider("Shadowed lights", sh.maxShadowedLocalLights, 0, 32);
+                if (sh.maxShadowedLocalLights > 0)
+                {
+                    changed |= ResolutionRow("Spot resolution", sh.spotResolution);
+                    changed |= ResolutionRow("Point resolution", sh.pointFaceResolution);
+                }
                 PropertyGrid::End();
             }
 
-            ImGui::SeparatorText("Quality and bias");
-            if (PropertyGrid::Begin("bias"))
+            if (ImGui::TreeNode("Advanced: atlas and bias"))
             {
-                changed |= IntSlider("PCF radius", sh.pcfRadius, 0, 3);
-                changed |= PropertyGrid::Slider("Normal bias", sh.normalBias, 0.0f, 5.0f);
-                changed |= PropertyGrid::Slider("Constant bias", sh.constantBias, 0.0f, 10.0f);
-                PropertyGrid::Label("Raster depth bias");
-                ImGui::PushID("rdb");
-                changed |= ImGui::SliderInt("##v", &sh.rasterDepthBias, 0, 2000);
-                ImGui::PopID();
-                changed |= PropertyGrid::Slider("Raster slope bias", sh.rasterSlopeBias, 0.0f, 8.0f);
-                changed |= PropertyGrid::Float("Caster extent", sh.casterExtent, 1.0f, 10.0f, 500.0f, "%.0f m");
-                PropertyGrid::End();
+                if (PropertyGrid::Begin("bias"))
+                {
+                    changed |= ResolutionRow("Atlas size", sh.atlasSize);
+                    changed |= ResolutionRow("Smallest tile", sh.minTileResolution);
+                    changed |= PropertyGrid::Slider("Normal bias", sh.normalBias, 0.0f, 5.0f);
+                    changed |= PropertyGrid::Slider("Constant bias", sh.constantBias, 0.0f, 10.0f);
+                    PropertyGrid::Label("Raster depth bias");
+                    changed |= ImGui::SliderInt("##rdb", &sh.rasterDepthBias, 0, 2000);
+                    changed |= PropertyGrid::Slider("Raster slope bias", sh.rasterSlopeBias, 0.0f, 8.0f);
+                    if (sh.maxShadowedDirectional > 0)
+                    {
+                        changed |= PropertyGrid::Float("Caster extent", sh.casterExtent, 1.0f, 10.0f, 500.0f, "%.0f m");
+                        changed |= PropertyGrid::Checkbox("Snap to texels", sh.snapToTexels);
+                    }
+                    PropertyGrid::End();
+                }
+                ImGui::TreePop();
             }
-            ImGui::EndDisabled();
             return changed;
         }
-    }
+
+        bool DrawRendererSettings(RenderEnvironment& env, CameraController* controller)
+        {
+            bool changed = false;
+            if (PropertyGrid::Section("Display") && PropertyGrid::Begin("display"))
+            {
+                bool vsync = Renderer::Get().IsVSyncEnabled();
+                if (PropertyGrid::Checkbox("V-Sync", vsync)) Renderer::Get().SetVSync(vsync);
+                bool wireframe = Renderer::Get().IsWireframeEnabled();
+                if (PropertyGrid::Checkbox("Wireframe", wireframe)) Renderer::Get().EnableWireframe(wireframe);
+                changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
+                PropertyGrid::End();
+            }
+            if (PropertyGrid::Section("Shadows"))
+                changed |= DrawShadows(env.shadows);
+            if (PropertyGrid::Section("Performance", false) && PropertyGrid::Begin("performance"))
+            {
+                bool culling = Renderer::Get().IsFrustumCullingEnabled();
+                if (PropertyGrid::Checkbox("Frustum culling", culling)) Renderer::Get().EnableFrustumCulling(culling);
+                static const char* kModes[] = { "Off (loop all lights)", "Clustered", "Cluster heat map" };
+                int mode = static_cast<int>(env.lightCulling);
+                if (PropertyGrid::Combo("Light culling", mode, kModes, 3))
+                {
+                    env.lightCulling = static_cast<LightCullingMode>(mode);
+                    changed = true;
+                }
+                changed |= PropertyGrid::Checkbox("Depth pre-pass", env.depthPrepass);      // worth it with overdraw and many lights
+                PropertyGrid::End();
+            }
+            if (controller && PropertyGrid::Section("Viewport camera", false) && PropertyGrid::Begin("camera"))
+            {
+                Camera& camera = *controller->GetCamera();
+                float fov = camera.GetFieldOfView();
+                float nearPlane = camera.GetNearPlane(), farPlane = camera.GetFarPlane();
+                PropertyGrid::Label("Field of view", "Vertical. Lasts until the editor closes.");
+                bool lens = ImGui::SliderAngle("##fov", &fov, 20.0f, 110.0f);
+                lens |= PropertyGrid::Float("Near plane", nearPlane, 0.01f, 0.01f, 10.0f, "%.2f m");
+                lens |= PropertyGrid::Float("Far plane", farPlane, 5.0f, 20.0f, 20000.0f, "%.0f m");
+                if (lens)
+                    camera.SetProjectionParams(fov, camera.GetAspectRatio(), nearPlane, (std::max)(farPlane, nearPlane + 1.0f));
+                float speed = controller->GetMoveSpeed();
+                PropertyGrid::Label("Fly speed", "Also the mouse wheel while flying.");
+                if (ImGui::SliderFloat("##speed", &speed, 0.5f, 400.0f, "%.1f", ImGuiSliderFlags_Logarithmic))
+                    controller->SetMoveSpeed(speed);
+                PropertyGrid::End();
+            }
+            return changed;
+        }
 
     // GPU milliseconds per pass, from timestamp queries read back a few frames late. The averages move slowly on purpose:
     // they are what to compare when a setting is switched (the depth pre-pass, light culling, shadow resolution).
@@ -378,8 +467,6 @@ namespace DXEngine
         }
     }
 
-    namespace
-    {
         // Shaders: hot reload and the variants, and the compile errors with the compiler's own messages (open by itself while there are any).
         void DrawShaders()
         {
@@ -388,11 +475,10 @@ namespace DXEngine
             const std::vector<ShaderCompileError> errors = shaders->GetErrors();
             const EditorTheme::Palette& pal = EditorTheme::Colors();
 
-            if (errors.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            else                ImGui::PushStyleColor(ImGuiCol_Text, pal.danger);
+            ImGui::PushStyleColor(ImGuiCol_Text, errors.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : pal.danger);
             char title[48];
             snprintf(title, sizeof(title), errors.empty() ? "Shaders###shaders" : "Shaders (%zu error%s)###shaders", errors.size(), errors.size() == 1 ? "" : "s");
-            const bool open = ImGui::CollapsingHeader(title, errors.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
+            const bool open = PropertyGrid::Section(title, !errors.empty());
             ImGui::PopStyleColor();
             if (!open) return;
 
@@ -418,51 +504,14 @@ namespace DXEngine
             if (!errors.empty())
                 ImGui::TextColored(pal.textDim, "The old version keeps drawing until this compiles.");
         }
-    }
 
-    bool RendererPanel::OnImGui(Scene* scene, const EnvironmentSync* sync, bool* open)
-    {
-        if (open && !*open) return false;
-        if (!ImGui::Begin("Renderer", open))
+        void DrawStatistics()
         {
-            ImGui::End();
-            return false;
-        }
-        bool sceneEdited = false;
-
-        RenderEnvironment env = Renderer::Get().GetEnvironment();
-        bool changed = false;
-
-        if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen) && PropertyGrid::Begin("display"))
-        {
-            bool wireframe = Renderer::Get().IsWireframeEnabled();
-            if (PropertyGrid::Checkbox("Wireframe", wireframe)) Renderer::Get().EnableWireframe(wireframe);
-            bool culling = Renderer::Get().IsFrustumCullingEnabled();
-            if (PropertyGrid::Checkbox("Frustum culling", culling)) Renderer::Get().EnableFrustumCulling(culling);
-            // waits for the display's refresh: no tearing and a capped frame rate; off shows what the GPU can really do
-            bool vsync = Renderer::Get().IsVSyncEnabled();
-            if (PropertyGrid::Checkbox("V-Sync", vsync)) Renderer::Get().SetVSync(vsync);
-            PropertyGrid::End();
-        }
-
-        if (ImGui::CollapsingHeader("Lighting", ImGuiTreeNodeFlags_DefaultOpen))
-            changed |= DrawEnvironment(env);
-
-        if (ImGui::CollapsingHeader("Sky and image based lighting", ImGuiTreeNodeFlags_DefaultOpen))
-            sceneEdited |= DrawSky(scene, sync);
-
-        if (ImGui::CollapsingHeader("Tone mapping", ImGuiTreeNodeFlags_DefaultOpen))
-            changed |= DrawToneMapping(env);
-
-        if (ImGui::CollapsingHeader("Shadows"))
-            changed |= DrawShadows(env.shadows);
-
-        if (ImGui::CollapsingHeader("Statistics (last frame)"))
-        {
-            const RenderStatistics& st = Renderer::Get().GetStats();
-            if (PropertyGrid::Begin("stats"))
+            if (PropertyGrid::Section("Last frame") && PropertyGrid::Begin("stats"))
             {
-                PropertyGrid::Text("Frame", "%.1f FPS  (%.2f ms)", ImGui::GetIO().Framerate, ImGui::GetIO().Framerate > 0.0f ? 1000.0f / ImGui::GetIO().Framerate : 0.0f);
+                const RenderStatistics& st = Renderer::Get().GetStats();
+                const float fps = ImGui::GetIO().Framerate;
+                PropertyGrid::Text("Frame", "%.1f FPS  (%.2f ms)", fps, fps > 0.0f ? 1000.0f / fps : 0.0f);
                 PropertyGrid::Text("Objects", "%u drawn, %u culled", st.objectsSubmitted, st.objectsCulled);
                 PropertyGrid::Text("Draw calls", "%u", st.drawCalls);
                 PropertyGrid::Text("Triangles", "%u", st.trianglesRendered);
@@ -477,25 +526,78 @@ namespace DXEngine
                 Warn("Shadow lights dropped", st.shadowLightsDropped);
                 PropertyGrid::End();
             }
+            if (PropertyGrid::Section("GPU time", false))
+                DrawGpuTimings();
+            DrawShaders();
         }
 
-        DrawShaders();
+    }
 
-        if (ImGui::CollapsingHeader("GPU time"))
-            DrawGpuTimings();
-
-        if (changed)
+    bool RendererPanel::DrawEnvironment(Scene* scene, const EnvironmentSync* sync, bool* open)
+    {
+        if (open && !*open) return false;
+        if (!ImGui::Begin("Environment", open))
         {
-            Renderer::Get().SetEnvironment(env);
-            // the lighting settings belong to the scene: it is what gets saved, undone and restored by play mode
-            if (scene)
+            ImGui::End();
+            return false;
+        }
+        bool edited = false;
+        if (!scene)
+            PropertyGrid::Note("No scene is open.");
+        else
+        {
+            static std::string message;
+            const SceneEnvironment current = scene->GetEnvironment();
+            SceneEnvironment next = current;                // the widgets edit a copy; written back only if it differs
+
+            if (PropertyGrid::Section("Sky"))
             {
-                const SceneEnvironment edited = Environment::ReadLighting(env, scene->GetEnvironment());
-                if (edited != scene->GetEnvironment()) scene->SetEnvironment(edited);
+                SourcePicker(*scene, next, message);
+                if (next.sky == Sky::Procedural)    TimeOfDaySettings(*scene, next);
+                else if (next.sky != Sky::None)     PictureSkySettings(next);
+                if (!message.empty())
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors().warning);
+                    ImGui::TextWrapped("%s", message.c_str());
+                    ImGui::PopStyleColor();
+                }
+                SkyStatus(sync);
+            }
+            if (next.sky == Sky::Procedural) SkyAppearance(next);
+            LightingSettings(*scene, next);
+            ExposureSettings(next);
+
+            if (next != current)
+            {
+                scene->SetEnvironment(next);
+                Environment::DriveCelestialLights(*scene);
+                edited = true;
             }
         }
-
         ImGui::End();
-        return sceneEdited;
+        return edited;
+    }
+
+    bool RendererPanel::OnImGui(bool* open, CameraController* camera)
+    {
+        if (open && !*open) return false;
+        if (!ImGui::Begin("Renderer", open))
+        {
+            ImGui::End();
+            return false;
+        }
+        RenderEnvironment env = Renderer::Get().GetEnvironment();
+        const bool changed = DrawRendererSettings(env, camera);
+        if (changed) Renderer::Get().SetEnvironment(env);
+        ImGui::End();
+        return changed;
+    }
+
+    void RendererPanel::Statistics(bool* open)
+    {
+        if (open && !*open) return;
+        if (ImGui::Begin("Statistics", open))
+            DrawStatistics();
+        ImGui::End();
     }
 }

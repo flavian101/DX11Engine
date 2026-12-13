@@ -38,6 +38,19 @@ namespace DXEngine
         // A procedural sky's parameters from the scene's (the sun's direction from elevation and azimuth).
         EnvBake::ProceduralSky ProceduralSkyFor(const SceneEnvironment& environment);
 
+        // ---- time of day ----
+        inline constexpr const char* kSunLightName  = "Sun Light";
+        inline constexpr const char* kMoonLightName = "Moon Light";
+        // Turns the cycle on and places the sun for this hour (6 = sunrise, 12 = highest, 18 = sunset).
+        void SetTimeOfDay(SceneEnvironment& environment, float hours);
+        struct CelestialLight { DirectX::XMFLOAT3 towards, color; float intensity; };
+        struct Celestial { CelestialLight sun, moon; };
+        Celestial CelestialFor(const SceneEnvironment& environment);
+        // Makes sure the scene has both lights (reusing its directional lights when it can). Call when the cycle is turned on.
+        void EnsureCelestialLights(Scene& scene);
+        // Points and colours the two lights for the scene's time. Does nothing unless the cycle is on. Call BEFORE TransformSystem.
+        void DriveCelestialLights(Scene& scene);
+
         struct BuiltSky
         {
             EnvBake::CubeImage cube;

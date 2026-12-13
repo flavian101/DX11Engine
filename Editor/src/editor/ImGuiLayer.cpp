@@ -154,5 +154,14 @@ namespace DXEngine
         // A neutral base. How the editor looks is EditorTheme's business (it is applied when the editor draws its first frame),
         // so there is one place to change.
         ImGui::StyleColorsDark();
+
+        // Segoe UI ships with every Windows and reads far better than ImGui's bitmap font (which stays the fallback).
+        char windows[MAX_PATH] = {};
+        if (GetWindowsDirectoryA(windows, MAX_PATH))
+        {
+            const std::string font = std::string(windows) + "\\Fonts\\segoeui.ttf";
+            if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES)
+                ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str(), 17.0f);
+        }
     }
 }

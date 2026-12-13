@@ -10,6 +10,7 @@
 #include "PlatformDialogs.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
+#include <algorithm>
 #include <filesystem>
 #include "app/Application.h"
 #include "events/MouseEvent.h"
@@ -113,7 +114,7 @@ namespace DXEngine
             {
                 LogLine("shader: " + error.file + ": " + error.message, true);
                 const size_t firstLine = error.message.find('\n');
-                Notify("Shader error in " + error.file + ": " + error.message.substr(0, firstLine) + "  (see Renderer > Shaders)");
+                Notify("Shader error in " + error.file + ": " + error.message.substr(0, firstLine) + "  (see the Statistics window)");
             });
         }
         m_Ctx.shaderErrors = shaders->ErrorCount();
@@ -441,13 +442,22 @@ namespace DXEngine
         m_Inspector.OnImGui(m_Ctx, &m_ShowInspector);
         m_Viewport.OnImGui(m_Ctx, &m_ShowViewport);
         m_SecondView.OnImGui(m_Ctx, &m_ShowSecondView);
-        if (RendererPanel::OnImGui(m_Ctx.scene, &m_EnvironmentSync, &m_ShowRenderer)) m_Ctx.MarkEdited();
+        if (RendererPanel::DrawEnvironment(m_Ctx.scene, &m_EnvironmentSync, &m_ShowEnvironment)) m_Ctx.MarkEdited();
+        RendererPanel::OnImGui(&m_ShowRenderer, m_Ctx.camera.get());
+        RendererPanel::Statistics(&m_ShowStatistics);
+        if (m_Ctx.camera && m_Ctx.camera->GetMoveSpeed() != m_Prefs.flySpeed && !ImGui::IsAnyItemActive())
+        {
+            m_Prefs.flySpeed = m_Ctx.camera->GetMoveSpeed();       // set from the panel: remembered like the wheel's
+            SaveEditorPrefs(m_Prefs);
+        }
         m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden
         m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
         DrawShortcutsWindow();
 
         // Over the scene picture the mouse belongs to the scene (picking, cursor capture); everywhere else to the panels.
         ui.SetBlockMouseEvents(!m_Ctx.viewportHovered);
+
+        if (m_FocusInspector > 0 && --m_FocusInspector == 0) { ImGui::SetWindowFocus(AssetsPanel::kWindowTitle); ImGui::SetWindowFocus("Inspector"); }
 
         TrackEdits();                                      // last: every panel has had its say about this frame's edits
     }
@@ -532,7 +542,9 @@ namespace DXEngine
             ImGui::MenuItem("Inspector", nullptr, &m_ShowInspector);
             ImGui::MenuItem("Viewport",  nullptr, &m_ShowViewport);
             ImGui::MenuItem("View 2",    nullptr, &m_ShowSecondView);
+            ImGui::MenuItem("Environment", nullptr, &m_ShowEnvironment);
             ImGui::MenuItem("Renderer",  nullptr, &m_ShowRenderer);
+            ImGui::MenuItem("Statistics", nullptr, &m_ShowStatistics);
             ImGui::MenuItem(AssetsPanel::kWindowTitle, nullptr, &m_ShowAssets);
             ImGui::Separator();
             if (ImGui::BeginMenu("UI scale"))
@@ -568,8 +580,12 @@ namespace DXEngine
         {
             const std::string label = m_SceneFile->Path().empty() ? std::string("unsaved scene") : std::filesystem::path(m_SceneFile->Path()).filename().string();
             const float width = ImGui::CalcTextSize(label.c_str()).x;
-            ImGui::SameLine(ImGui::GetWindowWidth() - width - 16.0f * EditorTheme::Scale());
-            ImGui::TextDisabled("%s", label.c_str());
+            const float x = ImGui::GetWindowWidth() - width - 16.0f * EditorTheme::Scale();
+            if (x > ImGui::GetCursorPosX())
+            {
+                ImGui::SameLine(x);
+                ImGui::TextDisabled("%s", label.c_str());
+            }
         }
         ImGui::EndMainMenuBar();
     }
@@ -632,8 +648,8 @@ namespace DXEngine
 
         const ImGuiID dockId = ImGui::GetID("EditorDockSpace");
 
-        // First run (no layout in editor_layout.ini) or "Reset layout": hierarchy and renderer on the left, the inspector on
-        // the right, the viewport in the middle.
+        // First run (no layout saved yet) or "Reset layout": hierarchy on the left, the viewport in the middle, the inspector,
+        // environment and renderer as tabs of one full-height column on the right, the Content Browser under the left and middle.
         if (ImGui::DockBuilderGetNode(dockId) == nullptr || m_ResetLayout)
         {
             m_ResetLayout = false;
@@ -641,19 +657,27 @@ namespace DXEngine
             ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
             ImGui::DockBuilderSetNodeSize(dockId, viewport->WorkSize);
 
-            // The Content Browser is wide and short, so it gets the bottom, under everything; the rest is split as before.
-            ImGuiID left = 0, rest = 0, right = 0, center = 0, leftTop = 0, leftBottom = 0, bottom = 0, top = 0;
-            bottom = ImGui::DockBuilderSplitNode(dockId, ImGuiDir_Down, 0.32f, nullptr, &top);
-            left = ImGui::DockBuilderSplitNode(top, ImGuiDir_Left, 0.20f, nullptr, &rest);
-            right = ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, 0.26f, nullptr, &center);
-            leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.42f, nullptr, &leftTop);
+            // side columns have a comfortable pixel width, limited to a share of a small window
+            const float scale = EditorTheme::Scale();
+            const float total = (std::max)(viewport->WorkSize.x, 1.0f);
+            const float rightShare = std::clamp(360.0f * scale / total, 0.20f, 0.34f);
+            const float leftShare  = std::clamp(250.0f * scale / total, 0.14f, 0.24f);
 
-            ImGui::DockBuilderDockWindow("Hierarchy", leftTop);
-            ImGui::DockBuilderDockWindow("Renderer", leftBottom);
+            ImGuiID left = 0, right = 0, rest = 0, middle = 0, center = 0, bottom = 0, top = 0;
+            right  = ImGui::DockBuilderSplitNode(dockId, ImGuiDir_Right, rightShare, nullptr, &rest);
+            bottom = ImGui::DockBuilderSplitNode(rest, ImGuiDir_Down, 0.30f, nullptr, &top);
+            left   = ImGui::DockBuilderSplitNode(top, ImGuiDir_Left, leftShare / (1.0f - rightShare), nullptr, &middle);
+            center = middle;
+
+            ImGui::DockBuilderDockWindow("Hierarchy", left);
             ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
+            ImGui::DockBuilderDockWindow("Environment", right);
+            ImGui::DockBuilderDockWindow("Renderer", right);
+            ImGui::DockBuilderDockWindow("Statistics", bottom);
             ImGui::DockBuilderFinish(dockId);
+            m_FocusInspector = 2;                   // once the windows exist: the Inspector is the tab in front
         }
 
         ImGui::DockSpace(dockId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);

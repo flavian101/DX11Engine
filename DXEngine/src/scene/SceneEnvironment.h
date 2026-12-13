@@ -26,6 +26,23 @@ namespace DXEngine
         float sunAzimuth   = 0.9f;
         float sunRadiance  = 60.0f;             // of the sun's disc; the sky itself is about 0.5
         float skyBrightness = 1.0f;
+        // Time of day. With dayNight on it places the sun (sunElevation / sunAzimuth are derived from it), the moon sits opposite, and
+        // the directional lights named "Sun Light" and "Moon Light" follow them (Environment::DriveCelestialLights).
+        bool  dayNight = false;                 // off: scenes saved before this keep their hand placed lights
+        float timeOfDay = 10.0f;                // hours, 0..24
+        float sunHeading = 0.0f;                // radians: turns the sun's path around the scene
+        float sunStrength = 3.14159f;           // intensity of the sun light high in the sky
+        float moonStrength = 0.15f;             // ... and of the moon light
+        // how the procedural sky looks
+        DirectX::XMFLOAT3 zenithColor{ 0.16f, 0.36f, 0.85f };
+        DirectX::XMFLOAT3 horizonColor{ 0.62f, 0.74f, 0.90f };
+        DirectX::XMFLOAT3 groundColor{ 0.14f, 0.12f, 0.10f };
+        float sunSize = 0.035f;                 // angular radius, radians
+        float moonSize = 0.030f;
+        float starBrightness = 1.0f;
+        // picture skies (image / cube)
+        float skyRotation = 0.0f;               // radians around the vertical
+        DirectX::XMFLOAT3 skyTint{ 1.0f, 1.0f, 1.0f };
         // Image: an equirectangular .hdr / .exr (or an ordinary image), as a path RELATIVE to the project folder when it is
         // inside it, so a project can be moved
         std::string imagePath;
@@ -62,9 +79,15 @@ namespace DXEngine
         std::string toneMapper = "ACES_FILMIC";
 
         // The sky is what costs a bake: the lighting settings are free to change.
+        static bool Same(const DirectX::XMFLOAT3& a, const DirectX::XMFLOAT3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
         bool SameSky(const SceneEnvironment& o) const
         {
             if (sky != o.sky) return false;
+            if ((sky == Sky::Image || sky == Sky::Cube) && (skyRotation != o.skyRotation || !Same(skyTint, o.skyTint))) return false;
+            if (sky == Sky::Procedural && (!Same(zenithColor, o.zenithColor) || !Same(horizonColor, o.horizonColor) ||
+                !Same(groundColor, o.groundColor) || sunSize != o.sunSize || moonSize != o.moonSize || starBrightness != o.starBrightness))
+                return false;
             switch (sky)
             {
             case Sky::None:       return true;
@@ -78,7 +101,8 @@ namespace DXEngine
 
         bool operator==(const SceneEnvironment& o) const
         {
-            return SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
+            return dayNight == o.dayNight && timeOfDay == o.timeOfDay && sunHeading == o.sunHeading &&
+                   sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
                    exposureEV == o.exposureEV && toneMapper == o.toneMapper;

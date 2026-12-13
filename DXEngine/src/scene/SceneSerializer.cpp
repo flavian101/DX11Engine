@@ -632,6 +632,20 @@ namespace DXEngine
                 sky.Set("ldrBoost", e.ldrHighlightBoost);
             if (e.sky != SceneEnvironment::Sky::None) j.Set("sky", sky);
 
+            auto value = [&](const char* key, float v, float fallback) { if (v != fallback) j.Set(key, v); };
+            auto color = [&](const char* key, const DirectX::XMFLOAT3& v, const DirectX::XMFLOAT3& fallback)
+            {
+                if (!SceneEnvironment::Same(v, fallback)) j.Set(key, Floats(&v.x, 3));
+            };
+            if (e.dayNight) j.Set("dayNight", 1.0f);
+            value("timeOfDay", e.timeOfDay, d.timeOfDay);          value("sunHeading", e.sunHeading, d.sunHeading);
+            value("sunStrength", e.sunStrength, d.sunStrength);    value("moonStrength", e.moonStrength, d.moonStrength);
+            value("sunSize", e.sunSize, d.sunSize);                value("moonSize", e.moonSize, d.moonSize);
+            value("starBrightness", e.starBrightness, d.starBrightness);
+            value("skyRotation", e.skyRotation, d.skyRotation);
+            color("zenithColor", e.zenithColor, d.zenithColor);    color("horizonColor", e.horizonColor, d.horizonColor);
+            color("groundColor", e.groundColor, d.groundColor);    color("skyTint", e.skyTint, d.skyTint);
+
             if (e.ambientColor.x != d.ambientColor.x || e.ambientColor.y != d.ambientColor.y || e.ambientColor.z != d.ambientColor.z)
                 j.Set("ambientColor", Floats(&e.ambientColor.x, 3));
             if (e.ambientIntensity != d.ambientIntensity) j.Set("ambientIntensity", e.ambientIntensity);
@@ -662,6 +676,23 @@ namespace DXEngine
             number("reflectionIntensity", e.reflectionIntensity, 0.0f, 1.0f);     // only ever dims
             number("skyIntensity", e.skyIntensity, 0.0f, 100.0f);
             number("exposureEV", e.exposureEV, -20.0f, 20.0f);
+            float dayNight = 0.0f;
+            number("dayNight", dayNight, 0.0f, 1.0f);
+            e.dayNight = dayNight > 0.5f;
+            number("timeOfDay", e.timeOfDay, 0.0f, 24.0f);         number("sunHeading", e.sunHeading, -6.2832f, 6.2832f);
+            number("sunStrength", e.sunStrength, 0.0f, 100.0f);    number("moonStrength", e.moonStrength, 0.0f, 100.0f);
+            number("sunSize", e.sunSize, 0.005f, 0.3f);            number("moonSize", e.moonSize, 0.005f, 0.3f);
+            number("starBrightness", e.starBrightness, 0.0f, 10.0f);
+            number("skyRotation", e.skyRotation, -6.2832f, 6.2832f);
+            auto color = [&](const char* key, DirectX::XMFLOAT3& out)
+            {
+                if (!j.Has(key)) return;
+                float c[3] = { out.x, out.y, out.z };
+                if (ReadFloats(j[key], c, 3)) out = { c[0], c[1], c[2] };
+                else warnings.push_back(std::string("environment.") + key + " is not 3 numbers, kept the default");
+            };
+            color("zenithColor", e.zenithColor);                   color("horizonColor", e.horizonColor);
+            color("groundColor", e.groundColor);                   color("skyTint", e.skyTint);
             if (j.Has("ambientColor"))
             {
                 float c[3] = { e.ambientColor.x, e.ambientColor.y, e.ambientColor.z };
@@ -687,7 +718,7 @@ namespace DXEngine
                         const float v = sky[key].AsFloat();
                         if (v == v) out = std::min(std::max(v, lo), hi);
                     };
-                    skyNumber("sunElevation", e.sunElevation, 0.0f, 1.5707f);
+                    skyNumber("sunElevation", e.sunElevation, -1.5707f, 1.5707f);      // negative: night
                     skyNumber("sunAzimuth", e.sunAzimuth, -6.2832f, 6.2832f);
                     skyNumber("sunRadiance", e.sunRadiance, 0.0f, 10000.0f);
                     skyNumber("brightness", e.skyBrightness, 0.0f, 100.0f);

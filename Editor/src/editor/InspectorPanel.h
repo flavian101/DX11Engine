@@ -19,7 +19,7 @@ namespace DXEngine
         void DrawHeader(EditorContext& ctx, Entity e);
         void DrawTransform(Entity e);
         void DrawMeshRenderer(Entity e);
-        void DrawLight(Entity e);
+        void DrawLight(Entity e, const EditorContext& ctx);
         void DrawParticleEmitter(EditorContext& ctx, Entity e);
         void DrawAnimator(Entity e);
         void DrawTerrain(Entity e, EditorContext& ctx);

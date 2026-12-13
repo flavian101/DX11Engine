@@ -3,6 +3,7 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SceneEditing.h"
 #include "InspectorParticles.h"
 #include "scene/AnimationSystem.h"
@@ -40,11 +41,13 @@ namespace DXEngine
             ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_SpanAvailWidth |
                                        ImGuiTreeNodeFlags_FramePadding;
             if (defaultOpen) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+            // the right edge of the CONTENT (inside the scrollbar), read before the header moves the cursor
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
             const bool open = ImGui::TreeNodeEx(label, flags);
             if (remove)
             {
                 const float h = ImGui::GetFrameHeight();
-                ImGui::SameLine(ImGui::GetWindowWidth() - h - ImGui::GetStyle().WindowPadding.x - ImGui::GetStyle().ItemSpacing.x * 0.5f);
+                ImGui::SameLine(right - h);
                 if (EditorIcons::Button("##removecomponent", Icon::Close, false, "Remove component", h))
                     *remove = true;
             }
@@ -88,7 +91,7 @@ namespace DXEngine
             }
             if (bound)
             {
-                ImGui::SameLine();
+                PropertyGrid::SameLineIfFits("Clear");
                 if (ImGui::Button("Clear"))
                     edit().SetTexture(slot, nullptr);
             }
@@ -245,14 +248,14 @@ namespace DXEngine
             switch (origin)
             {
             case MaterialOrigin::FromModel:
-                ImGui::TextDisabled("From the model. Your first change gives this object its own copy.");
+                PropertyGrid::Note("From the model. Your first change gives this object its own copy.");
                 break;
             case MaterialOrigin::Override:
-                ImGui::TextDisabled("Changed for this object only.");
+                PropertyGrid::Note("Changed for this object only.");
                 if (ImGui::Button("Reset to the model's material")) resetRequested = true;
                 break;
             case MaterialOrigin::Own:
-                ImGui::TextDisabled("Shared: this changes every object that uses it.");
+                PropertyGrid::Note("Shared: this changes every object that uses it.");
                 break;
             }
             ImGui::TreePop();
@@ -306,7 +309,7 @@ namespace DXEngine
 
         DrawTransform(e);
         if (e.Has<MeshRendererComponent>()) DrawMeshRenderer(e);
-        if (e.Has<LightComponent>())        DrawLight(e);
+        if (e.Has<LightComponent>())        DrawLight(e, ctx);
         if (e.Has<ParticleEmitterComponent>()) DrawParticleEmitter(ctx, e);
         if (e.Has<AnimatorComponent>())     DrawAnimator(e);
         if (e.Has<TerrainComponent>())      DrawTerrain(e, ctx);
@@ -356,15 +359,13 @@ namespace DXEngine
         NameComponent& name = e.Get<NameComponent>();
         if (!m_EditingName)
             snprintf(m_NameBuffer, sizeof(m_NameBuffer), "%s", name.name.c_str());
-        const float addWidth = ImGui::CalcTextSize("Add component").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        ImGui::SetNextItemWidth(-(addWidth + ImGui::GetStyle().ItemSpacing.x));
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("##name", m_NameBuffer, sizeof(m_NameBuffer)))
             name.name = m_NameBuffer;
         m_EditingName = ImGui::IsItemActive();
 
         // add component
-        ImGui::SameLine();
-        if (ImGui::Button("Add component"))
+        if (ImGui::Button("Add component", ImVec2(-FLT_MIN, 0.0f)))
             ImGui::OpenPopup("##addcomponent");
         if (ImGui::BeginPopup("##addcomponent"))
         {
@@ -547,11 +548,11 @@ namespace DXEngine
             }
         }
         if (blocks == 0 && rows > 0)        // a header with nothing under it looks like a bug: say what is going on
-            ImGui::TextDisabled("This mesh has no material of its own, and none is set on this object.");
+            PropertyGrid::Note("This mesh has no material of its own, and none is set on this object.");
         ImGui::TreePop();
     }
 
-    void InspectorPanel::DrawLight(Entity e)
+    void InspectorPanel::DrawLight(Entity e, const EditorContext& ctx)
     {
         bool remove = false;
         const bool open = Section("Light", &remove);
@@ -559,7 +560,13 @@ namespace DXEngine
         if (!open) return;
 
         LightComponent& l = e.Get<LightComponent>();
-        if (PropertyGrid::Begin("light"))
+        const std::string& name = e.Get<NameComponent>().name;
+        const bool driven = ctx.scene && l.type == LightType::Directional &&
+                            ctx.scene->GetEnvironment().sky == SceneEnvironment::Sky::Procedural && ctx.scene->GetEnvironment().dayNight &&
+                            (name == Environment::kSunLightName || name == Environment::kMoonLightName);
+        if (driven)
+            PropertyGrid::Note("Set by the time of day (Environment window). Rename this light to control it by hand.");
+        else if (PropertyGrid::Begin("light"))
         {
             static const char* kTypes[] = { "Point", "Spot", "Directional" };
             int type = l.type == LightType::Point ? 0 : l.type == LightType::Spot ? 1 : 2;
@@ -708,13 +715,14 @@ namespace DXEngine
             return;
 
         AnimatorComponent& a = e.Get<AnimatorComponent>();
+        if (a.clips.empty())                        // nothing to play: no transport, no playback settings
+        {
+            PropertyGrid::Note("This model has no animation.");
+            ImGui::TreePop();
+            return;
+        }
         if (PropertyGrid::Begin("animator"))
         {
-            if (a.clips.empty())
-            {
-                PropertyGrid::Text("Clip", "this model has no animation");
-            }
-            else
             {
                 std::vector<std::string> names;
                 names.reserve(a.clips.size());

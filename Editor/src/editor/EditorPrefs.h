@@ -4,7 +4,7 @@
 namespace DXEngine
 {
     // ==================================================================
-    // EditorPrefs: the few settings that outlive a run (not the window layout: ImGui keeps that in editor_layout.ini).
+    // EditorPrefs: the few settings that outlive a run (not the window layout: ImGui keeps that in editor_layout_v3.ini).
     // Stored as "key=value" lines in editor_prefs.ini next to the executable. Parsing is forgiving: unknown keys, junk lines
     // and out-of-range values are ignored and the default stays, so a hand-edited or old file can never break start-up.
     // ==================================================================
