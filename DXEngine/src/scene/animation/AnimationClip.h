@@ -1,5 +1,6 @@
 #pragma once
 #include <DirectXMath.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <map>
@@ -47,17 +48,16 @@ namespace DXEngine
 				interpolation = 0.0f;
 				return;
 			}
-			//find the two keyframes to interpolate between 
-			for (size_t i = 0; i < Keyframes.size() - 1; i++)
+			// the first keyframe AFTER 'time' (binary search: the keyframes are in time order); the one before it starts the segment
+			const auto after = std::upper_bound(Keyframes.begin(), Keyframes.end(), time,
+				[](float t, const Keyframe& k) { return t < k.TimeStamp; });
+			if (after != Keyframes.end())
 			{
-				if (time >= Keyframes[i].TimeStamp && time < Keyframes[i + 1].TimeStamp)
-				{
-					frame0 = i;
-					frame1 = i + 1;
-					float dt = Keyframes[i + 1].TimeStamp - Keyframes[i].TimeStamp;
-					interpolation = (dt > 0.0f) ? (time - Keyframes[i].TimeStamp) / dt : 0.0f; 
-					return;
-				}
+				frame1 = static_cast<size_t>(after - Keyframes.begin());
+				frame0 = frame1 - 1;
+				const float dt = Keyframes[frame1].TimeStamp - Keyframes[frame0].TimeStamp;
+				interpolation = (dt > 0.0f) ? (time - Keyframes[frame0].TimeStamp) / dt : 0.0f;
+				return;
 			}
 
 			//if we're past the last keyframe, clamp to last frame

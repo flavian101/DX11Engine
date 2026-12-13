@@ -189,10 +189,11 @@ namespace DXEngine
         int   clipIndex = -1;        // the clip the controller was set to (-1 = not set yet)
         float lastTime  = 0.0f;      // the time the system wrote last: a different 'time' means someone scrubbed
         bool  restart   = false;     // SetClip asked for the clip to start from 0
+        float pendingFade = -1.0f;   // CrossFade asked for this many seconds of blend for the next clip change (< 0 = use blendTime)
 
         AnimatorRuntime() = default;
         AnimatorRuntime(const AnimatorRuntime&) {}                                  // a copy starts without a controller
-        AnimatorRuntime& operator=(const AnimatorRuntime&) { controller.reset(); clipIndex = -1; lastTime = 0.0f; restart = false; return *this; }
+        AnimatorRuntime& operator=(const AnimatorRuntime&) { controller.reset(); clipIndex = -1; lastTime = 0.0f; restart = false; pendingFade = -1.0f; return *this; }
     };
 
     struct AnimatorComponent
@@ -205,6 +206,7 @@ namespace DXEngine
         PlaybackMode mode    = PlaybackMode::Loop;
         bool         playing = true;
         float        time    = 0.0f;                 // seconds into the clip; the system keeps it current, writing it scrubs
+        float        blendTime = 0.2f;               // seconds a change of clip takes to blend into the new one (0 = cut)
 
         std::vector<DirectX::XMFLOAT4X4> boneMatrices;   // output: one matrix per bone, empty until the first update
 

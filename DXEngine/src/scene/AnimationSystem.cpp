@@ -28,9 +28,18 @@ namespace DXEngine
                 if (rt.clipIndex != a.clip || rt.restart)
                 {
                     const bool restart = rt.restart || rt.clipIndex != -1;
-                    rt.controller->SetClip(ValidClip(a) ? a.clips[a.clip] : nullptr);       // (resets the controller's time)
+                    // a DIFFERENT clip while one plays blends (SetClip also sets 'restart', which does not matter here: it is the clip
+                    // index that tells a change from a restart of the same clip; a restart, a first clip and a copy cut)
+                    const float fade = rt.pendingFade >= 0.0f ? rt.pendingFade : a.blendTime;
+                    const bool blend = fade > 0.0f && rt.clipIndex != -1 && rt.clipIndex != a.clip &&
+                                       ValidClip(a) && rt.controller->GetCurrentClip();
+                    if (blend)
+                        rt.controller->CrossFadeTo(a.clips[a.clip], fade);                  // (the new clip starts at 0)
+                    else
+                        rt.controller->SetClip(ValidClip(a) ? a.clips[a.clip] : nullptr);   // (resets the controller's time)
                     rt.clipIndex = a.clip;
                     rt.restart = false;
+                    rt.pendingFade = -1.0f;
                     a.time = restart ? 0.0f : a.time;
                     rt.controller->SetTime(a.time);
                     rt.lastTime = a.time;
@@ -80,6 +89,39 @@ namespace DXEngine
         }
 
         void Pause(AnimatorComponent& animator) { animator.playing = false; }
+
+        void CrossFade(AnimatorComponent& animator, int clip, float seconds)
+        {
+            if (animator.clips.empty()) { animator.clip = -1; return; }
+            clip = std::clamp(clip, 0, static_cast<int>(animator.clips.size()) - 1);
+            if (clip == animator.clip) return;                   // already the clip: nothing to blend, and no restart
+            animator.clip = clip;                                // the next Update sees a different clip and blends into it
+            animator.runtime.pendingFade = (std::max)(seconds, 0.0f);
+        }
+
+        void CrossFade(AnimatorComponent& animator, int clip) { CrossFade(animator, clip, animator.blendTime); }
+
+        int FindClip(const AnimatorComponent& animator, const std::string& clipName)
+        {
+            for (size_t i = 0; i < animator.clips.size(); ++i)
+                if (animator.clips[i] && animator.clips[i]->GetName() == clipName) return static_cast<int>(i);
+            return -1;
+        }
+
+        bool CrossFade(AnimatorComponent& animator, const std::string& clipName, float seconds)
+        {
+            const int index = FindClip(animator, clipName);
+            if (index < 0) return false;
+            CrossFade(animator, index, seconds);
+            return true;
+        }
+
+        bool CrossFade(AnimatorComponent& animator, const std::string& clipName) { return CrossFade(animator, clipName, animator.blendTime); }
+
+        bool IsBlending(const AnimatorComponent& animator)
+        {
+            return animator.runtime.controller && animator.runtime.controller->IsFading();
+        }
 
         void Stop(AnimatorComponent& animator)
         {

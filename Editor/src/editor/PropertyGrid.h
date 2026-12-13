@@ -28,7 +28,7 @@ namespace DXEngine
         bool Vec3(const char* label, DirectX::XMFLOAT3& value, float speed = 0.05f,
                   DirectX::XMFLOAT3 reset = { 0.0f, 0.0f, 0.0f }, const char* format = "%.2f");
 
-        bool Float(const char* label, float& value, float speed = 0.05f, float min = 0.0f, float max = 0.0f, const char* format = "%.2f");
+        bool Float(const char* label, float& value, float speed = 0.05f, float min = 0.0f, float max = 0.0f, const char* format = "%.2f", const char* tooltip = nullptr);
         bool Slider(const char* label, float& value, float min, float max, const char* format = "%.2f");
         bool Checkbox(const char* label, bool& value);
         bool Color3(const char* label, float* rgb, bool hdr = false);

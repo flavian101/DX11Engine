@@ -733,7 +733,11 @@ namespace DXEngine
 
                 int clip = std::clamp(a.clip, 0, static_cast<int>(items.size()) - 1);
                 if (PropertyGrid::Combo("Clip", clip, items.data(), static_cast<int>(items.size())))
-                    AnimationSystem::SetClip(a, clip);
+                    AnimationSystem::SetClip(a, clip);       // blends into it over 'Blend time'
+                // with one clip there is nothing to blend between
+                if (items.size() > 1)
+                    PropertyGrid::Float("Blend time", a.blendTime, 0.01f, 0.0f, 5.0f, "%.2f s",
+                                        "How long a change of clip takes to blend into the new one. 0 cuts.");
             }
 
             PropertyGrid::Float("Speed", a.speed, 0.01f, -4.0f, 4.0f, "%.2fx");
@@ -754,6 +758,9 @@ namespace DXEngine
                 PropertyGrid::Text("Bones", "%zu", a.skeleton->GetBoneCount());
             PropertyGrid::End();
         }
+
+        if (AnimationSystem::IsBlending(a))
+            ImGui::ProgressBar(a.runtime.controller->GetFadeProgress(), ImVec2(-FLT_MIN, 0.0f), "Blending");
 
         if (ImGui::Button(a.playing ? "Pause" : "Play"))
         {

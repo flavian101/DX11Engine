@@ -504,6 +504,25 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * P4 (started): **done:** the entity's rotation turns the shape (`Emitter::SetOrientation`: the cone's axis and the box / disc / line; the start velocity, gravity and wind stay in the world, so smoke still rises however the campfire is turned; scale is ignored; the viewport draws the turned axis). **Also done:** the scene has a wind (`SceneEnvironment::windSpeed` m/s and `windHeading`, a compass heading: 0 = toward +Z, 90 degrees = toward +X; saved with the environment only when it blows, edited in Renderer > Wind); `ParticleSystem` hands it to every emitter and an emitter's Wind influence decides how much of it pushes the particles. **Not done:** gusts, picking an emitter in the viewport, more presets.
 * P5 (not done): soft particles (read the scene depth), a flickering light for fire.
 
+### Animation (its own series, A1 to A4)
+
+The Animator plays ONE clip of an imported model. The series makes animation something a game is built from, in this order (each step
+needs the one before it):
+
+* A1 (done, tested natively; **GPU / editor check pending**): **poses and crossfades.** `scene/animation/AnimationPose.h`: a `Pose` is the
+  local translation / rotation / scale of every bone; a clip is `Sample`d into one, poses are `Blend`ed (rotations the short way round),
+  and `ToSkinMatrices` chains them into what the GPU skins with. Clip tracks are matched to bones once (`Bind`), not by name every frame,
+  and the keyframe search is a binary search. `AnimationController::CrossFadeTo`: the clip being left keeps playing while its weight falls
+  (smooth-step), a new fade in the middle of one starts from the picture on screen (no jump), a cut cancels a fade, a `Once` clip that
+  ends settles it. `AnimationSystem::CrossFade(animator, "Run", 0.25f)` / `FindClip` / `IsBlending` for gameplay; the Animator has a
+  `blendTime` (default 0.2 s, saved only when changed) that a change of clip from the Inspector uses. Tests: `animation_blend_tests`.
+  *Not in A1:* blending more than two clips at once (a state machine's blend trees), layers and masks, root motion, events.
+* A2 (not done): **a state machine**: named states (a clip, a speed, a loop mode), transitions with a duration and conditions on named
+  parameters (float / bool / trigger), set from gameplay through `AnimatorComponent`; built on A1's crossfade.
+* A3 (not done): **keyframes for anything**: tracks that animate a component's properties (an entity's transform, a light's intensity and
+  colour, a material value), a clip asset, a timeline panel in the editor to record and scrub; the scene's own animation, not only bones.
+* A4 (not done): **animation events** (a callback at a time in a clip: a footstep, a hit frame) and root motion.
+
 ## 5. Verification status
 
 * GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render

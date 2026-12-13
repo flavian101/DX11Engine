@@ -65,6 +65,7 @@ dx_add_test(scene/terrain_tests)                # terrain settings -> ground: no
 dx_add_test(scene/terrain_chunks_tests)         # a height grid cut into chunks: every cell in one chunk, shared borders, tight height ranges
 dx_add_test(scene/terrain_chunk_mesh_tests)     # one mesh per chunk: same vertices as the whole, identical shared borders, together the single mesh
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
+dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 
 dx_add_test(serialization/json_tests)           # the JSON model, writer and parser
 

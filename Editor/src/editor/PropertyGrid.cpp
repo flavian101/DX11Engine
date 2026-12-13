@@ -130,9 +130,9 @@ namespace DXEngine
             return changed;
         }
 
-        bool Float(const char* label, float& value, float speed, float min, float max, const char* format)
+        bool Float(const char* label, float& value, float speed, float min, float max, const char* format, const char* tooltip)
         {
-            Label(label);
+            Label(label, tooltip);
             ImGui::PushID(label);
             const bool changed = ImGui::DragFloat("##v", &value, speed, min, max, format);
             ImGui::PopID();

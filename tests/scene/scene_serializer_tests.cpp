@@ -317,7 +317,7 @@ static void TestAnimator()
 
     Scene scene;
     Entity root = scene.CreateEntity("horse");
-    AnimatorComponent a; a.skeleton = model->skeleton; a.clips = model->clips; a.clip = 1; a.speed = -0.5f; a.mode = PlaybackMode::PingPong; a.playing = false; a.time = 0.75f;
+    AnimatorComponent a; a.skeleton = model->skeleton; a.clips = model->clips; a.clip = 1; a.speed = -0.5f; a.mode = PlaybackMode::PingPong; a.playing = false; a.time = 0.75f; a.blendTime = 0.6f;
     root.Add<AnimatorComponent>(a);
     root.Get<AnimatorComponent>().boneMatrices.assign(2, TransformComponent::Identity());      // output: not saved
 
@@ -333,6 +333,11 @@ static void TestAnimator()
     CHECK(la && la->skeleton == model->skeleton && la->clips.size() == 2 && la->clips[1] == model->clips[1]);   // shared with the model, not copies
     CHECK(la && la->clip == 1 && la->speed == -0.5f && la->mode == PlaybackMode::PingPong && !la->playing && la->time == 0.75f);
     CHECK(la && la->boneMatrices.empty());                                           // the system fills them in
+    CHECK(saved.text.find("blendTime") != std::string::npos && la && la->blendTime == 0.6f);
+
+    // the default is not written: a scene file made before blending existed is what a default animator saves as
+    root.Get<AnimatorComponent>().blendTime = AnimatorComponent().blendTime;
+    CHECK(SceneSerializer::Save(scene, bridge).text.find("blendTime") == std::string::npos);
 }
 
 static void TestSaveWarnings()

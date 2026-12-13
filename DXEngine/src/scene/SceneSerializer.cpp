@@ -282,6 +282,7 @@ namespace DXEngine
                         Value aj = Value::MakeObject();
                         aj.Set("model", model).Set("clip", a->clip).Set("speed", a->speed).Set("mode", NameOf(kModes, a->mode))
                           .Set("playing", a->playing).Set("time", a->time);
+                        if (a->blendTime != AnimatorComponent().blendTime) aj.Set("blendTime", a->blendTime);
                         o.Set("animator", aj);
                     }
                 }
@@ -585,7 +586,8 @@ namespace DXEngine
                         a.clips = model->clips;
                         a.clip = aj["clip"].AsInt(0);
                         const auto num = [&](const char* key, float& dst) { if (aj.Has(key) && !ReadFloat(aj[key], dst)) ctx.warnings.push_back(who + ": animator '" + key + "' is not a number, kept the default"); };
-                        num("speed", a.speed); num("time", a.time);
+                        num("speed", a.speed); num("time", a.time); num("blendTime", a.blendTime);
+                        a.blendTime = std::clamp(a.blendTime, 0.0f, 10.0f);
                         if (aj.Has("mode") && !ParseEnum(kModes, aj["mode"].AsString(), a.mode)) ctx.warnings.push_back(who + ": unknown playback mode '" + aj["mode"].AsString() + "', used loop");
                         a.playing = aj["playing"].AsBool(true);
                         e.Add<AnimatorComponent>(std::move(a));
