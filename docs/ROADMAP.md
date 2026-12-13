@@ -549,8 +549,22 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Editor.* A **Terrain** window (create a flat or hilly terrain of 256 m to 4 km; tool, brush), key **T** toggles the tools with a terrain selected,
     **1 2 3 4** choose the tool, **[ ]** the brush size; the viewport draws the brush on the ground (the edge and where full strength ends) and left drag sculpts
     instead of selecting while it is on. The Inspector's Terrain section shows a sculpted ground's grid and version (its size cannot be edited) and has the chunk size.
-* T2 (not done): **several textures.** Splat layers painted per sample (up to 8: two RGBA8 weight maps), albedo + normal per layer with its own tiling, a
-  terrain shader that blends them, a paint tool and a layer list in the Terrain window. Needs GPU checking: the first step that does.
+* T2 (done, shader and GPU path never run): **several textures.**
+  * *Data.* `Splatmap` (`scene/Splatmap.h`): per ground sample, 8 layer weights that always add up to 1. Stored as **16-bit** weights, tiled 64 x 64 and
+    copy-on-write like the heightfield (a fresh map is one shared tile of "layer 0 everywhere"). 8 bits were tried first and lost small paint steps (a fast flick
+    painted nothing); 8 bits are used only in the file and on the GPU. `TerrainPaint`: a brush stamp raises one layer and scales the others down in proportion
+    (painting layer 0 erases); same stamping rule and frame-rate independence as sculpting. `.terrain` files are version 2 (version 1 files still load): the
+    heights, then 8 bytes per sample. `TerrainDataStore` keeps the splat per revision, so sculpt and paint undo are independent.
+  * *Material.* New `ShadingModel::Terrain` with its own pixel shader, `Terrain.ps.hlsl` (the shared Lit shader is untouched). Slots 12 and 13 hold the two RGBA8
+    weight images (not saved: rebuilt from the terrain data), 14 to 21 the layers' albedo (sRGB), 22 to 29 their normal maps. `MaterialProperties` grew from 128
+    to 160 bytes: `terrainTileA` / `terrainTileB` are the metres of ground per repeat of layers 0 to 3 and 4 to 7 (saved). A layer without a texture uses a flat
+    default colour (Grass, Dirt, Rock, Sand, Snow, Mud, Dry grass, Clay; `TerrainLayers.h`, repeated in the shader, a test checks they agree), so a new terrain is paintable with no image file.
+  * *Editor.* The Terrain window has a fifth tool, **Paint** (key **5**), and a *Texture layers* section: "Use texture layers" converts the terrain's material,
+    one row per layer (selected = the layer you paint), Colour and Normal Browse / Replace / Clear, tile size, Add layer (up to 8). New terrains start with the Terrain material.
+    Painting is undoable (one step per stroke) and saved.
+  * *Limits.* Every mouse move uploads both whole weight images (about 8 MB on a 1025 x 1025 terrain: a dirty-rectangle upload is the next step); undo rebuilds
+    every chunk; the paint resolution is the ground grid (bilinear); layers are mapped by world position, so a rotated terrain rotates the lighting of normal maps;
+    a terrain with the Terrain material always has UV repeat 1; the `.terrain` file of a deleted terrain is not cleaned up.
 * T3 (not done): **fog.** Distance + height fog as a scene setting (colour, or the sky's horizon colour so it follows the time of day; density, height falloff,
   start distance, sun in-scatter), applied in every shader that draws into the HDR target. The old hack was removed in A3 because nothing could switch it on.
 * T4 (not done): terrain level of detail (far chunks with fewer vertices), foliage / rock scatter as a brush, water planes, holes (caves), heightmap
@@ -575,6 +589,12 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `render_tests`, `picking_tests` were written and type-checked but **not run** (they need the D3D headers): run `ctest` first. **Never run:** sculpt a real terrain (does a stroke
   feel right at 60 fps with the brush at 40 m? do the chunk borders stay seamless while sculpting?), Ctrl+Z after a stroke, Save, close, reopen (`terrains/<id>.terrain` next to the
   working directory), Play and Stop on a sculpted scene, the brush ring on steep ground, the old noise terrain of an existing scene (it must look and shadow as before).
+* T2 (terrain texture layers): `terrain_splat_tests` (weights, painting, frame-rate independence, file v1 / v2, GPU image packing) and the four earlier terrain tests
+  were run natively on Linux under AddressSanitizer and UBSan. The changed engine and editor files and the new tests were compile-checked with MinGW.
+  `terrain_edit_tests` (paint), `scene_serializer_tests` (painted round trip), `render_tests` (paint reaches the material) and `material_tests` (slots, terrain material,
+  shader defaults match) were written and type-checked but **not run** (they need the D3D headers): run `ctest` first. **`Terrain.ps.hlsl` and the new `common.hlsli`
+  constants (all shaders share that constant buffer, it must match the 160-byte C++ struct) were never compiled**: build, start the Editor and read the Statistics
+  window for shader errors before anything else. Never run: the GPU upload of the weight images, the Paint tool and the layer list, how a stroke feels, the blend itself.
 * **Never executed on a real GPU or window** (check by running the Editor): File > Save / Open / New on the real starting scene (the sky's six faces,
   the 8k moon, an imported model with its animator; Save As in a folder that does not exist yet; "unsaved changes"), the Windows file dialogs, multi-selection in the real editor (Ctrl / Shift click in the hierarchy and the viewport, a box drag, Ctrl+A, the gizmo moving a group, Delete / Duplicate / drag on several, the status bar count; whether a box drag over a crowded scene feels right and whether the primary's outline is easy to tell from the others), undo / redo in the real editor (Ctrl+Z / Ctrl+Y and the Edit menu after a drag of a value, a gizmo drag, a create, a delete, a duplicate, a reparent, adding a component; one step per gesture; the selection and the expanded rows after an undo; how long a step takes with the stress test on), the Editor and the Game started from another folder (a shortcut, a terminal: `ProjectRoot` + `Main.h`), the Editor reopening the last scene on the next start (and the demo scene when that file is deleted),
   the new `Renderer` / `RenderView` path (main view

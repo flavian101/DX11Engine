@@ -32,6 +32,7 @@ namespace DXEngine
             case ShadingModel::Lit:      return "Lit (PBR)";
             case ShadingModel::Emissive: return "Emissive";
             case ShadingModel::Sky:      return "Sky";
+            case ShadingModel::Terrain:  return "Terrain (layers)";
             default:                     return "?";
             }
         }
@@ -112,6 +113,7 @@ namespace DXEngine
         {
             MaterialProperties& p = m.GetProperties();       // read here, written only through the setters below
             const bool lit = m.GetShadingModel() == ShadingModel::Lit;
+            const bool terrainModel = m.GetShadingModel() == ShadingModel::Terrain;
             const bool shaded = lit || m.GetShadingModel() == ShadingModel::Emissive || m.GetShadingModel() == ShadingModel::Unlit;
 
             // the title carries a colour swatch, so a long list can be told apart at a glance
@@ -129,8 +131,23 @@ namespace DXEngine
             {
                 PropertyGrid::Text("Shading", "%s", ShadingModelName(m.GetShadingModel()));
 
-                DirectX::XMFLOAT4 diffuse = p.diffuseColor;
-                if (PropertyGrid::Color4("Colour", &diffuse.x)) edit().SetDiffuseColor(diffuse);
+                if (!terrainModel)               // a terrain's colours come from its layers
+                {
+                    DirectX::XMFLOAT4 diffuse = p.diffuseColor;
+                    if (PropertyGrid::Color4("Colour", &diffuse.x)) edit().SetDiffuseColor(diffuse);
+                }
+
+                if (terrainModel)
+                {
+                    float metallic = p.metallic, roughness = p.roughness;
+                    if (PropertyGrid::Slider("Metallic", metallic, 0.0f, 1.0f))   edit().SetMetallic(metallic);
+                    if (PropertyGrid::Slider("Roughness", roughness, 0.0f, 1.0f)) edit().SetRoughness(roughness);
+                    float normalStrength = p.normalScale;
+                    if (PropertyGrid::Float("Normal strength", normalStrength, 0.01f, 0.0f, 4.0f)) edit().SetNormalScale(normalStrength);
+                    bool flipY = m.GetNormalFlipY();
+                    if (PropertyGrid::Checkbox("Flip normal Y", flipY)) edit().SetNormalFlipY(flipY);
+                    PropertyGrid::Note("The ground textures are chosen and painted in the Terrain window.");
+                }
 
                 if (lit)
                 {
@@ -157,12 +174,12 @@ namespace DXEngine
                 }
 
                 float alpha = p.alpha;
-                if (PropertyGrid::Slider("Alpha", alpha, 0.0f, 1.0f)) edit().SetAlpha(alpha);
+                if (!terrainModel && PropertyGrid::Slider("Alpha", alpha, 0.0f, 1.0f)) edit().SetAlpha(alpha);
                 PropertyGrid::End();
             }
 
             // ---------------- texture coordinates ----------------
-            if (ImGui::TreeNodeEx("UV##uv", ImGuiTreeNodeFlags_SpanAvailWidth))
+            if (!terrainModel && ImGui::TreeNodeEx("UV##uv", ImGuiTreeNodeFlags_SpanAvailWidth))
             {
                 if (PropertyGrid::Begin("uv"))
                 {
@@ -657,7 +674,10 @@ namespace DXEngine
                 counter("Rows", draft.rows, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples deep. 0 = as many as the picture has." : "Samples deep (z).");
                 PropertyGrid::Float("Spacing", draft.spacing, 0.05f, 0.01f, 1000.0f, "%.2f m");
             }
-            PropertyGrid::Float("Texture repeat", draft.uvRepeat, 0.1f, 0.01f, 1000.0f, "%.1f x");
+            // a terrain of texture layers has no "repeat": each layer says how many metres one repeat covers (Terrain window)
+            const MeshRendererComponent* ground = e.TryGet<MeshRendererComponent>();
+            const bool layered = ground && !ground->materials.empty() && ground->materials[0] && ground->materials[0]->GetShadingModel() == ShadingModel::Terrain;
+            if (!layered) PropertyGrid::Float("Texture repeat", draft.uvRepeat, 0.1f, 0.01f, 1000.0f, "%.1f x");
             counter("Chunk size", draft.chunkCells, TerrainChunks::kMinCells, TerrainChunks::kMaxCells,
                     "How many cells wide each drawn piece of the ground is. Smaller pieces are culled better and rebuilt faster while sculpting; bigger ones mean fewer draws.");
 

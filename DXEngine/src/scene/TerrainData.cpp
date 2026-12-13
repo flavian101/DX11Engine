@@ -46,12 +46,14 @@ namespace DXEngine
             return name + ".terrain";
         }
 
-        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision)
+        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat)
         {
+            if (splat && (splat->Columns() != ground.Columns() || splat->Rows() != ground.Rows())) splat = nullptr;     // not this ground's: not written
+            const size_t samples = static_cast<size_t>(ground.Columns()) * ground.Rows();
             std::vector<uint8_t> out;
-            out.reserve(kHeaderBytes + static_cast<size_t>(ground.Columns()) * ground.Rows() * 4);
+            out.reserve(kHeaderBytes + samples * 4 + (splat ? samples * Splatmap::kLayers : 0));
             PutU32(out, kMagic);
-            PutU32(out, kVersion);
+            PutU32(out, splat ? 2u : 1u);
             PutU32(out, revision);
             PutU32(out, ground.Columns());
             PutU32(out, ground.Rows());
@@ -59,6 +61,12 @@ namespace DXEngine
             for (uint32_t row = 0; row < ground.Rows(); ++row)
                 for (uint32_t column = 0; column < ground.Columns(); ++column)
                     PutF32(out, ground.At(column, row));
+            if (splat)
+            {
+                std::vector<uint8_t> weights;
+                splat->CopyOut(weights);
+                out.insert(out.end(), weights.begin(), weights.end());
+            }
             return out;
         }
 
@@ -74,7 +82,9 @@ namespace DXEngine
             const float spacing = GetF32(bytes.data() + 20);
             if (columns < 2 || rows < 2 || columns > 8192 || rows > 8192 || !(spacing > 0.0f) || !std::isfinite(spacing))
             { result.error = "the terrain file has an impossible size"; return result; }
-            const size_t expected = kHeaderBytes + static_cast<size_t>(columns) * rows * 4;
+            const size_t samples = static_cast<size_t>(columns) * rows;
+            const size_t heightBytes = kHeaderBytes + samples * 4;
+            const size_t expected = heightBytes + (version >= 2 ? samples * Splatmap::kLayers : 0);
             if (bytes.size() < expected) { result.error = "the terrain file is cut short"; return result; }
 
             auto ground = std::make_shared<Heightfield>(columns, rows, spacing);
@@ -86,6 +96,12 @@ namespace DXEngine
                     if (!std::isfinite(h)) h = 0.0f;                  // a corrupt number must not reach the mesh
                     if (h != 0.0f) ground->At(column, row) = h;       // zero tiles stay the one shared tile
                 }
+            if (version >= 2)
+            {
+                auto splat = std::make_shared<Splatmap>(columns, rows, spacing);
+                splat->CopyIn(bytes.data() + heightBytes);              // every sample is brought to a valid sample (and widened to 16 bits) on the way in
+                result.splat = std::move(splat);
+            }
             result.ground = std::move(ground);
             result.revision = revision;
             return result;
@@ -116,12 +132,15 @@ namespace DXEngine
         return it == m_Entries.end() ? 1u : it->second.highest + 1u;
     }
 
-    void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground)
+    void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat)
     {
-        auto copy = std::make_shared<const Heightfield>(ground);        // shares every tile with 'ground'; the first write to either splits them
+        Entry::Version version;
+        version.ground = std::make_shared<const Heightfield>(ground);   // shares every tile with 'ground'; the first write to either splits them
+        if (splat && splat->Columns() == ground.Columns() && splat->Rows() == ground.Rows())
+            version.splat = std::make_shared<const Splatmap>(*splat);
         std::lock_guard<std::mutex> lock(m_Mutex);
         Entry& entry = m_Entries[dataId];
-        entry.versions[revision] = std::move(copy);
+        entry.versions[revision] = std::move(version);
         entry.highest = std::max(entry.highest, revision);
         while (entry.versions.size() > kKeepRevisions) entry.versions.erase(entry.versions.begin());      // the oldest go first
     }
@@ -132,7 +151,16 @@ namespace DXEngine
         const auto it = m_Entries.find(dataId);
         if (it == m_Entries.end()) return nullptr;
         const auto v = it->second.versions.find(revision);
-        return v == it->second.versions.end() ? nullptr : v->second;
+        return v == it->second.versions.end() ? nullptr : v->second.ground;
+    }
+
+    std::shared_ptr<const Splatmap> TerrainDataStore::GetSplat(uint64_t dataId, uint32_t revision) const
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        const auto it = m_Entries.find(dataId);
+        if (it == m_Entries.end()) return nullptr;
+        const auto v = it->second.versions.find(revision);
+        return v == it->second.versions.end() ? nullptr : v->second.splat;
     }
 
     void TerrainDataStore::Forget(uint64_t dataId)

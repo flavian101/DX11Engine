@@ -66,6 +66,7 @@ dx_add_test(scene/terrain_chunks_tests)         # a height grid cut into chunks:
 dx_add_test(scene/terrain_chunk_mesh_tests)     # one mesh per chunk: same vertices as the whole, identical shared borders, together the single mesh
 dx_add_test(scene/terrain_sculpt_tests)         # sculpted terrain: tiled heights, revision store, .terrain file, brush maths, ground raycast, dirty chunks
 dx_add_test(scene/terrain_edit_tests)           # the sculpt tools on a terrain entity: sculpted data, dirty chunks, revisions for undo, forking a duplicate
+dx_add_test(scene/terrain_splat_tests)          # texture layers: tiled paint weights, the paint brush, the .terrain file with paint, per-stroke versions
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 

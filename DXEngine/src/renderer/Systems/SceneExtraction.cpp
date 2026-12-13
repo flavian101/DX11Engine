@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "SceneExtraction.h"
+#include "scene/TerrainSplatGpu.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
 #include "resources/mesh/Mesh.h"
@@ -189,6 +190,10 @@ namespace DXEngine
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
             if (!renderer.visible || renderer.mesh) continue;                  // a mesh set on purpose is drawn by the loop above
+            // A terrain made of texture layers reads its painted weights from two images of its own: hand them to the material (a pointer
+            // compare when nothing changed, so a stroke, an undo or a scene that was just loaded all arrive here the same way)
+            if (!renderer.materials.empty() && renderer.materials[0] && renderer.materials[0]->GetShadingModel() == ShadingModel::Terrain)
+                TerrainSplatGpu::Bind(terrain, *renderer.materials[0]);
             for (const TerrainChunkMesh& chunk : terrain.chunks)
             {
                 if (!chunk.mesh || !chunk.mesh->IsValid()) continue;

@@ -57,7 +57,7 @@ namespace DXEngine
             }
             // the renderer has no mesh of its own: the terrain is drawn from its chunks, and the renderer carries the material and flags
             Entity entity = CreateMesh(scene, name, nullptr, std::move(material));
-            entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks) });
+            entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks), built.splat, built.splatTextures });
             return entity;
         }
 
@@ -72,6 +72,8 @@ namespace DXEngine
             terrain->settings.Sanitize();
             terrain->heightfield = build.heightfield;
             terrain->chunks = build.chunks;
+            terrain->splat = build.splat;
+            terrain->splatTextures = build.splatTextures;
             return true;
         }
 

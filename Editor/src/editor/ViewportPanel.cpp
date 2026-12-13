@@ -80,7 +80,7 @@ namespace DXEngine
         bool gizmoBusy = false;
         Entity selected = ctx.selection.Get();
         const bool sculpting = ctx.terrainTools.active && selected.IsValid() && selected.Has<TerrainComponent>() && ctx.camera && ctx.scene && !ctx.flying;
-        if (!sculpting && m_Stroke) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
+        if (!sculpting && (m_Stroke || m_PaintStroke)) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
         if (selected.IsValid() && ctx.camera && ctx.scene)
         {
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
@@ -268,17 +268,18 @@ namespace DXEngine
 
     void ViewportPanel::HandleShortcuts(EditorContext& ctx)
     {
-        // terrain tools: T toggles them (with a terrain selected), 1-4 choose the tool, [ ] the brush size; choosing a gizmo tool leaves them
+        // terrain tools: T toggles them (with a terrain selected), 1-4 choose the sculpt tool, 5 the paint tool, [ ] the brush size; choosing a gizmo tool leaves them
         auto& tools = ctx.terrainTools;
         const Entity current = ctx.selection.Get();
         const bool terrainSelected = current.IsValid() && current.Has<TerrainComponent>();
         if (terrainSelected && ImGui::IsKeyPressed(ImGuiKey_T, false)) tools.active = !tools.active;
         if (tools.active)
         {
-            if (ImGui::IsKeyPressed(ImGuiKey_1, false)) tools.tool = TerrainTool::Raise;
-            if (ImGui::IsKeyPressed(ImGuiKey_2, false)) tools.tool = TerrainTool::Lower;
-            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) tools.tool = TerrainTool::Smooth;
-            if (ImGui::IsKeyPressed(ImGuiKey_4, false)) tools.tool = TerrainTool::Flatten;
+            if (ImGui::IsKeyPressed(ImGuiKey_1, false)) { tools.tool = TerrainTool::Raise;   tools.painting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_2, false)) { tools.tool = TerrainTool::Lower;   tools.painting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) { tools.tool = TerrainTool::Smooth;  tools.painting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_4, false)) { tools.tool = TerrainTool::Flatten; tools.painting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_5, false)) tools.painting = true;
             if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))  tools.brush.radius *= 0.9f;
             if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) tools.brush.radius *= 1.1f;
             tools.brush.Clamp();
@@ -316,9 +317,10 @@ namespace DXEngine
 
     void ViewportPanel::EndStroke(EditorContext& ctx)
     {
-        if (!m_Stroke) return;
-        if (m_Stroke->Finish()) ctx.MarkEdited();           // the ground is a new revision: one undo step for the whole stroke
+        if (m_Stroke && m_Stroke->Finish()) ctx.MarkEdited();           // the ground is a new revision: one undo step for the whole stroke
+        if (m_PaintStroke && m_PaintStroke->Finish()) ctx.MarkEdited();
         m_Stroke.reset();
+        m_PaintStroke.reset();
     }
 
     bool ViewportPanel::HandleTerrainBrush(EditorContext& ctx, Entity terrain, float imageX, float imageY, float imageW, float imageH)
@@ -331,7 +333,8 @@ namespace DXEngine
         const ImVec2 mouse = ImGui::GetMousePos();
         const bool over = ctx.viewportHovered;
         const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        if (m_Stroke && !down) { EndStroke(ctx); return true; }
+        const bool stroking = m_Stroke || m_PaintStroke;
+        if (stroking && !down) { EndStroke(ctx); return true; }
 
         // where the mouse ray meets the ground, in the terrain's own space
         const XMMATRIX world = transform->World();
@@ -339,7 +342,7 @@ namespace DXEngine
         const XMMATRIX inverse = XMMatrixInverse(&determinant, world);
         float localX = 0, localZ = 0, targetX = 0, targetY = 0;
         bool hit = false;
-        if ((over || m_Stroke) && std::fabs(XMVectorGetX(determinant)) > 1e-18f
+        if ((over || stroking) && std::fabs(XMVectorGetX(determinant)) > 1e-18f
             && ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageX, imageY, imageW, imageH, m_Size.width, m_Size.height, targetX, targetY))
         {
             const Ray ray = RayIntersection::ProjectRay(*ctx.camera->GetCamera(), targetX, targetY, m_Size.width, m_Size.height);
@@ -360,13 +363,26 @@ namespace DXEngine
         TerrainBrush brush = ctx.terrainTools.brush;
         brush.radius /= scale;
 
-        if (hit && over && !m_Stroke && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        if (hit && over && !stroking && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            m_Stroke = std::make_unique<TerrainEditing::Stroke>(*ctx.scene, terrain, ctx.terrainTools.tool, brush, localX, localZ, ctx.device);
-            if (!m_Stroke->valid()) m_Stroke.reset();
+            if (ctx.terrainTools.painting)
+            {
+                // painting needs the Terrain shading model (texture layers): a terrain with another material gets one on the first stroke
+                if (TerrainEditing::UseLayers(*ctx.scene, terrain, ctx.device)) ctx.MarkEdited();
+                m_PaintStroke = std::make_unique<TerrainEditing::PaintStroke>(*ctx.scene, terrain, ctx.terrainTools.layer, brush, ctx.device);
+                if (!m_PaintStroke->valid()) m_PaintStroke.reset();
+            }
+            else
+            {
+                m_Stroke = std::make_unique<TerrainEditing::Stroke>(*ctx.scene, terrain, ctx.terrainTools.tool, brush, localX, localZ, ctx.device);
+                if (!m_Stroke->valid()) m_Stroke.reset();
+            }
         }
-        if (m_Stroke && down && hit)
-            m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
+        if (down && hit)
+        {
+            if (m_Stroke) m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
+            if (m_PaintStroke) m_PaintStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
+        }
 
         // the ring on the ground: 64 points at the brush radius, each on the surface (a ring on a hill hugs the hill)
         if (hit)
@@ -376,7 +392,8 @@ namespace DXEngine
             const XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->PushClipRect(ImVec2(imageX, imageY), ImVec2(imageX + imageW, imageY + imageH), true);
-            const ImU32 color = m_Stroke ? IM_COL32(255, 200, 70, 255) : IM_COL32(255, 255, 255, 230);
+            const ImU32 color = stroking ? IM_COL32(255, 200, 70, 255)
+                                : (ctx.terrainTools.painting ? IM_COL32(120, 230, 255, 230) : IM_COL32(255, 255, 255, 230));
             const auto ringPoint = [&](float x, float z, ImVec2& out)
             {
                 XMFLOAT3 w;
@@ -403,7 +420,7 @@ namespace DXEngine
             if (ringPoint(localX, localZ, center)) dl->AddCircleFilled(center, 2.5f, color);
             dl->PopClipRect();
         }
-        return over || m_Stroke != nullptr;       // over the picture: a click here sculpts; no picking, no box
+        return over || stroking;       // over the picture: a click here sculpts; no picking, no box
     }
 
     void ViewportPanel::FrameSelection(EditorContext& ctx)

@@ -4,6 +4,8 @@
 #include "TerrainBuilder.h"
 #include "TerrainChunks.h"
 #include "TerrainData.h"
+#include "TerrainSplatGpu.h"
+#include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
 
@@ -39,7 +41,7 @@ namespace DXEngine::TerrainEditing
             s.source = TerrainSettings::Source::Data;
             s.dataId = store.NewId();
             s.revision = store.NextRevision(s.dataId);
-            store.Put(s.dataId, s.revision, *terrain->heightfield);
+            store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get());
         }
         s.columns = terrain->heightfield->Columns();      // the grid is the data's: the settings say what it is
         s.rows = terrain->heightfield->Rows();
@@ -99,7 +101,89 @@ namespace DXEngine::TerrainEditing
         TerrainSettings& s = m_Terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
-        store.Put(s.dataId, s.revision, *m_Terrain->heightfield);
+        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get());
+        m_Terrain = nullptr;
+        m_Changed = false;
+        return true;
+    }
+
+    bool UseLayers(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        MeshRendererComponent* renderer = terrain ? entity.TryGet<MeshRendererComponent>() : nullptr;
+        if (!renderer) return false;
+        if (renderer->materials.empty()) renderer->materials.push_back(nullptr);
+
+        std::shared_ptr<Material>& slot = renderer->materials[0];
+        if (slot && slot->GetShadingModel() == ShadingModel::Terrain)
+        {
+            bool shared = false;
+            for (auto [id, otherTerrain, other] : scene.Registry().view<TerrainComponent, MeshRendererComponent>().each())
+                if (id != entity.Id() && !other.materials.empty() && other.materials[0] == slot) shared = true;
+            if (!shared) return false;
+            auto own = MaterialFactory::CreateTerrainMaterial(slot->GetName());
+            own->CopyValuesFrom(*slot);
+            slot = std::move(own);
+            return true;
+        }
+
+        slot = MaterialFactory::CreateTerrainMaterial(slot ? slot->GetName() : "Terrain");
+        if (terrain->settings.uvRepeat != 1.0f && terrain->heightfield)
+        {
+            terrain->settings.uvRepeat = 1.0f;
+            const Heightfield& ground = *terrain->heightfield;
+            RebuildChunks(*terrain, SampleRect{ 0, 0, ground.Columns() - 1, ground.Rows() - 1 }, device);
+        }
+        return true;
+    }
+
+    uint32_t LayerCount(const Material& material)
+    {
+        uint32_t count = 1;
+        for (uint32_t i = 0; i < kTerrainLayers; ++i)
+            if (material.GetTextures()[static_cast<size_t>(TerrainAlbedoSlot(i))] || material.GetTextures()[static_cast<size_t>(TerrainNormalSlot(i))])
+                count = i + 1;
+        return count;
+    }
+
+    PaintStroke::PaintStroke(Scene& scene, Entity terrain, uint32_t layer, const TerrainBrush& brush, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        : m_Device(device)
+    {
+        if (!MakeSculptable(scene, terrain)) return;
+        m_Terrain = terrain.TryGet<TerrainComponent>();
+        const Heightfield& ground = *m_Terrain->heightfield;
+
+        // its own Splatmap (a duplicate shares the original's until now; the tiles are shared with the store's copies, so the copy is cheap)
+        if (m_Terrain->splat && m_Terrain->splat->Columns() == ground.Columns() && m_Terrain->splat->Rows() == ground.Rows())
+            m_Terrain->splat = std::make_shared<Splatmap>(*m_Terrain->splat);
+        else
+        {
+            m_Terrain->splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
+            m_Terrain->splatTextures = {};
+        }
+        if (!m_Terrain->splatTextures[0] || !m_Terrain->splatTextures[1])
+            TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures);       // (no device: no images, the weights still change)
+
+        m_Stroke = std::make_unique<TerrainPaint::Stroke>(layer, brush);
+    }
+
+    bool PaintStroke::Move(float x, float z, float dt)
+    {
+        if (!m_Terrain || !m_Stroke) return false;
+        const SampleRect rect = m_Stroke->Move(*m_Terrain->splat, x, z, dt);
+        if (rect.empty()) return false;
+        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures);          // the whole image: simple, and a few MB at most
+        m_Changed = true;
+        return true;
+    }
+
+    bool PaintStroke::Finish()
+    {
+        if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
+        TerrainSettings& s = m_Terrain->settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get());
         m_Terrain = nullptr;
         m_Changed = false;
         return true;

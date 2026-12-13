@@ -607,7 +607,7 @@ namespace DXEngine
                 { "Ctrl + A", "Select all" },
                 { "Q  W  E  R", "Select / move / rotate / scale tool" },
                 { "T", "Terrain sculpt tools on / off (a terrain is selected)" },
-                { "1 2 3 4   [ ]", "While sculpting: Raise, Lower, Smooth, Flatten;  brush smaller / bigger" },
+                { "1 2 3 4 5   [ ]", "While sculpting: Raise, Lower, Smooth, Flatten, Paint (texture layers);  brush smaller / bigger" },
                 { "F", "Frame the selection" },
                 { "F2", "Rename (hierarchy)" },
                 { "Ctrl + Z  /  Ctrl + Y", "Undo / redo (Ctrl + Shift + Z also redoes)" },

@@ -156,6 +156,7 @@ namespace DXEngine
                 const auto& theirs = base.GetTextures();
                 for (const SlotInfo& info : MaterialSlots::All())
                 {
+                    if (!info.saved) continue;                // made by the engine (a terrain's paint weights), not a file of the project
                     const size_t i = static_cast<size_t>(info.slot);
                     const RHI::ITexture* a = i < mine.size() ? mine[i].get() : nullptr;
                     const RHI::ITexture* b = i < theirs.size() ? theirs[i].get() : nullptr;
@@ -189,12 +190,15 @@ namespace DXEngine
                 o.Set("textureScale", Floats(&p.textureScale.x, 2)).Set("textureOffset", Floats(&p.textureOffset.x, 2));
                 o.Set("detailScale", Floats(&p.detailScale.x, 2)).Set("detailOffset", Floats(&p.detailOffset.x, 2));
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
+                if (m.GetShadingModel() == ShadingModel::Terrain)
+                    o.Set("terrainTileA", Floats(&p.terrainTileA.x, 4)).Set("terrainTileB", Floats(&p.terrainTileB.x, 4));
                 o.Set("state", RenderStateToJson(m.GetRenderState()));
 
                 Value textures = Value::MakeObject();
                 const auto& bound = m.GetTextures();
                 for (const SlotInfo& info : MaterialSlots::All())
                 {
+                    if (!info.saved) continue;                // made by the engine (a terrain's paint weights), not a file of the project
                     const size_t i = static_cast<size_t>(info.slot);
                     if (i >= bound.size() || !bound[i]) continue;
                     const std::string name = ctx.bridge.NameTexture(*bound[i], info.slot);
@@ -420,6 +424,7 @@ namespace DXEngine
                 vec("textureScale", &p.textureScale.x, 2); vec("textureOffset", &p.textureOffset.x, 2);
                 vec("detailScale", &p.detailScale.x, 2); vec("detailOffset", &p.detailOffset.x, 2);
                 vec("dataChannels", &p.dataChannels.x, 4);
+                vec("terrainTileA", &p.terrainTileA.x, 4); vec("terrainTileB", &p.terrainTileB.x, 4);
 
                 // through the setters: they clamp and tell the material its buffer is stale
                 // (for an override only the keys of the file: a setter that clamps must not touch a value the file did not name)
@@ -438,6 +443,13 @@ namespace DXEngine
                 if (want("textureOffset")) m->SetTextureOffset(p.textureOffset);
                 if (want("detailScale"))   m->SetDetailTextureScale(p.detailScale);
                 if (want("detailOffset"))  m->SetDetailTextureOffset(p.detailOffset);
+                if (want("terrainTileA") || want("terrainTileB"))
+                {
+                    DirectX::XMFLOAT4 a = m->GetProperties().terrainTileA, b = m->GetProperties().terrainTileB;
+                    if (want("terrainTileA")) a = p.terrainTileA;
+                    if (want("terrainTileB")) b = p.terrainTileB;
+                    m->SetTerrainTiling(a, b);
+                }
                 if (want("dataChannels"))
                 {
                     m->SetDataChannel(TextureSlot::Roughness, static_cast<int>(p.dataChannels.x));
@@ -539,6 +551,8 @@ namespace DXEngine
                     {
                         t.heightfield = built.heightfield;
                         t.chunks = built.chunks;
+                        t.splat = built.splat;
+                        t.splatTextures = built.splatTextures;
                         terrainBuilt = true;
                         e.Add<TerrainComponent>(std::move(t));
                     }

@@ -1,10 +1,12 @@
 #pragma once
 #include "Scene.h"
+#include "TerrainPaint.h"
 #include "TerrainSculpt.h"
 #include <memory>
 
 namespace DXEngine
 {
+    class Material;
     namespace RHI { class IGraphicsDevice; }
 
     // ==================================================================
@@ -32,6 +34,17 @@ namespace DXEngine
         // ground at height 0. (Noise with no amplitude: the first stroke turns it into sculpted data, like any other terrain.)
         TerrainSettings FlatSettings(uint32_t columns, uint32_t rows, float spacing);
 
+        // The terrain's material becomes one of the Terrain shading model (ground texture layers), which every terrain should have to be painted:
+        // a terrain with another material gets a new one (same name; the old material is not kept), and a Terrain material that another terrain
+        // shares is copied, since the paint weights belong to ONE terrain. True when the material changed. False when nothing had to (or the
+        // entity is no terrain).
+        // The Terrain shader reads the whole ground as texture coordinates 0..1, so a terrain whose UV repeat is not 1 is brought to 1 (its chunk
+        // meshes are built again, which needs 'device').
+        bool UseLayers(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device = nullptr);
+
+        // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
+        uint32_t LayerCount(const Material& material);
+
         class Stroke
         {
         public:
@@ -55,6 +68,28 @@ namespace DXEngine
             TerrainComponent* m_Terrain = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
+            bool m_Changed = false;
+        };
+
+        // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one
+        // texture layer instead of changing heights. The terrain first becomes sculpted data (a painted ground cannot be rebuilt from numbers either),
+        // gets a Splatmap of its own (layer 0 everywhere) and the stroke keeps the result as a new revision, so Ctrl+Z takes back a whole stroke.
+        class PaintStroke
+        {
+        public:
+            PaintStroke(Scene& scene, Entity terrain, uint32_t layer, const TerrainBrush& brush, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+            bool valid() const { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when the weights changed.
+            bool Move(float x, float z, float dt);
+            // Ends the stroke: true when it painted anything (the result is a new revision named in the settings).
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            std::unique_ptr<TerrainPaint::Stroke> m_Stroke;
             bool m_Changed = false;
         };
     }

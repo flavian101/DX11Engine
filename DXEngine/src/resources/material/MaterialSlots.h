@@ -51,6 +51,14 @@ namespace DXEngine
                                 // of the scene (diffuse SH, prefiltered reflections, the BRDF table) is one engine-wide environment,
                                 // t37..t39 + b8 (EnvironmentMap), so a material has no Irradiance / BRDF_LUT slot any more.
 
+        // ---- terrain layers (the Terrain shading model; see TerrainSplatGpu.h) ----
+        TerrainSplat0 = 12,     // RGBA8: the weights of texture layers 0..3 at every ground sample (made by the editor, never saved as a file)
+        TerrainSplat1 = 13,     // RGBA8: layers 4..7
+        TerrainAlbedo0 = 14,    // layer i's colour: TerrainAlbedo0 + i (8 layers)
+        TerrainAlbedo1, TerrainAlbedo2, TerrainAlbedo3, TerrainAlbedo4, TerrainAlbedo5, TerrainAlbedo6, TerrainAlbedo7,
+        TerrainNormal0 = 22,    // layer i's tangent-space normal map: TerrainNormal0 + i
+        TerrainNormal1, TerrainNormal2, TerrainNormal3, TerrainNormal4, TerrainNormal5, TerrainNormal6, TerrainNormal7,
+
         Count                   // number of slots; not a slot. (Shadow = 14, Irradiance = 12 and BRDF_LUT = 13 are gone: engine-wide resources.)
     };
 
@@ -74,7 +82,13 @@ namespace DXEngine
         const char*       define;        // "HAS_DIFFUSE_TEXTURE": set when a texture is bound in this slot
         TextureColorSpace colorSpace;
         bool              isCube;
+        bool              saved = true;  // false: the engine makes this texture itself (a terrain's paint weights); a scene file does not name it
     };
+
+    // The terrain layer slots, by layer number (0..7).
+    constexpr uint32_t kTerrainLayers = 8;
+    constexpr TextureSlot TerrainAlbedoSlot(uint32_t layer) { return static_cast<TextureSlot>(static_cast<uint32_t>(TextureSlot::TerrainAlbedo0) + layer); }
+    constexpr TextureSlot TerrainNormalSlot(uint32_t layer) { return static_cast<TextureSlot>(static_cast<uint32_t>(TextureSlot::TerrainNormal0) + layer); }
 
     namespace MaterialSlots
     {

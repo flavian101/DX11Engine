@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrainSettings.h"
 #include "TerrainChunks.h"
+#include "Splatmap.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -43,9 +44,13 @@ namespace DXEngine
 
         // The ground for 'settings' (sanitised first: see TerrainSettings::Sanitize). null, with 'error' filled, when it cannot
         // be built: no heightmap named, a file that cannot be read or decoded, a picture smaller than 2 x 2.
-        std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error);
+        // 'splat' (optional) receives the texture layers painted on a Source::Data ground (a copy of its own, null when there are none); it is
+        // always null for the other sources.
+        std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
+                                                      std::shared_ptr<Splatmap>* splat = nullptr);
 
-        // The ground and its chunk meshes (settings.chunkCells wide). 'device' may be null (meshes with no GPU buffers: what tests use).
+        // The ground and its chunk meshes (settings.chunkCells wide), and its painted texture layers with the two images they are drawn from
+        // (see TerrainBuild). 'device' may be null (meshes and images with no GPU: what tests use).
         TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // A ground cut into chunks (TerrainChunks::Split) with one mesh per chunk. Together the meshes cover exactly the ground that

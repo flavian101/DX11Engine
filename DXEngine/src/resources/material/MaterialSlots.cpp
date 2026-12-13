@@ -27,10 +27,28 @@ namespace DXEngine
                 { TextureSlot::DetailDiffuse,    "DetailDiffuse",    "Texture2D",   "detailDiffuseTexture", "HAS_DETAIL_DIFFUSE_MAP",   TextureColorSpace::SRGB,     false },
                 { TextureSlot::DetailNormal,     "DetailNormal",     "Texture2D",   "detailNormalTexture",  "HAS_DETAIL_NORMAL_MAP",    TextureColorSpace::Linear,   false },
                 { TextureSlot::Environment,      "Environment",      "TextureCube", "environmentTexture",   "HAS_ENVIRONMENT_MAP",      TextureColorSpace::SRGB,     true  },
+                { TextureSlot::TerrainSplat0,    "TerrainSplat0",    "Texture2D",   "terrainSplat0",        "HAS_TERRAIN_SPLAT_0",      TextureColorSpace::Linear,   false, false },
+                { TextureSlot::TerrainSplat1,    "TerrainSplat1",    "Texture2D",   "terrainSplat1",        "HAS_TERRAIN_SPLAT_1",      TextureColorSpace::Linear,   false, false },
+                { TextureSlot::TerrainAlbedo0,   "TerrainAlbedo0",   "Texture2D",   "terrainAlbedo0",       "HAS_TERRAIN_ALBEDO_0",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo1,   "TerrainAlbedo1",   "Texture2D",   "terrainAlbedo1",       "HAS_TERRAIN_ALBEDO_1",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo2,   "TerrainAlbedo2",   "Texture2D",   "terrainAlbedo2",       "HAS_TERRAIN_ALBEDO_2",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo3,   "TerrainAlbedo3",   "Texture2D",   "terrainAlbedo3",       "HAS_TERRAIN_ALBEDO_3",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo4,   "TerrainAlbedo4",   "Texture2D",   "terrainAlbedo4",       "HAS_TERRAIN_ALBEDO_4",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo5,   "TerrainAlbedo5",   "Texture2D",   "terrainAlbedo5",       "HAS_TERRAIN_ALBEDO_5",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo6,   "TerrainAlbedo6",   "Texture2D",   "terrainAlbedo6",       "HAS_TERRAIN_ALBEDO_6",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainAlbedo7,   "TerrainAlbedo7",   "Texture2D",   "terrainAlbedo7",       "HAS_TERRAIN_ALBEDO_7",     TextureColorSpace::SRGB,     false },
+                { TextureSlot::TerrainNormal0,   "TerrainNormal0",   "Texture2D",   "terrainNormal0",       "HAS_TERRAIN_NORMAL_0",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal1,   "TerrainNormal1",   "Texture2D",   "terrainNormal1",       "HAS_TERRAIN_NORMAL_1",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal2,   "TerrainNormal2",   "Texture2D",   "terrainNormal2",       "HAS_TERRAIN_NORMAL_2",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal3,   "TerrainNormal3",   "Texture2D",   "terrainNormal3",       "HAS_TERRAIN_NORMAL_3",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal4,   "TerrainNormal4",   "Texture2D",   "terrainNormal4",       "HAS_TERRAIN_NORMAL_4",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal5,   "TerrainNormal5",   "Texture2D",   "terrainNormal5",       "HAS_TERRAIN_NORMAL_5",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal6,   "TerrainNormal6",   "Texture2D",   "terrainNormal6",       "HAS_TERRAIN_NORMAL_6",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainNormal7,   "TerrainNormal7",   "Texture2D",   "terrainNormal7",       "HAS_TERRAIN_NORMAL_7",     TextureColorSpace::Linear,   false },
                 };
                 return kTable;
             }
-            static_assert(static_cast<uint32_t>(TextureSlot::Environment) + 1 == kTextureSlotCount, "the last row must be the last slot");
+            static_assert(static_cast<uint32_t>(TextureSlot::TerrainNormal7) + 1 == kTextureSlotCount, "the last row must be the last slot");
         }
 
         const std::vector<SlotInfo>& All() { return Table(); }

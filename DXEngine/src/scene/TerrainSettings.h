@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -8,6 +9,8 @@
 namespace DXEngine
 {
     class Heightfield;
+    class Splatmap;
+    namespace RHI { class ITexture; }
 
     // ==================================================================
     // TerrainSettings: everything that makes a terrain, as plain data. A scene file stores THIS, not the ground itself: the
@@ -79,6 +82,10 @@ namespace DXEngine
     {
         std::shared_ptr<Heightfield>  heightfield;
         std::vector<TerrainChunkMesh> chunks;       // every chunk of the ground, row by row (TerrainChunks::Split order)
+        // The texture layers painted on the ground (Source::Data only; null when nobody painted yet) and, when a device was given, the two
+        // RGBA8 images the shader reads them from (layers 0..3 and 4..7).
+        std::shared_ptr<Splatmap>     splat;
+        std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
         std::string                   error;
 
         bool ok() const { return heightfield != nullptr && !chunks.empty(); }

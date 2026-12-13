@@ -6,6 +6,7 @@
 #include "scene/TerrainBuilder.h"
 #include "scene/TerrainData.h"
 #include "scene/TerrainEditing.h"
+#include "scene/TerrainPaint.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include <cmath>
@@ -186,6 +187,160 @@ static void TestFlattenUsesTheHeightWhereTheStrokeStarted()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+// ------------------------------------------------------------------------------------------------ texture layers
+// a texture that is only a handle: enough for a Material to hold
+struct HandleTexture : RHI::ITexture
+{
+    std::string name = "handle";
+    const std::string& GetDebugName() const override { return name; }
+    void SetDebugName(const std::string& n) override { name = n; }
+    uint64_t GetGPUHandle() const override { return 0; }
+    size_t GetMemoryUsage() const override { return 0; }
+    bool IsValid() const override { return true; }
+    RHI::TextureType GetType() const override { return RHI::TextureType::Texture2D; }
+    RHI::TextureFormat GetFormat() const override { return RHI::TextureFormat::RGBA8_UNORM; }
+    uint32_t GetWidth() const override { return 1; }
+    uint32_t GetHeight() const override { return 1; }
+    uint32_t GetDepth() const override { return 1; }
+    uint32_t GetMipLevels() const override { return 1; }
+    uint32_t GetArraySize() const override { return 1; }
+    uint32_t GetSampleCount() const override { return 1; }
+    bool Update(const void*, uint32_t, uint32_t) override { return true; }
+    bool GenerateMips() override { return true; }
+    bool ReadPixels(void*, uint32_t, uint32_t) override { return true; }
+    void* GetNativeHandle() const override { return nullptr; }
+};
+
+static void TestPaintStrokeMakesLayersAndRevisions()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(t.splat == nullptr);
+
+    TerrainEditing::PaintStroke stroke(scene, ground, 2, Brush(10.0f), nullptr);
+    CHECK(stroke.valid());
+    CHECK(t.settings.source == TerrainSettings::Source::Data && t.splat && t.splat->Columns() == 129 && t.splat->Rows() == 129);
+    CHECK(t.splat->At(64, 64) == Splatmap::Single(0));                       // nothing painted yet: layer 0 everywhere
+    CHECK(stroke.Move(0.0f, 0.0f, kFrame));                                  // a quarter second at full strength: half of the centre
+    CHECK(Near(static_cast<float>(t.splat->Weight(64, 64, 2)) / Splatmap::kOne, 0.5f, 0.01f));
+    CHECK(t.splat->Weight(64, 64, 0) + t.splat->Weight(64, 64, 2) == static_cast<int>(Splatmap::kOne));
+    CHECK(t.splat->At(0, 0) == Splatmap::Single(0));                         // far from the brush
+    CHECK(t.settings.revision == 1);                                         // not published until the stroke ends
+    CHECK(stroke.Finish() && t.settings.revision == 2);
+    CHECK(Near(t.heightfield->HeightAt(0, 0), 0.0f));                        // painting does not touch the heights
+
+    TerrainDataStore& store = TerrainDataStore::Instance();
+    CHECK(store.GetSplat(t.settings.dataId, 1) == nullptr);                  // the version before the paint has none
+    const auto painted = store.GetSplat(t.settings.dataId, 2);
+    CHECK(painted && painted->Weight(64, 64, 2) == t.splat->Weight(64, 64, 2));
+
+    // what Undo / Redo do: the text names a revision and the terrain is built from the store again
+    TerrainSettings named = t.settings; named.revision = 1;
+    CHECK(TerrainBuilder::Build(named, nullptr, nullptr).splat == nullptr);
+    named.revision = 2;
+    const TerrainBuild built = TerrainBuilder::Build(named, nullptr, nullptr);
+    CHECK(built.ok() && built.splat && built.splat->Weight(64, 64, 2) == t.splat->Weight(64, 64, 2));
+    CHECK(built.splat.get() != painted.get());                               // its own copy: painting it does not change the kept version
+
+    // a second stroke is a second revision with both
+    TerrainEditing::PaintStroke again(scene, ground, 1, Brush(10.0f), nullptr);
+    again.Move(30.0f, 0.0f, kFrame);
+    CHECK(again.Finish() && t.settings.revision == 3);
+    CHECK(store.GetSplat(t.settings.dataId, 2)->Weight(94, 64, 1) == 0 && store.GetSplat(t.settings.dataId, 3)->Weight(94, 64, 1) > 0);
+    store.Forget(t.settings.dataId);
+}
+
+static void TestSculptingKeepsThePaint()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    {
+        TerrainEditing::PaintStroke paint(scene, ground, 3, Brush(10.0f), nullptr);
+        paint.Move(0.0f, 0.0f, kFrame);
+        CHECK(paint.Finish());
+    }
+    const uint16_t painted = t.splat->Weight(64, 64, 3);
+    CHECK(painted > 0);
+    {
+        TerrainEditing::Stroke sculpt(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
+        sculpt.Move(0.0f, 0.0f, kFrame);
+        CHECK(sculpt.Finish());
+    }
+    // the new revision holds the raised ground AND the paint: undoing the sculpt later, or the paint, never loses the other
+    const auto version = TerrainDataStore::Instance().GetSplat(t.settings.dataId, t.settings.revision);
+    CHECK(version && version->Weight(64, 64, 3) == painted);
+    CHECK(Near(TerrainDataStore::Instance().Get(t.settings.dataId, t.settings.revision)->HeightAt(0, 0), kStepHeight));
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
+static void TestAPaintStrokeThatChangesNothingPublishesNothing()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    TerrainEditing::PaintStroke s(scene, ground, 1, Brush(5.0f), nullptr);
+    CHECK(s.valid() && !s.Move(5000.0f, 5000.0f, kFrame));                   // far off the ground
+    CHECK(!s.Finish() && t.settings.revision == 1);
+    TerrainEditing::PaintStroke bad(scene, Entity{}, 1, Brush(), nullptr);
+    CHECK(!bad.valid() && !bad.Move(0, 0, 1.0f) && !bad.Finish());
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
+static void TestUseLayersGivesATerrainMaterial()
+{
+    Scene scene;
+    Entity a = MakeFlatTerrain(scene, "a");
+    CHECK(a.Get<MeshRendererComponent>().materials[0]->GetShadingModel() == ShadingModel::Lit);
+    CHECK(TerrainEditing::UseLayers(scene, a));
+    const std::shared_ptr<Material> first = a.Get<MeshRendererComponent>().materials[0];
+    CHECK(first->GetShadingModel() == ShadingModel::Terrain && first->GetName() == "grass");
+    CHECK(!TerrainEditing::UseLayers(scene, a));                             // nothing to do the second time
+    CHECK(a.Get<MeshRendererComponent>().materials[0] == first);
+
+    // two terrains must not share the material: the paint weights are bound to it
+    Entity b = MakeFlatTerrain(scene, "b");
+    b.Get<MeshRendererComponent>().materials[0] = first;
+    first->SetTexture(TerrainAlbedoSlot(1), std::make_shared<HandleTexture>());
+    CHECK(TerrainEditing::UseLayers(scene, b));
+    const std::shared_ptr<Material> own = b.Get<MeshRendererComponent>().materials[0];
+    CHECK(own != first && own->GetShadingModel() == ShadingModel::Terrain && own->GetTexture(TerrainAlbedoSlot(1)) == first->GetTexture(TerrainAlbedoSlot(1)));
+    CHECK(!TerrainEditing::UseLayers(scene, b) && a.Get<MeshRendererComponent>().materials[0] == first);   // and now each has its own
+
+    CHECK(!TerrainEditing::UseLayers(scene, Entity{}));
+    Entity plain = scene.CreateEntity("plain");
+    CHECK(!TerrainEditing::UseLayers(scene, plain));
+}
+
+static void TestUseLayersBringsTheUvRepeatToOne()
+{
+    Scene scene;
+    TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);
+    s.chunkCells = 32;
+    s.uvRepeat = 4.0f;                                                       // the terrain's one texture repeated 4 times: not what a layered terrain reads
+    Entity e = SceneFactory::CreateTerrain(scene, nullptr, "g", s, MaterialFactory::CreateLitMaterial("m"));
+    TerrainComponent& t = e.Get<TerrainComponent>();
+    const auto before = t.chunks;
+    CHECK(TerrainEditing::UseLayers(scene, e));
+    CHECK(t.settings.uvRepeat == 1.0f);
+    for (size_t i = 0; i < t.chunks.size(); ++i) CHECK(t.chunks[i].mesh != before[i].mesh);     // every chunk was built again with texture coordinates 0..1
+}
+
+static void TestLayerCountFollowsTheTextures()
+{
+    auto m = MaterialFactory::CreateTerrainMaterial("g");
+    CHECK(TerrainEditing::LayerCount(*m) == 1);
+    m->SetTexture(TerrainNormalSlot(2), std::make_shared<HandleTexture>());
+    CHECK(TerrainEditing::LayerCount(*m) == 3);
+    m->SetTexture(TerrainAlbedoSlot(5), std::make_shared<HandleTexture>());
+    CHECK(TerrainEditing::LayerCount(*m) == 6);
+    m->SetTexture(TextureSlot::TerrainSplat1, std::make_shared<HandleTexture>());          // the weight images are not layers
+    CHECK(TerrainEditing::LayerCount(*m) == 6);
+    m->SetTexture(TerrainAlbedoSlot(5), nullptr);
+    CHECK(TerrainEditing::LayerCount(*m) == 3);
+}
+
 static void TestNonTerrainsAreRefused()
 {
     Scene scene;
@@ -206,6 +361,12 @@ int main()
         { "edit: sculpting a duplicate forks its ground",         TestADuplicateGetsItsOwnGroundWhenSculpted },
         { "edit: flatten pulls to the starting height",           TestFlattenUsesTheHeightWhereTheStrokeStarted },
         { "edit: things that are no terrain are refused",         TestNonTerrainsAreRefused },
+        { "paint: a stroke makes layers and revisions",           TestPaintStrokeMakesLayersAndRevisions },
+        { "paint: sculpting afterwards keeps the paint",          TestSculptingKeepsThePaint },
+        { "paint: a stroke that changes nothing publishes nothing", TestAPaintStrokeThatChangesNothingPublishesNothing },
+        { "paint: a terrain gets its own layer material",         TestUseLayersGivesATerrainMaterial },
+        { "paint: layers bring the texture repeat to 1",          TestUseLayersBringsTheUvRepeatToOne },
+        { "paint: layer count follows the textures",              TestLayerCountFollowsTheTextures },
     };
     for (auto& t : tests)
     {

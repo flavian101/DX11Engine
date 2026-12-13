@@ -181,6 +181,10 @@ cbuffer MaterialBufferData : register(b2)
     // Separate grey maps use R; a glTF metallicRoughness image has roughness in G and metallic in B.
     // w = 1: the normal map is DirectX style (green channel down) and is flipped when sampled.
     float4 dataChannels;
+
+    // The Terrain shading model: metres of ground per repeat of texture layers 0..3 (A) and 4..7 (B).
+    float4 terrainTileA;
+    float4 terrainTileB;
 };
 
 float PickChannel(float4 texel, float channel)

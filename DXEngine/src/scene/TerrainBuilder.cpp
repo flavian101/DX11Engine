@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "TerrainBuilder.h"
 #include "TerrainData.h"
+#include "TerrainSplatGpu.h"
 #include "Heightfield.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/texture/ImageDecode.h"
@@ -116,9 +117,11 @@ namespace DXEngine::TerrainBuilder
         return true;
     }
 
-    std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error)
+    std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
+                                                  std::shared_ptr<Splatmap>* splat)
     {
         settings.Sanitize();
+        if (splat) splat->reset();
 
         if (settings.source == TerrainSettings::Source::Noise)
         {
@@ -132,7 +135,11 @@ namespace DXEngine::TerrainBuilder
             if (settings.dataId == 0) { Fail(error, "the sculpted terrain has no ground (no data id)"); return nullptr; }
             TerrainDataStore& store = TerrainDataStore::Instance();
             if (const auto kept = store.Get(settings.dataId, settings.revision))
+            {
+                if (splat)
+                    if (const auto layers = store.GetSplat(settings.dataId, settings.revision)) *splat = std::make_shared<Splatmap>(*layers);
                 return std::make_shared<Heightfield>(*kept);                         // a copy that shares every tile: cheap
+            }
 
             // not in memory (a new session): the file the last save wrote
             const std::string file = TerrainFile::PathFor(settings.dataId);
@@ -140,7 +147,8 @@ namespace DXEngine::TerrainBuilder
             if (!reader || !reader(file, bytes)) { Fail(error, "the sculpted ground '" + file + "' is not in memory and could not be read"); return nullptr; }
             TerrainFile::Loaded loaded = TerrainFile::Read(bytes);
             if (!loaded.ok()) { Fail(error, "'" + file + "': " + loaded.error); return nullptr; }
-            store.Put(settings.dataId, settings.revision, *loaded.ground);            // under the revision the scene names
+            store.Put(settings.dataId, settings.revision, *loaded.ground, loaded.splat.get());   // under the revision the scene names
+            if (splat) *splat = loaded.splat;
             return loaded.ground;
         }
 
@@ -181,10 +189,13 @@ namespace DXEngine::TerrainBuilder
         TerrainBuild result;
         TerrainSettings clean = settings;
         clean.Sanitize();
-        result.heightfield = BuildHeightfield(clean, reader, &result.error);
+        result.heightfield = BuildHeightfield(clean, reader, &result.error, &result.splat);
         if (!result.heightfield) return result;
+        if (result.splat && (result.splat->Columns() != result.heightfield->Columns() || result.splat->Rows() != result.heightfield->Rows()))
+            result.splat.reset();                                  // not this ground's grid: never trust it
         result.chunks = BuildChunkMeshes(*result.heightfield, clean.chunkCells, clean.uvRepeat, device);
-        if (result.chunks.empty()) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); }
+        if (result.chunks.empty()) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); result.splat.reset(); return result; }
+        if (result.splat) TerrainSplatGpu::Upload(*result.splat, device, result.splatTextures);
         return result;
     }
 }

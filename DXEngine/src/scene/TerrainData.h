@@ -1,5 +1,6 @@
 #pragma once
 #include "Heightfield.h"
+#include "Splatmap.h"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -11,7 +12,8 @@
 namespace DXEngine
 {
     // ==================================================================
-    // Sculpted terrain: ground that was PAINTED by hand, so no few numbers can rebuild it. Its heights are kept as data, in two places:
+    // Sculpted terrain: ground that was PAINTED by hand, so no few numbers can rebuild it. Its heights (and, once someone paints texture
+    // layers on it, its Splatmap: which texture shows where) are kept as data, in two places:
     //
     //   TerrainDataStore   in memory: one immutable Heightfield per (data id, revision). A scene (and so every undo step and the play
     //                      snapshot) stores only "data id + revision" in its text; building the terrain looks the ground up here. A
@@ -24,17 +26,21 @@ namespace DXEngine
     // ==================================================================
     namespace TerrainFile
     {
-        constexpr uint32_t kVersion = 1;
+        // 1: heights only. 2: heights, then the Splatmap (columns x rows x 8 bytes). A ground with no splatmap is still written as version 1, so
+        // a file nobody painted can be read by older programs; this program reads both.
+        constexpr uint32_t kVersion = 2;
 
         // Where the ground with this data id is kept, as a stored project path: "terrains/<16 hex digits>.terrain".
         std::string PathFor(uint64_t dataId);
 
-        // The bytes of a file: a small header (magic, version, revision, size, spacing) and every height as a 32-bit float, little endian.
-        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision);
+        // The bytes of a file: a small header (magic, version, revision, size, spacing), every height as a 32-bit float, little endian, and
+        // when 'splat' is given (and has the ground's grid) its weights.
+        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat = nullptr);
 
         struct Loaded
         {
             std::shared_ptr<Heightfield> ground;
+            std::shared_ptr<Splatmap> splat;      // null when the file has none
             uint32_t revision = 0;
             std::string error;                 // why there is no ground
             bool ok() const { return ground != nullptr; }
@@ -60,11 +66,15 @@ namespace DXEngine
         // reuses the number of a version that redo could still bring back.
         uint32_t NextRevision(uint64_t dataId) const;
 
-        // Keeps a copy of 'ground' as this version (the caller's Heightfield stays its own: editing it later does not change the copy).
-        void Put(uint64_t dataId, uint32_t revision, const Heightfield& ground);
+        // Keeps a copy of 'ground' (and of 'splat', when given and of the same grid) as this version (the caller's objects stay their own:
+        // editing them later does not change the copy).
+        void Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat = nullptr);
 
         // The version, or null when it was never put or was let go.
         std::shared_ptr<const Heightfield> Get(uint64_t dataId, uint32_t revision) const;
+
+        // The version's texture layers, or null when that version has none (nobody had painted yet, or it was let go).
+        std::shared_ptr<const Splatmap> GetSplat(uint64_t dataId, uint32_t revision) const;
 
         bool Has(uint64_t dataId, uint32_t revision) const { return Get(dataId, revision) != nullptr; }
 
@@ -79,7 +89,12 @@ namespace DXEngine
     private:
         struct Entry
         {
-            std::map<uint32_t, std::shared_ptr<const Heightfield>> versions;
+            struct Version
+            {
+                std::shared_ptr<const Heightfield> ground;
+                std::shared_ptr<const Splatmap> splat;
+            };
+            std::map<uint32_t, Version> versions;
             uint32_t highest = 0;              // highest revision ever put (kept even when that version is let go)
         };
         mutable std::mutex m_Mutex;

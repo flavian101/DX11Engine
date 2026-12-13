@@ -16,6 +16,7 @@ namespace DXEngine
                     { ShadingModel::Lit,      "Lit",      "Standard.vs.hlsl",   "Lit.ps.hlsl",       true  },
                     { ShadingModel::Emissive, "Emissive", "Standard.vs.hlsl",   "Emissive.ps.hlsl",  false },
                     { ShadingModel::Sky,      "Sky",      "Skybox.vs.hlsl",     "Skybox.ps.hlsl",    false },
+                    { ShadingModel::Terrain,  "Terrain",  "Standard.vs.hlsl",   "Terrain.ps.hlsl",   true  },
                 };
                 return kTable;
             }

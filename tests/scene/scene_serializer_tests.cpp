@@ -6,6 +6,7 @@
 #include "scene/Heightfield.h"
 #include "scene/TerrainBuilder.h"
 #include "scene/TerrainData.h"
+#include "scene/TerrainPaint.h"
 #include "scene/TransformSystem.h"
 #include "serialization/Json.h"
 #include "resources/mesh/Mesh.h"
@@ -1108,7 +1109,7 @@ static Entity AddTerrain(OverrideScene& f, const TerrainSettings& settings, cons
     TerrainBuild built = TerrainBuilder::Build(settings, nullptr, nullptr);
     Entity e = f.scene.CreateEntity(name);
     TerrainComponent t;
-    t.settings = settings; t.heightfield = built.heightfield; t.chunks = built.chunks;
+    t.settings = settings; t.heightfield = built.heightfield; t.chunks = built.chunks; t.splat = built.splat;
     e.Add<TerrainComponent>(t);
     MeshRendererComponent r; r.materials = { MaterialFactory::CreateLitMaterial("grass") };       // no mesh of its own: the chunks are drawn
     e.Add<MeshRendererComponent>(r);
@@ -1289,6 +1290,74 @@ static void TestSculptedTerrainRoundTrips()
     store.Forget(id);
 }
 
+// Texture layers: the material is saved with the layers' textures and tile sizes, the paint weights with the ground (data id + revision), and the
+// images the engine makes from the weights are not a file of the project: they are not saved and do not warn.
+static void TestPaintedTerrainRoundTrips()
+{
+    OverrideScene f;
+    TerrainDataStore& store = TerrainDataStore::Instance();
+    const uint64_t id = store.NewId();
+    Heightfield ground(33, 17, 2.0f);
+    ground.FillNoise(5, 8.0f, 20.0f, 3);
+    Splatmap splat(33, 17, 2.0f);
+    TerrainBrush brush; brush.radius = 12.0f; brush.strength = 1.0f; brush.hardness = 0.5f;
+    TerrainPaint::Stamp(splat, 3, brush, 0.0f, 0.0f, 0.4f);
+    store.Put(id, 1, ground);
+    store.Put(id, 2, ground, &splat);
+
+    TerrainSettings s;
+    s.source = TerrainSettings::Source::Data; s.dataId = id; s.revision = 2; s.columns = 33; s.rows = 17; s.spacing = 2.0f;
+    Entity e = AddTerrain(f, s);
+    CHECK(e.Get<TerrainComponent>().splat != nullptr);                                   // the builder gives the terrain its paint
+
+    f.bridge.textures["textures/rock.png"] = std::make_shared<FakeTexture>("textures/rock.png");
+    f.bridge.textures["textures/rock_n.png"] = std::make_shared<FakeTexture>("textures/rock_n.png");
+    auto material = MaterialFactory::CreateTerrainMaterial("ground");
+    material->SetTexture(TerrainAlbedoSlot(3), f.bridge.textures["textures/rock.png"]);
+    material->SetTexture(TerrainNormalSlot(3), f.bridge.textures["textures/rock_n.png"]);
+    material->SetTerrainTiling({ 4.0f, 4.0f, 4.0f, 12.5f }, { 4.0f, 4.0f, 2.0f, 4.0f });
+    material->SetTexture(TextureSlot::TerrainSplat0, std::make_shared<FakeTexture>("made by the engine"));
+    material->SetTexture(TextureSlot::TerrainSplat1, std::make_shared<FakeTexture>("made by the engine"));
+    e.Get<MeshRendererComponent>().materials = { material };
+
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty());                                                       // the weight images have no file and say nothing
+    CHECK(CountOf(saved.text, "\"shading\": \"Terrain\"") + CountOf(saved.text, "\"shading\":\"Terrain\"") == 1);
+    CHECK(CountOf(saved.text, "TerrainSplat") == 0 && CountOf(saved.text, "textures/rock.png") == 1 && CountOf(saved.text, "textures/rock_n.png") == 1);
+    CHECK(CountOf(saved.text, "terrainTileA") == 1 && CountOf(saved.text, "terrainTileB") == 1);
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    Entity back = loaded.FindByUuid(f.scene.GetUuid(e));
+    const TerrainComponent* t = back.TryGet<TerrainComponent>();
+    CHECK(t && t->splat && t->splat->At(16, 8) == splat.At(16, 8) && t->splat->Weight(16, 8, 3) > Splatmap::kOne / 3);
+    const MeshRendererComponent* r = back.TryGet<MeshRendererComponent>();
+    CHECK(r && r->materials.size() == 1 && r->materials[0] && r->materials[0]->GetShadingModel() == ShadingModel::Terrain);
+    if (r && r->materials.size() == 1 && r->materials[0])
+    {
+        const Material& m = *r->materials[0];
+        CHECK(m.GetTexture(TerrainAlbedoSlot(3)) == f.bridge.textures["textures/rock.png"] && m.GetTexture(TerrainNormalSlot(3)) == f.bridge.textures["textures/rock_n.png"]);
+        CHECK(m.GetTexture(TextureSlot::TerrainSplat0) == nullptr);                       // the editor makes those again from the weights
+        CHECK(m.GetProperties().terrainTileA.w == 12.5f && m.GetProperties().terrainTileB.z == 2.0f && m.GetProperties().terrainTileA.x == 4.0f);
+    }
+    CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
+
+    // undo to the stroke before the paint: the earlier revision has no weights, and the terrain says so (the shader then shows layer 0)
+    TerrainSettings before = s; before.revision = 1;
+    Entity e2 = AddTerrain(f, before, "before");
+    CHECK(e2.Get<TerrainComponent>().splat == nullptr);
+
+    // a new session: the file holds the weights too
+    store.Forget(id);
+    f.bridge.files[TerrainFile::PathFor(id)] = TerrainFile::Write(ground, 2, &splat);
+    Scene reopened;
+    CHECK(Load(saved.text, reopened, f.bridge).ok);
+    const TerrainComponent* t2 = reopened.FindByUuid(f.scene.GetUuid(e)).TryGet<TerrainComponent>();
+    CHECK(t2 && t2->splat && t2->splat->Weight(16, 8, 3) > Splatmap::kOne / 3);
+    CHECK(store.GetSplat(id, 2) != nullptr);                                             // kept for the next undo
+    store.Forget(id);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -1328,6 +1397,7 @@ int main()
         { "terrain: settings out of range are repaired",  TestTerrainSettingsOutOfRangeAreRepaired },
         { "terrain: a replaced mesh is saved by name",    TestTerrainWhoseMeshWasReplacedIsSavedByName },
         { "sculpted terrain: store, revisions, file",     TestSculptedTerrainRoundTrips },
+        { "painted terrain: layers, weights, material",   TestPaintedTerrainRoundTrips },
     };
     for (const Test& t : tests)
     {

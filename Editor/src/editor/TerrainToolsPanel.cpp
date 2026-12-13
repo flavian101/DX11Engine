@@ -5,8 +5,15 @@
 #include "SceneEditing.h"
 #include "scene/Heightfield.h"
 #include "scene/TerrainEditing.h"
+#include "scene/TerrainLayers.h"
+#include "assets/AssetNames.h"
+#include "PlatformDialogs.h"
+#include "renderer/Renderer.h"
+#include "resources/material/Material.h"
+#include "resources/texture/ImageLoader.h"
 #include "imgui.h"
 #include <algorithm>
+#include <cmath>
 
 namespace DXEngine
 {
@@ -22,6 +29,45 @@ namespace DXEngine
             };
             int  g_Preset = 1;
             bool g_Hilly = false;
+
+            // The terrain's own material when it is of the Terrain shading model (what the layer list edits); null otherwise.
+            Material* LayerMaterial(Entity terrain)
+            {
+                MeshRendererComponent* r = terrain.TryGet<MeshRendererComponent>();
+                if (!r || r->materials.empty() || !r->materials[0]) return nullptr;
+                return r->materials[0]->GetShadingModel() == ShadingModel::Terrain ? r->materials[0].get() : nullptr;
+            }
+
+            ImVec4 LayerColor(uint32_t layer)          // what the layer looks like with no texture, as a display (sRGB) colour for the swatch
+            {
+                const auto& d = TerrainLayers::Default(layer);
+                const auto encode = [](float v) { return std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f); };
+                return ImVec4(encode(d.r), encode(d.g), encode(d.b), 1.0f);
+            }
+
+            // Browse / Replace / Clear for one texture slot of the terrain's material. True when it changed something. The image is decoded
+            // FOR THAT SLOT (colours as sRGB, normal maps linear).
+            bool LayerTextureRow(Material& m, TextureSlot slot, const char* label)
+            {
+                bool changed = false;
+                PropertyGrid::Label(label);
+                ImGui::PushID(static_cast<int>(slot));
+                const bool bound = m.GetTexture(slot) != nullptr;
+                if (ImGui::Button(bound ? "Replace..." : "Browse..."))
+                {
+                    const std::string path = PlatformDialogs::OpenImageFile();
+                    if (!path.empty())
+                        if (auto device = Renderer::PrimaryDevice())
+                            if (auto texture = ImageLoader::LoadForSlot(*device, path, slot)) { m.SetTexture(slot, texture); changed = true; }
+                }
+                if (bound)
+                {
+                    PropertyGrid::SameLineIfFits("Clear");
+                    if (ImGui::Button("Clear")) { m.SetTexture(slot, nullptr); changed = true; }
+                }
+                ImGui::PopID();
+                return changed;
+            }
 
             const char* ToolName(TerrainTool t)
             {
@@ -101,19 +147,25 @@ namespace DXEngine
             ImGui::Spacing();
             ImGui::BeginDisabled(!tools.active);
             const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten };
-            const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3.0f) / 4.0f;
-            for (int i = 0; i < 4; ++i)
+            const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 4.0f) / 5.0f;
+            for (int i = 0; i < 5; ++i)
             {
                 if (i) ImGui::SameLine();
-                const bool current = tools.tool == all[i];
+                const bool isPaint = i == 4;
+                const bool current = isPaint ? tools.painting : (!tools.painting && tools.tool == all[i]);
                 if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
                 char label[32];
-                std::snprintf(label, sizeof(label), "%s", ToolName(all[i]));
-                if (ImGui::Button(label, ImVec2(width, 0))) tools.tool = all[i];
+                std::snprintf(label, sizeof(label), "%s", isPaint ? "Paint" : ToolName(all[i]));
+                if (ImGui::Button(label, ImVec2(width, 0)))
+                {
+                    tools.painting = isPaint;
+                    if (!isPaint) tools.tool = all[i];
+                }
                 if (ImGui::IsItemHovered())
                 {
                     static const char* kHints[] = { "Push the ground up.  (1)", "Dig.  (2)", "Soften bumps and sharp edges.  (3)",
-                                                    "Pull the ground to the height where the stroke started: terraces, building plots.  (4)" };
+                                                    "Pull the ground to the height where the stroke started: terraces, building plots.  (4)",
+                                                    "Paint a texture layer onto the ground (choose the layer below).  (5)" };
                     ImGui::SetTooltip("%s", kHints[i]);
                 }
                 if (current) ImGui::PopStyleColor();
@@ -129,6 +181,74 @@ namespace DXEngine
                 PropertyGrid::End();
             }
             ImGui::EndDisabled();
+
+            // ---- the texture layers ----
+            ImGui::Spacing();
+            if (PropertyGrid::Section("Texture layers"))
+            {
+                Material* layers = LayerMaterial(selected);
+                if (!layers)
+                {
+                    PropertyGrid::Note("This terrain has one material. Texture layers let you paint grass, dirt, rock ... onto it.");
+                    if (ImGui::Button("Use texture layers", ImVec2(-FLT_MIN, 0)) && ctx.scene)
+                        if (TerrainEditing::UseLayers(*ctx.scene, selected, ctx.device)) { ctx.MarkEdited(); changedScene = true; }
+                }
+                else
+                {
+                    static entt::entity s_lastTerrain = entt::null;           // a different terrain: start from the layers IT has
+                    if (s_lastTerrain != selected.Id()) { s_lastTerrain = selected.Id(); tools.layers = 1; }
+                    tools.layers = std::clamp<uint32_t>(std::max(tools.layers, TerrainEditing::LayerCount(*layers)), 1u, kTerrainLayers);
+                    tools.layer = std::min(tools.layer, tools.layers - 1);
+
+                    for (uint32_t i = 0; i < tools.layers; ++i)
+                    {
+                        ImGui::PushID(static_cast<int>(i));
+                        const bool selectedLayer = tools.layer == i;
+                        const bool hasColour = layers->GetTexture(TerrainAlbedoSlot(i)) != nullptr;
+
+                        // one line per layer: its swatch (the default colour, or "textured"), its name and which one the brush paints
+                        const ImVec2 start = ImGui::GetCursorScreenPos();
+                        char label[64];
+                        std::snprintf(label, sizeof(label), "      %u  %s%s", i + 1, hasColour ? "textured" : TerrainLayers::Default(i).name, selectedLayer ? "   (painting)" : "");
+                        if (ImGui::Selectable(label, selectedLayer, 0, ImVec2(0, ImGui::GetTextLineHeight() + 4.0f)))
+                        {
+                            tools.layer = i;
+                            tools.painting = true;                       // choosing a layer is choosing to paint it
+                        }
+                        const float h = ImGui::GetTextLineHeight();
+                        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 1.0f), ImVec2(start.x + 2.0f + h * 1.3f, start.y + 1.0f + h),
+                                                                  hasColour ? IM_COL32(150, 150, 150, 255) : ImGui::ColorConvertFloat4ToU32(LayerColor(i)), 3.0f);
+
+                        if (selectedLayer && PropertyGrid::Begin("layer"))
+                        {
+                            bool edited = false;
+                            edited |= LayerTextureRow(*layers, TerrainAlbedoSlot(i), "Colour");
+                            edited |= LayerTextureRow(*layers, TerrainNormalSlot(i), "Normal");
+
+                            DirectX::XMFLOAT4 a = layers->GetProperties().terrainTileA, b = layers->GetProperties().terrainTileB;
+                            float& tile = i < 4 ? (&a.x)[i] : (&b.x)[i - 4];
+                            if (PropertyGrid::Float("Tile size", tile, 0.1f, 0.1f, 1000.0f, "%.1f m", "How many metres of ground one repeat of the texture covers."))
+                            {
+                                layers->SetTerrainTiling(a, b);
+                                edited = true;
+                            }
+                            PropertyGrid::End();
+                            if (edited) { ctx.MarkEdited(); changedScene = true; }
+                        }
+                        ImGui::PopID();
+                    }
+
+                    ImGui::BeginDisabled(tools.layers >= kTerrainLayers);
+                    if (ImGui::Button("Add layer", ImVec2(-FLT_MIN, 0)))
+                    {
+                        tools.layer = tools.layers;
+                        ++tools.layers;
+                        tools.painting = true;
+                    }
+                    ImGui::EndDisabled();
+                    PropertyGrid::Note("Painting a layer fades the others out under the brush. Paint layer 1 to erase.");
+                }
+            }
 
             // ---- what the ground is ----
             ImGui::Spacing();
@@ -150,7 +270,7 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
             }
-            PropertyGrid::Note("Ctrl+Z undoes a whole stroke. Sculpted ground is saved next to the scene's project in 'terrains/' when you save the scene.");
+            PropertyGrid::Note("Ctrl+Z undoes a whole stroke, sculpted or painted. Sculpted ground is saved next to the scene's project in 'terrains/' when you save the scene.");
             ImGui::End();
             return changedScene;
         }

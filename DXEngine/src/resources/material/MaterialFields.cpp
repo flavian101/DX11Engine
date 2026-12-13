@@ -28,6 +28,8 @@ namespace DXEngine
                 DX_FIELD("detailScale",       detailScale,       2),
                 DX_FIELD("detailOffset",      detailOffset,      2),
                 DX_FIELD("dataChannels",      dataChannels,      4),
+                DX_FIELD("terrainTileA",      terrainTileA,      4),
+                DX_FIELD("terrainTileB",      terrainTileB,      4),
             };
 #undef DX_FIELD
 

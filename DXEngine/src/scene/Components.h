@@ -14,6 +14,7 @@
 #include "scene/animation/AnimationController.h"
 #include "scene/TerrainSettings.h"
 #include <DirectXMath.h>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <entt/entt.hpp>
@@ -269,6 +270,10 @@ namespace DXEngine
         // first (Heightfield copies share tiles, so that is cheap), and the other one is never touched.
         std::shared_ptr<Heightfield> heightfield;
         std::vector<TerrainChunkMesh> chunks;         // what is drawn; rebuilt chunk by chunk while sculpting
+        // The texture layers painted on the ground (null = never painted: the first layer everywhere) and the two RGBA8 images the terrain
+        // shader reads them from. Shared with a duplicate and copied before the first stroke, like the heightfield.
+        std::shared_ptr<Splatmap> splat;
+        std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
     };
 
     // ------------------------------------------------------------------

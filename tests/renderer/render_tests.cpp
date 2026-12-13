@@ -841,9 +841,70 @@ static void TestTerrainIsDrawnChunkByChunk()
     CHECK(chosen.q.opaque.size() == 1);
 }
 
+// the paint weights of a terrain live in two images of ITS OWN; the renderer hands them to the material it draws with (so a stroke, an undo and a
+// freshly loaded scene all work through the same path), and a terrain whose material is no layer material is left alone
+struct WeightImage : RHI::ITexture
+{
+    std::string name = "weights";
+    const std::string& GetDebugName() const override { return name; }
+    void SetDebugName(const std::string& n) override { name = n; }
+    uint64_t GetGPUHandle() const override { return 0; }
+    size_t GetMemoryUsage() const override { return 0; }
+    bool IsValid() const override { return true; }
+    RHI::TextureType GetType() const override { return RHI::TextureType::Texture2D; }
+    RHI::TextureFormat GetFormat() const override { return RHI::TextureFormat::RGBA8_UNORM; }
+    uint32_t GetWidth() const override { return 1; }
+    uint32_t GetHeight() const override { return 1; }
+    uint32_t GetDepth() const override { return 1; }
+    uint32_t GetMipLevels() const override { return 1; }
+    uint32_t GetArraySize() const override { return 1; }
+    uint32_t GetSampleCount() const override { return 1; }
+    bool Update(const void*, uint32_t, uint32_t) override { return true; }
+    bool GenerateMips() override { return true; }
+    bool ReadPixels(void*, uint32_t, uint32_t) override { return true; }
+    void* GetNativeHandle() const override { return nullptr; }
+};
+
+static void TestTerrainPaintReachesItsMaterial()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 65; s.rows = 65; s.spacing = 1.0f; s.amplitude = 0.0f; s.chunkCells = 64;
+    auto layers = MaterialFactory::CreateTerrainMaterial("layers");
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, layers);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(layers->GetTexture(TextureSlot::TerrainSplat0) == nullptr);
+
+    ExtractionCamera down;
+    XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(0, 100, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
+    XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
+    down.position = { 0, 100, 0 };
+
+    Run(scene, down);
+    CHECK(layers->GetTexture(TextureSlot::TerrainSplat0) == nullptr && layers->GetTextureMask() == 0);      // nothing painted: nothing bound
+
+    t.splatTextures = { std::make_shared<WeightImage>(), std::make_shared<WeightImage>() };
+    Run(scene, down);
+    CHECK(layers->GetTexture(TextureSlot::TerrainSplat0) == t.splatTextures[0] && layers->GetTexture(TextureSlot::TerrainSplat1) == t.splatTextures[1]);
+    CHECK(MaterialSlots::Has(layers->GetTextureMask(), TextureSlot::TerrainSplat0) && MaterialSlots::Has(layers->GetTextureMask(), TextureSlot::TerrainSplat1));
+
+    t.splatTextures = {};                                                       // undone back to before the first stroke: taken away again
+    Run(scene, down);
+    CHECK(layers->GetTextureMask() == 0);
+
+    // a terrain with an ordinary material is not touched
+    Scene other;
+    auto lit = MakeMaterial("lit");
+    Entity plain = SceneFactory::CreateTerrain(other, nullptr, "plain", s, lit);
+    plain.Get<TerrainComponent>().splatTextures = { std::make_shared<WeightImage>(), std::make_shared<WeightImage>() };
+    Run(other, down);
+    CHECK(lit->GetTextureMask() == 0);
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
+        { "extraction: a terrain's paint reaches its material",  TestTerrainPaintReachesItsMaterial },
         { "extraction: frustum culling",                       TestCulling },
         { "mesh: no ranges = one drawn submesh = one material slot", TestAMeshWithoutRangesHasOneMaterialSlot },
         { "extraction: culling uses the mesh's real size",     TestCullingUsesTheMeshSize },

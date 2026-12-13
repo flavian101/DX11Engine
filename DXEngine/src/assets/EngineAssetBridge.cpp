@@ -117,6 +117,7 @@ namespace DXEngine
                 const auto& bound = material->GetTextures();
                 for (const SlotInfo& info : MaterialSlots::All())
                 {
+                    if (!info.saved) continue;
                     const size_t i = static_cast<size_t>(info.slot);
                     if (i >= bound.size() || !bound[i]) continue;
                     const std::string name = NameTexture(*bound[i], info.slot);

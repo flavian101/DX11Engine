@@ -11,6 +11,8 @@
 #include <map>
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
+#include "scene/TerrainLayers.h"
+#include <fstream>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -118,8 +120,9 @@ static void TestColourSpaceRule()
 {
     // The rule: COLOURS are sRGB (albedo, emissive, detail albedo, the sky), DATA is linear (everything else).
     // Reading data as colour (or the other way round) silently changes the numbers, so the set is pinned here.
-    const std::set<TextureSlot> colour = { TextureSlot::Diffuse, TextureSlot::Emissive, TextureSlot::DetailDiffuse,
-                                           TextureSlot::Environment };
+    std::set<TextureSlot> colour = { TextureSlot::Diffuse, TextureSlot::Emissive, TextureSlot::DetailDiffuse,
+                                     TextureSlot::Environment };
+    for (uint32_t layer = 0; layer < kTerrainLayers; ++layer) colour.insert(TerrainAlbedoSlot(layer));      // a terrain layer's colour (its normal map and the splat weights are data)
     for (const SlotInfo& r : MaterialSlots::All())
         CHECK((r.colorSpace == TextureColorSpace::SRGB) == (colour.count(r.slot) == 1));
 }
@@ -155,7 +158,7 @@ static void TestGeneratedDefines()
     CHECK(!Contains(MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Diffuse)), "PARALLAX"));
 
     // bits that belong to no slot are ignored, not turned into garbage
-    CHECK(MaterialSlots::GenerateTextureDefines(0xFFFFC000u).empty());
+    CHECK(MaterialSlots::GenerateTextureDefines(0xC0000000u).empty());                    // (30 slots: bits 30 and 31 belong to none)
     CHECK(MaterialSlots::GenerateTextureDefines(0x80000000u | 1u) == "#define HAS_DIFFUSE_TEXTURE 1\n");
 
     // every slot's define appears exactly once when every slot is set
@@ -181,6 +184,57 @@ static void TestGeneratedDeclarations()
     CHECK(registers.size() == kTextureSlotCount);                                        // no register used twice
     CHECK(Contains(text, "TextureCube environmentTexture : register(t11);"));            // spot-check against the old hand-written file
     CHECK(!Contains(text, "irradianceTexture") && !Contains(text, "brdfLUTTexture"));   // lighting textures are engine-wide now, not material slots
+}
+
+// ----------------------------------------------------------------------------------------- terrain layers
+static void TestTerrainSlots()
+{
+    // 8 layers of colour + normal and the two paint-weight images, right after the sky's cube
+    CHECK(static_cast<uint32_t>(TextureSlot::TerrainSplat0) == 12 && static_cast<uint32_t>(TextureSlot::TerrainSplat1) == 13);
+    CHECK(static_cast<uint32_t>(TerrainAlbedoSlot(0)) == 14 && static_cast<uint32_t>(TerrainAlbedoSlot(7)) == 21);
+    CHECK(static_cast<uint32_t>(TerrainNormalSlot(0)) == 22 && static_cast<uint32_t>(TerrainNormalSlot(7)) == 29);
+    CHECK(kTextureSlotCount == 30 && kTerrainLayers == 8);
+    for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
+    {
+        const std::string n = std::to_string(layer);
+        CHECK(std::string(MaterialSlots::Info(TerrainAlbedoSlot(layer)).define) == "HAS_TERRAIN_ALBEDO_" + n);
+        CHECK(std::string(MaterialSlots::Info(TerrainNormalSlot(layer)).define) == "HAS_TERRAIN_NORMAL_" + n);
+        CHECK(std::string(MaterialSlots::Info(TerrainAlbedoSlot(layer)).hlslName) == "terrainAlbedo" + n);
+    }
+    // only the paint weights are made by the engine; every other slot is a file of the project
+    for (const SlotInfo& r : MaterialSlots::All())
+        CHECK(r.saved == (r.slot != TextureSlot::TerrainSplat0 && r.slot != TextureSlot::TerrainSplat1));
+
+    const std::string text = MaterialSlots::GenerateHlslDeclarations();
+    CHECK(Contains(text, "Texture2D terrainSplat0 : register(t12);") && Contains(text, "Texture2D terrainNormal7 : register(t29);"));
+    const std::string defines = MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TerrainAlbedoSlot(2)) | MaterialSlots::MaskBit(TextureSlot::TerrainSplat0));
+    CHECK(defines == "#define HAS_TERRAIN_SPLAT_0 1\n#define HAS_TERRAIN_ALBEDO_2 1\n");
+}
+
+static void TestTerrainMaterial()
+{
+    auto m = MaterialFactory::CreateTerrainMaterial("ground");
+    CHECK(m->GetShadingModel() == ShadingModel::Terrain && m->GetName() == "ground");
+    CHECK(m->GetRenderQueue() == RenderQueue::Opaque && m->GetTextureMask() == 0);
+    CHECK(m->GetProperties().metallic == 0.0f && m->GetProperties().roughness > 0.5f);
+    CHECK(std::string(ShadingModels::Name(ShadingModel::Terrain)) == "Terrain");
+    CHECK(std::string(ShadingModels::Info(ShadingModel::Terrain).pixelShader) == "Terrain.ps.hlsl");
+    ShadingModel parsed = ShadingModel::Lit;
+    CHECK(ShadingModels::Parse("Terrain", parsed) && parsed == ShadingModel::Terrain);
+
+    // tile sizes: metres per repeat, 4 m by default, never zero or not-a-number (a repeat count of infinity)
+    CHECK(m->GetProperties().terrainTileA.x == 4.0f && m->GetProperties().terrainTileB.w == 4.0f);
+    m->SetTerrainTiling({ 0.0f, 2.5f, std::nanf(""), 1.0e9f }, { -3.0f, 8.0f, 8.0f, 8.0f });
+    const MaterialProperties& p = m->GetProperties();
+    CHECK(p.terrainTileA.x == 0.1f && p.terrainTileA.y == 2.5f && p.terrainTileA.z == 4.0f && p.terrainTileA.w == 100000.0f);
+    CHECK(p.terrainTileB.x == 0.1f && p.terrainTileB.y == 8.0f);
+
+    // the paint weights and the layers are ordinary slots: they switch the shader's defines on and off
+    m->SetTexture(TextureSlot::TerrainSplat0, Tex());
+    m->SetTexture(TerrainAlbedoSlot(3), Tex());
+    CHECK(m->GetTextureMask() == (MaterialSlots::MaskBit(TextureSlot::TerrainSplat0) | MaterialSlots::MaskBit(TerrainAlbedoSlot(3))));
+    m->SetTexture(TextureSlot::TerrainSplat0, nullptr);
+    CHECK(m->GetTextureMask() == MaterialSlots::MaskBit(TerrainAlbedoSlot(3)));
 }
 
 static void TestMaskToString()
@@ -408,11 +462,31 @@ static void TestShadingModelTable()
     CHECK(!ShadingModels::Parse("Transparent", out) && !ShadingModels::Parse("Skybox", out) && !ShadingModels::Parse("", out) && !ShadingModels::Parse("lit", out));
     CHECK(&ShadingModels::Info(static_cast<ShadingModel>(77)) == &ShadingModels::Info(ShadingModel::Lit));   // out of range: stays in bounds
 
-    // only Lit is lit by the scene's lights (and so gets the lighting + shadow features)
-    for (const auto& r : rows) CHECK(r.litByScene == (r.model == ShadingModel::Lit));
+    // only Lit and Terrain (a Lit that blends ground layers) are lit by the scene's lights (and so get the lighting + shadow features)
+    for (const auto& r : rows) CHECK(r.litByScene == (r.model == ShadingModel::Lit || r.model == ShadingModel::Terrain));
 }
 
 #ifdef SHADER_DIR
+// The flat colour of a layer with no texture is written twice (TerrainLayers.h for the editor's swatches, Terrain.ps.hlsl for the ground): they must agree.
+static void TestTerrainShaderMatchesTheLayerDefaults()
+{
+    std::ifstream in(std::filesystem::path(SHADER_DIR) / "Terrain.ps.hlsl");
+    std::stringstream text;
+    text << in.rdbuf();
+    const std::string source = text.str();
+    CHECK(!source.empty());
+    for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
+    {
+        const TerrainLayers::LayerDefault& d = TerrainLayers::Default(layer);
+        char colour[64];
+        std::snprintf(colour, sizeof(colour), "return float3(%.2f, %.2f, %.2f);", d.r, d.g, d.b);
+        CHECK(CountOf(source, colour) == 1);
+        CHECK(Contains(source, "HAS_" + std::string("TERRAIN_ALBEDO_") + std::to_string(layer)));
+        CHECK(Contains(source, "terrainNormal" + std::to_string(layer) + ".Sample"));
+    }
+    CHECK(Contains(source, "terrainSplat0") && Contains(source, "terrainTileA") && Contains(source, "ShadeSurface"));
+}
+
 static void TestShaderFilesMatchTheTable()
 {
     namespace fs = std::filesystem;
@@ -919,6 +993,8 @@ int main()
         { "slots: mask bits",                                       TestMask },
         { "slots: generated #defines",                              TestGeneratedDefines },
         { "slots: generated HLSL declarations",                     TestGeneratedDeclarations },
+        { "slots: terrain layers (registers, defines, saved or not)", TestTerrainSlots },
+        { "material: the terrain model, tile sizes, layer bits",    TestTerrainMaterial },
         { "slots: mask to string",                                  TestMaskToString },
         { "material: mask follows the textures (set / replace / remove)", TestMaterialMaskFollowsTextures },
         { "material: invalid slots are rejected",                   TestMaterialRejectsInvalidSlots },
@@ -932,9 +1008,10 @@ int main()
         { "mips: uniform images do not drift",                      TestUniformImagesStayUniform },
         { "mips: a flat normal map stays flat",                     TestFlatNormalMapSurvivesMips },
         { "mips: sRGB mips are brighter than naive byte averages",  TestSrgbMipsAreBrighterThanNaive },
-        { "models: table, names, parse, only Lit is lit",           TestShadingModelTable },
+        { "models: table, names, parse, only Lit and Terrain are lit",           TestShadingModelTable },
 #ifdef SHADER_DIR
         { "models: shader files exist and none is orphaned",        TestShaderFilesMatchTheTable },
+        { "terrain shader: layer colours match TerrainLayers.h",    TestTerrainShaderMatchesTheLayerDefaults },
 #endif
         { "state: defaults and presets",                            TestRenderStateDefaultsAndPresets },
         { "state: render queue is derived, explicit wins",          TestRenderQueueResolution },

@@ -78,6 +78,9 @@ namespace DXEngine {
 		void SetHeightScale(float scale);
 		void SetOcculsionStrength(float strength);
 		void SetEmissiveIntensity(float intensity);
+		// Terrain shading model: metres of ground per repeat of texture layers 0..3 (a) and 4..7 (b). Each is kept at 0.1 m or more (a texture
+		// can not repeat infinitely often) and finite.
+		void SetTerrainTiling(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b);
 		void SetTextureScale(const DirectX::XMFLOAT2& scale);
 		void SetTextureOffset(const DirectX::XMFLOAT2& offset);
 
@@ -133,6 +136,9 @@ namespace DXEngine {
 		static std::shared_ptr<Material> CreatePBRMaterial(const std::string& name = "PBR");
 		static std::shared_ptr<Material> CreateEmissiveMaterial(const std::string& name = "Emissive");
 		static std::shared_ptr<Material> CreateSkyboxMaterial(const std::string& name = "Skybox");
+		// Ground made of texture layers (the Terrain shading model): rough, not metallic, no layer textures bound yet (each layer shows its default
+		// colour, see TerrainLayers.h).
+		static std::shared_ptr<Material> CreateTerrainMaterial(const std::string& name = "Terrain");
 		// Transparent = the Lit shading model + a blended RenderState (there is no separate "transparent" shader).
 		static std::shared_ptr<Material> CreateTransparentMaterial(const std::string& name = "Transparent");
 		static std::shared_ptr<Material> CreateCutoutMaterial(const std::string& name = "Cutout");      // Lit + RenderState::Cutout (leaves, grass, fences)

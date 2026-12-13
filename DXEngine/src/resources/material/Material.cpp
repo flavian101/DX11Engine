@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "Material.h"
 #include <algorithm>
+#include <cmath>
 
 namespace DXEngine {
 
@@ -182,6 +183,14 @@ namespace DXEngine {
 		m_Dirty = true;
 	}
 
+	void Material::SetTerrainTiling(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b)
+	{
+		const auto clean = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.1f, 100000.0f) : 4.0f; };
+		m_Properties.terrainTileA = { clean(a.x), clean(a.y), clean(a.z), clean(a.w) };
+		m_Properties.terrainTileB = { clean(b.x), clean(b.y), clean(b.z), clean(b.w) };
+		m_Dirty = true;
+	}
+
 	void Material::SetTextureOffset(const DirectX::XMFLOAT2& offset)
 	{
 		m_Properties.textureOffset = offset;
@@ -217,6 +226,14 @@ namespace DXEngine {
 		auto mat = std::make_shared<Material>(name, ShadingModel::Emissive);
 		mat->SetEmissiveColor({ 1.0f, 1.0f, 1.0f, 1.0f });
 		mat->SetEmissiveIntensity(3.0f);
+		return mat;
+	}
+
+	std::shared_ptr<Material> MaterialFactory::CreateTerrainMaterial(const std::string& name)
+	{
+		auto mat = std::make_shared<Material>(name, ShadingModel::Terrain);
+		mat->SetMetallic(0.0f);
+		mat->SetRoughness(0.9f);
 		return mat;
 	}
 
