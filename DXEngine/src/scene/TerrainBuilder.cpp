@@ -102,6 +102,21 @@ namespace DXEngine::TerrainBuilder
         return field;
     }
 
+    std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
+                                            const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        std::vector<ChunkMesh> meshes;
+        const std::vector<TerrainChunk> chunks = TerrainChunks::Split(ground, chunkCells);
+        meshes.reserve(chunks.size());
+        for (const TerrainChunk& chunk : chunks)
+        {
+            std::shared_ptr<Mesh> mesh = Mesh::CreateTerrainChunk(device, ground, chunk, uvRepeat);
+            if (!mesh) return {};                       // all or nothing: a terrain with a hole in it is worse than none
+            meshes.push_back(ChunkMesh{ chunk, std::move(mesh) });
+        }
+        return meshes;
+    }
+
     TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         TerrainBuild result;

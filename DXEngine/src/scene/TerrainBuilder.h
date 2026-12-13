@@ -1,5 +1,6 @@
 #pragma once
 #include "TerrainSettings.h"
+#include "TerrainChunks.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -39,5 +40,16 @@ namespace DXEngine
 
         // The ground and its mesh. 'device' may be null (a mesh with no GPU buffers: what tests use).
         TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+        // A ground cut into chunks (TerrainChunks::Split) with one mesh per chunk. Together the meshes cover exactly the ground that
+        // Mesh::CreateTerrain would draw as one, with no overlap and, because neighbours build their shared border from the same
+        // numbers, no seam. 'device' may be null.
+        struct ChunkMesh
+        {
+            TerrainChunk chunk;
+            std::shared_ptr<Mesh> mesh;
+        };
+        std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
+                                                const std::shared_ptr<RHI::IGraphicsDevice>& device);
     }
 }

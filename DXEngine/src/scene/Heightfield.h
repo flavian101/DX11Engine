@@ -33,7 +33,11 @@ namespace DXEngine
         // Height at any world (x, z): bilinear between the four samples around it. Outside the grid it is the nearest edge.
         float HeightAt(float x, float z) const;
 
-        // Unit surface normal at world (x, z), from the height difference one sample to each side.
+        // The slope at world (x, z): how fast the ground rises per metre towards +x (dhdx) and towards +z (dhdz), from the height
+        // difference one sample to each side.
+        void SlopeAt(float x, float z, float& dhdx, float& dhdz) const;
+
+        // Unit surface normal at world (x, z), from that slope.
         void NormalAt(float x, float z, float& nx, float& ny, float& nz) const;
 
         // Rolling hills: several layers ("octaves") of smooth value noise. The same seed always gives the same hills, on

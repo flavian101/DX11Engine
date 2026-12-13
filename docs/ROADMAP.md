@@ -487,7 +487,9 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
      bridge, so a heightmap path is read from the project). The mesh renderer of a terrain says `"terrainMesh": true` instead of naming a mesh. Editor:
      Create > Terrain, a Terrain section in the Inspector (edit a draft, Apply rebuilds). Limits: one mesh holds up to 1025 x 1025 samples; a bigger
      ground needs chunks: the layout is built (`TerrainChunks::Split`: windows on the one Heightfield that share their border samples,
-     each with its lowest and highest height; run natively), the chunk meshes and drawing them are not. The picture's top is +z and its left -x. Trees scattered earlier are separate objects and do not follow a rebuild.
+     each with its lowest and highest height; run natively), each chunk has its own mesh in the terrain's space
+     (`TerrainBuilder::BuildChunkMeshes`: positions, UVs, normals and tangents come from the whole ground, so a shared border is the same vertex in both
+     chunks; run natively, ASan/UBSan). Not done: drawing and culling the chunks, the chunk-size setting, saving it, the editor. The picture's top is +z and its left -x. Trees scattered earlier are separate objects and do not follow a rebuild.
   6. A player: `CameraComponent` (D4), a character that walks on `Heightfield::HeightAt`, collision with trunks.
   7. Hand-made pieces (ruins, bridges, a bonfire) imported as models and placed in the editor: the terrain is the ground, not the level.
 * *Exit:* `Game` opens, you fly over hills; every tree's foot touches the ground, none stands on a steep slope, the camera never goes

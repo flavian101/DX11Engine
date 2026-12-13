@@ -7,6 +7,7 @@
 #include <cassert>
 #include "IndexData.h"
 #include "scene/Heightfield.h"
+#include "scene/TerrainChunks.h"
 
 namespace DXEngine
 {
@@ -927,6 +928,74 @@ namespace DXEngine
         resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
         resource->GenerateTangents();   // a normal map needs tangents (see CreatePlane)
 
+        return resource;
+    }
+
+    std::unique_ptr<MeshResource> MeshResource::CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
+                                                                   const TerrainChunk& chunk, float uvRepeat)
+    {
+        auto layout = VertexLayout::CreateLit();
+
+        const uint32_t columns = chunk.columns;
+        const uint32_t rows = chunk.rows;
+        auto vertexData = std::make_unique<VertexData>(layout);
+        vertexData->Resize(static_cast<size_t>(columns) * rows);
+
+        uint32_t vertexIndex = 0;
+        for (uint32_t row = 0; row < rows; ++row)
+        {
+            for (uint32_t column = 0; column < columns; ++column)
+            {
+                // the sample's place in the WHOLE terrain: that is what makes a shared border identical in both chunks
+                const uint32_t gridColumn = chunk.firstColumn + column;
+                const uint32_t gridRow = chunk.firstRow + row;
+                const float x = heightfield.SampleX(gridColumn);
+                const float z = heightfield.SampleZ(gridRow);
+
+                float dhdx, dhdz;
+                heightfield.SlopeAt(x, z, dhdx, dhdz);
+                const float length = std::sqrt(dhdx * dhdx + 1.0f + dhdz * dhdz);
+                const DirectX::XMFLOAT3 normal(-dhdx / length, 1.0f / length, -dhdz / length);       // as Heightfield::NormalAt
+
+                // u runs with +x and v with +z (see below), so dP/du ~ (1, dhdx, 0) and the bitangent, -dP/dv, is -(0, dhdz, 1)
+                DirectX::XMVECTOR n = DirectX::XMLoadFloat3(&normal);
+                DirectX::XMVECTOR t = DirectX::XMVectorSet(1.0f, dhdx, 0.0f, 0.0f);
+                t = DirectX::XMVector3Normalize(DirectX::XMVectorSubtract(t, DirectX::XMVectorMultiply(n, DirectX::XMVector3Dot(n, t))));
+                DirectX::XMFLOAT3 t3;
+                DirectX::XMStoreFloat3(&t3, t);
+                const DirectX::XMFLOAT3 bitangent(0.0f, -dhdz, -1.0f);
+                const DirectX::XMFLOAT4 tangent(t3.x, t3.y, t3.z, TangentMath::Handedness(normal, t3, bitangent));
+
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(x, heightfield.At(gridColumn, gridRow), z));
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::Tangent, tangent);
+                vertexData->SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(
+                    static_cast<float>(gridColumn) / (heightfield.Columns() - 1) * uvRepeat,
+                    static_cast<float>(gridRow) / (heightfield.Rows() - 1) * uvRepeat));
+                ++vertexIndex;
+            }
+        }
+
+        // two triangles per cell, wound like CreateTerrain's
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        for (uint32_t row = 0; row + 1 < rows; ++row)
+        {
+            for (uint32_t column = 0; column + 1 < columns; ++column)
+            {
+                const uint32_t topLeft = row * columns + column;
+                const uint32_t topRight = topLeft + 1;
+                const uint32_t bottomLeft = topLeft + columns;
+                const uint32_t bottomRight = bottomLeft + 1;
+
+                indexData->AddTriangle(topLeft, bottomLeft, topRight);
+                indexData->AddTriangle(topRight, bottomLeft, bottomRight);
+            }
+        }
+
+        auto resource = std::make_unique<MeshResource>(name);
+        resource->SetVertexData(std::move(vertexData));
+        resource->SetIndexData(std::move(indexData));
+        resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
         return resource;
     }
 

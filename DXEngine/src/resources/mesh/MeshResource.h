@@ -14,6 +14,7 @@ namespace DXEngine
 {
 
 	class Heightfield;
+	struct TerrainChunk;
 
 	struct BoundingBox
 	{
@@ -146,6 +147,14 @@ namespace DXEngine
 		// across the whole terrain (the grass texture tiles instead of stretching over 200 m).
 		static std::unique_ptr<MeshResource> CreateTerrain(const std::string& name, const Heightfield& heightfield,
 			float uvRepeat = 1.0f);
+
+		// ONE CHUNK of a terrain (see TerrainChunks): only the samples of 'chunk', but positions, texture coordinates and normals
+		// are those of the WHOLE terrain, so every chunk lives in the terrain's own space (the entity's transform places them all
+		// alike) and two neighbours give the very same vertex on their shared border: no crack, no lighting seam, no texture jump.
+		// Tangents come from the same slope as the normals instead of from the triangles inside the chunk, because a border vertex
+		// would otherwise average only the triangles on its own side and light a normal map differently from its neighbour.
+		static std::unique_ptr<MeshResource> CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
+			const TerrainChunk& chunk, float uvRepeat = 1.0f);
 
 	protected:
 		virtual void OnBoundsChanged() {}

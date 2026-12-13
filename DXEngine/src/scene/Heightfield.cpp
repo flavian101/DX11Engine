@@ -49,11 +49,17 @@ namespace DXEngine
         return top + (bottom - top) * tz;
     }
 
-    void Heightfield::NormalAt(float x, float z, float& nx, float& ny, float& nz) const
+    void Heightfield::SlopeAt(float x, float z, float& dhdx, float& dhdz) const
     {
         const float s = m_Spacing;
-        const float dhdx = (HeightAt(x + s, z) - HeightAt(x - s, z)) / (2.0f * s);
-        const float dhdz = (HeightAt(x, z + s) - HeightAt(x, z - s)) / (2.0f * s);
+        dhdx = (HeightAt(x + s, z) - HeightAt(x - s, z)) / (2.0f * s);
+        dhdz = (HeightAt(x, z + s) - HeightAt(x, z - s)) / (2.0f * s);
+    }
+
+    void Heightfield::NormalAt(float x, float z, float& nx, float& ny, float& nz) const
+    {
+        float dhdx, dhdz;
+        SlopeAt(x, z, dhdx, dhdz);
         // the surface y = h(x, z) has the normal (-dh/dx, 1, -dh/dz)
         const float len = std::sqrt(dhdx * dhdx + 1.0f + dhdz * dhdz);
         nx = -dhdx / len;

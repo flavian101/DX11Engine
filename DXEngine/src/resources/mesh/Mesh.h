@@ -10,6 +10,7 @@
 namespace DXEngine {
 	class Material;
 	class Heightfield;
+	struct TerrainChunk;
 	class InputLayout;
       
     // Main Mesh class - represents a renderable mesh
@@ -76,6 +77,11 @@ namespace DXEngine {
         // is saved with a warning and Play / Undo in the editor refuse it until terrains get a name (see ROADMAP, P6).
         static std::shared_ptr<Mesh> CreateTerrain(std::shared_ptr<RHI::IGraphicsDevice> device, const Heightfield& heightfield,
             float uvRepeat = 1.0f);
+
+        // One chunk of a terrain (see MeshResource::CreateTerrainChunk): in the terrain's own space, so every chunk is placed by
+        // the same transform. No source name either.
+        static std::shared_ptr<Mesh> CreateTerrainChunk(std::shared_ptr<RHI::IGraphicsDevice> device, const Heightfield& heightfield,
+            const TerrainChunk& chunk, float uvRepeat = 1.0f);
 
     protected:
         virtual void OnResourceChanged();
