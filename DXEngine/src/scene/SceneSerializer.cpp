@@ -110,6 +110,26 @@ namespace DXEngine
 
             // A terrain is stored as its SETTINGS: the ground and the mesh are built from them when the scene is loaded. Everything is
             // written, whichever source is in use, so switching source in the editor and back does not lose the other one's numbers.
+            // A terrain's layer rules. Only the layers whose rule is not the default are written, so a terrain without rules looks in a file
+            // as it always did.
+            Value TerrainRulesToJson(const TerrainLayerRules& rules)
+            {
+                Value list = Value::MakeArray();
+                for (size_t i = 0; i < rules.size(); ++i)
+                {
+                    const TerrainLayerRule& r = rules[i];
+                    if (r == TerrainLayerRule{}) continue;
+                    Value o = Value::MakeObject();
+                    o.Set("layer", static_cast<double>(i)).Set("enabled", r.enabled);
+                    o.Set("minSlope", r.minSlope).Set("maxSlope", r.maxSlope).Set("slopeFade", r.slopeFade);
+                    o.Set("useMinHeight", r.useMinHeight).Set("minHeight", r.minHeight);
+                    o.Set("useMaxHeight", r.useMaxHeight).Set("maxHeight", r.maxHeight);
+                    o.Set("heightFade", r.heightFade).Set("ragged", r.ragged).Set("raggedSize", r.raggedSize);
+                    list.Push(std::move(o));
+                }
+                return list;
+            }
+
             Value TerrainToJson(const TerrainSettings& s)
             {
                 Value o = Value::MakeObject();
@@ -257,7 +277,12 @@ namespace DXEngine
 
                 // the terrain's settings; its mesh is not named (it is built from them), see "terrainMesh" below
                 const TerrainComponent* terrain = e.TryGet<TerrainComponent>();
-                if (terrain) o.Set("terrain", TerrainToJson(terrain->settings));
+                if (terrain)
+                {
+                    Value t = TerrainToJson(terrain->settings);
+                    if (terrain->rules != TerrainLayerRules{}) t.Set("rules", TerrainRulesToJson(terrain->rules));
+                    o.Set("terrain", std::move(t));
+                }
 
                 if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>())
                 {
@@ -356,6 +381,30 @@ namespace DXEngine
                 if (j.Has("heightmap")) s.heightmap = j["heightmap"].AsString();
                 if (s.Sanitize()) ctx.warnings.push_back(who + ": some terrain settings were out of range and were repaired");
                 return s;
+            }
+
+            void TerrainRulesFromJson(const Value& list, TerrainLayerRules& rules, LoadContext& ctx, const std::string& who)
+            {
+                for (size_t i = 0; i < list.Size(); ++i)
+                {
+                    const Value& j = list.At(i);
+                    const int layer = j["layer"].AsInt(-1);
+                    if (layer < 0 || layer >= static_cast<int>(rules.size()))
+                    {
+                        ctx.warnings.push_back(who + ": a terrain layer rule names no layer, it was dropped");
+                        continue;
+                    }
+                    TerrainLayerRule r;
+                    r.enabled = j["enabled"].AsBool(r.enabled);
+                    r.minSlope = j["minSlope"].AsFloat(r.minSlope);          r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);
+                    r.slopeFade = j["slopeFade"].AsFloat(r.slopeFade);
+                    r.useMinHeight = j["useMinHeight"].AsBool(r.useMinHeight); r.minHeight = j["minHeight"].AsFloat(r.minHeight);
+                    r.useMaxHeight = j["useMaxHeight"].AsBool(r.useMaxHeight); r.maxHeight = j["maxHeight"].AsFloat(r.maxHeight);
+                    r.heightFade = j["heightFade"].AsFloat(r.heightFade);
+                    r.ragged = j["ragged"].AsFloat(r.ragged);                r.raggedSize = j["raggedSize"].AsFloat(r.raggedSize);
+                    r.Sanitize();
+                    rules[static_cast<size_t>(layer)] = r;
+                }
             }
 
             void ReadRenderState(const Value& v, RenderState& s, LoadContext& ctx, const std::string& owner)
@@ -544,6 +593,7 @@ namespace DXEngine
                 {
                     TerrainComponent t;
                     t.settings = TerrainFromJson(j["terrain"], ctx, who);
+                    TerrainRulesFromJson(j["terrain"]["rules"], t.rules, ctx, who);
                     const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
                     if (!built.ok())
                         ctx.warnings.push_back(who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "), it has no terrain");

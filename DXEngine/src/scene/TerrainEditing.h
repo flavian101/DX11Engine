@@ -42,6 +42,11 @@ namespace DXEngine
         // meshes are built again, which needs 'device').
         bool UseLayers(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device = nullptr);
 
+        // Fills the terrain's paint from its layer rules (TerrainComponent::rules), replacing what was painted, and keeps the result as a new
+        // revision like a stroke does, so Ctrl+Z brings the old paint back. False (and nothing changed) when no rule is switched on, when the
+        // paint already is what the rules give, or when the entity is no terrain.
+        bool ApplyRules(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
         uint32_t LayerCount(const Material& material);
 

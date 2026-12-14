@@ -69,6 +69,26 @@ namespace DXEngine
                 return changed;
             }
 
+            // The selected layer's rule: where the ground itself asks for this layer. True when something changed. The paint only follows
+            // when the rules are applied.
+            bool LayerRuleRows(TerrainLayerRule& rule)
+            {
+                bool edited = PropertyGrid::Checkbox("Auto place", rule.enabled);
+                if (!rule.enabled) return edited;
+                edited |= PropertyGrid::Float("Min slope", rule.minSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "Only ground at least this steep (0 = no limit). Cliffs start around 35.");
+                edited |= PropertyGrid::Float("Max slope", rule.maxSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "Only ground at most this steep (90 = no limit). Snow and sand do not hold on cliffs.");
+                edited |= PropertyGrid::Checkbox("Only above", rule.useMinHeight);
+                if (rule.useMinHeight) edited |= PropertyGrid::Float("Lowest", rule.minHeight, 0.25f, 0.0f, 0.0f, "%.1f m", "Metres above the terrain's zero: a snow line.");
+                edited |= PropertyGrid::Checkbox("Only below", rule.useMaxHeight);
+                if (rule.useMaxHeight) edited |= PropertyGrid::Float("Highest", rule.maxHeight, 0.25f, 0.0f, 0.0f, "%.1f m", "Metres above the terrain's zero: a shore.");
+                edited |= PropertyGrid::Float("Slope blend", rule.slopeFade, 0.25f, 0.0f, 45.0f, "%.0f deg", "How softly the slope limits fade.");
+                edited |= PropertyGrid::Float("Height blend", rule.heightFade, 0.25f, 0.0f, 1000.0f, "%.1f m", "How softly the height limits fade.");
+                edited |= PropertyGrid::Slider("Ragged edges", rule.ragged, 0.0f, 1.0f, "%.2f");
+                edited |= PropertyGrid::Float("Patch size", rule.raggedSize, 0.5f, 1.0f, 1000.0f, "%.0f m", "How wide the bumps in a ragged edge are.");
+                if (edited) rule.Sanitize();
+                return edited;
+            }
+
             const char* ToolName(TerrainTool t)
             {
                 switch (t)
@@ -197,6 +217,9 @@ namespace DXEngine
                 {
                     static entt::entity s_lastTerrain = entt::null;           // a different terrain: start from the layers IT has
                     if (s_lastTerrain != selected.Id()) { s_lastTerrain = selected.Id(); tools.layers = 1; }
+                    TerrainLayerRules& rules = selected.Get<TerrainComponent>().rules;
+                    for (uint32_t i = 1; i < kTerrainLayers; ++i)            // a layer with a rule is a layer to show
+                        if (rules[i].enabled) tools.layers = std::max(tools.layers, i + 1);
                     tools.layers = std::clamp<uint32_t>(std::max(tools.layers, TerrainEditing::LayerCount(*layers)), 1u, kTerrainLayers);
                     tools.layer = std::min(tools.layer, tools.layers - 1);
 
@@ -209,7 +232,8 @@ namespace DXEngine
                         // one line per layer: its swatch (the default colour, or "textured"), its name and which one the brush paints
                         const ImVec2 start = ImGui::GetCursorScreenPos();
                         char label[64];
-                        std::snprintf(label, sizeof(label), "      %u  %s%s", i + 1, hasColour ? "textured" : TerrainLayers::Default(i).name, selectedLayer ? "   (painting)" : "");
+                        std::snprintf(label, sizeof(label), "      %u  %s%s%s", i + 1, hasColour ? "textured" : TerrainLayers::Default(i).name,
+                                      i > 0 && rules[i].enabled ? "   [auto]" : "", selectedLayer ? "   (painting)" : "");
                         if (ImGui::Selectable(label, selectedLayer, 0, ImVec2(0, ImGui::GetTextLineHeight() + 4.0f)))
                         {
                             tools.layer = i;
@@ -235,6 +259,11 @@ namespace DXEngine
                             PropertyGrid::End();
                             if (edited) { ctx.MarkEdited(); changedScene = true; }
                         }
+                        if (selectedLayer && i > 0 && PropertyGrid::Begin("layerrule"))       // (layer 1 is the ground everywhere: no rule)
+                        {
+                            if (LayerRuleRows(rules[i])) { ctx.MarkEdited(); changedScene = true; }
+                            PropertyGrid::End();
+                        }
                         ImGui::PopID();
                     }
 
@@ -247,6 +276,23 @@ namespace DXEngine
                     }
                     ImGui::EndDisabled();
                     PropertyGrid::Note("Painting a layer fades the others out under the brush. Paint layer 1 to erase.");
+
+                    // ---- the layer rules: cliffs, sand and snow from the shape of the ground
+                    ImGui::Spacing();
+                    if (ImGui::Button("Suggest rock, sand and snow", ImVec2(-FLT_MIN, 0)) && terrain.heightfield)
+                    {
+                        const Heightfield& g = *terrain.heightfield;
+                        float lowest = 0.0f, highest = 0.0f;
+                        g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
+                        rules = TerrainRules::Suggested(lowest, highest);
+                        ctx.MarkEdited();
+                        changedScene = true;
+                    }
+                    ImGui::BeginDisabled(!TerrainRules::Any(rules));
+                    if (ImGui::Button("Apply rules", ImVec2(-FLT_MIN, 0)) && ctx.scene)
+                        if (TerrainEditing::ApplyRules(*ctx.scene, selected, ctx.device)) { ctx.MarkEdited(); changedScene = true; }
+                    ImGui::EndDisabled();
+                    PropertyGrid::Note("Applying replaces what is painted (Ctrl+Z brings it back). Paint over the result by hand afterwards.");
                 }
             }
 

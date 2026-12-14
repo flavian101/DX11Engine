@@ -4,6 +4,7 @@
 #include "TerrainBuilder.h"
 #include "TerrainChunks.h"
 #include "TerrainData.h"
+#include "TerrainRules.h"
 #include "TerrainSplatGpu.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -20,6 +21,14 @@ namespace DXEngine::TerrainEditing
                 if (id != self.Id() && terrain.settings.source == TerrainSettings::Source::Data && terrain.settings.dataId == dataId)
                     return true;
             return false;
+        }
+
+        // A duplicate shares its original's weight images: paint written into them would show on both, so this terrain lets go of them.
+        void DropSharedImages(Scene& scene, Entity self, TerrainComponent& terrain)
+        {
+            for (auto [id, other] : scene.Registry().view<TerrainComponent>().each())
+                if (id != self.Id() && other.splatTextures[0] && other.splatTextures[0] == terrain.splatTextures[0])
+                    terrain.splatTextures = {};
         }
     }
 
@@ -137,6 +146,30 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
+    bool ApplyRules(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        if (!terrain || !terrain->heightfield || !TerrainRules::Any(terrain->rules)) return false;
+
+        const Heightfield& ground = *terrain->heightfield;
+        auto splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
+        TerrainRules::Fill(ground, terrain->rules, *splat);
+        // compared before anything is touched: applying what is already there must not add an undo step
+        const bool painted = terrain->splat && terrain->splat->Columns() == ground.Columns() && terrain->splat->Rows() == ground.Rows();
+        if (splat->SameAs(painted ? *terrain->splat : Splatmap(ground.Columns(), ground.Rows(), ground.Spacing()))) return false;
+
+        if (!MakeSculptable(scene, entity)) return false;
+        terrain->splat = std::move(splat);
+        DropSharedImages(scene, entity, *terrain);
+        TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures);
+
+        TerrainSettings& s = terrain->settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get());
+        return true;
+    }
+
     uint32_t LayerCount(const Material& material)
     {
         uint32_t count = 1;
@@ -161,10 +194,7 @@ namespace DXEngine::TerrainEditing
             m_Terrain->splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
             m_Terrain->splatTextures = {};
         }
-        // a duplicate shares its original's images until now: paint written into them would show on both
-        for (auto [id, other] : scene.Registry().view<TerrainComponent>().each())
-            if (id != terrain.Id() && other.splatTextures[0] && other.splatTextures[0] == m_Terrain->splatTextures[0])
-                m_Terrain->splatTextures = {};
+        DropSharedImages(scene, terrain, *m_Terrain);
         if (!m_Terrain->splatTextures[0] || !m_Terrain->splatTextures[1])
             TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures);       // (no device: no images, the weights still change)
 

@@ -148,6 +148,21 @@ int main()
         CHECK(Difference(draw(kOutside), grassOutside) < 8);
     }
 
+    // layer rules go through the same images: snow above a line the whole flat ground is over
+    {
+        Entity ground;
+        for (auto [id, component] : scene.Registry().view<TerrainComponent>().each()) ground = scene.Wrap(id);
+        TerrainLayerRule& snow = ground.Get<TerrainComponent>().rules[4];
+        snow.enabled = true;
+        snow.useMinHeight = true;
+        snow.minHeight = -20.0f;
+        CHECK(TerrainEditing::ApplyRules(scene, ground, device));
+        const Pixel ruled = draw(kOutside);
+        Print("rules applied", ruled);
+        CHECK(Difference(ruled, grassOutside) > 40);
+        CHECK(Difference(draw(kCentre), ruled) < 8);      // what was painted by hand is replaced
+    }
+
     view.reset();
     renderer.Shutdown();
     DestroyWindow(window);

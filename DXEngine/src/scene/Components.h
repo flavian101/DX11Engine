@@ -12,6 +12,7 @@
 // ============================================================================
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
+#include "scene/TerrainRules.h"
 #include "scene/TerrainSettings.h"
 #include <DirectXMath.h>
 #include <array>
@@ -274,6 +275,8 @@ namespace DXEngine
         // shader reads them from. Shared with a duplicate and copied before the first stroke, like the heightfield.
         std::shared_ptr<Splatmap> splat;
         std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
+        // Which layer the ground itself asks for (rock on cliffs, snow up high). Only read when they are applied to the paint.
+        TerrainLayerRules rules{};
     };
 
     // ------------------------------------------------------------------

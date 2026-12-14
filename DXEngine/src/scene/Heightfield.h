@@ -68,6 +68,10 @@ namespace DXEngine
         // Unit surface normal at world (x, z), from that slope.
         void NormalAt(float x, float z, float& nx, float& ny, float& nz) const;
 
+        // Smooth noise in [0, 1] at (x, z), one lattice cell per unit: the same input gives the same output on every machine.
+        // What FillNoise is made of.
+        static float ValueNoise(float x, float z, uint32_t seed);
+
         // Rolling hills: several layers ("octaves") of smooth value noise. The same seed always gives the same hills, on
         // every machine (integer hashing, no std distributions). Heights end up in [0, amplitude].
         //   featureSize: width in metres of the biggest hill; each octave is half as wide and half as tall.

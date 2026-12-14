@@ -15,19 +15,18 @@ namespace DXEngine
             h ^= h >> 16;
             return static_cast<float>(h & 0xFFFFFFu) / 16777216.0f;
         }
+    }
 
-        // Smooth noise in [0, 1]: blend the four lattice values around (x, z), easing the blend so there are no creases.
-        float ValueNoise(float x, float z, uint32_t seed)
-        {
-            const float fx = std::floor(x), fz = std::floor(z);
-            const int32_t ix = static_cast<int32_t>(fx), iz = static_cast<int32_t>(fz);
-            const float tx = x - fx, tz = z - fz;
-            const float sx = tx * tx * (3.0f - 2.0f * tx), sz = tz * tz * (3.0f - 2.0f * tz);
-            const float a = Lattice(ix, iz, seed),     b = Lattice(ix + 1, iz, seed);
-            const float c = Lattice(ix, iz + 1, seed), d = Lattice(ix + 1, iz + 1, seed);
-            const float top = a + (b - a) * sx, bottom = c + (d - c) * sx;
-            return top + (bottom - top) * sz;
-        }
+    float Heightfield::ValueNoise(float x, float z, uint32_t seed)
+    {
+        const float fx = std::floor(x), fz = std::floor(z);
+        const int32_t ix = static_cast<int32_t>(fx), iz = static_cast<int32_t>(fz);
+        const float tx = x - fx, tz = z - fz;
+        const float sx = tx * tx * (3.0f - 2.0f * tx), sz = tz * tz * (3.0f - 2.0f * tz);
+        const float a = Lattice(ix, iz, seed),     b = Lattice(ix + 1, iz, seed);
+        const float c = Lattice(ix, iz + 1, seed), d = Lattice(ix + 1, iz + 1, seed);
+        const float top = a + (b - a) * sx, bottom = c + (d - c) * sx;
+        return top + (bottom - top) * sz;
     }
 
     Heightfield::Heightfield(uint32_t columns, uint32_t rows, float spacing)
