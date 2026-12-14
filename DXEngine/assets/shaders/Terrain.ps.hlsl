@@ -11,24 +11,30 @@
 //
 // Each HAS_TERRAIN_* define is on only when that texture is bound (the slot table makes them), so a terrain with three layers samples three.
 //
-// Note: the layers are mapped by world position, so a terrain that is ROTATED turns its normal maps' lighting but not the textures themselves.
+//
+// Cliffs (triplanar): seen only from above, a texture is smeared down a steep face. So a layer is also laid on the two upright planes (facing x
+// and facing z) and the three are blended by which way the ground faces. Ground up to about 30 degrees takes the view from above alone (and costs
+// what it did); only steeper ground samples the upright ones.
+//
+// Note: the layers are mapped by world position, so a terrain that is ROTATED turns the lighting of its normal maps on flat ground (not on the
+// upright planes, and not the textures themselves).
 
 #include "common.hlsli"
 #include "surface.hlsli"
 
-float3 LayerColor0(float2 p)
+float3 LayerColor0(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_0
-    return terrainAlbedo0.Sample(standardSampler, p).rgb;
+    return terrainAlbedo0.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.12, 0.25, 0.07);
 #endif
 }
 
-float3 LayerNormal0(float2 p)
+float3 LayerNormal0(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_0
-    float3 n = terrainNormal0.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal0.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -37,19 +43,19 @@ float3 LayerNormal0(float2 p)
 #endif
 }
 
-float3 LayerColor1(float2 p)
+float3 LayerColor1(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_1
-    return terrainAlbedo1.Sample(standardSampler, p).rgb;
+    return terrainAlbedo1.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.30, 0.20, 0.10);
 #endif
 }
 
-float3 LayerNormal1(float2 p)
+float3 LayerNormal1(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_1
-    float3 n = terrainNormal1.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal1.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -58,19 +64,19 @@ float3 LayerNormal1(float2 p)
 #endif
 }
 
-float3 LayerColor2(float2 p)
+float3 LayerColor2(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_2
-    return terrainAlbedo2.Sample(standardSampler, p).rgb;
+    return terrainAlbedo2.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.30, 0.30, 0.30);
 #endif
 }
 
-float3 LayerNormal2(float2 p)
+float3 LayerNormal2(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_2
-    float3 n = terrainNormal2.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal2.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -79,19 +85,19 @@ float3 LayerNormal2(float2 p)
 #endif
 }
 
-float3 LayerColor3(float2 p)
+float3 LayerColor3(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_3
-    return terrainAlbedo3.Sample(standardSampler, p).rgb;
+    return terrainAlbedo3.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.55, 0.45, 0.28);
 #endif
 }
 
-float3 LayerNormal3(float2 p)
+float3 LayerNormal3(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_3
-    float3 n = terrainNormal3.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal3.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -100,19 +106,19 @@ float3 LayerNormal3(float2 p)
 #endif
 }
 
-float3 LayerColor4(float2 p)
+float3 LayerColor4(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_4
-    return terrainAlbedo4.Sample(standardSampler, p).rgb;
+    return terrainAlbedo4.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.80, 0.82, 0.85);
 #endif
 }
 
-float3 LayerNormal4(float2 p)
+float3 LayerNormal4(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_4
-    float3 n = terrainNormal4.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal4.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -121,19 +127,19 @@ float3 LayerNormal4(float2 p)
 #endif
 }
 
-float3 LayerColor5(float2 p)
+float3 LayerColor5(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_5
-    return terrainAlbedo5.Sample(standardSampler, p).rgb;
+    return terrainAlbedo5.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.10, 0.10, 0.08);
 #endif
 }
 
-float3 LayerNormal5(float2 p)
+float3 LayerNormal5(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_5
-    float3 n = terrainNormal5.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal5.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -142,19 +148,19 @@ float3 LayerNormal5(float2 p)
 #endif
 }
 
-float3 LayerColor6(float2 p)
+float3 LayerColor6(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_6
-    return terrainAlbedo6.Sample(standardSampler, p).rgb;
+    return terrainAlbedo6.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.35, 0.30, 0.12);
 #endif
 }
 
-float3 LayerNormal6(float2 p)
+float3 LayerNormal6(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_6
-    float3 n = terrainNormal6.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal6.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
@@ -163,25 +169,64 @@ float3 LayerNormal6(float2 p)
 #endif
 }
 
-float3 LayerColor7(float2 p)
+float3 LayerColor7(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_7
-    return terrainAlbedo7.Sample(standardSampler, p).rgb;
+    return terrainAlbedo7.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
     return float3(0.45, 0.15, 0.10);
 #endif
 }
 
-float3 LayerNormal7(float2 p)
+float3 LayerNormal7(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_NORMAL_7
-    float3 n = terrainNormal7.Sample(standardSampler, p).rgb * 2.0 - 1.0;
+    float3 n = terrainNormal7.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
     if (dataChannels.w > 0.5)
         n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
     return n;
 #else
     return float3(0.0, 0.0, 1.0);
 #endif
+}
+
+// All layers, laid on one plane and blended by their painted weights. 'p' is the position on the plane in metres ('dx', 'dy' its screen
+// derivatives): each layer divides by its own size.
+void SampleLayers(float2 p, float2 dx, float2 dy, float4 wA, float4 wB, out float3 color, out float3 normal)
+{
+    const float4 tileA = max(terrainTileA, float4(0.1, 0.1, 0.1, 0.1));
+    const float4 tileB = max(terrainTileB, float4(0.1, 0.1, 0.1, 0.1));
+    color =
+          LayerColor0(p / tileA.x, dx / tileA.x, dy / tileA.x) * wA.x + LayerColor1(p / tileA.y, dx / tileA.y, dy / tileA.y) * wA.y
+        + LayerColor2(p / tileA.z, dx / tileA.z, dy / tileA.z) * wA.z + LayerColor3(p / tileA.w, dx / tileA.w, dy / tileA.w) * wA.w
+        + LayerColor4(p / tileB.x, dx / tileB.x, dy / tileB.x) * wB.x + LayerColor5(p / tileB.y, dx / tileB.y, dy / tileB.y) * wB.y
+        + LayerColor6(p / tileB.z, dx / tileB.z, dy / tileB.z) * wB.z + LayerColor7(p / tileB.w, dx / tileB.w, dy / tileB.w) * wB.w;
+    normal =
+          LayerNormal0(p / tileA.x, dx / tileA.x, dy / tileA.x) * wA.x + LayerNormal1(p / tileA.y, dx / tileA.y, dy / tileA.y) * wA.y
+        + LayerNormal2(p / tileA.z, dx / tileA.z, dy / tileA.z) * wA.z + LayerNormal3(p / tileA.w, dx / tileA.w, dy / tileA.w) * wA.w
+        + LayerNormal4(p / tileB.x, dx / tileB.x, dy / tileB.x) * wB.x + LayerNormal5(p / tileB.y, dx / tileB.y, dy / tileB.y) * wB.y
+        + LayerNormal6(p / tileB.z, dx / tileB.z, dy / tileB.z) * wB.z + LayerNormal7(p / tileB.w, dx / tileB.w, dy / tileB.w) * wB.w;
+    normal.xy *= normalScale;
+    normal = normalize(normal);
+}
+
+// How much each plane counts for ground facing 'n': x = the plane facing x, y = the view from above, z = the plane facing z.
+float3 PlaneWeights(float3 n)
+{
+    float3 w = n * n;
+    w *= w;
+    w /= w.x + w.y + w.z;
+    w = saturate(w - 0.1);                      // a little of a plane is none of it: gentle ground is seen from above only
+    return w / (w.x + w.y + w.z);
+}
+
+// A normal map's normal from an upright plane, on ground facing 'n': the map's x runs along 'right' and its y up the wall.
+float3 UprightNormal(float3 n, float3 right, float3 map)
+{
+    const float3 up = float3(0.0, 1.0, 0.0);
+    const float3 T = normalize(right - n * dot(right, n));
+    const float3 B = normalize(up - n * dot(up, n));
+    return normalize(T * map.x + B * map.y + n * map.z);
 }
 
 // The weights at a ground position given as 0..1 over the whole terrain. The images have one texel per ground sample, whose CENTRE is that sample
@@ -226,37 +271,54 @@ float4 main(StandardVertexOutput input) : SV_Target
     float4 wA, wB;
     TerrainWeights(gridUV, wA, wB);
 
-    // the ground seen from above: one texture coordinate per layer (its own size in metres)
-    const float4 tileA = max(terrainTileA, float4(0.1, 0.1, 0.1, 0.1));
-    const float4 tileB = max(terrainTileB, float4(0.1, 0.1, 0.1, 0.1));
-    const float2 ground = input.worldPos.xz;
-
-    float3 color =
-          LayerColor0(ground / tileA.x) * wA.x + LayerColor1(ground / tileA.y) * wA.y
-        + LayerColor2(ground / tileA.z) * wA.z + LayerColor3(ground / tileA.w) * wA.w
-        + LayerColor4(ground / tileB.x) * wB.x + LayerColor5(ground / tileB.y) * wB.y
-        + LayerColor6(ground / tileB.z) * wB.z + LayerColor7(ground / tileB.w) * wB.w;
-
-    float3 tangentNormal =
-          LayerNormal0(ground / tileA.x) * wA.x + LayerNormal1(ground / tileA.y) * wA.y
-        + LayerNormal2(ground / tileA.z) * wA.z + LayerNormal3(ground / tileA.w) * wA.w
-        + LayerNormal4(ground / tileB.x) * wB.x + LayerNormal5(ground / tileB.y) * wB.y
-        + LayerNormal6(ground / tileB.z) * wB.z + LayerNormal7(ground / tileB.w) * wB.w;
-    tangentNormal.xy *= normalScale;
-    tangentNormal = normalize(tangentNormal);
-
 #if HAS_NORMAL_ATTRIBUTE
     float3 N = normalize(input.normal);
 #else
     float3 N = float3(0.0, 1.0, 0.0);
 #endif
+
+    const float3 p = input.worldPos.xyz;
+    const float3 dpdx = ddx(p), dpdy = ddy(p);
+    const float3 planes = PlaneWeights(N);
+
+    float3 color = float3(0.0, 0.0, 0.0);
+    float3 worldNormal = float3(0.0, 0.0, 0.0);
+
+    // the view from above: world x / z
+    [branch] if (planes.y > 0.0)
+    {
+        float3 planeColor, tangentNormal;
+        SampleLayers(p.xz, dpdx.xz, dpdy.xz, wA, wB, planeColor, tangentNormal);
+        float3 n = N;
 #if HAS_NORMAL_ATTRIBUTE && HAS_TANGENT_ATTRIBUTE
-    // the same tangent frame CalculateWorldNormal builds (common.hlsli)
-    float3 T = normalize(input.tangent.xyz);
-    T = normalize(T - dot(T, N) * N);
-    const float3 B = normalize(cross(N, T) * input.tangent.w);
-    N = normalize(mul(tangentNormal, float3x3(T, B, N)));
+        // the same tangent frame CalculateWorldNormal builds (common.hlsli)
+        float3 T = normalize(input.tangent.xyz);
+        T = normalize(T - dot(T, N) * N);
+        const float3 B = normalize(cross(N, T) * input.tangent.w);
+        n = normalize(mul(tangentNormal, float3x3(T, B, N)));
 #endif
+        color += planeColor * planes.y;
+        worldNormal += n * planes.y;
+    }
+
+    // the upright planes. An image's top is up the wall, and it reads left to right for someone facing the wall.
+    [branch] if (planes.x > 0.0)
+    {
+        const float side = N.x < 0.0 ? -1.0 : 1.0;
+        float3 planeColor, tangentNormal;
+        SampleLayers(float2(p.z * side, -p.y), float2(dpdx.z * side, -dpdx.y), float2(dpdy.z * side, -dpdy.y), wA, wB, planeColor, tangentNormal);
+        color += planeColor * planes.x;
+        worldNormal += UprightNormal(N, float3(0.0, 0.0, side), tangentNormal) * planes.x;
+    }
+    [branch] if (planes.z > 0.0)
+    {
+        const float side = N.z < 0.0 ? 1.0 : -1.0;
+        float3 planeColor, tangentNormal;
+        SampleLayers(float2(p.x * side, -p.y), float2(dpdx.x * side, -dpdx.y), float2(dpdy.x * side, -dpdy.y), wA, wB, planeColor, tangentNormal);
+        color += planeColor * planes.z;
+        worldNormal += UprightNormal(N, float3(side, 0.0, 0.0), tangentNormal) * planes.z;
+    }
+    N = normalize(worldNormal);
 
     Surface surface;
     surface.baseColor = color;

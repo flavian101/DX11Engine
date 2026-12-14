@@ -2,6 +2,7 @@
 // terrain_paint_render_tests: what the paint brush lays down has to be ON SCREEN, in the picture the renderer draws into
 // a texture view (the editor's viewport), not only in the splatmap. A real terrain, a real stroke, a real render, and the
 // pixels read back; then the snapshot and restore that Play / Stop do.
+// Last, a cliff: its texture has to run up the wall, not smear down it.
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand (ctest -L gpu).
 // ============================================================================
@@ -10,12 +11,15 @@
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
+#include "scene/Heightfield.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/TerrainEditing.h"
+#include "scene/TerrainSculpt.h"
 #include "scene/TransformSystem.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -43,6 +47,28 @@ namespace
     int Difference(const Pixel& a, const Pixel& b) { return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b); }
 
     void Print(const char* when, const Pixel& p) { std::printf("%-16s %3d %3d %3d\n", when, p.r, p.g, p.b); }
+
+    // How often the picture turns from light to dark or back, going down the middle half of its centre column.
+    int Bands(Renderer& renderer, RenderView& view)
+    {
+        std::vector<uint8_t> pixels;
+        RHI::ITexture* texture = view.GetTexture();
+        if (!texture || !renderer.GetDevice()->ReadTexture(texture, 0, 0, pixels) || pixels.empty()) return 0;
+        const uint32_t width = texture->GetWidth(), height = texture->GetHeight();
+        std::vector<int> column;
+        for (uint32_t y = height / 4; y < height * 3 / 4; ++y)
+        {
+            const size_t at = (static_cast<size_t>(y) * width + width / 2) * 4;
+            column.push_back(pixels[at] + pixels[at + 1] + pixels[at + 2]);
+        }
+        const auto [low, high] = std::minmax_element(column.begin(), column.end());
+        if (*high - *low < 90) return 0;                        // one flat colour: no bands
+        const int middle = (*low + *high) / 2;
+        int bands = 0;
+        for (size_t i = 1; i < column.size(); ++i)
+            if ((column[i] > middle) != (column[i - 1] > middle)) ++bands;
+        return bands;
+    }
 }
 
 int main()
@@ -161,6 +187,76 @@ int main()
         Print("rules applied", ruled);
         CHECK(Difference(ruled, grassOutside) > 40);
         CHECK(Difference(draw(kCentre), ruled) < 8);      // what was painted by hand is replaced
+    }
+
+    // cliffs: a texture keeps its size up a wall instead of being smeared down it. Striped ground, a 20 m wall that rises over 2 m,
+    // looked at head on: the stripes have to cross the wall. (Seen only from above, its texture coordinate would hardly change.)
+    {
+        std::vector<uint8_t> stripes(4 * 64 * 4, 255);                              // the lower half of the image black
+        for (size_t at = stripes.size() / 2; at < stripes.size(); ++at)
+            if (at % 4 != 3) stripes[at] = 0;
+        RHI::TextureDesc desc;
+        desc.type = RHI::TextureType::Texture2D;
+        desc.format = RHI::TextureFormat::RGBA8_UNORM;
+        desc.width = 4;
+        desc.height = 64;
+        desc.mipLevels = 1;
+        desc.initialData = stripes.data();
+        const std::shared_ptr<RHI::ITexture> striped = device->CreateTexture(desc);
+
+        // the wall faces -z, then +x (both towards the sun); the camera stands 25 m in front of it
+        const struct { const char* name; bool alongX; float cameraX, cameraZ, yaw; } walls[] = {
+            { "wall facing -z", false,  0.0f, -25.0f, 3.14159265f },
+            { "wall facing +x", true,  27.0f,   0.0f, 1.57079633f },
+        };
+        for (const auto& wall : walls)
+        {
+            Scene cliffs;
+            auto material = MaterialFactory::CreateTerrainMaterial("cliffs");
+            material->SetTexture(TerrainAlbedoSlot(0), striped);
+            material->SetTerrainTiling({ 8.0f, 8.0f, 8.0f, 8.0f }, { 8.0f, 8.0f, 8.0f, 8.0f });
+            Entity ground = SceneFactory::CreateTerrain(cliffs, device, "cliff", settings, material);
+            TerrainComponent& t = ground.Get<TerrainComponent>();
+            Heightfield& h = *t.heightfield;
+            for (uint32_t row = 0; row < h.Rows(); ++row)
+                for (uint32_t column = 0; column < h.Columns(); ++column)
+                {
+                    const float into = wall.alongX ? 2.0f - h.SampleX(column) : h.SampleZ(row);
+                    h.At(column, row) = 10.0f * std::clamp(into, 0.0f, 2.0f);
+                }
+            TerrainEditing::RebuildChunks(t, SampleRect{ 0, 0, h.Columns() - 1, h.Rows() - 1 }, device);
+            SceneFactory::CreateDirectionalLight(cliffs, "Sun", { -0.3f, -0.6f, 0.5f }, { 1.0f, 1.0f, 1.0f }, 3.0f);
+            TransformSystem::Update(cliffs);
+
+            camera->SetPosition({ wall.cameraX, 10.0f, wall.cameraZ });
+            camera->SetRotation({ 0.0f, wall.yaw, 0.0f });
+            camera->GetViewMatrix4X4();
+            camera->GetProjection4X4();
+            renderer.Render(*view, &cliffs, camera);
+            const int bands = Bands(renderer, *view);
+            renderer.Present();
+            std::printf("%-16s %d stripe edges up the wall\n", wall.name, bands);
+            CHECK(bands >= 2);
+
+            // a normal map up there is the right way up: bumps that face up catch more of the sun (which is above) than bumps that face down
+            material->SetTexture(TerrainAlbedoSlot(0), nullptr);
+            const auto litWith = [&](uint8_t green)
+            {
+                const uint8_t texel[4] = { 128, green, 218, 255 };
+                desc.width = desc.height = 1;
+                desc.initialData = texel;
+                material->SetTexture(TerrainNormalSlot(0), device->CreateTexture(desc));
+                renderer.Render(*view, &cliffs, camera);
+                const Pixel p = Sample(renderer, *view, kCentre);
+                renderer.Present();
+                return p;
+            };
+            const Pixel facingUp = litWith(218), facingDown = litWith(38);
+            std::printf("%-16s bumps facing up %d, down %d\n", wall.name, facingUp.g, facingDown.g);
+            CHECK(facingUp.g > facingDown.g + 15);
+            desc.width = 4;
+            desc.height = 64;
+        }
     }
 
     view.reset();
