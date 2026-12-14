@@ -79,7 +79,6 @@ namespace DXEngine
     // What building a terrain gives: the ground as data (gameplay asks it for heights, scatter places trees on it) and the chunk
     // meshes made from the same data. 'error' says why there is nothing when it could not be built.
     class FoliageMap;
-    struct FoliageModels;
 
     struct TerrainBuild
     {
@@ -90,9 +89,8 @@ namespace DXEngine
         std::shared_ptr<Splatmap>     splat;
         std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
         std::string                   error;
-        // What was scattered on the ground (null when nothing was) and, only then, the four models that draw it.
+        // What was scattered on the ground (null when nothing was).
         std::shared_ptr<FoliageMap>   foliage;
-        std::shared_ptr<const FoliageModels> foliageModels;
 
         bool ok() const { return heightfield != nullptr && !chunks.empty(); }
     };

@@ -12,7 +12,7 @@
 // ============================================================================
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
-#include "scene/foliage/TerrainFoliage.h"
+#include "scene/foliage/FoliageComponent.h"
 #include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainSettings.h"
 #include <DirectXMath.h>
@@ -344,13 +344,12 @@ namespace DXEngine
         bool paintFromRules = false;
         // The biome preset the layers last came from (TerrainBiomes), empty for none. Editing a layer does not change it.
         std::string biome;
-        // Rocks and plants scattered with the foliage brush (null = none), how the brush places each kind, and what draws them: the matrices
-        // (worked out from the map and the ground) and the four models. Shared with a duplicate and copied before the first stroke.
+        // The rocks and plants scattered on it (null = none): the terrain's data, versioned with the ground (a FoliageComponent on the same
+        // entity says what their types are and draws them). Shared with a duplicate and copied before the first stroke.
         std::shared_ptr<FoliageMap> foliage;
-        FoliageRules foliageRules = DefaultFoliageRules();
-        std::shared_ptr<FoliageCache> foliageCache;
-        std::shared_ptr<const FoliageModels> foliageModels;
-        std::array<std::shared_ptr<const FoliageModel>, kFoliageKinds> ownModels;     // foliageRules[k].model, loaded (null = built in)
+        // Where the ground was reshaped since the world systems last looked (x0, z0, x1, z1 in its own space): what stands there is placed
+        // again (FoliageSystem, which empties the list). Never saved.
+        std::vector<DirectX::XMFLOAT4> reshaped;
     };
 
     // ------------------------------------------------------------------

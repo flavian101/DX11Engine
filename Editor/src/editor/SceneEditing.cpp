@@ -59,6 +59,8 @@ namespace DXEngine
                 // swaps in new ones), and the copy's renderer still draws the same mesh as its terrain, so it is saved as a terrain too.
                 const bool hasTerrain = source.Has<TerrainComponent>();
                 const TerrainComponent terrain = hasTerrain ? source.Get<TerrainComponent>() : TerrainComponent{};
+                const bool hasFoliage = hasTerrain && source.Has<FoliageComponent>();
+                const FoliageComponent foliage = hasFoliage ? source.Get<FoliageComponent>() : FoliageComponent{};   // shares the cache until FoliageSystem gives it its own
                 const bool hasWater = source.Has<WaterComponent>();
                 const WaterComponent water = hasWater ? source.Get<WaterComponent>() : WaterComponent{};
                 RiverComponent river = source.Has<RiverComponent>() ? source.Get<RiverComponent>() : RiverComponent{};
@@ -76,6 +78,7 @@ namespace DXEngine
                 if (hasParticles) copy.Add<ParticleEmitterComponent>(particles);
                 if (isSkinned)   copy.Add<SkinnedMeshComponent>();
                 if (hasTerrain)  copy.Add<TerrainComponent>(terrain);
+                if (hasFoliage)  copy.Add<FoliageComponent>(foliage);
                 if (hasWater)    copy.Add<WaterComponent>(water);
                 if (hasRiver)    copy.Add<RiverComponent>(river);
                 if (hasLake)     copy.Add<LakeComponent>();

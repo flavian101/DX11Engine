@@ -342,7 +342,7 @@ namespace DXEngine
         using TerrainEditing::BrushAction;
         const bool shift = ImGui::GetIO().KeyShift;
         if (tools.cutting)    return BrushAction::Hole(tools.erase || shift);
-        if (tools.scattering) return BrushAction::Scatter(tools.foliage, tools.erase || shift);
+        if (tools.scattering) return BrushAction::Scatter(static_cast<uint16_t>(tools.foliage), tools.erase || shift);
         if (tools.painting)   return BrushAction::Paint(tools.layer);
         return BrushAction::Sculpt(tools.tool);
     }

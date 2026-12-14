@@ -100,9 +100,10 @@ int main()
     auto view = renderer.CreateView("test");
     view->SetSize(128, 128);
     constexpr uint32_t kCentre = 64, kOutside = 20;          // under the brush, and about 15 m from it
+    std::shared_ptr<const FoliageModels> shapes;             // the built-in rocks and plants, made on this GPU the first time
     const auto draw = [&](uint32_t column)
     {
-        FoliageSystem::Update(scene);                                   // (what WorldSystems does each frame)
+        FoliageSystem::Update(scene, shapes, device);                   // (what WorldSystems does each frame)
         renderer.Render(*view, &scene, camera);
         const Pixel p = Sample(renderer, *view, column);
         renderer.Present();
@@ -202,10 +203,11 @@ int main()
         CHECK(before.Take(scene, take).ok);
 
         const Pixel bare = draw(kCentre);
-        TerrainComponent& t = ground.Get<TerrainComponent>();
-        t.foliageRules[0].minScale = t.foliageRules[0].maxScale = 5.0f;          // boulders, so that one is under any pixel
-        t.foliageRules[0].spacing = 1.0f;
-        TerrainEditing::ScatterStroke rocks(scene, ground, FoliageKind::Rock, brush, false, device);
+        TerrainEditing::UseFoliage(ground);
+        FoliageRule& boulder = ground.Get<FoliageComponent>().types[0].rule;
+        boulder.minScale = boulder.maxScale = 5.0f;                              // boulders, so that one is under any pixel
+        boulder.spacing = 1.0f;
+        TerrainEditing::ScatterStroke rocks(scene, ground, 0, brush, false, device);
         for (int i = 0; i < 120; ++i) rocks.Move(0.0f, 0.0f, 1.0f / 30.0f);
         CHECK(rocks.Finish());
         const Pixel rocky = draw(kCentre);
@@ -219,12 +221,15 @@ int main()
         CHECK(scattered.Restore(scene, play).ok);
         TransformSystem::Update(scene);
         CHECK(Difference(draw(kCentre), rocky) < 8);
-        for (auto [id, component] : scene.Registry().view<TerrainComponent>().each())
+        size_t withFoliage = 0;
+        for (auto [id, component, foliage] : scene.Registry().view<TerrainComponent, FoliageComponent>().each())
         {
             CHECK(component.foliage && !component.foliage->Empty());
-            CHECK(component.foliageRules[0].maxScale == 5.0f);                   // the rules are saved with the scene
+            CHECK(foliage.types[0].rule.maxScale == 5.0f);                     // the rules are saved with the scene
+            ++withFoliage;
         }
 
+        CHECK(withFoliage == 1);
         EngineAssetBridge back(device, models, importer, log, root);
         CHECK(before.Restore(scene, back).ok);
         TransformSystem::Update(scene);

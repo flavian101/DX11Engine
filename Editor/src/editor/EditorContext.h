@@ -76,7 +76,7 @@ namespace DXEngine
             bool scattering = false;
             // The hole brush (cuts cells out of the ground, 'erase' or Shift fills them). Never on together with the other two.
             bool cutting = false;
-            FoliageKind foliage = FoliageKind::Grass;
+            uint32_t foliage = 0;           // the type: its index in the terrain's FoliageComponent
             bool erase = false;
             bool stroking = false;          // the left button is down on the ground with a brush (written by the viewport)
         } terrainTools;

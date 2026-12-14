@@ -118,10 +118,10 @@ namespace DXEngine
 
         // The terrain's foliage placed on its ground, as FoliageSystem::Update (WorldSystems) left it this frame. Null when it has none.
         // (Read only: the renderer never builds what it draws.)
-        const FoliageCache* PlacedFoliage(const TerrainComponent& terrain)
+        const FoliageCache* PlacedFoliage(const TerrainComponent& terrain, const FoliageComponent& foliage)
         {
-            if (!terrain.foliage || terrain.foliage->Empty() || !terrain.foliageModels) return nullptr;
-            return terrain.foliageCache.get();
+            if (!terrain.foliage || terrain.foliage->Empty() || !foliage.runtime.shapes) return nullptr;
+            return foliage.runtime.cache.get();
         }
 
         // The box around one tile of foliage, in the world: the tile and the heights under it, grown by how far a model reaches.
@@ -311,25 +311,27 @@ namespace DXEngine
             out.instances.push_back(InstanceGPU{ c.world });
         }
 
-        // ---- foliage: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each kind one
+        // ---- foliage: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each type one
         // instanced draw per part of its model (a pine's trunk and its needles draw the same instances).
-        for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+        for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
             if (!renderer.visible || renderer.mesh) continue;
-            const FoliageCache* placed = PlacedFoliage(terrain);
+            const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
-            for (uint32_t kind = 0; kind < kFoliageKinds; ++kind)
+            for (uint32_t type = 0; type < foliage.types.size(); ++type)
             {
-                const FoliageRule& rule = terrain.foliageRules[kind];
-                const FoliageModel* own = terrain.ownModels[kind].get();
-                const std::vector<FoliagePart>& parts = own ? own->parts : terrain.foliageModels->kinds[kind];
-                const float reach = (own ? own->radius : terrain.foliageModels->radius[kind]) * rule.maxScale;
+                const FoliageRule& rule = foliage.types[type].rule;
+                const FoliageModel* model = foliage.ModelOf(type);
+                if (!model) continue;
+                const std::vector<FoliagePart>& parts = model->parts;
+                const float reach = model->radius * rule.maxScale;
                 const uint32_t first = static_cast<uint32_t>(out.instances.size());
                 float nearest = rule.viewDistance;
                 for (const auto& [key, cell] : placed->cells)
                 {
-                    const std::vector<XMFLOAT4X4>& matrices = cell.matrices[kind];
+                    if (type >= cell.matrices.size()) continue;
+                    const std::vector<XMFLOAT4X4>& matrices = cell.matrices[type];
                     if (matrices.empty()) continue;
                     stats.objectsSubmitted += static_cast<uint32_t>(matrices.size());
                     const DirectX::BoundingBox box = FoliageBox(key, cell, reach, transform.world);
@@ -449,26 +451,27 @@ namespace DXEngine
             }
         }
 
-        // foliage: each instance of a kind that casts is a caster of its own (the planner merges neighbours in this list into instanced
+        // foliage: each instance of a type that casts is a caster of its own (the planner merges neighbours in this list into instanced
         // draws again, per shadow view), out to the distance it is drawn at
-        for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+        for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
             if (!renderer.visible || !renderer.castsShadows || renderer.mesh) continue;
-            const FoliageCache* placed = PlacedFoliage(terrain);
+            const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
-            for (uint32_t kind = 0; kind < kFoliageKinds; ++kind)
+            for (uint32_t type = 0; type < foliage.types.size(); ++type)
             {
-                const FoliageRule& rule = terrain.foliageRules[kind];
+                const FoliageRule& rule = foliage.types[type].rule;
+                const FoliageModel* model = foliage.ModelOf(type);
+                if (!model) continue;
                 if (!rule.castsShadows) continue;
-                const FoliageModel* own = terrain.ownModels[kind].get();
-                const std::vector<FoliagePart>& parts = own ? own->parts : terrain.foliageModels->kinds[kind];
-                const float radius = own ? own->radius : terrain.foliageModels->radius[kind];
+                const std::vector<FoliagePart>& parts = model->parts;
+                const float radius = model->radius;
                 for (const auto& [key, cell] : placed->cells)
                 {
-                    if (cell.matrices[kind].empty()) continue;
+                    if (type >= cell.matrices.size() || cell.matrices[type].empty()) continue;
                     if (camera && DistanceTo(FoliageBox(key, cell, radius * rule.maxScale, transform.world), camera->position) > rule.viewDistance) continue;
-                    for (const XMFLOAT4X4& local : cell.matrices[kind])
+                    for (const XMFLOAT4X4& local : cell.matrices[type])
                     {
                         CasterCandidate c;
                         XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));

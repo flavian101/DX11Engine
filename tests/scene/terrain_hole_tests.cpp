@@ -12,6 +12,7 @@
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainRaycast.h"
 #include "scene/TransformSystem.h"
+#include "scene/WorldSystems.h"
 #include <cstdio>
 #include <vector>
 
@@ -131,16 +132,18 @@ static void TestNothingGrowsInAHole()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    TerrainEditing::ScatterStroke rocks(scene, ground, FoliageKind::Rock, Brush(12.0f), false, nullptr);
+    TerrainEditing::UseFoliage(ground);
+    TerrainEditing::ScatterStroke rocks(scene, ground, 0, Brush(12.0f), false, nullptr);
     for (int i = 0; i < 100; ++i) rocks.Move(0.0f, 0.0f, 0.05f);
     CHECK(rocks.Finish());
     const size_t placed = t.foliage->Count();
     const auto drawn = [&]
     {
-        if (!t.foliageCache) t.foliageCache = std::make_shared<FoliageCache>();      // what FoliageSystem does each frame
-        t.foliageCache->Update(*t.foliage, *t.heightfield);
+        FoliageSystem::Update(scene);                                         // (what WorldSystems does each frame)
+        const FoliageCache* cache = ground.Get<FoliageComponent>().runtime.cache.get();
+        if (!cache) return size_t(0);
         size_t n = 0;
-        for (const auto& [key, cell] : t.foliageCache->cells)
+        for (const auto& [key, cell] : cache->cells)
             for (const auto& list : cell.matrices) n += list.size();
         return n;
     };
@@ -167,7 +170,7 @@ static void TestTheTerrainFileKeepsThem()
 
     Splatmap splat(70, 40, 1.0f);
     FoliageMap map;
-    map.Add(FoliageInstance{ 1.0f, 2.0f, 0.0f, 1.0f, FoliageKind::Rock });
+    map.Add(FoliageInstance{ 1.0f, 2.0f, 0.0f, 1.0f, 0 });
     for (const Splatmap* paint : { static_cast<const Splatmap*>(nullptr), static_cast<const Splatmap*>(&splat) })
         for (const FoliageMap* plants : { static_cast<const FoliageMap*>(nullptr), static_cast<const FoliageMap*>(&map) })
         {

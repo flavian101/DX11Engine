@@ -59,7 +59,6 @@ namespace DXEngine
             Entity entity = CreateMesh(scene, name, nullptr, std::move(material));
             TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks), built.splat, built.splatTextures });
             added.foliage = built.foliage;
-            added.foliageModels = built.foliageModels;
             const auto& look = entity.Get<MeshRendererComponent>().materials;
             if (!look.empty() && look[0] && look[0]->GetShadingModel() == ShadingModel::Terrain)     // texture layers: what the material shows
                 added.layers = TerrainLayers::FromMaterial(*look[0], TerrainLayerRules{}, {});
@@ -80,8 +79,7 @@ namespace DXEngine
             terrain->splat = build.splat;
             terrain->splatTextures = build.splatTextures;
             terrain->foliage = build.foliage;
-            terrain->foliageModels = build.foliageModels;
-            terrain->foliageCache.reset();                  // placed on the old ground
+            if (FoliageComponent* foliage = entity.TryGet<FoliageComponent>()) foliage->runtime.cache.reset();     // placed on the old ground
             return true;
         }
 

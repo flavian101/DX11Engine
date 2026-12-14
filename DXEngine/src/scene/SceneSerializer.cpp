@@ -17,6 +17,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
+#include <optional>
 
 namespace DXEngine
 {
@@ -279,21 +280,30 @@ namespace DXEngine
                 return list;
             }
 
-            Value FoliageRulesToJson(const FoliageRules& rules)
+            // A terrain's foliage: { "types": [ { "name": "Pine", "shape": "pine", "model": "...", "rule": { ... } } ] }. The rocks and plants
+            // themselves are the terrain's data (its .terrain file).
+            Value FoliageToJson(const FoliageComponent& foliage)
             {
-                const FoliageRules defaults = DefaultFoliageRules();
-                Value list = Value::MakeArray();
-                for (size_t i = 0; i < rules.size(); ++i)
+                Value types = Value::MakeArray();
+                for (const FoliageType& t : foliage.types)
                 {
-                    const FoliageRule& r = rules[i];
-                    if (r == defaults[i]) continue;
+                    const FoliageRule& r = t.rule;
+                    Value rule = Value::MakeObject();
+                    rule.Set("spacing", r.spacing).Set("minScale", r.minScale).Set("maxScale", r.maxScale).Set("maxSlope", r.maxSlope)
+                        .Set("lean", r.lean).Set("underWater", r.underWater);
+                    if (r.useMinHeight) rule.Set("minHeight", r.minHeight);
+                    if (r.useMaxHeight) rule.Set("maxHeight", r.maxHeight);
+                    if (r.layer >= 0) rule.Set("layer", static_cast<double>(r.layer));
+                    rule.Set("viewDistance", r.viewDistance).Set("castsShadows", r.castsShadows);
                     Value o = Value::MakeObject();
-                    o.Set("kind", static_cast<double>(i)).Set("spacing", r.spacing).Set("minScale", r.minScale).Set("maxScale", r.maxScale);
-                    o.Set("maxSlope", r.maxSlope).Set("viewDistance", r.viewDistance).Set("castsShadows", r.castsShadows);
-                    if (!r.model.empty()) o.Set("model", r.model);
-                    list.Push(std::move(o));
+                    o.Set("name", t.name).Set("shape", t.shape);
+                    if (!t.model.empty()) o.Set("model", t.model);
+                    o.Set("rule", std::move(rule));
+                    types.Push(std::move(o));
                 }
-                return list;
+                Value o = Value::MakeObject();
+                o.Set("types", std::move(types));
+                return o;
             }
 
             Value TerrainToJson(const TerrainSettings& s)
@@ -458,9 +468,9 @@ namespace DXEngine
                     if (!terrain->layers.empty()) t.Set("layers", TerrainLayersToJson(terrain->layers, ctx, who));
                     if (terrain->paintFromRules) t.Set("paintFromRules", true);
                     if (!terrain->biome.empty()) t.Set("biome", terrain->biome);
-                    if (terrain->foliageRules != DefaultFoliageRules()) t.Set("foliage", FoliageRulesToJson(terrain->foliageRules));
                     o.Set("terrain", std::move(t));
                 }
+                if (const FoliageComponent* foliage = terrain ? e.TryGet<FoliageComponent>() : nullptr) o.Set("foliage", FoliageToJson(*foliage));
 
                 // a body of water: its look and its shape; the mesh and materials are built from them and the ground
                 const WaterComponent* water = e.TryGet<WaterComponent>();
@@ -638,24 +648,72 @@ namespace DXEngine
                 return layers;
             }
 
-            void FoliageRulesFromJson(const Value& list, FoliageRules& rules, LoadContext& ctx, const std::string& who)
+            // The rule values a file has, over 'r' (what a key that is missing keeps).
+            void ReadFoliageRule(const Value& j, FoliageRule& r)
             {
+                r.spacing = j["spacing"].AsFloat(r.spacing);
+                r.minScale = j["minScale"].AsFloat(r.minScale);             r.maxScale = j["maxScale"].AsFloat(r.maxScale);
+                r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);             r.lean = j["lean"].AsFloat(r.lean);
+                r.underWater = j["underWater"].AsBool(r.underWater);
+                r.useMinHeight = j.Has("minHeight");                        r.minHeight = j["minHeight"].AsFloat(r.minHeight);
+                r.useMaxHeight = j.Has("maxHeight");                        r.maxHeight = j["maxHeight"].AsFloat(r.maxHeight);
+                r.layer = j["layer"].AsInt(r.layer);
+                r.viewDistance = j["viewDistance"].AsFloat(r.viewDistance);
+                r.castsShadows = j["castsShadows"].AsBool(r.castsShadows);
+                r.Sanitize();
+            }
+
+            std::vector<FoliageType> FoliageTypesFromJson(const Value& list, LoadContext& ctx, const std::string& who)
+            {
+                std::vector<FoliageType> types;
+                for (size_t i = 0; i < list.Size(); ++i)
+                {
+                    if (types.size() == FoliageTypes::kMaxTypes) { ctx.warnings.push_back(who + ": more foliage types than a terrain can have, the rest were dropped"); break; }
+                    const Value& j = list.At(i);
+                    const std::string shape = j["shape"].AsString();
+                    if (!shape.empty() && !FoliageTypes::IsShape(shape)) ctx.warnings.push_back(who + ": the foliage shape '" + shape + "' is not one, a bush is drawn");
+                    FoliageType t = FoliageTypes::Builtin(shape);        // the shape's own rule is what a missing key keeps
+                    if (j["name"].IsString()) t.name = j["name"].AsString();
+                    t.model = j["model"].AsString();
+                    ReadFoliageRule(j["rule"], t.rule);
+                    types.push_back(std::move(t));
+                }
+                FoliageTypes::Sanitize(types);
+                return types;
+            }
+
+            // The older form, before foliage types were open: the four built-in kinds, and a list of { "kind": k, ... } for the ones whose rule
+            // (or model) somebody changed. They become the four built-in types, in the same order, so the rocks and plants keep their type.
+            std::vector<FoliageType> OlderFoliageTypes(const Value& list, LoadContext& ctx, const std::string& who)
+            {
+                std::vector<FoliageType> types = FoliageTypes::Builtins();
                 for (size_t i = 0; i < list.Size(); ++i)
                 {
                     const Value& j = list.At(i);
                     const int kind = j["kind"].AsInt(-1);
-                    if (kind < 0 || kind >= static_cast<int>(rules.size()))
+                    if (kind < 0 || kind >= static_cast<int>(types.size()))
                     {
                         ctx.warnings.push_back(who + ": a foliage rule names no kind, it was dropped");
                         continue;
                     }
-                    FoliageRule& r = rules[static_cast<size_t>(kind)];
-                    r.spacing = j["spacing"].AsFloat(r.spacing);
-                    r.minScale = j["minScale"].AsFloat(r.minScale);             r.maxScale = j["maxScale"].AsFloat(r.maxScale);
-                    r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);             r.viewDistance = j["viewDistance"].AsFloat(r.viewDistance);
-                    r.castsShadows = j["castsShadows"].AsBool(r.castsShadows);
-                    r.model = j["model"].AsString();
-                    r.Sanitize();
+                    FoliageType& t = types[static_cast<size_t>(kind)];
+                    ReadFoliageRule(j, t.rule);
+                    t.model = j["model"].AsString();
+                }
+                return types;
+            }
+
+            // Each type's own model, loaded through the bridge (one that cannot be is drawn as its shape, and said so).
+            void LoadFoliageModels(FoliageComponent& foliage, LoadContext& ctx, const std::string& who)
+            {
+                foliage.runtime.models.assign(foliage.types.size(), nullptr);
+                for (size_t i = 0; i < foliage.types.size(); ++i)
+                {
+                    const std::string& path = foliage.types[i].model;
+                    if (path.empty()) continue;
+                    if (const std::shared_ptr<ModelAsset> asset = ctx.bridge.ResolveModel(path))
+                        foliage.runtime.models[i] = FoliageModelFrom(*asset, foliage.types[i].shape);
+                    if (!foliage.runtime.models[i]) ctx.warnings.push_back(who + ": the model '" + path + "' could not be scattered, the built-in one is used");
                 }
             }
 
@@ -857,7 +915,6 @@ namespace DXEngine
                     else TerrainRulesFromJson(j["terrain"]["rules"], olderRules, ctx, who);
                     t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
                     t.biome = j["terrain"]["biome"].AsString();
-                    FoliageRulesFromJson(j["terrain"]["foliage"], t.foliageRules, ctx, who);
                     const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
                     if (!built.ok())
                         ctx.warnings.push_back(who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "), it has no terrain");
@@ -868,17 +925,22 @@ namespace DXEngine
                         t.splat = built.splat;
                         t.splatTextures = built.splatTextures;
                         t.foliage = built.foliage;
-                        t.foliageModels = built.foliageModels;
-                        for (uint32_t k = 0; k < kFoliageKinds; ++k)
-                        {
-                            const std::string& path = t.foliageRules[k].model;
-                            if (path.empty()) continue;
-                            if (const std::shared_ptr<ModelAsset> asset = ctx.bridge.ResolveModel(path))
-                                t.ownModels[k] = FoliageModelFrom(*asset, static_cast<FoliageKind>(k));
-                            if (!t.ownModels[k]) ctx.warnings.push_back(who + ": the model '" + path + "' could not be scattered, the built-in one is used");
-                        }
                         terrainBuilt = true;
+                        const bool plants = t.foliage && !t.foliage->Empty();
                         e.Add<TerrainComponent>(std::move(t));
+
+                        // ---- its foliage: the types (the rocks and plants came with the ground). A file from before types were open
+                        // had the four built-in kinds on every terrain: one with plants, or with a kind's rule changed, gets them as types.
+                        std::optional<FoliageComponent> foliage;
+                        if (j["foliage"].IsObject())
+                            foliage.emplace().types = FoliageTypesFromJson(j["foliage"]["types"], ctx, who);
+                        else if (plants || j["terrain"]["foliage"].Size() > 0)
+                            foliage.emplace().types = OlderFoliageTypes(j["terrain"]["foliage"], ctx, who);
+                        if (foliage)
+                        {
+                            LoadFoliageModels(*foliage, ctx, who);
+                            e.Add<FoliageComponent>(std::move(*foliage));
+                        }
                     }
                 }
 

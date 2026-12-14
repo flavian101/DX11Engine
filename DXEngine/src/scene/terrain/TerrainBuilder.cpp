@@ -3,7 +3,7 @@
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainSplatGpu.h"
 #include "scene/terrain/Heightfield.h"
-#include "scene/foliage/FoliageModels.h"
+#include "scene/foliage/TerrainFoliage.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/texture/ImageDecode.h"
 #include <algorithm>
@@ -385,13 +385,6 @@ namespace DXEngine::TerrainBuilder
             result.splat.reset();                                  // not this ground's grid: never trust it
         result.chunks = MeshesFor(*result.heightfield, clean, previous, device);
         if (result.chunks.empty()) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); result.splat.reset(); return result; }
-        if (result.foliage)
-        {
-            if (previous)
-                for (const TerrainPrevious& p : *previous)
-                    if (p.built.foliageModels) { result.foliageModels = p.built.foliageModels; break; }      // they are all the same four
-            if (!result.foliageModels) result.foliageModels = CreateFoliageModels(device);
-        }
         if (result.splat)
         {
             if (previous)

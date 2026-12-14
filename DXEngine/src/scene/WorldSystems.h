@@ -6,13 +6,16 @@
 namespace DXEngine
 {
     class Scene;
+    struct FoliageModels;
     namespace RHI { class IGraphicsDevice; }
 
-    // The foliage of every terrain placed on its ground: the instance matrices per tile (FoliageCache), worked out again only for the tiles
-    // that changed. The renderer reads them; it never builds them.
+    // The foliage of every terrain that has a FoliageComponent, placed on its ground: the instance matrices per tile and type (FoliageCache),
+    // worked out again only for the tiles that changed. The renderer reads them; it never builds them. 'shapes' are the built-in models every
+    // foliage draws its types without a model of their own with: made from 'device' the first time they are needed, and kept by the caller.
     namespace FoliageSystem
     {
-        void Update(Scene& scene);
+        void Update(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        void Update(Scene& scene);          // without a GPU (tests, tools): the shapes have their triangles only
     }
 
     // ==================================================================
@@ -42,6 +45,7 @@ namespace DXEngine
     private:
         TerrainSeams m_Seams;
         WaterBodies  m_Water;
+        std::shared_ptr<const FoliageModels> m_FoliageShapes;
         bool m_Shaping = false;
     };
 }

@@ -75,12 +75,29 @@ namespace DXEngine
         // height are scaled to, so that their bands lie at the same level on both sides of a join.
         void HeightRange(Scene& scene, Entity terrain, float& lowest, float& highest);
 
-        // Scatter 'asset' (imported from 'path') as this kind of plant from now on, what is there already included; an empty path
-        // goes back to the built-in one. False, and nothing changed, when the model has nothing that can be scattered.
-        bool SetFoliageModel(Entity terrain, FoliageKind kind, const std::string& path, const ModelAsset* asset);
+        // ---- foliage (the terrain's FoliageComponent: its types; the rocks and plants are the terrain's data, versioned with the ground)
 
-        // Takes every rock or plant of one kind off the terrain, as one new revision. False when there was none.
-        bool ClearFoliage(Entity terrain, FoliageKind kind);
+        // The terrain gets foliage: a FoliageComponent with the built-in four types (rock, pine, bush, grass) when it has none. True when
+        // it was added; false when it had one already or the entity is no terrain.
+        bool UseFoliage(Entity terrain);
+
+        // Adds a type at the end of the list (UseFoliage first). Its index, or -1 when the list is full or the entity is no terrain.
+        int AddFoliageType(Entity terrain, const FoliageType& type);
+
+        // Takes type 'index' out of the list: its rocks or plants go too (a new revision, one undo step), and the types after it move down
+        // one place. False when there is no such type.
+        bool RemoveFoliageType(Entity terrain, uint32_t index);
+
+        // Scatter 'asset' (imported from 'path') as type 'index' from now on, what is there already included; an empty path goes back to
+        // its built-in shape. False, and nothing changed, when the model has nothing that can be scattered (or there is no such type).
+        bool SetFoliageModel(Entity terrain, uint32_t index, const std::string& path, const ModelAsset* asset);
+
+        // Takes every rock or plant of one type off the terrain, as one new revision. False when there was none.
+        bool ClearFoliage(Entity terrain, uint32_t index);
+
+        // Fills the whole terrain with type 'index' by its rule (FoliageFill: up to its spacing, where its rule lets it stand, not under
+        // water unless the rule says so), as one new revision. How many were added (0: nothing changed).
+        size_t FillFoliage(Scene& scene, Entity terrain, uint32_t index, uint32_t seed = 1);
 
         // The ground of 'terrain' changed inside 'changed' by other means than a brush stroke: its meshes, its next revision (one
         // undo step) and its paint, where that follows the rules.
@@ -112,18 +129,18 @@ namespace DXEngine
             Kind        kind = Kind::Sculpt;
             TerrainTool tool = TerrainTool::Raise;       // Sculpt
             uint32_t    layer = 0;                       // Paint
-            FoliageKind foliage = FoliageKind::Grass;    // Foliage
+            uint16_t    foliage = 0;                     // Foliage: the type (its index in the FoliageComponent)
             bool        erase = false;                   // Foliage: take away; Hole: fill back
 
             static BrushAction Sculpt(TerrainTool t)          { BrushAction a; a.kind = Kind::Sculpt; a.tool = t; return a; }
             static BrushAction Paint(uint32_t layer)          { BrushAction a; a.kind = Kind::Paint; a.layer = layer; return a; }
-            static BrushAction Scatter(FoliageKind k, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = k; a.erase = e; return a; }
+            static BrushAction Scatter(uint16_t type, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = type; a.erase = e; return a; }
             static BrushAction Hole(bool fill)                { BrushAction a; a.kind = Kind::Hole; a.erase = fill; return a; }
         };
 
         // Begins a stroke of 'action' on 'terrain' at (startX, startZ) (its own space). A sculpt stroke also works over the joined neighbours
-        // (SeamStroke); painting first gives the terrain texture layers (UseLayers), and 'materialChanged' then says so (the scene changed
-        // even if the stroke paints nothing). Null when there is nothing to edit.
+        // (SeamStroke); painting first gives the terrain texture layers (UseLayers), foliage a FoliageComponent (UseFoliage), and
+        // 'materialChanged' then says so (the scene changed even if the stroke paints nothing). Null when there is nothing to edit.
         std::unique_ptr<ITerrainStroke> BeginStroke(Scene& scene, Entity terrain, const BrushAction& action, const TerrainBrush& brush,
                                                     float startX, float startZ, const std::shared_ptr<RHI::IGraphicsDevice>& device,
                                                     bool* materialChanged = nullptr);
@@ -197,12 +214,12 @@ namespace DXEngine
         // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
         // follows as the mouse moves, and Finish keeps both in the one revision.
 
-        // A stroke of the FOLIAGE brush: the same life again. It scatters one kind of rock or plant under the brush, by the terrain's rule
-        // for that kind, or with 'erase' takes that kind away. One stroke is one undo step.
+        // A stroke of the FOLIAGE brush: the same life again. It scatters one type of rock or plant under the brush, by that type's rule
+        // (FoliageComponent), or with 'erase' takes that type away. One stroke is one undo step.
         class ScatterStroke : public ITerrainStroke
         {
         public:
-            ScatterStroke(Scene& scene, Entity terrain, FoliageKind kind, const TerrainBrush& brush, bool erase,
+            ScatterStroke(Scene& scene, Entity terrain, uint16_t type, const TerrainBrush& brush, bool erase,
                           const std::shared_ptr<RHI::IGraphicsDevice>& device);
             ~ScatterStroke();
 

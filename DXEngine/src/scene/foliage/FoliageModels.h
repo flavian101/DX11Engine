@@ -1,6 +1,9 @@
 #pragma once
 #include "scene/foliage/TerrainFoliage.h"
+#include <map>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace DXEngine
@@ -10,9 +13,10 @@ namespace DXEngine
     class ModelAsset;
     namespace RHI { class IGraphicsDevice; }
 
-    // The rock, pine, bush and grass tuft the foliage brush scatters: made here from triangles, so a new project needs no asset.
-    // Each stands with its foot at y = 0 (a little below, so it does not float on a slope). A kind is one or more parts, a part
-    // being a mesh with one material (a pine is a trunk and its needles), and every part of an instance has the same matrix.
+    // The rock, pine, bush and grass tuft (FoliageTypes::kShapes) a foliage type draws when it has no model of its own: made here from
+    // triangles, so a new project needs no asset. Each stands with its foot at y = 0 (a little below, so it does not float on a slope).
+    // A model is one or more parts, a part being a mesh with one material (a pine is a trunk and its needles), and every part of an
+    // instance has the same matrix.
     struct FoliagePart
     {
         std::shared_ptr<Mesh> mesh;
@@ -22,24 +26,25 @@ namespace DXEngine
         bool moved = false;              // 'local' is not the identity: the part needs matrices of its own
     };
 
-    // One kind's model when it is not the built-in one.
+    // What one foliage type draws.
     struct FoliageModel
     {
         std::vector<FoliagePart> parts;
         float radius = 0.0f;             // of a sphere around the foot that holds it, at scale 1
         float height = 0.0f;             // metres at scale 1, after 'fitted'
-        float fitted = 1.0f;             // not 1: the file's units were far off for this kind (centimetres ...) and it was resized
+        float fitted = 1.0f;             // not 1: the file's units were far off for its shape (centimetres ...) and it was resized
     };
 
+    // The built-in models, by shape name ("rock" ...).
     struct FoliageModels
     {
-        std::array<std::vector<FoliagePart>, kFoliageKinds> kinds;
-        std::array<float, kFoliageKinds> radius{};      // of a sphere around the foot that holds the whole model, at scale 1
+        std::map<std::string, std::shared_ptr<const FoliageModel>, std::less<>> shapes;
+        const FoliageModel* Shape(std::string_view shape) const;      // a bush for a name that is not a shape
     };
 
-    // An imported model standing on its foot, ready to be scattered as 'kind'. Null when it has nothing that can be: no meshes,
-    // or only animated (skinned) ones.
-    std::shared_ptr<const FoliageModel> FoliageModelFrom(const ModelAsset& asset, FoliageKind kind);
+    // An imported model standing on its foot, ready to be scattered in place of 'shape' (a model far off that shape's size is brought
+    // to it). Null when it has nothing that can be: no meshes, or only animated (skinned) ones.
+    std::shared_ptr<const FoliageModel> FoliageModelFrom(const ModelAsset& asset, std::string_view shape);
 
     // 'device' may be null (tests): the meshes then have their triangles but nothing on a GPU.
     std::shared_ptr<const FoliageModels> CreateFoliageModels(const std::shared_ptr<RHI::IGraphicsDevice>& device);

@@ -12,7 +12,7 @@ namespace DXEngine
     {
         constexpr uint32_t kMagic = 0x52545844u;                 // "DXTR" read as bytes
         constexpr size_t   kHeaderBytes = 24;                    // magic, version, revision, columns, rows, spacing
-        constexpr size_t   kInstanceBytes = 20;                  // x, z, yaw, scale, kind
+        constexpr size_t   kInstanceBytes = 20;                  // x, z, yaw, scale, type (its index in the foliage types; 0..3 = the built-in four)
         // one bit per cell, row by row, the first cell in the lowest bit of the first byte
         size_t HoleBytes(uint32_t columns, uint32_t rows) { return (static_cast<size_t>(columns - 1) * (rows - 1) + 7) / 8; }
 
@@ -90,7 +90,7 @@ namespace DXEngine
                     for (const FoliageInstance& i : *tile)
                     {
                         PutF32(out, i.x); PutF32(out, i.z); PutF32(out, i.yaw); PutF32(out, i.scale);
-                        PutU32(out, static_cast<uint32_t>(i.kind));
+                        PutU32(out, static_cast<uint32_t>(i.type));
                     }
             }
             return out;
@@ -159,10 +159,11 @@ namespace DXEngine
                 const uint8_t* q = bytes.data() + foliageAt + 4;
                 for (uint32_t i = 0; i < instances; ++i, q += kInstanceBytes)
                 {
-                    FoliageInstance instance{ GetF32(q), GetF32(q + 4), GetF32(q + 8), GetF32(q + 12), static_cast<FoliageKind>(GetU32(q + 16)) };
+                    const uint32_t type = GetU32(q + 16);
+                    FoliageInstance instance{ GetF32(q), GetF32(q + 4), GetF32(q + 8), GetF32(q + 12), static_cast<uint16_t>(type) };
                     // only what makes sense on this ground: a corrupt number must not reach a matrix
                     if (!(std::fabs(instance.x) <= halfWidth) || !(std::fabs(instance.z) <= halfDepth) || !std::isfinite(instance.yaw)
-                        || !(instance.scale > 0.0f && instance.scale <= 100.0f) || static_cast<uint32_t>(instance.kind) >= kFoliageKinds)
+                        || !(instance.scale > 0.0f && instance.scale <= 100.0f) || type >= FoliageTypes::kMaxTypes)
                         continue;
                     foliage->Add(instance);
                 }

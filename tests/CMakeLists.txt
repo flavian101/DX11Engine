@@ -60,7 +60,6 @@ dx_add_test(scene/scene_tests)                  # entities, hierarchy links, tra
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
-dx_add_test(scene/terrain_scatter_tests)        # where trees go: slope, spacing, margin, same seed = same points
 dx_add_test(scene/terrain_tests)                # terrain settings -> ground: noise, 16-bit heightmaps (raw + PNG), limits, errors
 dx_add_test(scene/terrain_chunks_tests)         # a height grid cut into chunks: every cell in one chunk, shared borders, tight height ranges
 dx_add_test(scene/terrain_chunk_mesh_tests)     # one mesh per chunk: same vertices as the whole, identical shared borders, together the single mesh
@@ -70,7 +69,7 @@ dx_add_test(scene/terrain_splat_tests)          # texture layers: tiled paint we
 dx_add_test(scene/terrain_hole_tests)           # cells cut out of the ground: meshes, picking, plants, undo versions, the .terrain file
 dx_add_test(scene/terrain_query_tests)          # the ground of the whole scene: rays and heights over every terrain, any transform, holes
 dx_add_test(scene/terrain_stitch_tests)        # terrains side by side: neighbours, closing the joins, the slope across them, sculpting over two
-dx_add_test(scene/terrain_foliage_tests)        # rocks and plants scattered with a brush: spacing, undo versions, the .terrain file, instanced draws
+dx_add_test(scene/terrain_foliage_tests)        # foliage types, the brush and the fill: spacing, rules, undo versions, the .terrain file, instanced draws
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene

@@ -533,7 +533,7 @@ needs the one before it):
 
 ### Terrain and world building (its own series, T1 to T4)
 
-**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 and 2 done, tested without a screen):
+**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 to 3 done, tested without a screen):
 * Folders: `scene/terrain/` (the ground, its data, sculpting, paint, layers, joins), `scene/water/`, `scene/foliage/`.
 * `TerrainQuery` is the one way to ask about the ground: `Raycast` (nearest terrain, any transform; a filter keeps a brush on the terrains it may
   touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
@@ -550,7 +550,13 @@ needs the one before it):
   images. A biome preset gives a layer list (`TerrainBiomes::Layers`). Scenes save `"layers"` on the terrain and leave those fields out of the
   material; a scene from before (layers in the material, rules as `{ "layer": i }`) is read into layers (`TerrainLayers::FromMaterial`) and saved
   in the new form. Tests: `terrain_edit_tests` (layers are data), `scene_serializer_tests` (terrain layers from an older scene), `terrain_biome_tests`.
-* Next phases: foliage as its own component with any number of types, editor modes (Select / Landscape / Foliage / Water) and an Inspector
+* Foliage is its own component (`FoliageComponent`, `scene/foliage/FoliageComponent.h`) on a terrain entity: an open list of
+  `FoliageType` (name, built-in shape, optional model, rule: spacing, scale, slope, lean, under water, lowest / highest height, paint layer,
+  draw distance, shadows). The instances stay in the terrain's data (`.terrain`, one type number each; an older file's four kinds are the
+  four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
+  button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
+  `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
+* Next phases: editor modes (Select / Landscape / Foliage / Water) and an Inspector
   built from a component registry.
 
 The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:

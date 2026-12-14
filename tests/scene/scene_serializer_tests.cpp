@@ -2,6 +2,7 @@
 #include "assets/model/ModelAsset.h"
 #include "particles/ParticleDemoEffects.h"
 #include "scene/Scene.h"
+#include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <set>
 
@@ -1434,6 +1436,73 @@ static void TestOlderTerrainLayersAreRead()
     CHECK(t2 && t2->layers == t->layers);
 }
 
+// Before foliage types were open, every terrain had the four built-in kinds, and the scene kept the rules somebody changed on the terrain
+// ("terrain": { "foliage": [ { "kind": 1, ... } ] }). Such a terrain gets a FoliageComponent with the four built-in types and those rules;
+// one that changed nothing and has no plants gets none. Saved again, it is the new form only.
+static void TestOlderFoliageRulesAreRead()
+{
+    FakeBridge bridge;
+    const char* text = R"({
+      "format": "dxengine.scene", "version": 1,
+      "entities": [
+        { "id": "00000000000000c1", "name": "old ground",
+          "terrain": { "source": "noise", "columns": 33, "rows": 33, "spacing": 1, "amplitude": 0,
+                       "foliage": [ { "kind": 1, "spacing": 7, "minScale": 0.5, "maxScale": 2, "maxSlope": 20, "viewDistance": 900, "castsShadows": false } ] } },
+        { "id": "00000000000000c2", "name": "bare ground",
+          "terrain": { "source": "noise", "columns": 33, "rows": 33, "spacing": 1, "amplitude": 0 } }
+      ]
+    })";
+    Scene scene;
+    const auto r = Load(text, scene, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    Entity e = scene.FindByUuid(Uuid{ 0xc1 });
+    const FoliageComponent* f = e ? e.TryGet<FoliageComponent>() : nullptr;
+    CHECK(f && f->types.size() == 4);
+    if (!f || f->types.size() != 4) return;
+    CHECK(f->types[0] == FoliageTypes::Builtins()[0] && f->types[2] == FoliageTypes::Builtins()[2]);
+    const FoliageRule& pine = f->types[1].rule;
+    CHECK(f->types[1].name == "Pine" && pine.spacing == 7.0f && pine.minScale == 0.5f && pine.maxScale == 2.0f && pine.maxSlope == 20.0f);
+    CHECK(pine.viewDistance == 900.0f && !pine.castsShadows && pine.lean == FoliageTypes::Builtins()[1].rule.lean);
+    CHECK(!scene.FindByUuid(Uuid{ 0xc2 }).Has<FoliageComponent>());
+
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(CountOf(saved.text, "\"foliage\"") == 1 && CountOf(saved.text, "\"kind\"") == 0 && CountOf(saved.text, "\"types\"") == 1);
+    Scene again;
+    CHECK(Load(saved.text, again, bridge).ok);
+    CHECK(SameText(saved.text, SceneSerializer::Save(again, bridge).text));
+    const FoliageComponent* f2 = again.FindByUuid(Uuid{ 0xc1 }).TryGet<FoliageComponent>();
+    CHECK(f2 && f2->types == f->types);
+}
+
+// The new form: a type of its own (its name, its shape and every rule) comes back as it was; a shape that is not one is drawn as a bush.
+static void TestFoliageTypesAreSaved()
+{
+    FakeBridge bridge;
+    Scene scene;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(33, 33, 1.0f), MaterialFactory::CreateLitMaterial("g"));
+    FoliageType fern = FoliageTypes::Builtin("grass");
+    fern.name = "Fern";
+    fern.rule.layer = 2; fern.rule.useMaxHeight = true; fern.rule.maxHeight = 12.0f; fern.rule.lean = 0.25f; fern.rule.underWater = true;
+    CHECK(TerrainEditing::AddFoliageType(ground, fern) == 4);
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    Scene again;
+    CHECK(Load(saved.text, again, bridge).ok);
+    const FoliageComponent* f = nullptr;
+    for (auto [id, foliage] : again.Registry().view<FoliageComponent>().each()) f = &foliage;
+    CHECK(f && f->types == ground.Get<FoliageComponent>().types);
+
+    std::string odd = saved.text;
+    const size_t at = odd.find("\"shape\": \"grass\"", odd.find("Fern"));
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    odd.replace(at, std::strlen("\"shape\": \"grass\""), "\"shape\": \"cactus\"");
+    Scene third;
+    const auto r = Load(odd, third, bridge);
+    CHECK(r.ok && r.warnings.size() == 1);
+    for (auto [id, foliage] : third.Registry().view<FoliageComponent>().each()) CHECK(foliage.types[4].shape == "bush" && foliage.types[4].name == "Fern");
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -1476,6 +1545,8 @@ int main()
         { "sculpted terrain: store, revisions, file",     TestSculptedTerrainRoundTrips },
         { "painted terrain: layers, weights, material",   TestPaintedTerrainRoundTrips },
         { "terrain layers from an older scene",          TestOlderTerrainLayersAreRead },
+        { "foliage rules from an older scene",           TestOlderFoliageRulesAreRead },
+        { "foliage types are saved",                     TestFoliageTypesAreSaved },
     };
     for (const Test& t : tests)
     {

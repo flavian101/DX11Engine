@@ -21,7 +21,7 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Heightfield.h"
-#include "scene/terrain/TerrainScatter.h"
+#include "scene/terrain/TerrainEditing.h"
 #include "scene/ScenePicking.h"
 #include "scene/AnimationSystem.h"
 #include "scene/ParticleSystem.h"

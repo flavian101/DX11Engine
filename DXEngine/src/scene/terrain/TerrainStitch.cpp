@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 
 namespace DXEngine
 {
@@ -356,8 +357,9 @@ namespace DXEngine
             if (look && !look->materials.empty() && look->materials[0] && look->materials[0]->GetShadingModel() == ShadingModel::Terrain)
                 material->CopyValuesFrom(*look->materials[0]);
             const std::vector<TerrainLayer> layers = source.terrain->layers;
-            const FoliageRules foliageRules = source.terrain->foliageRules;
-            const auto ownModels = source.terrain->ownModels;
+            const FoliageComponent* plants = terrain.TryGet<FoliageComponent>();       // the same foliage types (and models), no plants yet
+            std::optional<FoliageComponent> foliage;
+            if (plants) { foliage.emplace(); foliage->types = plants->types; foliage->runtime.models = plants->runtime.models; }
             const std::string biome = source.terrain->biome;
 
             Entity made = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, material);      // (adds components: 'source.terrain' may move)
@@ -368,8 +370,7 @@ namespace DXEngine
                 made.Get<TerrainComponent>().layers = layers;
                 TerrainLayers::SyncMaterial(layers, *material);
             }
-            made.Get<TerrainComponent>().foliageRules = foliageRules;
-            made.Get<TerrainComponent>().ownModels = ownModels;
+            if (foliage) made.Add<FoliageComponent>(std::move(*foliage));
             made.Get<TerrainComponent>().biome = biome;
             const Heightfield& shape = *made.Get<TerrainComponent>().heightfield;
             made.Get<TransformComponent>().position = { wanted.x0 + shape.Width() * 0.5f, source.y, wanted.z0 + shape.Depth() * 0.5f };

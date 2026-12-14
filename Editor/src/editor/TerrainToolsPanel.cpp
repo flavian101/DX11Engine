@@ -191,23 +191,29 @@ namespace DXEngine
 
             const char* g_ModelProblem = nullptr;       // why the last model chosen for scattering was not taken
 
-            // Which model one kind of plant is, on the selected terrain and those joined to it. True when it changed.
-            bool FoliageModelRow(EditorContext& ctx, Entity selected, FoliageKind kind)
+            // Which model one foliage type draws, on the selected terrain and the terrains joined to it that have the same type (by name at
+            // that place in their list). True when it changed.
+            bool FoliageModelRow(EditorContext& ctx, Entity selected, uint32_t index)
             {
-                const TerrainComponent& t = selected.Get<TerrainComponent>();
-                const size_t k = static_cast<size_t>(kind);
-                const std::string current = t.foliageRules[k].model;
-                const std::string shown = current.empty() ? "Built in" : current.substr(current.find_last_of("/\\") + 1);
+                const FoliageComponent& f = selected.Get<FoliageComponent>();
+                const FoliageType& type = f.types[index];
+                const std::string current = type.model;
+                const std::string shown = current.empty() ? "Built in (" + type.shape + ")" : current.substr(current.find_last_of("/\\") + 1);
                 PropertyGrid::Label("Model");
                 ImGui::TextUnformatted(shown.c_str());
-                if (const FoliageModel* own = t.ownModels[k].get())
+                if (const FoliageModel* own = index < f.runtime.models.size() ? f.runtime.models[index].get() : nullptr)
                     ImGui::TextDisabled(own->fitted == 1.0f ? "%.2f m tall at 1 x" : "%.2f m tall at 1 x (resized to fit)", own->height);
 
+                const std::string name = type.name;
                 const auto use = [&](const std::string& path, const ModelAsset* asset)
                 {
                     bool any = false;
                     for (const Entity terrain : ctx.scene ? TerrainStitch::Connected(*ctx.scene, selected) : std::vector<Entity>{ selected })
-                        any |= TerrainEditing::SetFoliageModel(terrain, kind, path, asset);
+                    {
+                        const FoliageComponent* other = terrain.TryGet<FoliageComponent>();
+                        if (other && index < other->types.size() && other->types[index].name == name)
+                            any |= TerrainEditing::SetFoliageModel(terrain, index, path, asset);
+                    }
                     if (any) ctx.MarkEdited();
                     return any;
                 };
@@ -501,44 +507,108 @@ namespace DXEngine
             if (PropertyGrid::Section("Rocks and plants"))
             {
                 TerrainComponent& t = selected.Get<TerrainComponent>();
-                for (uint32_t i = 0; i < kFoliageKinds; ++i)
+                if (!selected.Has<FoliageComponent>())
                 {
-                    const FoliageKind kind = static_cast<FoliageKind>(i);
-                    const bool chosen = tools.foliage == kind;
-                    ImGui::PushID(static_cast<int>(i));
-                    char label[64];
-                    std::snprintf(label, sizeof(label), "%s   (%zu placed)", FoliageName(kind), t.foliage ? t.foliage->Count(kind) : 0);
-                    if (ImGui::Selectable(label, chosen))
+                    PropertyGrid::Note("Foliage lets you scatter rocks, trees, bushes and grass on this terrain, by brush or over all of it.");
+                    if (ImGui::Button("Add foliage", ImVec2(-FLT_MIN, 0)) && TerrainEditing::UseFoliage(selected)) { ctx.MarkEdited(); changedScene = true; }
+                }
+                else
+                {
+                    FoliageComponent& f = selected.Get<FoliageComponent>();
+                    tools.foliage = f.types.empty() ? 0u : std::min<uint32_t>(tools.foliage, static_cast<uint32_t>(f.types.size()) - 1);
+                    int removeType = -1;
+                    for (uint32_t i = 0; i < f.types.size(); ++i)
                     {
-                        tools.foliage = kind;
-                        tools.scattering = true;                 // choosing one is choosing to scatter it
-                        tools.painting = tools.cutting = false;
+                        const uint16_t type = static_cast<uint16_t>(i);
+                        const bool chosen = tools.foliage == i;
+                        ImGui::PushID(static_cast<int>(i));
+                        char label[96];
+                        std::snprintf(label, sizeof(label), "%s   (%zu placed)", f.types[i].name.c_str(), t.foliage ? t.foliage->Count(type) : 0);
+                        if (ImGui::Selectable(label, chosen))
+                        {
+                            tools.foliage = i;
+                            tools.scattering = true;                 // choosing one is choosing to scatter it
+                            tools.painting = tools.cutting = false;
+                        }
+                        if (chosen && PropertyGrid::Begin("foliage"))
+                        {
+                            if (FoliageModelRow(ctx, selected, i)) changedScene = true;
+                            FoliageType& ft = f.types[i];
+                            FoliageRule& rule = ft.rule;
+                            bool edited = false;
+                            char name[64];
+                            std::snprintf(name, sizeof(name), "%s", ft.name.c_str());
+                            PropertyGrid::Label("Name");
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                            if (ImGui::InputText("##name", name, sizeof(name)) && name[0]) { ft.name = name; edited = true; }
+                            int shape = 0;
+                            for (int s = 0; s < static_cast<int>(std::size(FoliageTypes::kShapes)); ++s) if (ft.shape == FoliageTypes::kShapes[s]) shape = s;
+                            if (PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes))))
+                            {
+                                ft.shape = FoliageTypes::kShapes[shape];
+                                edited = true;
+                            }
+                            edited |= PropertyGrid::Float("Spacing", rule.spacing, 0.05f, 0.25f, 100.0f, "%.2f m", "How close two of them may stand. Used by the strokes that follow.");
+                            edited |= PropertyGrid::Float("Smallest", rule.minScale, 0.01f, 0.05f, 20.0f, "%.2f x");
+                            edited |= PropertyGrid::Float("Biggest", rule.maxScale, 0.01f, 0.05f, 20.0f, "%.2f x");
+                            edited |= PropertyGrid::Float("Max slope", rule.maxSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "Steeper ground gets none.");
+                            edited |= PropertyGrid::Slider("Lean with slope", rule.lean, 0.0f, 1.0f, "%.2f");
+                            edited |= PropertyGrid::Checkbox("Under water", rule.underWater, "May stand under a lake or the sea (stones). Plants do not.");
+                            edited |= PropertyGrid::Checkbox("Not below", rule.useMinHeight);
+                            if (rule.useMinHeight) edited |= PropertyGrid::Float("Lowest", rule.minHeight, 0.1f, -100000.0f, 100000.0f, "%.1f m");
+                            edited |= PropertyGrid::Checkbox("Not above", rule.useMaxHeight);
+                            if (rule.useMaxHeight) edited |= PropertyGrid::Float("Highest", rule.maxHeight, 0.1f, -100000.0f, 100000.0f, "%.1f m");
+                            std::vector<std::string> layerNames{ "Any" };
+                            for (const TerrainLayer& layer : t.layers) layerNames.push_back(layer.name);
+                            std::vector<const char*> layerItems;
+                            for (const std::string& n : layerNames) layerItems.push_back(n.c_str());
+                            int onLayer = std::clamp(rule.layer + 1, 0, static_cast<int>(layerItems.size()) - 1);
+                            if (PropertyGrid::Combo("Only on layer", onLayer, layerItems.data(), static_cast<int>(layerItems.size())))
+                            {
+                                rule.layer = onLayer - 1;
+                                edited = true;
+                            }
+                            edited |= PropertyGrid::Float("Draw distance", rule.viewDistance, 1.0f, 5.0f, 10000.0f, "%.0f m", "Farther than this they are not drawn: what keeps a big meadow fast.");
+                            edited |= PropertyGrid::Checkbox("Shadows", rule.castsShadows);
+                            if (edited) { FoliageTypes::Sanitize(f.types); ctx.MarkEdited(); changedScene = true; }
+                            PropertyGrid::End();
+                        }
+                        if (chosen)
+                        {
+                            if (ImGui::Button("Fill the terrain") && ctx.scene)
+                                if (TerrainEditing::FillFoliage(*ctx.scene, selected, i, t.settings.revision + 1) > 0) { ctx.MarkEdited(); changedScene = true; }
+                            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Up to its spacing everywhere its rule lets it stand. Ctrl+Z takes it back.");
+                            ImGui::SameLine();
+                            ImGui::BeginDisabled(!t.foliage || t.foliage->Count(type) == 0);
+                            if (ImGui::Button("Clear"))
+                                if (TerrainEditing::ClearFoliage(selected, i)) { ctx.MarkEdited(); changedScene = true; }
+                            ImGui::EndDisabled();
+                            ImGui::SameLine();
+                            if (ImGui::Button("Remove type")) removeType = static_cast<int>(i);
+                        }
+                        ImGui::PopID();
                     }
-                    if (chosen && PropertyGrid::Begin("foliage"))
+                    if (removeType >= 0 && TerrainEditing::RemoveFoliageType(selected, static_cast<uint32_t>(removeType))) { ctx.MarkEdited(); changedScene = true; }
+
+                    static int s_newShape = 0;
+                    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+                    ImGui::Combo("##newshape", &s_newShape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes)));
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(f.types.size() >= FoliageTypes::kMaxTypes);
+                    if (ImGui::Button("Add type", ImVec2(-FLT_MIN, 0)))
                     {
-                        if (FoliageModelRow(ctx, selected, kind)) changedScene = true;
-                        FoliageRule& rule = t.foliageRules[i];
-                        bool edited = false;
-                        edited |= PropertyGrid::Float("Spacing", rule.spacing, 0.05f, 0.25f, 100.0f, "%.2f m", "How close two of them may stand. Used by the strokes that follow.");
-                        edited |= PropertyGrid::Float("Smallest", rule.minScale, 0.01f, 0.05f, 20.0f, "%.2f x");
-                        edited |= PropertyGrid::Float("Biggest", rule.maxScale, 0.01f, 0.05f, 20.0f, "%.2f x");
-                        edited |= PropertyGrid::Float("Max slope", rule.maxSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "Steeper ground gets none.");
-                        edited |= PropertyGrid::Float("Draw distance", rule.viewDistance, 1.0f, 5.0f, 10000.0f, "%.0f m", "Farther than this they are not drawn: what keeps a big meadow fast.");
-                        edited |= PropertyGrid::Checkbox("Shadows", rule.castsShadows);
-                        if (edited) { rule.Sanitize(); ctx.MarkEdited(); changedScene = true; }
+                        const int added = TerrainEditing::AddFoliageType(selected, FoliageTypes::Builtin(FoliageTypes::kShapes[s_newShape]));
+                        if (added >= 0) { tools.foliage = static_cast<uint32_t>(added); ctx.MarkEdited(); changedScene = true; }
+                    }
+                    ImGui::EndDisabled();
+                    if (g_ModelProblem) PropertyGrid::Note("%s", g_ModelProblem);
+                    if (PropertyGrid::Begin("scatter"))
+                    {
+                        PropertyGrid::Checkbox("Erase", tools.erase);
                         PropertyGrid::End();
                     }
-                    if (chosen && t.foliage && t.foliage->Count(kind) > 0 && ImGui::Button("Remove all of this kind", ImVec2(-FLT_MIN, 0)))
-                        if (TerrainEditing::ClearFoliage(selected, kind)) { ctx.MarkEdited(); changedScene = true; }
-                    ImGui::PopID();
+                    PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen type away.");
                 }
-                if (g_ModelProblem) PropertyGrid::Note("%s", g_ModelProblem);
-                if (PropertyGrid::Begin("scatter"))
-                {
-                    PropertyGrid::Checkbox("Erase", tools.erase);
-                    PropertyGrid::End();
-                }
-                PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen kind away. Plants are not put under water.");
             }
 
             if (tools.cutting)

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/foliage/FoliageComponent.h"
 #include "assets/model/ModelAsset.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
@@ -158,7 +159,14 @@ namespace DXEngine
         }
     }
 
-    std::shared_ptr<const FoliageModel> FoliageModelFrom(const ModelAsset& asset, FoliageKind kind)
+    const FoliageModel* FoliageModels::Shape(std::string_view shape) const
+    {
+        auto found = shapes.find(shape);
+        if (found == shapes.end()) found = shapes.find(std::string_view("bush"));
+        return found == shapes.end() ? nullptr : found->second.get();
+    }
+
+    std::shared_ptr<const FoliageModel> FoliageModelFrom(const ModelAsset& asset, std::string_view shape)
     {
         // where each node stands in the model (parents come before their children)
         std::vector<XMFLOAT4X4> nodes(asset.nodes.size());
@@ -203,8 +211,7 @@ namespace DXEngine
         const float tall = std::max(highest.y - lowest.y, 1e-6f);
 
         // a model in other units (a pine 900 units tall) is brought to the size of the one it replaces
-        static constexpr float kBuiltIn[kFoliageKinds] = { 0.75f, 5.0f, 0.85f, 0.5f };      // metres: rock, pine, bush, grass
-        const float usual = kBuiltIn[static_cast<uint32_t>(kind) % kFoliageKinds];
+        const float usual = FoliageTypes::UsualHeight(shape);
         model->fitted = tall > usual * 8.0f || tall < usual / 8.0f ? usual / tall : 1.0f;
         model->height = tall * model->fitted;
 
@@ -224,35 +231,49 @@ namespace DXEngine
 
     std::shared_ptr<const FoliageModels> CreateFoliageModels(const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
-        auto models = std::make_shared<FoliageModels>();
-        const auto add = [&](FoliageKind kind, const Builder& shape, std::shared_ptr<Material> material)
+        std::map<std::string, std::shared_ptr<FoliageModel>, std::less<>> made;
+        const auto add = [&](const char* shape, const Builder& triangles, std::shared_ptr<Material> material)
         {
-            const uint32_t k = static_cast<uint32_t>(kind);
-            models->kinds[k].push_back(FoliagePart{ shape.Build(FoliageName(kind), device), std::move(material) });
-            models->radius[k] = std::max(models->radius[k], shape.Radius());
+            std::shared_ptr<FoliageModel>& model = made[shape];
+            if (!model) { model = std::make_shared<FoliageModel>(); model->height = FoliageTypes::UsualHeight(shape); }
+            model->parts.push_back(FoliagePart{ triangles.Build(shape, device), std::move(material) });
+            model->radius = std::max(model->radius, triangles.Radius());
         };
 
         Builder rock;
         Lump(rock, { 0.0f, 0.25f, 0.0f }, { 0.75f, 0.5f, 0.6f }, 1, 0.28f, 5.0f);
-        add(FoliageKind::Rock, rock, Colour("Foliage rock", 0.22f, 0.21f, 0.19f, 0.95f));
+        add("rock", rock, Colour("Foliage rock", 0.22f, 0.21f, 0.19f, 0.95f));
 
         Builder trunk, needles;
         Cone(trunk, -0.2f, 1.6f, 0.2f, 0.12f, 6, 0.0f);
         Cone(needles, 1.0f, 3.0f, 1.35f, 0.0f, 8, 0.0f);
         Cone(needles, 2.1f, 4.0f, 1.05f, 0.0f, 8, 0.4f);
         Cone(needles, 3.2f, 5.0f, 0.72f, 0.0f, 8, 0.8f);
-        add(FoliageKind::Pine, trunk, Colour("Foliage trunk", 0.10f, 0.055f, 0.03f, 0.95f));
-        add(FoliageKind::Pine, needles, Colour("Foliage needles", 0.025f, 0.09f, 0.035f, 0.9f));
+        add("pine", trunk, Colour("Foliage trunk", 0.10f, 0.055f, 0.03f, 0.95f));
+        add("pine", needles, Colour("Foliage needles", 0.025f, 0.09f, 0.035f, 0.9f));
 
         Builder bush;
         Lump(bush, { 0.0f, 0.35f, 0.0f }, { 0.55f, 0.5f, 0.55f }, 1, 0.3f, 11.0f);
         Lump(bush, { 0.45f, 0.22f, 0.15f }, { 0.35f, 0.32f, 0.35f }, 1, 0.3f, 17.0f);
         Lump(bush, { -0.3f, 0.25f, -0.35f }, { 0.4f, 0.36f, 0.4f }, 1, 0.3f, 23.0f);
-        add(FoliageKind::Bush, bush, Colour("Foliage bush", 0.05f, 0.13f, 0.03f, 0.9f));
+        add("bush", bush, Colour("Foliage bush", 0.05f, 0.13f, 0.03f, 0.9f));
 
         Builder grass;
         Tuft(grass, 14);
-        add(FoliageKind::Grass, grass, Colour("Foliage grass", 0.18f, 0.33f, 0.055f, 0.9f));
+        add("grass", grass, Colour("Foliage grass", 0.18f, 0.33f, 0.055f, 0.9f));
+
+        auto models = std::make_shared<FoliageModels>();
+        for (auto& [shape, model] : made) models->shapes.emplace(shape, std::move(model));
         return models;
+    }
+}
+
+namespace DXEngine
+{
+    const FoliageModel* FoliageComponent::ModelOf(size_t i) const
+    {
+        if (i >= types.size()) return nullptr;
+        if (i < runtime.models.size() && runtime.models[i]) return runtime.models[i].get();
+        return runtime.shapes ? runtime.shapes->Shape(types[i].shape) : nullptr;
     }
 }
