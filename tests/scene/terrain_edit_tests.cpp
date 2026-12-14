@@ -1,12 +1,12 @@
 // What the sculpt tools do to a terrain ENTITY: the first stroke makes it sculpted data, a stroke rebuilds only the chunks it touched,
 // finishing publishes a revision that a scene can name again, a duplicate gets its own data. No GPU: meshes are built without a device.
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
-#include "scene/TerrainBuilder.h"
-#include "scene/TerrainData.h"
-#include "scene/TerrainEditing.h"
-#include "scene/TerrainPaint.h"
+#include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainPaint.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include <cmath>

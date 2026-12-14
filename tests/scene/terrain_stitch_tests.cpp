@@ -4,12 +4,12 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/SceneFactory.h"
-#include "scene/TerrainBuilder.h"
-#include "scene/TerrainData.h"
-#include "scene/TerrainEditing.h"
-#include "scene/TerrainStitch.h"
+#include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainStitch.h"
 #include "scene/TransformSystem.h"
 #include <cmath>
 #include <cstdio>

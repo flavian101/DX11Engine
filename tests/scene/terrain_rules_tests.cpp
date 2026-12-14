@@ -2,14 +2,14 @@
 // paintable over), and the rules are saved with the scene. No GPU.
 #include "assets/EngineAssetBridge.h"
 #include "scene/Components.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSnapshot.h"
-#include "scene/Splatmap.h"
-#include "scene/TerrainData.h"
-#include "scene/TerrainEditing.h"
-#include "scene/TerrainRules.h"
+#include "scene/terrain/Splatmap.h"
+#include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainRules.h"
 #include "resources/material/Material.h"
 #include <cmath>
 #include <cstdio>

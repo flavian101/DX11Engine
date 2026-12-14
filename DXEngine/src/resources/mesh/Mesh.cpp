@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "Mesh.h"
 #include "assets/AssetNames.h"
-#include "scene/TerrainChunks.h"
+#include "scene/terrain/TerrainChunks.h"
 #include <resources/material/Material.h>
 #include <cassert>
 #include <sstream>

@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "Editor.h"
-#include "scene/TerrainWater.h"
+#include "scene/water/TerrainWater.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "EditorChrome.h"
 #include "ImGuiLayer.h"

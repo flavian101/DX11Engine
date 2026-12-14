@@ -6,8 +6,8 @@
 #include "scene/Scene.h"
 #include "ViewportMath.h"
 #include "assets/model/ModelLibrary.h"
-#include "scene/TerrainSettings.h"
-#include "scene/TerrainSculpt.h"
+#include "scene/terrain/TerrainSettings.h"
+#include "scene/terrain/TerrainSculpt.h"
 #include <functional>
 #include <memory>
 #include <string>

@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "scene/TerrainSettings.h"
+#include "scene/terrain/TerrainSettings.h"
 
 namespace DXEngine
 {

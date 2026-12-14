@@ -1,10 +1,10 @@
 // The texture layers of a terrain: the Splatmap (tiled weights), the paint brush, the revision store and the .terrain file with the weights in it.
 // No GPU, no window.
-#include "scene/Heightfield.h"
-#include "scene/Splatmap.h"
-#include "scene/TerrainData.h"
-#include "scene/TerrainLayers.h"
-#include "scene/TerrainPaint.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/Splatmap.h"
+#include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainLayers.h"
+#include "scene/terrain/TerrainPaint.h"
 #include <cmath>
 #include <cstdio>
 #include <numeric>

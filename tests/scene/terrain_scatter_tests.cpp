@@ -1,5 +1,5 @@
 // ScatterOnTerrain: where trees go. No GPU, no window.
-#include "scene/TerrainScatter.h"
+#include "scene/terrain/TerrainScatter.h"
 #include <cmath>
 #include <cstdio>
 

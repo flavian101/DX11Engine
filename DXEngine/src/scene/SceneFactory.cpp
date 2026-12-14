@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "SceneFactory.h"
-#include "Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"

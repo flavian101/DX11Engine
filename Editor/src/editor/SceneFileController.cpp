@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "SceneFileController.h"
 #include "SceneIO.h"
-#include "scene/TerrainData.h"
+#include "scene/terrain/TerrainData.h"
 #include "scene/TransformSystem.h"
 #include <set>
 #include "imgui.h"

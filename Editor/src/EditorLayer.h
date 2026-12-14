@@ -1,8 +1,8 @@
 #pragma once
 #include "DXEngine.h"
 #include "editor/Editor.h"
-#include "scene/TerrainStitch.h"
-#include "scene/TerrainWater.h"
+#include "scene/terrain/TerrainStitch.h"
+#include "scene/water/TerrainWater.h"
 #include <memory>
 
 // The editor application: one Scene, one camera, and the Editor (docked panels) that edits them.

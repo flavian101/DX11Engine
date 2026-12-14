@@ -1,5 +1,5 @@
 // Heightfield: the height grid behind terrain. No GPU, no window.
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include <cmath>
 #include <cstdio>
 #include <vector>

@@ -12,13 +12,13 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSnapshot.h"
-#include "scene/TerrainEditing.h"
-#include "scene/TerrainSculpt.h"
+#include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainSculpt.h"
 #include "scene/TransformSystem.h"
 #include <algorithm>
 #include <cmath>

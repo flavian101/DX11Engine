@@ -8,12 +8,12 @@
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/Ray.h"
 #include "scene/ScenePicking.h"
-#include "scene/TerrainRaycast.h"
-#include "scene/TerrainStitch.h"
-#include "scene/TerrainWater.h"
+#include "scene/terrain/TerrainRaycast.h"
+#include "scene/terrain/TerrainStitch.h"
+#include "scene/water/TerrainWater.h"
 
 #include "imgui.h"
 

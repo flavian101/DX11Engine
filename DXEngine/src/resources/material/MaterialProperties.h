@@ -1,6 +1,6 @@
 #pragma once
 #include "MaterialTypes.h"
-#include "scene/TerrainLayers.h"
+#include "scene/terrain/TerrainLayers.h"
 #include <DirectXMath.h>
 #include <cstddef>
 #include <memory>

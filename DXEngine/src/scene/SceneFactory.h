@@ -2,7 +2,7 @@
 #include "Scene.h"
 #include <array>
 #include <memory>
-#include "scene/TerrainBuilder.h"
+#include "scene/terrain/TerrainBuilder.h"
 #include <string>
 
 namespace DXEngine

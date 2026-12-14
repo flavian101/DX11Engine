@@ -1,0 +1,222 @@
+#pragma once
+#include "scene/Scene.h"
+#include "scene/terrain/TerrainBiomes.h"
+#include "resources/material/MaterialSlots.h"
+#include "scene/terrain/TerrainPaint.h"
+#include "scene/terrain/TerrainSculpt.h"
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace DXEngine
+{
+    class ModelAsset;
+    class Material;
+    namespace RHI { class IGraphicsDevice; class ITexture; }
+
+    // ==================================================================
+    // Editing a terrain's ground: what the sculpt tools do to a scene's terrain entity. No window, no mouse: the editor feeds it points
+    // on the ground and the time, so a test drives it the same way.
+    //
+    //   1. A stroke begins (TerrainEditing::Stroke): the terrain becomes SCULPTED DATA if it was noise or a heightmap (those numbers cannot
+    //      say "and then someone raised this hill"), gets a heightfield of its own (a duplicate shares the ground of its original until
+    //      now), and, when another terrain in the scene uses the same data, its own data id.
+    //   2. Every Move changes the heights under the brush and builds again only the chunks that have a changed sample or sit next to one.
+    //   3. Finish keeps the result as a new REVISION of the data (TerrainDataStore) and names it in the settings: the scene now says
+    //      "this ground, revision 7", which is what makes Undo, Redo and a play session able to bring any earlier stroke back.
+    // ==================================================================
+    namespace TerrainEditing
+    {
+        // Brings 'terrain' to the state the first stroke would: sculpted data, its own heightfield, its own data id. False when the entity
+        // is no terrain. The scene's text changes when this converts (the source), so call it only when a stroke is really starting.
+        bool MakeSculptable(Scene& scene, Entity terrain);
+
+        // Builds again the chunks of 'terrain' that have a sample in 'changed' grown by one (normals look at their neighbours) and brings
+        // each one's height range up to date. 'device' may be null (meshes without GPU buffers).
+        void RebuildChunks(TerrainComponent& terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+        // Settings for a flat terrain: 'columns' x 'rows' samples (brought inside TerrainSettings' limits), 'spacing' metres apart, the
+        // ground at height 0. (Noise with no amplitude: the first stroke turns it into sculpted data, like any other terrain.)
+        TerrainSettings FlatSettings(uint32_t columns, uint32_t rows, float spacing);
+
+        // The terrain's material becomes one of the Terrain shading model (ground texture layers), which every terrain should have to be painted:
+        // a terrain with another material gets a new one (same name; the old material is not kept), and a Terrain material that another terrain
+        // shares is copied, since the paint weights belong to ONE terrain. True when the material changed. False when nothing had to (or the
+        // entity is no terrain).
+        // The Terrain shader reads the whole ground as texture coordinates 0..1, so a terrain whose UV repeat is not 1 is brought to 1 (its chunk
+        // meshes are built again, which needs 'device').
+        bool UseLayers(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device = nullptr);
+
+        // Fills the terrain's paint from its layer rules (TerrainComponent::rules), replacing what was painted, and keeps the result as a new
+        // revision like a stroke does, so Ctrl+Z brings the old paint back. False (and nothing changed) when no rule is switched on, when the
+        // paint already is what the rules give, or when the entity is no terrain. With every rule switched off, paint that came from rules
+        // goes back to the first layer. 'sameStep' is for a slider that is still being dragged: the revision the drag's first change made is
+        // written over, so the whole drag is one version (only pass it when the current revision is that one).
+        bool ApplyRules(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool sameStep = false);
+
+        // Whether the paint may follow the rules by itself: it came from them, or nothing is painted. False once it was painted by hand.
+        bool PaintFollowsRules(const TerrainComponent& terrain);
+
+        // How a preset's image files are loaded (null back = not there: the layer keeps its flat colour). Without one, no textures.
+        using TextureLoader = std::function<std::shared_ptr<RHI::ITexture>(const char* path, TextureSlot slot)>;
+
+        // Puts a biome preset on a terrain: its layers (colours, tile sizes, textures; any texture a layer had is taken off) and its
+        // rules, scaled to the ground's height range, on the terrain's own Terrain material (UseLayers). The paint follows the new
+        // rules when nothing was painted by hand. Hand painting is left as it is, and only replaced with 'replaceHandPaint'.
+        // Everything changes in one call, so the editor records it as one undo step. False when the entity is no terrain.
+        bool ApplyBiome(Scene& scene, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint,
+                        const std::shared_ptr<RHI::IGraphicsDevice>& device, const TextureLoader& load = {});
+
+        // The lowest and highest height of 'terrain' and every terrain joined to it, in the terrain's own heights: what rules by
+        // height are scaled to, so that their bands lie at the same level on both sides of a join.
+        void HeightRange(Scene& scene, Entity terrain, float& lowest, float& highest);
+
+        // Scatter 'asset' (imported from 'path') as this kind of plant from now on, what is there already included; an empty path
+        // goes back to the built-in one. False, and nothing changed, when the model has nothing that can be scattered.
+        bool SetFoliageModel(Entity terrain, FoliageKind kind, const std::string& path, const ModelAsset* asset);
+
+        // Takes every rock or plant of one kind off the terrain, as one new revision. False when there was none.
+        bool ClearFoliage(Entity terrain, FoliageKind kind);
+
+        // The ground of 'terrain' changed inside 'changed' by other means than a brush stroke: its meshes, its next revision (one
+        // undo step) and its paint, where that follows the rules.
+        void Publish(Scene& scene, Entity terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+        // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
+        uint32_t LayerCount(const Material& material);
+
+        class Stroke
+        {
+        public:
+            // 'terrain' must have a TerrainComponent; `startX`, `startZ` are the first point, in the terrain's own space (the ground
+            // height there is what Flatten flattens to). valid() is false when it has nothing to edit.
+            // 'flattenTo' overrides the height Flatten aims for (a stroke carried over from a neighbouring terrain).
+            Stroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
+                   const std::shared_ptr<RHI::IGraphicsDevice>& device, const float* flattenTo = nullptr);
+
+            bool valid() const { return m_Terrain != nullptr; }
+
+            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when the ground changed.
+            bool Move(float x, float z, float dt);
+
+            // Ends the stroke. When it changed the ground, the result becomes a new revision named in the terrain's settings: true.
+            // False (and nothing published) when the stroke changed nothing.
+            bool Finish();
+
+            // Heights in 'rect' were written by someone else during this stroke (the welding of a seam): meshes and paint follow.
+            void Reshaped(const SampleRect& rect);
+
+            bool changed() const { return m_Changed; }
+
+        private:
+            void PaintFollows(const SampleRect& sculpted);
+
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
+            bool m_Changed = false;
+            bool m_FollowRules = false;      // the paint is the rules' (or blank): it follows the ground while it is shaped
+        };
+
+        // A sculpt stroke over a terrain AND its neighbours (TerrainStitch): the brush works on whichever it reaches, and a seam that
+        // was closed before the stroke stays closed. With no neighbours it is exactly a Stroke. One stroke is one undo step.
+        class SeamStroke
+        {
+        public:
+            // Points are in the space of 'terrain', also where they lie over a neighbour.
+            SeamStroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
+                       const std::shared_ptr<RHI::IGraphicsDevice>& device);
+            ~SeamStroke();
+
+            bool valid() const { return !m_Parts.empty() && m_Parts[0].stroke; }
+            bool Move(float x, float z, float dt);
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            struct Part
+            {
+                Entity entity;
+                float x = 0.0f, y = 0.0f, z = 0.0f;       // its centre, seen from the first terrain's
+                std::unique_ptr<Stroke> stroke;           // made when the brush first reaches it
+            };
+            Scene& m_Scene;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            TerrainTool m_Tool;
+            TerrainBrush m_Brush;
+            float m_FlattenTo = 0.0f;
+            std::vector<Part> m_Parts;
+            bool m_Changed = false;
+        };
+
+        // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
+        // follows as the mouse moves, and Finish keeps both in the one revision.
+
+        // A stroke of the FOLIAGE brush: the same life again. It scatters one kind of rock or plant under the brush, by the terrain's rule
+        // for that kind, or with 'erase' takes that kind away. One stroke is one undo step.
+        class ScatterStroke
+        {
+        public:
+            ScatterStroke(Scene& scene, Entity terrain, FoliageKind kind, const TerrainBrush& brush, bool erase,
+                          const std::shared_ptr<RHI::IGraphicsDevice>& device);
+            ~ScatterStroke();
+
+            bool valid() const { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when something was placed or removed.
+            bool Move(float x, float z, float dt);
+            // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::unique_ptr<FoliageStroke> m_Stroke;
+            bool m_Changed = false;
+        };
+
+        // A stroke of the HOLE brush: cuts the grid cells under the brush out of the ground (the way into a cave), or with 'fill' puts
+        // them back. A cell is taken when its middle is inside the brush, and always the one under the brush's middle, so the smallest
+        // brush still cuts one. Strength and hardness play no part: a cell is there or it is not. One stroke is one undo step.
+        class HoleStroke
+        {
+        public:
+            HoleStroke(Scene& scene, Entity terrain, const TerrainBrush& brush, bool fill, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+            bool valid() const { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space). True when a cell was cut or filled.
+            bool Move(float x, float z);
+            // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            float m_Radius = 1.0f;
+            bool  m_Fill = false, m_HasLast = false, m_Changed = false;
+            float m_LastX = 0.0f, m_LastZ = 0.0f;
+        };
+
+        // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one
+        // texture layer instead of changing heights. The terrain first becomes sculpted data (a painted ground cannot be rebuilt from numbers either),
+        // gets a Splatmap of its own (layer 0 everywhere) and the stroke keeps the result as a new revision, so Ctrl+Z takes back a whole stroke.
+        class PaintStroke
+        {
+        public:
+            PaintStroke(Scene& scene, Entity terrain, uint32_t layer, const TerrainBrush& brush, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+            bool valid() const { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when the weights changed.
+            bool Move(float x, float z, float dt);
+            // Ends the stroke: true when it painted anything (the result is a new revision named in the settings).
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            std::unique_ptr<TerrainPaint::Stroke> m_Stroke;
+            bool m_Changed = false;
+        };
+    }
+}

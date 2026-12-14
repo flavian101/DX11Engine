@@ -1,8 +1,8 @@
 // Terrain chunk meshes: one mesh per chunk, in the terrain's own space, that together are the same ground as one big mesh, with
 // no crack and no lighting seam where two chunks meet. No GPU, no window: meshes are built without a device.
-#include "scene/Heightfield.h"
-#include "scene/TerrainBuilder.h"
-#include "scene/TerrainChunks.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/TerrainChunks.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
 #include <array>

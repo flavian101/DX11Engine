@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "EditorContext.h"
 #include "WaterViewportTool.h"
-#include "scene/TerrainWater.h"
+#include "scene/water/TerrainWater.h"
 #include "SceneEditing.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"

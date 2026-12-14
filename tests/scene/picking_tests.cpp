@@ -5,7 +5,7 @@
 #include "scene/Ray.h"
 #include "scene/TransformSystem.h"
 #include "scene/SceneFactory.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "camera/Camera.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"

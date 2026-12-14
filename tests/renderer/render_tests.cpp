@@ -6,7 +6,7 @@
 #include "scene/AnimationSystem.h"
 #include "scene/TransformSystem.h"
 #include "scene/SceneFactory.h"
-#include "scene/TerrainBuilder.h"
+#include "scene/terrain/TerrainBuilder.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/MeshResource.h"

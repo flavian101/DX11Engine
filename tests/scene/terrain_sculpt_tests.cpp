@@ -1,10 +1,10 @@
 // Sculpted terrain: tiled copy-on-write heights, the revision store, the .terrain file, brush maths, the ground raycast, which chunks an
 // edit touches. No GPU, no window.
-#include "scene/Heightfield.h"
-#include "scene/TerrainChunks.h"
-#include "scene/TerrainData.h"
-#include "scene/TerrainRaycast.h"
-#include "scene/TerrainSculpt.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainChunks.h"
+#include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainRaycast.h"
+#include "scene/terrain/TerrainSculpt.h"
 #include <cmath>
 #include <cstdio>
 #include <vector>

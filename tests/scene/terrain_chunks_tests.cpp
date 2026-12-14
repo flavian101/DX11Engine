@@ -1,6 +1,6 @@
 // Terrain chunks: how a height grid is cut into pieces. Pure arithmetic: no GPU, no window.
-#include "scene/Heightfield.h"
-#include "scene/TerrainChunks.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainChunks.h"
 #include <cmath>
 #include <cstdio>
 #include <vector>

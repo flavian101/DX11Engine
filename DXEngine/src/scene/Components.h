@@ -12,9 +12,9 @@
 // ============================================================================
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
-#include "scene/TerrainFoliage.h"
-#include "scene/TerrainRules.h"
-#include "scene/TerrainSettings.h"
+#include "scene/foliage/TerrainFoliage.h"
+#include "scene/terrain/TerrainRules.h"
+#include "scene/terrain/TerrainSettings.h"
 #include <DirectXMath.h>
 #include <array>
 #include <cmath>

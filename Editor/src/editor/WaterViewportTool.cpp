@@ -2,7 +2,7 @@
 #include "WaterViewportTool.h"
 #include "camera/Camera.h"
 #include "scene/Ray.h"
-#include "scene/TerrainWater.h"
+#include "scene/water/TerrainWater.h"
 
 #include "imgui.h"
 #include <algorithm>

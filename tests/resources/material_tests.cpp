@@ -11,7 +11,7 @@
 #include <map>
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
-#include "scene/TerrainLayers.h"
+#include "scene/terrain/TerrainLayers.h"
 #include <fstream>
 #include <algorithm>
 #include <cctype>

@@ -2,8 +2,8 @@
 // heightmap "files" are bytes in memory, handed to the builder through the same FileReader the engine uses for real files.
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
-#include "scene/TerrainBuilder.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/Heightfield.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageDecode.h"

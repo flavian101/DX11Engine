@@ -557,7 +557,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     them). *Erode* rains on the brushed ground: drops run downhill, cut gullies and leave their load below. A layer drawn in a flat colour is also
     mottled now (less on bright ones, so snow stays smooth), so bare rock no longer looks like one sheet. Tests: `terrain_sculpt_tests`.
 * T2 (done; painting is checked on a real device by `terrain_paint_render_tests`, layer images and normal maps still unchecked): **several textures.**
-  * *Data.* `Splatmap` (`scene/Splatmap.h`): per ground sample, 8 layer weights that always add up to 1. Stored as **16-bit** weights, tiled 64 x 64 and
+  * *Data.* `Splatmap` (`scene/terrain/Splatmap.h`): per ground sample, 8 layer weights that always add up to 1. Stored as **16-bit** weights, tiled 64 x 64 and
     copy-on-write like the heightfield (a fresh map is one shared tile of "layer 0 everywhere"). 8 bits were tried first and lost small paint steps (a fast flick
     painted nothing); 8 bits are used only in the file and on the GPU. `TerrainPaint`: a brush stamp raises one layer and scales the others down in proportion
     (painting layer 0 erases); same stamping rule and frame-rate independence as sculpting. `.terrain` files are version 2 (version 1 files still load): the
@@ -577,7 +577,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     the paint resolution is the ground grid (bilinear); layers are mapped by world position, so a rotated terrain rotates the lighting of normal maps;
     a terrain with the Terrain material always has UV repeat 1; the `.terrain` file of a deleted terrain is not cleaned up.
 * T2b (rules, triplanar and biome presets done; **the Terrain window's controls not yet tried by hand**): **terrain looks: rules and biomes.**
-  * *Done: layer rules* (`scene/TerrainRules.h`). Each layer above the first can ask for ground by slope (min / max degrees) and by height (only above /
+  * *Done: layer rules* (`scene/terrain/TerrainRules.h`). Each layer above the first can ask for ground by slope (min / max degrees) and by height (only above /
     only below), with soft and noise-broken ("ragged") edges. The rules write the same paint weights the brush writes, so the result can be painted
     over. The paint follows the rules while a slider is dragged (a whole drag is one undo step) as long as nothing was painted by hand; once it
     was, rule changes leave it alone until "Apply rules" replaces it. A pass runs on every core (1025 x 1025: about 14 ms Release, 140 ms Debug). Where two rules cover a spot the later layer is on top. "Suggest rock, sand and snow" fills
@@ -587,7 +587,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     times the layer samples. Test: `terrain_paint_render_tests` (two walls, a striped texture and a normal map).
   * *Limits.* While sculpting, paint that follows the rules is refilled as the mouse moves (only the tiles under the brush), in the same undo step. Heights and slopes are the heightfield's
     own: the entity's scale and position do not count.
-  * *Done: biome presets* (`scene/TerrainBiomes.h`; **checked without a screen and in rendered pictures, the buttons not yet tried by hand**). The Terrain
+  * *Done: biome presets* (`scene/terrain/TerrainBiomes.h`; **checked without a screen and in rendered pictures, the buttons not yet tried by hand**). The Terrain
     window's *Biome presets* section has Temperate, Desert, Snowfield, Swamp and Volcanic. One click (`TerrainEditing::ApplyBiome`, one undo step)
     sets five layers (name, flat colour, tile size, textures where the project has them: grass for Temperate, grass with mud for Swamp) and their
     rules; a layer's colour, textures, tile size and rule are then edited as usual. Every preset keeps the same roles in the same order (ground, patches
@@ -637,9 +637,9 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   **Water** (done; **checked without a screen and in rendered pictures, not yet tried by hand in the editor**). A body of water is its own
   entity made of components: `WaterComponent` (the look and movement, the same for every kind: presets, or copied from another body) and one
   of `RiverComponent`, `LakeComponent`, `SeaComponent` (the shape). Meshes and materials are generated from them and the ground
-  (`scene/TerrainWater.h`) and never saved. Create > *Water* (River, Lake or pond, Sea, Ocean) or Inspector > *Add component* > *Water*.
+  (`scene/water/TerrainWater.h`) and never saved. Create > *Water* (River, Lake or pond, Sea, Ocean) or Inspector > *Add component* > *Water*.
   None of it lies under hills or past the land.
-  * *Rivers* (`scene/RiverShape.h`). A smooth wandering line through a few points, running from the higher end: it starts narrow, widens
+  * *Rivers* (`scene/water/RiverShape.h`). A smooth wandering line through a few points, running from the higher end: it starts narrow, widens
     downstream, pinches and pools, is deeper on the outside of bends, breaks into rapids where it steepens and falls over a cliff into a
     pool; stones lie along its banks and in the rapids. Its bed and banks are dug into the terrain without losing what was there: moving,
     changing or deleting the river puts the land back (sculpting done since is kept). The course is edited in the viewport
@@ -667,7 +667,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* The picture holds no metres, so those numbers have to be typed in (they are not saved with the file). Holes, paint and plants
     are not exported.
   **Neighbouring terrains** (done; **checked on a real device, the buttons and the brush over a join not yet tried by hand**). Terrains with the same
-  sample spacing, not rotated or scaled, on one grid and sharing a side or a corner are neighbours (`scene/TerrainStitch.h`). The Terrain window's
+  sample spacing, not rotated or scaled, on one grid and sharing a side or a corner are neighbours (`scene/terrain/TerrainStitch.h`). The Terrain window's
   *Neighbouring terrains* section adds a new one on the +X, -X, +Z or -Z side (same size, layers and rules, already joined) and *Join the neighbours
   to this one* closes the edges of hand-placed ones, fading the change over the *Blend* distance, or further where the step is so large that it
   would leave a cliff (the fade stays under about 35 degrees, as far as the terrain is big enough). *Meet half way* makes both sides give way. The

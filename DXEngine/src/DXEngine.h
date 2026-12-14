@@ -20,8 +20,8 @@
 // scene
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
-#include "scene/Heightfield.h"
-#include "scene/TerrainScatter.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainScatter.h"
 #include "scene/ScenePicking.h"
 #include "scene/AnimationSystem.h"
 #include "scene/ParticleSystem.h"

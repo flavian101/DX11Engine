@@ -2,7 +2,7 @@
 #include "EditorContext.h"
 #include "ViewportMath.h"
 #include "imgui.h"
-#include "scene/TerrainEditing.h"
+#include "scene/terrain/TerrainEditing.h"
 #include <memory>
 
 namespace DXEngine

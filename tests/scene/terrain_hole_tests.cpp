@@ -3,14 +3,14 @@
 // .terrain file keeps them. No GPU, no window.
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/Ray.h"
 #include "scene/SceneFactory.h"
 #include "scene/ScenePicking.h"
-#include "scene/TerrainBuilder.h"
-#include "scene/TerrainData.h"
-#include "scene/TerrainEditing.h"
-#include "scene/TerrainRaycast.h"
+#include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainRaycast.h"
 #include "scene/TransformSystem.h"
 #include <cstdio>
 #include <vector>

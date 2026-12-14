@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "EntityBounds.h"
 #include "resources/mesh/Mesh.h"
-#include "scene/Heightfield.h"
+#include "scene/terrain/Heightfield.h"
 #include "ViewportMath.h"
 
 namespace DXEngine

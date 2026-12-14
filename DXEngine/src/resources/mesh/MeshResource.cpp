@@ -7,8 +7,8 @@
 #include <cassert>
 #include <cstring>
 #include "IndexData.h"
-#include "scene/Heightfield.h"
-#include "scene/TerrainChunks.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainChunks.h"
 
 namespace DXEngine
 {
