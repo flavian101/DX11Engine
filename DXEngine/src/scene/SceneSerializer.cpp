@@ -735,6 +735,14 @@ namespace DXEngine
             if (e.exposureEV != d.exposureEV)             j.Set("exposureEV", e.exposureEV);
             if (e.toneMapper != d.toneMapper)             j.Set("toneMapper", e.toneMapper);
             value("windSpeed", e.windSpeed, d.windSpeed);          value("windHeading", e.windHeading, d.windHeading);
+            if (e.fog != d.fog)
+            {
+                Value fog = Value::MakeObject();
+                fog.Set("enabled", e.fog.enabled).Set("density", e.fog.density).Set("heightFalloff", e.fog.heightFalloff)
+                   .Set("baseHeight", e.fog.baseHeight).Set("start", e.fog.start).Set("sunGlow", e.fog.sunGlow)
+                   .Set("skyColor", e.fog.skyColor).Set("color", Floats(&e.fog.color.x, 3));
+                j.Set("fog", std::move(fog));
+            }
             return j;
         }
 
@@ -785,6 +793,30 @@ namespace DXEngine
             {
                 if (j["toneMapper"].IsString()) e.toneMapper = j["toneMapper"].AsString();
                 else warnings.push_back("environment.toneMapper is not a string, kept the default");
+            }
+
+            if (j.Has("fog"))
+            {
+                const Value& f = j["fog"];
+                if (!f.IsObject()) warnings.push_back("environment.fog is not an object, kept the default");
+                else
+                {
+                    auto fogNumber = [&](const char* key, float& out, float lo, float hi)
+                    {
+                        if (!f.Has(key) || !f[key].IsNumber()) return;
+                        const float v = f[key].AsFloat();
+                        out = (v != v) ? out : std::min(std::max(v, lo), hi);
+                    };
+                    e.fog.enabled = f["enabled"].AsBool(e.fog.enabled);
+                    e.fog.skyColor = f["skyColor"].AsBool(e.fog.skyColor);
+                    fogNumber("density", e.fog.density, 0.0f, 10.0f);
+                    fogNumber("heightFalloff", e.fog.heightFalloff, 0.0f, 10.0f);
+                    fogNumber("baseHeight", e.fog.baseHeight, -100000.0f, 100000.0f);
+                    fogNumber("start", e.fog.start, 0.0f, 100000.0f);
+                    fogNumber("sunGlow", e.fog.sunGlow, 0.0f, 10.0f);
+                    float c[3] = { e.fog.color.x, e.fog.color.y, e.fog.color.z };
+                    if (f.Has("color") && ReadFloats(f["color"], c, 3)) e.fog.color = { c[0], c[1], c[2] };
+                }
             }
 
             if (j.Has("sky"))

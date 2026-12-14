@@ -43,6 +43,12 @@ namespace DXEngine
             ctx.ibl.specular = nullptr;
             ctx.ibl.sky      = nullptr;
         }
+        const SceneFog& fog = ctx.environment.fog;
+        const bool foggy = fog.enabled && fog.density > 0.0f;
+        constants.fogColor = { fog.color.x, fog.color.y, fog.color.z, foggy ? fog.density : 0.0f };
+        constants.fogShape = { fog.heightFalloff, fog.baseHeight, fog.start, fog.sunGlow };
+        constants.fogSky   = { fog.skyColor ? 1.0f : 0.0f, ctx.environment.skyIntensity, 0.0f, 0.0f };
+
         ctx.ibl.brdfLut  = m_BrdfLut.get();
         ctx.ibl.constants = m_Constants.get();
         if (m_Constants)

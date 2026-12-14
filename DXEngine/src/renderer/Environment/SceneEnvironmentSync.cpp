@@ -249,6 +249,7 @@ namespace DXEngine
             into.reflectionIntensity = environment.reflectionIntensity;
             into.skyIntensity     = environment.skyIntensity;
             into.exposureEV       = environment.exposureEV;
+            into.fog              = environment.fog;
             into.toneMapper       = ParseToneMapper(environment.toneMapper);
         }
 
@@ -261,6 +262,7 @@ namespace DXEngine
             result.reflectionIntensity = from.reflectionIntensity;
             result.skyIntensity     = from.skyIntensity;
             result.exposureEV       = from.exposureEV;
+            result.fog              = from.fog;
             result.toneMapper       = ToneMapperId(from.toneMapper);
             return result;
         }

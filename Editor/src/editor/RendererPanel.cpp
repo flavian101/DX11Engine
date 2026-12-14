@@ -281,6 +281,28 @@ namespace DXEngine
                 PropertyGrid::Note("Add a sky dome to see the sky itself; it already lights the scene.");
         }
 
+        // Distance and height fog. Costs nothing to change: the next frame shows it.
+        void FogSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Fog", false)) return;
+            SceneFog& fog = next.fog;
+            if (PropertyGrid::Begin("fog"))
+            {
+                PropertyGrid::Checkbox("Fog", fog.enabled);
+                if (fog.enabled)
+                {
+                    PropertyGrid::Float("Density", fog.density, 0.0005f, 0.0f, 1.0f, "%.4f", "How thick, per metre, at the base height. 0.01 hides about two thirds at 100 m.");
+                    PropertyGrid::Float("Height falloff", fog.heightFalloff, 0.002f, 0.0f, 2.0f, "%.3f", "How fast it thins going up. 0 = as thick at every height; higher hugs the ground.");
+                    PropertyGrid::Float("Base height", fog.baseHeight, 0.25f, 0.0f, 0.0f, "%.1f m", "The world height the density is meant at.");
+                    PropertyGrid::Float("Start", fog.start, 1.0f, 0.0f, 10000.0f, "%.0f m", "Clear air in front of the camera.");
+                    PropertyGrid::Slider("Sun glow", fog.sunGlow, 0.0f, 2.0f, "%.2f");
+                    PropertyGrid::Checkbox("Sky colour", fog.skyColor);
+                    if (!fog.skyColor || next.sky == SceneEnvironment::Sky::None) PropertyGrid::Color3("Colour", &fog.color.x);
+                }
+                PropertyGrid::End();
+            }
+        }
+
         // The scene's breeze: what moves particles whose emitter has a Wind influence above 0. Not part of the picture.
         void WindSettings(SceneEnvironment& next)
         {
@@ -578,6 +600,7 @@ namespace DXEngine
             }
             if (next.sky == Sky::Procedural) SkyAppearance(next);
             LightingSettings(*scene, next);
+            FogSettings(next);
             WindSettings(next);
             ExposureSettings(next);
 

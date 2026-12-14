@@ -11,6 +11,7 @@
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
 #include "scene/Heightfield.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
@@ -257,6 +258,87 @@ int main()
             desc.width = 4;
             desc.height = 64;
         }
+    }
+
+    // fog: it takes the ground towards its own colour, more with distance, and nothing when it is switched off
+    {
+        camera->SetPosition({ 0.0f, 40.0f, 0.0f });
+        camera->SetRotation({ -1.5f, 0.0f, 0.0f });
+        camera->GetViewMatrix4X4();
+        camera->GetProjection4X4();
+        const Pixel clear = draw(kCentre);
+        const RenderEnvironment before = renderer.GetEnvironment();
+        RenderEnvironment env = before;
+        env.fog.enabled = true;
+        env.fog.skyColor = false;
+        env.fog.color = { 1.0f, 0.0f, 0.0f };
+        env.fog.sunGlow = 0.0f;
+        env.fog.heightFalloff = 0.0f;
+        env.fog.start = 0.0f;
+        const auto redAt = [&](float density, float start)
+        {
+            env.fog.density = density;
+            env.fog.start = start;
+            renderer.SetEnvironment(env);
+            return draw(kCentre);
+        };
+        const Pixel thin = redAt(0.01f, 0.0f), thick = redAt(0.2f, 0.0f), beyond = redAt(0.2f, 100.0f);
+        Print("thin fog", thin);
+        Print("thick fog", thick);
+        CHECK(thin.r - thin.g > clear.r - clear.g + 10);             // (bright snow: the tone curve squeezes the difference)
+        CHECK(thick.g < 20 && thick.r > thin.r);                     // 40 m of thick fog: nothing but its colour
+        CHECK(Difference(beyond, clear) < 8);                        // it starts past the ground
+        // the fog lies low: with its base far below, the ground is above almost all of it
+        env.fog.heightFalloff = 0.2f;
+        env.fog.baseHeight = -100.0f;
+        CHECK(Difference(redAt(0.2f, 0.0f), clear) < 8);
+        renderer.SetEnvironment(before);
+        CHECK(Difference(draw(kCentre), clear) < 8);
+    }
+
+    // ... and the shaders that are not the ground: unlit, emissive and the sky all let the fog in front of them
+    {
+        camera->SetPosition({ 0.0f, 0.0f, 10.0f });
+        camera->SetRotation({ 0.0f, 0.0f, 0.0f });             // looking towards -z
+        camera->GetViewMatrix4X4();
+        camera->GetProjection4X4();
+        const RenderEnvironment before = renderer.GetEnvironment();
+        RenderEnvironment foggy = before;
+        foggy.fog.enabled = true;
+        foggy.fog.skyColor = false;
+        foggy.fog.color = { 0.0f, 0.0f, 1.0f };
+        foggy.fog.sunGlow = 0.0f;
+        foggy.fog.heightFalloff = 0.0f;
+        foggy.fog.start = 0.0f;
+        foggy.fog.density = 2.0f;                                // (a bright emitter shows through anything less)
+
+        const struct { const char* name; std::shared_ptr<Material> material; bool sky; } things[] = {
+            { "unlit",    MaterialFactory::CreateUnlitMaterial(),    false },
+            { "emissive", MaterialFactory::CreateEmissiveMaterial(), false },
+            { "sky",      MaterialFactory::CreateSkyboxMaterial(),   true },
+        };
+        for (const auto& thing : things)
+        {
+            Scene one;
+            Entity entity = one.CreateEntity(thing.name);
+            MeshRendererComponent& mesh = entity.Add<MeshRendererComponent>();
+            mesh.mesh = Mesh::CreateCube(device, thing.sky ? 1.0f : 4.0f);
+            mesh.materials = { thing.material };
+            if (thing.sky) entity.Add<SkyboxComponent>();
+            TransformSystem::Update(one);
+            const auto shot = [&](const RenderEnvironment& env)
+            {
+                renderer.SetEnvironment(env);
+                renderer.Render(*view, &one, camera);
+                const Pixel p = Sample(renderer, *view, kCentre);
+                renderer.Present();
+                return p;
+            };
+            const Pixel clear = shot(before), hidden = shot(foggy);
+            std::printf("%-16s clear %3d %3d %3d, in fog %3d %3d %3d\n", thing.name, clear.r, clear.g, clear.b, hidden.r, hidden.g, hidden.b);
+            CHECK(hidden.b > 200 && hidden.r < 30 && hidden.g < 30);         // nothing left but the blue of the fog
+        }
+        renderer.SetEnvironment(before);
     }
 
     view.reset();

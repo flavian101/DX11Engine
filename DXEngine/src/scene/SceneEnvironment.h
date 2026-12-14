@@ -16,6 +16,28 @@ namespace DXEngine
     //
     // The defaults are the renderer's own (RenderEnvironment): a scene that never touched them saves nothing.
     // ==================================================================
+    // Distance and height fog: what the air does to everything seen through it (applied by every shader that draws into the HDR picture,
+    // common.hlsli's ApplyFog). Off by default.
+    struct SceneFog
+    {
+        bool  enabled = false;
+        float density = 0.01f;            // how thick it is at 'baseHeight', per metre: 1 / density metres of it hide about two thirds
+        float heightFalloff = 0.05f;      // how fast it thins going up, per metre; 0 = as thick at every height
+        float baseHeight = 0.0f;          // world Y the density is meant at
+        float start = 10.0f;              // metres in front of the camera that stay clear
+        float sunGlow = 0.5f;             // how much it brightens towards the sun and moon
+        bool  skyColor = true;            // take the sky's colour near the horizon (it then follows the time of day); without a sky: 'color'
+        DirectX::XMFLOAT3 color{ 0.55f, 0.65f, 0.75f };     // linear light
+
+        bool operator==(const SceneFog& o) const
+        {
+            return enabled == o.enabled && density == o.density && heightFalloff == o.heightFalloff && baseHeight == o.baseHeight
+                && start == o.start && sunGlow == o.sunGlow && skyColor == o.skyColor && color.x == o.color.x && color.y == o.color.y
+                && color.z == o.color.z;
+        }
+        bool operator!=(const SceneFog& o) const { return !(*this == o); }
+    };
+
     struct SceneEnvironment
     {
         enum class Sky { None, Procedural, Image, Cube };
@@ -86,6 +108,9 @@ namespace DXEngine
         float windHeading = 0.0f;               // radians, the way it blows TOWARD, like a compass seen from above: 0 = world +Z, +90 degrees = world +X
         static constexpr float kWindSpeedMax = 100.0f;
 
+        // ---- fog ----
+        SceneFog fog;                           // part of the picture, but never a bake
+
         // The wind as a velocity in the world (m/s). Horizontal. A speed or heading that is not finite is taken as still air.
         DirectX::XMFLOAT3 WindVelocity() const
         {
@@ -121,7 +146,7 @@ namespace DXEngine
                    sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
-                   exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading;
+                   exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }
     };

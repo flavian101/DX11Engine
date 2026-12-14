@@ -582,9 +582,12 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Planned:* (1) a *Slope blend* that shows the rock layer on steep ground without painting at all (so sculpting a cliff textures it at once);
     (2) *Biome presets*: a named set of layers (textures, tile sizes, rules) such as
     Temperate, Swamp, Desert, Snowfield, Volcanic, applied with one click and editable; (3) per-layer roughness / height-based blending (mud pools in the dips).
-  * This is the next step after T3 if you want regions to look right quickly.
-* T3 (not done): **fog.** Distance + height fog as a scene setting (colour, or the sky's horizon colour so it follows the time of day; density, height falloff,
-  start distance, sun in-scatter), applied in every shader that draws into the HDR target. The old hack was removed in A3 because nothing could switch it on.
+* T3 (done; **checked on a real device, not yet judged by eye in the editor**): **fog.** Distance + height fog as a scene setting (`SceneFog` in
+  `SceneEnvironment`; the Environment window's *Fog* section): density, height falloff (integrated exactly along the view ray), base height, start
+  distance, a glow towards the sun and moon, and either a chosen colour or the sky's own colour near the horizon, which then follows the time of day.
+  `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
+  Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
+  * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
 * T4 (not done): terrain level of detail (far chunks with fewer vertices), foliage / rock scatter as a brush, water planes, holes (caves), heightmap
   export, stitching neighbouring terrains.
 

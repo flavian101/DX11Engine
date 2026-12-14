@@ -11,6 +11,7 @@ struct ParticleVsOut {
     float2 uv : TEXCOORD0;                // 0..1 across the quad, v pointing down like an image
     float4 color : COLOR0;                // the particle's colour and alpha
     nointerpolation float frame : TEXCOORD1;
+    float3 fromCamera : TEXCOORD2;        // for the fog
 };
 
 ParticleVsOut main(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
@@ -39,5 +40,6 @@ ParticleVsOut main(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     output.uv = float2(corner.x * 0.5f + 0.5f, 0.5f - corner.y * 0.5f);   // the corner as it is, NOT turned: the picture turns with the quad
     output.color = p.color;
     output.frame = p.frame;
+    output.fromCamera = world - CameraPosition;
     return output;
 }

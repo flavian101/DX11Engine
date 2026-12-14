@@ -241,7 +241,10 @@ static void TestLightingIsCopiedAndNothingElse()
 
     RenderEnvironment env;
     env.gamma = 2.6f; env.lightCulling = LightCullingMode::None; env.depthPrepass = false;            // renderer-owned settings
+    scene.fog.enabled = true;
+    scene.fog.density = 0.03f;
     Environment::ApplyLighting(scene, env);
+    CHECK(env.fog == scene.fog);
     CHECK(Near(env.ambientColor.x, 0.9f) && Near(env.ambientIntensity, 0.7f) && Near(env.iblIntensity, 2.0f));
     CHECK(Near(env.reflectionIntensity, 0.5f) && Near(env.skyIntensity, 3.0f));
     CHECK(Near(env.exposureEV, 1.5f) && env.toneMapper == ToneMapper::Reinhard);

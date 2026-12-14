@@ -45,5 +45,5 @@ float4 main(StandardVertexOutput input) : SV_Target
 #if ENABLE_ALPHA_TEST
     clip(finalAlpha - ALPHA_TEST_THRESHOLD);
 #endif
-    return float4(color, finalAlpha);
+    return float4(ApplyFog(color, -input.viewDir), finalAlpha);
 }

@@ -412,6 +412,9 @@ cbuffer EnvironmentData : register(b8)
     float4 envSH[9];           // xyz: SH coefficients with the basis constants and the cosine lobe folded in (see EvalEnvDiffuse)
     float  envMipCount;        // mips of envSpecular (mip m = perceptual roughness m / (envMipCount - 1)); 0 = no environment
     float3 envPadding;
+    float4 fogColor;           // rgb = the fog's own colour, w = density per metre at its base height (0 = no fog)
+    float4 fogShape;           // x = height falloff per metre, y = base height (world y), z = start distance, w = sun glow
+    float4 fogSky;             // x = 1: the colour comes from the sky's horizon, y = the sky's intensity
 };
 TextureCube       envSpecular : register(t37);
 Texture2D<float2> envBrdfLut  : register(t38);      // {scale, bias} for F0: x = N.V, y = perceptual roughness
@@ -681,6 +684,55 @@ float2 ParallaxOcclusionMapping(float2 texCoords, float3 viewDir,
 
 
 #include "brdf.hlsli"
+
+// ========== FOG ==========
+// Distance + height fog (SceneFog). Every shader that writes into the HDR picture passes its light through here.
+static const float FOG_SKY_DISTANCE = 1000.0;      // how much air the sky is seen through
+
+// How much of what lies 'distance' metres from the camera along 'dir' (unit) the fog hides: 0..1. The density falls off
+// exponentially with height, and that is integrated exactly along the ray from where the fog starts.
+float FogAmount(float3 dir, float distance)
+{
+    const float density = fogColor.w;
+    const float run = distance - fogShape.z;
+    if (density <= 0.0 || run <= 0.0)
+        return 0.0;
+    const float startHeight = CameraPosition.y + dir.y * fogShape.z - fogShape.y;
+    float depth = density * exp(clamp(-fogShape.x * startHeight, -60.0, 30.0)) * run;
+    const float rise = fogShape.x * dir.y * run;
+    if (abs(rise) > 0.001)
+        depth *= (1.0 - exp(min(-rise, 30.0))) / rise;
+    return 1.0 - exp(-depth);
+}
+
+// The light the fog itself sends towards the camera from 'dir'.
+float3 FogLight(float3 dir)
+{
+    float3 light = fogColor.rgb;
+    if (fogSky.x > 0.5 && envMipCount > 0.5)
+    {
+        // the blurred sky just above the horizon that way
+        const float3 toHorizon = float3(dir.x, 0.08, dir.z);
+        light = envSpecular.SampleLevel(linearClampSampler, toHorizon, envMipCount * 0.5).rgb * fogSky.y;
+    }
+    [loop]
+    for (uint i = 0; i < directionalLightCount; ++i)
+    {
+        const float towards = saturate(dot(dir, normalize(-directionalLights[i].direction)));
+        light += directionalLights[i].color * directionalLights[i].intensity * (fogShape.w * 0.25 * pow(towards, 8.0));
+    }
+    return light;
+}
+
+// 'color' as seen from the camera, 'fromCamera' being the way from the camera to the surface it left.
+float3 ApplyFog(float3 color, float3 fromCamera)
+{
+    if (fogColor.w <= 0.0)
+        return color;
+    const float distance = length(fromCamera);
+    const float3 dir = fromCamera / max(distance, 0.0001);
+    return lerp(color, FogLight(dir), FogAmount(dir, distance));
+}
 
 // ========== SHADOW LOOKUPS ==========
 // Every function returns the LIT fraction: 1 = fully lit, 0 = fully in shadow. Without ENABLE_SHADOWS (or for a light /

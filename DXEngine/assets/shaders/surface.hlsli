@@ -161,7 +161,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
 
     color += s.emissive;
 
-    return color;
+    return ApplyFog(color, -input.viewDir);
 }
 
 #endif // SURFACE_HLSLI

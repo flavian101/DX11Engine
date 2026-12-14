@@ -210,8 +210,12 @@ namespace DXEngine {
         DirectX::XMFLOAT4 sh[9];       // diffuse lighting as spherical harmonics, folded for the shader (EnvBake::PackSH9ForShader); xyz used
         float prefilterMipCount;       // mips of envSpecular; 0 = NO scene environment: the shader uses the flat ambient colour
         float padding[3];
+        // the fog (SceneFog); all zero = none
+        DirectX::XMFLOAT4 fogColor;    // rgb = its own colour, w = density per metre at the base height (0 = no fog)
+        DirectX::XMFLOAT4 fogShape;    // x = height falloff, y = base height, z = start distance, w = sun glow
+        DirectX::XMFLOAT4 fogSky;      // x = 1: the colour comes from the sky's horizon, y = the sky's intensity
     };
-    static_assert(sizeof(EnvironmentConstants) == 9 * 16 + 16, "EnvironmentConstants must match the HLSL cbuffer");
+    static_assert(sizeof(EnvironmentConstants) == 9 * 16 + 16 + 3 * 16, "EnvironmentConstants must match the HLSL cbuffer");
 
     // Constant buffer b7: how a pixel finds its light cluster. The cluster grid divides the view frustum into
     // gridX x gridY screen tiles and gridZ depth slices; slices grow exponentially with distance.

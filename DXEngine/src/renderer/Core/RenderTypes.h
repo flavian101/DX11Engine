@@ -1,6 +1,7 @@
 #pragma once
 #include "ToneMapping.h"
 #include "renderer/ConstantBufferTypes.h"
+#include "scene/SceneEnvironment.h"   // SceneFog: plain data
 #include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
@@ -144,6 +145,7 @@ namespace DXEngine
         ToneMapper toneMapper  = ToneMapper::ACESFilmic;
         float exposureEV       = 0.0f;       // in stops: +1 doubles the light
         float gamma            = 2.2f;
+        SceneFog fog;                        // distance / height fog; off by default
         LightCullingMode lightCulling = LightCullingMode::Clustered;
         // Draw the opaque geometry once, depth only, before shading it: the expensive lit pixel shader then runs once per
         // visible pixel instead of once per covering triangle. Costs a second vertex pass, so it pays off in scenes with

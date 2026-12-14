@@ -629,6 +629,32 @@ static void TestWindIsSavedWithTheEnvironment()
     CHECK(SceneSerializer::Save(scene, bridge).text.find("wind") == std::string::npos);
 }
 
+// Fog: saved with the environment, only when it was touched.
+static void TestFogIsSavedWithTheEnvironment()
+{
+    FakeBridge bridge;
+    Scene scene;
+    scene.CreateEntity("a");
+    CHECK(SceneSerializer::Save(scene, bridge).text.find("fog") == std::string::npos);
+
+    SceneEnvironment misty;
+    misty.fog.enabled = true;
+    misty.fog.density = 0.02f;
+    misty.fog.heightFalloff = 0.1f;
+    misty.fog.baseHeight = -3.0f;
+    misty.fog.start = 25.0f;
+    misty.fog.sunGlow = 1.5f;
+    misty.fog.skyColor = false;
+    misty.fog.color = { 0.1f, 0.2f, 0.3f };
+    scene.SetEnvironment(misty);
+    const auto saved = SceneSerializer::Save(scene, bridge);
+
+    Scene loaded;
+    const auto r = SceneSerializer::Load(saved.text, loaded, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    CHECK(loaded.GetEnvironment() == misty);
+}
+
 static void TestWindLoadRepairs()
 {
     FakeBridge bridge;
@@ -1373,6 +1399,7 @@ int main()
         { "10000 entities",                              TestLargeScene },
         { "environment: saved and loaded back",          TestEnvironmentRoundTrip },
         { "environment: the default writes nothing",     TestDefaultEnvironmentWritesNothing },
+        { "environment: fog is saved",                   TestFogIsSavedWithTheEnvironment },
         { "environment: wind is saved",                  TestWindIsSavedWithTheEnvironment },
         { "environment: wind is repaired on load",       TestWindLoadRepairs },
         { "environment: a cube map sky",                 TestCubeEnvironmentRoundTrip },

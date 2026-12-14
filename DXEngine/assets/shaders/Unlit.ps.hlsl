@@ -13,5 +13,5 @@ float4 main(StandardVertexOutput input) : SV_Target
     clip(surface.alpha - ALPHA_TEST_THRESHOLD);
 #endif
 
-    return float4(surface.baseColor + surface.emissive, surface.alpha);
+    return float4(ApplyFog(surface.baseColor + surface.emissive, -input.viewDir), surface.alpha);
 }

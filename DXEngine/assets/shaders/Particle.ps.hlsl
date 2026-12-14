@@ -12,6 +12,7 @@ struct ParticlePsIn {
     float2 uv : TEXCOORD0;
     float4 color : COLOR0;
     nointerpolation float frame : TEXCOORD1;
+    float3 fromCamera : TEXCOORD2;
 };
 
 // One cell of the sheet. The picture is pulled in by half a texel from the cell's edges so the linear filter does not borrow from the next cell.
@@ -49,5 +50,14 @@ float4 main(ParticlePsIn input) : SV_TARGET
     }
 
     const float4 result = sprite * input.color;   // the sprite's colour tinted by the particle's, its alpha scaled by the particle's
-    return float4(result.rgb * result.a, result.a);
+    float3 color = result.rgb;
+    if (fogColor.w > 0.0)
+    {
+        // an additive particle only loses light in fog (adding the fog's own light again would brighten it); the others fade into it
+        const float distance = length(input.fromCamera);
+        const float3 dir = input.fromCamera / max(distance, 0.0001);
+        const float hidden = FogAmount(dir, distance);
+        color = particleFlags.y > 0.5f ? color * (1.0 - hidden) : lerp(color, FogLight(dir), hidden);
+    }
+    return float4(color * result.a, result.a);
 }

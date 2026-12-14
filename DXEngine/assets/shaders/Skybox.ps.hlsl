@@ -26,5 +26,10 @@ float4 main(SkyboxPixelInput input) : SV_Target
     // The sky is light like everything else: linear HDR. Exposure and tone mapping are the last pass's job, so a sky above 1.0
     // (a sun) tone maps like the lit surfaces it lights. Its brightness is its own setting: the IBL strength is how much the sky
     // LIGHTS the scene, and turning that down must not turn the sky black.
-    return float4(skyColor.rgb * skyIntensity, 1.0); // Skybox is always opaque
+    // the fog lies in front of the sky too (the cube's own position is the direction looked in)
+    const float3 dir = normalize(input.texCoord);
+    float3 light = skyColor.rgb * skyIntensity;
+    if (fogColor.w > 0.0)
+        light = lerp(light, FogLight(dir), FogAmount(dir, FOG_SKY_DISTANCE));
+    return float4(light, 1.0); // Skybox is always opaque
 }
