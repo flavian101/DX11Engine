@@ -183,26 +183,29 @@ namespace DXEngine
             ImGui::BeginDisabled(!tools.active);
             const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten };
             const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
-            for (int i = 0; i < 6; ++i)
+            for (int i = 0; i < 7; ++i)
             {
                 if (i % 3) ImGui::SameLine();
-                const bool isPaint = i == 4, isScatter = i == 5;
-                const bool current = isPaint ? tools.painting : isScatter ? tools.scattering : (!tools.painting && !tools.scattering && tools.tool == all[i]);
+                const bool isPaint = i == 4, isScatter = i == 5, isHole = i == 6, isSculpt = i < 4;
+                const bool current = isPaint ? tools.painting : isScatter ? tools.scattering : isHole ? tools.cutting
+                                   : (!tools.painting && !tools.scattering && !tools.cutting && tools.tool == all[i]);
                 if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
                 char label[32];
-                std::snprintf(label, sizeof(label), "%s", isPaint ? "Paint" : isScatter ? "Scatter" : ToolName(all[i]));
+                std::snprintf(label, sizeof(label), "%s", isPaint ? "Paint" : isScatter ? "Scatter" : isHole ? "Hole" : ToolName(all[i]));
                 if (ImGui::Button(label, ImVec2(width, 0)))
                 {
                     tools.painting = isPaint;
                     tools.scattering = isScatter;
-                    if (!isPaint && !isScatter) tools.tool = all[i];
+                    tools.cutting = isHole;
+                    if (isSculpt) tools.tool = all[i];
                 }
                 if (ImGui::IsItemHovered())
                 {
                     static const char* kHints[] = { "Push the ground up.  (1)", "Dig.  (2)", "Soften bumps and sharp edges.  (3)",
                                                     "Pull the ground to the height where the stroke started: terraces, building plots.  (4)",
                                                     "Paint a texture layer onto the ground (choose the layer below).  (5)",
-                                                    "Scatter rocks and plants (choose which below). Shift takes them away.  (6)" };
+                                                    "Scatter rocks and plants (choose which below). Shift takes them away.  (6)",
+                                                    "Cut a hole in the ground, the way into a cave. Shift fills it back.  (7)" };
                     ImGui::SetTooltip("%s", kHints[i]);
                 }
                 if (current) ImGui::PopStyleColor();
@@ -255,7 +258,7 @@ namespace DXEngine
                         {
                             tools.layer = i;
                             tools.painting = true;                       // choosing a layer is choosing to paint it
-                            tools.scattering = false;
+                            tools.scattering = tools.cutting = false;
                         }
                         const float h = ImGui::GetTextLineHeight();
                         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 1.0f), ImVec2(start.x + 2.0f + h * 1.3f, start.y + 1.0f + h),
@@ -291,7 +294,7 @@ namespace DXEngine
                         tools.layer = tools.layers;
                         ++tools.layers;
                         tools.painting = true;
-                        tools.scattering = false;
+                        tools.scattering = tools.cutting = false;
                     }
                     ImGui::EndDisabled();
                     PropertyGrid::Note("Painting a layer fades the others out under the brush. Paint layer 1 to erase.");
@@ -336,7 +339,7 @@ namespace DXEngine
                     {
                         tools.foliage = kind;
                         tools.scattering = true;                 // choosing one is choosing to scatter it
-                        tools.painting = false;
+                        tools.painting = tools.cutting = false;
                     }
                     if (chosen && PropertyGrid::Begin("foliage"))
                     {
@@ -359,6 +362,16 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
                 PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen kind away.");
+            }
+
+            if (tools.cutting)
+            {
+                if (PropertyGrid::Begin("holes"))
+                {
+                    PropertyGrid::Checkbox("Fill back", tools.erase);
+                    PropertyGrid::End();
+                }
+                PropertyGrid::Note("Drag to cut squares of ground away; Size above applies, Shift-drag fills them again. Put a cave model under the hole. For a dark inside, turn on \"Casts shadows\" for the terrain in the Inspector.");
             }
 
             // ---- what the ground is ----

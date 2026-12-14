@@ -151,7 +151,7 @@ namespace DXEngine
 
             float nx, ny, nz;
             ground.NormalAt(px, pz, nx, ny, nz);
-            if (ny < flattest - 1e-4f) continue;
+            if (ny < flattest - 1e-4f || ground.HoleAt(px, pz)) continue;
             if (map.HasNear(px, pz, m_Kind, m_Rule.spacing)) continue;
 
             changed |= map.Add(FoliageInstance{ px, pz, yaw, m_Rule.minScale + (m_Rule.maxScale - m_Rule.minScale) * size, m_Kind });
@@ -172,6 +172,7 @@ namespace DXEngine
             bool first = true;
             for (const FoliageInstance& i : *tile)
             {
+                if (ground.HoleAt(i.x, i.z)) continue;          // kept in the map: filling the hole brings it back
                 const float y = ground.HeightAt(i.x, i.z);
                 cell.minY = first ? y : std::min(cell.minY, y);
                 cell.maxY = first ? y : std::max(cell.maxY, y);

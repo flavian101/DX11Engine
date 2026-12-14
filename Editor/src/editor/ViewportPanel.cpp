@@ -80,7 +80,7 @@ namespace DXEngine
         bool gizmoBusy = false;
         Entity selected = ctx.selection.Get();
         const bool sculpting = ctx.terrainTools.active && selected.IsValid() && selected.Has<TerrainComponent>() && ctx.camera && ctx.scene && !ctx.flying;
-        if (!sculpting && (m_Stroke || m_PaintStroke || m_ScatterStroke)) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
+        if (!sculpting && (m_Stroke || m_PaintStroke || m_ScatterStroke || m_HoleStroke)) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
         if (selected.IsValid() && ctx.camera && ctx.scene)
         {
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
@@ -275,12 +275,13 @@ namespace DXEngine
         if (terrainSelected && ImGui::IsKeyPressed(ImGuiKey_T, false)) tools.active = !tools.active;
         if (tools.active)
         {
-            if (ImGui::IsKeyPressed(ImGuiKey_1, false)) { tools.tool = TerrainTool::Raise;   tools.painting = tools.scattering = false; }
-            if (ImGui::IsKeyPressed(ImGuiKey_2, false)) { tools.tool = TerrainTool::Lower;   tools.painting = tools.scattering = false; }
-            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) { tools.tool = TerrainTool::Smooth;  tools.painting = tools.scattering = false; }
-            if (ImGui::IsKeyPressed(ImGuiKey_4, false)) { tools.tool = TerrainTool::Flatten; tools.painting = tools.scattering = false; }
-            if (ImGui::IsKeyPressed(ImGuiKey_5, false)) { tools.painting = true; tools.scattering = false; }
-            if (ImGui::IsKeyPressed(ImGuiKey_6, false)) { tools.scattering = true; tools.painting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_1, false)) { tools.tool = TerrainTool::Raise;   tools.painting = tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_2, false)) { tools.tool = TerrainTool::Lower;   tools.painting = tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) { tools.tool = TerrainTool::Smooth;  tools.painting = tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_4, false)) { tools.tool = TerrainTool::Flatten; tools.painting = tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_5, false)) { tools.painting = true; tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_6, false)) { tools.scattering = true; tools.painting = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_7, false)) { tools.cutting = true; tools.painting = tools.scattering = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))  tools.brush.radius *= 0.9f;
             if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) tools.brush.radius *= 1.1f;
             tools.brush.Clamp();
@@ -321,9 +322,11 @@ namespace DXEngine
         if (m_Stroke && m_Stroke->Finish()) ctx.MarkEdited();           // the ground is a new revision: one undo step for the whole stroke
         if (m_PaintStroke && m_PaintStroke->Finish()) ctx.MarkEdited();
         if (m_ScatterStroke && m_ScatterStroke->Finish()) ctx.MarkEdited();
+        if (m_HoleStroke && m_HoleStroke->Finish()) ctx.MarkEdited();
         m_Stroke.reset();
         m_PaintStroke.reset();
         m_ScatterStroke.reset();
+        m_HoleStroke.reset();
     }
 
     bool ViewportPanel::HandleTerrainBrush(EditorContext& ctx, Entity terrain, float imageX, float imageY, float imageW, float imageH)
@@ -336,7 +339,7 @@ namespace DXEngine
         const ImVec2 mouse = ImGui::GetMousePos();
         const bool over = ctx.viewportHovered;
         const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        const bool stroking = m_Stroke || m_PaintStroke || m_ScatterStroke;
+        const bool stroking = m_Stroke || m_PaintStroke || m_ScatterStroke || m_HoleStroke;
         if (stroking && !down) { EndStroke(ctx); return true; }
 
         // where the mouse ray meets the ground, in the terrain's own space
@@ -368,7 +371,13 @@ namespace DXEngine
 
         if (hit && over && !stroking && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            if (ctx.terrainTools.scattering)
+            if (ctx.terrainTools.cutting)
+            {
+                const bool fill = ctx.terrainTools.erase || ImGui::GetIO().KeyShift;
+                m_HoleStroke = std::make_unique<TerrainEditing::HoleStroke>(*ctx.scene, terrain, brush, fill, ctx.device);
+                if (!m_HoleStroke->valid()) m_HoleStroke.reset();
+            }
+            else if (ctx.terrainTools.scattering)
             {
                 const bool erase = ctx.terrainTools.erase || ImGui::GetIO().KeyShift;
                 m_ScatterStroke = std::make_unique<TerrainEditing::ScatterStroke>(*ctx.scene, terrain, ctx.terrainTools.foliage, brush, erase, ctx.device);
@@ -392,6 +401,7 @@ namespace DXEngine
             if (m_Stroke) m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
             if (m_PaintStroke) m_PaintStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
             if (m_ScatterStroke) m_ScatterStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
+            if (m_HoleStroke) m_HoleStroke->Move(localX, localZ);
         }
 
         // the ring on the ground: 64 points at the brush radius, each on the surface (a ring on a hill hugs the hill)
@@ -403,6 +413,7 @@ namespace DXEngine
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->PushClipRect(ImVec2(imageX, imageY), ImVec2(imageX + imageW, imageY + imageH), true);
             const ImU32 color = stroking ? IM_COL32(255, 200, 70, 255)
+                                : ctx.terrainTools.cutting ? IM_COL32(255, 140, 120, 230)
                                 : ctx.terrainTools.painting ? IM_COL32(120, 230, 255, 230)
                                 : ctx.terrainTools.scattering ? IM_COL32(150, 240, 130, 230) : IM_COL32(255, 255, 255, 230);
             const auto ringPoint = [&](float x, float z, ImVec2& out)

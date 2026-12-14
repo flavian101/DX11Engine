@@ -245,7 +245,7 @@ namespace DXEngine
                 const XMVECTOR o = XMVector3Transform(worldRay.Origin, inverse), d = XMVector3TransformNormal(direction, inverse);
                 float t;
                 if (TerrainRaycast::Cast(*terrain.heightfield, XMVectorGetX(o), XMVectorGetY(o), XMVectorGetZ(o),
-                                         XMVectorGetX(d), XMVectorGetY(d), XMVectorGetZ(d), best.distance, t) && t < best.distance)
+                                         XMVectorGetX(d), XMVectorGetY(d), XMVectorGetZ(d), best.distance, t, true) && t < best.distance)
                 {
                     best.entity = scene.Wrap(entity);
                     best.distance = t;

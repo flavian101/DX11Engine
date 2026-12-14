@@ -32,7 +32,7 @@ namespace DXEngine
 
             float nx, ny, nz;
             terrain.NormalAt(x, z, nx, ny, nz);
-            if (ny < minSlopeNormalY) continue;                                               // too steep
+            if (ny < minSlopeNormalY || terrain.HoleAt(x, z)) continue;                                               // too steep
 
             bool tooClose = false;
             for (const ScatterPoint& p : placed)                                              // O(n^2): fine for hundreds, a grid is the upgrade for thousands

@@ -109,6 +109,29 @@ namespace DXEngine
             bool m_Changed = false;
         };
 
+        // A stroke of the HOLE brush: cuts the grid cells under the brush out of the ground (the way into a cave), or with 'fill' puts
+        // them back. A cell is taken when its middle is inside the brush, and always the one under the brush's middle, so the smallest
+        // brush still cuts one. Strength and hardness play no part: a cell is there or it is not. One stroke is one undo step.
+        class HoleStroke
+        {
+        public:
+            HoleStroke(Scene& scene, Entity terrain, const TerrainBrush& brush, bool fill, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+            bool valid() const { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space). True when a cell was cut or filled.
+            bool Move(float x, float z);
+            // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            float m_Radius = 1.0f;
+            bool  m_Fill = false, m_HasLast = false, m_Changed = false;
+            float m_LastX = 0.0f, m_LastZ = 0.0f;
+        };
+
         // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one
         // texture layer instead of changing heights. The terrain first becomes sculpted data (a painted ground cannot be rebuilt from numbers either),
         // gets a Splatmap of its own (layer 0 everywhere) and the stroke keeps the result as a new revision, so Ctrl+Z takes back a whole stroke.

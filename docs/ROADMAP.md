@@ -589,7 +589,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
   Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
   * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
-* T4 (in progress; level of detail, the foliage brush and water done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
+* T4 (in progress; level of detail, the foliage brush, water and holes done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
   has its full mesh and three coarser ones (every 2nd, 4th, 8th sample). A coarse one keeps **every sample on the chunk's border**, so neighbours
   meet exactly at any pair of levels: no cracks, no skirts. A chunk is drawn from the coarsest level that is at most N pixels off the full surface
   on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
@@ -614,7 +614,15 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   foam, ripples and waves are in the Inspector and saved with the scene. Tests: `terrain_paint_render_tests`.
   * *Limits.* It mirrors the sky only, not the terrain or objects. No refraction bend, no underwater effect, no buoyancy or swimming. One flat
     plane per body of water: no rivers. Clicking below the water level in the viewport selects the water.
-* T4 (not done): holes (caves), heightmap export, stitching neighbouring terrains.
+  **Holes** (done; **checked on a real device, not yet tried by hand in the editor**). The Terrain window's seventh tool, *Hole* (key 7), cuts
+  grid cells out of the ground, the way into a cave; Shift-drag (or *Fill back*) restores them. A hole is one bit per cell kept with the
+  heights (`Heightfield`), so undo, F1 and saving treat it like sculpting (`.terrain` version 4, written only when there are holes). Cut cells
+  are not meshed, picking passes through them, and no rocks or plants stand in them. Tests: `terrain_hole_tests`,
+  `terrain_paint_render_tests`.
+  * *Limits.* The edge follows the grid squares. There is no cave geometry: a model is placed under the hole. A chunk with a hole is always
+    drawn at full detail. The ground is one-sided, so seen from below it is not there. Sunlight reaches under the ground unless the terrain
+    casts shadows. No collision (there is none for terrain yet).
+* T4 (not done): heightmap export, stitching neighbouring terrains.
 
 ## 5. Verification status
 

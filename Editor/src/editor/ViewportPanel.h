@@ -62,6 +62,7 @@ namespace DXEngine
         bool   m_Pressing = false;
         std::unique_ptr<TerrainEditing::PaintStroke> m_PaintStroke;     // ... or the paint stroke, when the paint tool is on
         std::unique_ptr<TerrainEditing::ScatterStroke> m_ScatterStroke; // ... or the foliage stroke, when the scatter tool is on
+        std::unique_ptr<TerrainEditing::HoleStroke> m_HoleStroke;       // ... or the hole stroke, when the hole tool is on
         std::unique_ptr<TerrainEditing::Stroke> m_Stroke;     // the sculpt stroke under the left button, while there is one
         bool   m_Boxing = false;                     // the mouse moved far enough from the press: it is a box
         ImVec2 m_PressPos;

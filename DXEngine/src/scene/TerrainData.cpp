@@ -13,6 +13,8 @@ namespace DXEngine
         constexpr uint32_t kMagic = 0x52545844u;                 // "DXTR" read as bytes
         constexpr size_t   kHeaderBytes = 24;                    // magic, version, revision, columns, rows, spacing
         constexpr size_t   kInstanceBytes = 20;                  // x, z, yaw, scale, kind
+        // one bit per cell, row by row, the first cell in the lowest bit of the first byte
+        size_t HoleBytes(uint32_t columns, uint32_t rows) { return (static_cast<size_t>(columns - 1) * (rows - 1) + 7) / 8; }
 
         void PutU32(std::vector<uint8_t>& out, uint32_t v)
         {
@@ -55,7 +57,8 @@ namespace DXEngine
             out.reserve(kHeaderBytes + samples * 4 + (splat ? samples * Splatmap::kLayers : 0));
             PutU32(out, kMagic);
             if (foliage && foliage->Empty()) foliage = nullptr;
-            PutU32(out, foliage ? 3u : splat ? 2u : 1u);
+            const bool holes = ground.HoleCount() > 0;
+            PutU32(out, holes ? 4u : foliage ? 3u : splat ? 2u : 1u);
             PutU32(out, revision);
             PutU32(out, ground.Columns());
             PutU32(out, ground.Rows());
@@ -63,12 +66,22 @@ namespace DXEngine
             for (uint32_t row = 0; row < ground.Rows(); ++row)
                 for (uint32_t column = 0; column < ground.Columns(); ++column)
                     PutF32(out, ground.At(column, row));
-            if (foliage) PutU32(out, splat ? 1u : 0u);
+            if (foliage || holes) PutU32(out, (splat ? 1u : 0u) | (holes ? 2u : 0u));
             if (splat)
             {
                 std::vector<uint8_t> weights;
                 splat->CopyOut(weights);
                 out.insert(out.end(), weights.begin(), weights.end());
+            }
+            if (holes)
+            {
+                const size_t at = out.size();
+                out.resize(at + HoleBytes(ground.Columns(), ground.Rows()), 0);
+                size_t cell = 0;
+                for (uint32_t row = 0; row + 1 < ground.Rows(); ++row)
+                    for (uint32_t column = 0; column + 1 < ground.Columns(); ++column, ++cell)
+                        if (ground.IsHole(column, row)) out[at + cell / 8] |= static_cast<uint8_t>(1u << (cell % 8));
+                if (!foliage) PutU32(out, 0u);
             }
             if (foliage)
             {
@@ -97,15 +110,17 @@ namespace DXEngine
             { result.error = "the terrain file has an impossible size"; return result; }
             const size_t samples = static_cast<size_t>(columns) * rows;
             const size_t heightBytes = kHeaderBytes + samples * 4;
-            bool hasSplat = version == 2;
+            bool hasSplat = version == 2, hasHoles = false;
             size_t splatAt = heightBytes;
             if (version >= 3)
             {
                 if (bytes.size() < heightBytes + 4) { result.error = "the terrain file is cut short"; return result; }
                 hasSplat = (GetU32(bytes.data() + heightBytes) & 1u) != 0;
+                hasHoles = version >= 4 && (GetU32(bytes.data() + heightBytes) & 2u) != 0;
                 splatAt = heightBytes + 4;
             }
-            const size_t foliageAt = splatAt + (hasSplat ? samples * Splatmap::kLayers : 0);
+            const size_t holesAt = splatAt + (hasSplat ? samples * Splatmap::kLayers : 0);
+            const size_t foliageAt = holesAt + (hasHoles ? HoleBytes(columns, rows) : 0);
             uint32_t instances = 0;
             if (bytes.size() < foliageAt + (version >= 3 ? 4 : 0)) { result.error = "the terrain file is cut short"; return result; }
             if (version >= 3)
@@ -124,6 +139,13 @@ namespace DXEngine
                     if (!std::isfinite(h)) h = 0.0f;                  // a corrupt number must not reach the mesh
                     if (h != 0.0f) ground->At(column, row) = h;       // zero tiles stay the one shared tile
                 }
+            if (hasHoles)
+            {
+                size_t cell = 0;
+                for (uint32_t row = 0; row + 1 < rows; ++row)
+                    for (uint32_t column = 0; column + 1 < columns; ++column, ++cell)
+                        if (bytes[holesAt + cell / 8] & (1u << (cell % 8))) ground->SetHole(column, row, true);
+            }
             if (hasSplat)
             {
                 auto splat = std::make_shared<Splatmap>(columns, rows, spacing);

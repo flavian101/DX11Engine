@@ -211,6 +211,64 @@ namespace DXEngine::TerrainEditing
         return count;
     }
 
+    HoleStroke::HoleStroke(Scene& scene, Entity terrain, const TerrainBrush& brush, bool fill, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        : m_Device(device), m_Radius(brush.radius), m_Fill(fill)
+    {
+        if (MakeSculptable(scene, terrain)) m_Terrain = terrain.TryGet<TerrainComponent>();
+    }
+
+    bool HoleStroke::Move(float x, float z)
+    {
+        if (!m_Terrain) return false;
+        Heightfield& ground = *m_Terrain->heightfield;
+        const float spacing = ground.Spacing(), halfWidth = ground.Width() * 0.5f, halfDepth = ground.Depth() * 0.5f;
+        const int lastColumn = static_cast<int>(ground.Columns()) - 2, lastRow = static_cast<int>(ground.Rows()) - 2;
+        SampleRect changed;
+        const auto cut = [&](int column, int row)
+        {
+            if (column < 0 || row < 0 || column > lastColumn || row > lastRow) return;
+            const uint32_t c = static_cast<uint32_t>(column), r = static_cast<uint32_t>(row);
+            if (ground.SetHole(c, r, !m_Fill)) changed.Include(SampleRect{ c, r, c + 1, r + 1 });
+        };
+
+        // the whole way from the last point, in steps no longer than half a brush (or half a cell)
+        const float fromX = m_HasLast ? m_LastX : x, fromZ = m_HasLast ? m_LastZ : z;
+        const float way = std::hypot(x - fromX, z - fromZ);
+        const int steps = std::max(1, static_cast<int>(std::ceil(way / std::max(0.5f * m_Radius, 0.5f * spacing))));
+        for (int s = 1; s <= steps; ++s)
+        {
+            const float along = static_cast<float>(s) / static_cast<float>(steps);
+            const float px = fromX + (x - fromX) * along, pz = fromZ + (z - fromZ) * along;
+            const float gx = (px + halfWidth) / spacing, gz = (pz + halfDepth) / spacing;      // in cells
+            const float reach = m_Radius / spacing;
+            cut(static_cast<int>(std::floor(gx)), static_cast<int>(std::floor(gz)));
+            for (int row = std::max(0, static_cast<int>(std::floor(gz - reach))); row <= std::min(lastRow, static_cast<int>(std::ceil(gz + reach))); ++row)
+                for (int column = std::max(0, static_cast<int>(std::floor(gx - reach))); column <= std::min(lastColumn, static_cast<int>(std::ceil(gx + reach))); ++column)
+                    if (std::hypot(column + 0.5f - gx, row + 0.5f - gz) <= reach) cut(column, row);
+        }
+        m_HasLast = true;
+        m_LastX = x;
+        m_LastZ = z;
+
+        if (changed.empty()) return false;
+        RebuildChunks(*m_Terrain, changed, m_Device);
+        m_Changed = true;
+        return true;
+    }
+
+    bool HoleStroke::Finish()
+    {
+        if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
+        TerrainSettings& s = m_Terrain->settings;
+        TerrainBuilder::BuildLods(m_Terrain->chunks, *m_Terrain->heightfield, s.uvRepeat, m_Device);
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get());
+        m_Terrain = nullptr;
+        m_Changed = false;
+        return true;
+    }
+
     PaintStroke::PaintStroke(Scene& scene, Entity terrain, uint32_t layer, const TerrainBrush& brush, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         : m_Device(device)
     {

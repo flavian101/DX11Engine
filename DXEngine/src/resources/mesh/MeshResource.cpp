@@ -994,6 +994,7 @@ namespace DXEngine
         {
             for (uint32_t column = 0; column + 1 < columns; ++column)
             {
+                if (heightfield.IsHole(chunk.firstColumn + column, chunk.firstRow + row)) continue;
                 const uint32_t topLeft = row * columns + column;
                 const uint32_t topRight = topLeft + 1;
                 const uint32_t bottomLeft = topLeft + columns;
@@ -1004,6 +1005,7 @@ namespace DXEngine
             }
         }
 
+        if (indexData->GetIndexCount() == 0) indexData->AddTriangle(0, 0, 0);      // all of it cut away: a triangle of no size, so there is still a mesh
         return TerrainResource(name, std::move(vertexData), std::move(indexData));
     }
 

@@ -274,6 +274,36 @@ int main()
         CHECK(Difference(shallow, dry) < Difference(deep, dry));              // the bed shows through
     }
 
+    // a hole cut in the ground shows what is under it, and the ground around it stays
+    {
+        Scene dug;
+        Entity bed = SceneFactory::CreateTerrain(dug, device, "bed", TerrainEditing::FlatSettings(129, 129, 1.0f), MaterialFactory::CreateTerrainMaterial("t"));
+        SceneFactory::CreateDirectionalLight(dug, "Sun", { -0.2f, -1.0f, 0.2f }, { 1.0f, 1.0f, 1.0f }, 3.0f);
+        auto red = MaterialFactory::CreateLitMaterial("red");
+        red->SetDiffuseColor({ 0.8f, 0.05f, 0.05f, 1.0f });
+        Entity below = SceneFactory::CreatePlane(dug, device, "floor", 60.0f, 60.0f, red);
+        below.Get<TransformComponent>().position.y = -3.0f;
+        TransformSystem::Update(dug);
+        const auto shot = [&](uint32_t column)
+        {
+            renderer.Render(*view, &dug, camera);
+            const Pixel p = Sample(renderer, *view, column);
+            renderer.Present();
+            return p;
+        };
+        const Pixel whole = shot(kCentre), ground = shot(kOutside);
+        TerrainBrush brush;
+        brush.radius = 8.0f;
+        TerrainEditing::HoleStroke cut(dug, bed, brush, false, device);
+        CHECK(cut.Move(0.0f, 0.0f) && cut.Finish());
+        TransformSystem::Update(dug);
+        const Pixel open = shot(kCentre);
+        Print("whole ground", whole);
+        Print("through the hole", open);
+        CHECK(open.r > open.g + 30 && open.r > whole.r + 30);                  // the red floor under the ground
+        CHECK(Difference(shot(kOutside), ground) < 8);
+    }
+
     // layer rules go through the same images: snow above a line the whole flat ground is over
     {
         Entity ground;

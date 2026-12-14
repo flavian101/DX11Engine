@@ -67,6 +67,7 @@ dx_add_test(scene/terrain_chunk_mesh_tests)     # one mesh per chunk: same verti
 dx_add_test(scene/terrain_sculpt_tests)         # sculpted terrain: tiled heights, revision store, .terrain file, brush maths, ground raycast, dirty chunks
 dx_add_test(scene/terrain_edit_tests)           # the sculpt tools on a terrain entity: sculpted data, dirty chunks, revisions for undo, forking a duplicate
 dx_add_test(scene/terrain_splat_tests)          # texture layers: tiled paint weights, the paint brush, the .terrain file with paint, per-stroke versions
+dx_add_test(scene/terrain_hole_tests)           # cells cut out of the ground: meshes, picking, plants, undo versions, the .terrain file
 dx_add_test(scene/terrain_foliage_tests)        # rocks and plants scattered with a brush: spacing, undo versions, the .terrain file, instanced draws
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh

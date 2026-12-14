@@ -6,7 +6,7 @@
 
 namespace DXEngine::TerrainRaycast
 {
-    bool Cast(const Heightfield& ground, float ox, float oy, float oz, float dx, float dy, float dz, float maxT, float& t)
+    bool Cast(const Heightfield& ground, float ox, float oy, float oz, float dx, float dy, float dz, float maxT, float& t, bool throughHoles)
     {
         const float halfW = ground.Width() * 0.5f, halfD = ground.Depth() * 0.5f;
 
@@ -36,6 +36,7 @@ namespace DXEngine::TerrainRaycast
         {
             // straight up or down: only one column of ground is under the ray, and the start is the only place to look from
             const float h = above(tNear);
+            if (throughHoles && ground.HoleAt(ox, oz)) return false;
             if (h > 0.0f && dy < 0.0f) { t = tNear + h / -dy; return t <= tFar; }
             return false;
         }
@@ -47,7 +48,7 @@ namespace DXEngine::TerrainRaycast
         {
             const bool last = at >= tFar;
             if (last) at = tFar;
-            if (above(at) <= 0.0f)
+            if (above(previous) >= 0.0f && above(at) <= 0.0f)
             {
                 // between 'previous' (above) and 'at' (on or below): halve the gap until it is a hair wide
                 float lo = previous, hi = at;
@@ -57,7 +58,7 @@ namespace DXEngine::TerrainRaycast
                     (above(mid) > 0.0f ? lo : hi) = mid;
                 }
                 t = 0.5f * (lo + hi);
-                return true;
+                if (!throughHoles || !ground.HoleAt(ox + t * dx, oz + t * dz)) return true;      // through the hole: the ray goes on
             }
             if (last) return false;
             previous = at;

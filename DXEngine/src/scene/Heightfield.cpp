@@ -64,9 +64,38 @@ namespace DXEngine
             for (uint32_t column = column0; column <= column1; ++column)
             {
                 if (SharesTileWith(other, column, row)) { column |= kTile - 1; continue; }     // the rest of this tile's row is the same object
-                if (At(column, row) != other.At(column, row)) return false;
+                if (At(column, row) != other.At(column, row) || IsHole(column, row) != other.IsHole(column, row)) return false;
             }
         return true;
+    }
+
+    bool Heightfield::SetHole(uint32_t column, uint32_t row, bool hole)
+    {
+        if (column + 1 >= m_Columns || row + 1 >= m_Rows || IsHole(column, row) == hole) return false;
+        std::shared_ptr<Tile>& tile = m_Tiles[(row / kTile) * m_TilesX + column / kTile];
+        if (tile.use_count() > 1) tile = std::make_shared<Tile>(*tile);
+        tile->holes[(row % kTile) * kTile + column % kTile] = hole;
+        m_Holes += hole ? 1 : -1;
+        return true;
+    }
+
+    bool Heightfield::HasHolesIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const
+    {
+        if (m_Holes == 0) return false;
+        column1 = std::min(column1, m_Columns - 2);
+        row1 = std::min(row1, m_Rows - 2);
+        for (uint32_t row = row0; row <= row1; ++row)
+            for (uint32_t column = column0; column <= column1; ++column)
+                if (IsHole(column, row)) return true;
+        return false;
+    }
+
+    bool Heightfield::HoleAt(float x, float z) const
+    {
+        if (m_Holes == 0) return false;
+        const float gx = (x + Width() * 0.5f) / m_Spacing, gz = (z + Depth() * 0.5f) / m_Spacing;
+        if (!(gx >= 0.0f && gz >= 0.0f && gx <= static_cast<float>(m_Columns - 1) && gz <= static_cast<float>(m_Rows - 1))) return false;
+        return IsHole(std::min(static_cast<uint32_t>(gx), m_Columns - 2), std::min(static_cast<uint32_t>(gz), m_Rows - 2));
     }
 
     void Heightfield::CopyOut(std::vector<float>& out) const

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -45,13 +46,28 @@ namespace DXEngine
             return m_Tiles[(row / kTile) * m_TilesX + column / kTile]->h[(row % kTile) * kTile + column % kTile];
         }
 
+        // HOLES. A grid CELL (the square between samples (column, row) and (column + 1, row + 1)) can be cut out of the ground, to lead
+        // into a cave. The heights stay as they were; the cell is not drawn, clicks pass through it and nothing grows there. Holes live in
+        // the same tiles as the heights, so copies, versions and undo carry them alike. A cell outside the grid is never a hole.
+        bool IsHole(uint32_t column, uint32_t row) const
+        {
+            if (column + 1 >= m_Columns || row + 1 >= m_Rows) return false;
+            return m_Tiles[(row / kTile) * m_TilesX + column / kTile]->holes[(row % kTile) * kTile + column % kTile];
+        }
+        bool SetHole(uint32_t column, uint32_t row, bool hole);         // true when it changed
+        uint32_t HoleCount() const { return m_Holes; }
+        // Any hole among the cells from (column0, row0) to (column1, row1), inclusive.
+        bool HasHolesIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const;
+        // Is the ground cut away at world (x, z)? False outside the grid.
+        bool HoleAt(float x, float z) const;
+
         // Tiles this ground has that no other Heightfield shares (what an edit really costs), and in total. For tests and the stats.
         uint32_t TileCount() const { return static_cast<uint32_t>(m_Tiles.size()); }
         uint32_t PrivateTileCount() const;
         // True when both grids have the same tile object at the tile holding (column, row): nothing was written there since the copy.
         bool SharesTileWith(const Heightfield& other, uint32_t column, uint32_t row) const;
 
-        // True when both grids have the same size and the same heights in the rectangle (inclusive, clipped to the grid).
+        // True when both grids have the same size and the same heights and holes in the rectangle (inclusive, clipped to the grid).
         bool SameIn(const Heightfield& other, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const;
 
         // World x / z of a sample.
@@ -92,10 +108,11 @@ namespace DXEngine
         void RangeIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1, float& lowest, float& highest) const;
 
     private:
-        struct Tile { std::array<float, kTile * kTile> h{}; };
+        struct Tile { std::array<float, kTile * kTile> h{}; std::bitset<kTile * kTile> holes; };     // holes: by the cell's first sample
 
         uint32_t m_Columns, m_Rows;
         float m_Spacing;
+        uint32_t m_Holes = 0;
         uint32_t m_TilesX = 0, m_TilesY = 0;
         std::vector<std::shared_ptr<Tile>> m_Tiles;
     };

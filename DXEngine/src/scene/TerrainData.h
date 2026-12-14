@@ -28,9 +28,10 @@ namespace DXEngine
     namespace TerrainFile
     {
         // 1: heights only. 2: heights, then the Splatmap (columns x rows x 8 bytes). 3: heights, a word of flags (1 = a Splatmap follows),
-        // the Splatmap if so, then the foliage. A ground is written as the lowest version that holds what it has, so a file nobody
-        // scattered anything on can be read by older programs; this program reads all three.
-        constexpr uint32_t kVersion = 3;
+        // the Splatmap if so, then the foliage. 4: the flags gain 2 = holes follow (one bit per cell, after the Splatmap), and the foliage count
+        // is always there. A ground is written as the lowest version that holds what it has, so a file nobody
+        // scattered anything on can be read by older programs; this program reads all four.
+        constexpr uint32_t kVersion = 4;
 
         // Where the ground with this data id is kept, as a stored project path: "terrains/<16 hex digits>.terrain".
         std::string PathFor(uint64_t dataId);

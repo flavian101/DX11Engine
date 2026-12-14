@@ -181,6 +181,9 @@ namespace DXEngine::TerrainBuilder
         for (ChunkMesh& chunk : chunks)
         {
             if (chunk.lods[0].mesh) continue;
+            // a coarse level would cover up a hole: a chunk with one is always drawn in full
+            const TerrainChunk& c = chunk.chunk;
+            if (ground.HasHolesIn(c.firstColumn, c.firstRow, c.firstColumn + c.columns - 2, c.firstRow + c.rows - 2)) continue;
             float error = 0.0f;
             for (uint32_t level = 0; level < kTerrainCoarseLevels; ++level)
             {

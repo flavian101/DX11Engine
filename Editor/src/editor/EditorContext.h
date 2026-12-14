@@ -72,6 +72,8 @@ namespace DXEngine
             // The sixth tool: the brush scatters rocks or plants ('foliage' says which), or takes them away with 'erase' (or Shift).
             // Never on together with 'painting'.
             bool scattering = false;
+            // The hole brush (cuts cells out of the ground, 'erase' or Shift fills them). Never on together with the other two.
+            bool cutting = false;
             FoliageKind foliage = FoliageKind::Grass;
             bool erase = false;
         } terrainTools;
