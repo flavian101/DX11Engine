@@ -80,6 +80,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t41 | `StructuredBuffer<InstanceData>`: the world matrix of every drawn object, four float4 rows (`InstanceGPU`, 64 bytes), VERTEX stage only. A draw of N identical objects is one draw of N instances; the vertex shader reads `Instances[InstanceBase + SV_InstanceID]` (D3D does not add the start instance to `SV_InstanceID`). The shadow pass binds its own buffer here | `InstanceSystem` (bound by `MeshDrawer`) |
 | b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
+| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by the water shader. Bound only while the transparent list holds water | `ForwardPass` (copy), `MeshDrawer` (bind) |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -588,7 +589,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
   Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
   * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
-* T4 (in progress; level of detail and the foliage brush done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
+* T4 (in progress; level of detail, the foliage brush and water done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
   has its full mesh and three coarser ones (every 2nd, 4th, 8th sample). A coarse one keeps **every sample on the chunk's border**, so neighbours
   meet exactly at any pair of levels: no cracks, no skirts. A chunk is drawn from the coarsest level that is at most N pixels off the full surface
   on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
@@ -606,7 +607,14 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* Built-in shapes only (no imported models yet). No collision. No wind sway, no fade at the draw distance, no level of detail for the
     models. Shadow casters are one per instance, so a great many casting plants cost CPU time (grass casts none by default). Up to 200 000 per
     terrain. Frame time with large numbers not measured.
-* T4 (not done): water planes, holes (caves), heightmap export, stitching neighbouring terrains.
+  **Water planes** (done; **checked on a real device, not yet tried by hand in the editor**). Create > 3D object > *Water* makes a flat sheet
+  (over the terrain if there is one, half a metre under its zero; move it up and down for the level). It is a material with the `Water` shading
+  model (`Water.ps.hlsl`), blended: drifting noise ripples in world space, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy of
+  the depth buffer (t43, taken only when water is on screen), clear shallows, a deep colour, a soft shore and foam. Colours, murkiness, depth,
+  foam, ripples and waves are in the Inspector and saved with the scene. Tests: `terrain_paint_render_tests`.
+  * *Limits.* It mirrors the sky only, not the terrain or objects. No refraction bend, no underwater effect, no buoyancy or swimming. One flat
+    plane per body of water: no rivers. Clicking below the water level in the viewport selects the water.
+* T4 (not done): holes (caves), heightmap export, stitching neighbouring terrains.
 
 ## 5. Verification status
 

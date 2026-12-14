@@ -51,6 +51,13 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "Sphere")) place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Sphere, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Plane"))  place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Plane, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Terrain")) place(SceneEditing::CreateTerrain(scene, ctx.device, parent));
+        if (IconItem(Icon::Mesh, pal.kindMesh, "Water"))
+            if (Entity water = SceneEditing::CreateWater(scene, ctx.device, parent); water.IsValid())
+            {
+                ctx.MarkEdited();                       // not place(): water puts itself where the terrain is
+                ctx.selection.Set(water);
+                ctx.revealSelection = true;
+            }
         ImGui::EndDisabled();
 
         ImGui::SeparatorText("Light");

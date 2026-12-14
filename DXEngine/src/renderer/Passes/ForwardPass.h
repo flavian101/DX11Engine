@@ -30,8 +30,12 @@ namespace DXEngine
 
     private:
         const std::vector<DrawItem>& Items(const FrameContext& ctx) const;
+        // A copy of the depth buffer as it is now, for the water shader to read while the real one still depth-tests. Null when
+        // it cannot be made (the water then looks deep everywhere).
+        RHI::ITexture* CopyDepth(FrameContext& ctx);
 
         Queue      m_Queue;
         MeshDrawer m_Drawer;
+        std::vector<std::shared_ptr<RHI::ITexture>> m_DepthCopies;     // one per size in use (an editor draws several views)
     };
 }

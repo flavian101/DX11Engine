@@ -1,6 +1,8 @@
 #include "dxpch.h"
 #include "ForwardPass.h"
 #include "RHI/GraphicsDevice.h"
+#include "resources/material/Material.h"
+#include <algorithm>
 
 namespace DXEngine
 {
@@ -24,6 +26,32 @@ namespace DXEngine
         }
     }
 
+    RHI::ITexture* ForwardPass::CopyDepth(FrameContext& ctx)
+    {
+        RHI::ITexture* depth = ctx.targets.depth;
+        if (!depth || !ctx.services || !ctx.services->device) return nullptr;
+
+        std::shared_ptr<RHI::ITexture> copy;
+        for (const auto& kept : m_DepthCopies)
+            if (kept->GetWidth() == depth->GetWidth() && kept->GetHeight() == depth->GetHeight()) copy = kept;
+        if (!copy)
+        {
+            RHI::TextureDesc desc;
+            desc.width = depth->GetWidth();
+            desc.height = depth->GetHeight();
+            desc.format = depth->GetFormat();
+            desc.isDepthStencil = true;                  // the same kind of resource as the source, or it cannot be copied
+            desc.debugName = "Scene.DepthCopy";
+            try { copy = ctx.services->device->CreateTexture(desc); }
+            catch (const std::exception&) { return nullptr; }
+            if (!copy) return nullptr;
+            if (m_DepthCopies.size() >= 4) m_DepthCopies.erase(m_DepthCopies.begin());     // a view being resized must not pile them up
+            m_DepthCopies.push_back(copy);
+        }
+        ctx.cmd->CopyTexture(depth, copy.get());
+        return copy.get();
+    }
+
     void ForwardPass::Execute(FrameContext& ctx)
     {
         const std::vector<DrawItem>& items = Items(ctx);
@@ -39,8 +67,14 @@ namespace DXEngine
         vp.maxDepth = 1.0f;
         ctx.cmd->SetViewport(vp);
 
+        // water reads how deep it is, from the depth of what was drawn before the transparent things
+        if (m_Queue == Queue::Transparent
+            && std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.material && i.material->GetShadingModel() == ShadingModel::Water; }))
+            ctx.sceneDepth = CopyDepth(ctx);
+
         // HOW we draw each item (the drawer's job)
         m_Drawer.BeginPass(ctx);
+        ctx.sceneDepth = nullptr;
         for (const DrawItem& item : items)
             m_Drawer.Draw(ctx, item);
     }

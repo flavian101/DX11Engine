@@ -139,6 +139,8 @@ namespace DXEngine {
 		// Ground made of texture layers (the Terrain shading model): rough, not metallic, no layer textures bound yet (each layer shows its default
 		// colour, see TerrainLayers.h).
 		static std::shared_ptr<Material> CreateTerrainMaterial(const std::string& name = "Terrain");
+		// Water (the Water shading model): blended, seen from both sides, clear in the shallows and dark blue-green where deep.
+		static std::shared_ptr<Material> CreateWaterMaterial(const std::string& name = "Water");
 		// Transparent = the Lit shading model + a blended RenderState (there is no separate "transparent" shader).
 		static std::shared_ptr<Material> CreateTransparentMaterial(const std::string& name = "Transparent");
 		static std::shared_ptr<Material> CreateCutoutMaterial(const std::string& name = "Cutout");      // Lit + RenderState::Cutout (leaves, grass, fences)

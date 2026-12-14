@@ -276,5 +276,6 @@ namespace DXEngine {
         SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
         SRV_Instances      = 41,    // StructuredBuffer<InstanceData> Instances        world matrix per drawn object (vertex stage)
         SRV_ParticleInstances = 42, // StructuredBuffer<ParticleInstance> ParticleInstances  every particle of the frame, 48 bytes each (vertex stage)
+        SRV_SceneDepth      = 43,   // Texture2D<float>           sceneDepth           a copy of the depth before the transparent pass (water)
     };
 }

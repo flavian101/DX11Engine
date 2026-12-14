@@ -33,6 +33,7 @@ namespace DXEngine
             case ShadingModel::Emissive: return "Emissive";
             case ShadingModel::Sky:      return "Sky";
             case ShadingModel::Terrain:  return "Terrain (layers)";
+            case ShadingModel::Water:    return "Water";
             default:                     return "?";
             }
         }
@@ -109,11 +110,31 @@ namespace DXEngine
                 edit().SetDataChannel(slot, channel);
         }
 
+        // The water shading model keeps its settings in the material's ordinary values (Water.ps.hlsl): here under their own names.
+        void WaterRows(Material& m, const EditMaterial& edit)
+        {
+            const MaterialProperties& p = m.GetProperties();
+            DirectX::XMFLOAT4 deep = p.diffuseColor, shallow = p.specularColor;
+            if (PropertyGrid::Color3("Deep colour", &deep.x, false)) edit().SetDiffuseColor(deep);
+            if (PropertyGrid::Color3("Shallow colour", &shallow.x, false)) edit().SetSpecularColor(shallow);
+            float alpha = p.alpha, roughness = p.roughness, strength = p.normalScale;
+            if (PropertyGrid::Slider("Murkiness", alpha, 0.0f, 1.0f)) edit().SetAlpha(alpha);
+            float deepAt = p.detailScale.x, foam = p.detailScale.y;
+            const bool depthChanged = PropertyGrid::Float("Deep at", deepAt, 0.05f, 0.05f, 100.0f, "%.2f m", "How much water it takes to reach the deep colour.");
+            if (depthChanged | PropertyGrid::Slider("Shore foam", foam, 0.0f, 1.0f)) edit().SetDetailTextureScale({ deepAt, foam });
+            if (PropertyGrid::Slider("Roughness", roughness, 0.0f, 1.0f)) edit().SetRoughness(roughness);
+            if (PropertyGrid::Float("Ripple strength", strength, 0.01f, 0.0f, 4.0f)) edit().SetNormalScale(strength);
+            float length = p.textureScale.x, speed = p.textureScale.y;
+            const bool lengthChanged = PropertyGrid::Float("Wave length", length, 0.05f, 0.1f, 200.0f, "%.1f m");
+            if (lengthChanged | PropertyGrid::Float("Wave speed", speed, 0.01f, 0.0f, 10.0f)) edit().SetTextureScale({ length, speed });
+        }
+
         void DrawMaterial(Material& m, const EditMaterial& edit, MaterialOrigin origin, bool& resetRequested, int index, bool meshHasTangents)
         {
             MaterialProperties& p = m.GetProperties();       // read here, written only through the setters below
             const bool lit = m.GetShadingModel() == ShadingModel::Lit;
             const bool terrainModel = m.GetShadingModel() == ShadingModel::Terrain;
+            const bool water = m.GetShadingModel() == ShadingModel::Water;
             const bool shaded = lit || m.GetShadingModel() == ShadingModel::Emissive || m.GetShadingModel() == ShadingModel::Unlit;
 
             // the title carries a colour swatch, so a long list can be told apart at a glance
@@ -131,7 +152,9 @@ namespace DXEngine
             {
                 PropertyGrid::Text("Shading", "%s", ShadingModelName(m.GetShadingModel()));
 
-                if (!terrainModel)               // a terrain's colours come from its layers
+                if (water)
+                    WaterRows(m, edit);
+                if (!terrainModel && !water)     // a terrain's colours come from its layers
                 {
                     DirectX::XMFLOAT4 diffuse = p.diffuseColor;
                     if (PropertyGrid::Color4("Colour", &diffuse.x)) edit().SetDiffuseColor(diffuse);
@@ -174,12 +197,12 @@ namespace DXEngine
                 }
 
                 float alpha = p.alpha;
-                if (!terrainModel && PropertyGrid::Slider("Alpha", alpha, 0.0f, 1.0f)) edit().SetAlpha(alpha);
+                if (!terrainModel && !water && PropertyGrid::Slider("Alpha", alpha, 0.0f, 1.0f)) edit().SetAlpha(alpha);
                 PropertyGrid::End();
             }
 
             // ---------------- texture coordinates ----------------
-            if (!terrainModel && ImGui::TreeNodeEx("UV##uv", ImGuiTreeNodeFlags_SpanAvailWidth))
+            if (!terrainModel && !water && ImGui::TreeNodeEx("UV##uv", ImGuiTreeNodeFlags_SpanAvailWidth))
             {
                 if (PropertyGrid::Begin("uv"))
                 {

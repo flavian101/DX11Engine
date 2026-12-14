@@ -99,6 +99,10 @@ namespace DXEngine
         Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity(),
                              const TerrainSettings& settings = TerrainSettings{}, const std::string& name = "Terrain");
 
+        // A flat sheet of water (the Water shading model). With a terrain in the scene it covers that terrain, half a metre below its
+        // zero, so ground dug below it fills; with none it is 100 m across at the origin. Move it up and down to set the water level.
+        Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity());
+
         // A light stress test: 'count' point lights scattered over a square of 'extent' units around the origin, under one
         // parent entity ("Stress Test Lights"), so it shows as ONE row in the hierarchy and one Delete removes it all.
         // The same seed gives the same scene, so frame times of two runs compare. Returns the parent.

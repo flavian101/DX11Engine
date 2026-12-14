@@ -27,6 +27,7 @@ namespace DXEngine
         Emissive,   // a stylised glow: emission dominates, soft rim, boosted exposure (lamps, markers, screens)
         Sky,        // an environment cube map looked up by direction (needs its own vertex shader)
         Terrain,    // up to 8 ground texture layers (colour + normal) blended by the terrain's painted weights, lit like Lit
+        Water,      // a rippled, blended water surface: mirrors the sky, clear in the shallows (see Water.ps.hlsl for what each value means)
         Count
     };
 

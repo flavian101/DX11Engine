@@ -97,6 +97,7 @@ namespace DXEngine
             RHI::ITexture* depth  = nullptr;
             RHI::ITexture* output = nullptr;
         } targets;
+        RHI::ITexture* sceneDepth = nullptr;   // set while the transparent things are drawn, when one of them reads it (water)
         float clearColor[4] = { 0.1f, 0.1f, 0.1f, 1.0f };         // the view's (Renderer::Render copies it in); ClearPass reads it
 
         // ---- produced by SceneExtraction ----

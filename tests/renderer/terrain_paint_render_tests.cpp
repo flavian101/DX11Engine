@@ -218,6 +218,62 @@ int main()
         CHECK(Difference(draw(kCentre), bare) < 8);
     }
 
+    // water over a dug pit: it hides the bed where deep, lets it show where shallow, leaves the ground above it alone (it is depth
+    // tested), and comes back from the play session as water
+    {
+        Scene lake;
+        Entity bed = SceneFactory::CreateTerrain(lake, device, "bed", TerrainEditing::FlatSettings(129, 129, 1.0f), MaterialFactory::CreateTerrainMaterial("t"));
+        SceneFactory::CreateDirectionalLight(lake, "Sun", { -0.2f, -1.0f, 0.2f }, { 1.0f, 1.0f, 1.0f }, 3.0f);
+        TerrainBrush dig;
+        dig.radius = 12.0f; dig.strength = 1.0f; dig.hardness = 0.6f;
+        TerrainEditing::Stroke pit(lake, bed, TerrainTool::Lower, dig, 0.0f, 0.0f, device);
+        for (int i = 0; i < 4; ++i) pit.Move(0.0f, 0.0f, 0.25f);
+        CHECK(pit.Finish());
+        TransformSystem::Update(lake);
+        const auto shot = [&](uint32_t column)
+        {
+            renderer.Render(*view, &lake, camera);
+            const Pixel p = Sample(renderer, *view, column);
+            renderer.Present();
+            return p;
+        };
+        const Pixel dry = shot(kCentre), ground = shot(kOutside);
+
+        Entity water = lake.CreateEntity("water");
+        MeshRendererComponent& surface = water.Add<MeshRendererComponent>();
+        surface.mesh = Mesh::CreatePlane(device, 128.0f, 128.0f);
+        surface.materials = { MaterialFactory::CreateWaterMaterial() };
+        surface.castsShadows = false;
+        water.Get<TransformComponent>().position.y = -0.3f;
+        TransformSystem::Update(lake);
+        const Pixel deep = shot(kCentre);
+        Print("dry pit", dry);
+        Print("deep water", deep);
+        CHECK(Difference(deep, dry) > 30);
+        CHECK(deep.b > deep.r && deep.g > deep.r);                            // blue-green
+        CHECK(Difference(shot(kOutside), ground) < 8);                        // the ground above the water level is not touched
+
+        ModelLibrary models;
+        ModelImporter importer;
+        Assets::ImportLog log;
+        const std::string root = std::filesystem::current_path().generic_string();
+        SceneSnapshot snapshot;
+        EngineAssetBridge take(device, models, importer, log, root);
+        CHECK(snapshot.Take(lake, take).ok);
+        EngineAssetBridge back(device, models, importer, log, root);
+        CHECK(snapshot.Restore(lake, back).ok);
+        TransformSystem::Update(lake);
+        CHECK(Difference(shot(kCentre), deep) < 16);                          // (its ripples move with the clock)
+
+        for (auto [id, transform, mesh] : lake.Registry().view<TransformComponent, MeshRendererComponent>().each())
+            if (!mesh.materials.empty() && mesh.materials[0] && mesh.materials[0]->GetShadingModel() == ShadingModel::Water)
+                transform.position.y = -7.7f;                                  // a puddle on the floor of the pit
+        TransformSystem::Update(lake);
+        const Pixel shallow = shot(kCentre);
+        Print("shallow water", shallow);
+        CHECK(Difference(shallow, dry) < Difference(deep, dry));              // the bed shows through
+    }
+
     // layer rules go through the same images: snow above a line the whole flat ground is over
     {
         Entity ground;

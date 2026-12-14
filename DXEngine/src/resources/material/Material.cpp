@@ -229,6 +229,22 @@ namespace DXEngine {
 		return mat;
 	}
 
+	std::shared_ptr<Material> MaterialFactory::CreateWaterMaterial(const std::string& name)
+	{
+		auto mat = std::make_shared<Material>(name, ShadingModel::Water);
+		mat->SetDiffuseColor({ 0.012f, 0.070f, 0.095f, 1.0f });     // deep water (linear)
+		mat->SetSpecularColor({ 0.09f, 0.28f, 0.24f, 1.0f });       // the shallows
+		mat->SetAlpha(0.92f);
+		mat->SetRoughness(0.08f);
+		mat->SetNormalScale(1.0f);
+		mat->SetTextureScale({ 7.0f, 0.6f });                       // metres between crests, speed
+		mat->SetDetailTextureScale({ 4.0f, 0.35f });                // metres of water that look deep, foam
+		RenderState state = RenderState::Blended();
+		state.cull = RHI::CullMode::None;
+		mat->SetRenderState(state);
+		return mat;
+	}
+
 	std::shared_ptr<Material> MaterialFactory::CreateTerrainMaterial(const std::string& name)
 	{
 		auto mat = std::make_shared<Material>(name, ShadingModel::Terrain);

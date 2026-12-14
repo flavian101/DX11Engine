@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "SceneEditing.h"
+#include "scene/Heightfield.h"
 #include "scene/SceneFactory.h"
 #include "TransformEditing.h"
 #include "scene/TransformSystem.h"
@@ -260,6 +261,28 @@ namespace DXEngine
             if (!e.IsValid()) return Entity();                       // cannot happen for noise: nothing was created
             e.Get<MeshRendererComponent>().castsShadows = false;
             if (parent.IsValid()) scene.SetParent(e, parent);
+            return e;
+        }
+
+        Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent)
+        {
+            float size = 100.0f;
+            DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };
+            if (!parent.IsValid())
+                for (auto [id, transform, terrain] : scene.Registry().view<TransformComponent, TerrainComponent>().each())
+                {
+                    if (!terrain.heightfield) continue;
+                    size = std::max(terrain.heightfield->Width() * transform.scale.x, terrain.heightfield->Depth() * transform.scale.z);
+                    position = { transform.position.x, transform.position.y - 0.5f, transform.position.z };
+                    break;
+                }
+
+            Entity e = CreateEmpty(scene, "Water", parent);
+            auto& renderer = e.Add<MeshRendererComponent>();
+            renderer.mesh = Mesh::CreatePlane(device, size, size);
+            renderer.materials = { MaterialFactory::CreateWaterMaterial("Water") };
+            renderer.castsShadows = false;
+            e.Get<TransformComponent>().position = position;
             return e;
         }
 

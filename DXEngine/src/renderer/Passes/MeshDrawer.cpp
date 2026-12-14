@@ -69,6 +69,7 @@ namespace DXEngine
         m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
         // the world matrices of this view's objects. Null UNBINDS, so a frame without instances reads nothing stale.
         m_Cmd->SetBuffer(ctx.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
+        m_Cmd->SetTexture(ctx.sceneDepth, SRV_SceneDepth, RHI::ShaderStage::Pixel);      // null unbinds: every pass but water's
 
         if (ctx.lightBuffer)
             m_Cmd->SetConstantBuffer(ctx.lightBuffer, CB_Scene_Lights, RHI::ShaderStage::Pixel);
