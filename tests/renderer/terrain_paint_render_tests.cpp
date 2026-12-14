@@ -111,6 +111,18 @@ int main()
     Print("fresh ground", grass);
     CHECK(grass.g > grass.r && grass.g > grass.b);
 
+    // the flat colour of a layer is the material's own: a biome preset or the picker changes it
+    {
+        Material& look = *terrain.Get<MeshRendererComponent>().materials[0];
+        const DirectX::XMFLOAT4 usual = look.GetProperties().terrainColor[0];
+        look.SetTerrainColor(0, { 0.6f, 0.05f, 0.05f });
+        const Pixel red = draw(kCentre);
+        Print("another colour", red);
+        CHECK(red.r > red.g && red.r > red.b);
+        look.SetTerrainColor(0, { usual.x, usual.y, usual.z });
+        CHECK(Difference(draw(kCentre), grass) < 8);
+    }
+
     TerrainBrush brush;
     brush.radius = 8.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
     TerrainEditing::PaintStroke stroke(scene, terrain, 3, brush, device);       // sand

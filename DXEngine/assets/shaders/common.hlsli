@@ -185,6 +185,9 @@ cbuffer MaterialBufferData : register(b2)
     // The Terrain shading model: metres of ground per repeat of texture layers 0..3 (A) and 4..7 (B).
     float4 terrainTileA;
     float4 terrainTileB;
+
+    // The Terrain shading model: the flat colour of each layer that has no colour texture.
+    float4 terrainColor[8];
 };
 
 float PickChannel(float4 texel, float channel)

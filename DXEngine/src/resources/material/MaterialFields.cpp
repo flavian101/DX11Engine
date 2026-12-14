@@ -30,6 +30,14 @@ namespace DXEngine
                 DX_FIELD("dataChannels",      dataChannels,      4),
                 DX_FIELD("terrainTileA",      terrainTileA,      4),
                 DX_FIELD("terrainTileB",      terrainTileB,      4),
+                DX_FIELD("terrainColor0",     terrainColor[0],   4),
+                DX_FIELD("terrainColor1",     terrainColor[1],   4),
+                DX_FIELD("terrainColor2",     terrainColor[2],   4),
+                DX_FIELD("terrainColor3",     terrainColor[3],   4),
+                DX_FIELD("terrainColor4",     terrainColor[4],   4),
+                DX_FIELD("terrainColor5",     terrainColor[5],   4),
+                DX_FIELD("terrainColor6",     terrainColor[6],   4),
+                DX_FIELD("terrainColor7",     terrainColor[7],   4),
             };
 #undef DX_FIELD
 

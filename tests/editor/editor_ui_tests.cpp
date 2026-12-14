@@ -8,6 +8,11 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorIcons.h"
 #include "editor/SecondViewPanel.h"
+#include "editor/TerrainToolsPanel.h"
+#include "scene/SceneFactory.h"
+#include "scene/Splatmap.h"
+#include "scene/TerrainData.h"
+#include "scene/TerrainEditing.h"
 #include "editor/SceneFileController.h"
 #include "editor/SceneIO.h"
 #include "assets/EngineAssetBridge.h"
@@ -2006,6 +2011,76 @@ static void TestViewportGizmoMovesTheWholeSelection()
     CHECK(r.ctx.editsPending);
 }
 
+// Moves the mouse over 'window' until it is on the item with that label, then clicks it.
+template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    Frame(draw);
+    ImGuiWindow* w = ImGui::FindWindowByName(window);
+    if (!w) return false;
+    const ImGuiID target = w->GetID(label);
+    for (float y = w->Pos.y + 4.0f; y < w->Pos.y + w->Size.y; y += 8.0f)
+        for (float x = w->Pos.x + 12.0f; x < w->Pos.x + w->Size.x; x += 24.0f)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(draw);
+            if (ImGui::GetCurrentContext()->HoveredId != target) continue;
+            io.AddMouseButtonEvent(0, true);
+            Frame(draw);
+            io.AddMouseButtonEvent(0, false);
+            for (int i = 0; i < 3; ++i) Frame(draw);      // (a popup the click asked for is up by now)
+            return true;
+        }
+    return false;
+}
+
+static void TestTerrainBiomeButtons()
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f),
+                                                MaterialFactory::CreateTerrainMaterial("ground"));
+    ctx.selection.Set(ground);
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(420, 720));
+        TerrainToolsPanel::OnImGui(ctx, &open);
+    };
+    const char* const panel = TerrainToolsPanel::kWindowTitle;
+    const char* const question = "Hand painting on this terrain";
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+
+    // nothing painted: one click, no question
+    CHECK(ClickItem(draw, panel, "Desert"));
+    CHECK(t.biome == "Desert" && ctx.editsPending && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
+
+    TerrainBrush brush; brush.radius = 5.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
+    {
+        TerrainEditing::PaintStroke stroke(scene, ground, 1, brush, nullptr);
+        for (int i = 0; i < 8; ++i) stroke.Move(0.0f, 0.0f, 0.25f);
+        CHECK(stroke.Finish());
+    }
+    const Splatmap painted = *t.splat;
+    ctx.editsPending = false;
+
+    // painted by hand: the click only asks, and nothing changes until it is answered
+    CHECK(ClickItem(draw, panel, "Swamp"));
+    CHECK(t.biome == "Desert" && !ctx.editsPending && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
+    CHECK(ClickItem(draw, question, "Cancel"));
+    CHECK(t.biome == "Desert" && !ctx.editsPending && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
+
+    CHECK(ClickItem(draw, panel, "Swamp"));
+    CHECK(ClickItem(draw, question, "Keep my paint"));
+    CHECK(t.biome == "Swamp" && ctx.editsPending && t.splat->SameAs(painted) && !t.paintFromRules);
+
+    CHECK(ClickItem(draw, panel, "Volcanic"));
+    CHECK(ClickItem(draw, question, "Replace it"));
+    CHECK(t.biome == "Volcanic" && t.paintFromRules && !t.splat->SameAs(painted));
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -2015,6 +2090,7 @@ int main()
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
+        { "terrain window: biome presets ask before paint", TestTerrainBiomeButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },
         { "scene files: open a chosen path",                TestSceneFileOpenPath },
         { "scene files: the original of a damaged file is kept", TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems },

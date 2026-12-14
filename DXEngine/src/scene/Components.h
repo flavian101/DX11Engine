@@ -281,6 +281,8 @@ namespace DXEngine
         TerrainLayerRules rules{};
         // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
         bool paintFromRules = false;
+        // The biome preset the layers came from (TerrainBiomes), empty for none: it names the layers. Editing them does not change it.
+        std::string biome;
         // Rocks and plants scattered with the foliage brush (null = none), how the brush places each kind, and what draws them: the matrices
         // (worked out from the map and the ground) and the four models. Shared with a duplicate and copied before the first stroke.
         std::shared_ptr<FoliageMap> foliage;

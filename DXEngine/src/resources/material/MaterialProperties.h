@@ -1,5 +1,6 @@
 #pragma once
 #include "MaterialTypes.h"
+#include "scene/TerrainLayers.h"
 #include <DirectXMath.h>
 #include <cstddef>
 #include <memory>
@@ -7,6 +8,13 @@
 
 namespace DXEngine
 {
+
+	// A terrain layer's flat colour before anyone chose another (TerrainLayers.h).
+	inline DirectX::XMFLOAT4 DefaultTerrainColor(uint32_t layer)
+	{
+		const TerrainLayers::LayerDefault& d = TerrainLayers::Default(layer);
+		return { d.r, d.g, d.b, 1.0f };
+	}
 
 	struct MaterialProperties
 	{
@@ -38,12 +46,17 @@ namespace DXEngine
 		// number is a bigger, less repeated texture. The other models ignore them.
 		DirectX::XMFLOAT4 terrainTileA = { 4.0f, 4.0f, 4.0f, 4.0f };
 		DirectX::XMFLOAT4 terrainTileB = { 4.0f, 4.0f, 4.0f, 4.0f };
+
+		// The Terrain shading model only: the flat colour (LINEAR, w unused) of each layer that has no colour texture.
+		DirectX::XMFLOAT4 terrainColor[8] = {
+			DefaultTerrainColor(0), DefaultTerrainColor(1), DefaultTerrainColor(2), DefaultTerrainColor(3),
+			DefaultTerrainColor(4), DefaultTerrainColor(5), DefaultTerrainColor(6), DefaultTerrainColor(7) };
 	};
 
 	// This struct IS the constant buffer b2: the bytes are uploaded as they are and read by `cbuffer MaterialBufferData` in
 	// common.hlsli, field by field in this order. Nothing checks that automatically, so the layout is pinned here: an added,
 	// removed or reordered field fails the build instead of corrupting every material on screen.
-	static_assert(sizeof(MaterialProperties) == 160, "MaterialProperties must stay 160 bytes (10 x float4) to match cbuffer MaterialBufferData");
+	static_assert(sizeof(MaterialProperties) == 288, "MaterialProperties must stay 288 bytes (18 x float4) to match cbuffer MaterialBufferData");
 	static_assert(sizeof(MaterialProperties) % 16 == 0, "a constant buffer is a multiple of 16 bytes");
 	static_assert(offsetof(MaterialProperties, specularColor)    == 16, "MaterialProperties layout changed (specularColor)");
 	static_assert(offsetof(MaterialProperties, emissiveColor)    == 32, "MaterialProperties layout changed (emissiveColor)");
@@ -62,4 +75,5 @@ namespace DXEngine
 	static_assert(offsetof(MaterialProperties, dataChannels)     == 112, "MaterialProperties layout changed (dataChannels)");
 	static_assert(offsetof(MaterialProperties, terrainTileA)     == 128, "MaterialProperties layout changed (terrainTileA)");
 	static_assert(offsetof(MaterialProperties, terrainTileB)     == 144, "MaterialProperties layout changed (terrainTileB)");
+	static_assert(offsetof(MaterialProperties, terrainColor)     == 160, "MaterialProperties layout changed (terrainColor)");
 }

@@ -4,6 +4,7 @@
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
 #include "scene/Heightfield.h"
+#include "scene/TerrainBiomes.h"
 #include "scene/TerrainEditing.h"
 #include "scene/TerrainLayers.h"
 #include "scene/TerrainStitch.h"
@@ -15,6 +16,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
 namespace DXEngine
 {
@@ -40,11 +42,89 @@ namespace DXEngine
                 return r->materials[0]->GetShadingModel() == ShadingModel::Terrain ? r->materials[0].get() : nullptr;
             }
 
-            ImVec4 LayerColor(uint32_t layer)          // what the layer looks like with no texture, as a display (sRGB) colour for the swatch
+            // The material holds LINEAR colours (the shader's numbers); the swatch and the picker show display (sRGB) ones.
+            float ToDisplay(float v) { return std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f); }
+            float ToLinear(float v) { return std::pow(std::clamp(v, 0.0f, 1.0f), 2.2f); }
+
+            ImVec4 LayerColor(const Material& m, uint32_t layer)          // what the layer looks like with no texture
             {
-                const auto& d = TerrainLayers::Default(layer);
-                const auto encode = [](float v) { return std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f); };
-                return ImVec4(encode(d.r), encode(d.g), encode(d.b), 1.0f);
+                const DirectX::XMFLOAT4& c = m.GetProperties().terrainColor[layer];
+                return ImVec4(ToDisplay(c.x), ToDisplay(c.y), ToDisplay(c.z), 1.0f);
+            }
+
+            // The image files a biome preset names, relative to the project folder; one that is not there leaves the flat colour.
+            std::shared_ptr<RHI::ITexture> LoadPresetImage(const char* path, TextureSlot slot)
+            {
+                auto device = Renderer::PrimaryDevice();
+                std::error_code ec;
+                if (!device || !std::filesystem::exists(path, ec)) return nullptr;
+                return ImageLoader::LoadForSlot(*device, path, slot);
+            }
+
+            // A preset was chosen for ground with hand painting on it: it waits here for the answer to what happens to the paint.
+            constexpr const char* kPaintQuestion = "Hand painting on this terrain";
+            const TerrainBiome* g_PendingBiome = nullptr;
+            entt::entity        g_PendingTerrain = entt::null;
+
+            bool PutBiome(EditorContext& ctx, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint)
+            {
+                if (!ctx.scene || !TerrainEditing::ApplyBiome(*ctx.scene, terrain, biome, replaceHandPaint, ctx.device, LoadPresetImage))
+                    return false;
+                ctx.terrainTools.layers = TerrainBiome::kLayers;
+                ctx.terrainTools.layer = std::min(ctx.terrainTools.layer, TerrainBiome::kLayers - 1);
+                ctx.MarkEdited();
+                return true;
+            }
+
+            // The preset buttons, and the question they ask when there is paint to lose. True when a preset was applied.
+            bool BiomePresets(EditorContext& ctx, Entity selected)
+            {
+                bool applied = false;
+                if (PropertyGrid::Section("Biome presets"))
+                {
+                    const auto& biomes = TerrainBiomes::All();
+                    const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
+                    for (size_t i = 0; i < biomes.size(); ++i)
+                    {
+                        if (i % 3) ImGui::SameLine();
+                        const TerrainBiome& biome = biomes[i];
+                        const TerrainComponent& terrain = selected.Get<TerrainComponent>();
+                        const bool current = terrain.biome == biome.name;
+                        if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
+                        const bool clicked = ImGui::Button(biome.name, ImVec2(width, 0));
+                        if (current) ImGui::PopStyleColor();
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", biome.hint);
+                        if (!clicked) continue;
+                        if (TerrainEditing::PaintFollowsRules(terrain)) applied |= PutBiome(ctx, selected, biome, false);
+                        else { g_PendingBiome = &biome; g_PendingTerrain = selected.Id(); }
+                    }
+                    PropertyGrid::Note("Sets the texture layers (colours, textures, tile sizes) and their rules. Edit them below; Ctrl+Z takes a preset back.");
+                }
+
+                // (outside the section and any PushID: the popup is opened and drawn under the same id)
+                if (g_PendingBiome && g_PendingTerrain != selected.Id()) g_PendingBiome = nullptr;
+                if (g_PendingBiome && !ImGui::IsPopupOpen(kPaintQuestion)) ImGui::OpenPopup(kPaintQuestion);
+                if (ImGui::BeginPopupModal(kPaintQuestion, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    if (g_PendingBiome)
+                    {
+                        ImGui::Text("Parts of this ground were painted by hand.");
+                        ImGui::Text("What should %s do with that paint?", g_PendingBiome->name);
+                        ImGui::Spacing();
+                        bool answered = false;
+                        if (ImGui::Button("Keep my paint")) { applied |= PutBiome(ctx, selected, *g_PendingBiome, false); answered = true; }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("New layers and rules; every painted spot keeps its layer number.");
+                        ImGui::SameLine();
+                        if (ImGui::Button("Replace it")) { applied |= PutBiome(ctx, selected, *g_PendingBiome, true); answered = true; }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The preset's rules paint the whole ground again. Ctrl+Z brings your paint back.");
+                        ImGui::SameLine();
+                        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) answered = true;
+                        if (answered) { g_PendingBiome = nullptr; ImGui::CloseCurrentPopup(); }
+                    }
+                    else ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+                return applied;
             }
 
             // Browse / Replace / Clear for one texture slot of the terrain's material. True when it changed something. The image is decoded
@@ -224,6 +304,10 @@ namespace DXEngine
             }
             ImGui::EndDisabled();
 
+            // ---- biome presets ----
+            ImGui::Spacing();
+            if (BiomePresets(ctx, selected)) changedScene = true;
+
             // ---- the texture layers ----
             ImGui::Spacing();
             if (PropertyGrid::Section("Texture layers"))
@@ -240,6 +324,8 @@ namespace DXEngine
                     static entt::entity s_lastTerrain = entt::null;           // a different terrain: start from the layers IT has
                     if (s_lastTerrain != selected.Id()) { s_lastTerrain = selected.Id(); tools.layers = 1; }
                     TerrainLayerRules& rules = selected.Get<TerrainComponent>().rules;
+                    if (TerrainBiomes::Find(terrain.biome))                  // a preset's layers are all there to be painted
+                        tools.layers = std::max(tools.layers, TerrainBiome::kLayers);
                     for (uint32_t i = 1; i < kTerrainLayers; ++i)            // a layer with a rule is a layer to show
                         if (rules[i].enabled) tools.layers = std::max(tools.layers, i + 1);
                     tools.layers = std::clamp<uint32_t>(std::max(tools.layers, TerrainEditing::LayerCount(*layers)), 1u, kTerrainLayers);
@@ -254,7 +340,7 @@ namespace DXEngine
                         // one line per layer: its swatch (the default colour, or "textured"), its name and which one the brush paints
                         const ImVec2 start = ImGui::GetCursorScreenPos();
                         char label[64];
-                        std::snprintf(label, sizeof(label), "      %u  %s%s%s", i + 1, hasColour ? "textured" : TerrainLayers::Default(i).name,
+                        std::snprintf(label, sizeof(label), "      %u  %s%s%s", i + 1, TerrainBiomes::Find(terrain.biome) || !hasColour ? TerrainBiomes::LayerName(terrain.biome, i) : "textured",
                                       i > 0 && rules[i].enabled ? "   [auto]" : "", selectedLayer ? "   (painting)" : "");
                         if (ImGui::Selectable(label, selectedLayer, 0, ImVec2(0, ImGui::GetTextLineHeight() + 4.0f)))
                         {
@@ -264,13 +350,23 @@ namespace DXEngine
                         }
                         const float h = ImGui::GetTextLineHeight();
                         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 1.0f), ImVec2(start.x + 2.0f + h * 1.3f, start.y + 1.0f + h),
-                                                                  hasColour ? IM_COL32(150, 150, 150, 255) : ImGui::ColorConvertFloat4ToU32(LayerColor(i)), 3.0f);
+                                                                  hasColour ? IM_COL32(150, 150, 150, 255) : ImGui::ColorConvertFloat4ToU32(LayerColor(*layers, i)), 3.0f);
 
                         if (selectedLayer && PropertyGrid::Begin("layer"))
                         {
                             bool edited = false;
                             edited |= LayerTextureRow(*layers, TerrainAlbedoSlot(i), "Colour");
                             edited |= LayerTextureRow(*layers, TerrainNormalSlot(i), "Normal");
+                            if (!layers->GetTexture(TerrainAlbedoSlot(i)))
+                            {
+                                const ImVec4 shown = LayerColor(*layers, i);
+                                float rgb[3] = { shown.x, shown.y, shown.z };
+                                if (PropertyGrid::Color3("Flat colour", rgb))
+                                {
+                                    layers->SetTerrainColor(i, { ToLinear(rgb[0]), ToLinear(rgb[1]), ToLinear(rgb[2]) });
+                                    edited = true;
+                                }
+                            }
 
                             DirectX::XMFLOAT4 a = layers->GetProperties().terrainTileA, b = layers->GetProperties().terrainTileB;
                             float& tile = i < 4 ? (&a.x)[i] : (&b.x)[i - 4];
@@ -303,12 +399,13 @@ namespace DXEngine
 
                     // ---- the layer rules: cliffs, sand and snow from the shape of the ground
                     ImGui::Spacing();
-                    if (ImGui::Button("Suggest rock, sand and snow", ImVec2(-FLT_MIN, 0)) && terrain.heightfield)
+                    const TerrainBiome* biome = TerrainBiomes::Find(terrain.biome);
+                    if (ImGui::Button(biome ? "Reset the rules to the preset" : "Suggest rock, sand and snow", ImVec2(-FLT_MIN, 0)) && terrain.heightfield)
                     {
                         const Heightfield& g = *terrain.heightfield;
                         float lowest = 0.0f, highest = 0.0f;
                         g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
-                        rules = TerrainRules::Suggested(lowest, highest);
+                        rules = biome ? TerrainBiomes::Rules(*biome, lowest, highest) : TerrainRules::Suggested(lowest, highest);
                         FollowRules(ctx, selected);
                         ctx.MarkEdited();
                         changedScene = true;

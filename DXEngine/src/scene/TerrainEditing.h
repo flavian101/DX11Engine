@@ -1,14 +1,17 @@
 #pragma once
 #include "Scene.h"
+#include "TerrainBiomes.h"
+#include "resources/material/MaterialSlots.h"
 #include "TerrainPaint.h"
 #include "TerrainSculpt.h"
+#include <functional>
 #include <memory>
 #include <vector>
 
 namespace DXEngine
 {
     class Material;
-    namespace RHI { class IGraphicsDevice; }
+    namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
     // Editing a terrain's ground: what the sculpt tools do to a scene's terrain entity. No window, no mouse: the editor feeds it points
@@ -52,6 +55,16 @@ namespace DXEngine
 
         // Whether the paint may follow the rules by itself: it came from them, or nothing is painted. False once it was painted by hand.
         bool PaintFollowsRules(const TerrainComponent& terrain);
+
+        // How a preset's image files are loaded (null back = not there: the layer keeps its flat colour). Without one, no textures.
+        using TextureLoader = std::function<std::shared_ptr<RHI::ITexture>(const char* path, TextureSlot slot)>;
+
+        // Puts a biome preset on a terrain: its layers (colours, tile sizes, textures; any texture a layer had is taken off) and its
+        // rules, scaled to the ground's height range, on the terrain's own Terrain material (UseLayers). The paint follows the new
+        // rules when nothing was painted by hand. Hand painting is left as it is, and only replaced with 'replaceHandPaint'.
+        // Everything changes in one call, so the editor records it as one undo step. False when the entity is no terrain.
+        bool ApplyBiome(Scene& scene, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint,
+                        const std::shared_ptr<RHI::IGraphicsDevice>& device, const TextureLoader& load = {});
 
         // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
         uint32_t LayerCount(const Material& material);

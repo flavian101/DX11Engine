@@ -229,6 +229,17 @@ static void TestTerrainMaterial()
     CHECK(p.terrainTileA.x == 0.1f && p.terrainTileA.y == 2.5f && p.terrainTileA.z == 4.0f && p.terrainTileA.w == 100000.0f);
     CHECK(p.terrainTileB.x == 0.1f && p.terrainTileB.y == 8.0f);
 
+    // a layer's flat colour: the default until one is chosen, kept inside 0..1, and a layer past the last is ignored
+    for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
+    {
+        const TerrainLayers::LayerDefault& d = TerrainLayers::Default(layer);
+        CHECK(p.terrainColor[layer].x == d.r && p.terrainColor[layer].y == d.g && p.terrainColor[layer].z == d.b);
+    }
+    m->SetTerrainColor(2, { -1.0f, 0.5f, std::nanf("") });
+    m->SetTerrainColor(8, { 1.0f, 1.0f, 1.0f });
+    CHECK(p.terrainColor[2].x == 0.0f && p.terrainColor[2].y == 0.5f && p.terrainColor[2].z == TerrainLayers::Default(2).b);
+    CHECK(p.terrainColor[7].x == TerrainLayers::Default(7).r);
+
     // the paint weights and the layers are ordinary slots: they switch the shader's defines on and off
     m->SetTexture(TextureSlot::TerrainSplat0, Tex());
     m->SetTexture(TerrainAlbedoSlot(3), Tex());
@@ -467,7 +478,8 @@ static void TestShadingModelTable()
 }
 
 #ifdef SHADER_DIR
-// The flat colour of a layer with no texture is written twice (TerrainLayers.h for the editor's swatches, Terrain.ps.hlsl for the ground): they must agree.
+// The flat colour of a layer with no texture is the material's (terrainColor, which starts as TerrainLayers.h says): the shader has to read it
+// for every layer.
 static void TestTerrainShaderMatchesTheLayerDefaults()
 {
     std::ifstream in(std::filesystem::path(SHADER_DIR) / "Terrain.ps.hlsl");
@@ -477,10 +489,7 @@ static void TestTerrainShaderMatchesTheLayerDefaults()
     CHECK(!source.empty());
     for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
     {
-        const TerrainLayers::LayerDefault& d = TerrainLayers::Default(layer);
-        char colour[64];
-        std::snprintf(colour, sizeof(colour), "return float3(%.2f, %.2f, %.2f);", d.r, d.g, d.b);
-        CHECK(CountOf(source, colour) == 1);
+        CHECK(CountOf(source, "return terrainColor[" + std::to_string(layer) + "].rgb;") == 1);
         CHECK(Contains(source, "HAS_" + std::string("TERRAIN_ALBEDO_") + std::to_string(layer)));
         CHECK(Contains(source, "terrainNormal" + std::to_string(layer) + ".Sample"));
     }

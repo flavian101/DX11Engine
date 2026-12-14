@@ -228,6 +228,13 @@ namespace DXEngine
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
                 if (m.GetShadingModel() == ShadingModel::Terrain)
                     o.Set("terrainTileA", Floats(&p.terrainTileA.x, 4)).Set("terrainTileB", Floats(&p.terrainTileB.x, 4));
+                if (m.GetShadingModel() == ShadingModel::Terrain)          // layer colours: only the ones somebody changed
+                    for (uint32_t i = 0; i < kTerrainLayers; ++i)
+                    {
+                        const DirectX::XMFLOAT4 usual = DefaultTerrainColor(i);
+                        if (std::memcmp(&p.terrainColor[i], &usual, sizeof(usual)) != 0)
+                            o.Set("terrainColor" + std::to_string(i), Floats(&p.terrainColor[i].x, 4));
+                    }
                 o.Set("state", RenderStateToJson(m.GetRenderState()));
 
                 Value textures = Value::MakeObject();
@@ -298,6 +305,7 @@ namespace DXEngine
                     Value t = TerrainToJson(terrain->settings);
                     if (terrain->rules != TerrainLayerRules{}) t.Set("rules", TerrainRulesToJson(terrain->rules));
                     if (terrain->paintFromRules) t.Set("paintFromRules", true);
+                    if (!terrain->biome.empty()) t.Set("biome", terrain->biome);
                     if (terrain->foliageRules != DefaultFoliageRules()) t.Set("foliage", FoliageRulesToJson(terrain->foliageRules));
                     o.Set("terrain", std::move(t));
                 }
@@ -512,6 +520,12 @@ namespace DXEngine
                 vec("detailScale", &p.detailScale.x, 2); vec("detailOffset", &p.detailOffset.x, 2);
                 vec("dataChannels", &p.dataChannels.x, 4);
                 vec("terrainTileA", &p.terrainTileA.x, 4); vec("terrainTileB", &p.terrainTileB.x, 4);
+                for (uint32_t i = 0; i < kTerrainLayers; ++i)
+                {
+                    const std::string key = "terrainColor" + std::to_string(i);
+                    vec(key.c_str(), &p.terrainColor[i].x, 4);
+                    if (j.Has(key)) m->SetTerrainColor(i, { p.terrainColor[i].x, p.terrainColor[i].y, p.terrainColor[i].z });
+                }
 
                 // through the setters: they clamp and tell the material its buffer is stale
                 // (for an override only the keys of the file: a setter that clamps must not touch a value the file did not name)
@@ -633,6 +647,7 @@ namespace DXEngine
                     t.settings = TerrainFromJson(j["terrain"], ctx, who);
                     TerrainRulesFromJson(j["terrain"]["rules"], t.rules, ctx, who);
                     t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
+                    t.biome = j["terrain"]["biome"].AsString();
                     FoliageRulesFromJson(j["terrain"]["foliage"], t.foliageRules, ctx, who);
                     const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
                     if (!built.ok())

@@ -5,8 +5,8 @@ namespace DXEngine
 {
     // ==================================================================
     // What a terrain layer looks like before it has a texture: a flat colour, so a terrain can be painted (and read, from the air) the moment it
-    // is made, with no image files at all. Layer 0 is grass, 1 dirt, 2 rock ... Terrain.ps.hlsl has the same colours (LayerColor<i>'s fallback);
-    // a test checks that the two lists agree.
+    // is made, with no image files at all. Layer 0 is grass, 1 dirt, 2 rock ... These are what a material's layer colours
+    // (MaterialProperties::terrainColor, which Terrain.ps.hlsl reads) start as; a biome preset or the Terrain window changes them.
     // ==================================================================
     namespace TerrainLayers
     {

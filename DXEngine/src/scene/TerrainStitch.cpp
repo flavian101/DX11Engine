@@ -291,12 +291,14 @@ namespace DXEngine
                 material->CopyValuesFrom(*look->materials[0]);
             const TerrainLayerRules rules = source.terrain->rules;
             const FoliageRules foliageRules = source.terrain->foliageRules;
+            const std::string biome = source.terrain->biome;
 
             Entity made = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, material);      // (adds components: 'source.terrain' may move)
             if (!made.IsValid()) return Entity();
             made.Get<MeshRendererComponent>().castsShadows = shadows;
             made.Get<TerrainComponent>().rules = rules;
             made.Get<TerrainComponent>().foliageRules = foliageRules;
+            made.Get<TerrainComponent>().biome = biome;
             const Heightfield& shape = *made.Get<TerrainComponent>().heightfield;
             made.Get<TransformComponent>().position = { wanted.x0 + shape.Width() * 0.5f, source.y, wanted.z0 + shape.Depth() * 0.5f };
             TransformSystem::Update(scene);

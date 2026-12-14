@@ -5,7 +5,7 @@
 //             paint tool (Splatmap / TerrainSplatGpu). No images bound (nothing painted yet) = layer 0 everywhere.
 //   layers  : layer i is a colour (terrainAlbedo<i>) and a tangent-space normal map (terrainNormal<i>), laid on the ground as a map seen from above: the
 //             texture coordinate is the WORLD x / z divided by the layer's size in metres (terrainTileA / terrainTileB), so a texture keeps its size
-//             whatever the size of the terrain, and neighbouring terrains line up. A layer with no colour texture shows a flat default colour (TerrainLayers.h:
+//             whatever the size of the terrain, and neighbouring terrains line up. A layer with no colour texture shows the material's flat colour for it (terrainColor; by default TerrainLayers.h:
 //             grass, dirt, rock ...), so a terrain can be painted before any image exists; one with no normal map is flat.
 //   the rest: roughness and metallic are the material's own numbers (one value for the whole ground); the surface is opaque.
 //
@@ -27,7 +27,7 @@ float3 LayerColor0(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_0
     return terrainAlbedo0.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.12, 0.25, 0.07);
+    return terrainColor[0].rgb;
 #endif
 }
 
@@ -48,7 +48,7 @@ float3 LayerColor1(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_1
     return terrainAlbedo1.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.30, 0.20, 0.10);
+    return terrainColor[1].rgb;
 #endif
 }
 
@@ -69,7 +69,7 @@ float3 LayerColor2(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_2
     return terrainAlbedo2.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.30, 0.30, 0.30);
+    return terrainColor[2].rgb;
 #endif
 }
 
@@ -90,7 +90,7 @@ float3 LayerColor3(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_3
     return terrainAlbedo3.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.55, 0.45, 0.28);
+    return terrainColor[3].rgb;
 #endif
 }
 
@@ -111,7 +111,7 @@ float3 LayerColor4(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_4
     return terrainAlbedo4.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.80, 0.82, 0.85);
+    return terrainColor[4].rgb;
 #endif
 }
 
@@ -132,7 +132,7 @@ float3 LayerColor5(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_5
     return terrainAlbedo5.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.10, 0.10, 0.08);
+    return terrainColor[5].rgb;
 #endif
 }
 
@@ -153,7 +153,7 @@ float3 LayerColor6(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_6
     return terrainAlbedo6.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.35, 0.30, 0.12);
+    return terrainColor[6].rgb;
 #endif
 }
 
@@ -174,7 +174,7 @@ float3 LayerColor7(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_7
     return terrainAlbedo7.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return float3(0.45, 0.15, 0.10);
+    return terrainColor[7].rgb;
 #endif
 }
 

@@ -157,6 +157,8 @@ assets.
   `IAssetBridge::BuildTerrain` builds them when the scene is loaded, so the same file gives the same ground. The entity's mesh renderer has no mesh of its
   own and writes `"terrainMesh": true` (the chunks are drawn; a mesh the user swapped in is saved by name as usual and drawn instead). Settings out of range
   are repaired with a warning; a terrain that cannot be built (a missing heightmap) is left out with a warning and the rest of the scene loads.
+  A terrain that had a biome preset also writes `"biome"` (its name), and its Terrain material the `"terrainColor<n>"` of each layer whose colour differs
+  from the default.
   **Sculpted terrain** (`"source": "data"`): hand-painted ground has no numbers to rebuild it from, so the scene stores `"dataId"` (16 hex digits: a JSON
   number cannot hold 64 bits) and `"revision"`. The heights live in `TerrainDataStore` (memory, one immutable `Heightfield` per id + revision; tiles are
   shared between versions, so a stroke costs the tiles it touched) and in the project file `terrains/<dataId>.terrain` (`TerrainFile`: a 24-byte header, then
@@ -558,8 +560,9 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     heights, then 8 bytes per sample. `TerrainDataStore` keeps the splat per revision, so sculpt and paint undo are independent.
   * *Material.* New `ShadingModel::Terrain` with its own pixel shader, `Terrain.ps.hlsl` (the shared Lit shader is untouched). Slots 12 and 13 hold the two RGBA8
     weight images (not saved: rebuilt from the terrain data), 14 to 21 the layers' albedo (sRGB), 22 to 29 their normal maps. `MaterialProperties` grew from 128
-    to 160 bytes: `terrainTileA` / `terrainTileB` are the metres of ground per repeat of layers 0 to 3 and 4 to 7 (saved). A layer without a texture uses a flat
-    default colour (Grass, Dirt, Rock, Sand, Snow, Mud, Dry grass, Clay; `TerrainLayers.h`, repeated in the shader, a test checks they agree), so a new terrain is paintable with no image file.
+    to 160 bytes: `terrainTileA` / `terrainTileB` are the metres of ground per repeat of layers 0 to 3 and 4 to 7 (saved). A layer without a texture shows a flat
+    colour, the material's own `terrainColor0`..`7` (288 bytes now; they start as Grass, Dirt, Rock, Sand, Snow, Mud, Dry grass, Clay from `TerrainLayers.h`,
+    and only changed ones are saved), so a new terrain is paintable with no image file.
   * *Editor.* The Terrain window has a fifth tool, **Paint** (key **5**), and a *Texture layers* section: "Use texture layers" converts the terrain's material,
     one row per layer (selected = the layer you paint), Colour and Normal Browse / Replace / Clear, tile size, Add layer (up to 8). New terrains start with the Terrain material.
     Painting is undoable (one step per stroke) and saved.
@@ -569,7 +572,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* A paint undo that changes weights still uploads both whole images;
     the paint resolution is the ground grid (bilinear); layers are mapped by world position, so a rotated terrain rotates the lighting of normal maps;
     a terrain with the Terrain material always has UV repeat 1; the `.terrain` file of a deleted terrain is not cleaned up.
-* T2b (rules and triplanar done; **the Terrain window's controls not yet tried by hand**): **terrain looks: rules and biomes.**
+* T2b (rules, triplanar and biome presets done; **the Terrain window's controls not yet tried by hand**): **terrain looks: rules and biomes.**
   * *Done: layer rules* (`scene/TerrainRules.h`). Each layer above the first can ask for ground by slope (min / max degrees) and by height (only above /
     only below), with soft and noise-broken ("ragged") edges. The rules write the same paint weights the brush writes, so the result can be painted
     over. The paint follows the rules while a slider is dragged (a whole drag is one undo step) as long as nothing was painted by hand; once it
@@ -580,9 +583,19 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     times the layer samples. Test: `terrain_paint_render_tests` (two walls, a striped texture and a normal map).
   * *Limits.* While sculpting, paint that follows the rules is refilled as the mouse moves (only the tiles under the brush), in the same undo step. Heights and slopes are the heightfield's
     own: the entity's scale and position do not count.
+  * *Done: biome presets* (`scene/TerrainBiomes.h`; **checked without a screen and in rendered pictures, the buttons not yet tried by hand**). The Terrain
+    window's *Biome presets* section has Temperate, Desert, Snowfield, Swamp and Volcanic. One click (`TerrainEditing::ApplyBiome`, one undo step)
+    sets five layers (name, flat colour, tile size, textures where the project has them: grass for Temperate, grass with mud for Swamp) and their
+    rules; a layer's colour, textures, tile size and rule are then edited as usual. Every preset keeps the same roles in the same order (ground, patches
+    to paint by hand, cliffs, low ground, high ground), so painted ground keeps its meaning. With hand painting on the terrain the click asks: keep the
+    paint, replace it with the rules', or cancel. The preset's name and the colours are saved with the scene; a neighbouring terrain added beside one gets
+    them too. With a preset on, *Suggest rock, sand and snow* becomes *Reset the rules to the preset*. Tests: `terrain_biome_tests`, `editor_ui_tests`,
+    `material_tests`, `terrain_paint_render_tests`.
+    * *Limits.* The rules' heights are worked out from the ground's height range when the preset is applied (reset the rules after shaping the ground
+      much). Cliff layers only show on ground steeper than about 30 degrees. Presets are built in: a user cannot save their own. Applying one takes off
+      every layer texture the terrain had (Ctrl+Z brings them back). It changes the ground only, not fog, sky or the foliage rules.
   * *Planned:* (1) a *Slope blend* that shows the rock layer on steep ground without painting at all (so sculpting a cliff textures it at once);
-    (2) *Biome presets*: a named set of layers (textures, tile sizes, rules) such as
-    Temperate, Swamp, Desert, Snowfield, Volcanic, applied with one click and editable; (3) per-layer roughness / height-based blending (mud pools in the dips).
+    (2) per-layer roughness / height-based blending (mud pools in the dips).
 * T3 (done; **checked on a real device, not yet judged by eye in the editor**): **fog.** Distance + height fog as a scene setting (`SceneFog` in
   `SceneEnvironment`; the Environment window's *Fog* section): density, height falloff (integrated exactly along the view ray), base height, start
   distance, a glow towards the sun and moon, and either a chosen colour or the sky's own colour near the horizon, which then follows the time of day.

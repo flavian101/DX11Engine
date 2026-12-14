@@ -191,6 +191,15 @@ namespace DXEngine {
 		m_Dirty = true;
 	}
 
+	void Material::SetTerrainColor(uint32_t layer, const DirectX::XMFLOAT3& color)
+	{
+		if (layer >= 8) return;
+		const DirectX::XMFLOAT4 usual = DefaultTerrainColor(layer);
+		const auto clean = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback; };
+		m_Properties.terrainColor[layer] = { clean(color.x, usual.x), clean(color.y, usual.y), clean(color.z, usual.z), 1.0f };
+		m_Dirty = true;
+	}
+
 	void Material::SetTextureOffset(const DirectX::XMFLOAT2& offset)
 	{
 		m_Properties.textureOffset = offset;

@@ -6,6 +6,7 @@
 #include "TerrainBuilder.h"
 #include "TerrainChunks.h"
 #include "TerrainData.h"
+#include "TerrainLayers.h"
 #include "TerrainRules.h"
 #include "TerrainSplatGpu.h"
 #include "resources/material/Material.h"
@@ -209,6 +210,42 @@ namespace DXEngine::TerrainEditing
         TerrainDataStore& store = TerrainDataStore::Instance();
         if (!sameStep) s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get(), terrain->foliage.get());
+        return true;
+    }
+
+    bool ApplyBiome(Scene& scene, Entity entity, const TerrainBiome& biome, bool replaceHandPaint,
+                    const std::shared_ptr<RHI::IGraphicsDevice>& device, const TextureLoader& load)
+    {
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        if (!terrain || !terrain->heightfield || !entity.TryGet<MeshRendererComponent>()) return false;
+        const bool writePaint = replaceHandPaint || PaintFollowsRules(*terrain);
+
+        UseLayers(scene, entity, device);
+        Material& material = *entity.Get<MeshRendererComponent>().materials[0];
+
+        DirectX::XMFLOAT4 tileA = material.GetProperties().terrainTileA, tileB = material.GetProperties().terrainTileB;
+        for (uint32_t i = 0; i < kTerrainLayers; ++i)
+        {
+            const TerrainBiomeLayer* layer = i < TerrainBiome::kLayers ? &biome.layers[i] : nullptr;     // past the preset's: the defaults
+            const TerrainLayers::LayerDefault& usual = TerrainLayers::Default(i);
+            material.SetTerrainColor(i, layer ? DirectX::XMFLOAT3{ layer->r, layer->g, layer->b } : DirectX::XMFLOAT3{ usual.r, usual.g, usual.b });
+            (i < 4 ? (&tileA.x)[i] : (&tileB.x)[i - 4]) = layer ? layer->tile : 4.0f;
+
+            const auto image = [&](const char* path, TextureSlot slot)
+            {
+                material.SetTexture(slot, path && load ? load(path, slot) : nullptr);
+            };
+            image(layer ? layer->albedo : nullptr, TerrainAlbedoSlot(i));
+            image(layer ? layer->normal : nullptr, TerrainNormalSlot(i));
+        }
+        material.SetTerrainTiling(tileA, tileB);
+
+        const Heightfield& ground = *terrain->heightfield;
+        float lowest = 0.0f, highest = 0.0f;
+        ground.RangeIn(0, 0, ground.Columns() - 1, ground.Rows() - 1, lowest, highest);
+        terrain->rules = TerrainBiomes::Rules(biome, lowest, highest);
+        terrain->biome = biome.name;
+        if (writePaint) ApplyRules(scene, entity, device);
         return true;
     }
 
