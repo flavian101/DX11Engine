@@ -156,6 +156,11 @@ namespace DXEngine
 		static std::unique_ptr<MeshResource> CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
 			const TerrainChunk& chunk, float uvRepeat = 1.0f);
 
+		// The same chunk with the given triangles (samples of the chunk, TerrainChunks::LodTriangles): only the samples they use become
+		// vertices, each exactly as in the full mesh.
+		static std::unique_ptr<MeshResource> CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
+			const TerrainChunk& chunk, float uvRepeat, const std::vector<uint32_t>& triangles);
+
 	protected:
 		virtual void OnBoundsChanged() {}
 		virtual void OnDataChanged() {}

@@ -118,6 +118,9 @@ namespace DXEngine
 
         void EnableWireframe(bool enable);
         void EnableFrustumCulling(bool enable);
+        // Terrain level of detail: how many pixels off the full mesh a coarser chunk may be. 0 = always every sample.
+        void SetTerrainLodPixels(float pixels);
+        float GetTerrainLodPixels() const;
         bool IsWireframeEnabled() const;          // so a UI shows the real state, whoever changed it last
         bool IsFrustumCullingEnabled() const;
         void EnableDebugInfo(bool enable);

@@ -60,6 +60,11 @@ namespace DXEngine
         // Mesh::CreateTerrain would draw as one, with no overlap and, because neighbours build their shared border from the same
         // numbers, no seam. 'device' may be null.
         using ChunkMesh = TerrainChunkMesh;
+        // Gives every chunk that has none its coarser meshes (TerrainLod). BuildChunkMeshes does this itself; a sculpt stroke drops
+        // them for the chunks it touches (the ground is changing) and calls this when it ends.
+        void BuildLods(std::vector<ChunkMesh>& chunks, const Heightfield& ground, float uvRepeat,
+                       const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
                                                 const std::shared_ptr<RHI::IGraphicsDevice>& device);
     }

@@ -588,8 +588,15 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
   Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
   * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
-* T4 (not done): terrain level of detail (far chunks with fewer vertices), foliage / rock scatter as a brush, water planes, holes (caves), heightmap
-  export, stitching neighbouring terrains.
+* T4 (in progress; level of detail done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
+  has its full mesh and three coarser ones (every 2nd, 4th, 8th sample). A coarse one keeps **every sample on the chunk's border**, so neighbours
+  meet exactly at any pair of levels: no cracks, no skirts. A chunk is drawn from the coarsest level that is at most N pixels off the full surface
+  on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
+  Shadows are cast by the same level as is drawn. A sculpt stroke draws the chunks it touches in full and rebuilds their levels when it ends.
+  Tests: `terrain_chunk_mesh_tests`, `terrain_edit_tests`, `render_tests`.
+  * *Limits.* Levels change without blending (a small pop). The border keeps full detail, so a far chunk still has a few hundred triangles. About
+    half again as much vertex memory, and a longer load for large terrains (not timed). Chunks are still one draw each. The setting is not saved.
+* T4 (not done): foliage / rock scatter as a brush, water planes, holes (caves), heightmap export, stitching neighbouring terrains.
 
 ## 5. Verification status
 

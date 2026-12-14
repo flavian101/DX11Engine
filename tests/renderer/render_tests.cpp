@@ -841,6 +841,56 @@ static void TestTerrainIsDrawnChunkByChunk()
     CHECK(chosen.q.opaque.size() == 1);
 }
 
+static void TestFarTerrainIsDrawnCoarser()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 257; s.rows = 257; s.spacing = 1.0f; s.amplitude = 6.0f; s.chunkCells = 64;       // hilly, 4 x 4 chunks
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MakeMaterial("grass"));
+    const TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(t.chunks.size() == 16 && t.chunks[0].lods[2].mesh);
+
+    ExtractionCamera down;                                        // high above one corner, all of it in view
+    XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(-128, 250, -128, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 1, 0, 0)));
+    XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 2000.0f));
+    down.position = { -128, 250, -128 };
+
+    const auto triangles = [](const Result& r)
+    {
+        size_t n = 0;
+        for (const DrawItem& d : r.q.opaque) n += d.mesh->GetResource()->GetIndexData()->GetIndexCount() / 3;
+        return n;
+    };
+    const size_t full = 2u * 256u * 256u;
+    CHECK(triangles(Run(scene, down)) == full);                   // no viewport height: every sample
+
+    down.viewportHeight = 720.0f;
+    SceneExtraction ex;
+    const Result coarse = Run(scene, down, ex);
+    CHECK(coarse.q.opaque.size() == 16 && triangles(coarse) < full / 2);
+
+    // the shadows are cast by the very meshes that are drawn: another surface would shadow itself
+    std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
+    ex.ExtractShadowCasters(scene, casters, bounds, &down);
+    CHECK(casters.size() == 16);
+    for (const ShadowCaster& c : casters)
+        CHECK(std::any_of(coarse.q.opaque.begin(), coarse.q.opaque.end(), [&](const DrawItem& d) { return d.mesh.get() == c.mesh; }));
+
+    ExtractionConfig config = ex.GetConfig();
+    config.terrainLodPixels = 0.0f;                                // switched off
+    ex.SetConfig(config);
+    CHECK(triangles(Run(scene, down, ex)) == full);
+
+    // standing on the ground, the chunk underfoot is in full detail
+    config.terrainLodPixels = 2.0f;
+    ex.SetConfig(config);
+    ExtractionCamera close = down;
+    XMStoreFloat4x4(&close.view, XMMatrixLookAtLH(XMVectorSet(-96, 8, -96, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 1, 0, 0)));
+    close.position = { -96, 8, -96 };
+    const Result near_ = Run(scene, close, ex);
+    CHECK(std::any_of(near_.q.opaque.begin(), near_.q.opaque.end(), [&](const DrawItem& d) { return d.mesh == t.chunks[0].mesh; }));
+}
+
 // the paint weights of a terrain live in two images of ITS OWN; the renderer hands them to the material it draws with (so a stroke, an undo and a
 // freshly loaded scene all work through the same path), and a terrain whose material is no layer material is left alone
 struct WeightImage : RHI::ITexture
@@ -925,6 +975,7 @@ int main()
         { "instancing: one reference count per draw, not per object", TestReferenceCountsAreTouchedOncePerDraw },
         { "instancing: shadow casters are grouped by mesh + cull mode", TestShadowCastersAreGroupedForInstancing },
         { "extraction: a terrain is drawn chunk by chunk",       TestTerrainIsDrawnChunkByChunk },
+        { "extraction: far terrain is drawn coarser",            TestFarTerrainIsDrawnCoarser },
         { "scene target: size resolution",                     TestSceneTargetSize },
         { "mesh: primitives carry tangents (normal maps work)", TestPrimitivesHaveTangents },
         { "mesh: cylinder uses every vertex, caps are flat", TestCylinderVerticesAndCaps },

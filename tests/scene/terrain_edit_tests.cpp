@@ -88,6 +88,28 @@ static void TestOnlyTouchedChunksAreRebuilt()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+static void TestCoarseLevelsFollowTheStroke()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    for (const TerrainChunkMesh& c : t.chunks) CHECK(c.lods[0].mesh && c.lods[0].error == 0.0f);      // flat: the coarse one loses nothing
+    const auto before = t.chunks;
+
+    TerrainEditing::Stroke stroke(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
+    stroke.Move(0.0f, 0.0f, kFrame);
+    for (size_t i = 0; i < t.chunks.size(); ++i)                             // while sculpting the touched chunks are drawn in full
+        CHECK(static_cast<bool>(t.chunks[i].lods[0].mesh) == (t.chunks[i].mesh == before[i].mesh));
+
+    stroke.Finish();
+    for (size_t i = 0; i < t.chunks.size(); ++i)
+    {
+        CHECK(t.chunks[i].lods[0].mesh);
+        if (t.chunks[i].mesh == before[i].mesh) CHECK(t.chunks[i].lods[0].mesh == before[i].lods[0].mesh);       // untouched: kept
+    }
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
 static void TestAStrokeThatChangesNothingPublishesNothing()
 {
     Scene scene;
@@ -402,6 +424,7 @@ int main()
         { "paint: a terrain gets its own layer material",         TestUseLayersGivesATerrainMaterial },
         { "paint: layers bring the texture repeat to 1",          TestUseLayersBringsTheUvRepeatToOne },
         { "paint: layer count follows the textures",              TestLayerCountFollowsTheTextures },
+        { "edit: coarse levels follow the stroke",              TestCoarseLevelsFollowTheStroke },
         { "edit: rebuilding takes over what did not change",      TestRebuildingTakesOverWhatDidNotChange },
     };
     for (auto& t : tests)

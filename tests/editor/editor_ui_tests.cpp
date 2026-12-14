@@ -84,6 +84,8 @@ namespace DXEngine
     bool Renderer::IsWireframeEnabled() const { return g_wireframe; }
     void Renderer::EnableFrustumCulling(bool e) { g_culling = e; }
     bool Renderer::IsFrustumCullingEnabled() const { return g_culling; }
+    void Renderer::SetTerrainLodPixels(float) {}
+    float Renderer::GetTerrainLodPixels() const { return 2.0f; }
     void Renderer::SetEnvironment(const RenderEnvironment& e) { g_env = e; }
     RenderEnvironment Renderer::GetEnvironment() const { return g_env; }
     static std::shared_ptr<EnvironmentMap> g_environmentMap;

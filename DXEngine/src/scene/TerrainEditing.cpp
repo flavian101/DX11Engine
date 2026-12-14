@@ -128,6 +128,7 @@ namespace DXEngine::TerrainEditing
     {
         if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
         TerrainSettings& s = m_Terrain->settings;
+        TerrainBuilder::BuildLods(m_Terrain->chunks, *m_Terrain->heightfield, s.uvRepeat, m_Device);
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get());
@@ -162,6 +163,7 @@ namespace DXEngine::TerrainEditing
             terrain->settings.uvRepeat = 1.0f;
             const Heightfield& ground = *terrain->heightfield;
             RebuildChunks(*terrain, SampleRect{ 0, 0, ground.Columns() - 1, ground.Rows() - 1 }, device);
+            TerrainBuilder::BuildLods(terrain->chunks, ground, terrain->settings.uvRepeat, device);
         }
         return true;
     }

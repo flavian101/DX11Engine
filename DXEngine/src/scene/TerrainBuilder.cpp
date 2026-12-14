@@ -170,6 +170,24 @@ namespace DXEngine::TerrainBuilder
         return field;
     }
 
+    void BuildLods(std::vector<ChunkMesh>& chunks, const Heightfield& ground, float uvRepeat,
+                   const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        for (ChunkMesh& chunk : chunks)
+        {
+            if (chunk.lods[0].mesh) continue;
+            float error = 0.0f;
+            for (uint32_t level = 0; level < kTerrainCoarseLevels; ++level)
+            {
+                const std::vector<uint32_t> triangles = TerrainChunks::LodTriangles(chunk.chunk.columns, chunk.chunk.rows, 2u << level);
+                if (triangles.empty()) break;                 // too small for this level, and so for the coarser ones
+                auto resource = MeshResource::CreateTerrainChunk("Terrain chunk, coarse", ground, chunk.chunk, uvRepeat, triangles);
+                error = std::max(error, TerrainChunks::LodError(ground, chunk.chunk, triangles));    // never less than the finer level's
+                chunk.lods[level] = TerrainLod{ std::make_shared<Mesh>(std::move(resource), device), error };
+            }
+        }
+    }
+
     std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
                                             const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
@@ -182,6 +200,7 @@ namespace DXEngine::TerrainBuilder
             if (!mesh) return {};                       // all or nothing: a terrain with a hole in it is worse than none
             meshes.push_back(ChunkMesh{ chunk, std::move(mesh) });
         }
+        BuildLods(meshes, ground, uvRepeat, device);
         return meshes;
     }
 
@@ -209,17 +228,18 @@ namespace DXEngine::TerrainBuilder
                 // its own samples and one around them: a normal looks at its neighbours
                 const uint32_t column0 = chunk.firstColumn > 0 ? chunk.firstColumn - 1 : 0, row0 = chunk.firstRow > 0 ? chunk.firstRow - 1 : 0;
                 const uint32_t column1 = chunk.firstColumn + chunk.columns, row1 = chunk.firstRow + chunk.rows;
-                std::shared_ptr<Mesh> mesh;
+                ChunkMesh made{ chunk, nullptr };
                 for (const TerrainPrevious* p : usable)
                     if (i < p->built.chunks.size() && p->built.chunks[i].mesh && ground.SameIn(*p->built.heightfield, column0, row0, column1, row1))
                     {
-                        mesh = p->built.chunks[i].mesh;
+                        made = p->built.chunks[i];                  // the same ground: its meshes, all levels
                         break;
                     }
-                if (!mesh) mesh = Mesh::CreateTerrainChunk(device, ground, chunk, clean.uvRepeat);
-                if (!mesh) return {};
-                meshes.push_back(ChunkMesh{ chunk, std::move(mesh) });
+                if (!made.mesh) made.mesh = Mesh::CreateTerrainChunk(device, ground, chunk, clean.uvRepeat);
+                if (!made.mesh) return {};
+                meshes.push_back(std::move(made));
             }
+            BuildLods(meshes, ground, clean.uvRepeat, device);          // those taken over have theirs already
             return meshes;
         }
     }

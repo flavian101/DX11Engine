@@ -115,7 +115,7 @@ namespace DXEngine
         if (out.views.empty()) return;
 
         // ---- 4. casters: extracted once, then assigned to every view they can reach
-        extraction.ExtractShadowCasters(*scene, out.casters, m_CasterBounds);
+        extraction.ExtractShadowCasters(*scene, out.casters, m_CasterBounds, &camera);
         for (size_t v = 0; v < out.views.size(); ++v)
             for (uint32_t c = 0; c < m_CasterBounds.size(); ++c)
                 if (m_Volumes[v].Reaches(m_CasterBounds[c]))

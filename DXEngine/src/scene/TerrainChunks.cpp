@@ -2,6 +2,7 @@
 #include "TerrainChunks.h"
 #include "Heightfield.h"
 #include <algorithm>
+#include <cmath>
 
 namespace DXEngine::TerrainChunks
 {
@@ -52,6 +53,86 @@ namespace DXEngine::TerrainChunks
             }
         }
         return chunks;
+    }
+
+    std::vector<uint32_t> LodTriangles(uint32_t columns, uint32_t rows, uint32_t step)
+    {
+        std::vector<uint32_t> out;
+        if (step < 2 || columns < 2 * step + 1 || rows < 2 * step + 1) return out;
+
+        const auto lines = [step](uint32_t samples)
+        {
+            std::vector<uint32_t> at;
+            for (uint32_t i = 0; i + 1 < samples; i += step) at.push_back(i);
+            at.push_back(samples - 1);                  // the last cell is narrower when the steps do not come out even
+            return at;
+        };
+        const std::vector<uint32_t> xs = lines(columns), zs = lines(rows);
+        const auto sample = [columns](uint32_t x, uint32_t z) { return z * columns + x; };
+
+        std::vector<uint32_t> loop;
+        for (size_t j = 0; j + 1 < zs.size(); ++j)
+            for (size_t i = 0; i + 1 < xs.size(); ++i)
+            {
+                const uint32_t x0 = xs[i], x1 = xs[i + 1], z0 = zs[j], z1 = zs[j + 1];
+                const bool west = x0 == 0, east = x1 == columns - 1, south = z0 == 0, north = z1 == rows - 1;
+                if (!west && !east && !south && !north)
+                {
+                    out.insert(out.end(), { sample(x0, z0), sample(x0, z1), sample(x1, z0), sample(x1, z0), sample(x0, z1), sample(x1, z1) });
+                    continue;
+                }
+
+                // the cell's outline, with every sample on a side that is the chunk's border
+                loop.clear();
+                for (uint32_t z = z0; z < z1; z += west ? 1 : z1 - z0) loop.push_back(sample(x0, z));
+                for (uint32_t x = x0; x < x1; x += north ? 1 : x1 - x0) loop.push_back(sample(x, z1));
+                for (uint32_t z = z1; z > z0; z -= east ? 1 : z1 - z0) loop.push_back(sample(x1, z));
+                for (uint32_t x = x1; x > x0; x -= south ? 1 : x1 - x0) loop.push_back(sample(x, z0));
+
+                // a fan from a corner that touches no border side (there is one: a cell is never on two opposite sides)
+                const uint32_t apex = !west && !south ? sample(x0, z0) : !west && !north ? sample(x0, z1)
+                                    : !east && !north ? sample(x1, z1) : sample(x1, z0);
+                for (size_t k = 0; k < loop.size(); ++k)
+                {
+                    const uint32_t a = loop[k], b = loop[(k + 1) % loop.size()];
+                    if (a == apex || b == apex) continue;
+                    // three samples in one straight line are no triangle
+                    const int64_t ax = a % columns, az = a / columns, bx = b % columns, bz = b / columns;
+                    const int64_t px = apex % columns, pz = apex / columns;
+                    if ((ax - px) * (bz - pz) != (bx - px) * (az - pz)) out.insert(out.end(), { apex, a, b });
+                }
+            }
+        return out;
+    }
+
+    float LodError(const Heightfield& ground, const TerrainChunk& chunk, const std::vector<uint32_t>& triangles)
+    {
+        const auto height = [&](int x, int z) { return ground.At(chunk.firstColumn + x, chunk.firstRow + z); };
+        float worst = 0.0f;
+        for (size_t t = 0; t + 2 < triangles.size(); t += 3)
+        {
+            int x[3], z[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                x[i] = static_cast<int>(triangles[t + i] % chunk.columns);
+                z[i] = static_cast<int>(triangles[t + i] / chunk.columns);
+            }
+            const int area = (x[1] - x[0]) * (z[2] - z[0]) - (x[2] - x[0]) * (z[1] - z[0]);
+            if (area == 0) continue;
+            const float h0 = height(x[0], z[0]), h1 = height(x[1], z[1]), h2 = height(x[2], z[2]);
+            // every sample under the triangle, against the height the triangle has there (whole numbers: exact)
+            for (int pz = std::min({ z[0], z[1], z[2] }); pz <= std::max({ z[0], z[1], z[2] }); ++pz)
+                for (int px = std::min({ x[0], x[1], x[2] }); px <= std::max({ x[0], x[1], x[2] }); ++px)
+                {
+                    const int w1 = (px - x[0]) * (z[2] - z[0]) - (x[2] - x[0]) * (pz - z[0]);
+                    const int w2 = (x[1] - x[0]) * (pz - z[0]) - (px - x[0]) * (z[1] - z[0]);
+                    const int w0 = area - w1 - w2;
+                    if (area > 0 ? (w0 < 0 || w1 < 0 || w2 < 0) : (w0 > 0 || w1 > 0 || w2 > 0)) continue;
+                    const float drawn = (w0 * h0 + w1 * h1 + w2 * h2) / area;
+                    worst = std::max(worst, std::fabs(drawn - height(px, pz)));
+                }
+        }
+        return worst;
     }
 
     std::vector<uint32_t> Touching(const Heightfield& ground, uint32_t chunkCells, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1)

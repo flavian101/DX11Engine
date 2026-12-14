@@ -196,6 +196,93 @@ static void TestAGroundBiggerThanOneMeshCanBeBuilt()
     CHECK(triangles == 2u * 1099u * 39u);
 }
 
+// A coarse level covers the chunk exactly once, wound like the full mesh, and keeps every sample of the border: so it meets any
+// neighbour, at any level, without a crack.
+static void TestCoarseLevelsCoverTheChunkAndKeepItsBorder()
+{
+    const struct { uint32_t columns, rows; } sizes[] = { { 65, 65 }, { 17, 17 }, { 22, 13 }, { 6, 65 }, { 129, 8 } };
+    for (const auto& size : sizes)
+        for (const uint32_t step : { 2u, 4u, 8u })
+        {
+            const auto triangles = TerrainChunks::LodTriangles(size.columns, size.rows, step);
+            if (size.columns < 2 * step + 1 || size.rows < 2 * step + 1) { CHECK(triangles.empty()); continue; }
+            CHECK(!triangles.empty() && triangles.size() % 3 == 0);
+
+            long long doubled = 0;                                        // twice the area covered, in cells
+            std::map<std::pair<uint32_t, uint32_t>, int> edges;
+            bool sameWinding = true;
+            for (size_t t = 0; t + 2 < triangles.size(); t += 3)
+            {
+                long long x[3], z[3];
+                for (int i = 0; i < 3; ++i) { x[i] = triangles[t + i] % size.columns; z[i] = triangles[t + i] / size.columns; }
+                const long long area = (x[1] - x[0]) * (z[2] - z[0]) - (x[2] - x[0]) * (z[1] - z[0]);
+                sameWinding = sameWinding && area < 0;                     // as the full mesh: (x, z), (x, z+1), (x+1, z)
+                doubled -= area;
+                for (int i = 0; i < 3; ++i) ++edges[{ triangles[t + i], triangles[t + (i + 1) % 3] }];
+            }
+            CHECK(sameWinding);
+            CHECK(doubled == 2ll * (size.columns - 1) * (size.rows - 1));
+
+            // every edge is shared with the triangle on its other side, or is one sample long on the border
+            size_t border = 0;
+            bool closed = true;
+            for (const auto& [edge, count] : edges)
+            {
+                if (count != 1) closed = false;
+                if (edges.count({ edge.second, edge.first })) continue;
+                const int ax = edge.first % size.columns, az = edge.first / size.columns, bx = edge.second % size.columns, bz = edge.second / size.columns;
+                const bool alongX = az == bz && (az == 0 || az == static_cast<int>(size.rows) - 1) && std::abs(ax - bx) == 1;
+                const bool alongZ = ax == bx && (ax == 0 || ax == static_cast<int>(size.columns) - 1) && std::abs(az - bz) == 1;
+                if (!alongX && !alongZ) closed = false;
+                ++border;
+            }
+            CHECK(closed);
+            CHECK(border == 2u * (size.columns - 1) + 2u * (size.rows - 1));
+        }
+}
+
+static void TestCoarseLevelsKnowHowFarOffTheyAre()
+{
+    Heightfield ground(17, 17, 1.0f);
+    const auto full = TerrainChunks::Describe(ground, 16, 0);
+    const auto triangles = TerrainChunks::LodTriangles(17, 17, 4);
+    CHECK(TerrainChunks::LodError(ground, full, triangles) == 0.0f);            // flat: nothing lost
+
+    ground.At(6, 6) = 3.0f;                                                     // a spike the coarse level steps over
+    CHECK(Near(TerrainChunks::LodError(ground, full, triangles), 3.0f));
+    ground.At(6, 6) = 0.0f;
+    ground.At(7, 0) = 3.0f;                                                     // on the border: every level keeps it
+    CHECK(TerrainChunks::LodError(ground, full, triangles) < 3.0f - 1e-3f);
+
+    const Heightfield hills = Hills(65, 65);
+    const auto meshes = TerrainBuilder::BuildChunkMeshes(hills, 64, 1.0f, nullptr);
+    CHECK(meshes.size() == 1);
+    const TerrainChunkMesh& chunk = meshes.front();
+    const MeshResource& m = *chunk.mesh->GetResource();
+    size_t triangleCount = m.GetIndexData()->GetIndexCount() / 3;
+    float error = 0.0f;
+    for (const TerrainLod& lod : chunk.lods)
+    {
+        CHECK(lod.mesh);
+        if (!lod.mesh) return;
+        const MeshResource& coarse = *lod.mesh->GetResource();
+        const size_t count = coarse.GetIndexData()->GetIndexCount() / 3;
+        CHECK(count < triangleCount);                                           // each level is cheaper ...
+        CHECK(lod.error >= error && lod.error > 0.0f);                          // ... and further off
+        triangleCount = count;
+        error = lod.error;
+        bool same = true;                                                       // its vertices are the full mesh's own
+        for (size_t v = 0; v < coarse.GetVertexData()->GetVertexCount(); ++v)
+        {
+            const auto p = Pos(coarse, v);
+            const auto column = static_cast<uint32_t>(std::lround(p.x / hills.Spacing() + (hills.Columns() - 1) * 0.5f));
+            const auto row = static_cast<uint32_t>(std::lround(p.z / hills.Spacing() + (hills.Rows() - 1) * 0.5f));
+            same = same && Read(coarse, v) == Read(m, VertexOf(chunk.chunk, column, row));
+        }
+        CHECK(same);
+    }
+}
+
 int main()
 {
     TestEveryVertexIsTheSampleItStandsFor();
@@ -204,6 +291,8 @@ int main()
     TestFlatAndPlanarGroundLightsLikeTheSingleMesh();
     TestEachMeshStaysInsideItsChunk();
     TestAGroundBiggerThanOneMeshCanBeBuilt();
+    TestCoarseLevelsCoverTheChunkAndKeepItsBorder();
+    TestCoarseLevelsKnowHowFarOffTheyAre();
     if (g_failed) { std::printf("terrain_chunk_mesh_tests: %d check(s) FAILED\n", g_failed); return 1; }
     std::printf("terrain_chunk_mesh_tests: all passed\n");
     return 0;

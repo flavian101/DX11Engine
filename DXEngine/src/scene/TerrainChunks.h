@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -27,11 +28,22 @@ namespace DXEngine
         float    minHeight = 0.0f, maxHeight = 0.0f;   // over every sample of the chunk, edges included
     };
 
+    // LEVEL OF DETAIL. A chunk far away, or one on flat ground, is drawn from fewer samples: every 2nd, 4th or 8th inside, but EVERY
+    // sample along the chunk's border. Two neighbours therefore always meet in the very same points, whatever level each is drawn at:
+    // no cracks, and no chunk has to know about another.
+    struct TerrainLod
+    {
+        std::shared_ptr<Mesh> mesh;     // null = the chunk has no such level (too small), or it was not built (being sculpted)
+        float error = 0.0f;             // how far its surface is from the full one at the worst sample, in metres
+    };
+    static constexpr uint32_t kTerrainCoarseLevels = 3;       // steps of 2, 4 and 8 samples
+
     // A chunk and the mesh drawn for it: what a terrain entity holds (TerrainComponent::chunks) and the extraction culls one by one.
     struct TerrainChunkMesh
     {
         TerrainChunk chunk;
-        std::shared_ptr<Mesh> mesh;
+        std::shared_ptr<Mesh> mesh;                             // every sample
+        std::array<TerrainLod, kTerrainCoarseLevels> lods;      // coarser and coarser
     };
 
     namespace TerrainChunks
@@ -60,5 +72,21 @@ namespace DXEngine
 
         // Every chunk of 'ground', row by row from the (-x, -z) corner: chunk (ix, iz) is at index iz * CountAlong(columns) + ix.
         std::vector<TerrainChunk> Split(const Heightfield& ground, uint32_t chunkCells);
+
+        // The triangles of a chunk of 'columns' x 'rows' samples drawn with every 'step'-th sample inside and every sample on its border.
+        // Three numbers per triangle, each a sample of the chunk (row * columns + column), wound like the full mesh. Empty when the chunk
+        // is not at least two steps wide and deep (it then has no such level).
+        std::vector<uint32_t> LodTriangles(uint32_t columns, uint32_t rows, uint32_t step);
+
+        // How far those triangles are from the ground at the sample where they are furthest off.
+        float LodError(const Heightfield& ground, const TerrainChunk& chunk, const std::vector<uint32_t>& triangles);
+
+        // The triangles of a chunk of 'columns' x 'rows' samples drawn with every 'step'-th sample inside and every sample on its border.
+        // Three numbers per triangle, each a sample of the chunk (row * columns + column), wound like the full mesh. Empty when the chunk
+        // is not at least two steps wide and deep (it then has no such level).
+        std::vector<uint32_t> LodTriangles(uint32_t columns, uint32_t rows, uint32_t step);
+
+        // How far those triangles are from the ground at the sample where they are furthest off.
+        float LodError(const Heightfield& ground, const TerrainChunk& chunk, const std::vector<uint32_t>& triangles);
     }
 }

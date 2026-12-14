@@ -289,6 +289,7 @@ namespace DXEngine
             DirectX::XMStoreFloat4x4(&ec.view, f.camera->GetViewMatrix());
             DirectX::XMStoreFloat4x4(&ec.projection, f.camera->GetProjectionMatrix());
             ec.position = f.camera->GetPositionFloat3();
+            ec.viewportHeight = static_cast<float>(view.m_HdrSize.height);
             g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats);   // scene -> batches
             g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats);   // emitters -> one array of particle quads
             g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
@@ -405,6 +406,16 @@ namespace DXEngine
         if (!m_Impl) return;
         ExtractionConfig cfg = m_Impl->extraction.GetConfig();
         cfg.frustumCulling = enable;
+        m_Impl->extraction.SetConfig(cfg);
+    }
+
+    float Renderer::GetTerrainLodPixels() const { return m_Impl ? m_Impl->extraction.GetConfig().terrainLodPixels : 0.0f; }
+
+    void Renderer::SetTerrainLodPixels(float pixels)
+    {
+        if (!m_Impl) return;
+        ExtractionConfig cfg = m_Impl->extraction.GetConfig();
+        cfg.terrainLodPixels = std::max(pixels, 0.0f);
         m_Impl->extraction.SetConfig(cfg);
     }
 

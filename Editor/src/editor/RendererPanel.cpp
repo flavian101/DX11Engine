@@ -436,6 +436,8 @@ namespace DXEngine
             {
                 bool culling = Renderer::Get().IsFrustumCullingEnabled();
                 if (PropertyGrid::Checkbox("Frustum culling", culling)) Renderer::Get().EnableFrustumCulling(culling);
+                float lod = Renderer::Get().GetTerrainLodPixels();       // screen error far terrain may have; 0 = full detail
+                if (PropertyGrid::Slider("Terrain detail error", lod, 0.0f, 8.0f, "%.1f px")) Renderer::Get().SetTerrainLodPixels(lod);
                 static const char* kModes[] = { "Off (loop all lights)", "Clustered", "Cluster heat map" };
                 int mode = static_cast<int>(env.lightCulling);
                 if (PropertyGrid::Combo("Light culling", mode, kModes, 3))

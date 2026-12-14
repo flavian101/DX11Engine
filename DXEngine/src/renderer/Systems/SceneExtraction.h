@@ -13,12 +13,16 @@ namespace DXEngine
         DirectX::XMFLOAT4X4 view;
         DirectX::XMFLOAT4X4 projection;
         DirectX::XMFLOAT3   position;
+        float               viewportHeight = 0.0f;   // pixels; 0 = not known: terrain is then drawn in full detail
     };
 
     struct ExtractionConfig
     {
         bool  frustumCulling = true;
         float boundsMargin   = 1.05f;   // safety margin on bounding spheres
+        // Terrain level of detail: a chunk is drawn from its coarsest mesh that is at most this many PIXELS off the full one on screen.
+        // 0 = always every sample.
+        float terrainLodPixels = 2.0f;
     };
 
     // ==================================================================
@@ -50,7 +54,10 @@ namespace DXEngine
         // Both vectors are cleared first (capacity kept) and sorted by (mesh, submesh, cull mode) so the shadow pass binds
         // each mesh once and ShadowPlanner can merge neighbours into instanced draws. A caster does not own its mesh and
         // material: the scene does, and they stay alive for the frame.
-        void ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds) const;
+        // 'camera' is the view the shadows are seen in: terrain casts with the same level of detail it is drawn with there (a different
+        // surface would shadow itself). Without one it casts in full detail.
+        void ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
+                                  const ExtractionCamera* camera = nullptr) const;
 
         static DirectX::BoundingFrustum BuildFrustum(const ExtractionCamera& camera);
 

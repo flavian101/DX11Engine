@@ -85,9 +85,38 @@ namespace DXEngine
             skin.space = &ownerTransform->world;
             return skin;
         }
+
+        // The mesh a terrain chunk is drawn with from this camera: its coarsest level that stays within 'maxPixels' of the full
+        // surface on screen. The distance is to the chunk's box, so the ground near the camera is judged by how near it really is.
+        const std::shared_ptr<Mesh>& ChunkLevel(const TerrainChunkMesh& chunk, const XMFLOAT4X4& world, const ExtractionCamera& camera, float maxPixels)
+        {
+            if (maxPixels <= 0.0f || camera.viewportHeight <= 0.0f || !chunk.lods[0].mesh) return chunk.mesh;
+
+            const DXEngine::BoundingBox& local = chunk.mesh->GetBoundingBox();
+            DirectX::BoundingBox box;
+            DirectX::BoundingBox::CreateFromPoints(box, XMLoadFloat3(&local.min), XMLoadFloat3(&local.max));
+            box.Transform(box, XMLoadFloat4x4(&world));
+
+            const float dx = std::max(std::fabs(camera.position.x - box.Center.x) - box.Extents.x, 0.0f);
+            const float dy = std::max(std::fabs(camera.position.y - box.Center.y) - box.Extents.y, 0.0f);
+            const float dz = std::max(std::fabs(camera.position.z - box.Center.z) - box.Extents.z, 0.0f);
+            const bool perspective = camera.projection._44 == 0.0f;
+            const float distance = perspective ? std::max(std::sqrt(dx * dx + dy * dy + dz * dz), 0.1f) : 1.0f;
+            // pixels one metre of height covers at that distance
+            const float scale = 0.5f * camera.viewportHeight * std::fabs(camera.projection._22) / distance * AxisLength(world._21, world._22, world._23);
+
+            const std::shared_ptr<Mesh>* chosen = &chunk.mesh;
+            for (const TerrainLod& lod : chunk.lods)
+            {
+                if (!lod.mesh || lod.error * scale > maxPixels) break;
+                chosen = &lod.mesh;
+            }
+            return *chosen;
+        }
     }
 
-    BoundingFrustum SceneExtraction::BuildFrustum(const ExtractionCamera& camera)
+    BoundingFrustum SceneExtraction::BuildFrustum
+(const ExtractionCamera& camera)
     {
         BoundingFrustum frustum;
         BoundingFrustum::CreateFromMatrix(frustum, XMLoadFloat4x4(&camera.projection));
@@ -212,7 +241,8 @@ namespace DXEngine
                 if (queue != RenderQueue::Transparent && queue != RenderQueue::Opaque) continue;
 
                 const float dx = sphere.Center.x - camera.position.x, dy = sphere.Center.y - camera.position.y, dz = sphere.Center.z - camera.position.z;
-                Candidate c{ &chunk.mesh, &material, nullptr, transform.world, std::sqrt(dx * dx + dy * dy + dz * dz), 0u, renderer.receivesShadows };
+                const std::shared_ptr<Mesh>& level = ChunkLevel(chunk, transform.world, camera, m_Config.terrainLodPixels);
+                Candidate c{ &level, &material, nullptr, transform.world, std::sqrt(dx * dx + dy * dy + dz * dz), 0u, renderer.receivesShadows };
                 (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
             }
         }
@@ -252,7 +282,8 @@ namespace DXEngine
         }
     }
 
-    void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds) const
+    void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
+                                               const ExtractionCamera* camera) const
     {
         items.clear();
         bounds.clear();
@@ -306,8 +337,9 @@ namespace DXEngine
                 const std::shared_ptr<Material>& material = (!renderer.materials.empty() && renderer.materials[0]) ? renderer.materials[0] : chunk.mesh->GetMaterial(0);
                 if (!material || material->GetRenderQueue() != RenderQueue::Opaque) continue;
 
+                Mesh* level = camera ? ChunkLevel(chunk, transform.world, *camera, m_Config.terrainLodPixels).get() : chunk.mesh.get();
                 CasterCandidate c;
-                c.caster.mesh         = chunk.mesh.get();
+                c.caster.mesh         = level;
                 c.caster.material     = material.get();
                 c.caster.submeshIndex = 0;
                 c.caster.world        = transform.world;
