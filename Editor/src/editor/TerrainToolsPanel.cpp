@@ -6,6 +6,7 @@
 #include "scene/Heightfield.h"
 #include "scene/TerrainEditing.h"
 #include "scene/TerrainLayers.h"
+#include "scene/TerrainStitch.h"
 #include "assets/AssetNames.h"
 #include "PlatformDialogs.h"
 #include "renderer/Renderer.h"
@@ -28,6 +29,7 @@ namespace DXEngine
                 { "Huge     4 km  (4 m grid)",  1025u, 4.0f },
             };
             int  g_Preset = 1;
+            float g_SeamBlend = TerrainStitch::kDefaultBlend;
             bool g_Hilly = false;
 
             // The terrain's own material when it is of the Terrain shading model (what the layer list edits); null otherwise.
@@ -394,6 +396,49 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
             }
+            // ---- terrains side by side (TerrainStitch). Last: adding one can move the components read above ----
+            ImGui::Spacing();
+            if (ctx.scene && PropertyGrid::Section("Neighbouring terrains"))
+            {
+                const size_t touching = TerrainStitch::Neighbours(*ctx.scene, selected).size();
+                if (PropertyGrid::Begin("seams"))
+                {
+                    PropertyGrid::Text("Touching", "%zu", touching);
+                    PropertyGrid::Float("Blend", g_SeamBlend, 1.0f, 0.0f, 500.0f, "%.0f m",
+                                        "How far into the changed terrain a difference in height fades out when terrains are joined.");
+                    PropertyGrid::End();
+                }
+                PropertyGrid::Note("Add a terrain beside this one:");
+                const struct { const char* label; TerrainStitch::Side side; } sides[] = {
+                    { "+X", TerrainStitch::Side::East }, { "-X", TerrainStitch::Side::West },
+                    { "+Z", TerrainStitch::Side::North }, { "-Z", TerrainStitch::Side::South } };
+                const float width = (ImGui::GetContentRegionAvail().x - 3 * ImGui::GetStyle().ItemSpacing.x) / 4;
+                bool first = true;
+                Entity added;
+                for (const auto& s : sides)
+                {
+                    if (!first) ImGui::SameLine();
+                    first = false;
+                    if (ImGui::Button(s.label, ImVec2(width, 0)))
+                        added = TerrainStitch::AddNeighbour(*ctx.scene, selected, s.side, g_SeamBlend, ctx.device);
+                }
+                ImGui::BeginDisabled(touching == 0);
+                if (ImGui::Button("Join the neighbours to this one", ImVec2(-FLT_MIN, 0))
+                    && TerrainStitch::JoinNeighbours(*ctx.scene, selected, g_SeamBlend, ctx.device) > 0)
+                {
+                    ctx.MarkEdited();
+                    changedScene = true;
+                }
+                ImGui::EndDisabled();
+                if (added.IsValid())
+                {
+                    ctx.MarkEdited();
+                    changedScene = true;
+                    ctx.selection.Set(added);
+                    ctx.revealSelection = true;
+                }
+            }
+
             PropertyGrid::Note("Ctrl+Z undoes a whole stroke, sculpted or painted. Sculpted ground is saved next to the scene's project in 'terrains/' when you save the scene.");
             ImGui::End();
             return changedScene;

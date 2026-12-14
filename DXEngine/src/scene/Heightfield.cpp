@@ -60,6 +60,8 @@ namespace DXEngine
         if (m_Columns != other.m_Columns || m_Rows != other.m_Rows || m_Spacing != other.m_Spacing) return false;
         column1 = std::min(column1, m_Columns - 1);
         row1 = std::min(row1, m_Rows - 1);
+        // at an edge the slope looks over it too
+        if (m_Apron != other.m_Apron && (column0 == 0 || row0 == 0 || column1 == m_Columns - 1 || row1 == m_Rows - 1)) return false;
         for (uint32_t row = row0; row <= row1; ++row)
             for (uint32_t column = column0; column <= column1; ++column)
             {
@@ -146,11 +148,34 @@ namespace DXEngine
         return top + (bottom - top) * tz;
     }
 
+    float Heightfield::HeightBeyond(float x, float z) const
+    {
+        float height = HeightAt(x, z);                        // the edge's, for a point outside
+        if (!m_Apron) return height;
+        const float gx = (x + Width() * 0.5f) / m_Spacing, gz = (z + Depth() * 0.5f) / m_Spacing;
+        // towards the apron's height by how far outside the point is, one spacing = all the way
+        const auto carry = [&](const std::vector<float>& edge, float along, float outside)
+        {
+            if (outside <= 0.0f || edge.empty()) return;
+            const float at = std::clamp(along, 0.0f, static_cast<float>(edge.size() - 1));
+            const size_t i = static_cast<size_t>(at), j = std::min(i + 1, edge.size() - 1);
+            const float a = edge[i], b = edge[j], t = at - static_cast<float>(i);
+            const float beyond = t == 0.0f ? a : a + (b - a) * t;
+            if (std::isnan(beyond)) return;
+            height += (beyond - HeightAt(x, z)) * std::min(outside, 1.0f);
+        };
+        carry(m_Apron->west, gz, -gx);
+        carry(m_Apron->east, gz, gx - static_cast<float>(m_Columns - 1));
+        carry(m_Apron->south, gx, -gz);
+        carry(m_Apron->north, gx, gz - static_cast<float>(m_Rows - 1));
+        return height;
+    }
+
     void Heightfield::SlopeAt(float x, float z, float& dhdx, float& dhdz) const
     {
         const float s = m_Spacing;
-        dhdx = (HeightAt(x + s, z) - HeightAt(x - s, z)) / (2.0f * s);
-        dhdz = (HeightAt(x, z + s) - HeightAt(x, z - s)) / (2.0f * s);
+        dhdx = (HeightBeyond(x + s, z) - HeightBeyond(x - s, z)) / (2.0f * s);
+        dhdz = (HeightBeyond(x, z + s) - HeightBeyond(x, z - s)) / (2.0f * s);
     }
 
     void Heightfield::NormalAt(float x, float z, float& nx, float& ny, float& nz) const

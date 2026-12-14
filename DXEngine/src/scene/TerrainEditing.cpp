@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "TerrainEditing.h"
+#include "TerrainStitch.h"
 #include "FoliageModels.h"
 #include "Heightfield.h"
 #include "TerrainBuilder.h"
@@ -10,6 +11,7 @@
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
+#include <map>
 
 namespace DXEngine::TerrainEditing
 {
@@ -89,13 +91,13 @@ namespace DXEngine::TerrainEditing
     }
 
     Stroke::Stroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
-                   const std::shared_ptr<RHI::IGraphicsDevice>& device)
+                   const std::shared_ptr<RHI::IGraphicsDevice>& device, const float* flattenTo)
         : m_Device(device)
     {
         if (!MakeSculptable(scene, terrain)) return;
         m_Terrain = terrain.TryGet<TerrainComponent>();
         const Heightfield& ground = *m_Terrain->heightfield;
-        m_Stroke = std::make_unique<TerrainSculpt::Stroke>(tool, brush, ground.HeightAt(startX, startZ));
+        m_Stroke = std::make_unique<TerrainSculpt::Stroke>(tool, brush, flattenTo ? *flattenTo : ground.HeightAt(startX, startZ));
         m_FollowRules = TerrainRules::Any(m_Terrain->rules) && PaintFollowsRules(*m_Terrain);
         if (m_FollowRules) DropSharedImages(scene, terrain, *m_Terrain);
     }
@@ -126,6 +128,14 @@ namespace DXEngine::TerrainEditing
         if (m_FollowRules) PaintFollows(rect);
         m_Changed = true;
         return true;
+    }
+
+    void Stroke::Reshaped(const SampleRect& rect)
+    {
+        if (!m_Terrain || rect.empty()) return;
+        RebuildChunks(*m_Terrain, rect, m_Device);
+        if (m_FollowRules) PaintFollows(rect);
+        m_Changed = true;
     }
 
     bool Stroke::Finish()
@@ -209,6 +219,119 @@ namespace DXEngine::TerrainEditing
             if (material.GetTextures()[static_cast<size_t>(TerrainAlbedoSlot(i))] || material.GetTextures()[static_cast<size_t>(TerrainNormalSlot(i))])
                 count = i + 1;
         return count;
+    }
+
+    SeamStroke::SeamStroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
+                           const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        : m_Scene(scene), m_Device(device), m_Tool(tool), m_Brush(brush)
+    {
+        auto first = std::make_unique<Stroke>(scene, terrain, tool, brush, startX, startZ, device);
+        if (!first->valid()) return;
+        m_FlattenTo = terrain.Get<TerrainComponent>().heightfield->HeightAt(startX, startZ);
+        m_Parts.push_back(Part{ terrain, 0.0f, 0.0f, 0.0f, std::move(first) });
+
+        const DirectX::XMFLOAT3 centre = terrain.Get<TransformComponent>().WorldPosition();
+        for (const TerrainStitch::Neighbour& n : TerrainStitch::Neighbours(scene, terrain))
+        {
+            Entity beside = n.entity;
+            const DirectX::XMFLOAT3 at = beside.Get<TransformComponent>().WorldPosition();
+            m_Parts.push_back(Part{ n.entity, at.x - centre.x, at.y - centre.y, at.z - centre.z, nullptr });
+        }
+    }
+
+    SeamStroke::~SeamStroke() = default;
+
+    bool SeamStroke::Move(float x, float z, float dt)
+    {
+        if (!valid()) return false;
+
+        // who is under the brush
+        std::vector<size_t> under;
+        for (size_t i = 0; i < m_Parts.size(); ++i)
+        {
+            Part& part = m_Parts[i];
+            const Heightfield& ground = *part.entity.Get<TerrainComponent>().heightfield;
+            const float px = x - part.x, pz = z - part.z;
+            const float outX = std::max(std::fabs(px) - ground.Width() * 0.5f, 0.0f), outZ = std::max(std::fabs(pz) - ground.Depth() * 0.5f, 0.0f);
+            if (std::hypot(outX, outZ) > m_Brush.radius) continue;
+            if (!part.stroke)
+            {
+                const float flattenTo = m_FlattenTo - part.y;
+                auto stroke = std::make_unique<Stroke>(m_Scene, part.entity, m_Tool, m_Brush, px, pz, m_Device, &flattenTo);
+                if (!stroke->valid()) continue;
+                part.stroke = std::move(stroke);
+            }
+            under.push_back(i);
+        }
+
+        // the samples under the brush that two or more of them share, where they agree now
+        struct Sample { size_t part; uint32_t column, row; };
+        std::map<std::pair<long, long>, std::vector<Sample>> shared;       // by place, in half spacings
+        for (const size_t i : under)
+        {
+            if (under.size() < 2) break;
+            Part& part = m_Parts[i];
+            const Heightfield& ground = *part.entity.Get<TerrainComponent>().heightfield;
+            const float spacing = ground.Spacing(), reach = m_Brush.radius + 2.0f * spacing;
+            const auto add = [&](uint32_t column, uint32_t row)
+            {
+                const float sx = part.x + ground.SampleX(column), sz = part.z + ground.SampleZ(row);
+                if (std::fabs(sx - x) > reach || std::fabs(sz - z) > reach) return;
+                shared[{ std::lround(2.0f * sx / spacing), std::lround(2.0f * sz / spacing) }].push_back(Sample{ i, column, row });
+            };
+            for (uint32_t row = 0; row < ground.Rows(); ++row) { add(0, row); add(ground.Columns() - 1, row); }
+            for (uint32_t column = 1; column + 1 < ground.Columns(); ++column) { add(column, 0); add(column, ground.Rows() - 1); }
+        }
+        const auto heightOf = [&](const Sample& s)
+        {
+            const Heightfield& ground = *m_Parts[s.part].entity.Get<TerrainComponent>().heightfield;
+            return m_Parts[s.part].y + ground.At(s.column, s.row);
+        };
+        std::erase_if(shared, [&](const auto& entry)
+        {
+            if (entry.second.size() < 2) return true;
+            for (const Sample& s : entry.second)
+                if (std::fabs(heightOf(s) - heightOf(entry.second[0])) > 0.01f) return true;       // an open seam stays as it is
+            return false;
+        });
+
+        bool moved = false;
+        for (const size_t i : under) moved |= m_Parts[i].stroke->Move(x - m_Parts[i].x, z - m_Parts[i].z, dt);
+        if (!moved) return false;
+
+        // smoothing and flattening see only their own side of a seam: what was closed is closed again
+        std::vector<SampleRect> welded(m_Parts.size());
+        for (const auto& [place, samples] : shared)
+        {
+            float sum = 0.0f;
+            bool apart = false;
+            for (const Sample& s : samples)
+            {
+                sum += heightOf(s);
+                apart = apart || heightOf(s) != heightOf(samples[0]);
+            }
+            if (!apart) continue;
+            const float middle = sum / static_cast<float>(samples.size());
+            for (const Sample& s : samples)
+            {
+                m_Parts[s.part].entity.Get<TerrainComponent>().heightfield->At(s.column, s.row) = middle - m_Parts[s.part].y;
+                welded[s.part].Include(SampleRect{ s.column, s.row, s.column, s.row });
+            }
+        }
+        for (size_t i = 0; i < m_Parts.size(); ++i)
+            if (!welded[i].empty()) m_Parts[i].stroke->Reshaped(welded[i]);
+        m_Changed = true;
+        return true;
+    }
+
+    bool SeamStroke::Finish()
+    {
+        bool any = false;
+        for (Part& part : m_Parts)
+            if (part.stroke) any |= part.stroke->Finish();
+        m_Parts.clear();
+        m_Changed = false;
+        return any;
     }
 
     HoleStroke::HoleStroke(Scene& scene, Entity terrain, const TerrainBrush& brush, bool fill, const std::shared_ptr<RHI::IGraphicsDevice>& device)

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <cstdint>
 #include <memory>
@@ -20,6 +21,13 @@ namespace DXEngine
     // a sculpt stroke that touches six tiles costs six tiles of memory: that is what lets every stroke keep its own undoable
     // version of the ground (TerrainDataStore). Reading never copies anything. Not thread safe: one thread writes at a time.
     // ==================================================================
+    // The heights one sample BEYOND each edge, where another terrain carries the ground on (see TerrainSeams): 'west' and 'east' one
+    // per row, 'south' and 'north' one per column, NaN where nothing is joined. Only the slope (and so the lighting) reads them.
+    struct TerrainApron
+    {
+        std::vector<float> west, east, south, north;
+    };
+
     class Heightfield
     {
     public:
@@ -37,6 +45,7 @@ namespace DXEngine
         // reference across a copy of the Heightfield or a write elsewhere that could re-share the tile.
         float& At(uint32_t column, uint32_t row)
         {
+            ++m_Version;
             std::shared_ptr<Tile>& tile = m_Tiles[(row / kTile) * m_TilesX + column / kTile];
             if (tile.use_count() > 1) tile = std::make_shared<Tile>(*tile);
             return tile->h[(row % kTile) * kTile + column % kTile];
@@ -60,6 +69,13 @@ namespace DXEngine
         bool HasHolesIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const;
         // Is the ground cut away at world (x, z)? False outside the grid.
         bool HoleAt(float x, float z) const;
+
+        // Changes whenever a height may have been written (and differs between grounds made apart): for caches built from the heights.
+        uint64_t Version() const { return m_Version; }
+
+        // Not part of the ground: nothing saves it and a kept version does not have it.
+        void SetApron(std::shared_ptr<const TerrainApron> apron) { m_Apron = std::move(apron); }
+        const std::shared_ptr<const TerrainApron>& Apron() const { return m_Apron; }
 
         // Tiles this ground has that no other Heightfield shares (what an edit really costs), and in total. For tests and the stats.
         uint32_t TileCount() const { return static_cast<uint32_t>(m_Tiles.size()); }
@@ -113,6 +129,15 @@ namespace DXEngine
         uint32_t m_Columns, m_Rows;
         float m_Spacing;
         uint32_t m_Holes = 0;
+        uint64_t m_Version = NextStamp();
+        std::shared_ptr<const TerrainApron> m_Apron;
+
+        static uint64_t NextStamp()
+        {
+            static std::atomic<uint64_t> made{ 0 };
+            return ++made << 32;
+        }
+        float HeightBeyond(float x, float z) const;          // HeightAt, carried on over a joined edge
         uint32_t m_TilesX = 0, m_TilesY = 0;
         std::vector<std::shared_ptr<Tile>> m_Tiles;
     };

@@ -201,7 +201,9 @@ namespace DXEngine
     void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat, const FoliageMap* foliage)
     {
         Entry::Version version;
-        version.ground = std::make_shared<const Heightfield>(ground);   // shares every tile with 'ground'; the first write to either splits them
+        auto kept = std::make_shared<Heightfield>(ground);   // shares every tile with 'ground'; the first write to either splits them
+        kept->SetApron(nullptr);                             // what lay beyond its edges is the neighbour's, not its own
+        version.ground = std::move(kept);
         if (splat && splat->Columns() == ground.Columns() && splat->Rows() == ground.Rows())
             version.splat = std::make_shared<const Splatmap>(*splat);
         if (foliage && !foliage->Empty())

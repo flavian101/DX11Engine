@@ -1,6 +1,7 @@
 #pragma once
 #include "DXEngine.h"
 #include "editor/Editor.h"
+#include "scene/TerrainStitch.h"
 #include <memory>
 
 // The editor application: one Scene, one camera, and the Editor (docked panels) that edits them.
@@ -28,5 +29,6 @@ private:
 	DXEngine::Scene  m_Scene;
 	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene
 	DXEngine::Editor m_Editor;                 // edits m_Scene through m_CameraController; runs m_Game while playing
+	DXEngine::TerrainSeams m_TerrainSeams;     // lighting over the joins between neighbouring terrains
 	bool m_F1WasDown = false;
 };

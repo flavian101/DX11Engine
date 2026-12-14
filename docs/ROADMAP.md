@@ -589,7 +589,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
   Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
   * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
-* T4 (in progress; level of detail, the foliage brush, water, holes and heightmap export done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
+* T4 (done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
   has its full mesh and three coarser ones (every 2nd, 4th, 8th sample). A coarse one keeps **every sample on the chunk's border**, so neighbours
   meet exactly at any pair of levels: no cracks, no skirts. A chunk is drawn from the coarsest level that is at most N pixels off the full surface
   on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
@@ -628,7 +628,15 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   load it back through *Source: Heightmap*. Tests: `terrain_tests`.
   * *Limits.* The picture holds no metres, so those numbers have to be typed in (they are not saved with the file). Holes, paint and plants
     are not exported.
-* T4 (not done): stitching neighbouring terrains.
+  **Neighbouring terrains** (done; **checked on a real device, the buttons and the brush over a join not yet tried by hand**). Terrains with the same
+  sample spacing, not rotated or scaled, on one grid and sharing a side or a corner are neighbours (`scene/TerrainStitch.h`). The Terrain window's
+  *Neighbouring terrains* section adds a new one on the +X, -X, +Z or -Z side (same size, layers and rules, already joined) and *Join the neighbours
+  to this one* closes the edges of hand-placed ones, fading the change over the *Blend* distance. The sculpt brush works across a join and keeps it
+  closed, as one undo step. The slope at an edge looks into the neighbour (`TerrainSeams`, each frame, nothing saved), so there is no lighting line;
+  coarse levels of detail keep every border sample, so no cracks. Tests: `terrain_stitch_tests`.
+  * *Limits.* The paint, foliage and hole brushes stay on the selected terrain. Paint, rocks and holes are not matched across a join. Dragging a
+    terrain by hand does not snap it to the grid. The new terrain's material is a copy: a later change to one's layers does not change the other's.
+    A join opened by moving a terrain, or by rebuilding it from new numbers, stays open until joined again.
 
 ## 5. Verification status
 

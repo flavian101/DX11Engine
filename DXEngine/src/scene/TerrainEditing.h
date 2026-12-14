@@ -3,6 +3,7 @@
 #include "TerrainPaint.h"
 #include "TerrainSculpt.h"
 #include <memory>
+#include <vector>
 
 namespace DXEngine
 {
@@ -60,8 +61,9 @@ namespace DXEngine
         public:
             // 'terrain' must have a TerrainComponent; `startX`, `startZ` are the first point, in the terrain's own space (the ground
             // height there is what Flatten flattens to). valid() is false when it has nothing to edit.
+            // 'flattenTo' overrides the height Flatten aims for (a stroke carried over from a neighbouring terrain).
             Stroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
-                   const std::shared_ptr<RHI::IGraphicsDevice>& device);
+                   const std::shared_ptr<RHI::IGraphicsDevice>& device, const float* flattenTo = nullptr);
 
             bool valid() const { return m_Terrain != nullptr; }
 
@@ -71,6 +73,9 @@ namespace DXEngine
             // Ends the stroke. When it changed the ground, the result becomes a new revision named in the terrain's settings: true.
             // False (and nothing published) when the stroke changed nothing.
             bool Finish();
+
+            // Heights in 'rect' were written by someone else during this stroke (the welding of a seam): meshes and paint follow.
+            void Reshaped(const SampleRect& rect);
 
             bool changed() const { return m_Changed; }
 
@@ -82,6 +87,37 @@ namespace DXEngine
             std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
             bool m_Changed = false;
             bool m_FollowRules = false;      // the paint is the rules' (or blank): it follows the ground while it is shaped
+        };
+
+        // A sculpt stroke over a terrain AND its neighbours (TerrainStitch): the brush works on whichever it reaches, and a seam that
+        // was closed before the stroke stays closed. With no neighbours it is exactly a Stroke. One stroke is one undo step.
+        class SeamStroke
+        {
+        public:
+            // Points are in the space of 'terrain', also where they lie over a neighbour.
+            SeamStroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
+                       const std::shared_ptr<RHI::IGraphicsDevice>& device);
+            ~SeamStroke();
+
+            bool valid() const { return !m_Parts.empty() && m_Parts[0].stroke; }
+            bool Move(float x, float z, float dt);
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            struct Part
+            {
+                Entity entity;
+                float x = 0.0f, y = 0.0f, z = 0.0f;       // its centre, seen from the first terrain's
+                std::unique_ptr<Stroke> stroke;           // made when the brush first reaches it
+            };
+            Scene& m_Scene;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            TerrainTool m_Tool;
+            TerrainBrush m_Brush;
+            float m_FlattenTo = 0.0f;
+            std::vector<Part> m_Parts;
+            bool m_Changed = false;
         };
 
         // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
