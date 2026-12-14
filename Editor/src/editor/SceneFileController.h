@@ -32,6 +32,8 @@ namespace DXEngine
             std::function<void(const std::string& path)> pathChanged;
             // The scene's contents were replaced by New or Open (its entities are all different now). The editor starts a new undo history. Optional.
             std::function<void()> sceneReplaced;
+            // Fills the emptied scene of New. Optional: without it New gives an empty scene.
+            std::function<void(Scene&)> newScene;
         };
 
         explicit SceneFileController(Hooks hooks) : m_Hooks(std::move(hooks)) {}

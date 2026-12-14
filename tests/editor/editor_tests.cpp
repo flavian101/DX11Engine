@@ -358,6 +358,21 @@ static void TestApplyWorldMatrix()
     CHECK(!SceneEditing::ApplyWorldMatrix(scene, Entity(), target));
 }
 
+// ------------------------------------------------------------ what the editor starts with
+static void TestDefaultScene()
+{
+    Scene scene;
+    SceneEditing::CreateDefaultScene(scene, nullptr);
+    CHECK(scene.GetEnvironment().sky == SceneEnvironment::Sky::Procedural && scene.GetEnvironment().dayNight);
+    CHECK(scene.EntityCount() == 4);                                             // sky dome, sun, moon, terrain
+    CHECK(scene.FindByName("Sun Light").IsValid() && scene.FindByName("Moon Light").IsValid());
+    CHECK(scene.FindByName("Sky").IsValid() && scene.FindByName("Sky").Has<SkyboxComponent>());
+    CHECK(!scene.FindByName("Ground").IsValid());
+    Entity terrain = scene.FindByName("Terrain");
+    CHECK(terrain.IsValid() && terrain.Has<TerrainComponent>() && terrain.Get<TerrainComponent>().heightfield);
+    CHECK(scene.FindByName("Sun Light").Get<LightComponent>().intensity > 1.0f);  // daytime
+}
+
 // ------------------------------------------------------------ creating things
 static void TestCreateLights()
 {
@@ -1049,6 +1064,7 @@ int main()
         { "transform: uniform scale lock",                  TestUniformScaleEdit },
         { "viewport: spawn point, fly speed",               TestSpawnAndFlySpeed },
         { "preferences: parse, format, files",              TestEditorPrefs },
+        { "create: the default scene",                    TestDefaultScene },
         { "create: primitives and the stress test",         TestPrimitivesAndStressLights },
     };
     for (auto& t : tests)

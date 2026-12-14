@@ -50,7 +50,8 @@ namespace DXEngine
         // renderer keeps its materials and flags. False, changing nothing, when the entity has no terrain or the build failed.
         bool SetTerrain(Entity entity, const TerrainSettings& settings, const TerrainBuild& build);
 
-        // A sky dome textured with six cube faces (see ImageLoader::LoadCubeMap for the face order).
+        // A sky dome textured with six cube faces (see ImageLoader::LoadCubeMap for the face order). Empty face paths: no pictures,
+        // the dome shows the scene's environment (a procedural sky).
         Entity CreateSky(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device,
                          const std::array<std::string, 6>& faces, float radius = 50.0f);
 

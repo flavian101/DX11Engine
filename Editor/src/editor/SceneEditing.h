@@ -99,6 +99,10 @@ namespace DXEngine
         Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity(),
                              const TerrainSettings& settings = TerrainSettings{}, const std::string& name = "Terrain");
 
+        // What an editor starts with, and what File > New gives: the procedural sky with its sun and moon (time of day), and a terrain
+        // of gentle grass-covered hills. Adds to 'scene', which the caller has emptied.
+        void CreateDefaultScene(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // A flat sheet of water (the Water shading model). With a terrain in the scene it covers that terrain, half a metre below its
         // zero, so ground dug below it fills; with none it is 100 m across at the origin. Move it up and down to set the water level.
         Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity());

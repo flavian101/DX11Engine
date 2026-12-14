@@ -39,6 +39,7 @@ namespace DXEngine
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
         hooks.pathChanged = [this](const std::string& path) { RememberScene(path); };
         hooks.sceneReplaced = [this] { m_HistoryStarted = false; };
+        hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
         // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });

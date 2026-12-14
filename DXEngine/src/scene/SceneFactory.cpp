@@ -86,7 +86,7 @@ namespace DXEngine
                          const std::array<std::string, 6>& faces, float radius)
         {
             auto material = MaterialFactory::CreateSkyboxMaterial("SkyMaterial");
-            if (device)
+            if (device && !faces[0].empty())
                 material->SetTexture(TextureSlot::Environment, ImageLoader::LoadCubeMapForSlot(*device, faces, TextureSlot::Environment));
 
             Entity sky = CreateMesh(scene, "Sky", Mesh::CreateSphere(device, radius, 32), std::move(material));

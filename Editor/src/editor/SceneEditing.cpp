@@ -7,6 +7,9 @@
 #include "resources/mesh/Mesh.h"
 #include "particles/ParticleDemoEffects.h"
 #include "resources/material/Material.h"
+#include "resources/texture/ImageLoader.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
+#include <filesystem>
 #include <random>
 
 namespace DXEngine
@@ -262,6 +265,30 @@ namespace DXEngine
             e.Get<MeshRendererComponent>().castsShadows = false;
             if (parent.IsValid()) scene.SetParent(e, parent);
             return e;
+        }
+
+        void CreateDefaultScene(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        {
+            SceneEnvironment environment;
+            environment.sky = SceneEnvironment::Sky::Procedural;
+            Environment::SetTimeOfDay(environment, environment.timeOfDay);
+            scene.SetEnvironment(environment);
+            SceneFactory::CreateSky(scene, device, {});                  // the dome that draws the sky
+            Environment::EnsureCelestialLights(scene);
+            Environment::DriveCelestialLights(scene);                    // now, so that the first frame does not change the scene
+
+            TerrainSettings hills;
+            hills.amplitude = 6.0f;
+            Entity ground = CreateTerrain(scene, device, Entity(), hills, "Terrain");
+            if (!ground.IsValid() || !device) return;
+            const std::shared_ptr<Material> material = ground.Get<MeshRendererComponent>().materials[0];
+            const auto texture = [&](TextureSlot slot, const char* path)
+            {
+                if (std::filesystem::exists(path))                       // (relative to the project folder, as scene files name it)
+                    material->SetTexture(slot, ImageLoader::LoadForSlot(*device, path, slot));
+            };
+            texture(TerrainAlbedoSlot(0), "assets/textures/grass.jpg");
+            texture(TerrainNormalSlot(0), "assets/textures/grassNormal.jpg");
         }
 
         Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent)

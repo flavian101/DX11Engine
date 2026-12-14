@@ -86,6 +86,9 @@ namespace DXEngine
             ctx.selection.Clear();
             m_Path.clear();
             m_OpenedWithProblems = false;
+            if (m_Hooks.newScene) m_Hooks.newScene(*ctx.scene);
+            else                  ctx.scene->SetEnvironment(SceneEnvironment());     // not the last scene's sky
+            TransformSystem::Update(*ctx.scene);
             RememberBaseline(ctx);
             Report("new scene", false);
             Replaced();
