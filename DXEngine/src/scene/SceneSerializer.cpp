@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace DXEngine
 {
@@ -224,6 +225,9 @@ namespace DXEngine
                 std::vector<std::string>& warnings;
                 std::vector<std::shared_ptr<Material>> inlineMaterials;      // written once each, entities point at them
                 std::unordered_map<const Material*, int> inlineIndex;
+                // Terrain materials derived from a terrain's layers (TerrainLayers::SyncMaterial): their layer colours, tile sizes and
+                // layer images are in the terrain's "layers", so they are not written a second time.
+                std::unordered_set<const Material*> fromLayers;
             };
 
             // "alphaTest" is written when it is on, so a scene that never uses cut-outs keeps the text it always had. An override
@@ -239,21 +243,37 @@ namespace DXEngine
 
             // A terrain is stored as its SETTINGS: the ground and the mesh are built from them when the scene is loaded. Everything is
             // written, whichever source is in use, so switching source in the editor and back does not lose the other one's numbers.
-            // A terrain's layer rules. Only the layers whose rule is not the default are written, so a terrain without rules looks in a file
-            // as it always did.
-            Value TerrainRulesToJson(const TerrainLayerRules& rules)
+            // A layer's rule, every value (a layer whose rule is the default writes none).
+            Value RuleToJson(const TerrainLayerRule& r)
+            {
+                Value o = Value::MakeObject();
+                o.Set("enabled", r.enabled);
+                o.Set("minSlope", r.minSlope).Set("maxSlope", r.maxSlope).Set("slopeFade", r.slopeFade);
+                o.Set("useMinHeight", r.useMinHeight).Set("minHeight", r.minHeight);
+                o.Set("useMaxHeight", r.useMaxHeight).Set("maxHeight", r.maxHeight);
+                o.Set("heightFade", r.heightFade).Set("ragged", r.ragged).Set("raggedSize", r.raggedSize);
+                return o;
+            }
+
+            // A terrain's texture layers, in order: [ { "name": "Rock", "color": [r, g, b], "tile": 6, "albedo": "...", "rule": { ... } } ].
+            Value TerrainLayersToJson(const std::vector<TerrainLayer>& layers, SaveContext& ctx, const std::string& who)
             {
                 Value list = Value::MakeArray();
-                for (size_t i = 0; i < rules.size(); ++i)
+                for (size_t i = 0; i < layers.size(); ++i)
                 {
-                    const TerrainLayerRule& r = rules[i];
-                    if (r == TerrainLayerRule{}) continue;
+                    const TerrainLayer& l = layers[i];
                     Value o = Value::MakeObject();
-                    o.Set("layer", static_cast<double>(i)).Set("enabled", r.enabled);
-                    o.Set("minSlope", r.minSlope).Set("maxSlope", r.maxSlope).Set("slopeFade", r.slopeFade);
-                    o.Set("useMinHeight", r.useMinHeight).Set("minHeight", r.minHeight);
-                    o.Set("useMaxHeight", r.useMaxHeight).Set("maxHeight", r.maxHeight);
-                    o.Set("heightFade", r.heightFade).Set("ragged", r.ragged).Set("raggedSize", r.raggedSize);
+                    o.Set("name", l.name).Set("color", Floats(&l.color.x, 3)).Set("tile", l.tile);
+                    const auto image = [&](const char* key, const std::shared_ptr<RHI::ITexture>& texture, TextureSlot slot)
+                    {
+                        if (!texture) return;
+                        const std::string name = ctx.bridge.NameTexture(*texture, slot);
+                        if (name.empty()) ctx.warnings.push_back("the " + std::string(key) + " image of terrain layer '" + l.name + "' of " + who + " has no file and was not saved");
+                        else o.Set(key, name);
+                    };
+                    image("albedo", l.albedo, TerrainAlbedoSlot(static_cast<uint32_t>(i)));
+                    image("normal", l.normal, TerrainNormalSlot(static_cast<uint32_t>(i)));
+                    if (l.rule != TerrainLayerRule{}) o.Set("rule", RuleToJson(l.rule));
                     list.Push(std::move(o));
                 }
                 return list;
@@ -356,9 +376,10 @@ namespace DXEngine
                 o.Set("textureScale", Floats(&p.textureScale.x, 2)).Set("textureOffset", Floats(&p.textureOffset.x, 2));
                 o.Set("detailScale", Floats(&p.detailScale.x, 2)).Set("detailOffset", Floats(&p.detailOffset.x, 2));
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
-                if (m.GetShadingModel() == ShadingModel::Terrain)
+                const bool fromLayers = ctx.fromLayers.count(&m) > 0;      // (the terrain's "layers" hold these)
+                if (m.GetShadingModel() == ShadingModel::Terrain && !fromLayers)
                     o.Set("terrainTileA", Floats(&p.terrainTileA.x, 4)).Set("terrainTileB", Floats(&p.terrainTileB.x, 4));
-                if (m.GetShadingModel() == ShadingModel::Terrain)          // layer colours: only the ones somebody changed
+                if (m.GetShadingModel() == ShadingModel::Terrain && !fromLayers)   // layer colours: only the ones somebody changed
                     for (uint32_t i = 0; i < kTerrainLayers; ++i)
                     {
                         const DirectX::XMFLOAT4 usual = DefaultTerrainColor(i);
@@ -372,6 +393,7 @@ namespace DXEngine
                 for (const SlotInfo& info : MaterialSlots::All())
                 {
                     if (!info.saved) continue;                // made by the engine (a terrain's paint weights), not a file of the project
+                    if (fromLayers && info.slot >= TerrainAlbedoSlot(0) && info.slot <= TerrainNormalSlot(kTerrainLayers - 1)) continue;
                     const size_t i = static_cast<size_t>(info.slot);
                     if (i >= bound.size() || !bound[i]) continue;
                     const std::string name = ctx.bridge.NameTexture(*bound[i], info.slot);
@@ -433,7 +455,7 @@ namespace DXEngine
                 if (terrain)
                 {
                     Value t = TerrainToJson(terrain->settings);
-                    if (terrain->rules != TerrainLayerRules{}) t.Set("rules", TerrainRulesToJson(terrain->rules));
+                    if (!terrain->layers.empty()) t.Set("layers", TerrainLayersToJson(terrain->layers, ctx, who));
                     if (terrain->paintFromRules) t.Set("paintFromRules", true);
                     if (!terrain->biome.empty()) t.Set("biome", terrain->biome);
                     if (terrain->foliageRules != DefaultFoliageRules()) t.Set("foliage", FoliageRulesToJson(terrain->foliageRules));
@@ -466,6 +488,9 @@ namespace DXEngine
                         if (terrainMesh)    rj.Set("terrainMesh", true);     // the mesh the terrain above builds, not one with a name
                         else if (waterMesh) rj.Set("waterMesh", true);    // (and its materials are generated)
                         else                rj.Set("mesh", meshName);
+                        if (terrainMesh && !terrain->layers.empty() && !r->materials.empty() && r->materials[0]
+                            && r->materials[0]->GetShadingModel() == ShadingModel::Terrain)
+                            ctx.fromLayers.insert(r->materials[0].get());
                         Value materials = Value::MakeArray();
                         for (const auto& m : r->materials)
                         {
@@ -555,6 +580,21 @@ namespace DXEngine
                 return s;
             }
 
+            TerrainLayerRule RuleFromJson(const Value& j)
+            {
+                TerrainLayerRule r;
+                r.enabled = j["enabled"].AsBool(r.enabled);
+                r.minSlope = j["minSlope"].AsFloat(r.minSlope);          r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);
+                r.slopeFade = j["slopeFade"].AsFloat(r.slopeFade);
+                r.useMinHeight = j["useMinHeight"].AsBool(r.useMinHeight); r.minHeight = j["minHeight"].AsFloat(r.minHeight);
+                r.useMaxHeight = j["useMaxHeight"].AsBool(r.useMaxHeight); r.maxHeight = j["maxHeight"].AsFloat(r.maxHeight);
+                r.heightFade = j["heightFade"].AsFloat(r.heightFade);
+                r.ragged = j["ragged"].AsFloat(r.ragged);                r.raggedSize = j["raggedSize"].AsFloat(r.raggedSize);
+                r.Sanitize();
+                return r;
+            }
+
+            // The older form: the rules as a list of { "layer": i, ... }, the rest of each layer in the terrain's material.
             void TerrainRulesFromJson(const Value& list, TerrainLayerRules& rules, LoadContext& ctx, const std::string& who)
             {
                 for (size_t i = 0; i < list.Size(); ++i)
@@ -566,17 +606,36 @@ namespace DXEngine
                         ctx.warnings.push_back(who + ": a terrain layer rule names no layer, it was dropped");
                         continue;
                     }
-                    TerrainLayerRule r;
-                    r.enabled = j["enabled"].AsBool(r.enabled);
-                    r.minSlope = j["minSlope"].AsFloat(r.minSlope);          r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);
-                    r.slopeFade = j["slopeFade"].AsFloat(r.slopeFade);
-                    r.useMinHeight = j["useMinHeight"].AsBool(r.useMinHeight); r.minHeight = j["minHeight"].AsFloat(r.minHeight);
-                    r.useMaxHeight = j["useMaxHeight"].AsBool(r.useMaxHeight); r.maxHeight = j["maxHeight"].AsFloat(r.maxHeight);
-                    r.heightFade = j["heightFade"].AsFloat(r.heightFade);
-                    r.ragged = j["ragged"].AsFloat(r.ragged);                r.raggedSize = j["raggedSize"].AsFloat(r.raggedSize);
-                    r.Sanitize();
-                    rules[static_cast<size_t>(layer)] = r;
+                    rules[static_cast<size_t>(layer)] = RuleFromJson(j);
                 }
+            }
+
+            std::vector<TerrainLayer> TerrainLayersFromJson(const Value& list, LoadContext& ctx, const std::string& who)
+            {
+                std::vector<TerrainLayer> layers;
+                for (size_t i = 0; i < list.Size(); ++i)
+                {
+                    if (layers.size() == TerrainLayers::kMaxLayers) { ctx.warnings.push_back(who + ": the terrain has more texture layers than the " + std::to_string(TerrainLayers::kMaxLayers) + " it can draw, the rest were dropped"); break; }
+                    const Value& j = list.At(i);
+                    const uint32_t index = static_cast<uint32_t>(layers.size());
+                    TerrainLayer l = TerrainLayers::MakeDefault(index);
+                    if (j["name"].IsString()) l.name = j["name"].AsString();
+                    ReadFloats(j["color"], &l.color.x, 3);
+                    l.tile = j["tile"].AsFloat(l.tile);
+                    const auto image = [&](const char* key, TextureSlot slot)
+                    {
+                        if (!j[key].IsString()) return std::shared_ptr<RHI::ITexture>();
+                        auto texture = ctx.bridge.ResolveTexture(j[key].AsString(), slot);
+                        if (!texture) ctx.warnings.push_back(who + ": the " + key + " image '" + j[key].AsString() + "' of terrain layer '" + l.name + "' could not be loaded");
+                        return texture;
+                    };
+                    l.albedo = image("albedo", TerrainAlbedoSlot(index));
+                    l.normal = image("normal", TerrainNormalSlot(index));
+                    if (j["rule"].IsObject()) l.rule = RuleFromJson(j["rule"]);
+                    layers.push_back(std::move(l));
+                }
+                TerrainLayers::Sanitize(layers);
+                return layers;
             }
 
             void FoliageRulesFromJson(const Value& list, FoliageRules& rules, LoadContext& ctx, const std::string& who)
@@ -788,11 +847,14 @@ namespace DXEngine
 
                 // ---- terrain: the settings are in the file, the ground and its mesh are built now
                 bool terrainBuilt = false;
+                const bool layersInFile = j["terrain"]["layers"].IsArray();
+                TerrainLayerRules olderRules{};                              // (a file from before layers were data: see the mesh renderer)
                 if (j["terrain"].IsObject())
                 {
                     TerrainComponent t;
                     t.settings = TerrainFromJson(j["terrain"], ctx, who);
-                    TerrainRulesFromJson(j["terrain"]["rules"], t.rules, ctx, who);
+                    if (layersInFile) t.layers = TerrainLayersFromJson(j["terrain"]["layers"], ctx, who);
+                    else TerrainRulesFromJson(j["terrain"]["rules"], olderRules, ctx, who);
                     t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
                     t.biome = j["terrain"]["biome"].AsString();
                     FoliageRulesFromJson(j["terrain"]["foliage"], t.foliageRules, ctx, who);
@@ -890,6 +952,22 @@ namespace DXEngine
                         r.receivesShadows = rj["receivesShadows"].AsBool(true);
                         e.Add<MeshRendererComponent>(std::move(r));
                     }
+                }
+
+                // ---- a terrain's texture layers and the material derived from them. A file from before layers were data kept them in the
+                // material (colours, tile sizes, images) and a list of rules: they are read from there, and saved as layers from now on.
+                if (terrainBuilt)
+                {
+                    TerrainComponent& t = e.Get<TerrainComponent>();
+                    const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>();
+                    Material* look = r && !r->materials.empty() && r->materials[0] && r->materials[0]->GetShadingModel() == ShadingModel::Terrain
+                                   ? r->materials[0].get() : nullptr;
+                    if (!layersInFile)
+                    {
+                        if (look) t.layers = TerrainLayers::FromMaterial(*look, olderRules, t.biome);
+                        else if (TerrainRules::Any(olderRules)) { TerrainLayers::Grow(t.layers, 1); TerrainLayers::SetRules(t.layers, olderRules); }
+                    }
+                    if (look && !t.layers.empty()) TerrainLayers::SyncMaterial(t.layers, *look);
                 }
 
                 // ---- animator

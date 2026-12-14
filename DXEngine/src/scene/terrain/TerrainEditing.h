@@ -39,15 +39,19 @@ namespace DXEngine
         // ground at height 0. (Noise with no amplitude: the first stroke turns it into sculpted data, like any other terrain.)
         TerrainSettings FlatSettings(uint32_t columns, uint32_t rows, float spacing);
 
-        // The terrain's material becomes one of the Terrain shading model (ground texture layers), which every terrain should have to be painted:
-        // a terrain with another material gets a new one (same name; the old material is not kept), and a Terrain material that another terrain
-        // shares is copied, since the paint weights belong to ONE terrain. True when the material changed. False when nothing had to (or the
-        // entity is no terrain).
+        // The terrain gets texture layers: at least one in TerrainComponent::layers, and its own material of the Terrain shading model,
+        // derived from them. A terrain with another material gets a new one (same name; the old material is not kept), and a Terrain
+        // material that another terrain shares is copied, since the paint weights belong to ONE terrain. True when anything changed.
+        // False when nothing had to (or the entity is no terrain).
         // The Terrain shader reads the whole ground as texture coordinates 0..1, so a terrain whose UV repeat is not 1 is brought to 1 (its chunk
         // meshes are built again, which needs 'device').
         bool UseLayers(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device = nullptr);
 
-        // Fills the terrain's paint from its layer rules (TerrainComponent::rules), replacing what was painted, and keeps the result as a new
+        // After TerrainComponent::layers were changed (a colour, an image, a tile size, a layer added or taken away): the terrain's own
+        // Terrain material is derived from them again (UseLayers first, so it never writes into a material another terrain shares).
+        void SyncLayers(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device = nullptr);
+
+        // Fills the terrain's paint from its layers' rules, replacing what was painted, and keeps the result as a new
         // revision like a stroke does, so Ctrl+Z brings the old paint back. False (and nothing changed) when no rule is switched on, when the
         // paint already is what the rules give, or when the entity is no terrain. With every rule switched off, paint that came from rules
         // goes back to the first layer. 'sameStep' is for a slider that is still being dragged: the revision the drag's first change made is
@@ -82,8 +86,6 @@ namespace DXEngine
         // undo step) and its paint, where that follows the rules.
         void Publish(Scene& scene, Entity terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
-        // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
-        uint32_t LayerCount(const Material& material);
 
         // ------------------------------------------------------------------
         // A BRUSH STROKE, whatever the brush does: made when the button goes down, Move every frame the brush is over the ground, Finish

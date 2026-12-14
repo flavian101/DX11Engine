@@ -6,6 +6,7 @@
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainPaint.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
@@ -349,18 +350,62 @@ static void TestUseLayersBringsTheUvRepeatToOne()
     for (size_t i = 0; i < t.chunks.size(); ++i) CHECK(t.chunks[i].mesh != before[i].mesh);     // every chunk was built again with texture coordinates 0..1
 }
 
-static void TestLayerCountFollowsTheTextures()
+// A terrain's texture layers are data on the terrain (TerrainComponent::layers); its material is derived from them.
+static void TestLayersAreDataAndTheMaterialFollows()
 {
+    // an older terrain kept its layers in its material: they are read from there (colour, tile, images; at least one layer)
     auto m = MaterialFactory::CreateTerrainMaterial("g");
-    CHECK(TerrainEditing::LayerCount(*m) == 1);
-    m->SetTexture(TerrainNormalSlot(2), std::make_shared<HandleTexture>());
-    CHECK(TerrainEditing::LayerCount(*m) == 3);
-    m->SetTexture(TerrainAlbedoSlot(5), std::make_shared<HandleTexture>());
-    CHECK(TerrainEditing::LayerCount(*m) == 6);
+    CHECK(TerrainLayers::FromMaterial(*m, TerrainLayerRules{}, {}).size() == 1);
+    const auto image = std::make_shared<HandleTexture>();
+    m->SetTexture(TerrainNormalSlot(2), image);
     m->SetTexture(TextureSlot::TerrainSplat1, std::make_shared<HandleTexture>());          // the weight images are not layers
-    CHECK(TerrainEditing::LayerCount(*m) == 6);
-    m->SetTexture(TerrainAlbedoSlot(5), nullptr);
-    CHECK(TerrainEditing::LayerCount(*m) == 3);
+    m->SetTerrainColor(1, { 0.5f, 0.25f, 0.125f });
+    std::vector<TerrainLayer> layers = TerrainLayers::FromMaterial(*m, TerrainLayerRules{}, {});
+    CHECK(layers.size() == 3 && layers[2].normal == image && layers[1].color.y == 0.25f && layers[0].name == TerrainLayers::Default(0).name);
+    TerrainLayerRules rules{};
+    rules[5].enabled = true;
+    CHECK(TerrainLayers::FromMaterial(*m, rules, {}).size() == 6);                       // a rule names a layer too
+    CHECK(TerrainLayers::FromMaterial(*m, TerrainLayerRules{}, "Desert")[0].name == "Sand");
+
+    // the material shows the layers, and the defaults past the last one
+    layers[0].tile = 9.0f;
+    layers[1].albedo = image;
+    auto shown = MaterialFactory::CreateTerrainMaterial("shown");
+    shown->SetTexture(TerrainAlbedoSlot(6), image);                                      // nothing past the layers stays
+    TerrainLayers::SyncMaterial(layers, *shown);
+    const MaterialProperties& p = shown->GetProperties();
+    CHECK(p.terrainTileA.x == 9.0f && p.terrainTileA.y == 4.0f && p.terrainColor[1].z == 0.125f);
+    CHECK(shown->GetTexture(TerrainAlbedoSlot(1)) == image && shown->GetTexture(TerrainNormalSlot(2)) == image);
+    CHECK(!shown->GetTexture(TerrainAlbedoSlot(6)) && p.terrainColor[6].x == TerrainLayers::Default(6).r);
+
+    // values out of range are repaired; there are never more layers than the shader draws
+    layers[1].color.x = std::nanf("");
+    layers[0].tile = 0.0f;
+    TerrainLayers::Grow(layers, 20);
+    layers.push_back(TerrainLayers::MakeDefault(8));
+    TerrainLayers::Sanitize(layers);
+    CHECK(layers.size() == TerrainLayers::kMaxLayers && layers[0].tile == TerrainLayers::kMinTile && layers[1].color.x == TerrainLayers::Default(1).r);
+
+    // a rule on a layer the terrain does not have yet adds it
+    std::vector<TerrainLayer> few(1);
+    TerrainLayers::SetRules(few, rules);
+    CHECK(few.size() == 6 && few[5].rule.enabled && TerrainLayers::AnyRule(few));
+
+    // a terrain with a plain material gets layers and its own Terrain material; an edited layer reaches that material
+    Scene scene;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(33, 33, 1.0f), MaterialFactory::CreateLitMaterial("plain"));
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(t.layers.empty());
+    CHECK(TerrainEditing::UseLayers(scene, ground) && t.layers.size() == 1);
+    t.layers[0].color = { 0.0f, 1.0f, 0.0f };
+    TerrainEditing::SyncLayers(scene, ground);
+    const Material& own = *ground.Get<MeshRendererComponent>().materials[0];
+    CHECK(own.GetShadingModel() == ShadingModel::Terrain && own.GetProperties().terrainColor[0].y == 1.0f);
+    CHECK(!TerrainEditing::UseLayers(scene, ground));                                    // nothing more to do
+
+    // a terrain made with a Terrain material has the layers that material shows
+    Entity made = SceneFactory::CreateTerrain(scene, nullptr, "made", TerrainEditing::FlatSettings(33, 33, 1.0f), m);
+    CHECK(made.Get<TerrainComponent>().layers.size() == 3);
 }
 
 // Undo and the end of a play session build the terrain again: what did not change is taken over, not made again.
@@ -423,7 +468,7 @@ int main()
         { "paint: a stroke that changes nothing publishes nothing", TestAPaintStrokeThatChangesNothingPublishesNothing },
         { "paint: a terrain gets its own layer material",         TestUseLayersGivesATerrainMaterial },
         { "paint: layers bring the texture repeat to 1",          TestUseLayersBringsTheUvRepeatToOne },
-        { "paint: layer count follows the textures",              TestLayerCountFollowsTheTextures },
+        { "paint: layers are data, the material follows",         TestLayersAreDataAndTheMaterialFollows },
         { "edit: coarse levels follow the stroke",              TestCoarseLevelsFollowTheStroke },
         { "edit: rebuilding takes over what did not change",      TestRebuildingTakesOverWhatDidNotChange },
     };

@@ -13,7 +13,7 @@
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
 #include "scene/foliage/TerrainFoliage.h"
-#include "scene/terrain/TerrainRules.h"
+#include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainSettings.h"
 #include <DirectXMath.h>
 #include <array>
@@ -337,11 +337,12 @@ namespace DXEngine
         // shader reads them from. Shared with a duplicate and copied before the first stroke, like the heightfield.
         std::shared_ptr<Splatmap> splat;
         std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
-        // Which layer the ground itself asks for (rock on cliffs, snow up high). Only read when they are applied to the paint.
-        TerrainLayerRules rules{};
+        // The texture layers (TerrainLayers.h): name, flat colour, tile size, images and the rule by which the ground asks for each. The
+        // material is derived from them (TerrainLayers::SyncMaterial). Empty = an ordinary material, no layers.
+        std::vector<TerrainLayer> layers;
         // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
         bool paintFromRules = false;
-        // The biome preset the layers came from (TerrainBiomes), empty for none: it names the layers. Editing them does not change it.
+        // The biome preset the layers last came from (TerrainBiomes), empty for none. Editing a layer does not change it.
         std::string biome;
         // Rocks and plants scattered with the foliage brush (null = none), how the brush places each kind, and what draws them: the matrices
         // (worked out from the map and the ground) and the four models. Shared with a duplicate and copied before the first stroke.

@@ -6,6 +6,7 @@
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainPaint.h"
 #include "scene/TransformSystem.h"
 #include "serialization/Json.h"
@@ -1345,12 +1346,15 @@ static void TestPaintedTerrainRoundTrips()
     material->SetTexture(TextureSlot::TerrainSplat0, std::make_shared<FakeTexture>("made by the engine"));
     material->SetTexture(TextureSlot::TerrainSplat1, std::make_shared<FakeTexture>("made by the engine"));
     e.Get<MeshRendererComponent>().materials = { material };
+    CHECK(TerrainEditing::UseLayers(f.scene, e) && e.Get<TerrainComponent>().layers.size() == 7);   // what the material shows becomes the layers
 
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
     CHECK(saved.warnings.empty());                                                       // the weight images have no file and say nothing
     CHECK(CountOf(saved.text, "\"shading\": \"Terrain\"") + CountOf(saved.text, "\"shading\":\"Terrain\"") == 1);
     CHECK(CountOf(saved.text, "TerrainSplat") == 0 && CountOf(saved.text, "textures/rock.png") == 1 && CountOf(saved.text, "textures/rock_n.png") == 1);
-    CHECK(CountOf(saved.text, "terrainTileA") == 1 && CountOf(saved.text, "terrainTileB") == 1);
+    // the layers are written once, on the terrain; the material derived from them does not repeat them
+    CHECK(CountOf(saved.text, "\"layers\"") == 1 && CountOf(saved.text, "\"tile\"") == 7);
+    CHECK(CountOf(saved.text, "terrainTile") == 0 && CountOf(saved.text, "TerrainAlbedo") == 0 && CountOf(saved.text, "terrainColor") == 0);
 
     Scene loaded;
     CHECK(Load(saved.text, loaded, f.bridge).ok);
@@ -1382,6 +1386,52 @@ static void TestPaintedTerrainRoundTrips()
     CHECK(t2 && t2->splat && t2->splat->Weight(16, 8, 3) > Splatmap::kOne / 3);
     CHECK(store.GetSplat(id, 2) != nullptr);                                             // kept for the next undo
     store.Forget(id);
+}
+
+// A scene saved before texture layers were data: the layers were the terrain material's colours, tile sizes and images, and the rules a
+// list of { "layer": i }. They are read into TerrainComponent::layers, and saved in the new form from then on.
+static void TestOlderTerrainLayersAreRead()
+{
+    FakeBridge bridge;
+    bridge.textures["textures/rock.png"] = std::make_shared<FakeTexture>("textures/rock.png");
+    const char* text = R"({
+      "format": "dxengine.scene", "version": 1,
+      "materials": [
+        { "name": "ground", "shading": "Terrain", "terrainTileA": [4, 4, 6, 4], "terrainTileB": [4, 4, 4, 4],
+          "terrainColor1": [0.5, 0.25, 0.125, 1], "textures": { "TerrainAlbedo2": "textures/rock.png" } }
+      ],
+      "entities": [
+        { "id": "00000000000000b1", "name": "old ground",
+          "terrain": { "source": "noise", "columns": 33, "rows": 33, "spacing": 1, "amplitude": 0, "biome": "Desert",
+                       "rules": [ { "layer": 4, "enabled": true, "useMinHeight": true, "minHeight": 3 } ] },
+          "meshRenderer": { "terrainMesh": true, "materials": [ { "material": 0 } ] } }
+      ]
+    })";
+    Scene scene;
+    const auto r = Load(text, scene, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    Entity e = scene.FindByUuid(Uuid{ 0xb1 });
+    const TerrainComponent* t = e ? e.TryGet<TerrainComponent>() : nullptr;
+    CHECK(t && t->layers.size() == 5);                                                   // the preset's five; the rule is on the fifth
+    if (!t || t->layers.size() != 5) return;
+    CHECK(t->layers[0].name == "Sand" && t->layers[2].name == "Sandstone");               // named as the preset names them
+    CHECK(t->layers[1].color.x == 0.5f && t->layers[1].color.z == 0.125f);
+    CHECK(t->layers[2].albedo == bridge.textures["textures/rock.png"] && t->layers[2].tile == 6.0f);
+    CHECK(t->layers[4].rule.enabled && t->layers[4].rule.useMinHeight && t->layers[4].rule.minHeight == 3.0f && !t->layers[3].rule.enabled);
+    const Material& m = *e.Get<MeshRendererComponent>().materials[0];                    // and the material shows them
+    CHECK(m.GetProperties().terrainColor[1].y == 0.25f && m.GetTexture(TerrainAlbedoSlot(2)) == bridge.textures["textures/rock.png"]);
+    CHECK(m.GetProperties().terrainTileA.z == 6.0f);
+
+    // saved again: the new form only, and saving what that loads gives the same text
+    const auto saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(CountOf(saved.text, "\"layers\"") == 1 && CountOf(saved.text, "\"rules\"") == 0);
+    CHECK(CountOf(saved.text, "terrainColor") == 0 && CountOf(saved.text, "terrainTile") == 0 && CountOf(saved.text, "textures/rock.png") == 1);
+    Scene again;
+    CHECK(Load(saved.text, again, bridge).ok);
+    CHECK(SameText(saved.text, SceneSerializer::Save(again, bridge).text));
+    const TerrainComponent* t2 = again.FindByUuid(Uuid{ 0xb1 }).TryGet<TerrainComponent>();
+    CHECK(t2 && t2->layers == t->layers);
 }
 
 int main()
@@ -1425,6 +1475,7 @@ int main()
         { "terrain: a replaced mesh is saved by name",    TestTerrainWhoseMeshWasReplacedIsSavedByName },
         { "sculpted terrain: store, revisions, file",     TestSculptedTerrainRoundTrips },
         { "painted terrain: layers, weights, material",   TestPaintedTerrainRoundTrips },
+        { "terrain layers from an older scene",          TestOlderTerrainLayersAreRead },
     };
     for (const Test& t : tests)
     {

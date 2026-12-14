@@ -533,7 +533,7 @@ needs the one before it):
 
 ### Terrain and world building (its own series, T1 to T4)
 
-**How the code is organised** (the terrain / water / foliage revamp, in phases; Phase 1 done, tested without a screen):
+**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 and 2 done, tested without a screen):
 * Folders: `scene/terrain/` (the ground, its data, sculpting, paint, layers, joins), `scene/water/`, `scene/foliage/`.
 * `TerrainQuery` is the one way to ask about the ground: `Raycast` (nearest terrain, any transform; a filter keeps a brush on the terrains it may
   touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
@@ -544,8 +544,14 @@ needs the one before it):
   matrices of rocks and plants; the renderer only reads them now) and water meshes. The editor and the Game run the same one. `WorldSystems::Settle`
   (rivers dig for their new course) changes scene data, so the editor calls it just before recording an undo step: a river edit and its digging
   are one step.
-* Next phases: texture layers as data on the terrain (the material derived from them), foliage as its own component with any number of types,
-  editor modes (Select / Landscape / Foliage / Water) and an Inspector built from a component registry.
+* Texture layers are data on the terrain: `TerrainComponent::layers`, a list of `TerrainLayer` (`scene/terrain/TerrainLayers.h`: name, flat
+  colour, tile size, colour and normal images, the rule by which the ground asks for it). The terrain's Terrain material is DERIVED from them
+  (`TerrainLayers::SyncMaterial`, through `TerrainEditing::SyncLayers` after an edit); nothing else writes its layer colours, tile sizes or layer
+  images. A biome preset gives a layer list (`TerrainBiomes::Layers`). Scenes save `"layers"` on the terrain and leave those fields out of the
+  material; a scene from before (layers in the material, rules as `{ "layer": i }`) is read into layers (`TerrainLayers::FromMaterial`) and saved
+  in the new form. Tests: `terrain_edit_tests` (layers are data), `scene_serializer_tests` (terrain layers from an older scene), `terrain_biome_tests`.
+* Next phases: foliage as its own component with any number of types, editor modes (Select / Landscape / Foliage / Water) and an Inspector
+  built from a component registry.
 
 The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:
 

@@ -115,7 +115,9 @@ static void TestSuggestedRules()
 static Entity MakeFlatTerrain(Scene& scene)
 {
     TerrainSettings s = TerrainEditing::FlatSettings(65, 65, 1.0f);
-    return SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateTerrainMaterial("ground"));
+    Entity e = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateTerrainMaterial("ground"));
+    TerrainLayers::Grow(e.Get<TerrainComponent>().layers, 5);       // layer 4 is snow
+    return e;
 }
 
 static void TestApplyingIsOneUndoableStep()
@@ -125,11 +127,11 @@ static void TestApplyingIsOneUndoableStep()
     TerrainComponent& t = ground.Get<TerrainComponent>();
 
     CHECK(!TerrainEditing::ApplyRules(scene, ground, nullptr));               // no rule
-    t.rules[4].enabled = true; t.rules[4].useMinHeight = true; t.rules[4].minHeight = 100.0f;
+    t.layers[4].rule.enabled = true; t.layers[4].rule.useMinHeight = true; t.layers[4].rule.minHeight = 100.0f;
     CHECK(!TerrainEditing::ApplyRules(scene, ground, nullptr));               // a rule that claims nothing here
     CHECK(t.settings.source == TerrainSettings::Source::Noise && !t.splat);   // and the terrain was left alone
 
-    t.rules[4].minHeight = -5.0f;
+    t.layers[4].rule.minHeight = -5.0f;
     CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr));
     CHECK(t.splat && t.splat->Weight(32, 32, 4) == Splatmap::kOne);
     CHECK(t.settings.source == TerrainSettings::Source::Data);
@@ -159,21 +161,21 @@ static void TestTheRulesCanBeDragged()
     TerrainComponent& t = ground.Get<TerrainComponent>();
     CHECK(TerrainEditing::PaintFollowsRules(t));                              // nothing painted yet
 
-    t.rules[4].enabled = true; t.rules[4].useMinHeight = true; t.rules[4].minHeight = -5.0f;
+    t.layers[4].rule.enabled = true; t.layers[4].rule.useMinHeight = true; t.layers[4].rule.minHeight = -5.0f;
     CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr));                 // the drag's first change
     CHECK(t.paintFromRules && TerrainEditing::PaintFollowsRules(t));
     const uint32_t first = t.settings.revision;
 
     // the rest of the drag writes over that revision: one drag is one version
-    t.rules[4].minHeight = 100.0f;
+    t.layers[4].rule.minHeight = 100.0f;
     CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr, true));
     CHECK(t.settings.revision == first && t.splat->IsBlank());
     CHECK(TerrainDataStore::Instance().GetSplat(t.settings.dataId, first)->IsBlank());
 
     // switching the last rule off takes its paint away again
-    t.rules[4].minHeight = -5.0f;
+    t.layers[4].rule.minHeight = -5.0f;
     CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr));
-    t.rules[4].enabled = false;
+    t.layers[4].rule.enabled = false;
     CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr) && t.splat->IsBlank());
 
     // painted by hand: the paint no longer follows by itself, until the rules are applied over it on purpose
@@ -184,7 +186,7 @@ static void TestTheRulesCanBeDragged()
     CHECK(!t.paintFromRules && !TerrainEditing::PaintFollowsRules(t));
     CHECK(!TerrainEditing::ApplyRules(scene, ground, nullptr));                // and with no rule on, the hand paint stays
     CHECK(t.splat->Weight(32, 32, 1) == Splatmap::kOne);
-    t.rules[4].enabled = true;
+    t.layers[4].rule.enabled = true;
     CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr) && TerrainEditing::PaintFollowsRules(t));
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
@@ -194,7 +196,7 @@ static void TestThePaintFollowsSculpting()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    t.rules[4].enabled = true; t.rules[4].useMinHeight = true; t.rules[4].minHeight = 3.0f; t.rules[4].ragged = 0.0f; t.rules[4].heightFade = 0.0f;
+    t.layers[4].rule.enabled = true; t.layers[4].rule.useMinHeight = true; t.layers[4].rule.minHeight = 3.0f; t.layers[4].rule.ragged = 0.0f; t.layers[4].rule.heightFade = 0.0f;
 
     TerrainBrush brush; brush.radius = 8.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
     TerrainEditing::Stroke raise(scene, ground, TerrainTool::Raise, brush, 0.0f, 0.0f, nullptr);
@@ -211,7 +213,7 @@ static void TestThePaintFollowsSculpting()
     for (int i = 0; i < 4; ++i) again.Move(20.0f, 20.0f, 0.25f);
     CHECK(again.Finish());
     Splatmap whole(65, 65, 1.0f);
-    TerrainRules::Fill(*t.heightfield, t.rules, whole);
+    TerrainRules::Fill(*t.heightfield, TerrainLayers::RulesOf(t.layers), whole);
     CHECK(t.splat->SameAs(whole) && whole.Weight(52, 52, 4) == Splatmap::kOne);
 
     // painted by hand: sculpting leaves the paint alone
@@ -250,25 +252,26 @@ static void TestRulesAreSavedWithTheScene()
         SceneSnapshot plain;
         EngineAssetBridge bridge(nullptr, models, importer, log, root);
         CHECK(plain.Take(scene, bridge).ok);
-        CHECK(plain.Text().find("\"rules\"") == std::string::npos);            // no rules: the file looks as it always did
+        CHECK(plain.Text().find("\"rule\"") == std::string::npos);             // no rules: no rule is written
     }
 
     TerrainLayerRules rules = CliffSandSnow(0.25f);
     rules[7].maxHeight = 3.5f;                                                  // switched off, but set up: kept too
-    ground.Get<TerrainComponent>().rules = rules;
+    TerrainLayers::Grow(ground.Get<TerrainComponent>().layers, 8);
+    TerrainLayers::SetRules(ground.Get<TerrainComponent>().layers, rules);
     ground.Get<TerrainComponent>().paintFromRules = true;
 
     SceneSnapshot snapshot;
     EngineAssetBridge take(nullptr, models, importer, log, root);
     CHECK(snapshot.Take(scene, take).ok);
-    ground.Get<TerrainComponent>().rules = {};
+    TerrainLayers::SetRules(ground.Get<TerrainComponent>().layers, TerrainLayerRules{});
     ground.Get<TerrainComponent>().paintFromRules = false;
     EngineAssetBridge back(nullptr, models, importer, log, root);
     const auto restored = snapshot.Restore(scene, back);
     CHECK(restored.ok && restored.warnings.empty());
 
     int terrains = 0;
-    for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each()) { CHECK(terrain.rules == rules && terrain.paintFromRules); ++terrains; }
+    for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each()) { CHECK(TerrainLayers::RulesOf(terrain.layers) == rules && terrain.paintFromRules); ++terrains; }
     CHECK(terrains == 1);
 }
 

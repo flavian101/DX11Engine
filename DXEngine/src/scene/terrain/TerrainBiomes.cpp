@@ -56,10 +56,21 @@ namespace DXEngine::TerrainBiomes
         return nullptr;
     }
 
-    const char* LayerName(std::string_view biome, uint32_t layer)
+    std::vector<TerrainLayer> Layers(const TerrainBiome& biome, float lowest, float highest)
     {
-        const TerrainBiome* found = Find(biome);
-        return found && layer < TerrainBiome::kLayers ? found->layers[layer].name : TerrainLayers::Default(layer).name;
+        const TerrainLayerRules rules = Rules(biome, lowest, highest);
+        std::vector<TerrainLayer> layers;
+        for (uint32_t i = 0; i < TerrainBiome::kLayers; ++i)
+        {
+            const TerrainBiomeLayer& from = biome.layers[i];
+            TerrainLayer layer;
+            layer.name = from.name;
+            layer.color = { from.r, from.g, from.b };
+            layer.tile = from.tile;
+            layer.rule = rules[i];
+            layers.push_back(std::move(layer));
+        }
+        return layers;
     }
 
     TerrainLayerRules Rules(const TerrainBiome& biome, float lowest, float highest)

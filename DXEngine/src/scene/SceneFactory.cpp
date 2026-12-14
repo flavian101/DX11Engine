@@ -60,6 +60,9 @@ namespace DXEngine
             TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks), built.splat, built.splatTextures });
             added.foliage = built.foliage;
             added.foliageModels = built.foliageModels;
+            const auto& look = entity.Get<MeshRendererComponent>().materials;
+            if (!look.empty() && look[0] && look[0]->GetShadingModel() == ShadingModel::Terrain)     // texture layers: what the material shows
+                added.layers = TerrainLayers::FromMaterial(*look[0], TerrainLayerRules{}, {});
             return entity;
         }
 

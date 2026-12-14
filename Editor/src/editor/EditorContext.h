@@ -68,10 +68,9 @@ namespace DXEngine
             TerrainTool tool = TerrainTool::Raise;
             TerrainBrush brush;
             // The fifth tool: the brush lays down a texture layer ('layer') instead of changing the heights. (Not a TerrainTool: it edits the
-            // splatmap, not the heightfield.) 'layers' is how many layers the window shows: at least those that have a texture, more after "Add layer".
+            // splatmap, not the heightfield.) 'layer' is an index into the terrain's TerrainComponent::layers.
             bool painting = false;
             uint32_t layer = 0;
-            uint32_t layers = 1;
             // The sixth tool: the brush scatters rocks or plants ('foliage' says which), or takes them away with 'erase' (or Shift).
             // Never on together with 'painting'.
             bool scattering = false;

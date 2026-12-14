@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/terrain/TerrainRules.h"
+#include "scene/terrain/TerrainLayers.h"
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -50,8 +50,9 @@ namespace DXEngine
         // null when no preset has that name (an empty name, or a scene from a newer build).
         const TerrainBiome* Find(std::string_view name);
 
-        // What a layer of a terrain is called: the preset's name for it, otherwise the engine's default (TerrainLayers).
-        const char* LayerName(std::string_view biome, uint32_t layer);
+        // The preset's layers (names, colours, tile sizes and rules, no images: TerrainBiomeLayer has their files) for a ground whose
+        // heights run from 'lowest' to 'highest'.
+        std::vector<TerrainLayer> Layers(const TerrainBiome& biome, float lowest, float highest);
 
         // The preset's rules for a ground whose heights run from 'lowest' to 'highest'.
         TerrainLayerRules Rules(const TerrainBiome& biome, float lowest, float highest);

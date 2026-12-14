@@ -109,7 +109,7 @@ namespace DXEngine::TerrainEditing
         TransformSystem::Update(scene);
         const DirectX::XMFLOAT3 at = terrain.Get<TransformComponent>().WorldPosition();
         m_Stroke = std::make_unique<TerrainSculpt::Stroke>(tool, brush, flattenTo ? *flattenTo : ground.HeightAt(startX, startZ), at.x, at.z);
-        m_FollowRules = TerrainRules::Any(m_Terrain->rules) && PaintFollowsRules(*m_Terrain);
+        m_FollowRules = TerrainLayers::AnyRule(m_Terrain->layers) && PaintFollowsRules(*m_Terrain);
         if (m_FollowRules) DropSharedImages(scene, terrain, *m_Terrain);
     }
 
@@ -123,7 +123,7 @@ namespace DXEngine::TerrainEditing
 
         // a slope reaches one sample further than the heights that changed; paint the rules have not written yet is done all over, once
         const SampleRect grown = sculpted.Grown(1, ground.Columns(), ground.Rows());
-        const SampleRect written = TerrainRules::Fill(ground, m_Terrain->rules, *next, now.get(), m_Terrain->paintFromRules ? &grown : nullptr);
+        const SampleRect written = TerrainRules::Fill(ground, TerrainLayers::RulesOf(m_Terrain->layers), *next, now.get(), m_Terrain->paintFromRules ? &grown : nullptr);
         m_Terrain->paintFromRules = true;
         if (now ? next->SameAs(*now) : next->IsBlank()) return;
         m_Terrain->splat = std::move(next);
@@ -172,10 +172,16 @@ namespace DXEngine::TerrainEditing
         std::shared_ptr<Material>& slot = renderer->materials[0];
         if (slot && slot->GetShadingModel() == ShadingModel::Terrain)
         {
+            bool changed = false;
+            if (terrain->layers.empty())                     // a Terrain material put on by hand: its values become the layers
+            {
+                terrain->layers = TerrainLayers::FromMaterial(*slot, TerrainLayerRules{}, terrain->biome);
+                changed = true;
+            }
             bool shared = false;
             for (auto [id, otherTerrain, other] : scene.Registry().view<TerrainComponent, MeshRendererComponent>().each())
                 if (id != entity.Id() && !other.materials.empty() && other.materials[0] == slot) shared = true;
-            if (!shared) return false;
+            if (!shared) return changed;
             auto own = MaterialFactory::CreateTerrainMaterial(slot->GetName());
             own->CopyValuesFrom(*slot);
             slot = std::move(own);
@@ -183,6 +189,8 @@ namespace DXEngine::TerrainEditing
         }
 
         slot = MaterialFactory::CreateTerrainMaterial(slot ? slot->GetName() : "Terrain");
+        TerrainLayers::Grow(terrain->layers, 1);
+        TerrainLayers::SyncMaterial(terrain->layers, *slot);
         if (terrain->settings.uvRepeat != 1.0f && terrain->heightfield)
         {
             terrain->settings.uvRepeat = 1.0f;
@@ -193,6 +201,16 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
+    void SyncLayers(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        UseLayers(scene, entity, device);
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        MeshRendererComponent* renderer = terrain ? entity.TryGet<MeshRendererComponent>() : nullptr;
+        if (!renderer || renderer->materials.empty() || !renderer->materials[0]) return;
+        TerrainLayers::Sanitize(terrain->layers);
+        TerrainLayers::SyncMaterial(terrain->layers, *renderer->materials[0]);
+    }
+
     bool PaintFollowsRules(const TerrainComponent& terrain)
     {
         return terrain.paintFromRules || !terrain.splat || terrain.splat->IsBlank();
@@ -201,12 +219,12 @@ namespace DXEngine::TerrainEditing
     bool ApplyRules(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool sameStep)
     {
         TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
-        if (!terrain || !terrain->heightfield || (!TerrainRules::Any(terrain->rules) && !terrain->paintFromRules)) return false;
+        if (!terrain || !terrain->heightfield || (!TerrainLayers::AnyRule(terrain->layers) && !terrain->paintFromRules)) return false;
 
         const Heightfield& ground = *terrain->heightfield;
         auto splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
         const bool painted = terrain->splat && terrain->splat->Columns() == ground.Columns() && terrain->splat->Rows() == ground.Rows();
-        TerrainRules::Fill(ground, terrain->rules, *splat, painted ? terrain->splat.get() : nullptr);
+        TerrainRules::Fill(ground, TerrainLayers::RulesOf(terrain->layers), *splat, painted ? terrain->splat.get() : nullptr);
         // compared before anything is touched: applying what is already there must not add an undo step
         if (painted ? splat->SameAs(*terrain->splat) : splat->IsBlank()) return false;
 
@@ -267,7 +285,7 @@ namespace DXEngine::TerrainEditing
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain.heightfield, terrain.splat.get(), terrain.foliage.get());
-        if (TerrainRules::Any(terrain.rules) && PaintFollowsRules(terrain))
+        if (TerrainLayers::AnyRule(terrain.layers) && PaintFollowsRules(terrain))
             ApplyRules(scene, entity, device, true);
     }
 
@@ -295,40 +313,23 @@ namespace DXEngine::TerrainEditing
         const bool writePaint = replaceHandPaint || PaintFollowsRules(*terrain);
 
         UseLayers(scene, entity, device);
-        Material& material = *entity.Get<MeshRendererComponent>().materials[0];
-
-        DirectX::XMFLOAT4 tileA = material.GetProperties().terrainTileA, tileB = material.GetProperties().terrainTileB;
-        for (uint32_t i = 0; i < kTerrainLayers; ++i)
-        {
-            const TerrainBiomeLayer* layer = i < TerrainBiome::kLayers ? &biome.layers[i] : nullptr;     // past the preset's: the defaults
-            const TerrainLayers::LayerDefault& usual = TerrainLayers::Default(i);
-            material.SetTerrainColor(i, layer ? DirectX::XMFLOAT3{ layer->r, layer->g, layer->b } : DirectX::XMFLOAT3{ usual.r, usual.g, usual.b });
-            (i < 4 ? (&tileA.x)[i] : (&tileB.x)[i - 4]) = layer ? layer->tile : 4.0f;
-
-            const auto image = [&](const char* path, TextureSlot slot)
-            {
-                material.SetTexture(slot, path && load ? load(path, slot) : nullptr);
-            };
-            image(layer ? layer->albedo : nullptr, TerrainAlbedoSlot(i));
-            image(layer ? layer->normal : nullptr, TerrainNormalSlot(i));
-        }
-        material.SetTerrainTiling(tileA, tileB);
 
         float lowest = 0.0f, highest = 0.0f;
         HeightRange(scene, entity, lowest, highest);
-        terrain->rules = TerrainBiomes::Rules(biome, lowest, highest);
+        std::vector<TerrainLayer> layers = TerrainBiomes::Layers(biome, lowest, highest);
+        for (uint32_t i = 0; i < layers.size() && i < TerrainBiome::kLayers; ++i)       // any image a layer had is taken off
+        {
+            const TerrainBiomeLayer& from = biome.layers[i];
+            if (from.albedo && load) layers[i].albedo = load(from.albedo, TerrainAlbedoSlot(i));
+            if (from.normal && load) layers[i].normal = load(from.normal, TerrainNormalSlot(i));
+        }
+        // a terrain that had more layers keeps as many (the defaults): paint on them keeps its layer number
+        TerrainLayers::Grow(layers, static_cast<uint32_t>(terrain->layers.size()));
+        terrain->layers = std::move(layers);
         terrain->biome = biome.name;
+        SyncLayers(scene, entity, device);
         if (writePaint) ApplyRules(scene, entity, device);
         return true;
-    }
-
-    uint32_t LayerCount(const Material& material)
-    {
-        uint32_t count = 1;
-        for (uint32_t i = 0; i < kTerrainLayers; ++i)
-            if (material.GetTextures()[static_cast<size_t>(TerrainAlbedoSlot(i))] || material.GetTextures()[static_cast<size_t>(TerrainNormalSlot(i))])
-                count = i + 1;
-        return count;
     }
 
     SeamStroke::SeamStroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,

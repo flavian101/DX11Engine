@@ -100,9 +100,12 @@ static void TestThePresets()
     CHECK(HasColoursOf(*MaterialFactory::CreateTerrainMaterial("fresh"), Biome("Temperate")));
 
     CHECK(!TerrainBiomes::Find("") && !TerrainBiomes::Find("Moon"));
-    CHECK(std::string(TerrainBiomes::LayerName("Desert", 0)) == "Sand");
-    CHECK(std::string(TerrainBiomes::LayerName("Desert", 6)) == TerrainLayers::Default(6).name);
-    CHECK(std::string(TerrainBiomes::LayerName("", 0)) == TerrainLayers::Default(0).name);
+    // a preset's layers: its names, colours and tile sizes, and its rules
+    const std::vector<TerrainLayer> desert = TerrainBiomes::Layers(Biome("Desert"), -5.0f, 60.0f);
+    CHECK(desert.size() == TerrainBiome::kLayers && desert[0].name == "Sand" && desert[2].name == "Sandstone");
+    CHECK(desert[2].tile == Biome("Desert").layers[2].tile && desert[1].color.x == Biome("Desert").layers[1].r);
+    CHECK(TerrainLayers::RulesOf(desert) == TerrainBiomes::Rules(Biome("Desert"), -5.0f, 60.0f));
+    CHECK(!desert[0].albedo && !desert[0].normal);                    // images are loaded by whoever applies the preset
 }
 
 static void TestApplyingPutsOnTheLayersAndTheRules()
@@ -128,7 +131,8 @@ static void TestApplyingPutsOnTheLayersAndTheRules()
     CHECK(HasColoursOf(m, swamp));
     CHECK(Is(m.GetProperties().terrainColor[6], TerrainLayers::Default(6).r, TerrainLayers::Default(6).g, TerrainLayers::Default(6).b));
     CHECK(m.GetProperties().terrainTileA.x == swamp.layers[0].tile && m.GetProperties().terrainTileB.x == swamp.layers[4].tile);
-    CHECK(t.rules == TerrainBiomes::Rules(swamp, -12.0f, 40.0f));
+    CHECK(TerrainLayers::RulesOf(t.layers) == TerrainBiomes::Rules(swamp, -12.0f, 40.0f));
+    CHECK(t.layers.size() == TerrainBiome::kLayers && t.layers[3].name == swamp.layers[3].name);     // the layers are data on the terrain
 
     // the paint is the rules': mud in the hollow and on the low flat, rock on the cliff, dry grass on top
     CHECK(t.paintFromRules && t.splat);
@@ -160,7 +164,7 @@ static void TestHandPaintStaysUnlessAskedToGo()
 
     CHECK(TerrainEditing::ApplyBiome(scene, ground, Biome("Desert"), false, nullptr));
     CHECK(t.biome == "Desert" && HasColoursOf(MaterialOf(ground), Biome("Desert")));       // the layers are the new ones,
-    CHECK(TerrainRules::Any(t.rules));                                                     // and the rules,
+    CHECK(TerrainLayers::AnyRule(t.layers));                                                     // and the rules,
     CHECK(t.splat->SameAs(painted) && t.settings.revision == revision);                    // but the paint was not touched
     CHECK(!t.paintFromRules && !TerrainEditing::PaintFollowsRules(t));
 
@@ -197,7 +201,8 @@ static void TestOneStepBackAndSaved()
     }
 
     CHECK(TerrainEditing::ApplyBiome(scene, ground, Biome("Volcanic"), true, nullptr));
-    ground.Get<MeshRendererComponent>().materials[0]->SetTerrainColor(1, { 0.5f, 0.25f, 0.125f });      // and edited afterwards
+    ground.Get<TerrainComponent>().layers[1].color = { 0.5f, 0.25f, 0.125f };                   // and edited afterwards
+    TerrainEditing::SyncLayers(scene, ground);
     const Splatmap volcanic = *ground.Get<TerrainComponent>().splat;
 
     SceneSnapshot after;
@@ -218,7 +223,7 @@ static void TestOneStepBackAndSaved()
         CHECK(before.Restore(scene, bridge).ok);
         Entity e = only();
         const TerrainComponent& t = e.Get<TerrainComponent>();
-        CHECK(t.biome.empty() && t.rules == TerrainLayerRules{});
+        CHECK(t.biome.empty() && TerrainLayers::RulesOf(t.layers) == TerrainLayerRules{});
         CHECK(HasColoursOf(MaterialOf(e), Biome("Temperate")));
         CHECK(t.splat && t.splat->SameAs(painted) && !t.paintFromRules);
     }
@@ -230,7 +235,7 @@ static void TestOneStepBackAndSaved()
         const TerrainComponent& t = e.Get<TerrainComponent>();
         const MaterialProperties& p = MaterialOf(e).GetProperties();
         CHECK(t.biome == "Volcanic" && t.paintFromRules);
-        CHECK(t.rules == TerrainBiomes::Rules(Biome("Volcanic"), -12.0f, 40.0f));
+        CHECK(TerrainLayers::RulesOf(t.layers) == TerrainBiomes::Rules(Biome("Volcanic"), -12.0f, 40.0f));
         CHECK(Is(p.terrainColor[0], 0.075f, 0.068f, 0.065f) && Is(p.terrainColor[1], 0.5f, 0.25f, 0.125f));
         CHECK(p.terrainTileA.z == Biome("Volcanic").layers[2].tile);
         CHECK(t.splat && t.splat->SameAs(volcanic));
@@ -276,7 +281,7 @@ static void TestJoinedTerrainsShareTheirBands()
     CHECK(lowest == -12.0f && highest == 40.0f);
     CHECK(TerrainEditing::ApplyBiome(scene, first, Biome("Temperate"), false, nullptr));
     CHECK(TerrainEditing::ApplyBiome(scene, flat, Biome("Temperate"), false, nullptr));
-    CHECK(flat.Get<TerrainComponent>().rules == first.Get<TerrainComponent>().rules);
+    CHECK(TerrainLayers::RulesOf(flat.Get<TerrainComponent>().layers) == TerrainLayers::RulesOf(first.Get<TerrainComponent>().layers));
 }
 
 int main()

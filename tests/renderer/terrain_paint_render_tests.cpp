@@ -322,7 +322,8 @@ int main()
     {
         Entity ground;
         for (auto [id, component] : scene.Registry().view<TerrainComponent>().each()) ground = scene.Wrap(id);
-        TerrainLayerRule& snow = ground.Get<TerrainComponent>().rules[4];
+        TerrainLayers::Grow(ground.Get<TerrainComponent>().layers, 5);
+        TerrainLayerRule& snow = ground.Get<TerrainComponent>().layers[4].rule;
         snow.enabled = true;
         snow.useMinHeight = true;
         snow.minHeight = -20.0f;

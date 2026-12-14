@@ -355,7 +355,7 @@ namespace DXEngine
             auto material = MaterialFactory::CreateTerrainMaterial("Terrain");
             if (look && !look->materials.empty() && look->materials[0] && look->materials[0]->GetShadingModel() == ShadingModel::Terrain)
                 material->CopyValuesFrom(*look->materials[0]);
-            const TerrainLayerRules rules = source.terrain->rules;
+            const std::vector<TerrainLayer> layers = source.terrain->layers;
             const FoliageRules foliageRules = source.terrain->foliageRules;
             const auto ownModels = source.terrain->ownModels;
             const std::string biome = source.terrain->biome;
@@ -363,7 +363,11 @@ namespace DXEngine
             Entity made = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, material);      // (adds components: 'source.terrain' may move)
             if (!made.IsValid()) return Entity();
             made.Get<MeshRendererComponent>().castsShadows = shadows;
-            made.Get<TerrainComponent>().rules = rules;
+            if (!layers.empty())                                  // the same layers, and the material derived from them
+            {
+                made.Get<TerrainComponent>().layers = layers;
+                TerrainLayers::SyncMaterial(layers, *material);
+            }
             made.Get<TerrainComponent>().foliageRules = foliageRules;
             made.Get<TerrainComponent>().ownModels = ownModels;
             made.Get<TerrainComponent>().biome = biome;
