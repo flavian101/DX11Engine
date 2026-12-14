@@ -2,6 +2,7 @@
 #include "TerrainRules.h"
 #include "Heightfield.h"
 #include "Splatmap.h"
+#include "TerrainSculpt.h"
 #include <algorithm>
 #include <cmath>
 #include <execution>
@@ -93,9 +94,10 @@ namespace DXEngine
             return std::atan(std::sqrt(dx * dx + dz * dz)) * (180.0f / 3.14159265f);
         }
 
-        void Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like)
+        SampleRect Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like, const SampleRect* region)
         {
-            if (splat.Columns() != ground.Columns() || splat.Rows() != ground.Rows()) return;
+            SampleRect written;                                       // starts empty
+            if (splat.Columns() != ground.Columns() || splat.Rows() != ground.Rows() || (region && region->empty())) return written;
 
             const auto at = [&](uint32_t column, uint32_t row)
                 {
@@ -120,8 +122,20 @@ namespace DXEngine
                 };
 
             // tile by tile, on every core: no two threads touch the same tile
-            std::vector<uint32_t> tiles(splat.TileCount());
-            std::iota(tiles.begin(), tiles.end(), 0u);
+            std::vector<uint32_t> tiles;
+            for (uint32_t tile = 0; tile < splat.TileCount(); ++tile)
+            {
+                constexpr uint32_t kTile = Splatmap::kTile;
+                SampleRect area;
+                area.column0 = (tile % splat.TilesAcross()) * kTile;
+                area.row0 = (tile / splat.TilesAcross()) * kTile;
+                area.column1 = std::min(area.column0 + kTile, ground.Columns()) - 1;
+                area.row1 = std::min(area.row0 + kTile, ground.Rows()) - 1;
+                if (region && (area.column1 < region->column0 || area.column0 > region->column1
+                            || area.row1 < region->row0 || area.row0 > region->row1)) continue;
+                tiles.push_back(tile);
+                written.Include(area);
+            }
             std::for_each(std::execution::par, tiles.begin(), tiles.end(), [&](uint32_t tile)
                 {
                     constexpr uint32_t kTile = Splatmap::kTile;
@@ -132,6 +146,7 @@ namespace DXEngine
                             samples[static_cast<size_t>(row - firstRow) * kTile + column - firstColumn] = at(column, row);
                     splat.WriteTile(tile, samples.data(), like);
                 });
+            return written;
         }
 
         TerrainLayerRules Suggested(float lowest, float highest)

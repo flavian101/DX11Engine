@@ -92,6 +92,25 @@ namespace DXEngine::TerrainEditing
         m_Terrain = terrain.TryGet<TerrainComponent>();
         const Heightfield& ground = *m_Terrain->heightfield;
         m_Stroke = std::make_unique<TerrainSculpt::Stroke>(tool, brush, ground.HeightAt(startX, startZ));
+        m_FollowRules = TerrainRules::Any(m_Terrain->rules) && PaintFollowsRules(*m_Terrain);
+        if (m_FollowRules) DropSharedImages(scene, terrain, *m_Terrain);
+    }
+
+    // The rules again, where the ground changed: only the tiles there, so it keeps up with the brush.
+    void Stroke::PaintFollows(const SampleRect& sculpted)
+    {
+        const Heightfield& ground = *m_Terrain->heightfield;
+        const std::shared_ptr<Splatmap> now = m_Terrain->splat && m_Terrain->splat->Columns() == ground.Columns()
+                                           && m_Terrain->splat->Rows() == ground.Rows() ? m_Terrain->splat : nullptr;
+        auto next = now ? std::make_shared<Splatmap>(*now) : std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
+
+        // a slope reaches one sample further than the heights that changed; paint the rules have not written yet is done all over, once
+        const SampleRect grown = sculpted.Grown(1, ground.Columns(), ground.Rows());
+        const SampleRect written = TerrainRules::Fill(ground, m_Terrain->rules, *next, now.get(), m_Terrain->paintFromRules ? &grown : nullptr);
+        m_Terrain->paintFromRules = true;
+        if (now ? next->SameAs(*now) : next->IsBlank()) return;
+        m_Terrain->splat = std::move(next);
+        TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures, &written);
     }
 
     bool Stroke::Move(float x, float z, float dt)
@@ -100,6 +119,7 @@ namespace DXEngine::TerrainEditing
         const SampleRect rect = m_Stroke->Move(*m_Terrain->heightfield, x, z, dt);
         if (rect.empty()) return false;
         RebuildChunks(*m_Terrain, rect, m_Device);
+        if (m_FollowRules) PaintFollows(rect);
         m_Changed = true;
         return true;
     }

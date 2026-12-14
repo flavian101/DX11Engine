@@ -310,7 +310,7 @@ namespace DXEngine
                         if (TerrainEditing::ApplyRules(*ctx.scene, selected, ctx.device)) { ctx.MarkEdited(); changedScene = true; }
                     ImGui::EndDisabled();
                     if (follows)
-                        PropertyGrid::Note("The paint follows the rules as you change them. After sculpting, press Apply rules. Painting by hand stops the following.");
+                        PropertyGrid::Note("The paint follows the rules as you change them and as you sculpt. Painting by hand stops the following.");
                     else
                         PropertyGrid::Note("There is hand painting here, so changing a rule leaves it alone. Apply rules replaces it (Ctrl+Z brings it back), and the paint follows the rules again.");
                 }

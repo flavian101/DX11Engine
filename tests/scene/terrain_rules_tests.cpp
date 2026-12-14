@@ -189,6 +189,42 @@ static void TestTheRulesCanBeDragged()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+static void TestThePaintFollowsSculpting()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    t.rules[4].enabled = true; t.rules[4].useMinHeight = true; t.rules[4].minHeight = 3.0f; t.rules[4].ragged = 0.0f; t.rules[4].heightFade = 0.0f;
+
+    TerrainBrush brush; brush.radius = 8.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
+    TerrainEditing::Stroke raise(scene, ground, TerrainTool::Raise, brush, 0.0f, 0.0f, nullptr);
+    CHECK(raise.Move(0.0f, 0.0f, 0.25f));                                     // 2 m: still under the snow line
+    CHECK(!t.splat || t.splat->IsBlank());
+    CHECK(raise.Move(0.0f, 0.0f, 0.25f) && raise.Move(0.0f, 0.0f, 0.25f));     // 6 m: snow while the mouse is still down
+    CHECK(t.splat && t.splat->Weight(32, 32, 4) == Splatmap::kOne && t.splat->Weight(2, 2, 4) == 0);
+    CHECK(raise.Finish());
+    const uint32_t raised = t.settings.revision;
+    CHECK(t.paintFromRules && TerrainDataStore::Instance().GetSplat(t.settings.dataId, raised)->SameAs(*t.splat));
+
+    // a second stroke redoes only the tiles under it, and the result is what the rules give for the whole ground
+    TerrainEditing::Stroke again(scene, ground, TerrainTool::Raise, brush, 20.0f, 20.0f, nullptr);
+    for (int i = 0; i < 4; ++i) again.Move(20.0f, 20.0f, 0.25f);
+    CHECK(again.Finish());
+    Splatmap whole(65, 65, 1.0f);
+    TerrainRules::Fill(*t.heightfield, t.rules, whole);
+    CHECK(t.splat->SameAs(whole) && whole.Weight(52, 52, 4) == Splatmap::kOne);
+
+    // painted by hand: sculpting leaves the paint alone
+    TerrainEditing::PaintStroke paint(scene, ground, 1, brush, nullptr);
+    for (int i = 0; i < 8; ++i) paint.Move(0.0f, 0.0f, 0.25f);
+    CHECK(paint.Finish());
+    TerrainEditing::Stroke lower(scene, ground, TerrainTool::Lower, brush, 0.0f, 0.0f, nullptr);
+    for (int i = 0; i < 4; ++i) lower.Move(0.0f, 0.0f, 0.25f);
+    CHECK(lower.Finish());
+    CHECK(t.splat->Weight(32, 32, 1) == Splatmap::kOne && !t.paintFromRules);
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
 static void TestWhatDidNotChangeIsNotStoredAgain()
 {
     const Heightfield ground = Steps();
@@ -244,6 +280,7 @@ int main()
         { "rules: suggested",                         TestSuggestedRules },
         { "rules: applying is one undoable step",     TestApplyingIsOneUndoableStep },
         { "rules: dragged, and hand paint kept",      TestTheRulesCanBeDragged },
+        { "rules: the paint follows sculpting",       TestThePaintFollowsSculpting },
         { "rules: unchanged tiles are shared",        TestWhatDidNotChangeIsNotStoredAgain },
         { "rules: saved with the scene",              TestRulesAreSavedWithTheScene },
     };

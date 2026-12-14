@@ -577,7 +577,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Done: triplanar mapping* (`Terrain.ps.hlsl`). Every layer is also laid on the two upright planes and blended by which way the ground faces,
     so textures keep their size up a cliff. Ground up to about 30 degrees samples the view from above only, as before; steeper ground costs up to three
     times the layer samples. Test: `terrain_paint_render_tests` (two walls, a striped texture and a normal map).
-  * *Limits.* Rules do not follow sculpting until "Apply rules" is pressed or a rule is changed. Heights and slopes are the heightfield's
+  * *Limits.* While sculpting, paint that follows the rules is refilled as the mouse moves (only the tiles under the brush), in the same undo step. Heights and slopes are the heightfield's
     own: the entity's scale and position do not count.
   * *Planned:* (1) a *Slope blend* that shows the rock layer on steep ground without painting at all (so sculpting a cliff textures it at once);
     (2) *Biome presets*: a named set of layers (textures, tile sizes, rules) such as

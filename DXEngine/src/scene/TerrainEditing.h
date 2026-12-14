@@ -75,11 +75,17 @@ namespace DXEngine
             bool changed() const { return m_Changed; }
 
         private:
+            void PaintFollows(const SampleRect& sculpted);
+
             TerrainComponent* m_Terrain = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
             bool m_Changed = false;
+            bool m_FollowRules = false;      // the paint is the rules' (or blank): it follows the ground while it is shaped
         };
+
+        // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
+        // follows as the mouse moves, and Finish keeps both in the one revision.
 
         // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one
         // texture layer instead of changing heights. The terrain first becomes sculpted data (a painted ground cannot be rebuilt from numbers either),
