@@ -277,6 +277,8 @@ namespace DXEngine
         std::array<std::shared_ptr<RHI::ITexture>, 2> splatTextures;
         // Which layer the ground itself asks for (rock on cliffs, snow up high). Only read when they are applied to the paint.
         TerrainLayerRules rules{};
+        // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
+        bool paintFromRules = false;
     };
 
     // ------------------------------------------------------------------

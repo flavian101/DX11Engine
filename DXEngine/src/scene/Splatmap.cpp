@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <execution>
+#include <numeric>
 
 namespace DXEngine
 {
@@ -157,6 +159,34 @@ namespace DXEngine
         for (auto& tile : m_Tiles) tile = filled;                // one tile shared by the whole map
     }
 
+    void Splatmap::WriteTile(uint32_t tileIndex, const Weights* samples, const Splatmap* like)
+    {
+        if (tileIndex >= m_Tiles.size() || !samples) return;
+        static_assert(sizeof(Tile) == sizeof(Weights) * kTile * kTile, "a tile is its samples' weights, row by row");
+        if (like && like->m_Columns == m_Columns && like->m_Rows == m_Rows && std::memcmp(like->m_Tiles[tileIndex]->w.data(), samples, sizeof(Tile)) == 0)
+        {
+            m_Tiles[tileIndex] = like->m_Tiles[tileIndex];
+            return;
+        }
+        if (std::memcmp(m_Tiles[tileIndex]->w.data(), samples, sizeof(Tile)) == 0) return;
+        auto tile = std::make_shared<Tile>();
+        std::memcpy(tile->w.data(), samples, sizeof(Tile));
+        m_Tiles[tileIndex] = std::move(tile);
+    }
+
+    bool Splatmap::IsBlank() const
+    {
+        const Tile* last = nullptr;                              // a fresh map is one tile many times over: look at it once
+        for (const auto& tile : m_Tiles)
+        {
+            if (tile.get() == last) continue;
+            last = tile.get();
+            for (size_t i = 0; i < tile->w.size(); i += kLayers)
+                if (tile->w[i] != kOne) return false;
+        }
+        return true;
+    }
+
     uint32_t Splatmap::PrivateTileCount() const
     {
         uint32_t count = 0;
@@ -208,14 +238,21 @@ namespace DXEngine
         const size_t count = static_cast<size_t>(columns) * rows;
         a.resize(count * 4);
         b.resize(count * 4);
-        size_t i = 0;
-        for (uint32_t row = row0; row < row0 + rows; ++row)
+        const auto packRow = [&](uint32_t line)
+        {
+            size_t i = static_cast<size_t>(line) * columns;
             for (uint32_t column = column0; column < column0 + columns; ++column, ++i)
             {
-                const auto bytes = ToBytes(At(column, row));
+                const auto bytes = ToBytes(At(column, row0 + line));
                 std::memcpy(&a[i * 4], bytes.data(), 4);
                 std::memcpy(&b[i * 4], bytes.data() + 4, 4);
             }
+        };
+        // a brush's rectangle is quicker on one thread; a whole large map is shared out
+        std::vector<uint32_t> lines(rows);
+        std::iota(lines.begin(), lines.end(), 0u);
+        if (count > static_cast<size_t>(kTile) * kTile * 4) std::for_each(std::execution::par, lines.begin(), lines.end(), packRow);
+        else                                                std::for_each(lines.begin(), lines.end(), packRow);
     }
 
     bool Splatmap::SameAs(const Splatmap& other) const

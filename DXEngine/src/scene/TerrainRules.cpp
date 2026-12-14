@@ -4,6 +4,9 @@
 #include "Splatmap.h"
 #include <algorithm>
 #include <cmath>
+#include <execution>
+#include <numeric>
+#include <vector>
 
 namespace DXEngine
 {
@@ -46,6 +49,18 @@ namespace DXEngine
                               + 0.3f * Heightfield::ValueNoise(x * 3.0f / size, z * 3.0f / size, seed + 1u);
                 return n * 2.0f - 1.0f;
             }
+
+            // Whether noise can change what the rule gives here: only within its reach of one of the rule's edges. Elsewhere the (costly)
+            // noise is not worked out.
+            bool NearAnEdge(const TerrainLayerRule& rule, float slope, float height)
+            {
+                const float s = rule.ragged * TerrainLayerRule::kRaggedDegrees + rule.slopeFade * 0.5f;
+                const float h = rule.ragged * TerrainLayerRule::kRaggedMetres + rule.heightFade * 0.5f;
+                return (rule.minSlope > 0.0f  && std::fabs(slope - rule.minSlope) <= s)
+                    || (rule.maxSlope < 90.0f && std::fabs(slope - rule.maxSlope) <= s)
+                    || (rule.useMinHeight     && std::fabs(height - rule.minHeight) <= h)
+                    || (rule.useMaxHeight     && std::fabs(height - rule.maxHeight) <= h);
+            }
         }
 
         bool Any(const TerrainLayerRules& rules)
@@ -78,12 +93,11 @@ namespace DXEngine
             return std::atan(std::sqrt(dx * dx + dz * dz)) * (180.0f / 3.14159265f);
         }
 
-        void Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat)
+        void Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like)
         {
             if (splat.Columns() != ground.Columns() || splat.Rows() != ground.Rows()) return;
 
-            for (uint32_t row = 0; row < ground.Rows(); ++row)
-                for (uint32_t column = 0; column < ground.Columns(); ++column)
+            const auto at = [&](uint32_t column, uint32_t row)
                 {
                     const float slope = SlopeDegrees(ground, column, row);
                     const float height = ground.At(column, row);
@@ -95,15 +109,29 @@ namespace DXEngine
                     {
                         const TerrainLayerRule& rule = rules[layer];
                         if (!rule.enabled) continue;
-                        const float noise = rule.ragged > 0.0f ? Ragged(ground.SampleX(column), ground.SampleZ(row), rule.raggedSize, layer) : 0.0f;
+                        const float noise = rule.ragged > 0.0f && NearAnEdge(rule, slope, height) ? Ragged(ground.SampleX(column), ground.SampleZ(row), rule.raggedSize, layer) : 0.0f;
                         const float cover = Coverage(rule, slope, height, noise);
                         if (cover <= 0.0f) continue;
                         for (float& w : weights) w *= 1.0f - cover;
                         weights[layer] += cover;
                         claimed = true;
                     }
-                    splat.Set(column, row, claimed ? Splatmap::FromFloats(weights) : Splatmap::Single(0));
-                }
+                    return claimed ? Splatmap::FromFloats(weights) : Splatmap::Single(0);
+                };
+
+            // tile by tile, on every core: no two threads touch the same tile
+            std::vector<uint32_t> tiles(splat.TileCount());
+            std::iota(tiles.begin(), tiles.end(), 0u);
+            std::for_each(std::execution::par, tiles.begin(), tiles.end(), [&](uint32_t tile)
+                {
+                    constexpr uint32_t kTile = Splatmap::kTile;
+                    const uint32_t firstColumn = (tile % splat.TilesAcross()) * kTile, firstRow = (tile / splat.TilesAcross()) * kTile;
+                    std::vector<Splatmap::Weights> samples(static_cast<size_t>(kTile) * kTile, Splatmap::Single(0));
+                    for (uint32_t row = firstRow; row < std::min(firstRow + kTile, ground.Rows()); ++row)
+                        for (uint32_t column = firstColumn; column < std::min(firstColumn + kTile, ground.Columns()); ++column)
+                            samples[static_cast<size_t>(row - firstRow) * kTile + column - firstColumn] = at(column, row);
+                    splat.WriteTile(tile, samples.data(), like);
+                });
         }
 
         TerrainLayerRules Suggested(float lowest, float highest)

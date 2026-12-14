@@ -69,8 +69,22 @@ namespace DXEngine
                 return changed;
             }
 
-            // The selected layer's rule: where the ground itself asks for this layer. True when something changed. The paint only follows
-            // when the rules are applied.
+            // The drag (or click) on a rule control that is under way, and the terrain revision it made: what makes it one undo step.
+            entt::entity g_RuleDrag = entt::null;
+            uint32_t     g_RuleDragRevision = 0;
+
+            // A rule was changed: the paint follows at once, unless it has hand painting on it that this would replace.
+            void FollowRules(EditorContext& ctx, Entity entity)
+            {
+                const TerrainComponent& terrain = entity.Get<TerrainComponent>();
+                if (!ctx.scene || !TerrainEditing::PaintFollowsRules(terrain)) return;
+                const bool sameDrag = g_RuleDrag == entity.Id() && g_RuleDragRevision == terrain.settings.revision;
+                if (!TerrainEditing::ApplyRules(*ctx.scene, entity, ctx.device, sameDrag)) return;
+                g_RuleDrag = entity.Id();
+                g_RuleDragRevision = terrain.settings.revision;
+            }
+
+            // The selected layer's rule: where the ground itself asks for this layer. True when something changed.
             bool LayerRuleRows(TerrainLayerRule& rule)
             {
                 bool edited = PropertyGrid::Checkbox("Auto place", rule.enabled);
@@ -111,6 +125,7 @@ namespace DXEngine
         bool OnImGui(EditorContext& ctx, bool* open)
         {
             bool changedScene = false;
+            if (!ImGui::IsAnyItemActive()) g_RuleDrag = entt::null;          // nothing held: the next change is a new undo step
             if (open && !*open) return false;
             if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return false; }
 
@@ -261,7 +276,7 @@ namespace DXEngine
                         }
                         if (selectedLayer && i > 0 && PropertyGrid::Begin("layerrule"))       // (layer 1 is the ground everywhere: no rule)
                         {
-                            if (LayerRuleRows(rules[i])) { ctx.MarkEdited(); changedScene = true; }
+                            if (LayerRuleRows(rules[i])) { FollowRules(ctx, selected); ctx.MarkEdited(); changedScene = true; }
                             PropertyGrid::End();
                         }
                         ImGui::PopID();
@@ -285,14 +300,19 @@ namespace DXEngine
                         float lowest = 0.0f, highest = 0.0f;
                         g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
                         rules = TerrainRules::Suggested(lowest, highest);
+                        FollowRules(ctx, selected);
                         ctx.MarkEdited();
                         changedScene = true;
                     }
-                    ImGui::BeginDisabled(!TerrainRules::Any(rules));
+                    const bool follows = TerrainEditing::PaintFollowsRules(terrain);
+                    ImGui::BeginDisabled(!TerrainRules::Any(rules) && !terrain.paintFromRules);
                     if (ImGui::Button("Apply rules", ImVec2(-FLT_MIN, 0)) && ctx.scene)
                         if (TerrainEditing::ApplyRules(*ctx.scene, selected, ctx.device)) { ctx.MarkEdited(); changedScene = true; }
                     ImGui::EndDisabled();
-                    PropertyGrid::Note("Applying replaces what is painted (Ctrl+Z brings it back). Paint over the result by hand afterwards.");
+                    if (follows)
+                        PropertyGrid::Note("The paint follows the rules as you change them. After sculpting, press Apply rules. Painting by hand stops the following.");
+                    else
+                        PropertyGrid::Note("There is hand painting here, so changing a rule leaves it alone. Apply rules replaces it (Ctrl+Z brings it back), and the paint follows the rules again.");
                 }
             }
 

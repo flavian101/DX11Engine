@@ -146,26 +146,32 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
-    bool ApplyRules(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    bool PaintFollowsRules(const TerrainComponent& terrain)
+    {
+        return terrain.paintFromRules || !terrain.splat || terrain.splat->IsBlank();
+    }
+
+    bool ApplyRules(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool sameStep)
     {
         TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
-        if (!terrain || !terrain->heightfield || !TerrainRules::Any(terrain->rules)) return false;
+        if (!terrain || !terrain->heightfield || (!TerrainRules::Any(terrain->rules) && !terrain->paintFromRules)) return false;
 
         const Heightfield& ground = *terrain->heightfield;
         auto splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
-        TerrainRules::Fill(ground, terrain->rules, *splat);
-        // compared before anything is touched: applying what is already there must not add an undo step
         const bool painted = terrain->splat && terrain->splat->Columns() == ground.Columns() && terrain->splat->Rows() == ground.Rows();
-        if (splat->SameAs(painted ? *terrain->splat : Splatmap(ground.Columns(), ground.Rows(), ground.Spacing()))) return false;
+        TerrainRules::Fill(ground, terrain->rules, *splat, painted ? terrain->splat.get() : nullptr);
+        // compared before anything is touched: applying what is already there must not add an undo step
+        if (painted ? splat->SameAs(*terrain->splat) : splat->IsBlank()) return false;
 
         if (!MakeSculptable(scene, entity)) return false;
         terrain->splat = std::move(splat);
         DropSharedImages(scene, entity, *terrain);
         TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures);
 
+        terrain->paintFromRules = true;
         TerrainSettings& s = terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
-        s.revision = store.NextRevision(s.dataId);
+        if (!sameStep) s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get());
         return true;
     }
@@ -214,6 +220,7 @@ namespace DXEngine::TerrainEditing
     bool PaintStroke::Finish()
     {
         if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
+        m_Terrain->paintFromRules = false;                          // there is hand work on it now: the rules leave it alone
         TerrainSettings& s = m_Terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);

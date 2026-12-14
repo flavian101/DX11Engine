@@ -44,8 +44,13 @@ namespace DXEngine
 
         // Fills the terrain's paint from its layer rules (TerrainComponent::rules), replacing what was painted, and keeps the result as a new
         // revision like a stroke does, so Ctrl+Z brings the old paint back. False (and nothing changed) when no rule is switched on, when the
-        // paint already is what the rules give, or when the entity is no terrain.
-        bool ApplyRules(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // paint already is what the rules give, or when the entity is no terrain. With every rule switched off, paint that came from rules
+        // goes back to the first layer. 'sameStep' is for a slider that is still being dragged: the revision the drag's first change made is
+        // written over, so the whole drag is one version (only pass it when the current revision is that one).
+        bool ApplyRules(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool sameStep = false);
+
+        // Whether the paint may follow the rules by itself: it came from them, or nothing is painted. False once it was painted by hand.
+        bool PaintFollowsRules(const TerrainComponent& terrain);
 
         // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
         uint32_t LayerCount(const Material& material);

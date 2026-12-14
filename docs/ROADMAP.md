@@ -568,16 +568,20 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* A paint undo that changes weights still uploads both whole images;
     the paint resolution is the ground grid (bilinear); layers are mapped by world position, so a rotated terrain rotates the lighting of normal maps;
     a terrain with the Terrain material always has UV repeat 1; the `.terrain` file of a deleted terrain is not cleaned up.
-* T2b (part 1 done; **the Terrain window's controls not yet tried by hand**): **terrain looks: rules and biomes.**
+* T2b (rules and triplanar done; **the Terrain window's controls not yet tried by hand**): **terrain looks: rules and biomes.**
   * *Done: layer rules* (`scene/TerrainRules.h`). Each layer above the first can ask for ground by slope (min / max degrees) and by height (only above /
-    only below), with soft and noise-broken ("ragged") edges. "Apply rules" writes the same paint weights the brush writes, so the result can be painted
-    over; applying replaces the paint and is one undo step. Where two rules cover a spot the later layer is on top. "Suggest rock, sand and snow" fills
+    only below), with soft and noise-broken ("ragged") edges. The rules write the same paint weights the brush writes, so the result can be painted
+    over. The paint follows the rules while a slider is dragged (a whole drag is one undo step) as long as nothing was painted by hand; once it
+    was, rule changes leave it alone until "Apply rules" replaces it. A pass runs on every core (1025 x 1025: about 14 ms Release, 140 ms Debug). Where two rules cover a spot the later layer is on top. "Suggest rock, sand and snow" fills
     in a starting set for the default layer order. Rules are saved with the scene. Tests: `terrain_rules_tests`, `terrain_paint_render_tests`.
-  * *Limits.* Rules do not follow later sculpting until applied again (and applying again drops hand paint). Heights and slopes are the heightfield's
+  * *Done: triplanar mapping* (`Terrain.ps.hlsl`). Every layer is also laid on the two upright planes and blended by which way the ground faces,
+    so textures keep their size up a cliff. Ground up to about 30 degrees samples the view from above only, as before; steeper ground costs up to three
+    times the layer samples. Test: `terrain_paint_render_tests` (two walls, a striped texture and a normal map).
+  * *Limits.* Rules do not follow sculpting until "Apply rules" is pressed or a rule is changed. Heights and slopes are the heightfield's
     own: the entity's scale and position do not count.
   * *Planned:* (1) a *Slope blend* that shows the rock layer on steep ground without painting at all (so sculpting a cliff textures it at once);
-    (2) triplanar mapping for the steep layers so cliffs do not stretch; (3) *Biome presets*: a named set of layers (textures, tile sizes, rules) such as
-    Temperate, Swamp, Desert, Snowfield, Volcanic, applied with one click and editable; (4) per-layer roughness / height-based blending (mud pools in the dips).
+    (2) *Biome presets*: a named set of layers (textures, tile sizes, rules) such as
+    Temperate, Swamp, Desert, Snowfield, Volcanic, applied with one click and editable; (3) per-layer roughness / height-based blending (mud pools in the dips).
   * This is the next step after T3 if you want regions to look right quickly.
 * T3 (not done): **fog.** Distance + height fog as a scene setting (colour, or the sky's horizon colour so it follows the time of day; density, height falloff,
   start distance, sun in-scatter), applied in every shader that draws into the HDR target. The old hack was removed in A3 because nothing could switch it on.

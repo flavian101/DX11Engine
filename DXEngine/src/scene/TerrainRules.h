@@ -65,8 +65,9 @@ namespace DXEngine
         float SlopeDegrees(const Heightfield& ground, uint32_t column, uint32_t row);
 
         // Writes every sample of 'splat' from the rules: what was painted there is replaced. 'splat' must have the ground's grid
-        // (nothing happens otherwise). The same ground and rules always give the same weights.
-        void Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat);
+        // (nothing happens otherwise). The same ground and rules always give the same weights. Where the result is what 'like' already
+        // holds, its tiles are shared (a version kept for undo then costs only what changed). Runs on all cores.
+        void Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like = nullptr);
 
         // A starting point for a ground whose heights run from 'lowest' to 'highest', for the default layer order: rock (the 3rd layer)
         // on steep ground, sand (4th) on the low gentle ground, snow (5th) on the high ground that is not too steep to hold it.

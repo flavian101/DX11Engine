@@ -281,6 +281,7 @@ namespace DXEngine
                 {
                     Value t = TerrainToJson(terrain->settings);
                     if (terrain->rules != TerrainLayerRules{}) t.Set("rules", TerrainRulesToJson(terrain->rules));
+                    if (terrain->paintFromRules) t.Set("paintFromRules", true);
                     o.Set("terrain", std::move(t));
                 }
 
@@ -594,6 +595,7 @@ namespace DXEngine
                     TerrainComponent t;
                     t.settings = TerrainFromJson(j["terrain"], ctx, who);
                     TerrainRulesFromJson(j["terrain"]["rules"], t.rules, ctx, who);
+                    t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
                     const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
                     if (!built.ok())
                         ctx.warnings.push_back(who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "), it has no terrain");

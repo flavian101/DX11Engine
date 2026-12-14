@@ -57,6 +57,14 @@ namespace DXEngine
         // The same from real numbers (negative and NaN count as 0).
         static Weights FromFloats(const std::array<float, kLayers>& weights);
 
+        // Writes a whole tile at once: 'samples' is its kTile x kTile weights row by row, already adding up to kOne each (layer 0 for the
+        // part that lies outside the grid). Where 'like' (a map of the same grid) has the same tile, that tile is shared, not stored again.
+        // Different tiles may be written from different threads.
+        void WriteTile(uint32_t tileIndex, const Weights* samples, const Splatmap* like = nullptr);
+        uint32_t TilesAcross() const { return m_TilesX; }
+        // True when every sample is layer 0: nobody painted, or all of it was taken off again.
+        bool IsBlank() const;
+
         uint32_t TileCount() const { return static_cast<uint32_t>(m_Tiles.size()); }
         uint32_t PrivateTileCount() const;
         bool SharesTileWith(const Splatmap& other, uint32_t column, uint32_t row) const;

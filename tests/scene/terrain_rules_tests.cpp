@@ -152,6 +152,55 @@ static void TestApplyingIsOneUndoableStep()
     CHECK(!TerrainEditing::ApplyRules(scene, plain, nullptr) && !TerrainEditing::ApplyRules(scene, Entity{}, nullptr));
 }
 
+static void TestTheRulesCanBeDragged()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(TerrainEditing::PaintFollowsRules(t));                              // nothing painted yet
+
+    t.rules[4].enabled = true; t.rules[4].useMinHeight = true; t.rules[4].minHeight = -5.0f;
+    CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr));                 // the drag's first change
+    CHECK(t.paintFromRules && TerrainEditing::PaintFollowsRules(t));
+    const uint32_t first = t.settings.revision;
+
+    // the rest of the drag writes over that revision: one drag is one version
+    t.rules[4].minHeight = 100.0f;
+    CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr, true));
+    CHECK(t.settings.revision == first && t.splat->IsBlank());
+    CHECK(TerrainDataStore::Instance().GetSplat(t.settings.dataId, first)->IsBlank());
+
+    // switching the last rule off takes its paint away again
+    t.rules[4].minHeight = -5.0f;
+    CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr));
+    t.rules[4].enabled = false;
+    CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr) && t.splat->IsBlank());
+
+    // painted by hand: the paint no longer follows by itself, until the rules are applied over it on purpose
+    TerrainBrush brush; brush.radius = 5.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
+    TerrainEditing::PaintStroke stroke(scene, ground, 1, brush, nullptr);
+    for (int i = 0; i < 8; ++i) stroke.Move(0.0f, 0.0f, 0.25f);
+    CHECK(stroke.Finish());
+    CHECK(!t.paintFromRules && !TerrainEditing::PaintFollowsRules(t));
+    CHECK(!TerrainEditing::ApplyRules(scene, ground, nullptr));                // and with no rule on, the hand paint stays
+    CHECK(t.splat->Weight(32, 32, 1) == Splatmap::kOne);
+    t.rules[4].enabled = true;
+    CHECK(TerrainEditing::ApplyRules(scene, ground, nullptr) && TerrainEditing::PaintFollowsRules(t));
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
+static void TestWhatDidNotChangeIsNotStoredAgain()
+{
+    const Heightfield ground = Steps();
+    Splatmap before(ground.Columns(), ground.Rows(), ground.Spacing()), after = before;
+    TerrainLayerRules rules = CliffSandSnow(0.0f);
+    TerrainRules::Fill(ground, rules, before);
+    rules[4].enabled = false;                                                 // only the plateau (the far side) changes
+    TerrainRules::Fill(ground, rules, after, &before);
+    CHECK(after.SharesTileWith(before, 0, 0));
+    CHECK(!after.SharesTileWith(before, Column(40), 64));
+}
+
 static void TestRulesAreSavedWithTheScene()
 {
     ModelLibrary models;
@@ -171,17 +220,19 @@ static void TestRulesAreSavedWithTheScene()
     TerrainLayerRules rules = CliffSandSnow(0.25f);
     rules[7].maxHeight = 3.5f;                                                  // switched off, but set up: kept too
     ground.Get<TerrainComponent>().rules = rules;
+    ground.Get<TerrainComponent>().paintFromRules = true;
 
     SceneSnapshot snapshot;
     EngineAssetBridge take(nullptr, models, importer, log, root);
     CHECK(snapshot.Take(scene, take).ok);
     ground.Get<TerrainComponent>().rules = {};
+    ground.Get<TerrainComponent>().paintFromRules = false;
     EngineAssetBridge back(nullptr, models, importer, log, root);
     const auto restored = snapshot.Restore(scene, back);
     CHECK(restored.ok && restored.warnings.empty());
 
     int terrains = 0;
-    for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each()) { CHECK(terrain.rules == rules); ++terrains; }
+    for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each()) { CHECK(terrain.rules == rules && terrain.paintFromRules); ++terrains; }
     CHECK(terrains == 1);
 }
 
@@ -192,6 +243,8 @@ int main()
         { "rules: the ground chooses the layers",     TestTheGroundChoosesTheLayers },
         { "rules: suggested",                         TestSuggestedRules },
         { "rules: applying is one undoable step",     TestApplyingIsOneUndoableStep },
+        { "rules: dragged, and hand paint kept",      TestTheRulesCanBeDragged },
+        { "rules: unchanged tiles are shared",        TestWhatDidNotChangeIsNotStoredAgain },
         { "rules: saved with the scene",              TestRulesAreSavedWithTheScene },
     };
     for (auto& t : tests)
