@@ -277,6 +277,45 @@ static void TestSetTerrainRebuildsInPlace()
     CHECK(!SceneFactory::SetTerrain(Entity{}, a, TerrainBuilder::Build(a, nullptr, nullptr)));
 }
 
+// A ground written as a heightmap picture and loaded again is the same ground, to the 1 part in 65535 the picture holds.
+static void TestAHeightmapExportLoadsBack()
+{
+    Heightfield ground(97, 65, 2.0f);                                       // not square, rows and columns differ
+    ground.FillNoise(11, 30.0f, 40.0f, 4);
+    ground.At(0, 64) = -7.5f;                                               // the far left corner is the lowest
+    ground.At(96, 0) = 52.0f;                                               // the near right corner the highest
+
+    TerrainBuilder::ExportedHeightmap file;
+    std::string error;
+    CHECK(TerrainBuilder::EncodeHeightmap("hills.png", ground, file, &error) && error.empty());
+    CHECK(file.baseHeight == -7.5f && file.heightScale == 59.5f);
+
+    TerrainBuilder::Heightmap picture;
+    CHECK(TerrainBuilder::DecodeHeightmap("hills.png", file.bytes, picture, &error));
+    CHECK(picture.width == 97 && picture.height == 65);
+    CHECK(picture.samples.front() == 0 && picture.samples.back() == 65535);  // the far side is the top of the picture
+    Heightfield again(97, 65, 2.0f);
+    again.FillFromGrid16(picture.samples.data(), picture.width, picture.height, file.baseHeight, file.heightScale);
+    float worst = 0.0f;
+    for (uint32_t row = 0; row < 65; ++row)
+        for (uint32_t column = 0; column < 97; ++column)
+            worst = std::max(worst, std::fabs(again.At(column, row) - ground.At(column, row)));
+    CHECK(worst < 0.002f);
+
+    // raw holds no size: only a square ground
+    CHECK(!TerrainBuilder::EncodeHeightmap("hills.r16", ground, file, &error) && !error.empty() && file.bytes.empty());
+    const Heightfield flat(33, 33, 1.0f);
+    CHECK(TerrainBuilder::EncodeHeightmap("flat.R16", flat, file, &error) && file.bytes.size() == 33 * 33 * 2);
+    CHECK(file.baseHeight == 0.0f && file.heightScale == 0.0f);              // flat: nothing to scale
+    CHECK(TerrainBuilder::DecodeHeightmap("flat.r16", file.bytes, picture, &error) && picture.width == 33);
+
+    // big enough for several blocks in the compressed stream
+    Heightfield big(513, 513, 1.0f);
+    big.FillNoise(3, 100.0f, 80.0f, 5);
+    CHECK(TerrainBuilder::EncodeHeightmap("big.png", big, file, &error));
+    CHECK(TerrainBuilder::DecodeHeightmap("big.png", file.bytes, picture, &error) && picture.width == 513 && picture.height == 513);
+}
+
 int main()
 {
     TestSettingsAreBroughtIntoRange();
@@ -287,6 +326,7 @@ int main()
     TestBuildMakesTheMeshToo();
     TestCreateTerrainFromSettings();
     TestSetTerrainRebuildsInPlace();
+    TestAHeightmapExportLoadsBack();
     std::printf(g_failed ? "terrain_tests: %d FAILED\n" : "terrain_tests: all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

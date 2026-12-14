@@ -589,7 +589,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
   Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
   * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
-* T4 (in progress; level of detail, the foliage brush, water and holes done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
+* T4 (in progress; level of detail, the foliage brush, water, holes and heightmap export done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
   has its full mesh and three coarser ones (every 2nd, 4th, 8th sample). A coarse one keeps **every sample on the chunk's border**, so neighbours
   meet exactly at any pair of levels: no cracks, no skirts. A chunk is drawn from the coarsest level that is at most N pixels off the full surface
   on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
@@ -622,7 +622,13 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* The edge follows the grid squares. There is no cave geometry: a model is placed under the hole. A chunk with a hole is always
     drawn at full detail. The ground is one-sided, so seen from below it is not there. Sunlight reaches under the ground unless the terrain
     casts shadows. No collision (there is none for terrain yet).
-* T4 (not done): heightmap export, stitching neighbouring terrains.
+  **Heightmap export** (done; **tested without a screen, the button not yet tried by hand**). Inspector > Terrain > *Export heightmap* writes
+  the ground as it is now to a 16-bit grey PNG, or a raw `.r16` when the ground is square (`TerrainBuilder::EncodeHeightmap`). The far side is
+  the top of the picture, black the lowest ground and white the highest; the Inspector then says the *Black is* / *White is* / *Spacing* that
+  load it back through *Source: Heightmap*. Tests: `terrain_tests`.
+  * *Limits.* The picture holds no metres, so those numbers have to be typed in (they are not saved with the file). Holes, paint and plants
+    are not exported.
+* T4 (not done): stitching neighbouring terrains.
 
 ## 5. Verification status
 

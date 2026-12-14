@@ -44,6 +44,19 @@ namespace DXEngine
         };
         bool DecodeHeightmap(const std::string& name, const std::vector<uint8_t>& bytes, Heightmap& out, std::string* error);
 
+        // The ground as a heightmap picture: DecodeHeightmap and Heightfield::FillFromGrid16 in reverse, for terrain tools and for
+        // other projects. One 16-bit value per sample, row 0 = the far side (+z), 0 = the lowest ground and 65535 the highest. The
+        // picture holds no metres: 'baseHeight' and 'heightScale' are the "Black is" / "White is" that bring the ground back. Holes,
+        // paint and plants are not in it.
+        struct ExportedHeightmap
+        {
+            std::vector<uint8_t> bytes;                     // the whole file
+            float baseHeight = 0.0f, heightScale = 0.0f;    // metres: of value 0, and from there to 65535
+        };
+        // 'name' decides the format: ".r16" / ".raw" (16-bit little endian; only a square ground, since the file says no size) or
+        // else a 16-bit grey PNG. False with 'error' filled when the ground cannot be written in that format.
+        bool EncodeHeightmap(const std::string& name, const Heightfield& ground, ExportedHeightmap& out, std::string* error);
+
         // The ground for 'settings' (sanitised first: see TerrainSettings::Sanitize). null, with 'error' filled, when it cannot
         // be built: no heightmap named, a file that cannot be read or decoded, a picture smaller than 2 x 2.
         // 'splat' (optional) receives the texture layers painted on a Source::Data ground (a copy of its own, null when there are none); it is

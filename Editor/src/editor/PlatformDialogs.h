@@ -26,6 +26,9 @@ namespace DXEngine::PlatformDialogs
     // SaveSceneFile: the chosen path or "" when cancelled; 'suggested' is a file name or path that pre-fills the dialog; an
     // existing file asks for confirmation (the system does) and a name without an extension gets ".dxscene". Same contract as the
     // others: blocks until closed, the current directory is left as it was.
+    // The system "Save as" dialog for a heightmap: *.png (16-bit) or *.r16. Same contract as SaveSceneFile.
+    std::string SaveHeightmapFile(const std::string& suggested);
+
     std::string OpenSceneFile();
     std::string SaveSceneFile(const std::string& suggested);
 }

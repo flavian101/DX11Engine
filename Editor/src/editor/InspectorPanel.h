@@ -39,6 +39,7 @@ namespace DXEngine
         TerrainSettings m_TerrainDraftSource;     // the component's settings when the draft was taken
         Entity          m_TerrainDraftEntity;
         std::string     m_TerrainError;           // why the last Apply failed (empty = fine)
+        std::string     m_TerrainExportNote;      // what the last heightmap export says is needed to load it back
         bool   m_MaterialEdited = false;   // an edit that is not a value widget (a texture, an override made or reset): the scene needs an undo step
     };
 }

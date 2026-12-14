@@ -174,6 +174,34 @@ namespace DXEngine::PlatformDialogs
         return Narrow(file.data());
     }
 
+    std::string SaveHeightmapFile(const std::string& suggested)
+    {
+        std::wstring filter = L"PNG heightmap (16-bit)";
+        filter.push_back(L'\0');
+        filter += L"*.png";
+        filter.push_back(L'\0');
+        filter += L"Raw heightmap (16-bit, square grounds)";
+        filter.push_back(L'\0');
+        filter += L"*.r16";
+        filter.push_back(L'\0');
+
+        std::vector<wchar_t> file(32768, L'\0');
+        const std::wstring initial = Widen(suggested);
+        for (size_t i = 0; i < initial.size() && i + 1 < file.size(); ++i) file[i] = initial[i];
+        OPENFILENAMEW ofn = {};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = GetActiveWindow();
+        ofn.lpstrFilter = filter.c_str();
+        ofn.lpstrFile = file.data();
+        ofn.nMaxFile = static_cast<DWORD>(file.size());
+        ofn.lpstrDefExt = L"png";
+        ofn.lpstrTitle = L"Export heightmap";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        if (!GetSaveFileNameW(&ofn))
+            return {};
+        return Narrow(file.data());
+    }
+
     std::string OpenImageFile()
     {
         std::wstring filter = L"Image files";

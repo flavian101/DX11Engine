@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "InspectorPanel.h"
+#include "scene/Heightfield.h"
+#include "scene/TerrainBuilder.h"
 #include "scene/TerrainChunks.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
@@ -651,6 +653,7 @@ namespace DXEngine
         {
             m_TerrainDraft = terrain.settings;
             m_TerrainDraftSource = terrain.settings;
+            if (e != m_TerrainDraftEntity) m_TerrainExportNote.clear();
             m_TerrainDraftEntity = e;
             m_TerrainError.clear();
         }
@@ -763,6 +766,32 @@ namespace DXEngine
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::TextDisabled(changed ? "Not applied yet" : "Up to date");
+
+        // the ground as it is now (not the draft above) out to a picture
+        if (terrain.heightfield && ImGui::Button("Export heightmap...", ImVec2(-FLT_MIN, 0)))
+        {
+            const std::string path = PlatformDialogs::SaveHeightmapFile(e.Get<NameComponent>().name + ".png");
+            if (!path.empty())                               // empty: cancelled
+            {
+                TerrainBuilder::ExportedHeightmap picture;
+                std::string error;
+                if (TerrainBuilder::EncodeHeightmap(path, *terrain.heightfield, picture, &error)
+                    && TerrainBuilder::WriteFile(path, picture.bytes, &error))
+                {
+                    char note[256];
+                    snprintf(note, sizeof(note), "Exported %u x %u samples. To load it back: Black is %.3f m, White is %.3f m above black, Spacing %.3f m.",
+                             terrain.heightfield->Columns(), terrain.heightfield->Rows(), picture.baseHeight, picture.heightScale, terrain.heightfield->Spacing());
+                    m_TerrainExportNote = note;
+                    m_TerrainError.clear();
+                }
+                else
+                {
+                    m_TerrainExportNote.clear();
+                    m_TerrainError = error;
+                }
+            }
+        }
+        if (!m_TerrainExportNote.empty()) PropertyGrid::Note("%s", m_TerrainExportNote.c_str());
 
         if (!m_TerrainError.empty())
         {

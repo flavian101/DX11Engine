@@ -29,6 +29,81 @@ namespace DXEngine::TerrainBuilder
         {
             if (error) *error = message;
         }
+
+        // ---- the little of PNG that a 16-bit grey picture needs (the image library here only writes 8 bits) ----
+        uint32_t Crc32(const uint8_t* data, size_t size)
+        {
+            uint32_t crc = 0xFFFFFFFFu;
+            for (size_t i = 0; i < size; ++i)
+            {
+                crc ^= data[i];
+                for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+            }
+            return ~crc;
+        }
+
+        void PutBig32(std::vector<uint8_t>& out, uint32_t v)
+        {
+            for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>(v >> shift));
+        }
+
+        void PutChunk(std::vector<uint8_t>& png, const char* type, const std::vector<uint8_t>& data)
+        {
+            PutBig32(png, static_cast<uint32_t>(data.size()));
+            const size_t start = png.size();                        // the check sum covers the type and the data
+            png.insert(png.end(), type, type + 4);
+            png.insert(png.end(), data.begin(), data.end());
+            PutBig32(png, Crc32(png.data() + start, png.size() - start));
+        }
+
+        std::vector<uint8_t> Png16(uint32_t width, uint32_t height, const std::vector<uint16_t>& samples)
+        {
+            std::vector<uint8_t> rows;                              // each row: filter 0 (none), then the values, high byte first
+            rows.reserve(height * (1 + static_cast<size_t>(width) * 2));
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                rows.push_back(0);
+                for (uint32_t x = 0; x < width; ++x)
+                {
+                    const uint16_t v = samples[static_cast<size_t>(y) * width + x];
+                    rows.push_back(static_cast<uint8_t>(v >> 8));
+                    rows.push_back(static_cast<uint8_t>(v & 0xFF));
+                }
+            }
+
+            // a zlib stream of stored (not compressed) blocks: a heightmap is at most a few megabytes
+            std::vector<uint8_t> stream{ 0x78, 0x01 };
+            for (size_t at = 0; at < rows.size();)
+            {
+                const size_t length = std::min<size_t>(rows.size() - at, 65535);
+                stream.push_back(at + length == rows.size() ? 1 : 0);         // the last block says so
+                for (const size_t v : { length, ~length })
+                {
+                    stream.push_back(static_cast<uint8_t>(v & 0xFF));
+                    stream.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+                }
+                stream.insert(stream.end(), rows.begin() + at, rows.begin() + at + length);
+                at += length;
+            }
+            uint32_t a = 1, b = 0;                                  // Adler-32 of the rows
+            for (const uint8_t byte : rows)
+            {
+                a = (a + byte) % 65521u;
+                b = (b + a) % 65521u;
+            }
+            PutBig32(stream, (b << 16) | a);
+
+            std::vector<uint8_t> header;
+            PutBig32(header, width);
+            PutBig32(header, height);
+            header.insert(header.end(), { 16, 0, 0, 0, 0 });        // 16 bits, grey, the standard compression / filter, not interlaced
+
+            std::vector<uint8_t> png{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+            PutChunk(png, "IHDR", header);
+            PutChunk(png, "IDAT", stream);
+            PutChunk(png, "IEND", {});
+            return png;
+        }
     }
 
     bool ReadFile(const std::string& path, std::vector<uint8_t>& bytes)
@@ -116,6 +191,48 @@ namespace DXEngine::TerrainBuilder
         out.width = static_cast<uint32_t>(image.width);
         out.height = static_cast<uint32_t>(image.height);
         out.samples = image.samples;
+        return true;
+    }
+
+    bool EncodeHeightmap(const std::string& name, const Heightfield& ground, ExportedHeightmap& out, std::string* error)
+    {
+        out = ExportedHeightmap{};
+        const uint32_t columns = ground.Columns(), rows = ground.Rows();
+        const std::string ext = LowerExtension(name);
+        const bool raw = ext == ".r16" || ext == ".raw";
+        if (raw && columns != rows)
+        {
+            Fail(error, "a raw file cannot say its size, so it takes only a square ground (this one is " + std::to_string(columns) + " x "
+                        + std::to_string(rows) + "): export a .png");
+            return false;
+        }
+
+        float lowest = 0.0f, highest = 0.0f;
+        ground.RangeIn(0, 0, columns - 1, rows - 1, lowest, highest);
+        out.baseHeight = lowest;
+        out.heightScale = highest - lowest;
+
+        std::vector<uint16_t> samples(static_cast<size_t>(columns) * rows, 0);
+        if (out.heightScale > 0.0f)
+            for (uint32_t row = 0; row < rows; ++row)
+                for (uint32_t column = 0; column < columns; ++column)
+                {
+                    const float share = std::clamp((ground.At(column, row) - lowest) / out.heightScale, 0.0f, 1.0f);
+                    // the picture's top row is the far side: rows run against it
+                    samples[static_cast<size_t>(rows - 1 - row) * columns + column] = static_cast<uint16_t>(std::lround(share * 65535.0f));
+                }
+
+        if (!raw)
+        {
+            out.bytes = Png16(columns, rows, samples);
+            return true;
+        }
+        out.bytes.reserve(samples.size() * 2);
+        for (const uint16_t v : samples)
+        {
+            out.bytes.push_back(static_cast<uint8_t>(v & 0xFF));
+            out.bytes.push_back(static_cast<uint8_t>(v >> 8));
+        }
         return true;
     }
 
