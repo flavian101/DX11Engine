@@ -33,7 +33,8 @@ namespace DXEngine
         // Every entity of the scene except the sky (Select all). In the order the scene keeps them.
         std::vector<Entity> AllEntities(Scene& scene);
         std::vector<Entity> Roots(Scene& scene, const std::vector<Entity>& entities);        // invalid / foreign ones left out, order kept
-        size_t DestroyEntities(Scene& scene, const std::vector<Entity>& entities);            // returns how many roots were destroyed
+        // returns how many roots were destroyed; what rivers among them dug into the land is put back (that needs the device)
+        size_t DestroyEntities(Scene& scene, const std::vector<Entity>& entities, const std::shared_ptr<RHI::IGraphicsDevice>& device = nullptr);
         bool CanDuplicateAny(Scene& scene, const std::vector<Entity>& entities);
         // The copies, one per root that can be duplicated (see CanDuplicate), in the order of the roots.
         std::vector<Entity> DuplicateEntities(Scene& scene, const std::vector<Entity>& entities);
@@ -106,6 +107,8 @@ namespace DXEngine
         // A flat sheet of water (the Water shading model). With a terrain in the scene it covers that terrain, half a metre below its
         // zero, so ground dug below it fills; with none it is 100 m across at the origin. Move it up and down to set the water level.
         Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity());
+        // A sea that goes on round the land to the horizon, half a metre under the lowest terrain's zero.
+        Entity CreateOcean(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // A light stress test: 'count' point lights scattered over a square of 'extent' units around the origin, under one
         // parent entity ("Stress Test Lights"), so it shows as ONE row in the hierarchy and one Delete removes it all.

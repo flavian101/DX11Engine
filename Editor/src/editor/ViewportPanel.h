@@ -24,6 +24,7 @@ namespace DXEngine
     //   F                 bring the selection into view
     //   T                 terrain sculpt tools on / off (a terrain is selected); 1 2 3 4 pick Raise / Lower / Smooth / Flatten, [ ] change the
     //                     brush size. While they are on, left drag sculpts the selected terrain instead of selecting (see TerrainEditing)
+    //   water             a river's course is edited, or a lake placed, with the mouse (see WaterViewportTool)
     //   Del, Ctrl+D       delete, duplicate the selection (a selected parent takes its selected children along: nothing twice)
     // The tool buttons live in the toolbar (EditorChrome); the viewport itself stays clean: the picture, the outline, the gizmo
     // and, while flying, the camera speed.

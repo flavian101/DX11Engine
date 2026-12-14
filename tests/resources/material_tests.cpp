@@ -489,7 +489,7 @@ static void TestTerrainShaderMatchesTheLayerDefaults()
     CHECK(!source.empty());
     for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
     {
-        CHECK(CountOf(source, "return terrainColor[" + std::to_string(layer) + "].rgb;") == 1);
+        CHECK(CountOf(source, "return Mottled(terrainColor[" + std::to_string(layer) + "].rgb, p, dx, dy);") == 1);
         CHECK(Contains(source, "HAS_" + std::string("TERRAIN_ALBEDO_") + std::to_string(layer)));
         CHECK(Contains(source, "terrainNormal" + std::to_string(layer) + ".Sample"));
     }

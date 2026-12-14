@@ -1,0 +1,273 @@
+// Water bodies (TerrainWater): a sea and a lake cut to the ground (none under hills or past the land), a river that runs downhill in a
+// carved bed and falls over a cliff, and all of it saved with the scene. No GPU, no window.
+#include "assets/EngineAssetBridge.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
+#include "scene/Components.h"
+#include "scene/Heightfield.h"
+#include "scene/SceneFactory.h"
+#include "scene/SceneSnapshot.h"
+#include "scene/TerrainEditing.h"
+#include "scene/TerrainWater.h"
+#include "scene/TransformSystem.h"
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+
+using namespace DXEngine;
+
+static int g_failed = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("  FAILED line %d: %s\n", __LINE__, #cond); ++g_failed; } } while (0)
+
+// 129 x 129 samples 1 m apart (128 m, centred on the origin), shaped by 'height(x, z)'
+static Entity MakeGround(Scene& scene, const std::function<float(float, float)>& height)
+{
+    TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);
+    s.chunkCells = 32;
+    Entity e = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+    TerrainEditing::MakeSculptable(scene, e);
+    Heightfield& ground = *e.Get<TerrainComponent>().heightfield;
+    for (uint32_t r = 0; r < ground.Rows(); ++r)
+        for (uint32_t c = 0; c < ground.Columns(); ++c)
+            ground.At(c, r) = height(ground.SampleX(c), ground.SampleZ(r));
+    return e;
+}
+
+// two hollows 2 m below zero, west and east, in ground 5 m high
+static float TwoHollows(float x, float z)
+{
+    return std::hypot(x + 30.0f, z) < 12.0f || std::hypot(x - 30.0f, z) < 12.0f ? -2.0f : 5.0f;
+}
+
+struct Extent { float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f; bool empty() const { return x1 < x0; } };
+
+static Extent Of(Scene& scene, Entity water)
+{
+    TransformSystem::Update(scene);
+    const auto at = water.Get<TransformComponent>().WorldPosition();
+    Extent out;
+    for (const auto& p : TerrainWater::Build(scene, water).positions)
+    {
+        out.x0 = std::min(out.x0, at.x + p.x); out.x1 = std::max(out.x1, at.x + p.x);
+        out.z0 = std::min(out.z0, at.z + p.z); out.z1 = std::max(out.z1, at.z + p.z);
+    }
+    return out;
+}
+
+static void TestASeaIsOnlyWhereTheGroundIsBelowIt()
+{
+    Scene scene;
+    MakeGround(scene, TwoHollows);
+    Entity sea = TerrainWater::CreateSea(scene, 0.0f, 0.0f, nullptr);
+    CHECK(sea.IsValid() && sea.Get<MeshRendererComponent>().mesh != nullptr);
+    const WaterSurface surface = TerrainWater::Build(scene, sea);
+    CHECK(!surface.indices.empty());
+    for (const auto& p : surface.positions)                // every corner is at a hollow: none under the high ground
+        CHECK(std::hypot(std::fabs(p.x) - 30.0f, p.z) < 15.0f && p.y == 0.0f);
+
+    sea.Get<TransformComponent>().position.y = -10.0f;     // below all the ground: no water at all
+    CHECK(Of(scene, sea).empty());
+    sea.Get<TransformComponent>().position.y = 8.0f;       // above all of it: the whole land, and not a metre past it
+    const Extent all = Of(scene, sea);
+    CHECK(all.x0 == -64.0f && all.x1 == 64.0f && all.z0 == -64.0f && all.z1 == 64.0f);
+
+    sea.Get<SeaComponent>().reach = 100.0f;                // an ocean goes on round the land
+    const Extent open = Of(scene, sea);
+    CHECK(open.x0 == -164.0f && open.x1 == 164.0f && open.z1 == 164.0f);
+}
+
+static void TestALakeFillsOnlyItsOwnHollow()
+{
+    Scene scene;
+    MakeGround(scene, TwoHollows);
+    Entity lake = TerrainWater::CreateLake(scene, -30.0f, 0.0f, 0.0f, nullptr);
+    const Extent e = Of(scene, lake);
+    CHECK(!e.empty() && e.x1 < 0.0f && e.x0 < -38.0f && e.x1 > -22.0f);
+
+    lake.Get<TransformComponent>().position.y = 6.0f;      // over the ground between them: one water
+    const Extent full = Of(scene, lake);
+    CHECK(full.x1 == 64.0f && full.x0 == -64.0f);
+
+    lake.Get<TransformComponent>().position = { 0.0f, 0.0f, 0.0f };      // its place is above the water: nothing to fill
+    CHECK(Of(scene, lake).empty());
+}
+
+static std::vector<float> Heights(Entity ground)
+{
+    const Heightfield& h = *ground.Get<TerrainComponent>().heightfield;
+    std::vector<float> out;
+    for (uint32_t r = 0; r < h.Rows(); ++r)
+        for (uint32_t c = 0; c < h.Columns(); ++c) out.push_back(h.At(c, r));
+    return out;
+}
+
+// every sample whose world z is below 'z1' is as it was
+static bool SameGround(Entity ground, const std::vector<float>& before, float z1 = 1e9f)
+{
+    const Heightfield& h = *ground.Get<TerrainComponent>().heightfield;
+    for (uint32_t r = 0; r < h.Rows(); ++r)
+        for (uint32_t c = 0; c < h.Columns(); ++c)
+            if (h.SampleZ(r) < z1 && std::fabs(h.At(c, r) - before[r * h.Columns() + c]) > 1e-3f) return false;
+    return true;
+}
+
+// high ground in the west, a cliff, low ground in the east
+static float Cliff(float x, float) { return std::clamp(11.0f - x * 3.0f, 2.0f, 20.0f); }
+
+static void TestARiverRunsDownAndFalls()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene, Cliff);
+    const std::vector<float> before = Heights(ground);
+    const uint32_t revision = ground.Get<TerrainComponent>().settings.revision;
+
+    Entity empty = TerrainWater::CreateRiver(scene, {}, nullptr);          // a river whose course is still to be placed
+    CHECK(empty.IsValid() && empty.Has<RiverComponent>() && !empty.Get<MeshRendererComponent>().mesh);
+
+    // clicked from the low end: it still runs from the high one
+    Entity river = TerrainWater::CreateRiver(scene, { { 50, 0, 0 }, { 0, 0, 6 }, { -50, 0, 0 } }, nullptr);
+    CHECK(river.IsValid() && river.Get<MeshRendererComponent>().mesh != nullptr);
+    CHECK(ground.Get<TerrainComponent>().settings.revision != revision);      // the dug bed is one new version of the ground
+
+    const RiverShape shape = TerrainWater::ShapeOf(scene, river);
+    const std::vector<RiverNode>& nodes = shape.nodes;
+    CHECK(nodes.size() > 30 && shape.reversed);
+    if (nodes.size() <= 30) return;
+    CHECK(nodes.front().centre.x < -49.0f && nodes.back().centre.x > 49.0f);
+
+    // it wanders between its points and passes through each of them
+    const auto at = river.Get<TransformComponent>().WorldPosition();
+    const auto& points = river.Get<RiverComponent>().points;
+    CHECK(shape.pointNode.size() == 3);
+    for (size_t i = 0; i < points.size() && i < shape.pointNode.size(); ++i)
+    {
+        const RiverNode& n = nodes[shape.pointNode[i]];
+        CHECK(std::hypot(n.centre.x - at.x - points[i].x, n.centre.z - at.z - points[i].z) < 0.05f);
+    }
+
+    float steepest = 0.0f, foam = 0.0f, narrowest = 1e9f, widest = 0.0f;
+    for (size_t i = 0; i < nodes.size(); ++i)
+    {
+        const RiverNode& n = nodes[i];
+        foam = std::max(foam, n.foam);
+        narrowest = std::min(narrowest, n.half);
+        widest = std::max(widest, n.half);
+        float height = 0.0f;
+        CHECK(TerrainWater::GroundAt(scene, n.centre.x, n.centre.z, height));
+        if (std::fabs(n.centre.x) > 14.0f) CHECK(height < n.centre.y - 0.6f && height > n.centre.y - 6.0f);      // the bed, under the water
+        if (i == 0) continue;
+        CHECK(n.centre.y <= nodes[i - 1].centre.y + 1e-3f);                                                        // never uphill
+        steepest = std::max(steepest, n.slope);
+    }
+    CHECK(steepest > 0.7f && foam > 0.8f && nodes[2].foam < 0.1f);             // the fall at the cliff, white only from there on
+    CHECK(widest > narrowest * 1.25f);                                          // pinches and pools
+
+    const RiverNode& high = nodes[6];                                           // the banks hold it
+    float bank = 0.0f, farAway = 0.0f;
+    CHECK(TerrainWater::GroundAt(scene, high.centre.x + high.side.x * (high.half + 2.5f), high.centre.z + high.side.y * (high.half + 2.5f), bank)
+          && bank > high.centre.y - 0.15f);
+    CHECK(TerrainWater::GroundAt(scene, -40.0f, 55.0f, farAway) && farAway == 20.0f);              // and the rest is as it was
+
+    const WaterSurface surface = TerrainWater::Build(scene, river);
+    CHECK(surface.waterIndices > 0 && surface.indices.size() > surface.waterIndices);              // with stones
+    CHECK(surface.colors.size() == surface.positions.size());
+
+    // moved, its old bed is put back and a new one dug
+    CHECK(!TerrainWater::DigChanged(scene, nullptr));
+    river.Get<TransformComponent>().position.z += 40.0f;
+    river.Get<TransformComponent>().MarkDirty();
+    CHECK(TerrainWater::DigChanged(scene, nullptr));
+    CHECK(SameGround(ground, before, 10.0f));
+    CHECK(!SameGround(ground, before));
+
+    // what was sculpted over the bed since stays when the river goes
+    const RiverNode moved = TerrainWater::ShapeOf(scene, river).nodes[6];
+    Heightfield& heights = *ground.Get<TerrainComponent>().heightfield;
+    const uint32_t c = static_cast<uint32_t>(std::lround(moved.centre.x - heights.SampleX(0)));
+    const uint32_t r = static_cast<uint32_t>(std::lround(moved.centre.z - heights.SampleZ(0)));
+    heights.At(c, r) = static_cast<const Heightfield&>(heights).At(c, r) + 3.0f;
+    const uint32_t columns = heights.Columns();           // healing gives the terrain a new heightfield: 'heights' is gone
+    CHECK(TerrainWater::Heal(scene, river, nullptr));
+    std::vector<float> wanted = before;
+    wanted[r * columns + c] += 3.0f;
+    CHECK(SameGround(ground, wanted));
+    CHECK(!river.Get<RiverComponent>().bed);
+}
+
+static void TestWaterIsSavedAndBuiltAgain()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    const std::string root = std::filesystem::current_path().generic_string();
+
+    Scene scene;
+    Entity ground = MakeGround(scene, TwoHollows);
+    const std::vector<float> before = Heights(ground);
+    Entity sea = TerrainWater::CreateSea(scene, -1.0f, 250.0f, nullptr);
+    sea.Get<WaterComponent>() = TerrainWater::LookNamed("Tropical sea");
+    sea.Get<WaterComponent>().clarity = 9.5f;
+    TerrainWater::CreateLake(scene, 30.0f, 0.0f, 0.5f, nullptr);
+    Entity river = TerrainWater::CreateRiver(scene, { { -10, 0, -40 }, { 10, 0, 40 } }, nullptr);
+    river.Get<RiverComponent>().width = 6.0f;
+    river.Get<RiverComponent>().stones = 0.7f;
+    TerrainWater::DigChanged(scene, nullptr);
+
+    SceneSnapshot saved;
+    {
+        EngineAssetBridge bridge(nullptr, models, importer, log, root);
+        CHECK(saved.Take(scene, bridge).ok);
+        CHECK(saved.Text().find("\"water\"") != std::string::npos && saved.Text().find("\"river\"") != std::string::npos);
+    }
+    EngineAssetBridge bridge(nullptr, models, importer, log, root);
+    const auto restored = saved.Restore(scene, bridge);
+    CHECK(restored.ok && restored.warnings.empty());
+    TransformSystem::Update(scene);
+
+    WaterBodies bodies;
+    CHECK(!bodies.Update(scene, nullptr, true));             // not in the middle of a stroke
+    CHECK(bodies.Update(scene, nullptr));
+    CHECK(!bodies.Update(scene, nullptr));                   // nothing changed, nothing built
+    int seas = 0, lakes = 0, rivers = 0;
+    Entity again, land;
+    for (const auto id : scene.Registry().view<TerrainComponent>()) land = scene.Wrap(id);
+    for (auto [id, water, renderer] : scene.Registry().view<WaterComponent, MeshRendererComponent>().each())
+    {
+        Entity e = scene.Wrap(id);
+        CHECK(renderer.mesh != nullptr && !renderer.materials.empty() && renderer.materials[0]);
+        CHECK(renderer.materials[0]->GetShadingModel() == ShadingModel::Water);
+        if (const SeaComponent* s = e.TryGet<SeaComponent>()) { ++seas; CHECK(s->reach == 250.0f && water.clarity == 9.5f); }
+        if (e.Has<LakeComponent>()) ++lakes;
+        if (const RiverComponent* r = e.TryGet<RiverComponent>())
+        {
+            ++rivers;
+            again = e;
+            CHECK(r->width == 6.0f && r->stones == 0.7f && r->points.size() == 2 && r->bed && !r->bed->terrains.empty());
+            CHECK(renderer.materials.size() == 2 && renderer.materials[1]);                  // water and stones
+            CHECK(renderer.materials[0]->GetProperties().metallic > 0.0f);                   // it runs
+        }
+    }
+    CHECK(seas == 1 && lakes == 1 && rivers == 1);
+    CHECK(!TerrainWater::DigChanged(scene, nullptr));        // loaded as it was saved: nothing to dig again
+    if (again.IsValid()) CHECK(TerrainWater::Heal(scene, again, nullptr));                   // the saved record still puts the land back
+    CHECK(SameGround(land, before));
+}
+
+int main()
+{
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("TestASeaIsOnlyWhereTheGroundIsBelowIt\n");
+    TestASeaIsOnlyWhereTheGroundIsBelowIt();
+    std::printf("TestALakeFillsOnlyItsOwnHollow\n");
+    TestALakeFillsOnlyItsOwnHollow();
+    std::printf("TestARiverRunsDownAndFalls\n");
+    TestARiverRunsDownAndFalls();
+    std::printf("TestWaterIsSavedAndBuiltAgain\n");
+    TestWaterIsSavedAndBuiltAgain();
+    if (g_failed) { std::printf("%d check(s) failed\n", g_failed); return 1; }
+    std::printf("all passed\n");
+    return 0;
+}

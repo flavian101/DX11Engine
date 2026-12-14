@@ -3,6 +3,8 @@
 #include "AssetsPanel.h"
 #include "EntityBounds.h"
 #include "SceneEditing.h"
+#include "TerrainToolsPanel.h"
+#include "WaterViewportTool.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
@@ -11,6 +13,7 @@
 #include "scene/ScenePicking.h"
 #include "scene/TerrainRaycast.h"
 #include "scene/TerrainStitch.h"
+#include "scene/TerrainWater.h"
 
 #include "imgui.h"
 
@@ -80,13 +83,14 @@ namespace DXEngine
         // ---- gizmo, outline, toolbar ----
         bool gizmoBusy = false;
         Entity selected = ctx.selection.Get();
-        const bool sculpting = ctx.terrainTools.active && selected.IsValid() && selected.Has<TerrainComponent>() && ctx.camera && ctx.scene && !ctx.flying;
+        const bool sculpting = ctx.terrainTools.active && selected.IsValid() && selected.Has<TerrainComponent>() && ctx.camera && ctx.scene && !ctx.flying
+                            && ctx.waterTools.mode == EditorContext::WaterToolState::Mode::None;
         if (!sculpting && (m_Stroke || m_PaintStroke || m_ScatterStroke || m_HoleStroke)) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
         if (selected.IsValid() && ctx.camera && ctx.scene)
         {
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
 
-            if (!sculpting && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>())
+            if (!sculpting && ctx.waterTools.mode == EditorContext::WaterToolState::Mode::None && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>())
             {
                 GizmoView view;
                 view.view = ctx.camera->GetCamera()->GetViewMatrix4X4();
@@ -115,9 +119,12 @@ namespace DXEngine
         // ---- terrain brush: the left button sculpts instead of picking ----
         const bool brushOwnsMouse = sculpting && HandleTerrainBrush(ctx, selected, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
 
+        // ---- water: a river's course is edited, or a lake placed ----
+        const bool waterOwnsMouse = WaterViewportTool::Update(ctx, { imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size });
+
         // ---- pick, or a box ----
         // A press in the picture starts it; the release decides: the mouse hardly moved = a click (pick), it moved = a box.
-        if (!brushOwnsMouse && ctx.viewportHovered && !gizmoBusy && !ctx.flying && ctx.camera && ctx.scene && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        if (!brushOwnsMouse && !waterOwnsMouse && ctx.viewportHovered && !gizmoBusy && !ctx.flying && ctx.camera && ctx.scene && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
             m_Pressing = true;
             m_Boxing = false;
@@ -271,18 +278,22 @@ namespace DXEngine
     {
         // terrain tools: T toggles them (with a terrain selected), 1-4 choose the sculpt tool, 5 the paint tool, [ ] the brush size; choosing a gizmo tool leaves them
         auto& tools = ctx.terrainTools;
+        const bool editingCourse = WaterViewportTool::HandleKeys(ctx);
         const Entity current = ctx.selection.Get();
         const bool terrainSelected = current.IsValid() && current.Has<TerrainComponent>();
         if (terrainSelected && ImGui::IsKeyPressed(ImGuiKey_T, false)) tools.active = !tools.active;
         if (tools.active)
         {
-            if (ImGui::IsKeyPressed(ImGuiKey_1, false)) { tools.tool = TerrainTool::Raise;   tools.painting = tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_1, false))
+ { tools.tool = TerrainTool::Raise;   tools.painting = tools.scattering = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_2, false)) { tools.tool = TerrainTool::Lower;   tools.painting = tools.scattering = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_3, false)) { tools.tool = TerrainTool::Smooth;  tools.painting = tools.scattering = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_4, false)) { tools.tool = TerrainTool::Flatten; tools.painting = tools.scattering = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_5, false)) { tools.painting = true; tools.scattering = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_6, false)) { tools.scattering = true; tools.painting = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_7, false)) { tools.cutting = true; tools.painting = tools.scattering = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_8, false)) { tools.tool = TerrainTool::Roughen; tools.painting = tools.scattering = tools.cutting = false; }
+            if (ImGui::IsKeyPressed(ImGuiKey_9, false)) { tools.tool = TerrainTool::Erode;   tools.painting = tools.scattering = tools.cutting = false; }
             if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))  tools.brush.radius *= 0.9f;
             if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) tools.brush.radius *= 1.1f;
             tools.brush.Clamp();
@@ -301,9 +312,9 @@ namespace DXEngine
         if (ImGui::IsKeyPressed(ImGuiKey_F, false)) FrameSelection(ctx);
 
         if (!ctx.selection.Has() || !ctx.scene) return;
-        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+        if (!editingCourse && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         {
-            SceneEditing::DestroyEntities(*ctx.scene, ctx.selection.All());
+            SceneEditing::DestroyEntities(*ctx.scene, ctx.selection.All(), ctx.device);
             ctx.MarkEdited();
         }
         else if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && SceneEditing::CanDuplicateAny(*ctx.scene, ctx.selection.All()))

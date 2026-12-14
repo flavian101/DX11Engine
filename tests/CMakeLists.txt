@@ -71,6 +71,7 @@ dx_add_test(scene/terrain_hole_tests)           # cells cut out of the ground: m
 dx_add_test(scene/terrain_stitch_tests)         # terrains side by side: neighbours, closing the joins, the slope across them, sculpting over two
 dx_add_test(scene/terrain_foliage_tests)        # rocks and plants scattered with a brush: spacing, undo versions, the .terrain file, instanced draws
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
+dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade

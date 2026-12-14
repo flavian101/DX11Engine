@@ -552,6 +552,10 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Editor.* A **Terrain** window (create a flat or hilly terrain of 256 m to 4 km; tool, brush), key **T** toggles the tools with a terrain selected,
     **1 2 3 4** choose the tool, **[ ]** the brush size; the viewport draws the brush on the ground (the edge and where full strength ends) and left drag sculpts
     instead of selecting while it is on. The Inspector's Terrain section shows a sculpted ground's grid and version (its size cannot be edited) and has the chunk size.
+  * *Roughen and Erode* (done; **tested without a screen and in rendered pictures, not yet tried by hand**). Keys **8** and **9**. *Roughen* breaks smooth
+    ground into ridges and crags (rotated ridged noise, laid in world space so it runs across joined terrains; *Feature size* sets the metres between
+    them). *Erode* rains on the brushed ground: drops run downhill, cut gullies and leave their load below. A layer drawn in a flat colour is also
+    mottled now (less on bright ones, so snow stays smooth), so bare rock no longer looks like one sheet. Tests: `terrain_sculpt_tests`.
 * T2 (done; painting is checked on a real device by `terrain_paint_render_tests`, layer images and normal maps still unchecked): **several textures.**
   * *Data.* `Splatmap` (`scene/Splatmap.h`): per ground sample, 8 layer weights that always add up to 1. Stored as **16-bit** weights, tiled 64 x 64 and
     copy-on-write like the heightfield (a fresh map is one shared tile of "layer 0 everywhere"). 8 bits were tried first and lost small paint steps (a fast flick
@@ -623,16 +627,31 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   tile and by a draw distance per kind; spacing, size, slope, distance and shadows are set per kind and saved with the scene. Tests:
   `terrain_foliage_tests`, `terrain_paint_render_tests`. *Remove all of this kind* clears one kind. Pines, bushes and grass are not put under a
   water plane (rocks are); what already stands there stays when water is added or the ground lowered.
-  * *Limits.* Built-in shapes only (no imported models yet). No collision. No wind sway, no fade at the draw distance, no level of detail for the
-    models. Shadow casters are one per instance, so a great many casting plants cost CPU time (grass casts none by default). Up to 200 000 per
+  * *Your own models* (done; **checked in a rendered picture, the buttons not yet tried by hand**). Each kind has a *Model* row: *Use my model...*
+    imports any model file and scatters it in the built-in one's place (standing on its foot; a file in far-off units is resized to fit), on the
+    selected terrain and those joined to it; *Built in* goes back. The path is saved with the scene. Animated (skinned) meshes are left out.
+    Tests: `terrain_foliage_tests`.
+  * *Limits.* Four kinds, one model each. No collision. No wind sway, no fade at the draw distance, no level of detail for the
+    models (a heavy model scattered thousands of times is heavy). Shadow casters are one per instance, so a great many casting plants cost CPU time (grass casts none by default). Up to 200 000 per
     terrain. Frame time with large numbers not measured.
-  **Water planes** (done; **checked on a real device, not yet tried by hand in the editor**). Create > 3D object > *Water* makes a flat sheet
-  (over all the terrains if there are any, half a metre under the lowest one's zero; move it up and down for the level). It is a material with the `Water` shading
-  model (`Water.ps.hlsl`), blended: drifting noise ripples in world space, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy of
-  the depth buffer (t43, taken only when water is on screen), clear shallows, a deep colour, a soft shore and foam. Colours, murkiness, depth,
-  foam, ripples and waves are in the Inspector and saved with the scene. Tests: `terrain_paint_render_tests`.
-  * *Limits.* It mirrors the sky only, not the terrain or objects. No refraction bend, no underwater effect, no buoyancy or swimming. One flat
-    plane per body of water: no rivers. Clicking below the water level in the viewport selects the water.
+  **Water** (done; **checked without a screen and in rendered pictures, not yet tried by hand in the editor**). A body of water is its own
+  entity made of components: `WaterComponent` (the look and movement, the same for every kind: presets, or copied from another body) and one
+  of `RiverComponent`, `LakeComponent`, `SeaComponent` (the shape). Meshes and materials are generated from them and the ground
+  (`scene/TerrainWater.h`) and never saved. Create > *Water* (River, Lake or pond, Sea, Ocean) or Inspector > *Add component* > *Water*.
+  None of it lies under hills or past the land.
+  * *Rivers* (`scene/RiverShape.h`). A smooth wandering line through a few points, running from the higher end: it starts narrow, widens
+    downstream, pinches and pools, is deeper on the outside of bends, breaks into rapids where it steepens and falls over a cliff into a
+    pool; stones lie along its banks and in the rapids. Its bed and banks are dug into the terrain without losing what was there: moving,
+    changing or deleting the river puts the land back (sculpting done since is kept). The course is edited in the viewport
+    (`WaterViewportTool`): drag points, click to add or insert, Del removes, [ ] the width at a point. Water flows faster where it is steep
+    (vertex data read by `Water.ps.hlsl`).
+  * *Lakes* fill only the hollow their entity stands in; *Sea* all ground below its level, with *Open sea* out to the horizon.
+  Look: the `Water` shading model (`Water.ps.hlsl`), blended: noise ripples, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
+  of the depth buffer (t43), clear shallows, a deep colour, a soft shore and patches of foam. Pines, bushes and grass are not put under water.
+  Tests: `terrain_water_tests`, `editor_ui_tests`, `terrain_paint_render_tests`.
+  * *Limits.* It mirrors the sky only, not the terrain or objects. No refraction bend, no underwater effect, no buoyancy, swimming or
+    simulated flow. A waterfall is the same ribbon gone steep: no spray or mist. A river does not notice a lake, sea or other river it runs
+    into (no tributaries). Water only lies on terrains that are not rotated or scaled. Lakes and seas have few settings of their own yet.
   **Holes** (done; **checked on a real device, not yet tried by hand in the editor**). The Terrain window's seventh tool, *Hole* (key 7), cuts
   grid cells out of the ground, the way into a cave; Shift-drag (or *Fill back*) restores them. A hole is one bit per cell kept with the
   heights (`Heightfield`), so undo, F1 and saving treat it like sculpting (`.terrain` version 4, written only when there are holes). Cut cells

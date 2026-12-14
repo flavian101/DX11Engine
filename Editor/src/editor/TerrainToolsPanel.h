@@ -7,8 +7,9 @@ namespace DXEngine
     // The "Terrain" window: make a terrain of a chosen size, and the sculpt tools for the selected one.
     //
     //   no terrain selected   a size preset, flat or hilly, and "Create terrain" (it appears in front of the camera, selected)
-    //   a terrain selected    the tool switch (also T in the viewport), Raise / Lower / Smooth / Flatten (1-4), the brush
-    //                         (radius [ ], strength, hardness), and what the ground is (size, sculpted or generated)
+    //   a terrain selected    the tool switch (also T in the viewport), Raise / Lower / Smooth / Flatten / Roughen / Erode
+    //                         (1-4, 8, 9), the brush (radius [ ], strength, hardness), and what
+    //                         the ground is (size, sculpted or generated)
     //
     // The brush itself lives in the viewport (ViewportPanel::HandleTerrainBrush): this window only edits EditorContext::terrainTools.
     // ==================================================================

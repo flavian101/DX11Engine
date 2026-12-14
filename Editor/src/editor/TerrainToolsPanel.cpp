@@ -4,6 +4,8 @@
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
 #include "scene/Heightfield.h"
+#include "scene/FoliageModels.h"
+#include "assets/model/ModelAsset.h"
 #include "scene/TerrainBiomes.h"
 #include "scene/TerrainEditing.h"
 #include "scene/TerrainLayers.h"
@@ -190,6 +192,51 @@ namespace DXEngine
                 g_RuleDragRevision = terrain.settings.revision;
             }
 
+            const char* g_ModelProblem = nullptr;       // why the last model chosen for scattering was not taken
+
+            // Which model one kind of plant is, on the selected terrain and those joined to it. True when it changed.
+            bool FoliageModelRow(EditorContext& ctx, Entity selected, FoliageKind kind)
+            {
+                const TerrainComponent& t = selected.Get<TerrainComponent>();
+                const size_t k = static_cast<size_t>(kind);
+                const std::string current = t.foliageRules[k].model;
+                const std::string shown = current.empty() ? "Built in" : current.substr(current.find_last_of("/\\") + 1);
+                PropertyGrid::Label("Model");
+                ImGui::TextUnformatted(shown.c_str());
+                if (const FoliageModel* own = t.ownModels[k].get())
+                    ImGui::TextDisabled(own->fitted == 1.0f ? "%.2f m tall at 1 x" : "%.2f m tall at 1 x (resized to fit)", own->height);
+
+                const auto use = [&](const std::string& path, const ModelAsset* asset)
+                {
+                    bool any = false;
+                    for (const Entity terrain : ctx.scene ? TerrainStitch::Connected(*ctx.scene, selected) : std::vector<Entity>{ selected })
+                        any |= TerrainEditing::SetFoliageModel(terrain, kind, path, asset);
+                    if (any) ctx.MarkEdited();
+                    return any;
+                };
+                bool changed = false;
+                PropertyGrid::Label("");
+                if (ImGui::Button("Use my model...") && ctx.loadModel)
+                {
+                    const std::string picked = PlatformDialogs::OpenModelFile();
+                    if (!picked.empty())
+                    {
+                        const std::string path = AssetNames::ToStoredPath(picked, ctx.projectRoot);
+                        const std::shared_ptr<ModelAsset> asset = ctx.loadModel(path);
+                        changed = asset && use(path, asset.get());
+                        g_ModelProblem = changed ? nullptr : !asset ? "That file could not be imported (the Console says why)."
+                                                                    : "That model has nothing to scatter: it needs a mesh that is not animated.";
+                    }
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any model the engine imports (glTF, FBX, OBJ ...). Set its size with Smallest and Biggest.");
+                if (!current.empty())
+                {
+                    PropertyGrid::SameLineIfFits("Built in");
+                    if (ImGui::Button("Built in")) { changed |= use(std::string(), nullptr); g_ModelProblem = nullptr; }
+                }
+                return changed;
+            }
+
             // The selected layer's rule: where the ground itself asks for this layer. True when something changed.
             bool LayerRuleRows(TerrainLayerRule& rule)
             {
@@ -217,6 +264,8 @@ namespace DXEngine
                 case TerrainTool::Lower:   return "Lower";
                 case TerrainTool::Smooth:  return "Smooth";
                 case TerrainTool::Flatten: return "Flatten";
+                case TerrainTool::Roughen: return "Roughen";
+                case TerrainTool::Erode:   return "Erode";
                 }
                 return "";
             }
@@ -287,14 +336,14 @@ namespace DXEngine
 
             ImGui::Spacing();
             ImGui::BeginDisabled(!tools.active);
-            const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten };
+            const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten, TerrainTool::Roughen, TerrainTool::Erode };
             const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < 9; ++i)
             {
                 if (i % 3) ImGui::SameLine();
-                const bool isPaint = i == 4, isScatter = i == 5, isHole = i == 6, isSculpt = i < 4;
-                const bool current = isPaint ? tools.painting : isScatter ? tools.scattering : isHole ? tools.cutting
-                                   : (!tools.painting && !tools.scattering && !tools.cutting && tools.tool == all[i]);
+                const bool isPaint = i == 6, isScatter = i == 7, isHole = i == 8, isSculpt = i < 6;
+                const bool current = (isPaint ? tools.painting : isScatter ? tools.scattering : isHole ? tools.cutting
+                                                 : (!tools.painting && !tools.scattering && !tools.cutting && tools.tool == all[i]));
                 if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
                 char label[32];
                 std::snprintf(label, sizeof(label), "%s", isPaint ? "Paint" : isScatter ? "Scatter" : isHole ? "Hole" : ToolName(all[i]));
@@ -309,9 +358,12 @@ namespace DXEngine
                 {
                     static const char* kHints[] = { "Push the ground up.  (1)", "Dig.  (2)", "Soften bumps and sharp edges.  (3)",
                                                     "Pull the ground to the height where the stroke started: terraces, building plots.  (4)",
+                                                    "Break smooth slopes into rocky ridges: cliffs stop looking flat.  (8)",
+                                                    "Rain runs down and cuts gullies, leaving fans below, as on real mountains.  (9)",
                                                     "Paint a texture layer onto the ground (choose the layer below).  (5)",
                                                     "Scatter rocks and plants (choose which below). Shift takes them away.  (6)",
                                                     "Cut a hole in the ground, the way into a cave. Shift fills it back.  (7)" };
+                    static_assert(sizeof(kHints) / sizeof(kHints[0]) == 9);       // one for each button
                     ImGui::SetTooltip("%s", kHints[i]);
                 }
                 if (current) ImGui::PopStyleColor();
@@ -323,6 +375,8 @@ namespace DXEngine
                 brushChanged |= PropertyGrid::Float("Size", tools.brush.radius, 0.5f, TerrainBrush::kMinRadius, TerrainBrush::kMaxRadius, "%.1f m", "The brush radius. [ and ] change it in the viewport.");
                 brushChanged |= PropertyGrid::Slider("Strength", tools.brush.strength, 0.0f, 1.0f, "%.2f");
                 brushChanged |= PropertyGrid::Slider("Hardness", tools.brush.hardness, 0.0f, 1.0f, "%.2f");
+                if (tools.tool == TerrainTool::Roughen && !tools.painting && !tools.scattering && !tools.cutting)
+                    brushChanged |= PropertyGrid::Float("Feature size", tools.brush.detail, 0.25f, 1.0f, 500.0f, "%.1f m", "Metres between the ridges: small for broken rock, large for crags.");
                 if (brushChanged) tools.brush.Clamp();
                 PropertyGrid::End();
             }
@@ -465,6 +519,7 @@ namespace DXEngine
                     }
                     if (chosen && PropertyGrid::Begin("foliage"))
                     {
+                        if (FoliageModelRow(ctx, selected, kind)) changedScene = true;
                         FoliageRule& rule = t.foliageRules[i];
                         bool edited = false;
                         edited |= PropertyGrid::Float("Spacing", rule.spacing, 0.05f, 0.25f, 100.0f, "%.2f m", "How close two of them may stand. Used by the strokes that follow.");
@@ -480,6 +535,7 @@ namespace DXEngine
                         if (TerrainEditing::ClearFoliage(selected, kind)) { ctx.MarkEdited(); changedScene = true; }
                     ImGui::PopID();
                 }
+                if (g_ModelProblem) PropertyGrid::Note("%s", g_ModelProblem);
                 if (PropertyGrid::Begin("scatter"))
                 {
                     PropertyGrid::Checkbox("Erase", tools.erase);

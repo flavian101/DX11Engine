@@ -32,6 +32,7 @@ namespace DXEngine
     class Material;
     class Heightfield;
     struct FoliageModels;
+    struct FoliageModel;
 
     struct NameComponent
     {
@@ -164,6 +165,65 @@ namespace DXEngine
     };
 
     // ------------------------------------------------------------------
+    // WATER. A body of water is built from the ground (scene/TerrainWater.h) and is put together from two components: this one
+    // says what the water LOOKS like and how it moves, the same for every kind; one of River / Lake / Sea below says what SHAPE
+    // it has. Its MeshRenderer and materials are generated and never saved.
+    // ------------------------------------------------------------------
+    struct WaterComponent
+    {
+        DirectX::XMFLOAT3 deepColor{ 0.012f, 0.070f, 0.095f };        // linear
+        DirectX::XMFLOAT3 shallowColor{ 0.09f, 0.28f, 0.24f };
+        float clarity = 4.0f;            // metres of water that look deep: more = clearer
+        float opacity = 0.92f;           // how much deep water hides
+        float roughness = 0.08f;         // 0 = a mirror
+        float rippleStrength = 1.0f;
+        float rippleSize = 7.0f;         // metres between crests
+        float rippleSpeed = 0.6f;
+        float flowSpeed = 1.2f;          // metres a second, where water runs
+        float shoreFoam = 0.35f;
+        float whiteWater = 1.0f;         // foam in rapids and under falls
+    };
+
+    // A place a river passes through, relative to its entity (it lies on the ground), and how wide it is there.
+    struct RiverPoint { float x = 0.0f, z = 0.0f, width = 1.0f; };
+
+    // What a river dug out of the land, so that it can be put back: per terrain (its data id), the samples it changed and by how much.
+    struct RiverBed
+    {
+        struct Dug { uint64_t terrain = 0; std::vector<uint32_t> samples; std::vector<float> change; };
+        std::vector<Dug> terrains;
+        uint64_t course = 0;             // what it was dug for (TerrainWater::CourseOf)
+    };
+
+    struct RiverComponent
+    {
+        std::vector<RiverPoint> points;  // the course; water runs from the higher end to the lower
+        // shape
+        float width = 8.0f;              // metres
+        float widthVariation = 0.3f;     // 0 = even, 1 = pinches and pools
+        float widening = 0.35f;          // how much wider at the mouth than at the source
+        float meander = 0.25f;           // wandering between the points
+        float meanderLength = 45.0f;     // metres from one bend to the next
+        // channel
+        float depth = 1.5f;
+        float bendDepth = 0.5f;          // deeper on the outside of bends
+        float bankHeight = 0.4f;         // ground beside the water, above it
+        float bankWidth = 1.0f;          // how far the banks reach, in river widths
+        bool  carve = true;              // dig the bed into the terrain
+        // stones along the banks and in the rapids
+        float stones = 0.4f;             // 0..1
+        float stoneSize = 0.7f;          // metres
+        uint32_t seed = 1;
+        std::shared_ptr<const RiverBed> bed;
+    };
+
+    // Water that fills only the hollow its entity stands in; the entity's Y is the level.
+    struct LakeComponent {};
+
+    // All ground below the entity's Y, and out to 'reach' metres round the land (0 = only over the land).
+    struct SeaComponent { float reach = 0.0f; };
+
+    // ------------------------------------------------------------------
     // MeshRenderer: draw this mesh. Assets (mesh, materials) are SHARED between entities; nothing
     // here is per-instance GPU state.
     // ------------------------------------------------------------------
@@ -289,6 +349,7 @@ namespace DXEngine
         FoliageRules foliageRules = DefaultFoliageRules();
         std::shared_ptr<FoliageCache> foliageCache;
         std::shared_ptr<const FoliageModels> foliageModels;
+        std::array<std::shared_ptr<const FoliageModel>, kFoliageKinds> ownModels;     // foliageRules[k].model, loaded (null = built in)
     };
 
     // ------------------------------------------------------------------

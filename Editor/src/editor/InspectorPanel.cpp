@@ -8,6 +8,8 @@
 #include "PropertyGrid.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SceneEditing.h"
+#include "WaterViewportTool.h"
+#include "scene/TerrainWater.h"
 #include "InspectorParticles.h"
 #include "scene/AnimationSystem.h"
 #include "assets/model/ModelAsset.h"
@@ -351,11 +353,12 @@ namespace DXEngine
         ImGui::Spacing();
 
         DrawTransform(e);
-        if (e.Has<MeshRendererComponent>()) DrawMeshRenderer(e);
+        if (e.Has<MeshRendererComponent>() && !e.Has<WaterComponent>()) DrawMeshRenderer(e);     // (water's is generated)
         if (e.Has<LightComponent>())        DrawLight(e, ctx);
         if (e.Has<ParticleEmitterComponent>()) DrawParticleEmitter(ctx, e);
         if (e.Has<AnimatorComponent>())     DrawAnimator(e);
         if (e.Has<TerrainComponent>())      DrawTerrain(e, ctx);
+        DrawWater(e, ctx);
 
         const EditorTheme::Palette& pal = EditorTheme::Colors();
         ImGui::PushStyleColor(ImGuiCol_Text, pal.textDim);
@@ -374,6 +377,15 @@ namespace DXEngine
         if (m_RemoveRenderer) { e.Remove<MeshRendererComponent>(); m_RemoveRenderer = false; ctx.MarkEdited(); }
         if (m_RemoveParticles) { e.Remove<ParticleEmitterComponent>(); m_RemoveParticles = false; ctx.MarkEdited(); }
         if (m_MaterialEdited) { m_MaterialEdited = false; ctx.MarkEdited(); }
+        if (m_RemoveWater)
+        {
+            m_RemoveWater = false;
+            if (ctx.scene) TerrainWater::Heal(*ctx.scene, e, ctx.device);      // a river gives its land back
+            e.Remove<RiverComponent>(); e.Remove<LakeComponent>(); e.Remove<SeaComponent>();
+            e.Remove<WaterComponent>(); e.Remove<MeshRendererComponent>();
+            WaterViewportTool::Stop(ctx);
+            ctx.MarkEdited();
+        }
 
         ImGui::End();
     }
@@ -434,6 +446,20 @@ namespace DXEngine
                     if (ImGui::MenuItem(SceneEditing::EmitterPresetName(preset)))
                     {
                         e.Add<ParticleEmitterComponent>(SceneEditing::MakeEmitter(preset));
+                        ctx.MarkEdited();
+                    }
+                ImGui::EndMenu();
+            }
+            // water: a look (WaterComponent) and one of three shapes; the entity becomes that body
+            const bool hasBody = e.Has<RiverComponent>() || e.Has<LakeComponent>() || e.Has<SeaComponent>();
+            if (ImGui::BeginMenu("Water", !hasBody && !e.Has<TerrainComponent>() && ctx.scene))
+            {
+                static const struct { const char* name; WaterKind kind; } kBodies[] = {
+                    { "River", WaterKind::River }, { "Lake or pond", WaterKind::Lake }, { "Sea or ocean", WaterKind::Sea } };
+                for (const auto& body : kBodies)
+                    if (ImGui::MenuItem(body.name) && TerrainWater::AddBody(*ctx.scene, e, body.kind))
+                    {
+                        if (body.kind == WaterKind::River) WaterViewportTool::EditCourse(ctx);
                         ctx.MarkEdited();
                     }
                 ImGui::EndMenu();
@@ -804,6 +830,151 @@ namespace DXEngine
 
     // The Animator: which clip plays, how fast, how it repeats, and where it is. The buttons and fields only change the
     // component; AnimationSystem applies them on the next update (so this also works while the scene is paused).
+    // A body of water: how it looks (WaterComponent, the same for every kind) and its shape (River / Lake / Sea). For a flat sheet
+    // of water (an older scene's), the way to fit it to the ground.
+    void InspectorPanel::DrawWater(Entity e, EditorContext& ctx)
+    {
+        WaterComponent* water = e.TryGet<WaterComponent>();
+        if (!water)
+        {
+            const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>();
+            if (!r || e.Has<TerrainComponent>() || r->materials.empty() || !r->materials[0]
+                || r->materials[0]->GetShadingModel() != ShadingModel::Water) return;
+            PropertyGrid::Note("A flat sheet of water: it shows through under hills and past the land.");
+            if (ImGui::Button("Fit it to the ground", ImVec2(-FLT_MIN, 0)) && ctx.scene && TerrainWater::AddBody(*ctx.scene, e, WaterKind::Sea))
+                ctx.MarkEdited();
+            return;
+        }
+        if (e.Has<RiverComponent>()) DrawRiver(e, ctx);
+        if (e.Has<LakeComponent>() && Section("Lake / pond", &m_RemoveWater))
+        {
+            TransformComponent& t = e.Get<TransformComponent>();
+            if (PropertyGrid::Begin("lake"))
+            {
+                if (PropertyGrid::Float("Water level", t.position.y, 0.05f, 0.0f, 0.0f, "%.2f m", "Raise it and the lake fills further up its hollow.")) t.MarkDirty();
+                PropertyGrid::End();
+            }
+            PropertyGrid::Note("It fills only the hollow it stands in: move it to another hollow and it fills that one.");
+            ImGui::TreePop();
+        }
+        if (SeaComponent* sea = e.TryGet<SeaComponent>(); sea && Section("Sea / ocean", &m_RemoveWater))
+        {
+            TransformComponent& t = e.Get<TransformComponent>();
+            if (PropertyGrid::Begin("sea"))
+            {
+                if (PropertyGrid::Float("Water level", t.position.y, 0.05f, 0.0f, 0.0f, "%.2f m")) t.MarkDirty();
+                PropertyGrid::Float("Open sea", sea->reach, 10.0f, 0.0f, 100000.0f, "%.0f m", "Water out to this far round the land, towards the horizon. 0 = only where there is ground.");
+                PropertyGrid::End();
+            }
+            ImGui::TreePop();
+        }
+        DrawWaterLook(e, ctx);
+    }
+
+    void InspectorPanel::DrawRiver(Entity e, EditorContext& ctx)
+    {
+        if (!Section("River", &m_RemoveWater)) return;
+        RiverComponent& river = e.Get<RiverComponent>();
+        const bool editing = ctx.waterTools.mode == EditorContext::WaterToolState::Mode::EditRiver;
+        if (editing) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
+        const bool toggle = ImGui::Button(editing ? "Editing the course  (Enter: done)" : "Edit course in the viewport", ImVec2(-FLT_MIN, 0));
+        if (editing) ImGui::PopStyleColor();
+        if (toggle) { if (editing) WaterViewportTool::Stop(ctx); else WaterViewportTool::EditCourse(ctx); }
+
+        const int point = ctx.waterTools.point;
+        if (PropertyGrid::Begin("course"))
+        {
+            PropertyGrid::Text("Points", "%zu", river.points.size());
+            if (editing && point >= 0 && point < static_cast<int>(river.points.size()))
+                PropertyGrid::Slider("Width at point", river.points[point].width, 0.2f, 4.0f, "x %.2f");
+            PropertyGrid::End();
+        }
+        if (river.points.size() < 2) PropertyGrid::Note("Click the ground in the viewport to place the course: two points or more.");
+
+        if (PropertyGrid::Section("Shape") && PropertyGrid::Begin("shape"))
+        {
+            PropertyGrid::Float("Width", river.width, 0.1f, 0.5f, 200.0f, "%.1f m");
+            PropertyGrid::Slider("Width variation", river.widthVariation, 0.0f, 1.0f);
+            PropertyGrid::Slider("Widens downstream", river.widening, 0.0f, 1.5f);
+            PropertyGrid::Slider("Meander", river.meander, 0.0f, 1.0f);
+            PropertyGrid::Float("Bend length", river.meanderLength, 0.5f, 5.0f, 1000.0f, "%.0f m", "About how far it is from one bend to the next.");
+            PropertyGrid::Label("Variation", "The same settings, wandering differently.");
+            if (ImGui::Button("Another one", ImVec2(-FLT_MIN, 0))) { river.seed = river.seed * 1664525u + 1013904223u; ctx.MarkEdited(); }
+            PropertyGrid::End();
+        }
+        if (PropertyGrid::Section("Bed and banks") && PropertyGrid::Begin("channel"))
+        {
+            PropertyGrid::Float("Depth", river.depth, 0.05f, 0.2f, 30.0f, "%.1f m");
+            PropertyGrid::Slider("Deep on bends", river.bendDepth, 0.0f, 1.0f);
+            PropertyGrid::Float("Bank height", river.bankHeight, 0.02f, 0.0f, 5.0f, "%.2f m", "How high the ground beside the water stands over it.");
+            PropertyGrid::Float("Bank spread", river.bankWidth, 0.05f, 0.0f, 6.0f, "%.1f", "How far the banks slope out, in river widths.");
+            PropertyGrid::Checkbox("Dig the bed", river.carve, "Cuts the channel into the terrain. It is put back where the river moves or goes.");
+            PropertyGrid::End();
+        }
+        if (PropertyGrid::Section("Stones") && PropertyGrid::Begin("stones"))
+        {
+            PropertyGrid::Slider("Amount", river.stones, 0.0f, 1.0f);
+            PropertyGrid::Float("Size", river.stoneSize, 0.02f, 0.1f, 6.0f, "%.2f m");
+            PropertyGrid::End();
+        }
+        PropertyGrid::Note("It runs from the higher end to the lower. Steep stretches turn to rapids; a cliff makes a waterfall with a pool under it.");
+        ImGui::TreePop();
+    }
+
+    void InspectorPanel::DrawWaterLook(Entity e, EditorContext& ctx)
+    {
+        if (!Section("Water", nullptr)) return;
+        WaterComponent& water = e.Get<WaterComponent>();
+        const bool running = e.Has<RiverComponent>();
+        if (PropertyGrid::Begin("look"))
+        {
+            // a ready-made look, or the one another body has
+            const std::vector<WaterLook>& looks = TerrainWater::Looks();
+            std::vector<const char*> names{ "Custom" };
+            int chosen = 0;
+            for (size_t i = 0; i < looks.size(); ++i)
+            {
+                names.push_back(looks[i].name);
+                if (std::memcmp(&looks[i].water, &water, sizeof water) == 0) chosen = static_cast<int>(i) + 1;
+            }
+            if (PropertyGrid::Combo("Preset", chosen, names.data(), static_cast<int>(names.size())) && chosen > 0)
+            {
+                water = looks[chosen - 1].water;
+                ctx.MarkEdited();
+            }
+            if (ctx.scene)
+            {
+                std::vector<Entity> others;
+                std::vector<const char*> otherNames{ "-" };
+                for (const auto id : ctx.scene->Registry().view<WaterComponent, NameComponent>())
+                    if (id != e.Id())
+                    {
+                        others.push_back(ctx.scene->Wrap(id));
+                        otherNames.push_back(others.back().Get<NameComponent>().name.c_str());
+                    }
+                int from = 0;
+                if (!others.empty() && PropertyGrid::Combo("Copy from", from, otherNames.data(), static_cast<int>(otherNames.size())) && from > 0)
+                {
+                    water = others[from - 1].Get<WaterComponent>();
+                    ctx.MarkEdited();
+                }
+            }
+            PropertyGrid::Color3("Deep colour", &water.deepColor.x, false);
+            PropertyGrid::Color3("Shallow colour", &water.shallowColor.x, false);
+            PropertyGrid::Float("Clarity", water.clarity, 0.05f, 0.05f, 100.0f, "%.1f m", "How much water it takes to look deep.");
+            PropertyGrid::Slider("Opacity", water.opacity, 0.0f, 1.0f);
+            PropertyGrid::Slider("Roughness", water.roughness, 0.0f, 1.0f);
+            PropertyGrid::Float("Ripples", water.rippleStrength, 0.01f, 0.0f, 4.0f);
+            PropertyGrid::Float("Ripple size", water.rippleSize, 0.05f, 0.1f, 200.0f, "%.1f m");
+            PropertyGrid::Float("Ripple speed", water.rippleSpeed, 0.01f, 0.0f, 10.0f);
+            if (running) PropertyGrid::Float("Current", water.flowSpeed, 0.02f, 0.05f, 4.0f, "%.2f m/s", "How fast calm stretches run; steep ones run faster.");
+            PropertyGrid::Slider("Shore foam", water.shoreFoam, 0.0f, 1.0f);
+            if (running) PropertyGrid::Slider("White water", water.whiteWater, 0.0f, 2.0f);
+            PropertyGrid::End();
+        }
+        ImGui::TreePop();
+    }
+
     void InspectorPanel::DrawAnimator(Entity e)
     {
         if (!Section("Animator", nullptr))

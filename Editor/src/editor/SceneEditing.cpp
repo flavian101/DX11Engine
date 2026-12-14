@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneEditing.h"
 #include "scene/Heightfield.h"
+#include "scene/TerrainWater.h"
 #include "scene/SceneFactory.h"
 #include "TransformEditing.h"
 #include "scene/TransformSystem.h"
@@ -28,6 +29,13 @@ namespace DXEngine
                 return true;
             }
 
+            // What the rivers of a subtree dug is put back before they go.
+            void HealRivers(Scene& scene, Entity e, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+            {
+                if (e.Has<RiverComponent>()) TerrainWater::Heal(scene, e, device);
+                for (Entity child : scene.GetChildren(e)) HealRivers(scene, child, device);
+            }
+
             // Copies 'source' under 'parent' (invalid = a root) and recurses into its children.
             Entity CloneSubtree(Scene& scene, Entity source, Entity parent, const std::string& name)
             {
@@ -51,6 +59,13 @@ namespace DXEngine
                 // swaps in new ones), and the copy's renderer still draws the same mesh as its terrain, so it is saved as a terrain too.
                 const bool hasTerrain = source.Has<TerrainComponent>();
                 const TerrainComponent terrain = hasTerrain ? source.Get<TerrainComponent>() : TerrainComponent{};
+                const bool hasWater = source.Has<WaterComponent>();
+                const WaterComponent water = hasWater ? source.Get<WaterComponent>() : WaterComponent{};
+                RiverComponent river = source.Has<RiverComponent>() ? source.Get<RiverComponent>() : RiverComponent{};
+                river.bed.reset();                    // the original dug it; the copy digs its own where it is moved to
+                const bool hasRiver = source.Has<RiverComponent>(), hasLake = source.Has<LakeComponent>(), hasSea = source.Has<SeaComponent>();
+                const SeaComponent sea = hasSea ? source.Get<SeaComponent>() : SeaComponent{};
+                if (hasWater) { renderer.mesh = nullptr; renderer.materials.clear(); }      // built for the copy (WaterBodies)
                 const std::vector<Entity> children = scene.GetChildren(source);
 
                 Entity copy = scene.CreateEntity(name, parent);
@@ -61,6 +76,10 @@ namespace DXEngine
                 if (hasParticles) copy.Add<ParticleEmitterComponent>(particles);
                 if (isSkinned)   copy.Add<SkinnedMeshComponent>();
                 if (hasTerrain)  copy.Add<TerrainComponent>(terrain);
+                if (hasWater)    copy.Add<WaterComponent>(water);
+                if (hasRiver)    copy.Add<RiverComponent>(river);
+                if (hasLake)     copy.Add<LakeComponent>();
+                if (hasSea)      copy.Add<SeaComponent>(sea);
 
                 for (Entity child : children)
                     CloneSubtree(scene, child, copy, child.Get<NameComponent>().name);
@@ -133,9 +152,10 @@ namespace DXEngine
             return roots;
         }
 
-        size_t DestroyEntities(Scene& scene, const std::vector<Entity>& entities)
+        size_t DestroyEntities(Scene& scene, const std::vector<Entity>& entities, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             const std::vector<Entity> roots = Roots(scene, entities);
+            for (Entity e : roots) HealRivers(scene, e, device);
             for (Entity e : roots) scene.DestroyEntity(e);           // its descendants go with it
             return roots.size();
         }
@@ -291,34 +311,36 @@ namespace DXEngine
             texture(TerrainNormalSlot(0), "assets/textures/grassNormal.jpg");
         }
 
+        Entity CreateOcean(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        {
+            float level = 0.0f;
+            bool any = false;
+            for (auto [id, transform, terrain] : scene.Registry().view<TransformComponent, TerrainComponent>().each())
+            {
+                if (!terrain.heightfield) continue;
+                level = any ? std::min(level, transform.position.y) : transform.position.y;
+                any = true;
+            }
+            return TerrainWater::CreateSea(scene, level - 0.5f, 4000.0f, device);
+        }
+
         Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent)
         {
-            // over every terrain there is, at the level of the lowest one's zero
-            float width = 100.0f, depth = 100.0f;
-            DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };
+            // with ground to lie on, a sea fitted to it, half a metre under the lowest terrain's zero; else a flat sheet
             if (!parent.IsValid())
             {
-                float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f, level = 0.0f;
                 bool any = false;
+                float level = 0.0f;
                 for (auto [id, transform, terrain] : scene.Registry().view<TransformComponent, TerrainComponent>().each())
                 {
                     if (!terrain.heightfield) continue;
-                    const float w = terrain.heightfield->Width() * transform.scale.x * 0.5f, d = terrain.heightfield->Depth() * transform.scale.z * 0.5f;
-                    const float x = transform.position.x, z = transform.position.z;
-                    x0 = any ? std::min(x0, x - w) : x - w;
-                    x1 = any ? std::max(x1, x + w) : x + w;
-                    z0 = any ? std::min(z0, z - d) : z - d;
-                    z1 = any ? std::max(z1, z + d) : z + d;
                     level = any ? std::min(level, transform.position.y) : transform.position.y;
                     any = true;
                 }
-                if (any)
-                {
-                    width = x1 - x0;
-                    depth = z1 - z0;
-                    position = { 0.5f * (x0 + x1), level - 0.5f, 0.5f * (z0 + z1) };
-                }
+                if (any) return TerrainWater::CreateSea(scene, level - 0.5f, 0.0f, device);
             }
+            const float width = 100.0f, depth = 100.0f;
+            const DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };
 
             Entity e = CreateEmpty(scene, "Water", parent);
             auto& renderer = e.Add<MeshRendererComponent>();

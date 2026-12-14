@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,7 @@ namespace DXEngine
         float maxSlope = 35.0f;         // degrees: steeper ground gets none
         float viewDistance = 300.0f;    // metres
         bool  castsShadows = true;
+        std::string model;              // your own model file (as the project stores paths); empty = the built-in one
 
         void Sanitize();
         bool operator==(const FoliageRule&) const = default;

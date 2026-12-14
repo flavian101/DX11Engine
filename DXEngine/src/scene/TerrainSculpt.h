@@ -19,6 +19,8 @@ namespace DXEngine
         Lower,        // dig
         Smooth,       // blend each sample towards the average of its neighbours
         Flatten,      // blend towards the height the stroke started at: terraces, building plots, a road bed
+        Roughen,      // raise rocky ridges and bumps: what turns a smooth slope into rock
+        Erode,        // let rain run over it: gullies down the slopes, the loosened ground left at their feet
     };
 
     struct TerrainBrush
@@ -28,6 +30,8 @@ namespace DXEngine
         float radius   = 15.0f;     // metres, to where the brush stops having any effect
         float strength = 0.5f;      // 0..1: how fast the ground changes (Raise / Lower: up to kRaiseSpeed metres per second at the centre)
         float hardness = 0.3f;      // 0..1: how much of the radius is full strength; the rest fades out smoothly (0 = a soft dome, 1 = a flat disc)
+
+        float detail   = 12.0f;     // metres: how far apart the ridges Roughen makes are
 
         static constexpr float kRaiseSpeed = 8.0f;     // metres per second at strength 1, centre of the brush
 
@@ -51,14 +55,17 @@ namespace DXEngine
 
         // One stamp at world (x, z) of the ground's space. 'amount' is the time it stands for, in seconds. 'flattenHeight' is the target
         // of Flatten (ignored by the other tools). Returns the samples it may have changed.
-        SampleRect Stamp(Heightfield& ground, TerrainTool tool, const TerrainBrush& brush, float x, float z, float amount, float flattenHeight);
+        // 'originX', 'originZ' is where the ground lies in the world, so that Roughen's ridges carry on from one terrain to the next;
+        // 'seed' chooses where Erode's rain falls.
+        SampleRect Stamp(Heightfield& ground, TerrainTool tool, const TerrainBrush& brush, float x, float z, float amount, float flattenHeight,
+                         float originX = 0.0f, float originZ = 0.0f, uint32_t seed = 0);
 
         // A stroke of one tool. Create one when the mouse goes down, call Move for every frame it is held, drop it when it goes up.
         class Stroke
         {
         public:
             // 'startHeight' is the ground height under the first point (what Flatten flattens to).
-            Stroke(TerrainTool tool, const TerrainBrush& brush, float startHeight);
+            Stroke(TerrainTool tool, const TerrainBrush& brush, float startHeight, float originX = 0.0f, float originZ = 0.0f);
 
             // The mouse is at (x, z) now, and 'dt' seconds went by since the last call. Stamps from the last position (or just one
             // at this position on the first call, or when it did not move). Returns what changed.
@@ -71,6 +78,7 @@ namespace DXEngine
             TerrainTool  m_Tool;
             TerrainBrush m_Brush;
             float m_FlattenHeight;
+            float m_OriginX, m_OriginZ;
             bool  m_HasLast = false;
             float m_LastX = 0.0f, m_LastZ = 0.0f;
             uint32_t m_Stamps = 0;

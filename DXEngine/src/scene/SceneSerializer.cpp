@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "SceneSerializer.h"
+#include "scene/FoliageModels.h"
+#include "scene/TerrainWater.h"
 #include "Scene.h"
 #include "ParticleSerialization.h"
 #include "assets/model/ModelAsset.h"
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <unordered_map>
 
 namespace DXEngine
@@ -86,6 +89,132 @@ namespace DXEngine
                 return true;
             }
 
+            // ---- water: each number once, for saving and loading
+            template<class T> struct NumberField { const char* key; float T::* field; float lowest, highest; };
+
+            const NumberField<WaterComponent> kWaterFields[] = {
+                { "clarity", &WaterComponent::clarity, 0.05f, 200.0f }, { "opacity", &WaterComponent::opacity, 0.0f, 1.0f },
+                { "roughness", &WaterComponent::roughness, 0.0f, 1.0f }, { "ripples", &WaterComponent::rippleStrength, 0.0f, 8.0f },
+                { "rippleSize", &WaterComponent::rippleSize, 0.1f, 500.0f }, { "rippleSpeed", &WaterComponent::rippleSpeed, 0.0f, 20.0f },
+                { "flow", &WaterComponent::flowSpeed, 0.0f, 4.0f }, { "shoreFoam", &WaterComponent::shoreFoam, 0.0f, 1.0f },
+                { "whiteWater", &WaterComponent::whiteWater, 0.0f, 2.0f } };
+
+            const NumberField<RiverComponent> kRiverFields[] = {
+                { "width", &RiverComponent::width, 0.5f, 200.0f }, { "widthVariation", &RiverComponent::widthVariation, 0.0f, 1.0f },
+                { "widening", &RiverComponent::widening, 0.0f, 2.0f }, { "meander", &RiverComponent::meander, 0.0f, 1.0f },
+                { "meanderLength", &RiverComponent::meanderLength, 5.0f, 1000.0f }, { "depth", &RiverComponent::depth, 0.2f, 30.0f },
+                { "bendDepth", &RiverComponent::bendDepth, 0.0f, 1.0f }, { "bankHeight", &RiverComponent::bankHeight, 0.0f, 5.0f },
+                { "bankWidth", &RiverComponent::bankWidth, 0.0f, 6.0f }, { "stones", &RiverComponent::stones, 0.0f, 1.0f },
+                { "stoneSize", &RiverComponent::stoneSize, 0.1f, 6.0f } };
+
+            constexpr const char* kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+            std::string ToBase64(const void* data, size_t bytes)
+            {
+                const unsigned char* p = static_cast<const unsigned char*>(data);
+                std::string out;
+                out.reserve((bytes + 2) / 3 * 4);
+                for (size_t i = 0; i < bytes; i += 3)
+                {
+                    const uint32_t three = static_cast<uint32_t>(p[i]) << 16 | (i + 1 < bytes ? static_cast<uint32_t>(p[i + 1]) << 8 : 0u)
+                                         | (i + 2 < bytes ? static_cast<uint32_t>(p[i + 2]) : 0u);
+                    out += kBase64[three >> 18 & 63];
+                    out += kBase64[three >> 12 & 63];
+                    out += i + 1 < bytes ? kBase64[three >> 6 & 63] : '=';
+                    out += i + 2 < bytes ? kBase64[three & 63] : '=';
+                }
+                return out;
+            }
+
+            // The 4-byte values of a base64 text; empty when it is not one.
+            template<class T> std::vector<T> FromBase64(const std::string& text)
+            {
+                static_assert(sizeof(T) == 4);
+                std::vector<unsigned char> bytes;
+                bytes.reserve(text.size() / 4 * 3);
+                uint32_t held = 0;
+                int bits = 0;
+                for (const char c : text)
+                {
+                    if (c == '=') break;
+                    const char* at = std::strchr(kBase64, c);
+                    if (!at || !c) return {};
+                    held = held << 6 | static_cast<uint32_t>(at - kBase64);
+                    if ((bits += 6) >= 8) bytes.push_back(static_cast<unsigned char>(held >> (bits -= 8)));
+                }
+                std::vector<T> out(bytes.size() / 4);
+                if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * 4);
+                return out;
+            }
+
+            std::string Hex(uint64_t v)
+            {
+                char text[24];
+                std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(v));
+                return text;
+            }
+
+            Value RiverToJson(const RiverComponent& r)
+            {
+                Value o = Value::MakeObject();
+                Value points = Value::MakeArray();           // x, z, width of one point after another
+                for (const RiverPoint& p : r.points) { points.Push(Value(p.x)); points.Push(Value(p.z)); points.Push(Value(p.width)); }
+                o.Set("points", std::move(points));
+                for (const auto& field : kRiverFields) o.Set(field.key, r.*field.field);
+                o.Set("carve", r.carve).Set("seed", static_cast<double>(r.seed));
+                if (r.bed && !r.bed->terrains.empty())
+                {
+                    Value bed = Value::MakeObject();
+                    bed.Set("course", Hex(r.bed->course));
+                    Value terrains = Value::MakeArray();
+                    for (const RiverBed::Dug& d : r.bed->terrains)
+                    {
+                        Value t = Value::MakeObject();
+                        t.Set("terrain", Hex(d.terrain));
+                        t.Set("samples", ToBase64(d.samples.data(), d.samples.size() * sizeof(uint32_t)));
+                        t.Set("change", ToBase64(d.change.data(), d.change.size() * sizeof(float)));
+                        terrains.Push(std::move(t));
+                    }
+                    bed.Set("terrains", std::move(terrains));
+                    o.Set("bed", std::move(bed));
+                }
+                return o;
+            }
+
+            RiverComponent RiverFromJson(const Value& j)
+            {
+                RiverComponent r;
+                const auto number = [](const Value& v, float fallback, float lowest, float highest)
+                {
+                    const float f = v.AsFloat(fallback);
+                    return std::isfinite(f) ? std::clamp(f, lowest, highest) : fallback;
+                };
+                const Value& points = j["points"];
+                for (size_t i = 0; i + 2 < points.Size() && r.points.size() < 1000; i += 3)
+                    r.points.push_back({ number(points.At(i), 0.0f, -1e6f, 1e6f), number(points.At(i + 1), 0.0f, -1e6f, 1e6f), number(points.At(i + 2), 1.0f, 0.1f, 10.0f) });
+                for (const auto& field : kRiverFields) r.*field.field = number(j[field.key], r.*field.field, field.lowest, field.highest);
+                r.carve = j["carve"].AsBool(true);
+                r.seed = static_cast<uint32_t>(std::clamp(j["seed"].AsNumber(1.0), 0.0, 4294967295.0));
+                if (const Value& b = j["bed"]; b.IsObject())
+                {
+                    auto bed = std::make_shared<RiverBed>();
+                    bed->course = std::strtoull(b["course"].AsString().c_str(), nullptr, 16);
+                    const Value& terrains = b["terrains"];
+                    for (size_t i = 0; i < terrains.Size(); ++i)
+                    {
+                        const Value& t = terrains.At(i);
+                        RiverBed::Dug d;
+                        d.terrain = std::strtoull(t["terrain"].AsString().c_str(), nullptr, 16);
+                        d.samples = FromBase64<uint32_t>(t["samples"].AsString());
+                        d.change = FromBase64<float>(t["change"].AsString());
+                        if (d.samples.size() == d.change.size() && std::all_of(d.change.begin(), d.change.end(), [](float c) { return std::isfinite(c); }))
+                            bed->terrains.push_back(std::move(d));
+                    }
+                    r.bed = std::move(bed);
+                }
+                return r;
+            }
+
             std::string Describe(const std::string& name, Uuid id) { return "'" + name + "' (" + id.ToString() + ")"; }
 
             // ================================================================ saving
@@ -141,6 +270,7 @@ namespace DXEngine
                     Value o = Value::MakeObject();
                     o.Set("kind", static_cast<double>(i)).Set("spacing", r.spacing).Set("minScale", r.minScale).Set("maxScale", r.maxScale);
                     o.Set("maxSlope", r.maxSlope).Set("viewDistance", r.viewDistance).Set("castsShadows", r.castsShadows);
+                    if (!r.model.empty()) o.Set("model", r.model);
                     list.Push(std::move(o));
                 }
                 return list;
@@ -310,20 +440,36 @@ namespace DXEngine
                     o.Set("terrain", std::move(t));
                 }
 
+                // a body of water: its look and its shape; the mesh and materials are built from them and the ground
+                const WaterComponent* water = e.TryGet<WaterComponent>();
+                if (water)
+                {
+                    Value w = Value::MakeObject();
+                    w.Set("deep", Floats(&water->deepColor.x, 3)).Set("shallow", Floats(&water->shallowColor.x, 3));
+                    for (const auto& field : kWaterFields) w.Set(field.key, water->*field.field);
+                    o.Set("water", std::move(w));
+                }
+                if (const RiverComponent* river = e.TryGet<RiverComponent>()) o.Set("river", RiverToJson(*river));
+                if (e.Has<LakeComponent>()) o.Set("lake", true);
+                if (const SeaComponent* sea = e.TryGet<SeaComponent>()) { Value s = Value::MakeObject(); s.Set("reach", sea->reach); o.Set("sea", std::move(s)); }
+
                 if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>())
                 {
                     const bool terrainMesh = terrain && !r->mesh;           // a terrain's renderer has no mesh: its chunks are drawn
-                    const std::string meshName = r->mesh && !terrainMesh ? ctx.bridge.NameMesh(*r->mesh) : std::string();
-                    if (meshName.empty() && !terrainMesh)
+                    const bool waterMesh = water != nullptr;                // built from the "water" above
+                    const std::string meshName = r->mesh && !terrainMesh && !waterMesh ? ctx.bridge.NameMesh(*r->mesh) : std::string();
+                    if (meshName.empty() && !terrainMesh && !waterMesh)
                         ctx.warnings.push_back(std::string(r->mesh ? "the mesh of " : "the mesh renderer of ") + who + (r->mesh ? " has no name a file can use" : " has no mesh") + ": it was not saved");
                     else
                     {
                         Value rj = Value::MakeObject();
-                        if (terrainMesh) rj.Set("terrainMesh", true);        // the mesh the terrain above builds, not one with a name
-                        else             rj.Set("mesh", meshName);
+                        if (terrainMesh)    rj.Set("terrainMesh", true);     // the mesh the terrain above builds, not one with a name
+                        else if (waterMesh) rj.Set("waterMesh", true);    // (and its materials are generated)
+                        else                rj.Set("mesh", meshName);
                         Value materials = Value::MakeArray();
                         for (const auto& m : r->materials)
                         {
+                            if (waterMesh) break;
                             if (!m) { materials.Push(Value()); continue; }          // "the mesh's own material"
                             const std::string ref = ctx.bridge.NameMaterial(*m);
                             Value entry = Value::MakeObject();
@@ -449,6 +595,7 @@ namespace DXEngine
                     r.minScale = j["minScale"].AsFloat(r.minScale);             r.maxScale = j["maxScale"].AsFloat(r.maxScale);
                     r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);             r.viewDistance = j["viewDistance"].AsFloat(r.viewDistance);
                     r.castsShadows = j["castsShadows"].AsBool(r.castsShadows);
+                    r.model = j["model"].AsString();
                     r.Sanitize();
                 }
             }
@@ -660,21 +807,61 @@ namespace DXEngine
                         t.splatTextures = built.splatTextures;
                         t.foliage = built.foliage;
                         t.foliageModels = built.foliageModels;
+                        for (uint32_t k = 0; k < kFoliageKinds; ++k)
+                        {
+                            const std::string& path = t.foliageRules[k].model;
+                            if (path.empty()) continue;
+                            if (const std::shared_ptr<ModelAsset> asset = ctx.bridge.ResolveModel(path))
+                                t.ownModels[k] = FoliageModelFrom(*asset, static_cast<FoliageKind>(k));
+                            if (!t.ownModels[k]) ctx.warnings.push_back(who + ": the model '" + path + "' could not be scattered, the built-in one is used");
+                        }
                         terrainBuilt = true;
                         e.Add<TerrainComponent>(std::move(t));
                     }
                 }
+
+                // ---- water
+                if (j["water"].IsObject())
+                {
+                    const Value& w = j["water"];
+                    const std::string old = w["kind"].AsString();           // the earlier form: the kind and its numbers in one
+                    WaterComponent body = TerrainWater::LookNamed(old == "river" ? "River" : old == "lake" ? "Lake" : "Sea");
+                    ReadFloats(w["deep"], &body.deepColor.x, 3);
+                    ReadFloats(w["shallow"], &body.shallowColor.x, 3);
+                    for (const auto& field : kWaterFields)
+                        if (float v = 0.0f; ReadFloat(w[field.key], v)) body.*field.field = std::clamp(v, field.lowest, field.highest);
+                    e.Add<WaterComponent>(std::move(body));
+                    if (old == "sea") e.Add<SeaComponent>(SeaComponent{ std::clamp(w["reach"].AsFloat(), 0.0f, 100000.0f) });
+                    else if (old == "lake") e.Add<LakeComponent>();
+                    else if (old == "river")
+                    {
+                        RiverComponent river;
+                        river.width = std::clamp(w["width"].AsFloat(8.0f), 1.0f, 200.0f);
+                        river.meander = 0.0f;
+                        river.carve = false;                                // its bed is dug already
+                        const Value& path = w["path"];                      // x, y, z of one point after another
+                        const size_t n = path.Size() / 3, every = std::max<size_t>(1, n / 24);
+                        for (size_t i = 0; i < n; i += every)
+                            river.points.push_back({ path.At(i * 3).AsFloat(), path.At(i * 3 + 2).AsFloat(), 1.0f });
+                        if (n > 1 && (n - 1) % every != 0) river.points.push_back({ path.At(n * 3 - 3).AsFloat(), path.At(n * 3 - 1).AsFloat(), 1.0f });
+                        e.Add<RiverComponent>(std::move(river));
+                    }
+                }
+                if (j["river"].IsObject()) e.Add<RiverComponent>(RiverFromJson(j["river"]));
+                if (j["lake"].AsBool()) e.Add<LakeComponent>();
+                if (j["sea"].IsObject()) e.Add<SeaComponent>(SeaComponent{ std::clamp(j["sea"]["reach"].AsFloat(), 0.0f, 100000.0f) });
 
                 // ---- mesh renderer
                 if (j["meshRenderer"].IsObject())
                 {
                     const Value& rj = j["meshRenderer"];
                     const bool drawsTerrain = rj["terrainMesh"].AsBool();
+                    const bool drawsWater = rj["waterMesh"].AsBool() && j["water"].IsObject();
                     const std::string meshName = rj["mesh"].AsString();
-                    std::shared_ptr<Mesh> mesh = drawsTerrain ? nullptr
+                    std::shared_ptr<Mesh> mesh = drawsTerrain || drawsWater ? nullptr      // (water's is built by WaterBodies)
                               : ctx.Cached(ctx.meshes, ctx.triedMeshes, meshName, [&](const std::string& n) { return ctx.bridge.ResolveMesh(n); });
                     if (drawsTerrain && !terrainBuilt) ctx.warnings.push_back(who + ": the terrain it draws is not there, it has no mesh renderer");
-                    else if (!drawsTerrain && !mesh) ctx.warnings.push_back(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
+                    else if (!drawsTerrain && !drawsWater && !mesh) ctx.warnings.push_back(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
                     else
                     {
                         MeshRendererComponent r;

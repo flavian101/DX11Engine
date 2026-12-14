@@ -323,7 +323,9 @@ namespace DXEngine
             for (uint32_t kind = 0; kind < kFoliageKinds; ++kind)
             {
                 const FoliageRule& rule = terrain.foliageRules[kind];
-                const float reach = terrain.foliageModels->radius[kind] * rule.maxScale;
+                const FoliageModel* own = terrain.ownModels[kind].get();
+                const std::vector<FoliagePart>& parts = own ? own->parts : terrain.foliageModels->kinds[kind];
+                const float reach = (own ? own->radius : terrain.foliageModels->radius[kind]) * rule.maxScale;
                 const uint32_t first = static_cast<uint32_t>(out.instances.size());
                 float nearest = rule.viewDistance;
                 for (const auto& [key, cell] : placed->cells)
@@ -349,16 +351,29 @@ namespace DXEngine
 
                 const uint32_t count = static_cast<uint32_t>(out.instances.size()) - first;
                 if (count == 0) continue;
-                for (const FoliagePart& part : terrain.foliageModels->kinds[kind])
+                for (const FoliagePart& part : parts)
                 {
+                    uint32_t from = first;
+                    if (part.moved)                              // a part off the model's middle: matrices of its own
+                    {
+                        from = static_cast<uint32_t>(out.instances.size());
+                        const XMMATRIX local = XMLoadFloat4x4(&part.local);
+                        for (uint32_t i = 0; i < count; ++i)
+                        {
+                            InstanceGPU instance;
+                            XMStoreFloat4x4(&instance.world, XMMatrixMultiply(local, XMLoadFloat4x4(&out.instances[first + i].world)));
+                            out.instances.push_back(instance);
+                        }
+                    }
                     DrawItem item;
                     item.mesh             = part.mesh;
                     item.material         = part.material;
-                    item.firstInstance    = first;
+                    item.submeshIndex     = part.submesh;
+                    item.firstInstance    = from;
                     item.instanceCount    = count;
                     item.distanceToCamera = nearest;
                     item.receivesShadows  = renderer.receivesShadows;
-                    out.opaque.push_back(std::move(item));
+                    (part.material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
                 }
             }
         }
@@ -447,7 +462,9 @@ namespace DXEngine
             {
                 const FoliageRule& rule = terrain.foliageRules[kind];
                 if (!rule.castsShadows) continue;
-                const float radius = terrain.foliageModels->radius[kind];
+                const FoliageModel* own = terrain.ownModels[kind].get();
+                const std::vector<FoliagePart>& parts = own ? own->parts : terrain.foliageModels->kinds[kind];
+                const float radius = own ? own->radius : terrain.foliageModels->radius[kind];
                 for (const auto& [key, cell] : placed->cells)
                 {
                     if (cell.matrices[kind].empty()) continue;
@@ -458,11 +475,14 @@ namespace DXEngine
                         XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
                         const XMFLOAT4X4& m = c.caster.world;
                         c.sphere = DirectX::BoundingSphere(XMFLOAT3(m._41, m._42, m._43), radius * AxisLength(m._11, m._12, m._13) * m_Config.boundsMargin);
-                        for (const FoliagePart& part : terrain.foliageModels->kinds[kind])
+                        const XMFLOAT4X4 foot = c.caster.world;
+                        for (const FoliagePart& part : parts)
                         {
+                            if (part.moved) XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&part.local), XMLoadFloat4x4(&foot)));
+                            else            c.caster.world = foot;
                             c.caster.mesh         = part.mesh.get();
                             c.caster.material     = part.material.get();
-                            c.caster.submeshIndex = 0;
+                            c.caster.submeshIndex = part.submesh;
                             c.caster.boneMatrices = nullptr;
                             c.cull                = static_cast<int>(part.material->GetCullMode());
                             c.cutout              = c.caster.CutoutMaterial();

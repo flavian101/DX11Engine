@@ -177,19 +177,6 @@ namespace DXEngine
             return widest;
         }
 
-        // The ground of 'terrain' is different now: its meshes, its next revision, and its paint when that follows the rules.
-        void Publish(Scene& scene, Entity entity, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device)
-        {
-            TerrainComponent& terrain = entity.Get<TerrainComponent>();
-            TerrainSettings& s = terrain.settings;
-            TerrainEditing::RebuildChunks(terrain, changed, device);
-            TerrainBuilder::BuildLods(terrain.chunks, *terrain.heightfield, s.uvRepeat, device);
-            TerrainDataStore& store = TerrainDataStore::Instance();
-            s.revision = store.NextRevision(s.dataId);
-            store.Put(s.dataId, s.revision, *terrain.heightfield, terrain.splat.get(), terrain.foliage.get());
-            if (TerrainRules::Any(terrain.rules) && TerrainEditing::PaintFollowsRules(terrain))
-                TerrainEditing::ApplyRules(scene, entity, device, true);
-        }
     }
 
     namespace TerrainStitch
@@ -295,7 +282,7 @@ namespace DXEngine
             for (size_t i = 0; i < count; ++i)
                 if (!changed[i].empty())
                 {
-                    Publish(scene, all[i].entity, changed[i], device);
+                    TerrainEditing::Publish(scene, all[i].entity, changed[i], device);
                     ++moved;
                 }
             return moved;
@@ -370,6 +357,7 @@ namespace DXEngine
                 material->CopyValuesFrom(*look->materials[0]);
             const TerrainLayerRules rules = source.terrain->rules;
             const FoliageRules foliageRules = source.terrain->foliageRules;
+            const auto ownModels = source.terrain->ownModels;
             const std::string biome = source.terrain->biome;
 
             Entity made = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, material);      // (adds components: 'source.terrain' may move)
@@ -377,6 +365,7 @@ namespace DXEngine
             made.Get<MeshRendererComponent>().castsShadows = shadows;
             made.Get<TerrainComponent>().rules = rules;
             made.Get<TerrainComponent>().foliageRules = foliageRules;
+            made.Get<TerrainComponent>().ownModels = ownModels;
             made.Get<TerrainComponent>().biome = biome;
             const Heightfield& shape = *made.Get<TerrainComponent>().heightfield;
             made.Get<TransformComponent>().position = { wanted.x0 + shape.Width() * 0.5f, source.y, wanted.z0 + shape.Depth() * 0.5f };
@@ -412,7 +401,7 @@ namespace DXEngine
                     Place(n.entity, other);
                     Bend(ground, target, other, Between(other, target), fade);
                 }
-            Publish(scene, made, SampleRect{ 0, 0, static_cast<uint32_t>(target.columns - 1), static_cast<uint32_t>(target.rows - 1) }, device);
+            TerrainEditing::Publish(scene, made, SampleRect{ 0, 0, static_cast<uint32_t>(target.columns - 1), static_cast<uint32_t>(target.rows - 1) }, device);
             return made;
         }
     }

@@ -22,12 +22,41 @@
 #include "common.hlsli"
 #include "surface.hlsli"
 
+// A layer with a flat colour is not one flat sheet of it: patches a repeat ('tile') across and finer ones, a little lighter and
+// darker (hardly at all on bright ones: snow stays smooth). 'p' is in repeats; detail smaller than a pixel fades out.
+float MottleValue(float2 q)
+{
+    const int2 i = int2(floor(q));
+    float2 t = frac(q);
+    t = t * t * (3.0 - 2.0 * t);
+    float4 v;
+    [unroll]
+    for (int k = 0; k < 4; ++k)
+    {
+        const int2 c = i + int2(k & 1, k >> 1);
+        uint h = asuint(c.x) * 0x8da6b343u + asuint(c.y) * 0xd8163841u;
+        h = (h ^ (h >> 13)) * 0x5bd1e995u;
+        v[k] = (h ^ (h >> 15)) * (1.0 / 4294967295.0);
+    }
+    return lerp(lerp(v.x, v.y, t.x), lerp(v.z, v.w, t.x), t.y);
+}
+
+float3 Mottled(float3 color, float2 p, float2 dx, float2 dy)
+{
+    const float pixel = max(length(dx), length(dy));
+    float m = (MottleValue(p * 0.23) - 0.5) * saturate(2.0 - pixel)
+            + (MottleValue(p * 1.3 + 17.0) - 0.5) * 0.7 * saturate(1.5 - pixel * 3.0)
+            + (MottleValue(p * 6.1 + 41.0) - 0.5) * 0.45 * saturate(1.5 - pixel * 14.0);
+    const float brightness = dot(color, float3(0.2126, 0.7152, 0.0722));
+    return color * (1.0 + lerp(0.4, 0.06, saturate(brightness * 1.8)) * m);
+}
+
 float3 LayerColor0(float2 p, float2 dx, float2 dy)
 {
 #if HAS_TERRAIN_ALBEDO_0
     return terrainAlbedo0.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[0].rgb;
+    return Mottled(terrainColor[0].rgb, p, dx, dy);
 #endif
 }
 
@@ -48,7 +77,7 @@ float3 LayerColor1(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_1
     return terrainAlbedo1.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[1].rgb;
+    return Mottled(terrainColor[1].rgb, p, dx, dy);
 #endif
 }
 
@@ -69,7 +98,7 @@ float3 LayerColor2(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_2
     return terrainAlbedo2.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[2].rgb;
+    return Mottled(terrainColor[2].rgb, p, dx, dy);
 #endif
 }
 
@@ -90,7 +119,7 @@ float3 LayerColor3(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_3
     return terrainAlbedo3.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[3].rgb;
+    return Mottled(terrainColor[3].rgb, p, dx, dy);
 #endif
 }
 
@@ -111,7 +140,7 @@ float3 LayerColor4(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_4
     return terrainAlbedo4.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[4].rgb;
+    return Mottled(terrainColor[4].rgb, p, dx, dy);
 #endif
 }
 
@@ -132,7 +161,7 @@ float3 LayerColor5(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_5
     return terrainAlbedo5.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[5].rgb;
+    return Mottled(terrainColor[5].rgb, p, dx, dy);
 #endif
 }
 
@@ -153,7 +182,7 @@ float3 LayerColor6(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_6
     return terrainAlbedo6.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[6].rgb;
+    return Mottled(terrainColor[6].rgb, p, dx, dy);
 #endif
 }
 
@@ -174,7 +203,7 @@ float3 LayerColor7(float2 p, float2 dx, float2 dy)
 #if HAS_TERRAIN_ALBEDO_7
     return terrainAlbedo7.SampleGrad(standardSampler, p, dx, dy).rgb;
 #else
-    return terrainColor[7].rgb;
+    return Mottled(terrainColor[7].rgb, p, dx, dy);
 #endif
 }
 

@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace DXEngine
 {
@@ -56,6 +57,8 @@ namespace DXEngine
         // Builds the ground and the mesh of a terrain the way a scene load does (the editor sets it: it goes through the same
         // asset bridge, so a heightmap path means the same thing here and in a saved scene). Empty until the editor is running.
         std::function<TerrainBuild(const TerrainSettings&)> buildTerrain;
+        // A model file (as the project stores paths) as an asset, imported when it is not yet; for scattering your own.
+        std::function<std::shared_ptr<ModelAsset>(const std::string&)> loadModel;
 
         // The terrain sculpt tools: while 'active' a left drag over the selected terrain in the viewport sculpts it (instead of selecting)
         // and the viewport draws the brush on the ground. The Terrain Tools panel edits it, the viewport reads it.
@@ -78,6 +81,16 @@ namespace DXEngine
             bool erase = false;
             bool stroking = false;          // the left button is down on the ground with a brush (written by the viewport)
         } terrainTools;
+
+        // What the mouse does to water in the viewport (WaterViewportTool). A tool of its own: no terrain has to be selected.
+        struct WaterToolState
+        {
+            enum class Mode : uint8_t { None, EditRiver, PlaceLake };
+            Mode mode = Mode::None;
+            int point = -1;                 // the chosen point of the selected river's course
+            bool dragging = false;
+            float lakeDepth = 3.0f;         // metres of water over the clicked place
+        } waterTools;
 
         // The folder asset paths are stored relative to (the editor's project root); the heightmap picker needs it.
         std::string projectRoot;

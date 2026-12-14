@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "Editor.h"
+#include "scene/TerrainWater.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "EditorChrome.h"
 #include "ImGuiLayer.h"
@@ -165,6 +166,7 @@ namespace DXEngine
     {
         if (!m_Ctx.scene || !m_Ctx.editsPending) return;
         m_Ctx.editsPending = false;
+        TerrainWater::DigChanged(*m_Ctx.scene, m_Ctx.device);     // rivers whose course changed: part of this step
         if (!m_History.IsActive()) { StartHistory(); return; }      // refused earlier: the scene may be writable now
 
         const UndoHistory::Outcome r = m_History.Record(*m_Ctx.scene, *MakeBridge());
@@ -403,6 +405,7 @@ namespace DXEngine
             // terrain is built through the same bridge a scene load uses, so a heightmap path means the same thing in both
             m_Ctx.projectRoot = ProjectRoot();
             m_Ctx.buildTerrain = [this](const TerrainSettings& settings) { return MakeBridge()->BuildTerrain(settings); };
+            m_Ctx.loadModel = [this](const std::string& path) { return MakeBridge()->ResolveModel(path); };
         }
 
         if (!m_HistoryStarted) StartHistory();              // first frame, or the scene was replaced by New / Open
@@ -521,7 +524,7 @@ namespace DXEngine
             }
             if (ImGui::MenuItem("Delete", "Del", false, hasSelection && scene))
             {
-                SceneEditing::DestroyEntities(*scene, m_Ctx.selection.All());
+                SceneEditing::DestroyEntities(*scene, m_Ctx.selection.All(), m_Ctx.device);
                 m_Ctx.MarkEdited();
             }
             ImGui::Separator();

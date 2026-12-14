@@ -10,6 +10,7 @@
 
 namespace DXEngine
 {
+    class ModelAsset;
     class Material;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
@@ -70,8 +71,16 @@ namespace DXEngine
         // height are scaled to, so that their bands lie at the same level on both sides of a join.
         void HeightRange(Scene& scene, Entity terrain, float& lowest, float& highest);
 
+        // Scatter 'asset' (imported from 'path') as this kind of plant from now on, what is there already included; an empty path
+        // goes back to the built-in one. False, and nothing changed, when the model has nothing that can be scattered.
+        bool SetFoliageModel(Entity terrain, FoliageKind kind, const std::string& path, const ModelAsset* asset);
+
         // Takes every rock or plant of one kind off the terrain, as one new revision. False when there was none.
         bool ClearFoliage(Entity terrain, FoliageKind kind);
+
+        // The ground of 'terrain' changed inside 'changed' by other means than a brush stroke: its meshes, its next revision (one
+        // undo step) and its paint, where that follows the rules.
+        void Publish(Scene& scene, Entity terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
         uint32_t LayerCount(const Material& material);

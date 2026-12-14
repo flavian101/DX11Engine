@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "EditorContext.h"
+#include "WaterViewportTool.h"
+#include "scene/TerrainWater.h"
 #include "SceneEditing.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
@@ -51,13 +53,35 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "Sphere")) place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Sphere, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Plane"))  place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Plane, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Terrain")) place(SceneEditing::CreateTerrain(scene, ctx.device, parent));
-        if (IconItem(Icon::Mesh, pal.kindMesh, "Water"))
-            if (Entity water = SceneEditing::CreateWater(scene, ctx.device, parent); water.IsValid())
-            {
-                ctx.MarkEdited();                       // not place(): water puts itself where the terrain is
-                ctx.selection.Set(water);
-                ctx.revealSelection = true;
-            }
+        ImGui::EndDisabled();
+
+        // water: each kind is its own entity, built from the ground (rivers and lakes are shaped in the viewport)
+        ImGui::SeparatorText("Water");
+        ImGui::BeginDisabled(!ctx.device);
+        const auto made = [&](Entity water)
+        {
+            if (!water.IsValid()) return false;
+            ctx.MarkEdited();                       // not place(): water puts itself where it belongs
+            ctx.selection.Set(water);
+            ctx.revealSelection = true;
+            return true;
+        };
+        if (IconItem(Icon::Mesh, pal.kindMesh, "River"))
+        {
+            DirectX::XMFLOAT3 at = ctx.SpawnPoint();
+            TerrainWater::GroundAt(scene, at.x, at.z, at.y);
+            Entity river = TerrainWater::CreateRiver(scene, {}, ctx.device);
+            river.Get<TransformComponent>().position = at;
+            river.Get<TransformComponent>().MarkDirty();
+            if (made(river)) WaterViewportTool::EditCourse(ctx);
+        }
+        if (IconItem(Icon::Mesh, pal.kindMesh, "Lake or pond"))
+        {
+            if (!scene.Registry().view<TerrainComponent>().empty()) WaterViewportTool::PlaceLake(ctx);
+            else made(SceneEditing::CreateWater(scene, ctx.device, parent));
+        }
+        if (IconItem(Icon::Mesh, pal.kindMesh, "Sea")) made(SceneEditing::CreateWater(scene, ctx.device, parent));
+        if (IconItem(Icon::Mesh, pal.kindMesh, "Ocean")) made(SceneEditing::CreateOcean(scene, ctx.device));
         ImGui::EndDisabled();
 
         ImGui::SeparatorText("Light");

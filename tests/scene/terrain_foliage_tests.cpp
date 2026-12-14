@@ -1,18 +1,22 @@
 // Foliage: rocks and plants scattered over a terrain with a brush. The brush fills to the spacing and no further, keeps off steep
 // ground, a stroke is one version of the terrain's data, what stands on the ground follows it when it is sculpted, the .terrain
 // file keeps it, and the renderer is handed one instanced draw per model part. No GPU, no window.
+#include "assets/EngineAssetBridge.h"
+#include "assets/model/ModelAsset.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "scene/FoliageModels.h"
 #include "scene/Heightfield.h"
 #include "scene/SceneFactory.h"
+#include "scene/SceneSnapshot.h"
 #include "scene/TerrainBuilder.h"
 #include "scene/TerrainData.h"
 #include "scene/TerrainEditing.h"
 #include "scene/TransformSystem.h"
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <vector>
 
 using namespace DXEngine;
@@ -305,6 +309,112 @@ static void TestPlantsStayOutOfTheWaterAndAKindCanBeCleared()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+// A model of two cubes of 'size', standing well away from the file's origin
+static std::shared_ptr<ModelAsset> TwoCubes(float size)
+{
+    auto asset = std::make_shared<ModelAsset>();
+    ModelNode root;
+    asset->AddNode(root);
+    for (int i = 0; i < 2; ++i)
+    {
+        ModelNode node;
+        node.parent = 0;
+        node.position = { 10.0f * size, 5.0f * size + i * size, 0.0f };      // one cube on top of the other
+        const uint32_t at = asset->AddNode(node);
+        auto mesh = Mesh::CreateCube(nullptr, size);
+        mesh->SetMaterial(MaterialFactory::CreateLitMaterial("leaf"));
+        asset->AttachMesh(at, asset->AddMesh("cube", mesh));
+    }
+    return asset;
+}
+
+static void TestYourOwnModelIsScattered()
+{
+    const auto asset = TwoCubes(1.0f);
+    const auto model = FoliageModelFrom(*asset, FoliageKind::Rock);
+    CHECK(model && model->parts.size() == 2);
+    if (!model || model->parts.size() != 2) return;
+    CHECK(Near(model->height, 2.0f) && model->fitted == 1.0f);
+    // stood on its foot, in its own middle: the lower cube's centre half a metre up
+    CHECK(Near(model->parts[0].local._41, 0.0f) && Near(model->parts[0].local._42, 0.5f) && Near(model->parts[1].local._42, 1.5f));
+    CHECK(model->radius > 2.0f && model->radius < 2.3f);
+    const auto huge = FoliageModelFrom(*TwoCubes(100.0f), FoliageKind::Rock);      // a model in centimetres
+    CHECK(huge && huge->fitted < 0.01f && Near(huge->height, 0.75f));
+    CHECK(!FoliageModelFrom(ModelAsset(), FoliageKind::Rock));
+
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    TerrainEditing::ScatterStroke stroke(scene, ground, FoliageKind::Rock, Brush(12.0f), false, nullptr);
+    for (int i = 0; i < 30; ++i) stroke.Move(0.0f, 0.0f, 0.05f);
+    CHECK(stroke.Finish());
+    const uint32_t count = static_cast<uint32_t>(t.foliage->Count());
+
+    ModelAsset nothing;
+    CHECK(!TerrainEditing::SetFoliageModel(ground, FoliageKind::Rock, "empty.gltf", &nothing));
+    CHECK(t.foliageRules[0].model.empty() && !t.ownModels[0]);
+    CHECK(TerrainEditing::SetFoliageModel(ground, FoliageKind::Rock, "cubes.gltf", asset.get()));
+
+    ExtractionCamera above;
+    XMStoreFloat4x4(&above.view, XMMatrixLookAtLH(XMVectorSet(0, 60, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
+    XMStoreFloat4x4(&above.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
+    above.position = { 0, 60, 0 };
+    TransformSystem::Update(scene);
+    SceneExtraction extraction;
+    BatchQueue batches;
+    RenderStatistics stats;
+    extraction.Extract(scene, above, batches, stats);
+    size_t draws = 0;
+    for (const DrawItem& d : batches.opaque)
+        for (const auto& part : t.ownModels[0]->parts)
+            if (d.mesh == part.mesh)
+            {
+                ++draws;
+                CHECK(d.instanceCount == count && d.firstInstance + count <= batches.instances.size());
+                for (uint32_t i = 0; i < d.instanceCount; ++i)            // every one above the ground, at its part's height
+                    CHECK(batches.instances[d.firstInstance + i].world._42 > 0.2f);
+            }
+    CHECK(draws == 2);
+    std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
+    extraction.ExtractShadowCasters(scene, casters, bounds, &above);
+    CHECK(casters.size() == t.chunks.size() + 2u * count);
+
+    CHECK(TerrainEditing::SetFoliageModel(ground, FoliageKind::Rock, "", nullptr));      // and back
+    CHECK(!t.ownModels[0] && t.foliageRules[0].model.empty());
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
+// The scene keeps the model's path, and loading finds it again (in the library here: importing a file needs a GPU).
+static void TestYourOwnModelIsSavedWithTheScene()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    const std::string root = std::filesystem::current_path().generic_string();
+    const std::string file = root + "/models/two_cubes.gltf";
+    models.Add(file, TwoCubes(1.0f), 0.0);
+
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    EngineAssetBridge bridge(nullptr, models, importer, log, root);
+    const std::shared_ptr<ModelAsset> asset = bridge.ResolveModel(file);
+    CHECK(asset != nullptr);
+    if (!asset) return;
+    CHECK(TerrainEditing::SetFoliageModel(ground, FoliageKind::Bush, file, asset.get()));
+    ground.Get<TerrainComponent>().foliageRules[2].spacing = 3.0f;
+
+    SceneSnapshot saved;
+    CHECK(saved.Take(scene, bridge).ok);
+    CHECK(saved.Text().find("two_cubes.gltf") != std::string::npos);
+    const auto restored = saved.Restore(scene, bridge);
+    CHECK(restored.ok && restored.warnings.empty());
+    for (auto [id, t] : scene.Registry().view<TerrainComponent>().each())
+    {
+        CHECK(t.foliageRules[2].model == file && t.foliageRules[2].spacing == 3.0f);
+        CHECK(t.ownModels[2] && !t.ownModels[2]->parts.empty());
+    }
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -317,6 +427,8 @@ int main()
         { "foliage: what stands on the ground follows it",          TestWhatStandsOnTheGroundFollowsIt },
         { "foliage: the renderer gets instanced draws",             TestTheRendererGetsInstancedDraws },
         { "foliage: water and clearing a kind",                     TestPlantsStayOutOfTheWaterAndAKindCanBeCleared },
+        { "foliage: your own model is scattered",                   TestYourOwnModelIsScattered },
+        { "foliage: your own model is saved with the scene",        TestYourOwnModelIsSavedWithTheScene },
     };
     for (auto& t : tests)
     {

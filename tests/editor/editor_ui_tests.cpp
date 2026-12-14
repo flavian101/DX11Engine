@@ -28,6 +28,8 @@
 #include "editor/SceneEditing.h"
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
+#include "editor/WaterViewportTool.h"
+#include "scene/TerrainWater.h"
 #include "camera/Camera.h"
 #include "camera/CameraController.h"
 #include "input/Input.h"
@@ -1088,6 +1090,80 @@ static void TestViewportGizmoMovesAChildUnderATransformedParent()
     CHECK(ctx.editsPending);                                                   // a gizmo drag is an edit (one undo step, recorded when the drag ends)
 }
 
+// A river's course is placed, moved, added to and cut with the mouse; the points land where the mouse is.
+static void TestViewportRiverCourse()
+{
+    static NoInput noInput;
+    Input::Init(&noInput);
+
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    ctx.camera = std::make_shared<CameraController>();
+    ctx.camera->SetFollowWindowAspect(false);
+    TerrainSettings settings = TerrainEditing::FlatSettings(129, 129, 1.0f);
+    SceneFactory::CreateTerrain(scene, nullptr, "ground", settings, MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+    Entity river = TerrainWater::CreateRiver(scene, {}, nullptr);
+    ctx.selection.Set(river);
+    WaterViewportTool::EditCourse(ctx);
+
+    Camera& camera = *ctx.camera->GetCamera();
+    camera.SetPosition({ 0.0f, 60.0f, 40.0f });
+    camera.SetRotation({ -0.98f, 0.0f, 0.0f });
+    camera.Update(0.0f);
+
+    ViewportPanel panel;
+    bool open = true;
+    ImGuiIO& io = ImGui::GetIO();
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(100, 100));
+        ImGui::SetNextWindowSize(ImVec2(800, 500));
+        panel.OnImGui(ctx, &open);
+        TransformSystem::Update(scene);
+    };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const ViewportPanel::Rect img = panel.ImageRect();
+    const DirectX::XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
+    const auto screen = [&](float x, float y, float z)
+    {
+        DirectX::XMFLOAT2 s;
+        ViewportMath::ProjectToViewport({ x, y, z }, view, proj, img.width, img.height, s);
+        return ImVec2(img.x + s.x, img.y + s.y);
+    };
+    const auto move = [&](ImVec2 p) { io.AddMousePosEvent(p.x, p.y); Frame(draw); Frame(draw); };
+    const auto button = [&](bool down) { io.AddMouseButtonEvent(0, down); Frame(draw); };
+    const auto click = [&](ImVec2 p) { move(p); button(true); button(false); Frame(draw); };
+    const auto key = [&](ImGuiKey k) { io.AddKeyEvent(k, true); Frame(draw); io.AddKeyEvent(k, false); Frame(draw); };
+    const auto points = [&]() -> const std::vector<RiverPoint>& { return river.Get<RiverComponent>().points; };
+    const auto at = [&](size_t i, float x, float z)
+    {
+        const auto origin = river.Get<TransformComponent>().WorldPosition();
+        return i < points().size() && std::fabs(origin.x + points()[i].x - x) < 0.8f && std::fabs(origin.z + points()[i].z - z) < 0.8f;
+    };
+
+    click(screen(-15.0f, 0.0f, 0.0f));
+    click(screen(15.0f, 0.0f, 0.0f));
+    CHECK(points().size() == 2 && at(0, -15, 0) && at(1, 15, 0));
+    CHECK(ctx.waterTools.point == 1 && ctx.editsPending);
+
+    move(screen(-15.0f, 0.15f, 0.0f));                       // grab the first handle and drag it
+    button(true);
+    move(screen(-15.0f, 0.0f, 10.0f));
+    button(false);
+    CHECK(points().size() == 2 && ctx.waterTools.point == 0 && at(0, -15, 10) && at(1, 15, 0));
+
+    click(screen(20.0f, 0.0f, -12.0f));                      // the first point is selected: a new one goes before it
+    CHECK(points().size() == 3 && at(0, 20, -12));
+
+    click(screen(20.0f, 0.15f, -12.0f));                     // select it ...
+    CHECK(points().size() == 3 && ctx.waterTools.point == 0);
+    key(ImGuiKey_Delete);                                    // ... and Delete removes the point, not the river
+    CHECK(river.IsValid() && points().size() == 2 && at(0, -15, 10));
+    key(ImGuiKey_Escape);
+    CHECK(ctx.waterTools.mode == EditorContext::WaterToolState::Mode::None);
+}
+
 // ------------------------------------------------------------ the look
 static void TestThemeScaling()
 {
@@ -2114,6 +2190,7 @@ int main()
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
+        { "viewport: a river's course with the mouse",     TestViewportRiverCourse },
     };
     for (auto& t : tests)
     {

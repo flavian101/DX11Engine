@@ -58,6 +58,7 @@ void EditorLayer::OnUpdate(float dt)
 	TransformSystem::Update(m_Scene);                 // derive world matrices (only what changed); the renderer does not do it
 	// the slope at a joined edge looks into the neighbour
 	m_TerrainSeams.Update(m_Scene, Renderer::PrimaryDevice(), m_Editor.Context().terrainTools.stroking);
+	m_Water.Update(m_Scene, Renderer::PrimaryDevice(), m_Editor.Context().terrainTools.stroking);
 	ParticleSystem::Update(m_Scene, dt);              // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)

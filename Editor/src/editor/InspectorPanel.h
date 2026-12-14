@@ -23,6 +23,10 @@ namespace DXEngine
         void DrawParticleEmitter(EditorContext& ctx, Entity e);
         void DrawAnimator(Entity e);
         void DrawTerrain(Entity e, EditorContext& ctx);
+        void DrawWater(Entity e, EditorContext& ctx);
+        void DrawRiver(Entity e, EditorContext& ctx);
+        void DrawWaterLook(Entity e, EditorContext& ctx);
+        bool m_RemoveWater = false;
 
         TransformEditing::EulerCache m_Euler;
         Entity m_LastEntity;               // the entity the Euler cache belongs to

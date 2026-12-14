@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "FoliageModels.h"
+#include "assets/model/ModelAsset.h"
+#include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
@@ -154,6 +156,70 @@ namespace DXEngine
             material->SetRoughness(roughness);
             return material;
         }
+    }
+
+    std::shared_ptr<const FoliageModel> FoliageModelFrom(const ModelAsset& asset, FoliageKind kind)
+    {
+        // where each node stands in the model (parents come before their children)
+        std::vector<XMFLOAT4X4> nodes(asset.nodes.size());
+        for (size_t i = 0; i < asset.nodes.size(); ++i)
+        {
+            const ModelNode& n = asset.nodes[i];
+            XMMATRIX m = XMMatrixScaling(n.scale.x, n.scale.y, n.scale.z) * XMMatrixRotationQuaternion(XMLoadFloat4(&n.rotation))
+                       * XMMatrixTranslation(n.position.x, n.position.y, n.position.z);
+            if (n.parent >= 0 && static_cast<size_t>(n.parent) < i) m = m * XMLoadFloat4x4(&nodes[static_cast<size_t>(n.parent)]);
+            XMStoreFloat4x4(&nodes[i], m);
+        }
+
+        // the parts, and the box round all of them
+        auto model = std::make_shared<FoliageModel>();
+        std::vector<XMFLOAT3> corners;
+        for (size_t i = 0; i < asset.nodes.size(); ++i)
+            for (const uint32_t index : asset.nodes[i].meshes)
+            {
+                if (index >= asset.meshes.size() || asset.meshes[index].skinned || !asset.meshes[index].mesh) continue;
+                const std::shared_ptr<Mesh>& mesh = asset.meshes[index].mesh;
+                const size_t before = model->parts.size();
+                for (size_t sub = 0; sub < mesh->GetDrawnSubmeshCount(); ++sub)
+                    if (const std::shared_ptr<Material>& material = mesh->GetMaterial(sub))
+                        model->parts.push_back(FoliagePart{ mesh, material, static_cast<uint32_t>(sub), nodes[i], false });
+                if (model->parts.size() == before) continue;
+                const auto& box = mesh->GetBoundingBox();
+                for (int c = 0; c < 8; ++c)
+                {
+                    XMFLOAT3 p{ c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z };
+                    XMStoreFloat3(&p, XMVector3TransformCoord(XMLoadFloat3(&p), XMLoadFloat4x4(&nodes[i])));
+                    corners.push_back(p);
+                }
+            }
+        if (model->parts.empty()) return nullptr;
+
+        XMFLOAT3 lowest = corners.front(), highest = corners.front();
+        for (const XMFLOAT3& p : corners)
+        {
+            lowest = { std::min(lowest.x, p.x), std::min(lowest.y, p.y), std::min(lowest.z, p.z) };
+            highest = { std::max(highest.x, p.x), std::max(highest.y, p.y), std::max(highest.z, p.z) };
+        }
+        const float tall = std::max(highest.y - lowest.y, 1e-6f);
+
+        // a model in other units (a pine 900 units tall) is brought to the size of the one it replaces
+        static constexpr float kBuiltIn[kFoliageKinds] = { 0.75f, 5.0f, 0.85f, 0.5f };      // metres: rock, pine, bush, grass
+        const float usual = kBuiltIn[static_cast<uint32_t>(kind) % kFoliageKinds];
+        model->fitted = tall > usual * 8.0f || tall < usual / 8.0f ? usual / tall : 1.0f;
+        model->height = tall * model->fitted;
+
+        const XMMATRIX stand = XMMatrixTranslation(-0.5f * (lowest.x + highest.x), -lowest.y, -0.5f * (lowest.z + highest.z))
+                             * XMMatrixScaling(model->fitted, model->fitted, model->fitted);
+        for (FoliagePart& part : model->parts)
+        {
+            XMStoreFloat4x4(&part.local, XMLoadFloat4x4(&part.local) * stand);
+            const float* m = &part.local._11;
+            for (int k = 0; k < 16; ++k)
+                if (std::fabs(m[k] - (k % 5 == 0 ? 1.0f : 0.0f)) > 1e-5f) part.moved = true;
+        }
+        for (const XMFLOAT3& p : corners)
+            model->radius = std::max(model->radius, XMVectorGetX(XMVector3Length(XMVector3TransformCoord(XMLoadFloat3(&p), stand))));
+        return model;
     }
 
     std::shared_ptr<const FoliageModels> CreateFoliageModels(const std::shared_ptr<RHI::IGraphicsDevice>& device)

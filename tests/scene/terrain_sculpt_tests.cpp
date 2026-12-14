@@ -427,6 +427,67 @@ static void TestRaycastUsesTheDistanceParameterOfTheDirection()
     CHECK(Near(t1, 10.0f, 1e-2f) && Near(t2, 2.5f, 1e-2f));
 }
 
+static void TestRoughenBreaksUpASlope()
+{
+    Heightfield g(129, 129, 1.0f);
+    for (uint32_t r = 0; r < 129; ++r) for (uint32_t c = 0; c < 129; ++c) g.At(c, r) = 0.5f * float(c);
+    const Heightfield before = g;
+    TerrainBrush brush; brush.radius = 20.0f; brush.strength = 1.0f; brush.hardness = 1.0f; brush.detail = 10.0f;
+    Heightfield again = g;
+    TerrainSculpt::Stamp(g, TerrainTool::Roughen, brush, 0.0f, 0.0f, 1.0f, 0.0f);
+    TerrainSculpt::Stamp(again, TerrainTool::Roughen, brush, 0.0f, 0.0f, 1.0f, 0.0f);
+    float lowest = 0.0f, highest = 0.0f;
+    for (uint32_t c = 50; c < 79; ++c)
+    {
+        const float added = g.At(c, 64) - before.At(c, 64);
+        lowest = std::min(lowest, added); highest = std::max(highest, added);
+    }
+    CHECK(highest - lowest > 1.0f);                                            // ridges and hollows, not one lift
+    CHECK(g.SameIn(again, 0, 0, 128, 128));                                    // the same ground every time
+    CHECK(g.At(100, 64) == before.At(100, 64) && g.At(64, 100) == before.At(64, 100));    // outside the brush: as it was
+
+    // the ridges belong to the WORLD: a ground 40 m further along gets the same ones at the same places
+    Heightfield beside(129, 129, 1.0f);
+    for (uint32_t r = 0; r < 129; ++r) for (uint32_t c = 0; c < 129; ++c) beside.At(c, r) = 0.5f * float(c + 40);
+    TerrainSculpt::Stamp(beside, TerrainTool::Roughen, brush, -40.0f, 0.0f, 1.0f, 0.0f, 40.0f, 0.0f);
+    CHECK(Near(beside.At(24, 64), g.At(64, 64), 1e-4f));
+}
+
+static void TestErodeCutsGulliesIntoAHill()
+{
+    Heightfield g(129, 129, 1.0f);
+    for (uint32_t r = 0; r < 129; ++r)
+        for (uint32_t c = 0; c < 129; ++c)
+            g.At(c, r) = std::max(0.0f, 30.0f - std::hypot(float(c) - 64.0f, float(r) - 64.0f));      // a smooth cone
+    const Heightfield cone = g;
+    TerrainBrush brush; brush.radius = 45.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
+    Heightfield again = g;
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        TerrainSculpt::Stamp(g, TerrainTool::Erode, brush, 0.0f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, i);
+        TerrainSculpt::Stamp(again, TerrainTool::Erode, brush, 0.0f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, i);
+    }
+    CHECK(g.SameIn(again, 0, 0, 128, 128));
+
+    double before = 0.0, after = 0.0;
+    for (uint32_t r = 0; r < 129; ++r) for (uint32_t c = 0; c < 129; ++c) { before += cone.At(c, r); after += g.At(c, r); }
+    CHECK(after <= before * 1.001 && after > before * 0.8);                    // moved about, not made or thrown away
+
+    // round a circle on the flank the cone was level; now it goes up and down: gullies
+    float lowest = 1000.0f, highest = -1000.0f;
+    for (int i = 0; i < 180; ++i)
+    {
+        const float a = float(i) * 6.2831853f / 180.0f, h = g.HeightAt(18.0f * std::cos(a), 18.0f * std::sin(a));
+        lowest = std::min(lowest, h); highest = std::max(highest, h);
+    }
+    CHECK(highest - lowest > 1.0f);
+    CHECK(g.At(64, 0) == cone.At(64, 0) && g.At(5, 5) == cone.At(5, 5));       // outside the brush: as it was
+
+    Heightfield flat(65, 65, 1.0f);
+    TerrainSculpt::Stamp(flat, TerrainTool::Erode, brush, 0.0f, 0.0f, 1.0f, 0.0f);
+    CHECK(flat.SameIn(Heightfield(65, 65, 1.0f), 0, 0, 64, 64));               // rain on level ground moves nothing
+}
+
 int main()
 {
     std::printf("terrain_sculpt_tests\n");
@@ -447,6 +508,8 @@ int main()
     TestSmoothSoftensAPeakAndKeepsTheVolumeClose();
     TestSmoothDoesNotDependOnVisitOrder();
     TestFlattenPullsToTheStartHeight();
+    TestRoughenBreaksUpASlope();
+    TestErodeCutsGulliesIntoAHill();
     TestStrokeIsFrameRateIndependent();
     TestStrokeIsDeterministicAndStandingStillStamps();
     TestBrushClamp();

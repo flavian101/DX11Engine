@@ -413,7 +413,7 @@ namespace DXEngine
             }
         }
         if (m_PendingDelete)
-            SceneEditing::DestroyEntities(scene, ctx.selection.All());     // their descendants go with them; the selection reads as empty by itself
+            SceneEditing::DestroyEntities(scene, ctx.selection.All(), ctx.device);     // their descendants go with them; the selection reads as empty by itself
 
         m_PendingDelete = m_PendingDuplicate = false;
         m_PendingReparentChildren.clear();
