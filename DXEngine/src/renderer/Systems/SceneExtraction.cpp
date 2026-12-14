@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "SceneExtraction.h"
+#include "scene/FoliageModels.h"
+#include "scene/Heightfield.h"
 #include "scene/TerrainSplatGpu.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
@@ -113,9 +115,38 @@ namespace DXEngine
             }
             return *chosen;
         }
+
+        // The terrain's foliage placed on its ground: worked out once, then only for the tiles that changed. Null when it has none.
+        const FoliageCache* PlacedFoliage(TerrainComponent& terrain)
+        {
+            if (!terrain.foliage || terrain.foliage->Empty() || !terrain.foliageModels || !terrain.heightfield) return nullptr;
+            if (!terrain.foliageCache) terrain.foliageCache = std::make_shared<FoliageCache>();
+            terrain.foliageCache->Update(*terrain.foliage, *terrain.heightfield);
+            return terrain.foliageCache.get();
+        }
+
+        // The box around one tile of foliage, in the world: the tile and the heights under it, grown by how far a model reaches.
+        DirectX::BoundingBox FoliageBox(const FoliageMap::Key& key, const FoliageCache::Cell& cell, float reach, const XMFLOAT4X4& world)
+        {
+            const float half = FoliageMap::kTileSize * 0.5f;
+            DirectX::BoundingBox box(
+                XMFLOAT3(key.second * FoliageMap::kTileSize + half, (cell.minY + cell.maxY) * 0.5f, key.first * FoliageMap::kTileSize + half),
+                XMFLOAT3(half + reach, (cell.maxY - cell.minY) * 0.5f + reach, half + reach));
+            box.Transform(box, XMLoadFloat4x4(&world));
+            return box;
+        }
+
+        float DistanceTo(const DirectX::BoundingBox& box, const XMFLOAT3& p)
+        {
+            const float dx = std::max(std::fabs(p.x - box.Center.x) - box.Extents.x, 0.0f);
+            const float dy = std::max(std::fabs(p.y - box.Center.y) - box.Extents.y, 0.0f);
+            const float dz = std::max(std::fabs(p.z - box.Center.z) - box.Extents.z, 0.0f);
+            return std::sqrt(dx * dx + dy * dy + dz * dz);
+        }
     }
 
     BoundingFrustum SceneExtraction::BuildFrustum
+
 (const ExtractionCamera& camera)
     {
         BoundingFrustum frustum;
@@ -280,6 +311,57 @@ namespace DXEngine
             out.transparent.push_back(makeItem(c, 1));
             out.instances.push_back(InstanceGPU{ c.world });
         }
+
+        // ---- foliage: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each kind one
+        // instanced draw per part of its model (a pine's trunk and its needles draw the same instances).
+        for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+        {
+            if (!renderer.visible || renderer.mesh) continue;
+            const FoliageCache* placed = PlacedFoliage(terrain);
+            if (!placed) continue;
+            const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+            for (uint32_t kind = 0; kind < kFoliageKinds; ++kind)
+            {
+                const FoliageRule& rule = terrain.foliageRules[kind];
+                const float reach = terrain.foliageModels->radius[kind] * rule.maxScale;
+                const uint32_t first = static_cast<uint32_t>(out.instances.size());
+                float nearest = rule.viewDistance;
+                for (const auto& [key, cell] : placed->cells)
+                {
+                    const std::vector<XMFLOAT4X4>& matrices = cell.matrices[kind];
+                    if (matrices.empty()) continue;
+                    stats.objectsSubmitted += static_cast<uint32_t>(matrices.size());
+                    const DirectX::BoundingBox box = FoliageBox(key, cell, reach, transform.world);
+                    const float distance = DistanceTo(box, camera.position);
+                    if (distance > rule.viewDistance || (m_Config.frustumCulling && frustum.Contains(box) == DISJOINT))
+                    {
+                        stats.objectsCulled += static_cast<uint32_t>(matrices.size());
+                        continue;
+                    }
+                    nearest = std::min(nearest, distance);
+                    for (const XMFLOAT4X4& local : matrices)
+                    {
+                        InstanceGPU instance;
+                        XMStoreFloat4x4(&instance.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
+                        out.instances.push_back(instance);
+                    }
+                }
+
+                const uint32_t count = static_cast<uint32_t>(out.instances.size()) - first;
+                if (count == 0) continue;
+                for (const FoliagePart& part : terrain.foliageModels->kinds[kind])
+                {
+                    DrawItem item;
+                    item.mesh             = part.mesh;
+                    item.material         = part.material;
+                    item.firstInstance    = first;
+                    item.instanceCount    = count;
+                    item.distanceToCamera = nearest;
+                    item.receivesShadows  = renderer.receivesShadows;
+                    out.opaque.push_back(std::move(item));
+                }
+            }
+        }
     }
 
     void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
@@ -350,6 +432,45 @@ namespace DXEngine
                 c.cutout              = c.caster.CutoutMaterial();
                 c.order               = static_cast<uint32_t>(m_CasterScratch.size());
                 m_CasterScratch.push_back(c);
+            }
+        }
+
+        // foliage: each instance of a kind that casts is a caster of its own (the planner merges neighbours in this list into instanced
+        // draws again, per shadow view), out to the distance it is drawn at
+        for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
+        {
+            if (!renderer.visible || !renderer.castsShadows || renderer.mesh) continue;
+            const FoliageCache* placed = PlacedFoliage(terrain);
+            if (!placed) continue;
+            const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+            for (uint32_t kind = 0; kind < kFoliageKinds; ++kind)
+            {
+                const FoliageRule& rule = terrain.foliageRules[kind];
+                if (!rule.castsShadows) continue;
+                const float radius = terrain.foliageModels->radius[kind];
+                for (const auto& [key, cell] : placed->cells)
+                {
+                    if (cell.matrices[kind].empty()) continue;
+                    if (camera && DistanceTo(FoliageBox(key, cell, radius * rule.maxScale, transform.world), camera->position) > rule.viewDistance) continue;
+                    for (const XMFLOAT4X4& local : cell.matrices[kind])
+                    {
+                        CasterCandidate c;
+                        XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
+                        const XMFLOAT4X4& m = c.caster.world;
+                        c.sphere = DirectX::BoundingSphere(XMFLOAT3(m._41, m._42, m._43), radius * AxisLength(m._11, m._12, m._13) * m_Config.boundsMargin);
+                        for (const FoliagePart& part : terrain.foliageModels->kinds[kind])
+                        {
+                            c.caster.mesh         = part.mesh.get();
+                            c.caster.material     = part.material.get();
+                            c.caster.submeshIndex = 0;
+                            c.caster.boneMatrices = nullptr;
+                            c.cull                = static_cast<int>(part.material->GetCullMode());
+                            c.cutout              = c.caster.CutoutMaterial();
+                            c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                            m_CasterScratch.push_back(c);
+                        }
+                    }
+                }
             }
         }
 

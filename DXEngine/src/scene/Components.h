@@ -12,6 +12,7 @@
 // ============================================================================
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
+#include "scene/TerrainFoliage.h"
 #include "scene/TerrainRules.h"
 #include "scene/TerrainSettings.h"
 #include <DirectXMath.h>
@@ -30,6 +31,7 @@ namespace DXEngine
     class Mesh;       // only forward-declared: the scene core has no GPU dependency
     class Material;
     class Heightfield;
+    struct FoliageModels;
 
     struct NameComponent
     {
@@ -279,6 +281,12 @@ namespace DXEngine
         TerrainLayerRules rules{};
         // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
         bool paintFromRules = false;
+        // Rocks and plants scattered with the foliage brush (null = none), how the brush places each kind, and what draws them: the matrices
+        // (worked out from the map and the ground) and the four models. Shared with a duplicate and copied before the first stroke.
+        std::shared_ptr<FoliageMap> foliage;
+        FoliageRules foliageRules = DefaultFoliageRules();
+        std::shared_ptr<FoliageCache> foliageCache;
+        std::shared_ptr<const FoliageModels> foliageModels;
     };
 
     // ------------------------------------------------------------------

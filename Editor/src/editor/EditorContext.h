@@ -69,6 +69,11 @@ namespace DXEngine
             bool painting = false;
             uint32_t layer = 0;
             uint32_t layers = 1;
+            // The sixth tool: the brush scatters rocks or plants ('foliage' says which), or takes them away with 'erase' (or Shift).
+            // Never on together with 'painting'.
+            bool scattering = false;
+            FoliageKind foliage = FoliageKind::Grass;
+            bool erase = false;
         } terrainTools;
 
         // The folder asset paths are stored relative to (the editor's project root); the heightmap picker needs it.

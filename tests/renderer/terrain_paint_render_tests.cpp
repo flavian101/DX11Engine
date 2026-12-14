@@ -175,6 +175,49 @@ int main()
         CHECK(Difference(draw(kOutside), grassOutside) < 8);
     }
 
+    // foliage: rocks scattered under the camera are in the picture, come back from the play session, and undo takes them away
+    {
+        Entity ground;
+        for (auto [id, component] : scene.Registry().view<TerrainComponent>().each()) ground = scene.Wrap(id);
+        ModelLibrary models;
+        ModelImporter importer;
+        Assets::ImportLog log;
+        const std::string root = std::filesystem::current_path().generic_string();
+        SceneSnapshot before;
+        EngineAssetBridge take(device, models, importer, log, root);
+        CHECK(before.Take(scene, take).ok);
+
+        const Pixel bare = draw(kCentre);
+        TerrainComponent& t = ground.Get<TerrainComponent>();
+        t.foliageRules[0].minScale = t.foliageRules[0].maxScale = 5.0f;          // boulders, so that one is under any pixel
+        t.foliageRules[0].spacing = 1.0f;
+        TerrainEditing::ScatterStroke rocks(scene, ground, FoliageKind::Rock, brush, false, device);
+        for (int i = 0; i < 120; ++i) rocks.Move(0.0f, 0.0f, 1.0f / 30.0f);
+        CHECK(rocks.Finish());
+        const Pixel rocky = draw(kCentre);
+        Print("rocks", rocky);
+        CHECK(Difference(rocky, bare) > 20);
+
+        SceneSnapshot scattered;
+        EngineAssetBridge keep(device, models, importer, log, root);
+        CHECK(scattered.Take(scene, keep).ok);
+        EngineAssetBridge play(device, models, importer, log, root);
+        CHECK(scattered.Restore(scene, play).ok);
+        TransformSystem::Update(scene);
+        CHECK(Difference(draw(kCentre), rocky) < 8);
+        for (auto [id, component] : scene.Registry().view<TerrainComponent>().each())
+        {
+            CHECK(component.foliage && !component.foliage->Empty());
+            CHECK(component.foliageRules[0].maxScale == 5.0f);                   // the rules are saved with the scene
+        }
+
+        EngineAssetBridge back(device, models, importer, log, root);
+        CHECK(before.Restore(scene, back).ok);
+        TransformSystem::Update(scene);
+        Print("rocks undone", draw(kCentre));
+        CHECK(Difference(draw(kCentre), bare) < 8);
+    }
+
     // layer rules go through the same images: snow above a line the whole flat ground is over
     {
         Entity ground;

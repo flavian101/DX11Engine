@@ -2,6 +2,7 @@
 #include "TerrainSettings.h"
 #include "TerrainChunks.h"
 #include "Splatmap.h"
+#include "TerrainFoliage.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -10,6 +11,7 @@
 namespace DXEngine
 {
     namespace RHI { class IGraphicsDevice; }
+    struct FoliageModels;
 
     // ==================================================================
     // TerrainBuilder: TerrainSettings -> the ground. No window, no GPU: the Heightfield is plain numbers, and the mesh is made
@@ -46,8 +48,9 @@ namespace DXEngine
         // be built: no heightmap named, a file that cannot be read or decoded, a picture smaller than 2 x 2.
         // 'splat' (optional) receives the texture layers painted on a Source::Data ground (a copy of its own, null when there are none); it is
         // always null for the other sources.
+        // 'foliage' (optional) receives what was scattered on it, in the same way.
         std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
-                                                      std::shared_ptr<Splatmap>* splat = nullptr);
+                                                      std::shared_ptr<Splatmap>* splat = nullptr, std::shared_ptr<FoliageMap>* foliage = nullptr);
 
         // The ground and its chunk meshes (settings.chunkCells wide), and its painted texture layers with the two images they are drawn from
         // (see TerrainBuild). 'device' may be null (meshes and images with no GPU: what tests use).

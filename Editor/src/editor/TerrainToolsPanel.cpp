@@ -182,25 +182,27 @@ namespace DXEngine
             ImGui::Spacing();
             ImGui::BeginDisabled(!tools.active);
             const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten };
-            const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 4.0f) / 5.0f;
-            for (int i = 0; i < 5; ++i)
+            const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
+            for (int i = 0; i < 6; ++i)
             {
-                if (i) ImGui::SameLine();
-                const bool isPaint = i == 4;
-                const bool current = isPaint ? tools.painting : (!tools.painting && tools.tool == all[i]);
+                if (i % 3) ImGui::SameLine();
+                const bool isPaint = i == 4, isScatter = i == 5;
+                const bool current = isPaint ? tools.painting : isScatter ? tools.scattering : (!tools.painting && !tools.scattering && tools.tool == all[i]);
                 if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
                 char label[32];
-                std::snprintf(label, sizeof(label), "%s", isPaint ? "Paint" : ToolName(all[i]));
+                std::snprintf(label, sizeof(label), "%s", isPaint ? "Paint" : isScatter ? "Scatter" : ToolName(all[i]));
                 if (ImGui::Button(label, ImVec2(width, 0)))
                 {
                     tools.painting = isPaint;
-                    if (!isPaint) tools.tool = all[i];
+                    tools.scattering = isScatter;
+                    if (!isPaint && !isScatter) tools.tool = all[i];
                 }
                 if (ImGui::IsItemHovered())
                 {
                     static const char* kHints[] = { "Push the ground up.  (1)", "Dig.  (2)", "Soften bumps and sharp edges.  (3)",
                                                     "Pull the ground to the height where the stroke started: terraces, building plots.  (4)",
-                                                    "Paint a texture layer onto the ground (choose the layer below).  (5)" };
+                                                    "Paint a texture layer onto the ground (choose the layer below).  (5)",
+                                                    "Scatter rocks and plants (choose which below). Shift takes them away.  (6)" };
                     ImGui::SetTooltip("%s", kHints[i]);
                 }
                 if (current) ImGui::PopStyleColor();
@@ -253,6 +255,7 @@ namespace DXEngine
                         {
                             tools.layer = i;
                             tools.painting = true;                       // choosing a layer is choosing to paint it
+                            tools.scattering = false;
                         }
                         const float h = ImGui::GetTextLineHeight();
                         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 1.0f), ImVec2(start.x + 2.0f + h * 1.3f, start.y + 1.0f + h),
@@ -288,6 +291,7 @@ namespace DXEngine
                         tools.layer = tools.layers;
                         ++tools.layers;
                         tools.painting = true;
+                        tools.scattering = false;
                     }
                     ImGui::EndDisabled();
                     PropertyGrid::Note("Painting a layer fades the others out under the brush. Paint layer 1 to erase.");
@@ -314,6 +318,47 @@ namespace DXEngine
                     else
                         PropertyGrid::Note("There is hand painting here, so changing a rule leaves it alone. Apply rules replaces it (Ctrl+Z brings it back), and the paint follows the rules again.");
                 }
+            }
+
+            // ---- rocks and plants ----
+            ImGui::Spacing();
+            if (PropertyGrid::Section("Rocks and plants"))
+            {
+                TerrainComponent& t = selected.Get<TerrainComponent>();
+                for (uint32_t i = 0; i < kFoliageKinds; ++i)
+                {
+                    const FoliageKind kind = static_cast<FoliageKind>(i);
+                    const bool chosen = tools.foliage == kind;
+                    ImGui::PushID(static_cast<int>(i));
+                    char label[64];
+                    std::snprintf(label, sizeof(label), "%s   (%zu placed)", FoliageName(kind), t.foliage ? t.foliage->Count(kind) : 0);
+                    if (ImGui::Selectable(label, chosen))
+                    {
+                        tools.foliage = kind;
+                        tools.scattering = true;                 // choosing one is choosing to scatter it
+                        tools.painting = false;
+                    }
+                    if (chosen && PropertyGrid::Begin("foliage"))
+                    {
+                        FoliageRule& rule = t.foliageRules[i];
+                        bool edited = false;
+                        edited |= PropertyGrid::Float("Spacing", rule.spacing, 0.05f, 0.25f, 100.0f, "%.2f m", "How close two of them may stand. Used by the strokes that follow.");
+                        edited |= PropertyGrid::Float("Smallest", rule.minScale, 0.01f, 0.05f, 20.0f, "%.2f x");
+                        edited |= PropertyGrid::Float("Biggest", rule.maxScale, 0.01f, 0.05f, 20.0f, "%.2f x");
+                        edited |= PropertyGrid::Float("Max slope", rule.maxSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "Steeper ground gets none.");
+                        edited |= PropertyGrid::Float("Draw distance", rule.viewDistance, 1.0f, 5.0f, 10000.0f, "%.0f m", "Farther than this they are not drawn: what keeps a big meadow fast.");
+                        edited |= PropertyGrid::Checkbox("Shadows", rule.castsShadows);
+                        if (edited) { rule.Sanitize(); ctx.MarkEdited(); changedScene = true; }
+                        PropertyGrid::End();
+                    }
+                    ImGui::PopID();
+                }
+                if (PropertyGrid::Begin("scatter"))
+                {
+                    PropertyGrid::Checkbox("Erase", tools.erase);
+                    PropertyGrid::End();
+                }
+                PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen kind away.");
             }
 
             // ---- what the ground is ----

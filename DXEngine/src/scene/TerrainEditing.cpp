@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "TerrainEditing.h"
+#include "FoliageModels.h"
 #include "Heightfield.h"
 #include "TerrainBuilder.h"
 #include "TerrainChunks.h"
@@ -40,6 +41,7 @@ namespace DXEngine::TerrainEditing
         // its own Heightfield object: a duplicate shares the original's until now, and the tiles are shared with the store's copies anyway
         // (the first write to each splits them), so this copy costs a few thousand pointers
         terrain->heightfield = std::make_shared<Heightfield>(*terrain->heightfield);
+        terrain->foliageCache.reset();        // may be shared too, and it is placed on this terrain's own ground
 
         TerrainSettings& s = terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
@@ -50,7 +52,7 @@ namespace DXEngine::TerrainEditing
             s.source = TerrainSettings::Source::Data;
             s.dataId = store.NewId();
             s.revision = store.NextRevision(s.dataId);
-            store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get());
+            store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get(), terrain->foliage.get());
         }
         s.columns = terrain->heightfield->Columns();      // the grid is the data's: the settings say what it is
         s.rows = terrain->heightfield->Rows();
@@ -63,6 +65,8 @@ namespace DXEngine::TerrainEditing
         if (!terrain.heightfield || changed.empty()) return;
         const Heightfield& ground = *terrain.heightfield;
         const SampleRect grown = changed.Grown(1, ground.Columns(), ground.Rows());
+        if (terrain.foliageCache)            // what stands there moves with the ground
+            terrain.foliageCache->Invalidate(ground.SampleX(grown.column0), ground.SampleZ(grown.row0), ground.SampleX(grown.column1), ground.SampleZ(grown.row1));
         const uint32_t cells = TerrainChunks::ClampCells(terrain.settings.chunkCells);
         for (const uint32_t index : TerrainChunks::Touching(ground, cells, grown.column0, grown.row0, grown.column1, grown.row1))
         {
@@ -131,7 +135,7 @@ namespace DXEngine::TerrainEditing
         TerrainBuilder::BuildLods(m_Terrain->chunks, *m_Terrain->heightfield, s.uvRepeat, m_Device);
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
-        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get());
+        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get());
         m_Terrain = nullptr;
         m_Changed = false;
         return true;
@@ -194,7 +198,7 @@ namespace DXEngine::TerrainEditing
         TerrainSettings& s = terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
         if (!sameStep) s.revision = store.NextRevision(s.dataId);
-        store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get());
+        store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get(), terrain->foliage.get());
         return true;
     }
 
@@ -246,7 +250,42 @@ namespace DXEngine::TerrainEditing
         TerrainSettings& s = m_Terrain->settings;
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
-        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get());
+        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get());
+        m_Terrain = nullptr;
+        m_Changed = false;
+        return true;
+    }
+
+    ScatterStroke::ScatterStroke(Scene& scene, Entity terrain, FoliageKind kind, const TerrainBrush& brush, bool erase,
+                                 const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        if (!MakeSculptable(scene, terrain)) return;
+        m_Terrain = terrain.TryGet<TerrainComponent>();
+        // its own map (a duplicate shares the original's until now; the tiles stay shared until one is written to)
+        m_Terrain->foliage = m_Terrain->foliage ? std::make_shared<FoliageMap>(*m_Terrain->foliage) : std::make_shared<FoliageMap>();
+        if (!m_Terrain->foliageModels) m_Terrain->foliageModels = CreateFoliageModels(device);
+        const TerrainSettings& s = m_Terrain->settings;
+        const uint32_t seed = static_cast<uint32_t>(s.dataId) ^ (s.revision * 2654435761u);      // a new one for every stroke
+        m_Stroke = std::make_unique<FoliageStroke>(kind, m_Terrain->foliageRules[static_cast<size_t>(kind)], brush, erase, seed);
+    }
+
+    ScatterStroke::~ScatterStroke() = default;
+
+    bool ScatterStroke::Move(float x, float z, float dt)
+    {
+        if (!m_Terrain || !m_Stroke) return false;
+        if (!m_Stroke->Move(*m_Terrain->foliage, *m_Terrain->heightfield, x, z, dt)) return false;
+        m_Changed = true;
+        return true;
+    }
+
+    bool ScatterStroke::Finish()
+    {
+        if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
+        TerrainSettings& s = m_Terrain->settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get());
         m_Terrain = nullptr;
         m_Changed = false;
         return true;

@@ -111,7 +111,7 @@ namespace DXEngine
     {
         m_PreviousTerrains.clear();
         for (auto [entity, terrain] : alive.Registry().view<TerrainComponent>().each())
-            m_PreviousTerrains.push_back({ terrain.settings, TerrainBuild{ terrain.heightfield, terrain.chunks, terrain.splat, terrain.splatTextures, {} } });
+            m_PreviousTerrains.push_back({ terrain.settings, TerrainBuild{ terrain.heightfield, terrain.chunks, terrain.splat, terrain.splatTextures, {}, {}, terrain.foliageModels } });
         for (auto [entity, renderer] : alive.Registry().view<MeshRendererComponent>().each())
         {
             for (const std::shared_ptr<Material>& material : renderer.materials)
@@ -224,9 +224,11 @@ namespace DXEngine
 
         const std::string file = AssetNames::FromStoredPath(TerrainFile::PathFor(settings.dataId), m_Root);
         const auto paint = TerrainDataStore::Instance().GetSplat(settings.dataId, settings.revision);      // the painted layers go in the same file
+        const auto plants = TerrainDataStore::Instance().GetFoliage(settings.dataId, settings.revision);
         uint32_t onDisk = 0, fileVersion = 0;
-        // already this version: do not write 4 MB again (unless the file is an old one without the paint this version has)
-        if (TerrainBuilder::PeekTerrainRevision(file, onDisk, &fileVersion) && onDisk == settings.revision && (!paint || fileVersion >= 2)) return true;
-        return TerrainBuilder::WriteFile(file, TerrainFile::Write(*ground, settings.revision, paint.get()), error);
+        // already this version: do not write 4 MB again (unless the file is an old one without the paint or plants this version has)
+        if (TerrainBuilder::PeekTerrainRevision(file, onDisk, &fileVersion) && onDisk == settings.revision && (!paint || fileVersion >= 2)
+            && (!plants || fileVersion >= 3)) return true;
+        return TerrainBuilder::WriteFile(file, TerrainFile::Write(*ground, settings.revision, paint.get(), plants.get()), error);
     }
 }

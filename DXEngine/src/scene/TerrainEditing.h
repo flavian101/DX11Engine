@@ -87,6 +87,28 @@ namespace DXEngine
         // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
         // follows as the mouse moves, and Finish keeps both in the one revision.
 
+        // A stroke of the FOLIAGE brush: the same life again. It scatters one kind of rock or plant under the brush, by the terrain's rule
+        // for that kind, or with 'erase' takes that kind away. One stroke is one undo step.
+        class ScatterStroke
+        {
+        public:
+            ScatterStroke(Scene& scene, Entity terrain, FoliageKind kind, const TerrainBrush& brush, bool erase,
+                          const std::shared_ptr<RHI::IGraphicsDevice>& device);
+            ~ScatterStroke();
+
+            bool valid() const { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when something was placed or removed.
+            bool Move(float x, float z, float dt);
+            // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
+            bool Finish();
+            bool changed() const { return m_Changed; }
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::unique_ptr<FoliageStroke> m_Stroke;
+            bool m_Changed = false;
+        };
+
         // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one
         // texture layer instead of changing heights. The terrain first becomes sculpted data (a painted ground cannot be rebuilt from numbers either),
         // gets a Splatmap of its own (layer 0 everywhere) and the stroke keeps the result as a new revision, so Ctrl+Z takes back a whole stroke.

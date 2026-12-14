@@ -12,6 +12,7 @@ namespace DXEngine
     {
         constexpr uint32_t kMagic = 0x52545844u;                 // "DXTR" read as bytes
         constexpr size_t   kHeaderBytes = 24;                    // magic, version, revision, columns, rows, spacing
+        constexpr size_t   kInstanceBytes = 20;                  // x, z, yaw, scale, kind
 
         void PutU32(std::vector<uint8_t>& out, uint32_t v)
         {
@@ -46,14 +47,15 @@ namespace DXEngine
             return name + ".terrain";
         }
 
-        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat)
+        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat, const FoliageMap* foliage)
         {
             if (splat && (splat->Columns() != ground.Columns() || splat->Rows() != ground.Rows())) splat = nullptr;     // not this ground's: not written
             const size_t samples = static_cast<size_t>(ground.Columns()) * ground.Rows();
             std::vector<uint8_t> out;
             out.reserve(kHeaderBytes + samples * 4 + (splat ? samples * Splatmap::kLayers : 0));
             PutU32(out, kMagic);
-            PutU32(out, splat ? 2u : 1u);
+            if (foliage && foliage->Empty()) foliage = nullptr;
+            PutU32(out, foliage ? 3u : splat ? 2u : 1u);
             PutU32(out, revision);
             PutU32(out, ground.Columns());
             PutU32(out, ground.Rows());
@@ -61,11 +63,22 @@ namespace DXEngine
             for (uint32_t row = 0; row < ground.Rows(); ++row)
                 for (uint32_t column = 0; column < ground.Columns(); ++column)
                     PutF32(out, ground.At(column, row));
+            if (foliage) PutU32(out, splat ? 1u : 0u);
             if (splat)
             {
                 std::vector<uint8_t> weights;
                 splat->CopyOut(weights);
                 out.insert(out.end(), weights.begin(), weights.end());
+            }
+            if (foliage)
+            {
+                PutU32(out, static_cast<uint32_t>(foliage->Count()));
+                for (const auto& [key, tile] : foliage->GetTiles())
+                    for (const FoliageInstance& i : *tile)
+                    {
+                        PutF32(out, i.x); PutF32(out, i.z); PutF32(out, i.yaw); PutF32(out, i.scale);
+                        PutU32(out, static_cast<uint32_t>(i.kind));
+                    }
             }
             return out;
         }
@@ -84,8 +97,23 @@ namespace DXEngine
             { result.error = "the terrain file has an impossible size"; return result; }
             const size_t samples = static_cast<size_t>(columns) * rows;
             const size_t heightBytes = kHeaderBytes + samples * 4;
-            const size_t expected = heightBytes + (version >= 2 ? samples * Splatmap::kLayers : 0);
-            if (bytes.size() < expected) { result.error = "the terrain file is cut short"; return result; }
+            bool hasSplat = version == 2;
+            size_t splatAt = heightBytes;
+            if (version >= 3)
+            {
+                if (bytes.size() < heightBytes + 4) { result.error = "the terrain file is cut short"; return result; }
+                hasSplat = (GetU32(bytes.data() + heightBytes) & 1u) != 0;
+                splatAt = heightBytes + 4;
+            }
+            const size_t foliageAt = splatAt + (hasSplat ? samples * Splatmap::kLayers : 0);
+            uint32_t instances = 0;
+            if (bytes.size() < foliageAt + (version >= 3 ? 4 : 0)) { result.error = "the terrain file is cut short"; return result; }
+            if (version >= 3)
+            {
+                instances = GetU32(bytes.data() + foliageAt);
+                if (instances > FoliageMap::kMaxInstances) { result.error = "the terrain file has an impossible number of plants"; return result; }
+                if (bytes.size() < foliageAt + 4 + instances * kInstanceBytes) { result.error = "the terrain file is cut short"; return result; }
+            }
 
             auto ground = std::make_shared<Heightfield>(columns, rows, spacing);
             const uint8_t* p = bytes.data() + kHeaderBytes;
@@ -96,11 +124,27 @@ namespace DXEngine
                     if (!std::isfinite(h)) h = 0.0f;                  // a corrupt number must not reach the mesh
                     if (h != 0.0f) ground->At(column, row) = h;       // zero tiles stay the one shared tile
                 }
-            if (version >= 2)
+            if (hasSplat)
             {
                 auto splat = std::make_shared<Splatmap>(columns, rows, spacing);
-                splat->CopyIn(bytes.data() + heightBytes);              // every sample is brought to a valid sample (and widened to 16 bits) on the way in
+                splat->CopyIn(bytes.data() + splatAt);                  // every sample is brought to a valid sample (and widened to 16 bits) on the way in
                 result.splat = std::move(splat);
+            }
+            if (instances > 0)
+            {
+                auto foliage = std::make_shared<FoliageMap>();
+                const float halfWidth = ground->Width() * 0.5f, halfDepth = ground->Depth() * 0.5f;
+                const uint8_t* q = bytes.data() + foliageAt + 4;
+                for (uint32_t i = 0; i < instances; ++i, q += kInstanceBytes)
+                {
+                    FoliageInstance instance{ GetF32(q), GetF32(q + 4), GetF32(q + 8), GetF32(q + 12), static_cast<FoliageKind>(GetU32(q + 16)) };
+                    // only what makes sense on this ground: a corrupt number must not reach a matrix
+                    if (!(std::fabs(instance.x) <= halfWidth) || !(std::fabs(instance.z) <= halfDepth) || !std::isfinite(instance.yaw)
+                        || !(instance.scale > 0.0f && instance.scale <= 100.0f) || static_cast<uint32_t>(instance.kind) >= kFoliageKinds)
+                        continue;
+                    foliage->Add(instance);
+                }
+                if (!foliage->Empty()) result.foliage = std::move(foliage);
             }
             result.ground = std::move(ground);
             result.revision = revision;
@@ -132,12 +176,14 @@ namespace DXEngine
         return it == m_Entries.end() ? 1u : it->second.highest + 1u;
     }
 
-    void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat)
+    void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat, const FoliageMap* foliage)
     {
         Entry::Version version;
         version.ground = std::make_shared<const Heightfield>(ground);   // shares every tile with 'ground'; the first write to either splits them
         if (splat && splat->Columns() == ground.Columns() && splat->Rows() == ground.Rows())
             version.splat = std::make_shared<const Splatmap>(*splat);
+        if (foliage && !foliage->Empty())
+            version.foliage = std::make_shared<const FoliageMap>(*foliage);      // shares its tiles too
         std::lock_guard<std::mutex> lock(m_Mutex);
         Entry& entry = m_Entries[dataId];
         entry.versions[revision] = std::move(version);
@@ -161,6 +207,15 @@ namespace DXEngine
         if (it == m_Entries.end()) return nullptr;
         const auto v = it->second.versions.find(revision);
         return v == it->second.versions.end() ? nullptr : v->second.splat;
+    }
+
+    std::shared_ptr<const FoliageMap> TerrainDataStore::GetFoliage(uint64_t dataId, uint32_t revision) const
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        const auto it = m_Entries.find(dataId);
+        if (it == m_Entries.end()) return nullptr;
+        const auto v = it->second.versions.find(revision);
+        return v == it->second.versions.end() ? nullptr : v->second.foliage;
     }
 
     void TerrainDataStore::Forget(uint64_t dataId)

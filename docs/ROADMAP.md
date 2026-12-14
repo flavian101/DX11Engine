@@ -588,7 +588,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   `ApplyFog` in `common.hlsli` is used by every shader that draws into the HDR target (lit, terrain, unlit, emissive, particles, sky). Off by default.
   Tests: `terrain_paint_render_tests`, `environment_sync_tests`, `scene_serializer_tests`.
   * *Limits.* The sky is fogged as if 1000 m of air lay before it. Transparent things are fogged by their own depth. No volumetric light shafts.
-* T4 (in progress; level of detail done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
+* T4 (in progress; level of detail and the foliage brush done): **level of detail** (done; **tested without a screen, not yet judged by eye in the editor**). Each chunk
   has its full mesh and three coarser ones (every 2nd, 4th, 8th sample). A coarse one keeps **every sample on the chunk's border**, so neighbours
   meet exactly at any pair of levels: no cracks, no skirts. A chunk is drawn from the coarsest level that is at most N pixels off the full surface
   on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
@@ -596,7 +596,17 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   Tests: `terrain_chunk_mesh_tests`, `terrain_edit_tests`, `render_tests`.
   * *Limits.* Levels change without blending (a small pop). The border keeps full detail, so a far chunk still has a few hundred triangles. About
     half again as much vertex memory, and a longer load for large terrains (not timed). Chunks are still one draw each. The setting is not saved.
-* T4 (not done): foliage / rock scatter as a brush, water planes, holes (caves), heightmap export, stitching neighbouring terrains.
+  **Foliage brush** (done; **checked on a real device, not yet judged by eye in the editor**). The Terrain window's sixth tool, *Scatter* (key 6),
+  places rocks, pines, bushes or grass under the brush up to a spacing, off slopes that are too steep; Shift-drag (or *Erase*) takes the chosen
+  kind away. The four models are made in code (`FoliageModels`), so no asset is needed. They are not entities: each terrain keeps their places in
+  32 m tiles (`FoliageMap`), saved in the `.terrain` file (version 3) with the same per-stroke versions as sculpting and paint, so undo, F1 and
+  saving work alike. Only x and z are stored: they stay on the ground when it is sculpted. Drawn instanced (one draw per model part), culled by
+  tile and by a draw distance per kind; spacing, size, slope, distance and shadows are set per kind and saved with the scene. Tests:
+  `terrain_foliage_tests`, `terrain_paint_render_tests`.
+  * *Limits.* Built-in shapes only (no imported models yet). No collision. No wind sway, no fade at the draw distance, no level of detail for the
+    models. Shadow casters are one per instance, so a great many casting plants cost CPU time (grass casts none by default). Up to 200 000 per
+    terrain. Frame time with large numbers not measured.
+* T4 (not done): water planes, holes (caves), heightmap export, stitching neighbouring terrains.
 
 ## 5. Verification status
 

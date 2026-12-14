@@ -57,7 +57,9 @@ namespace DXEngine
             }
             // the renderer has no mesh of its own: the terrain is drawn from its chunks, and the renderer carries the material and flags
             Entity entity = CreateMesh(scene, name, nullptr, std::move(material));
-            entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks), built.splat, built.splatTextures });
+            TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks), built.splat, built.splatTextures });
+            added.foliage = built.foliage;
+            added.foliageModels = built.foliageModels;
             return entity;
         }
 
@@ -74,6 +76,9 @@ namespace DXEngine
             terrain->chunks = build.chunks;
             terrain->splat = build.splat;
             terrain->splatTextures = build.splatTextures;
+            terrain->foliage = build.foliage;
+            terrain->foliageModels = build.foliageModels;
+            terrain->foliageCache.reset();                  // placed on the old ground
             return true;
         }
 

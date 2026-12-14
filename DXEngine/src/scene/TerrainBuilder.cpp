@@ -3,6 +3,7 @@
 #include "TerrainData.h"
 #include "TerrainSplatGpu.h"
 #include "Heightfield.h"
+#include "FoliageModels.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/texture/ImageDecode.h"
 #include <algorithm>
@@ -119,10 +120,11 @@ namespace DXEngine::TerrainBuilder
     }
 
     std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
-                                                  std::shared_ptr<Splatmap>* splat)
+                                                  std::shared_ptr<Splatmap>* splat, std::shared_ptr<FoliageMap>* foliage)
     {
         settings.Sanitize();
         if (splat) splat->reset();
+        if (foliage) foliage->reset();
 
         if (settings.source == TerrainSettings::Source::Noise)
         {
@@ -139,6 +141,8 @@ namespace DXEngine::TerrainBuilder
             {
                 if (splat)
                     if (const auto layers = store.GetSplat(settings.dataId, settings.revision)) *splat = std::make_shared<Splatmap>(*layers);
+                if (foliage)
+                    if (const auto plants = store.GetFoliage(settings.dataId, settings.revision)) *foliage = std::make_shared<FoliageMap>(*plants);
                 return std::make_shared<Heightfield>(*kept);                         // a copy that shares every tile: cheap
             }
 
@@ -148,7 +152,8 @@ namespace DXEngine::TerrainBuilder
             if (!reader || !reader(file, bytes)) { Fail(error, "the sculpted ground '" + file + "' is not in memory and could not be read"); return nullptr; }
             TerrainFile::Loaded loaded = TerrainFile::Read(bytes);
             if (!loaded.ok()) { Fail(error, "'" + file + "': " + loaded.error); return nullptr; }
-            store.Put(settings.dataId, settings.revision, *loaded.ground, loaded.splat.get());   // under the revision the scene names
+            store.Put(settings.dataId, settings.revision, *loaded.ground, loaded.splat.get(), loaded.foliage.get());   // under the revision the scene names
+            if (foliage) *foliage = loaded.foliage;
             if (splat) *splat = loaded.splat;
             return loaded.ground;
         }
@@ -250,12 +255,19 @@ namespace DXEngine::TerrainBuilder
         TerrainBuild result;
         TerrainSettings clean = settings;
         clean.Sanitize();
-        result.heightfield = BuildHeightfield(clean, reader, &result.error, &result.splat);
+        result.heightfield = BuildHeightfield(clean, reader, &result.error, &result.splat, &result.foliage);
         if (!result.heightfield) return result;
         if (result.splat && (result.splat->Columns() != result.heightfield->Columns() || result.splat->Rows() != result.heightfield->Rows()))
             result.splat.reset();                                  // not this ground's grid: never trust it
         result.chunks = MeshesFor(*result.heightfield, clean, previous, device);
         if (result.chunks.empty()) { result.error = "the terrain mesh could not be created"; result.heightfield.reset(); result.splat.reset(); return result; }
+        if (result.foliage)
+        {
+            if (previous)
+                for (const TerrainPrevious& p : *previous)
+                    if (p.built.foliageModels) { result.foliageModels = p.built.foliageModels; break; }      // they are all the same four
+            if (!result.foliageModels) result.foliageModels = CreateFoliageModels(device);
+        }
         if (result.splat)
         {
             if (previous)

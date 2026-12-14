@@ -130,6 +130,22 @@ namespace DXEngine
                 return list;
             }
 
+            Value FoliageRulesToJson(const FoliageRules& rules)
+            {
+                const FoliageRules defaults = DefaultFoliageRules();
+                Value list = Value::MakeArray();
+                for (size_t i = 0; i < rules.size(); ++i)
+                {
+                    const FoliageRule& r = rules[i];
+                    if (r == defaults[i]) continue;
+                    Value o = Value::MakeObject();
+                    o.Set("kind", static_cast<double>(i)).Set("spacing", r.spacing).Set("minScale", r.minScale).Set("maxScale", r.maxScale);
+                    o.Set("maxSlope", r.maxSlope).Set("viewDistance", r.viewDistance).Set("castsShadows", r.castsShadows);
+                    list.Push(std::move(o));
+                }
+                return list;
+            }
+
             Value TerrainToJson(const TerrainSettings& s)
             {
                 Value o = Value::MakeObject();
@@ -282,6 +298,7 @@ namespace DXEngine
                     Value t = TerrainToJson(terrain->settings);
                     if (terrain->rules != TerrainLayerRules{}) t.Set("rules", TerrainRulesToJson(terrain->rules));
                     if (terrain->paintFromRules) t.Set("paintFromRules", true);
+                    if (terrain->foliageRules != DefaultFoliageRules()) t.Set("foliage", FoliageRulesToJson(terrain->foliageRules));
                     o.Set("terrain", std::move(t));
                 }
 
@@ -405,6 +422,26 @@ namespace DXEngine
                     r.ragged = j["ragged"].AsFloat(r.ragged);                r.raggedSize = j["raggedSize"].AsFloat(r.raggedSize);
                     r.Sanitize();
                     rules[static_cast<size_t>(layer)] = r;
+                }
+            }
+
+            void FoliageRulesFromJson(const Value& list, FoliageRules& rules, LoadContext& ctx, const std::string& who)
+            {
+                for (size_t i = 0; i < list.Size(); ++i)
+                {
+                    const Value& j = list.At(i);
+                    const int kind = j["kind"].AsInt(-1);
+                    if (kind < 0 || kind >= static_cast<int>(rules.size()))
+                    {
+                        ctx.warnings.push_back(who + ": a foliage rule names no kind, it was dropped");
+                        continue;
+                    }
+                    FoliageRule& r = rules[static_cast<size_t>(kind)];
+                    r.spacing = j["spacing"].AsFloat(r.spacing);
+                    r.minScale = j["minScale"].AsFloat(r.minScale);             r.maxScale = j["maxScale"].AsFloat(r.maxScale);
+                    r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);             r.viewDistance = j["viewDistance"].AsFloat(r.viewDistance);
+                    r.castsShadows = j["castsShadows"].AsBool(r.castsShadows);
+                    r.Sanitize();
                 }
             }
 
@@ -596,6 +633,7 @@ namespace DXEngine
                     t.settings = TerrainFromJson(j["terrain"], ctx, who);
                     TerrainRulesFromJson(j["terrain"]["rules"], t.rules, ctx, who);
                     t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
+                    FoliageRulesFromJson(j["terrain"]["foliage"], t.foliageRules, ctx, who);
                     const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
                     if (!built.ok())
                         ctx.warnings.push_back(who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "), it has no terrain");
@@ -605,6 +643,8 @@ namespace DXEngine
                         t.chunks = built.chunks;
                         t.splat = built.splat;
                         t.splatTextures = built.splatTextures;
+                        t.foliage = built.foliage;
+                        t.foliageModels = built.foliageModels;
                         terrainBuilt = true;
                         e.Add<TerrainComponent>(std::move(t));
                     }
