@@ -137,7 +137,7 @@ static void TestNothingGrowsInAHole()
     const size_t placed = t.foliage->Count();
     const auto drawn = [&]
     {
-        if (!t.foliageCache) t.foliageCache = std::make_shared<FoliageCache>();      // what the renderer does
+        if (!t.foliageCache) t.foliageCache = std::make_shared<FoliageCache>();      // what FoliageSystem does each frame
         t.foliageCache->Update(*t.foliage, *t.heightfield);
         size_t n = 0;
         for (const auto& [key, cell] : t.foliageCache->cells)

@@ -2,6 +2,7 @@
 #include "WaterViewportTool.h"
 #include "camera/Camera.h"
 #include "scene/Ray.h"
+#include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"
 
 #include "imgui.h"
@@ -54,7 +55,10 @@ namespace DXEngine
                 XMFLOAT3 origin, direction;
                 XMStoreFloat3(&origin, ray.Origin);
                 XMStoreFloat3(&direction, ray.Direction);
-                return TerrainWater::Raycast(*ctx.scene, origin, direction, hit);
+                TerrainHit ground;
+                if (!TerrainQuery::Raycast(*ctx.scene, origin, direction, ground)) return false;
+                hit = ground.point;
+                return true;
             }
 
             void Hint(ImDrawList* dl, const View& view, const char* text)
@@ -112,7 +116,7 @@ namespace DXEngine
                 const auto lifted = [&](float x, float z, float water)
                 {
                     float ground = water;
-                    TerrainWater::GroundAt(*ctx.scene, x, z, ground);
+                    TerrainQuery::HeightAt(*ctx.scene, x, z, ground);
                     return XMFLOAT3{ x, std::max(water, ground) + 0.15f, z };
                 };
 
@@ -154,7 +158,7 @@ namespace DXEngine
                     const float x = origin.x + points[i].x, z = origin.z + points[i].z;
                     float water = -1.0e9f;
                     if (shaped) water = nodes[shape.pointNode[i]].centre.y;
-                    else TerrainWater::GroundAt(*ctx.scene, x, z, water);
+                    else TerrainQuery::HeightAt(*ctx.scene, x, z, water);
                     if (water <= -1.0e9f) water = origin.y;
                     if (screen.Project(lifted(x, z, water), handles[i]) && over && Near(handles[i], mouse, kGrab)) onPoint = static_cast<int>(i);
                 }

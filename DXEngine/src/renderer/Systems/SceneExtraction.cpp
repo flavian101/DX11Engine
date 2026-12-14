@@ -116,12 +116,11 @@ namespace DXEngine
             return *chosen;
         }
 
-        // The terrain's foliage placed on its ground: worked out once, then only for the tiles that changed. Null when it has none.
-        const FoliageCache* PlacedFoliage(TerrainComponent& terrain)
+        // The terrain's foliage placed on its ground, as FoliageSystem::Update (WorldSystems) left it this frame. Null when it has none.
+        // (Read only: the renderer never builds what it draws.)
+        const FoliageCache* PlacedFoliage(const TerrainComponent& terrain)
         {
-            if (!terrain.foliage || terrain.foliage->Empty() || !terrain.foliageModels || !terrain.heightfield) return nullptr;
-            if (!terrain.foliageCache) terrain.foliageCache = std::make_shared<FoliageCache>();
-            terrain.foliageCache->Update(*terrain.foliage, *terrain.heightfield);
+            if (!terrain.foliage || terrain.foliage->Empty() || !terrain.foliageModels) return nullptr;
             return terrain.foliageCache.get();
         }
 

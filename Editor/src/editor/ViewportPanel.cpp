@@ -11,7 +11,7 @@
 #include "scene/terrain/Heightfield.h"
 #include "scene/Ray.h"
 #include "scene/ScenePicking.h"
-#include "scene/terrain/TerrainRaycast.h"
+#include "scene/terrain/TerrainQuery.h"
 #include "scene/terrain/TerrainStitch.h"
 #include "scene/water/TerrainWater.h"
 
@@ -85,7 +85,7 @@ namespace DXEngine
         Entity selected = ctx.selection.Get();
         const bool sculpting = ctx.terrainTools.active && selected.IsValid() && selected.Has<TerrainComponent>() && ctx.camera && ctx.scene && !ctx.flying
                             && ctx.waterTools.mode == EditorContext::WaterToolState::Mode::None;
-        if (!sculpting && (m_Stroke || m_PaintStroke || m_ScatterStroke || m_HoleStroke)) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
+        if (!sculpting && m_Stroke) EndStroke(ctx);                    // the tool was turned off, or the selection moved, mid-stroke
         if (selected.IsValid() && ctx.camera && ctx.scene)
         {
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
@@ -331,15 +331,20 @@ namespace DXEngine
 
     void ViewportPanel::EndStroke(EditorContext& ctx)
     {
-        if (m_Stroke && m_Stroke->Finish()) ctx.MarkEdited();           // the ground is a new revision: one undo step for the whole stroke
-        if (m_PaintStroke && m_PaintStroke->Finish()) ctx.MarkEdited();
-        if (m_ScatterStroke && m_ScatterStroke->Finish()) ctx.MarkEdited();
-        if (m_HoleStroke && m_HoleStroke->Finish()) ctx.MarkEdited();
+        if (m_Stroke && m_Stroke->Finish()) ctx.MarkEdited();           // a new revision: one undo step for the whole stroke
         m_Stroke.reset();
-        m_PaintStroke.reset();
-        m_ScatterStroke.reset();
-        m_HoleStroke.reset();
         ctx.terrainTools.stroking = false;
+    }
+
+    // What the brush does now, as the Terrain window and the keys left it.
+    static TerrainEditing::BrushAction CurrentBrushAction(const EditorContext::TerrainToolState& tools)
+    {
+        using TerrainEditing::BrushAction;
+        const bool shift = ImGui::GetIO().KeyShift;
+        if (tools.cutting)    return BrushAction::Hole(tools.erase || shift);
+        if (tools.scattering) return BrushAction::Scatter(tools.foliage, tools.erase || shift);
+        if (tools.painting)   return BrushAction::Paint(tools.layer);
+        return BrushAction::Sculpt(tools.tool);
     }
 
     bool ViewportPanel::HandleTerrainBrush(EditorContext& ctx, Entity terrain, float imageX, float imageY, float imageW, float imageH)
@@ -352,63 +357,35 @@ namespace DXEngine
         const ImVec2 mouse = ImGui::GetMousePos();
         const bool over = ctx.viewportHovered;
         const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        const bool stroking = m_Stroke || m_PaintStroke || m_ScatterStroke || m_HoleStroke;
+        const bool stroking = m_Stroke != nullptr;
         if (stroking && !down) { EndStroke(ctx); return true; }
 
-        // where the mouse ray meets the ground, in the terrain's own space
+        // where the mouse ray meets the ground, in the terrain's own space. The sculpt brush works over the joined neighbours too
+        // (TerrainStitch): the ray may meet one of them first, and the point is still given in this terrain's space.
         const XMMATRIX world = transform->World();
         XMVECTOR determinant;
         const XMMATRIX inverse = XMMatrixInverse(&determinant, world);
+        const bool sculptBrush = !ctx.terrainTools.cutting && !ctx.terrainTools.scattering && !ctx.terrainTools.painting;
+        std::vector<Entity> reach{ terrain };
+        if (sculptBrush)
+            for (const TerrainStitch::Neighbour& n : TerrainStitch::Neighbours(*ctx.scene, terrain)) reach.push_back(n.entity);
         float localX = 0, localZ = 0, targetX = 0, targetY = 0;
         bool hit = false;
         if ((over || stroking) && std::fabs(XMVectorGetX(determinant)) > 1e-18f
             && ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageX, imageY, imageW, imageH, m_Size.width, m_Size.height, targetX, targetY))
         {
             const Ray ray = RayIntersection::ProjectRay(*ctx.camera->GetCamera(), targetX, targetY, m_Size.width, m_Size.height);
-            const XMVECTOR o = XMVector3Transform(ray.Origin, inverse);
-            const XMVECTOR d = XMVector3TransformNormal(XMVector3Normalize(ray.Direction), inverse);
-            float t = 0.0f;
-            if (TerrainRaycast::Cast(*component->heightfield, XMVectorGetX(o), XMVectorGetY(o), XMVectorGetZ(o),
-                                     XMVectorGetX(d), XMVectorGetY(d), XMVectorGetZ(d), 1.0e9f, t))
+            XMFLOAT3 origin, direction;
+            XMStoreFloat3(&origin, ray.Origin);
+            XMStoreFloat3(&direction, ray.Direction);
+            TerrainHit ground;
+            if (TerrainQuery::Raycast(*ctx.scene, origin, direction, ground, 1.0e9f, TerrainQuery::Filter{ &reach }))
             {
-                localX = XMVectorGetX(o) + t * XMVectorGetX(d);
-                localZ = XMVectorGetZ(o) + t * XMVectorGetZ(d);
+                XMFLOAT3 local;
+                XMStoreFloat3(&local, XMVector3Transform(XMLoadFloat3(&ground.point), inverse));
+                localX = local.x;
+                localZ = local.z;
                 hit = true;
-            }
-        }
-
-        // The sculpt brush works over the joined neighbours too (TerrainStitch): the ray may meet one of them first. A terrain
-        // that has neighbours is neither rotated nor scaled, so a neighbour's ground is just shifted.
-        const bool sculptBrush = !ctx.terrainTools.cutting && !ctx.terrainTools.scattering && !ctx.terrainTools.painting;
-        struct Beside { const Heightfield* ground; float x, y, z; };
-        std::vector<Beside> beside;
-        if (sculptBrush)
-            for (const TerrainStitch::Neighbour& n : TerrainStitch::Neighbours(*ctx.scene, terrain))
-            {
-                Entity other = n.entity;
-                const XMFLOAT3 at = other.Get<TransformComponent>().WorldPosition(), here = transform->WorldPosition();
-                beside.push_back({ other.Get<TerrainComponent>().heightfield.get(), at.x - here.x, at.y - here.y, at.z - here.z });
-            }
-        if (!beside.empty() && (over || stroking)
-            && ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageX, imageY, imageW, imageH, m_Size.width, m_Size.height, targetX, targetY))
-        {
-            const Ray ray = RayIntersection::ProjectRay(*ctx.camera->GetCamera(), targetX, targetY, m_Size.width, m_Size.height);
-            const XMVECTOR o = XMVector3Transform(ray.Origin, inverse);
-            const XMVECTOR d = XMVector3TransformNormal(XMVector3Normalize(ray.Direction), inverse);
-            float nearest = 1.0e9f;
-            if (hit) nearest = (localX - XMVectorGetX(o)) * XMVectorGetX(d) + (localZ - XMVectorGetZ(o)) * XMVectorGetZ(d)
-                             + (component->heightfield->HeightAt(localX, localZ) - XMVectorGetY(o)) * XMVectorGetY(d);
-            for (const Beside& b : beside)
-            {
-                float t = 0.0f;
-                if (TerrainRaycast::Cast(*b.ground, XMVectorGetX(o) - b.x, XMVectorGetY(o) - b.y, XMVectorGetZ(o) - b.z,
-                                         XMVectorGetX(d), XMVectorGetY(d), XMVectorGetZ(d), nearest, t) && t < nearest)
-                {
-                    nearest = t;
-                    localX = XMVectorGetX(o) + t * XMVectorGetX(d);
-                    localZ = XMVectorGetZ(o) + t * XMVectorGetZ(d);
-                    hit = true;
-                }
             }
         }
 
@@ -419,38 +396,14 @@ namespace DXEngine
 
         if (hit && over && !stroking && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            if (ctx.terrainTools.cutting)
-            {
-                const bool fill = ctx.terrainTools.erase || ImGui::GetIO().KeyShift;
-                m_HoleStroke = std::make_unique<TerrainEditing::HoleStroke>(*ctx.scene, terrain, brush, fill, ctx.device);
-                if (!m_HoleStroke->valid()) m_HoleStroke.reset();
-            }
-            else if (ctx.terrainTools.scattering)
-            {
-                const bool erase = ctx.terrainTools.erase || ImGui::GetIO().KeyShift;
-                m_ScatterStroke = std::make_unique<TerrainEditing::ScatterStroke>(*ctx.scene, terrain, ctx.terrainTools.foliage, brush, erase, ctx.device);
-                if (!m_ScatterStroke->valid()) m_ScatterStroke.reset();
-            }
-            else if (ctx.terrainTools.painting)
-            {
-                // painting needs the Terrain shading model (texture layers): a terrain with another material gets one on the first stroke
-                if (TerrainEditing::UseLayers(*ctx.scene, terrain, ctx.device)) ctx.MarkEdited();
-                m_PaintStroke = std::make_unique<TerrainEditing::PaintStroke>(*ctx.scene, terrain, ctx.terrainTools.layer, brush, ctx.device);
-                if (!m_PaintStroke->valid()) m_PaintStroke.reset();
-            }
-            else
-            {
-                m_Stroke = std::make_unique<TerrainEditing::SeamStroke>(*ctx.scene, terrain, ctx.terrainTools.tool, brush, localX, localZ, ctx.device);
-                if (!m_Stroke->valid()) m_Stroke.reset();
-            }
+            bool materialChanged = false;
+            m_Stroke = TerrainEditing::BeginStroke(*ctx.scene, terrain, CurrentBrushAction(ctx.terrainTools), brush, localX, localZ, ctx.device, &materialChanged);
+            if (materialChanged) ctx.MarkEdited();
         }
-        if (down && hit)
+        if (down && hit && m_Stroke)
         {
-            if (m_Stroke) m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
-            ctx.terrainTools.stroking = m_Stroke != nullptr;
-            if (m_PaintStroke) m_PaintStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
-            if (m_ScatterStroke) m_ScatterStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
-            if (m_HoleStroke) m_HoleStroke->Move(localX, localZ);
+            m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
+            ctx.terrainTools.stroking = m_Stroke->ShapesGround();
         }
 
         // the ring on the ground: 64 points at the brush radius, each on the surface (a ring on a hill hugs the hill)
@@ -468,15 +421,10 @@ namespace DXEngine
             const auto ringPoint = [&](float x, float z, ImVec2& out)
             {
                 XMFLOAT3 w;
-                float height = ground.HeightAt(x, z);
-                if (std::fabs(x) > ground.Width() * 0.5f || std::fabs(z) > ground.Depth() * 0.5f)       // over a neighbour
-                    for (const Beside& b : beside)
-                        if (std::fabs(x - b.x) <= b.ground->Width() * 0.5f && std::fabs(z - b.z) <= b.ground->Depth() * 0.5f)
-                        {
-                            height = b.y + b.ground->HeightAt(x - b.x, z - b.z);
-                            break;
-                        }
-                XMStoreFloat3(&w, XMVector3Transform(XMVectorSet(x, height + 0.05f, z, 1.0f), world));
+                XMStoreFloat3(&w, XMVector3Transform(XMVectorSet(x, ground.HeightAt(x, z), z, 1.0f), world));
+                if (std::fabs(x) > ground.Width() * 0.5f || std::fabs(z) > ground.Depth() * 0.5f)       // over a neighbour (not rotated or scaled)
+                    TerrainQuery::HeightAt(*ctx.scene, w.x, w.z, w.y, TerrainQuery::Filter{ &reach });
+                w.y += 0.05f;
                 XMFLOAT2 s;
                 if (!ViewportMath::ProjectToViewport(w, view, proj, imageW, imageH, s)) return false;
                 out = ImVec2(imageX + s.x, imageY + s.y);

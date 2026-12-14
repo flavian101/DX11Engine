@@ -1,6 +1,7 @@
 #include "DXEngine.h"
 #include "app/Main.h"
 #include "ForestScene.h"
+#include "scene/WorldSystems.h"
 
 using namespace DXEngine;
 
@@ -38,6 +39,7 @@ public:
         KeepCameraAboveGround();
         AnimationSystem::Update(m_Scene, dt);
         TransformSystem::Update(m_Scene);
+        m_World.Update(m_Scene, Renderer::Get().GetDevice());        // seams, plants and water, as in the editor
         ParticleSystem::Update(m_Scene, dt);
 
         Renderer::Get().BeginScene(m_Camera->GetCamera());
@@ -63,6 +65,7 @@ private:
     Scene m_Scene;
     Heightfield m_Terrain{ 2, 2, 1.0f };                            // replaced in OnAttach
     GameRuntime m_Game;
+    WorldSystems m_World;
     std::shared_ptr<CameraController> m_Camera;
 };
 

@@ -460,7 +460,7 @@ namespace DXEngine::TerrainEditing
         if (MakeSculptable(scene, terrain)) m_Terrain = terrain.TryGet<TerrainComponent>();
     }
 
-    bool HoleStroke::Move(float x, float z)
+    bool HoleStroke::Move(float x, float z, float)
     {
         if (!m_Terrain) return false;
         Heightfield& ground = *m_Terrain->heightfield;
@@ -655,5 +655,36 @@ namespace DXEngine::TerrainEditing
         m_Terrain = nullptr;
         m_Changed = false;
         return true;
+    }
+
+    std::unique_ptr<ITerrainStroke> BeginStroke(Scene& scene, Entity terrain, const BrushAction& action, const TerrainBrush& brush,
+                                                float startX, float startZ, const std::shared_ptr<RHI::IGraphicsDevice>& device,
+                                                bool* materialChanged)
+    {
+        if (materialChanged) *materialChanged = false;
+        if (!terrain.IsValid() || !terrain.Has<TerrainComponent>()) return nullptr;
+        std::unique_ptr<ITerrainStroke> stroke;
+        switch (action.kind)
+        {
+        case BrushAction::Kind::Sculpt:
+            stroke = std::make_unique<SeamStroke>(scene, terrain, action.tool, brush, startX, startZ, device);
+            break;
+        case BrushAction::Kind::Paint:
+        {
+            // painting needs the Terrain shading model (texture layers): a terrain with another material gets one on the first stroke
+            const bool converted = UseLayers(scene, terrain, device);
+            if (materialChanged) *materialChanged = converted;
+            stroke = std::make_unique<PaintStroke>(scene, terrain, action.layer, brush, device);
+            break;
+        }
+        case BrushAction::Kind::Foliage:
+            stroke = std::make_unique<ScatterStroke>(scene, terrain, action.foliage, brush, action.erase, device);
+            break;
+        case BrushAction::Kind::Hole:
+            stroke = std::make_unique<HoleStroke>(scene, terrain, brush, action.erase, device);
+            break;
+        }
+        if (stroke && !stroke->valid()) stroke.reset();
+        return stroke;
     }
 }

@@ -9,6 +9,7 @@
 #include "scene/SceneFactory.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"
 #include "scene/TransformSystem.h"
 #include <cmath>
@@ -156,7 +157,7 @@ static void TestARiverRunsDownAndFalls()
         narrowest = std::min(narrowest, n.half);
         widest = std::max(widest, n.half);
         float height = 0.0f;
-        CHECK(TerrainWater::GroundAt(scene, n.centre.x, n.centre.z, height));
+        CHECK(TerrainQuery::HeightAt(scene, n.centre.x, n.centre.z, height));
         if (std::fabs(n.centre.x) > 14.0f) CHECK(height < n.centre.y - 0.6f && height > n.centre.y - 6.0f);      // the bed, under the water
         if (i == 0) continue;
         CHECK(n.centre.y <= nodes[i - 1].centre.y + 1e-3f);                                                        // never uphill
@@ -167,9 +168,9 @@ static void TestARiverRunsDownAndFalls()
 
     const RiverNode& high = nodes[6];                                           // the banks hold it
     float bank = 0.0f, farAway = 0.0f;
-    CHECK(TerrainWater::GroundAt(scene, high.centre.x + high.side.x * (high.half + 2.5f), high.centre.z + high.side.y * (high.half + 2.5f), bank)
+    CHECK(TerrainQuery::HeightAt(scene, high.centre.x + high.side.x * (high.half + 2.5f), high.centre.z + high.side.y * (high.half + 2.5f), bank)
           && bank > high.centre.y - 0.15f);
-    CHECK(TerrainWater::GroundAt(scene, -40.0f, 55.0f, farAway) && farAway == 20.0f);              // and the rest is as it was
+    CHECK(TerrainQuery::HeightAt(scene, -40.0f, 55.0f, farAway) && farAway == 20.0f);              // and the rest is as it was
 
     const WaterSurface surface = TerrainWater::Build(scene, river);
     CHECK(surface.waterIndices > 0 && surface.indices.size() > surface.waterIndices);              // with stones

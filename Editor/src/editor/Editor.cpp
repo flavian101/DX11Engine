@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "Editor.h"
-#include "scene/water/TerrainWater.h"
+#include "scene/WorldSystems.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "EditorChrome.h"
 #include "ImGuiLayer.h"
@@ -166,7 +166,7 @@ namespace DXEngine
     {
         if (!m_Ctx.scene || !m_Ctx.editsPending) return;
         m_Ctx.editsPending = false;
-        TerrainWater::DigChanged(*m_Ctx.scene, m_Ctx.device);     // rivers whose course changed: part of this step
+        WorldSystems::Settle(*m_Ctx.scene, m_Ctx.device);         // rivers whose course changed dig again: part of this step
         if (!m_History.IsActive()) { StartHistory(); return; }      // refused earlier: the scene may be writable now
 
         const UndoHistory::Outcome r = m_History.Record(*m_Ctx.scene, *MakeBridge());

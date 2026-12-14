@@ -14,6 +14,7 @@
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/TransformSystem.h"
+#include "scene/WorldSystems.h"
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -245,6 +246,7 @@ static void TestTheRendererGetsInstancedDraws()
     const auto foliageDraws = [&]
     {
         std::vector<DrawItem> draws;
+        FoliageSystem::Update(scene);                                   // (what WorldSystems does each frame)
         extraction.Extract(scene, above, batches, stats);
         for (const DrawItem& d : batches.opaque)
             for (const auto& part : pine)
@@ -261,6 +263,7 @@ static void TestTheRendererGetsInstancedDraws()
     }
 
     std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
+    FoliageSystem::Update(scene);
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
     size_t trees = 0;
     for (const ShadowCaster& c : casters)
@@ -269,6 +272,7 @@ static void TestTheRendererGetsInstancedDraws()
 
     t.foliageRules[1].viewDistance = 50.0f;                      // the camera is 120 m up
     CHECK(foliageDraws().empty());
+    FoliageSystem::Update(scene);
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
     CHECK(casters.size() == t.chunks.size());
     TerrainDataStore::Instance().Forget(t.settings.dataId);
@@ -363,6 +367,7 @@ static void TestYourOwnModelIsScattered()
     SceneExtraction extraction;
     BatchQueue batches;
     RenderStatistics stats;
+    FoliageSystem::Update(scene);
     extraction.Extract(scene, above, batches, stats);
     size_t draws = 0;
     for (const DrawItem& d : batches.opaque)
@@ -376,6 +381,7 @@ static void TestYourOwnModelIsScattered()
             }
     CHECK(draws == 2);
     std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
+    FoliageSystem::Update(scene);
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
     CHECK(casters.size() == t.chunks.size() + 2u * count);
 

@@ -20,6 +20,7 @@
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainSculpt.h"
 #include "scene/TransformSystem.h"
+#include "scene/WorldSystems.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -101,6 +102,7 @@ int main()
     constexpr uint32_t kCentre = 64, kOutside = 20;          // under the brush, and about 15 m from it
     const auto draw = [&](uint32_t column)
     {
+        FoliageSystem::Update(scene);                                   // (what WorldSystems does each frame)
         renderer.Render(*view, &scene, camera);
         const Pixel p = Sample(renderer, *view, column);
         renderer.Present();

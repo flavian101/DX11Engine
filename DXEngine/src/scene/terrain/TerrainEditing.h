@@ -85,7 +85,48 @@ namespace DXEngine
         // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
         uint32_t LayerCount(const Material& material);
 
-        class Stroke
+        // ------------------------------------------------------------------
+        // A BRUSH STROKE, whatever the brush does: made when the button goes down, Move every frame the brush is over the ground, Finish
+        // when the button comes up. Points are in the space of the terrain the stroke was begun on. One stroke is one undo step.
+        // ------------------------------------------------------------------
+        class ITerrainStroke
+        {
+        public:
+            virtual ~ITerrainStroke() = default;
+            virtual bool valid() const = 0;
+            // The brush is at (x, z) and 'dt' seconds passed. True when something changed.
+            virtual bool Move(float x, float z, float dt) = 0;
+            // Ends the stroke: true when it changed anything (the result is a new revision named in the terrain's settings).
+            virtual bool Finish() = 0;
+            virtual bool changed() const = 0;
+            // True while it reshapes the ground (what water and seams wait for: they are rebuilt when it ends, not every frame).
+            virtual bool ShapesGround() const { return false; }
+        };
+
+        // What a brush does, as one value: the stroke it makes is chosen in one place (BeginStroke).
+        struct BrushAction
+        {
+            enum class Kind : uint8_t { Sculpt, Paint, Foliage, Hole };
+            Kind        kind = Kind::Sculpt;
+            TerrainTool tool = TerrainTool::Raise;       // Sculpt
+            uint32_t    layer = 0;                       // Paint
+            FoliageKind foliage = FoliageKind::Grass;    // Foliage
+            bool        erase = false;                   // Foliage: take away; Hole: fill back
+
+            static BrushAction Sculpt(TerrainTool t)          { BrushAction a; a.kind = Kind::Sculpt; a.tool = t; return a; }
+            static BrushAction Paint(uint32_t layer)          { BrushAction a; a.kind = Kind::Paint; a.layer = layer; return a; }
+            static BrushAction Scatter(FoliageKind k, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = k; a.erase = e; return a; }
+            static BrushAction Hole(bool fill)                { BrushAction a; a.kind = Kind::Hole; a.erase = fill; return a; }
+        };
+
+        // Begins a stroke of 'action' on 'terrain' at (startX, startZ) (its own space). A sculpt stroke also works over the joined neighbours
+        // (SeamStroke); painting first gives the terrain texture layers (UseLayers), and 'materialChanged' then says so (the scene changed
+        // even if the stroke paints nothing). Null when there is nothing to edit.
+        std::unique_ptr<ITerrainStroke> BeginStroke(Scene& scene, Entity terrain, const BrushAction& action, const TerrainBrush& brush,
+                                                    float startX, float startZ, const std::shared_ptr<RHI::IGraphicsDevice>& device,
+                                                    bool* materialChanged = nullptr);
+
+        class Stroke : public ITerrainStroke
         {
         public:
             // 'terrain' must have a TerrainComponent; `startX`, `startZ` are the first point, in the terrain's own space (the ground
@@ -94,19 +135,20 @@ namespace DXEngine
             Stroke(Scene& scene, Entity terrain, TerrainTool tool, const TerrainBrush& brush, float startX, float startZ,
                    const std::shared_ptr<RHI::IGraphicsDevice>& device, const float* flattenTo = nullptr);
 
-            bool valid() const { return m_Terrain != nullptr; }
+            bool valid() const override { return m_Terrain != nullptr; }
 
             // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when the ground changed.
-            bool Move(float x, float z, float dt);
+            bool Move(float x, float z, float dt) override;
 
             // Ends the stroke. When it changed the ground, the result becomes a new revision named in the terrain's settings: true.
             // False (and nothing published) when the stroke changed nothing.
-            bool Finish();
+            bool Finish() override;
 
             // Heights in 'rect' were written by someone else during this stroke (the welding of a seam): meshes and paint follow.
             void Reshaped(const SampleRect& rect);
 
-            bool changed() const { return m_Changed; }
+            bool changed() const override { return m_Changed; }
+            bool ShapesGround() const override { return true; }
 
         private:
             void PaintFollows(const SampleRect& sculpted);
@@ -120,7 +162,7 @@ namespace DXEngine
 
         // A sculpt stroke over a terrain AND its neighbours (TerrainStitch): the brush works on whichever it reaches, and a seam that
         // was closed before the stroke stays closed. With no neighbours it is exactly a Stroke. One stroke is one undo step.
-        class SeamStroke
+        class SeamStroke : public ITerrainStroke
         {
         public:
             // Points are in the space of 'terrain', also where they lie over a neighbour.
@@ -128,10 +170,11 @@ namespace DXEngine
                        const std::shared_ptr<RHI::IGraphicsDevice>& device);
             ~SeamStroke();
 
-            bool valid() const { return !m_Parts.empty() && m_Parts[0].stroke; }
-            bool Move(float x, float z, float dt);
-            bool Finish();
-            bool changed() const { return m_Changed; }
+            bool valid() const override { return !m_Parts.empty() && m_Parts[0].stroke; }
+            bool Move(float x, float z, float dt) override;
+            bool Finish() override;
+            bool changed() const override { return m_Changed; }
+            bool ShapesGround() const override { return true; }
 
         private:
             struct Part
@@ -154,19 +197,19 @@ namespace DXEngine
 
         // A stroke of the FOLIAGE brush: the same life again. It scatters one kind of rock or plant under the brush, by the terrain's rule
         // for that kind, or with 'erase' takes that kind away. One stroke is one undo step.
-        class ScatterStroke
+        class ScatterStroke : public ITerrainStroke
         {
         public:
             ScatterStroke(Scene& scene, Entity terrain, FoliageKind kind, const TerrainBrush& brush, bool erase,
                           const std::shared_ptr<RHI::IGraphicsDevice>& device);
             ~ScatterStroke();
 
-            bool valid() const { return m_Terrain != nullptr; }
+            bool valid() const override { return m_Terrain != nullptr; }
             // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when something was placed or removed.
-            bool Move(float x, float z, float dt);
+            bool Move(float x, float z, float dt) override;
             // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
-            bool Finish();
-            bool changed() const { return m_Changed; }
+            bool Finish() override;
+            bool changed() const override { return m_Changed; }
 
         private:
             TerrainComponent* m_Terrain = nullptr;
@@ -177,17 +220,17 @@ namespace DXEngine
         // A stroke of the HOLE brush: cuts the grid cells under the brush out of the ground (the way into a cave), or with 'fill' puts
         // them back. A cell is taken when its middle is inside the brush, and always the one under the brush's middle, so the smallest
         // brush still cuts one. Strength and hardness play no part: a cell is there or it is not. One stroke is one undo step.
-        class HoleStroke
+        class HoleStroke : public ITerrainStroke
         {
         public:
             HoleStroke(Scene& scene, Entity terrain, const TerrainBrush& brush, bool fill, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
-            bool valid() const { return m_Terrain != nullptr; }
+            bool valid() const override { return m_Terrain != nullptr; }
             // The brush is at (x, z) (the terrain's own space). True when a cell was cut or filled.
-            bool Move(float x, float z);
+            bool Move(float x, float z, float dt = 0.0f) override;      // (dt plays no part)
             // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
-            bool Finish();
-            bool changed() const { return m_Changed; }
+            bool Finish() override;
+            bool changed() const override { return m_Changed; }
 
         private:
             TerrainComponent* m_Terrain = nullptr;
@@ -200,17 +243,17 @@ namespace DXEngine
         // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one
         // texture layer instead of changing heights. The terrain first becomes sculpted data (a painted ground cannot be rebuilt from numbers either),
         // gets a Splatmap of its own (layer 0 everywhere) and the stroke keeps the result as a new revision, so Ctrl+Z takes back a whole stroke.
-        class PaintStroke
+        class PaintStroke : public ITerrainStroke
         {
         public:
             PaintStroke(Scene& scene, Entity terrain, uint32_t layer, const TerrainBrush& brush, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
-            bool valid() const { return m_Terrain != nullptr; }
+            bool valid() const override { return m_Terrain != nullptr; }
             // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when the weights changed.
-            bool Move(float x, float z, float dt);
+            bool Move(float x, float z, float dt) override;
             // Ends the stroke: true when it painted anything (the result is a new revision named in the settings).
-            bool Finish();
-            bool changed() const { return m_Changed; }
+            bool Finish() override;
+            bool changed() const override { return m_Changed; }
 
         private:
             TerrainComponent* m_Terrain = nullptr;

@@ -61,10 +61,7 @@ namespace DXEngine
 
         // a left press in the picture is a click (pick) or the start of a box; which one is known when the button is released
         bool   m_Pressing = false;
-        std::unique_ptr<TerrainEditing::PaintStroke> m_PaintStroke;     // ... or the paint stroke, when the paint tool is on
-        std::unique_ptr<TerrainEditing::ScatterStroke> m_ScatterStroke; // ... or the foliage stroke, when the scatter tool is on
-        std::unique_ptr<TerrainEditing::HoleStroke> m_HoleStroke;       // ... or the hole stroke, when the hole tool is on
-        std::unique_ptr<TerrainEditing::SeamStroke> m_Stroke;     // the sculpt stroke under the left button, while there is one
+        std::unique_ptr<TerrainEditing::ITerrainStroke> m_Stroke;     // the brush stroke under the left button, while there is one
         bool   m_Boxing = false;                     // the mouse moved far enough from the press: it is a box
         ImVec2 m_PressPos;
     };

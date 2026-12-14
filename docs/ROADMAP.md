@@ -533,6 +533,20 @@ needs the one before it):
 
 ### Terrain and world building (its own series, T1 to T4)
 
+**How the code is organised** (the terrain / water / foliage revamp, in phases; Phase 1 done, tested without a screen):
+* Folders: `scene/terrain/` (the ground, its data, sculpting, paint, layers, joins), `scene/water/`, `scene/foliage/`.
+* `TerrainQuery` is the one way to ask about the ground: `Raycast` (nearest terrain, any transform; a filter keeps a brush on the terrains it may
+  touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
+  and the Create menu use it. Test: `terrain_query_tests`.
+* Every brush stroke is a `TerrainEditing::ITerrainStroke` (`Move`, `Finish`), made by `TerrainEditing::BeginStroke` from a `BrushAction` (sculpt,
+  paint, foliage, hole): the choice of stroke is made in one place, and the viewport holds one stroke.
+* `WorldSystems` (`scene/WorldSystems.h`) derives from the terrains once a frame, after `TransformSystem`: seams, `FoliageSystem` (the instance
+  matrices of rocks and plants; the renderer only reads them now) and water meshes. The editor and the Game run the same one. `WorldSystems::Settle`
+  (rivers dig for their new course) changes scene data, so the editor calls it just before recording an undo step: a river edit and its digging
+  are one step.
+* Next phases: texture layers as data on the terrain (the material derived from them), foliage as its own component with any number of types,
+  editor modes (Select / Landscape / Foliage / Water) and an Inspector built from a component registry.
+
 The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:
 
 * T1 (done; **tests run natively for the data / maths, GPU / editor check pending**): **sculpting.**

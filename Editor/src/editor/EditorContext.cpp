@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "EditorContext.h"
 #include "WaterViewportTool.h"
+#include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"
 #include "SceneEditing.h"
 #include "EditorIcons.h"
@@ -69,7 +70,7 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "River"))
         {
             DirectX::XMFLOAT3 at = ctx.SpawnPoint();
-            TerrainWater::GroundAt(scene, at.x, at.z, at.y);
+            TerrainQuery::HeightAt(scene, at.x, at.z, at.y);
             Entity river = TerrainWater::CreateRiver(scene, {}, ctx.device);
             river.Get<TransformComponent>().position = at;
             river.Get<TransformComponent>().MarkDirty();

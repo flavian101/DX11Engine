@@ -13,7 +13,6 @@
 #include "scene/TransformSystem.h"
 #include "assets/AssetNames.h"
 #include "PlatformDialogs.h"
-#include "renderer/Renderer.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageLoader.h"
 #include "imgui.h"
@@ -57,9 +56,8 @@ namespace DXEngine
             }
 
             // The image files a biome preset names, relative to the project folder; one that is not there leaves the flat colour.
-            std::shared_ptr<RHI::ITexture> LoadPresetImage(const char* path, TextureSlot slot)
+            std::shared_ptr<RHI::ITexture> LoadPresetImage(const std::shared_ptr<RHI::IGraphicsDevice>& device, const char* path, TextureSlot slot)
             {
-                auto device = Renderer::PrimaryDevice();
                 std::error_code ec;
                 if (!device || !std::filesystem::exists(path, ec)) return nullptr;
                 return ImageLoader::LoadForSlot(*device, path, slot);
@@ -83,7 +81,8 @@ namespace DXEngine
                 if (!ctx.scene) return false;
                 bool any = false;
                 for (const Entity target : BiomeTargets(ctx, terrain))       // one click, one undo step
-                    any |= TerrainEditing::ApplyBiome(*ctx.scene, target, biome, replaceHandPaint, ctx.device, LoadPresetImage);
+                    any |= TerrainEditing::ApplyBiome(*ctx.scene, target, biome, replaceHandPaint, ctx.device,
+                                                         [&ctx](const char* path, TextureSlot slot) { return LoadPresetImage(ctx.device, path, slot); });
                 if (!any) return false;
                 ctx.terrainTools.layers = TerrainBiome::kLayers;
                 ctx.terrainTools.layer = std::min(ctx.terrainTools.layer, TerrainBiome::kLayers - 1);
@@ -155,7 +154,7 @@ namespace DXEngine
 
             // Browse / Replace / Clear for one texture slot of the terrain's material. True when it changed something. The image is decoded
             // FOR THAT SLOT (colours as sRGB, normal maps linear).
-            bool LayerTextureRow(Material& m, TextureSlot slot, const char* label)
+            bool LayerTextureRow(const EditorContext& ctx, Material& m, TextureSlot slot, const char* label)
             {
                 bool changed = false;
                 PropertyGrid::Label(label);
@@ -165,7 +164,7 @@ namespace DXEngine
                 {
                     const std::string path = PlatformDialogs::OpenImageFile();
                     if (!path.empty())
-                        if (auto device = Renderer::PrimaryDevice())
+                        if (const auto& device = ctx.device)
                             if (auto texture = ImageLoader::LoadForSlot(*device, path, slot)) { m.SetTexture(slot, texture); changed = true; }
                 }
                 if (bound)
@@ -433,8 +432,8 @@ namespace DXEngine
                         if (selectedLayer && PropertyGrid::Begin("layer"))
                         {
                             bool edited = false;
-                            edited |= LayerTextureRow(*layers, TerrainAlbedoSlot(i), "Colour");
-                            edited |= LayerTextureRow(*layers, TerrainNormalSlot(i), "Normal");
+                            edited |= LayerTextureRow(ctx, *layers, TerrainAlbedoSlot(i), "Colour");
+                            edited |= LayerTextureRow(ctx, *layers, TerrainNormalSlot(i), "Normal");
                             if (!layers->GetTexture(TerrainAlbedoSlot(i)))
                             {
                                 const ImVec4 shown = LayerColor(*layers, i);

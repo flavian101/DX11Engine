@@ -42,10 +42,7 @@ namespace DXEngine
         const std::vector<WaterLook>& Looks();
         WaterComponent LookNamed(const char* name);
 
-        // The height of the ground at a place of the world (the lowest where terrains overlap). False where there is none.
-        bool GroundAt(Scene& scene, float x, float z, float& height);
-        // Where a ray of the world first meets the ground.
-        bool Raycast(Scene& scene, const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, DirectX::XMFLOAT3& hit);
+        // (The ground under a place or a ray: TerrainQuery.)
 
         WaterSurface Build(Scene& scene, Entity water);
         // The river as it would be on the land as it is without its own bed.

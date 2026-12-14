@@ -2,7 +2,7 @@
 #include "scene/water/TerrainWater.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainEditing.h"
-#include "scene/terrain/TerrainRaycast.h"
+#include "scene/terrain/TerrainQuery.h"
 #include "scene/TransformSystem.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/IndexData.h"
@@ -675,31 +675,6 @@ namespace DXEngine
             return {};
         }
 
-        bool GroundAt(Scene& scene, float x, float z, float& height)
-        {
-            const float h = HeightOfLand(AllLand(scene), x, z);
-            if (h == kNone) return false;
-            height = h;
-            return true;
-        }
-
-        bool Raycast(Scene& scene, const XMFLOAT3& origin, const XMFLOAT3& direction, XMFLOAT3& hit)
-        {
-            XMFLOAT3 d;
-            XMStoreFloat3(&d, XMVector3Normalize(XMLoadFloat3(&direction)));
-            float nearest = 1.0e9f;
-            bool found = false;
-            for (const Land& l : AllLand(scene))
-            {
-                float t = 0.0f;
-                if (!TerrainRaycast::Cast(*l.ground, origin.x - l.x, origin.y - l.y, origin.z - l.z, d.x, d.y, d.z, nearest, t) || t >= nearest) continue;
-                nearest = t;
-                hit = { origin.x + d.x * t, origin.y + d.y * t, origin.z + d.z * t };
-                found = true;
-            }
-            return found;
-        }
-
         RiverShape ShapeOf(Scene& scene, Entity river)
         {
             const RiverComponent* body = river.IsValid() ? river.TryGet<RiverComponent>() : nullptr;
@@ -736,7 +711,7 @@ namespace DXEngine
             if (!course.empty())
             {
                 origin = { course.front().x, 0.0f, course.front().z };
-                GroundAt(scene, origin.x, origin.z, origin.y);
+                TerrainQuery::HeightAt(scene, origin.x, origin.z, origin.y);
             }
             RiverComponent body;
             for (const XMFLOAT3& p : course) body.points.push_back({ p.x - origin.x, p.z - origin.z, 1.0f });
