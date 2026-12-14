@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include "TerrainParallel.h"
 #include <filesystem>
 #include <fstream>
+#include <numeric>
 
 namespace DXEngine::TerrainBuilder
 {
@@ -295,12 +297,12 @@ namespace DXEngine::TerrainBuilder
     void BuildLods(std::vector<ChunkMesh>& chunks, const Heightfield& ground, float uvRepeat,
                    const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
-        for (ChunkMesh& chunk : chunks)
+        ForEachPart(chunks.begin(), chunks.end(), [&](ChunkMesh& chunk)
         {
-            if (chunk.lods[0].mesh) continue;
+            if (chunk.lods[0].mesh) return;
             // a coarse level would cover up a hole: a chunk with one is always drawn in full
             const TerrainChunk& c = chunk.chunk;
-            if (ground.HasHolesIn(c.firstColumn, c.firstRow, c.firstColumn + c.columns - 2, c.firstRow + c.rows - 2)) continue;
+            if (ground.HasHolesIn(c.firstColumn, c.firstRow, c.firstColumn + c.columns - 2, c.firstRow + c.rows - 2)) return;
             float error = 0.0f;
             for (uint32_t level = 0; level < kTerrainCoarseLevels; ++level)
             {
@@ -310,7 +312,7 @@ namespace DXEngine::TerrainBuilder
                 error = std::max(error, TerrainChunks::LodError(ground, chunk.chunk, triangles));    // never less than the finer level's
                 chunk.lods[level] = TerrainLod{ std::make_shared<Mesh>(std::move(resource), device), error };
             }
-        }
+        });
     }
 
     std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
@@ -318,13 +320,15 @@ namespace DXEngine::TerrainBuilder
     {
         std::vector<ChunkMesh> meshes;
         const std::vector<TerrainChunk> chunks = TerrainChunks::Split(ground, chunkCells);
-        meshes.reserve(chunks.size());
-        for (const TerrainChunk& chunk : chunks)
+        meshes.resize(chunks.size());
+        std::vector<size_t> order(chunks.size());
+        std::iota(order.begin(), order.end(), size_t{ 0 });
+        ForEachPart(order.begin(), order.end(), [&](size_t i)
         {
-            std::shared_ptr<Mesh> mesh = Mesh::CreateTerrainChunk(device, ground, chunk, uvRepeat);
-            if (!mesh) return {};                       // all or nothing: a terrain with a hole in it is worse than none
-            meshes.push_back(ChunkMesh{ chunk, std::move(mesh) });
-        }
+            meshes[i] = ChunkMesh{ chunks[i], Mesh::CreateTerrainChunk(device, ground, chunks[i], uvRepeat) };
+        });
+        for (const ChunkMesh& made : meshes)
+            if (!made.mesh) return {};                  // all or nothing: a terrain with a hole in it is worse than none
         BuildLods(meshes, ground, uvRepeat, device);
         return meshes;
     }

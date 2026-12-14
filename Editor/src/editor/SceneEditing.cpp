@@ -293,20 +293,36 @@ namespace DXEngine
 
         Entity CreateWater(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent)
         {
-            float size = 100.0f;
+            // over every terrain there is, at the level of the lowest one's zero
+            float width = 100.0f, depth = 100.0f;
             DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };
             if (!parent.IsValid())
+            {
+                float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f, level = 0.0f;
+                bool any = false;
                 for (auto [id, transform, terrain] : scene.Registry().view<TransformComponent, TerrainComponent>().each())
                 {
                     if (!terrain.heightfield) continue;
-                    size = std::max(terrain.heightfield->Width() * transform.scale.x, terrain.heightfield->Depth() * transform.scale.z);
-                    position = { transform.position.x, transform.position.y - 0.5f, transform.position.z };
-                    break;
+                    const float w = terrain.heightfield->Width() * transform.scale.x * 0.5f, d = terrain.heightfield->Depth() * transform.scale.z * 0.5f;
+                    const float x = transform.position.x, z = transform.position.z;
+                    x0 = any ? std::min(x0, x - w) : x - w;
+                    x1 = any ? std::max(x1, x + w) : x + w;
+                    z0 = any ? std::min(z0, z - d) : z - d;
+                    z1 = any ? std::max(z1, z + d) : z + d;
+                    level = any ? std::min(level, transform.position.y) : transform.position.y;
+                    any = true;
                 }
+                if (any)
+                {
+                    width = x1 - x0;
+                    depth = z1 - z0;
+                    position = { 0.5f * (x0 + x1), level - 0.5f, 0.5f * (z0 + z1) };
+                }
+            }
 
             Entity e = CreateEmpty(scene, "Water", parent);
             auto& renderer = e.Add<MeshRendererComponent>();
-            renderer.mesh = Mesh::CreatePlane(device, size, size);
+            renderer.mesh = Mesh::CreatePlane(device, width, depth);
             renderer.materials = { MaterialFactory::CreateWaterMaterial("Water") };
             renderer.castsShadows = false;
             e.Get<TransformComponent>().position = position;

@@ -589,7 +589,8 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     rules; a layer's colour, textures, tile size and rule are then edited as usual. Every preset keeps the same roles in the same order (ground, patches
     to paint by hand, cliffs, low ground, high ground), so painted ground keeps its meaning. With hand painting on the terrain the click asks: keep the
     paint, replace it with the rules', or cancel. The preset's name and the colours are saved with the scene; a neighbouring terrain added beside one gets
-    them too. With a preset on, *Suggest rock, sand and snow* becomes *Reset the rules to the preset*. Tests: `terrain_biome_tests`, `editor_ui_tests`,
+    them too. On joined terrains the height bands are scaled to the whole group, so they meet at a join, and a tick box puts the preset on all of them.
+    With a preset on, *Suggest rock, sand and snow* becomes *Reset the rules to the preset*. Tests: `terrain_biome_tests`, `editor_ui_tests`,
     `material_tests`, `terrain_paint_render_tests`.
     * *Limits.* The rules' heights are worked out from the ground's height range when the preset is applied (reset the rules after shaping the ground
       much). Cliff layers only show on ground steeper than about 30 degrees. Presets are built in: a user cannot save their own. Applying one takes off
@@ -608,6 +609,10 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   on screen (renderer setting, default 2 px; Renderer panel > Performance > *Terrain detail error*, 0 = off), so flat ground is cheap even nearby.
   Shadows are cast by the same level as is drawn. A sculpt stroke draws the chunks it touches in full and rebuilds their levels when it ends.
   Tests: `terrain_chunk_mesh_tests`, `terrain_edit_tests`, `render_tests`.
+  * *Sculpting speed.* A frame of a stroke rebuilds only the chunks under the brush, side by side in Release, from a copy of their heights.
+    Measured on a 513 x 513 terrain (2 m samples, one machine, no editor around it), per frame: a 40 m brush 0.4 ms (3.3 ms before), a 120 m one
+    1 ms (11 ms before); Debug 13 and 35 ms (105 and 275 ms before), so sculpt big terrains in Release. Coarse levels are left out until the
+    button is let go.
   * *Limits.* Levels change without blending (a small pop). The border keeps full detail, so a far chunk still has a few hundred triangles. About
     half again as much vertex memory, and a longer load for large terrains (not timed). Chunks are still one draw each. The setting is not saved.
   **Foliage brush** (done; **checked on a real device, not yet judged by eye in the editor**). The Terrain window's sixth tool, *Scatter* (key 6),
@@ -616,12 +621,13 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   32 m tiles (`FoliageMap`), saved in the `.terrain` file (version 3) with the same per-stroke versions as sculpting and paint, so undo, F1 and
   saving work alike. Only x and z are stored: they stay on the ground when it is sculpted. Drawn instanced (one draw per model part), culled by
   tile and by a draw distance per kind; spacing, size, slope, distance and shadows are set per kind and saved with the scene. Tests:
-  `terrain_foliage_tests`, `terrain_paint_render_tests`.
+  `terrain_foliage_tests`, `terrain_paint_render_tests`. *Remove all of this kind* clears one kind. Pines, bushes and grass are not put under a
+  water plane (rocks are); what already stands there stays when water is added or the ground lowered.
   * *Limits.* Built-in shapes only (no imported models yet). No collision. No wind sway, no fade at the draw distance, no level of detail for the
     models. Shadow casters are one per instance, so a great many casting plants cost CPU time (grass casts none by default). Up to 200 000 per
     terrain. Frame time with large numbers not measured.
   **Water planes** (done; **checked on a real device, not yet tried by hand in the editor**). Create > 3D object > *Water* makes a flat sheet
-  (over the terrain if there is one, half a metre under its zero; move it up and down for the level). It is a material with the `Water` shading
+  (over all the terrains if there are any, half a metre under the lowest one's zero; move it up and down for the level). It is a material with the `Water` shading
   model (`Water.ps.hlsl`), blended: drifting noise ripples in world space, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy of
   the depth buffer (t43, taken only when water is on screen), clear shallows, a deep colour, a soft shore and foam. Colours, murkiness, depth,
   foam, ripples and waves are in the Inspector and saved with the scene. Tests: `terrain_paint_render_tests`.
@@ -644,11 +650,14 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   **Neighbouring terrains** (done; **checked on a real device, the buttons and the brush over a join not yet tried by hand**). Terrains with the same
   sample spacing, not rotated or scaled, on one grid and sharing a side or a corner are neighbours (`scene/TerrainStitch.h`). The Terrain window's
   *Neighbouring terrains* section adds a new one on the +X, -X, +Z or -Z side (same size, layers and rules, already joined) and *Join the neighbours
-  to this one* closes the edges of hand-placed ones, fading the change over the *Blend* distance. The sculpt brush works across a join and keeps it
+  to this one* closes the edges of hand-placed ones, fading the change over the *Blend* distance, or further where the step is so large that it
+  would leave a cliff (the fade stays under about 35 degrees, as far as the terrain is big enough). *Meet half way* makes both sides give way. The
+  section shows the size of an open step, and *Line up with the nearest terrain* moves one dragged by hand edge to edge with its neighbour.
+  The sculpt brush works across a join and keeps it
   closed, as one undo step. The slope at an edge looks into the neighbour (`TerrainSeams`, each frame, nothing saved), so there is no lighting line;
   coarse levels of detail keep every border sample, so no cracks. Tests: `terrain_stitch_tests`.
   * *Limits.* The paint, foliage and hole brushes stay on the selected terrain. Paint, rocks and holes are not matched across a join. Dragging a
-    terrain by hand does not snap it to the grid. The new terrain's material is a copy: a later change to one's layers does not change the other's.
+    terrain by hand does not snap it to the grid (the button lines it up afterwards). A step too large for the terrain's size is still steep. The new terrain's material is a copy: a later change to one's layers does not change the other's.
     A join opened by moving a terrain, or by rebuilding it from new numbers, stays open until joined again.
 
 ## 5. Verification status

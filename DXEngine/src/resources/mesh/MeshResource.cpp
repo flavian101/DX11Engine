@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <sstream>
 #include <cassert>
+#include <cstring>
 #include "IndexData.h"
 #include "scene/Heightfield.h"
 #include "scene/TerrainChunks.h"
@@ -177,29 +178,36 @@ namespace DXEngine
             return;
         }
 
-        // Initialize bounds with first vertex
-        auto firstPos = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(0, RHI::VertexAttributeType::Position);
-        m_BoundingBox = BoundingBox(firstPos, firstPos);
-
-        // Expand bounds with all vertices
-        for (size_t i = 1; i < m_VertexData->GetVertexCount(); ++i)
+        // one pass for the box and one for the sphere, straight over the buffer (this runs for every terrain chunk a brush touches)
+        const uint8_t* first = static_cast<const uint8_t*>(static_cast<const VertexData&>(*m_VertexData).GetVertexData(posAttr->Slot)) + posAttr->Offset;
+        const size_t stride = layout.GetStride(posAttr->Slot);
+        const size_t count = m_VertexData->GetVertexCount();
+        const auto position = [first, stride](size_t i)
         {
-            auto pos = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i, RHI::VertexAttributeType::Position);
-            m_BoundingBox.Expand(pos);
+            DirectX::XMFLOAT3 p;
+            std::memcpy(&p, first + i * stride, sizeof(p));
+            return p;
+        };
+
+        DirectX::XMFLOAT3 low = position(0), high = low;
+        for (size_t i = 1; i < count; ++i)
+        {
+            const DirectX::XMFLOAT3 p = position(i);
+            low  = { std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z) };
+            high = { std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z) };
         }
+        m_BoundingBox = BoundingBox(low, low);
+        m_BoundingBox.Expand(high);
 
         // Compute bounding sphere
         DirectX::XMFLOAT3 center = m_BoundingBox.GetCenter();
         float maxRadiusSquared = 0.0f;
 
-        for (size_t i = 0; i < m_VertexData->GetVertexCount(); ++i)
+        for (size_t i = 0; i < count; ++i)
         {
-            auto pos = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(i, RHI::VertexAttributeType::Position);
-            float dx = pos.x - center.x;
-            float dy = pos.y - center.y;
-            float dz = pos.z - center.z;
-            float radiusSquared = dx * dx + dy * dy + dz * dz;
-            maxRadiusSquared = std::max(maxRadiusSquared, radiusSquared);
+            const DirectX::XMFLOAT3 p = position(i);
+            const float dx = p.x - center.x, dy = p.y - center.y, dz = p.z - center.z;
+            maxRadiusSquared = std::max(maxRadiusSquared, dx * dx + dy * dy + dz * dz);
         }
 
         m_BoundingSphere = BoundingSphere(center, sqrtf(maxRadiusSquared));
@@ -933,37 +941,66 @@ namespace DXEngine
 
     namespace
     {
-        // One vertex of a chunk: the sample (column, row) of the chunk, as vertex 'vertexIndex'.
-        void TerrainVertex(VertexData& vertexData, uint32_t vertexIndex, const Heightfield& heightfield, const TerrainChunk& chunk,
-                           uint32_t column, uint32_t row, float uvRepeat)
+        // Writes the vertices of one chunk. The chunk's heights are read once, with one sample beyond each side for the slopes,
+        // and the vertices go straight into the buffer: this runs for every chunk under the brush on every frame of a stroke.
+        class ChunkVertices
         {
-                // the sample's place in the WHOLE terrain: that is what makes a shared border identical in both chunks
-                const uint32_t gridColumn = chunk.firstColumn + column;
-                const uint32_t gridRow = chunk.firstRow + row;
-                const float x = heightfield.SampleX(gridColumn);
-                const float z = heightfield.SampleZ(gridRow);
+        public:
+            ChunkVertices(VertexData& vertexData, const Heightfield& heightfield, const TerrainChunk& chunk, float uvRepeat)
+                : m_Chunk(chunk), m_Columns(heightfield.Columns()), m_Rows(heightfield.Rows()),
+                  m_Spacing(heightfield.Spacing()), m_Width(heightfield.Width()), m_Depth(heightfield.Depth()), m_UvRepeat(uvRepeat)
+            {
+                heightfield.CopyWithRim(chunk.firstColumn, chunk.firstRow, chunk.columns, chunk.rows, m_Heights);
+                const VertexLayout& layout = vertexData.GetLayout();
+                const auto offset = [&](RHI::VertexAttributeType type) { return layout.FindAttribute(type, 0)->Offset; };
+                m_Stride = layout.GetStride(0);
+                m_Position = offset(RHI::VertexAttributeType::Position);
+                m_Normal = offset(RHI::VertexAttributeType::Normal);
+                m_Tangent = offset(RHI::VertexAttributeType::Tangent);
+                m_TexCoord = offset(RHI::VertexAttributeType::TexCoord0);
+                m_Out = static_cast<uint8_t*>(vertexData.GetVertexData(0));
+            }
 
-                float dhdx, dhdz;
-                heightfield.SlopeAt(x, z, dhdx, dhdz);
+            // The sample (column, row) of the chunk, as vertex 'vertexIndex'.
+            void Write(uint32_t vertexIndex, uint32_t column, uint32_t row) const
+            {
+                // the sample's place in the WHOLE terrain: that is what makes a shared border identical in both chunks
+                const uint32_t gridColumn = m_Chunk.firstColumn + column;
+                const uint32_t gridRow = m_Chunk.firstRow + row;
+                const size_t wide = m_Chunk.columns + 2u;
+                const float* h = m_Heights.data() + (static_cast<size_t>(row) + 1) * wide + column + 1;
+
+                const float dhdx = (h[1] - h[-1]) / (2.0f * m_Spacing);
+                const float dhdz = (h[wide] - h[-static_cast<ptrdiff_t>(wide)]) / (2.0f * m_Spacing);
                 const float length = std::sqrt(dhdx * dhdx + 1.0f + dhdz * dhdz);
                 const DirectX::XMFLOAT3 normal(-dhdx / length, 1.0f / length, -dhdz / length);       // as Heightfield::NormalAt
 
-                // u runs with +x and v with +z (see below), so dP/du ~ (1, dhdx, 0) and the bitangent, -dP/dv, is -(0, dhdz, 1)
-                DirectX::XMVECTOR n = DirectX::XMLoadFloat3(&normal);
-                DirectX::XMVECTOR t = DirectX::XMVectorSet(1.0f, dhdx, 0.0f, 0.0f);
-                t = DirectX::XMVector3Normalize(DirectX::XMVectorSubtract(t, DirectX::XMVectorMultiply(n, DirectX::XMVector3Dot(n, t))));
-                DirectX::XMFLOAT3 t3;
-                DirectX::XMStoreFloat3(&t3, t);
+                // u runs with +x and v with +z (see below), so dP/du ~ (1, dhdx, 0), which is square to the normal already, and the
+                // bitangent, -dP/dv, is -(0, dhdz, 1)
+                const float across = 1.0f / std::sqrt(1.0f + dhdx * dhdx);
+                const DirectX::XMFLOAT3 t3(across, dhdx * across, 0.0f);
                 const DirectX::XMFLOAT3 bitangent(0.0f, -dhdz, -1.0f);
                 const DirectX::XMFLOAT4 tangent(t3.x, t3.y, t3.z, TangentMath::Handedness(normal, t3, bitangent));
 
-                vertexData.SetAttribute(vertexIndex, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(x, heightfield.At(gridColumn, gridRow), z));
-                vertexData.SetAttribute(vertexIndex, RHI::VertexAttributeType::Normal, normal);
-                vertexData.SetAttribute(vertexIndex, RHI::VertexAttributeType::Tangent, tangent);
-                vertexData.SetAttribute(vertexIndex, RHI::VertexAttributeType::TexCoord0, DirectX::XMFLOAT2(
-                    static_cast<float>(gridColumn) / (heightfield.Columns() - 1) * uvRepeat,
-                    static_cast<float>(gridRow) / (heightfield.Rows() - 1) * uvRepeat));
-        }
+                const DirectX::XMFLOAT3 position(-m_Width * 0.5f + gridColumn * m_Spacing, h[0], -m_Depth * 0.5f + gridRow * m_Spacing);
+                const DirectX::XMFLOAT2 uv(static_cast<float>(gridColumn) / (m_Columns - 1) * m_UvRepeat,
+                                           static_cast<float>(gridRow) / (m_Rows - 1) * m_UvRepeat);
+
+                uint8_t* out = m_Out + static_cast<size_t>(vertexIndex) * m_Stride;
+                std::memcpy(out + m_Position, &position, sizeof(position));
+                std::memcpy(out + m_Normal, &normal, sizeof(normal));
+                std::memcpy(out + m_Tangent, &tangent, sizeof(tangent));
+                std::memcpy(out + m_TexCoord, &uv, sizeof(uv));
+            }
+
+        private:
+            const TerrainChunk& m_Chunk;
+            std::vector<float> m_Heights;
+            uint32_t m_Columns, m_Rows;
+            float m_Spacing, m_Width, m_Depth, m_UvRepeat;
+            size_t m_Stride = 0, m_Position = 0, m_Normal = 0, m_Tangent = 0, m_TexCoord = 0;
+            uint8_t* m_Out = nullptr;
+        };
 
         std::unique_ptr<MeshResource> TerrainResource(const std::string& name, std::unique_ptr<VertexData> vertexData, std::unique_ptr<IndexData> indexData)
         {
@@ -983,29 +1020,33 @@ namespace DXEngine
         auto vertexData = std::make_unique<VertexData>(VertexLayout::CreateLit());
         vertexData->Resize(static_cast<size_t>(columns) * rows);
 
+        const ChunkVertices vertices(*vertexData, heightfield, chunk, uvRepeat);
         uint32_t vertexIndex = 0;
         for (uint32_t row = 0; row < rows; ++row)
             for (uint32_t column = 0; column < columns; ++column)
-                TerrainVertex(*vertexData, vertexIndex++, heightfield, chunk, column, row, uvRepeat);
+                vertices.Write(vertexIndex++, column, row);
 
         // two triangles per cell, wound like CreateTerrain's
-        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        std::vector<uint32_t> indices;
+        indices.reserve(static_cast<size_t>(columns - 1) * (rows - 1) * 6);
+        const bool holes = heightfield.HoleCount() > 0;
         for (uint32_t row = 0; row + 1 < rows; ++row)
         {
             for (uint32_t column = 0; column + 1 < columns; ++column)
             {
-                if (heightfield.IsHole(chunk.firstColumn + column, chunk.firstRow + row)) continue;
+                if (holes && heightfield.IsHole(chunk.firstColumn + column, chunk.firstRow + row)) continue;
                 const uint32_t topLeft = row * columns + column;
                 const uint32_t topRight = topLeft + 1;
                 const uint32_t bottomLeft = topLeft + columns;
                 const uint32_t bottomRight = bottomLeft + 1;
 
-                indexData->AddTriangle(topLeft, bottomLeft, topRight);
-                indexData->AddTriangle(topRight, bottomLeft, bottomRight);
+                indices.insert(indices.end(), { topLeft, bottomLeft, topRight, topRight, bottomLeft, bottomRight });
             }
         }
 
-        if (indexData->GetIndexCount() == 0) indexData->AddTriangle(0, 0, 0);      // all of it cut away: a triangle of no size, so there is still a mesh
+        if (indices.empty()) indices = { 0u, 0u, 0u };      // all of it cut away: a triangle of no size, so there is still a mesh
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        indexData->SetIndices(indices);
         return TerrainResource(name, std::move(vertexData), std::move(indexData));
     }
 
@@ -1024,12 +1065,16 @@ namespace DXEngine
 
         auto vertexData = std::make_unique<VertexData>(VertexLayout::CreateLit());
         vertexData->Resize(used.size());
+        const ChunkVertices vertices(*vertexData, heightfield, chunk, uvRepeat);
         for (uint32_t i = 0; i < used.size(); ++i)
-            TerrainVertex(*vertexData, i, heightfield, chunk, used[i] % chunk.columns, used[i] / chunk.columns, uvRepeat);
+            vertices.Write(i, used[i] % chunk.columns, used[i] / chunk.columns);
 
-        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        std::vector<uint32_t> indices;
+        indices.reserve(triangles.size());
         for (size_t i = 0; i + 2 < triangles.size(); i += 3)
-            indexData->AddTriangle(vertexOf[triangles[i]], vertexOf[triangles[i + 1]], vertexOf[triangles[i + 2]]);
+            indices.insert(indices.end(), { vertexOf[triangles[i]], vertexOf[triangles[i + 1]], vertexOf[triangles[i + 2]] });
+        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
+        indexData->SetIndices(indices);
         return TerrainResource(name, std::move(vertexData), std::move(indexData));
     }
 

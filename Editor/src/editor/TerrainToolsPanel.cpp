@@ -8,6 +8,7 @@
 #include "scene/TerrainEditing.h"
 #include "scene/TerrainLayers.h"
 #include "scene/TerrainStitch.h"
+#include "scene/TransformSystem.h"
 #include "assets/AssetNames.h"
 #include "PlatformDialogs.h"
 #include "renderer/Renderer.h"
@@ -32,6 +33,7 @@ namespace DXEngine
             };
             int  g_Preset = 1;
             float g_SeamBlend = TerrainStitch::kDefaultBlend;
+            bool g_SeamHalfway = false;
             bool g_Hilly = false;
 
             // The terrain's own material when it is of the Terrain shading model (what the layer list edits); null otherwise.
@@ -66,10 +68,21 @@ namespace DXEngine
             const TerrainBiome* g_PendingBiome = nullptr;
             entt::entity        g_PendingTerrain = entt::null;
 
+            bool g_BiomeJoined = false;       // presets go on the terrains joined to the selected one too
+
+            std::vector<Entity> BiomeTargets(EditorContext& ctx, Entity terrain)
+            {
+                if (g_BiomeJoined && ctx.scene) return TerrainStitch::Connected(*ctx.scene, terrain);
+                return { terrain };
+            }
+
             bool PutBiome(EditorContext& ctx, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint)
             {
-                if (!ctx.scene || !TerrainEditing::ApplyBiome(*ctx.scene, terrain, biome, replaceHandPaint, ctx.device, LoadPresetImage))
-                    return false;
+                if (!ctx.scene) return false;
+                bool any = false;
+                for (const Entity target : BiomeTargets(ctx, terrain))       // one click, one undo step
+                    any |= TerrainEditing::ApplyBiome(*ctx.scene, target, biome, replaceHandPaint, ctx.device, LoadPresetImage);
+                if (!any) return false;
                 ctx.terrainTools.layers = TerrainBiome::kLayers;
                 ctx.terrainTools.layer = std::min(ctx.terrainTools.layer, TerrainBiome::kLayers - 1);
                 ctx.MarkEdited();
@@ -95,8 +108,19 @@ namespace DXEngine
                         if (current) ImGui::PopStyleColor();
                         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", biome.hint);
                         if (!clicked) continue;
-                        if (TerrainEditing::PaintFollowsRules(terrain)) applied |= PutBiome(ctx, selected, biome, false);
+                        bool painted = false;
+                        for (Entity target : BiomeTargets(ctx, selected))
+                            painted = painted || !TerrainEditing::PaintFollowsRules(target.Get<TerrainComponent>());
+                        if (!painted) applied |= PutBiome(ctx, selected, biome, false);
                         else { g_PendingBiome = &biome; g_PendingTerrain = selected.Id(); }
+                    }
+                    const size_t joined = ctx.scene ? TerrainStitch::Connected(*ctx.scene, selected).size() - 1 : 0;
+                    if (joined > 0)
+                    {
+                        char label[64];
+                        std::snprintf(label, sizeof(label), "Also the %zu joined to it###joined", joined);
+                        ImGui::Checkbox(label, &g_BiomeJoined);
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The preset goes on every terrain joined to this one, with its height bands in the same places.");
                     }
                     PropertyGrid::Note("Sets the texture layers (colours, textures, tile sizes) and their rules. Edit them below; Ctrl+Z takes a preset back.");
                 }
@@ -402,9 +426,8 @@ namespace DXEngine
                     const TerrainBiome* biome = TerrainBiomes::Find(terrain.biome);
                     if (ImGui::Button(biome ? "Reset the rules to the preset" : "Suggest rock, sand and snow", ImVec2(-FLT_MIN, 0)) && terrain.heightfield)
                     {
-                        const Heightfield& g = *terrain.heightfield;
                         float lowest = 0.0f, highest = 0.0f;
-                        g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
+                        if (ctx.scene) TerrainEditing::HeightRange(*ctx.scene, selected, lowest, highest);     // joined terrains: the same bands
                         rules = biome ? TerrainBiomes::Rules(*biome, lowest, highest) : TerrainRules::Suggested(lowest, highest);
                         FollowRules(ctx, selected);
                         ctx.MarkEdited();
@@ -453,6 +476,8 @@ namespace DXEngine
                         if (edited) { rule.Sanitize(); ctx.MarkEdited(); changedScene = true; }
                         PropertyGrid::End();
                     }
+                    if (chosen && t.foliage && t.foliage->Count(kind) > 0 && ImGui::Button("Remove all of this kind", ImVec2(-FLT_MIN, 0)))
+                        if (TerrainEditing::ClearFoliage(selected, kind)) { ctx.MarkEdited(); changedScene = true; }
                     ImGui::PopID();
                 }
                 if (PropertyGrid::Begin("scatter"))
@@ -460,7 +485,7 @@ namespace DXEngine
                     PropertyGrid::Checkbox("Erase", tools.erase);
                     PropertyGrid::End();
                 }
-                PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen kind away.");
+                PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen kind away. Plants are not put under water.");
             }
 
             if (tools.cutting)
@@ -484,6 +509,9 @@ namespace DXEngine
                         const Heightfield& g = *terrain.heightfield;
                         PropertyGrid::Text("Size", "%.0f m x %.0f m", g.Width(), g.Depth());
                         PropertyGrid::Text("Samples", "%u x %u  (%.2f m apart)", g.Columns(), g.Rows(), g.Spacing());
+                        float lowest = 0.0f, highest = 0.0f;
+                        g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
+                        PropertyGrid::Text("Heights", "%.1f m to %.1f m", lowest, highest);
                     }
                     PropertyGrid::Text("Chunks", "%zu  (%u cells each)", terrain.chunks.size(), terrain.settings.chunkCells);
                     if (terrain.settings.source == TerrainSettings::Source::Data)
@@ -500,9 +528,12 @@ namespace DXEngine
                 const size_t touching = TerrainStitch::Neighbours(*ctx.scene, selected).size();
                 if (PropertyGrid::Begin("seams"))
                 {
-                    PropertyGrid::Text("Touching", "%zu", touching);
+                    const float step = TerrainStitch::Step(*ctx.scene, selected);
+                    if (step > 0.05f) PropertyGrid::Text("Touching", "%zu   (open: a step of %.1f m)", touching, step);
+                    else              PropertyGrid::Text("Touching", "%zu", touching);
                     PropertyGrid::Float("Blend", g_SeamBlend, 1.0f, 0.0f, 500.0f, "%.0f m",
-                                        "How far into the changed terrain a difference in height fades out when terrains are joined.");
+                                        "How far into the changed terrain a difference in height fades out when terrains are joined. A large step fades further, so that it does not become a cliff.");
+                    PropertyGrid::Checkbox("Meet half way", g_SeamHalfway, "This terrain gives way too, not only its neighbours: each side takes half the step.");
                     PropertyGrid::End();
                 }
                 PropertyGrid::Note("Add a terrain beside this one:");
@@ -521,12 +552,26 @@ namespace DXEngine
                 }
                 ImGui::BeginDisabled(touching == 0);
                 if (ImGui::Button("Join the neighbours to this one", ImVec2(-FLT_MIN, 0))
-                    && TerrainStitch::JoinNeighbours(*ctx.scene, selected, g_SeamBlend, ctx.device) > 0)
+                    && TerrainStitch::JoinNeighbours(*ctx.scene, selected, g_SeamBlend, ctx.device, g_SeamHalfway) > 0)
                 {
                     ctx.MarkEdited();
                     changedScene = true;
                 }
                 ImGui::EndDisabled();
+                DirectX::XMFLOAT3 move{};
+                if (touching == 0 && TerrainStitch::BesideNearest(*ctx.scene, selected, move))
+                {
+                    if (ImGui::Button("Line up with the nearest terrain", ImVec2(-FLT_MIN, 0)))
+                    {
+                        auto& transform = selected.Get<TransformComponent>();
+                        transform.position = { transform.position.x + move.x, transform.position.y, transform.position.z + move.z };
+                        TransformSystem::Update(*ctx.scene);
+                        ctx.MarkEdited();
+                        changedScene = true;
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Moves this terrain %.1f m so that the two lie edge to edge and can be joined.", std::hypot(move.x, move.z));
+                }
                 if (added.IsValid())
                 {
                     ctx.MarkEdited();

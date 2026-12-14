@@ -2,6 +2,7 @@
 #include "Heightfield.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace DXEngine
 {
@@ -100,23 +101,116 @@ namespace DXEngine
         return IsHole(std::min(static_cast<uint32_t>(gx), m_Columns - 2), std::min(static_cast<uint32_t>(gz), m_Rows - 2));
     }
 
+    namespace
+    {
+        // Calls fn(tile, first column in it, first row in it, how many columns, how many rows, column, row) for every part of the
+        // window that lies in one tile.
+        template<class Fn>
+        void ForEachTilePart(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, uint32_t tilesX, Fn&& fn)
+        {
+            constexpr uint32_t kTile = Heightfield::kTile;
+            for (uint32_t row = row0; row < row0 + rows; )
+            {
+                const uint32_t tall = std::min(kTile - row % kTile, row0 + rows - row);
+                for (uint32_t column = column0; column < column0 + columns; )
+                {
+                    const uint32_t wide = std::min(kTile - column % kTile, column0 + columns - column);
+                    fn((row / kTile) * tilesX + column / kTile, column % kTile, row % kTile, wide, tall, column, row);
+                    column += wide;
+                }
+                row += tall;
+            }
+        }
+    }
+
+    void Heightfield::CopyRect(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, float* out) const
+    {
+        ForEachTilePart(column0, row0, columns, rows, m_TilesX,
+            [&](uint32_t tile, uint32_t inColumn, uint32_t inRow, uint32_t wide, uint32_t tall, uint32_t column, uint32_t row)
+            {
+                const float* from = m_Tiles[tile]->h.data() + static_cast<size_t>(inRow) * kTile + inColumn;
+                float* to = out + static_cast<size_t>(row - row0) * columns + (column - column0);
+                for (uint32_t r = 0; r < tall; ++r, from += kTile, to += columns)
+                    std::memcpy(to, from, wide * sizeof(float));
+            });
+    }
+
+    void Heightfield::CopyWithRim(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<float>& out) const
+    {
+        const uint32_t wide = columns + 2, tall = rows + 2;
+        out.resize(static_cast<size_t>(wide) * tall);
+
+        // the part of the rimmed window that lies on the grid, copied as it is
+        const uint32_t left = column0 > 0 ? column0 - 1 : 0, front = row0 > 0 ? row0 - 1 : 0;
+        const uint32_t right = std::min(column0 + columns, m_Columns - 1), back = std::min(row0 + rows, m_Rows - 1);
+        const uint32_t offsetX = left + 1 - column0, offsetZ = front + 1 - row0;        // where (left, front) lands in 'out'
+        const uint32_t across = right - left + 1, down = back - front + 1;
+        std::vector<float> inside(static_cast<size_t>(across) * down);
+        CopyRect(left, front, across, down, inside.data());
+        for (uint32_t r = 0; r < down; ++r)
+            std::memcpy(&out[static_cast<size_t>(r + offsetZ) * wide + offsetX], &inside[static_cast<size_t>(r) * across], across * sizeof(float));
+
+        // past the grid: what a neighbour has there, else the edge carried on
+        const auto beyond = [&](const std::vector<float>* edge, uint32_t along, float fallback)
+        {
+            if (!edge || along >= edge->size() || std::isnan((*edge)[along])) return fallback;
+            return (*edge)[along];
+        };
+        if (offsetX == 1)
+            for (uint32_t r = 0; r < down; ++r)
+                out[static_cast<size_t>(r + offsetZ) * wide] = beyond(m_Apron ? &m_Apron->west : nullptr, front + r, out[static_cast<size_t>(r + offsetZ) * wide + 1]);
+        if (column0 + columns == m_Columns)
+            for (uint32_t r = 0; r < down; ++r)
+            {
+                const size_t at = static_cast<size_t>(r + offsetZ) * wide + wide - 1;
+                out[at] = beyond(m_Apron ? &m_Apron->east : nullptr, front + r, out[at - 1]);
+            }
+        // (the rows past the grid come after the columns, so their ends are filled too)
+        if (offsetZ == 1)
+            for (uint32_t c = 0; c < wide; ++c)
+            {
+                const int64_t column = static_cast<int64_t>(column0) - 1 + c;
+                const bool onGrid = column >= 0 && column < static_cast<int64_t>(m_Columns);
+                out[c] = beyond(m_Apron && onGrid ? &m_Apron->south : nullptr, static_cast<uint32_t>(std::max<int64_t>(column, 0)), out[wide + c]);
+            }
+        if (row0 + rows == m_Rows)
+            for (uint32_t c = 0; c < wide; ++c)
+            {
+                const int64_t column = static_cast<int64_t>(column0) - 1 + c;
+                const bool onGrid = column >= 0 && column < static_cast<int64_t>(m_Columns);
+                const size_t at = static_cast<size_t>(tall - 1) * wide + c;
+                out[at] = beyond(m_Apron && onGrid ? &m_Apron->north : nullptr, static_cast<uint32_t>(std::max<int64_t>(column, 0)), out[at - wide]);
+            }
+    }
+
+    void Heightfield::WriteRect(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, const float* in)
+    {
+        ForEachTilePart(column0, row0, columns, rows, m_TilesX,
+            [&](uint32_t index, uint32_t inColumn, uint32_t inRow, uint32_t wide, uint32_t tall, uint32_t column, uint32_t row)
+            {
+                const size_t first = static_cast<size_t>(inRow) * kTile + inColumn;
+                const float* from = in + static_cast<size_t>(row - row0) * columns + (column - column0);
+                bool differs = false;
+                for (uint32_t r = 0; r < tall && !differs; ++r)
+                    differs = std::memcmp(m_Tiles[index]->h.data() + first + static_cast<size_t>(r) * kTile, from + static_cast<size_t>(r) * columns, wide * sizeof(float)) != 0;
+                if (!differs) return;
+                std::shared_ptr<Tile>& tile = m_Tiles[index];
+                if (tile.use_count() > 1) tile = std::make_shared<Tile>(*tile);
+                for (uint32_t r = 0; r < tall; ++r)
+                    std::memcpy(tile->h.data() + first + static_cast<size_t>(r) * kTile, from + static_cast<size_t>(r) * columns, wide * sizeof(float));
+                ++m_Version;
+            });
+    }
+
     void Heightfield::CopyOut(std::vector<float>& out) const
     {
         out.resize(static_cast<size_t>(m_Columns) * m_Rows);
-        for (uint32_t row = 0; row < m_Rows; ++row)
-            for (uint32_t column = 0; column < m_Columns; ++column)
-                out[static_cast<size_t>(row) * m_Columns + column] = At(column, row);
+        CopyRect(0, 0, m_Columns, m_Rows, out.data());
     }
 
     void Heightfield::CopyIn(const float* heights)
     {
-        if (!heights) return;
-        for (uint32_t row = 0; row < m_Rows; ++row)
-            for (uint32_t column = 0; column < m_Columns; ++column)
-            {
-                const float v = heights[static_cast<size_t>(row) * m_Columns + column];
-                if (static_cast<const Heightfield&>(*this).At(column, row) != v) At(column, row) = v;     // an untouched tile stays shared
-            }
+        if (heights) WriteRect(0, 0, m_Columns, m_Rows, heights);          // an untouched tile stays shared
     }
 
     void Heightfield::RangeIn(uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1, float& lowest, float& highest) const
@@ -126,13 +220,17 @@ namespace DXEngine
         row1 = std::min(row1, m_Rows - 1);
         if (column0 > column1 || row0 > row1) return;
         lowest = highest = At(column0, row0);
-        for (uint32_t row = row0; row <= row1; ++row)
-            for (uint32_t column = column0; column <= column1; ++column)
+        ForEachTilePart(column0, row0, column1 - column0 + 1, row1 - row0 + 1, m_TilesX,
+            [&](uint32_t tile, uint32_t inColumn, uint32_t inRow, uint32_t wide, uint32_t tall, uint32_t, uint32_t)
             {
-                const float v = At(column, row);
-                lowest = std::min(lowest, v);
-                highest = std::max(highest, v);
-            }
+                const float* from = m_Tiles[tile]->h.data() + static_cast<size_t>(inRow) * kTile + inColumn;
+                for (uint32_t r = 0; r < tall; ++r, from += kTile)
+                    for (uint32_t c = 0; c < wide; ++c)
+                    {
+                        lowest = std::min(lowest, from[c]);
+                        highest = std::max(highest, from[c]);
+                    }
+            });
     }
 
     float Heightfield::HeightAt(float x, float z) const

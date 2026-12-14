@@ -66,6 +66,13 @@ namespace DXEngine
         bool ApplyBiome(Scene& scene, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint,
                         const std::shared_ptr<RHI::IGraphicsDevice>& device, const TextureLoader& load = {});
 
+        // The lowest and highest height of 'terrain' and every terrain joined to it, in the terrain's own heights: what rules by
+        // height are scaled to, so that their bands lie at the same level on both sides of a join.
+        void HeightRange(Scene& scene, Entity terrain, float& lowest, float& highest);
+
+        // Takes every rock or plant of one kind off the terrain, as one new revision. False when there was none.
+        bool ClearFoliage(Entity terrain, FoliageKind kind);
+
         // How many texture layers a terrain material shows: the highest layer that has a colour or a normal texture, plus one (at least 1).
         uint32_t LayerCount(const Material& material);
 

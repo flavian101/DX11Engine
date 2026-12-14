@@ -76,6 +76,7 @@ namespace DXEngine
             bool cutting = false;
             FoliageKind foliage = FoliageKind::Grass;
             bool erase = false;
+            bool stroking = false;          // the left button is down on the ground with a brush (written by the viewport)
         } terrainTools;
 
         // The folder asset paths are stored relative to (the editor's project root); the heightmap picker needs it.

@@ -1,9 +1,12 @@
 // Terrains side by side (TerrainStitch): which are neighbours, closing the joins between them, a new terrain beside an old one,
 // the slope (and so the lighting) carried across a join, and a sculpt stroke over two of them. No GPU, no window.
 #include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
 #include "scene/Heightfield.h"
 #include "scene/SceneFactory.h"
+#include "scene/TerrainBuilder.h"
 #include "scene/TerrainData.h"
 #include "scene/TerrainEditing.h"
 #include "scene/TerrainStitch.h"
@@ -135,17 +138,17 @@ static void TestNeighboursMeetSmoothly()
     Entity east = MakeTerrain(scene, 64, 0);
     Entity north = MakeTerrain(scene, 0, 64);
     Entity corner = MakeTerrain(scene, 64, 64);
-    Entity far = MakeTerrain(scene, 64, 128);        // beyond the corner one: no neighbour of 'a', but joined
+    Entity beyond = MakeTerrain(scene, 64, 128);        // beyond the corner one: no neighbour of 'a', but joined
     SetLevel(scene, east, 6.0f);
     SetLevel(scene, corner, 10.0f);
-    SetLevel(scene, far, 10.0f);
-    CHECK(Gap(corner, far) == 0.0f);
+    SetLevel(scene, beyond, 10.0f);
+    CHECK(Gap(corner, beyond) == 0.0f);
 
     CHECK(TerrainStitch::JoinNeighbours(scene, a, 24.0f, nullptr) == 4);       // east, north, corner and the one beyond
     CHECK(Gap(a, east) == 0.0f && Gap(a, corner) == 0.0f && Gap(a, north) == 0.0f);
-    CHECK(Gap(east, corner) < 1e-5f && Gap(north, corner) < 1e-5f && Gap(corner, far) < 1e-5f);
+    CHECK(Gap(east, corner) < 1e-5f && Gap(north, corner) < 1e-5f && Gap(corner, beyond) < 1e-5f);
     // 10 m faded over 24 m is at most 0.625 m a sample; an edge averaged without a fade steps several metres
-    CHECK(Steepest(east) < 1.0f && Steepest(corner) < 1.0f && Steepest(north) < 1.0f && Steepest(far) < 1.0f);
+    CHECK(Steepest(east) < 1.0f && Steepest(corner) < 1.0f && Steepest(north) < 1.0f && Steepest(beyond) < 1.0f);
 }
 
 static void TestAddingNeighbours()
@@ -249,6 +252,110 @@ static void TestSculptingAcrossAJoin()
     }
 }
 
+// A step far larger than the blend: the fade goes further instead of leaving a cliff.
+static void TestALargeStepIsNoCliff()
+{
+    Scene scene;
+    Entity a = MakeTerrain(scene, 0, 0);
+    Entity east = MakeTerrain(scene, 64, 0);
+    SetLevel(scene, a, 20.0f);
+    CHECK(std::fabs(TerrainStitch::Step(scene, a) - 20.0f) < 1e-4f);
+    CHECK(TerrainStitch::JoinNeighbours(scene, a, 8.0f, nullptr) == 1);
+    // 20 m over 8 m would be 3.75 m a sample; kept under about 35 degrees it is 0.7 m
+    CHECK(Gap(a, east) == 0.0f && Steepest(east) < 0.75f);
+    CHECK(TerrainStitch::Step(scene, a) == 0.0f);
+}
+
+static void TestNoBlendMovesTheEdgeOnly()
+{
+    Scene scene;
+    Entity a = MakeTerrain(scene, 0, 0);
+    Entity east = MakeTerrain(scene, 64, 0);
+    SetLevel(scene, a, 5.0f);
+    CHECK(TerrainStitch::JoinNeighbours(scene, a, 0.0f, nullptr) == 1);
+    CHECK(Ground(east).At(0, 30) == 5.0f && Ground(east).At(1, 30) == 0.0f);
+}
+
+static void TestMeetingHalfway()
+{
+    Scene scene;
+    Entity a = MakeTerrain(scene, 0, 0);
+    Entity east = MakeTerrain(scene, 64, 0);
+    SetLevel(scene, a, 12.0f);
+    CHECK(TerrainStitch::JoinNeighbours(scene, a, 16.0f, nullptr, true) == 2);       // both changed
+    CHECK(Gap(a, east) == 0.0f && Ground(a).At(64, 30) == 6.0f && Ground(east).At(0, 30) == 6.0f);
+    CHECK(Ground(a).At(2, 30) == 12.0f && Ground(east).At(62, 30) == 0.0f);          // away from the join: as they were
+    CHECK(Steepest(a) < 0.75f && Steepest(east) < 0.75f);
+}
+
+static void TestLiningUpAStray()
+{
+    Scene scene;
+    MakeTerrain(scene, 0, 0);
+    Entity stray = MakeTerrain(scene, 70.3f, 3.6f);       // dragged by hand: near the east side, on no grid
+    CHECK(TerrainStitch::Neighbours(scene, stray).empty());
+    DirectX::XMFLOAT3 move{};
+    CHECK(TerrainStitch::BesideNearest(scene, stray, move));
+    auto& transform = stray.Get<TransformComponent>();
+    transform.position = { transform.position.x + move.x, transform.position.y, transform.position.z + move.z };
+    TransformSystem::Update(scene);
+    CHECK(std::fabs(transform.position.x - 64.0f) < 1e-3f && std::fabs(transform.position.z - 4.0f) < 1e-3f);
+    CHECK(TerrainStitch::Neighbours(scene, stray).size() == 1);
+    CHECK(!TerrainStitch::BesideNearest(scene, stray, move));          // it has one now
+
+    Entity apart = MakeTerrain(scene, 300, 0);                            // meant to be apart
+    CHECK(!TerrainStitch::BesideNearest(scene, apart, move));
+}
+
+// The mesh's normals along a join are the ones the ground gives there, looking into the neighbour; and while a brush is at
+// work no coarse levels are made, they come after it.
+static void TestMeshesAtAJoin()
+{
+    Scene scene;
+    Entity a = MakeTerrain(scene, 0, 0);
+    Entity east = MakeTerrain(scene, 64, 0);
+    Fill(scene, a, 5, 10.0f);
+    Fill(scene, east, 9, 10.0f);
+    TerrainStitch::JoinNeighbours(scene, a, 16.0f, nullptr);
+
+    const auto withoutLods = [&]
+    {
+        size_t n = 0;
+        for (const Entity e : { a, east })
+            for (const auto& chunk : Entity(e).Get<TerrainComponent>().chunks) n += chunk.lods[0].mesh ? 0 : 1;
+        return n;
+    };
+    for (Entity e : { a, east })             // whole, with their coarse levels, as an editor would have them
+    {
+        TerrainComponent& t = e.Get<TerrainComponent>();
+        TerrainEditing::RebuildChunks(t, SampleRect{ 0, 0, 64, 64 }, nullptr);
+        TerrainBuilder::BuildLods(t.chunks, *t.heightfield, t.settings.uvRepeat, nullptr);
+    }
+    CHECK(withoutLods() == 0);
+    TerrainSeams seams;
+    CHECK(seams.Update(scene, nullptr, true));
+    CHECK(withoutLods() > 0);
+    CHECK(!seams.Update(scene, nullptr, true));
+    CHECK(withoutLods() > 0);
+    CHECK(!seams.Update(scene, nullptr, false));
+    CHECK(withoutLods() == 0);
+
+    bool alike = true;
+    for (const auto& chunk : a.Get<TerrainComponent>().chunks)
+    {
+        const VertexData& vertices = *chunk.mesh->GetResource()->GetVertexData();
+        for (size_t v = 0; v < vertices.GetVertexCount(); ++v)
+        {
+            const auto p = vertices.GetAttribute<DirectX::XMFLOAT3>(v, RHI::VertexAttributeType::Position);
+            const auto n = vertices.GetAttribute<DirectX::XMFLOAT3>(v, RHI::VertexAttributeType::Normal);
+            float nx, ny, nz;
+            Ground(a).NormalAt(p.x, p.z, nx, ny, nz);
+            alike = alike && std::fabs(n.x - nx) < 1e-5f && std::fabs(n.y - ny) < 1e-5f && std::fabs(n.z - nz) < 1e-5f;
+        }
+    }
+    CHECK(alike);
+}
+
 int main()
 {
     TestWhoIsANeighbour();
@@ -257,6 +364,11 @@ int main()
     TestAddingNeighbours();
     TestTheSlopeCrossesAJoin();
     TestSculptingAcrossAJoin();
+    TestALargeStepIsNoCliff();
+    TestNoBlendMovesTheEdgeOnly();
+    TestMeetingHalfway();
+    TestLiningUpAStray();
+    TestMeshesAtAJoin();
     std::printf(g_failed ? "terrain_stitch_tests: %d FAILED\n" : "terrain_stitch_tests: all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

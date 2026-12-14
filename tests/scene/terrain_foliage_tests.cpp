@@ -270,6 +270,41 @@ static void TestTheRendererGetsInstancedDraws()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+static void TestPlantsStayOutOfTheWaterAndAKindCanBeCleared()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);                  // flat at 0
+    // water half a metre above the ground over the western half (x < 0)
+    Entity water = scene.CreateEntity("Water");
+    auto& look = water.Add<MeshRendererComponent>();
+    look.mesh = Mesh::CreatePlane(nullptr, 64.0f, 128.0f);
+    look.materials = { MaterialFactory::CreateWaterMaterial("water") };
+    water.Get<TransformComponent>().position = { -32.0f, 0.5f, 0.0f };
+
+    const auto scatter = [&](FoliageKind kind)
+    {
+        TerrainEditing::ScatterStroke stroke(scene, ground, kind, Brush(20.0f), false, nullptr);
+        for (int i = 0; i < 100; ++i) stroke.Move(0.0f, 0.0f, 0.05f);
+        stroke.Finish();
+        size_t wet = 0, dry = 0;
+        for (const FoliageInstance& i : All(*ground.Get<TerrainComponent>().foliage))
+            if (i.kind == kind) ++(i.x < 0.0f ? wet : dry);
+        return std::pair<size_t, size_t>(wet, dry);
+    };
+    const auto pines = scatter(FoliageKind::Pine), rocks = scatter(FoliageKind::Rock);
+    CHECK(pines.first == 0 && pines.second > 0);             // nothing that grows under water
+    CHECK(rocks.first > 0 && rocks.second > 0);              // rocks lie on a lake bed
+
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    const uint32_t revision = t.settings.revision;
+    CHECK(TerrainEditing::ClearFoliage(ground, FoliageKind::Rock));
+    CHECK(t.foliage->Count(FoliageKind::Rock) == 0 && t.foliage->Count(FoliageKind::Pine) == pines.second);
+    CHECK(t.settings.revision != revision);
+    CHECK(TerrainDataStore::Instance().GetFoliage(t.settings.dataId, revision)->Count(FoliageKind::Rock) == rocks.first + rocks.second);   // undo has them
+    CHECK(!TerrainEditing::ClearFoliage(ground, FoliageKind::Rock));
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -281,6 +316,7 @@ int main()
         { "foliage: a stroke is one version of the terrain",        TestAStrokeIsOneVersionOfTheTerrain },
         { "foliage: what stands on the ground follows it",          TestWhatStandsOnTheGroundFollowsIt },
         { "foliage: the renderer gets instanced draws",             TestTheRendererGetsInstancedDraws },
+        { "foliage: water and clearing a kind",                     TestPlantsStayOutOfTheWaterAndAKindCanBeCleared },
     };
     for (auto& t : tests)
     {

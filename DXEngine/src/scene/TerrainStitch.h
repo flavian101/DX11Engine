@@ -1,5 +1,6 @@
 #pragma once
 #include "Scene.h"
+#include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -28,6 +29,9 @@ namespace DXEngine
         };
         std::vector<Neighbour> Neighbours(Scene& scene, Entity terrain);
 
+        // 'terrain' first, then every terrain reached from it through neighbours.
+        std::vector<Entity> Connected(Scene& scene, Entity terrain);
+
         // +x, -x, +z, -z
         enum class Side { East, West, North, South };
 
@@ -35,9 +39,19 @@ namespace DXEngine
         constexpr float kDefaultBlend = 24.0f;
 
         // Gives every neighbour of 'terrain' its heights along what they share, fading the change out over 'blend' metres into the
-        // neighbour; where two neighbours meet each other, they meet half way. 'terrain' itself does not change. A neighbour that
-        // changes becomes sculpted data and gets a new revision, like after a stroke. Returns how many changed.
-        uint32_t JoinNeighbours(Scene& scene, Entity terrain, float blend, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // neighbour, or further where the step is so large that 'blend' would leave a cliff (the fade stays under about 35 degrees,
+        // as far as the terrain is big enough; 'blend' 0 moves the shared samples only). Where two neighbours meet each other, they
+        // meet half way. 'terrain' itself does not change, unless 'meetHalfway': then it and each neighbour give way equally. A
+        // terrain that changes becomes sculpted data and gets a new revision, like after a stroke. Returns how many changed.
+        uint32_t JoinNeighbours(Scene& scene, Entity terrain, float blend, const std::shared_ptr<RHI::IGraphicsDevice>& device,
+                                bool meetHalfway = false);
+
+        // The largest step between 'terrain' and a neighbour along what they share, in metres: 0 when closed (or it has none).
+        float Step(Scene& scene, Entity terrain);
+
+        // For a terrain that touches none (dragged by hand): 'move' is how far it must go to lie edge to edge, on one grid, with a
+        // terrain that is at most a quarter of its own size away. False when there is no such place or it has a neighbour already.
+        bool BesideNearest(Scene& scene, Entity terrain, DirectX::XMFLOAT3& move);
 
         // A new terrain of the same size on that side of 'terrain', with its layers and rules, level at the height of the edge it
         // joins and bent to meet every terrain it touches. Invalid when 'terrain' cannot be joined (rotated, scaled) or something
@@ -51,10 +65,12 @@ namespace DXEngine
     class TerrainSeams
     {
     public:
-        // True when something was rebuilt.
-        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // True when something was rebuilt. While a brush stroke is under way ('stroking') the rebuilt chunks get no coarse levels
+        // (the next frame would replace them); they are made by the first call after it.
+        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool stroking = false);
 
     private:
         uint64_t m_Signature = 0;
+        bool m_Coarse = false;          // chunks built here still want their coarse levels
     };
 }

@@ -328,6 +328,7 @@ namespace DXEngine
         m_PaintStroke.reset();
         m_ScatterStroke.reset();
         m_HoleStroke.reset();
+        ctx.terrainTools.stroking = false;
     }
 
     bool ViewportPanel::HandleTerrainBrush(EditorContext& ctx, Entity terrain, float imageX, float imageY, float imageW, float imageH)
@@ -435,6 +436,7 @@ namespace DXEngine
         if (down && hit)
         {
             if (m_Stroke) m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
+            ctx.terrainTools.stroking = m_Stroke != nullptr;
             if (m_PaintStroke) m_PaintStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
             if (m_ScatterStroke) m_ScatterStroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
             if (m_HoleStroke) m_HoleStroke->Move(localX, localZ);

@@ -259,6 +259,26 @@ static void TestOtherTerrains()
     CHECK(HasColoursOf(MaterialOf(added), Biome("Desert")));
 }
 
+static void TestJoinedTerrainsShareTheirBands()
+{
+    // a flat terrain beside one with a hill: on their own they would get different heights for sand and snow
+    Scene scene;
+    Entity first = MakeTerrain(scene);
+    ShapeIntoSteps(scene, first);
+    TransformSystem::Update(scene);
+    Entity flat = MakeTerrain(scene);
+    flat.Get<TransformComponent>().position = { 128.0f, 0.0f, 0.0f };
+    TransformSystem::Update(scene);
+    CHECK(TerrainStitch::Connected(scene, flat).size() == 2);
+
+    float lowest = 0.0f, highest = 0.0f;
+    TerrainEditing::HeightRange(scene, flat, lowest, highest);
+    CHECK(lowest == -12.0f && highest == 40.0f);
+    CHECK(TerrainEditing::ApplyBiome(scene, first, Biome("Temperate"), false, nullptr));
+    CHECK(TerrainEditing::ApplyBiome(scene, flat, Biome("Temperate"), false, nullptr));
+    CHECK(flat.Get<TerrainComponent>().rules == first.Get<TerrainComponent>().rules);
+}
+
 int main()
 {
     const struct { const char* name; void (*fn)(); } tests[] = {
@@ -267,6 +287,7 @@ int main()
         { "biomes: hand paint stays unless asked",      TestHandPaintStaysUnlessAskedToGo },
         { "biomes: one step back, and saved",           TestOneStepBackAndSaved },
         { "biomes: shared materials and neighbours",    TestOtherTerrains },
+        { "biomes: joined terrains share their bands",   TestJoinedTerrainsShareTheirBands },
     };
     for (auto& t : tests)
     {

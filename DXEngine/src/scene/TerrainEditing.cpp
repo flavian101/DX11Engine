@@ -1,6 +1,8 @@
 #include "dxpch.h"
 #include "TerrainEditing.h"
 #include "TerrainStitch.h"
+#include "TransformSystem.h"
+#include "Components.h"
 #include "FoliageModels.h"
 #include "Heightfield.h"
 #include "TerrainBuilder.h"
@@ -12,6 +14,7 @@
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
+#include "TerrainParallel.h"
 #include <map>
 
 namespace DXEngine::TerrainEditing
@@ -71,14 +74,17 @@ namespace DXEngine::TerrainEditing
         if (terrain.foliageCache)            // what stands there moves with the ground
             terrain.foliageCache->Invalidate(ground.SampleX(grown.column0), ground.SampleZ(grown.row0), ground.SampleX(grown.column1), ground.SampleZ(grown.row1));
         const uint32_t cells = TerrainChunks::ClampCells(terrain.settings.chunkCells);
-        for (const uint32_t index : TerrainChunks::Touching(ground, cells, grown.column0, grown.row0, grown.column1, grown.row1))
+        std::vector<uint32_t> touched = TerrainChunks::Touching(ground, cells, grown.column0, grown.row0, grown.column1, grown.row1);
+        std::erase_if(touched, [&](uint32_t index) { return index >= terrain.chunks.size(); });
+        // each chunk's mesh is made of the ground alone, so a brush over many of them builds them side by side (the vertex and index
+        // buffers are made later, by the first draw, on the thread that draws)
+        ForEachPart(touched.begin(), touched.end(), [&](uint32_t index)
         {
-            if (index >= terrain.chunks.size()) continue;
             const TerrainChunk chunk = TerrainChunks::Describe(ground, cells, index);     // with its new height range
             std::shared_ptr<Mesh> mesh = Mesh::CreateTerrainChunk(device, ground, chunk, terrain.settings.uvRepeat);
-            if (!mesh) continue;                                                           // keep the old mesh rather than a hole
-            terrain.chunks[index] = TerrainChunkMesh{ chunk, std::move(mesh) };
-        }
+            if (!mesh) return;                                                             // keep the old mesh rather than a hole
+            terrain.chunks[index] = TerrainChunkMesh{ chunk, std::move(mesh) };           // (every index is one slot, written once)
+        });
     }
 
     TerrainSettings FlatSettings(uint32_t columns, uint32_t rows, float spacing)
@@ -213,6 +219,41 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
+    void HeightRange(Scene& scene, Entity entity, float& lowest, float& highest)
+    {
+        lowest = highest = 0.0f;
+        const TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        if (!terrain || !terrain->heightfield) return;
+        TransformSystem::Update(scene);
+        const float base = entity.Get<TransformComponent>().WorldPosition().y;
+        bool first = true;
+        for (Entity one : TerrainStitch::Connected(scene, entity))
+        {
+            const Heightfield& ground = *one.Get<TerrainComponent>().heightfield;
+            float low = 0.0f, high = 0.0f;
+            ground.RangeIn(0, 0, ground.Columns() - 1, ground.Rows() - 1, low, high);
+            const float lift = one.Get<TransformComponent>().WorldPosition().y - base;       // in this terrain's own heights
+            lowest = first ? low + lift : std::min(lowest, low + lift);
+            highest = first ? high + lift : std::max(highest, high + lift);
+            first = false;
+        }
+    }
+
+    bool ClearFoliage(Entity entity, FoliageKind kind)
+    {
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        if (!terrain || !terrain->heightfield || !terrain->foliage || terrain->foliage->Count(kind) == 0) return false;
+        auto map = std::make_shared<FoliageMap>(*terrain->foliage);     // a duplicate may share the map
+        const Heightfield& ground = *terrain->heightfield;
+        map->Erase(0.0f, 0.0f, ground.Width() + ground.Depth(), kind);
+        terrain->foliage = std::move(map);
+        TerrainSettings& s = terrain->settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, ground, terrain->splat.get(), terrain->foliage.get());
+        return true;
+    }
+
     bool ApplyBiome(Scene& scene, Entity entity, const TerrainBiome& biome, bool replaceHandPaint,
                     const std::shared_ptr<RHI::IGraphicsDevice>& device, const TextureLoader& load)
     {
@@ -240,9 +281,8 @@ namespace DXEngine::TerrainEditing
         }
         material.SetTerrainTiling(tileA, tileB);
 
-        const Heightfield& ground = *terrain->heightfield;
         float lowest = 0.0f, highest = 0.0f;
-        ground.RangeIn(0, 0, ground.Columns() - 1, ground.Rows() - 1, lowest, highest);
+        HeightRange(scene, entity, lowest, highest);
         terrain->rules = TerrainBiomes::Rules(biome, lowest, highest);
         terrain->biome = biome.name;
         if (writePaint) ApplyRules(scene, entity, device);
@@ -316,8 +356,18 @@ namespace DXEngine::TerrainEditing
                 if (std::fabs(sx - x) > reach || std::fabs(sz - z) > reach) return;
                 shared[{ std::lround(2.0f * sx / spacing), std::lround(2.0f * sz / spacing) }].push_back(Sample{ i, column, row });
             };
-            for (uint32_t row = 0; row < ground.Rows(); ++row) { add(0, row); add(ground.Columns() - 1, row); }
-            for (uint32_t column = 1; column + 1 < ground.Columns(); ++column) { add(column, 0); add(column, ground.Rows() - 1); }
+            // only the stretches of the four edges the brush can reach (this runs every frame of a stroke)
+            const auto span = [&](float middle, float half, uint32_t count, uint32_t& first, uint32_t& last)
+            {
+                const float low = std::floor((middle - reach + half) / spacing), high = std::ceil((middle + reach + half) / spacing);
+                first = static_cast<uint32_t>(std::clamp(low, 0.0f, static_cast<float>(count - 1)));
+                last = static_cast<uint32_t>(std::clamp(high, 0.0f, static_cast<float>(count - 1)));
+            };
+            uint32_t column0, column1, row0, row1;
+            span(x - part.x, ground.Width() * 0.5f, ground.Columns(), column0, column1);
+            span(z - part.z, ground.Depth() * 0.5f, ground.Rows(), row0, row1);
+            for (uint32_t row = row0; row <= row1; ++row) { add(0, row); add(ground.Columns() - 1, row); }
+            for (uint32_t column = std::max(column0, 1u); column <= std::min(column1, ground.Columns() - 2); ++column) { add(column, 0); add(column, ground.Rows() - 1); }
         }
         const auto heightOf = [&](const Sample& s)
         {
@@ -474,6 +524,43 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
+    namespace
+    {
+        // Whether a place of the terrain's space lies under one of the scene's water planes (as they are now): null when none does.
+        std::function<bool(float, float, float)> UnderWater(Scene& scene, Entity terrain)
+        {
+            using namespace DirectX;
+            TransformSystem::Update(scene);
+            struct Sheet { float x0, z0, x1, z1, level; };
+            std::vector<Sheet> sheets;
+            for (auto [id, renderer, transform] : scene.Registry().view<MeshRendererComponent, TransformComponent>().each())
+            {
+                if (!renderer.mesh || !renderer.mesh->GetResource() || renderer.materials.empty() || !renderer.materials[0]
+                    || renderer.materials[0]->GetShadingModel() != ShadingModel::Water) continue;
+                const BoundingBox box = renderer.mesh->GetResource()->GetBoundingBox();
+                const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+                Sheet sheet{};
+                for (int corner = 0; corner < 4; ++corner)
+                {
+                    XMFLOAT3 p;
+                    XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(corner & 1 ? box.max.x : box.min.x, box.max.y, corner & 2 ? box.max.z : box.min.z, 1.0f), world));
+                    if (corner == 0) sheet = { p.x, p.z, p.x, p.z, p.y };
+                    sheet = { std::min(sheet.x0, p.x), std::min(sheet.z0, p.z), std::max(sheet.x1, p.x), std::max(sheet.z1, p.z), std::max(sheet.level, p.y) };
+                }
+                sheets.push_back(sheet);
+            }
+            if (sheets.empty()) return nullptr;
+            const XMFLOAT4X4 ground = terrain.Get<TransformComponent>().world;
+            return [sheets = std::move(sheets), ground](float x, float y, float z)
+            {
+                XMFLOAT3 p;
+                XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(x, y, z, 1.0f), XMLoadFloat4x4(&ground)));
+                return std::any_of(sheets.begin(), sheets.end(), [&](const Sheet& s)
+                    { return p.x >= s.x0 && p.x <= s.x1 && p.z >= s.z0 && p.z <= s.z1 && p.y < s.level; });
+            };
+        }
+    }
+
     ScatterStroke::ScatterStroke(Scene& scene, Entity terrain, FoliageKind kind, const TerrainBrush& brush, bool erase,
                                  const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
@@ -485,6 +572,7 @@ namespace DXEngine::TerrainEditing
         const TerrainSettings& s = m_Terrain->settings;
         const uint32_t seed = static_cast<uint32_t>(s.dataId) ^ (s.revision * 2654435761u);      // a new one for every stroke
         m_Stroke = std::make_unique<FoliageStroke>(kind, m_Terrain->foliageRules[static_cast<size_t>(kind)], brush, erase, seed);
+        if (kind != FoliageKind::Rock) m_Stroke->Avoid(UnderWater(scene, terrain));     // plants do not grow in a lake
     }
 
     ScatterStroke::~ScatterStroke() = default;

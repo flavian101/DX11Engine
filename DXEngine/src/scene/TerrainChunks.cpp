@@ -107,7 +107,9 @@ namespace DXEngine::TerrainChunks
 
     float LodError(const Heightfield& ground, const TerrainChunk& chunk, const std::vector<uint32_t>& triangles)
     {
-        const auto height = [&](int x, int z) { return ground.At(chunk.firstColumn + x, chunk.firstRow + z); };
+        std::vector<float> heights(static_cast<size_t>(chunk.columns) * chunk.rows);    // read once: every level looks at every sample
+        ground.CopyRect(chunk.firstColumn, chunk.firstRow, chunk.columns, chunk.rows, heights.data());
+        const auto height = [&](int x, int z) { return heights[static_cast<size_t>(z) * chunk.columns + x]; };
         float worst = 0.0f;
         for (size_t t = 0; t + 2 < triangles.size(); t += 3)
         {

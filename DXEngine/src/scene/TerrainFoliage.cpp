@@ -152,6 +152,7 @@ namespace DXEngine
             float nx, ny, nz;
             ground.NormalAt(px, pz, nx, ny, nz);
             if (ny < flattest - 1e-4f || ground.HoleAt(px, pz)) continue;
+            if (m_Avoid && m_Avoid(px, ground.HeightAt(px, pz), pz)) continue;
             if (map.HasNear(px, pz, m_Kind, m_Rule.spacing)) continue;
 
             changed |= map.Add(FoliageInstance{ px, pz, yaw, m_Rule.minScale + (m_Rule.maxScale - m_Rule.minScale) * size, m_Kind });

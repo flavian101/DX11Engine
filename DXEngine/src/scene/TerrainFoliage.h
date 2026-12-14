@@ -2,6 +2,7 @@
 #include <DirectXMath.h>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <random>
@@ -87,6 +88,9 @@ namespace DXEngine
     public:
         FoliageStroke(FoliageKind kind, const FoliageRule& rule, const TerrainBrush& brush, bool erase, uint32_t seed);
 
+        // Places it answers true for (x, height, z in the terrain's space) get nothing: under water, say. Erasing ignores it.
+        void Avoid(std::function<bool(float, float, float)> where) { m_Avoid = std::move(where); }
+
         // The brush is at (x, z) and 'dt' seconds passed. True when the map changed.
         bool Move(FoliageMap& map, const Heightfield& ground, float x, float z, float dt);
 
@@ -99,6 +103,7 @@ namespace DXEngine
         bool         m_Erase;
         std::mt19937 m_Random;
         float        m_Owed = 1.0f;     // places still to try (the fraction carries over; 1 so that a single click places something)
+        std::function<bool(float, float, float)> m_Avoid;
     };
 
     // ------------------------------------------------------------------

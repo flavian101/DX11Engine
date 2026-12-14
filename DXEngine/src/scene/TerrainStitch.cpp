@@ -20,6 +20,9 @@ namespace DXEngine
     namespace
     {
         constexpr float kJoined = 0.05f;          // metres: edges closer than this count as closed
+        // metres of fade a metre of difference needs so the faded ground is never steeper than 35 degrees (a smooth fade is
+        // steepest half way, 1.5 times the average: 1.5 / tan 35)
+        constexpr float kWiden = 2.14f;
 
         // Where a terrain lies, when it can take part: translation only.
         struct Placed
@@ -93,38 +96,54 @@ namespace DXEngine
             return s;
         }
 
-        // Gives the samples [left, right] x [low, high] of 'target' the heights 'wanted' (row by row), fading the change out over
-        // 'blend' metres around them. The samples of 'target' that changed.
+        // Gives the samples [left, right] x [low, high] of 'target' (a line: one column or one row) the heights 'wanted', fading the
+        // change out around them over 'blend' metres, or further where the difference is so large that 'blend' would make a cliff
+        // of it (0 = no fade at all). Further from the edge the change is averaged along it, so bumps of the edge do not run inland
+        // as ridges. The samples of 'target' that changed.
         SampleRect Fade(Heightfield& target, const Placed& targetAt, int left, int right, int low, int high,
                         const std::vector<float>& wanted, float blend)
         {
             const int wide = right - left + 1;
             std::vector<float> difference(wanted.size());
+            std::vector<double> sum(wanted.size() + 1, 0.0);
+            float largest = 0.0f;
             for (int row = low; row <= high; ++row)
                 for (int column = left; column <= right; ++column)
                 {
                     const size_t at = static_cast<size_t>(row - low) * wide + (column - left);
                     difference[at] = wanted[at] - static_cast<const Heightfield&>(target).At(column, row);
+                    largest = std::max(largest, std::fabs(difference[at]));
                 }
+            for (size_t i = 0; i < difference.size(); ++i) sum[i + 1] = sum[i] + difference[i];
 
             // never to the far side: a third terrain over there must stay joined
-            blend = std::clamp(blend, 0.0f, 0.9f * (std::min(targetAt.columns, targetAt.rows) - 1) * targetAt.spacing);
-            const int reach = static_cast<int>(std::ceil(blend / targetAt.spacing));
+            const float limit = 0.9f * (std::min(targetAt.columns, targetAt.rows) - 1) * targetAt.spacing;
+            const auto widthFor = [&](float d) { return blend > 0.0f ? std::min(std::max(blend, kWiden * std::fabs(d)), limit) : 0.0f; };
+            const int reach = static_cast<int>(std::ceil(widthFor(largest) / targetAt.spacing));
+            const int count = static_cast<int>(difference.size());
             SampleRect changed;
             for (int row = std::max(0, low - reach); row <= std::min(targetAt.rows - 1, high + reach); ++row)
                 for (int column = std::max(0, left - reach); column <= std::min(targetAt.columns - 1, right + reach); ++column)
                 {
                     const int nearColumn = std::clamp(column, left, right), nearRow = std::clamp(row, low, high);
-                    const size_t nearest = static_cast<size_t>(nearRow - low) * wide + (nearColumn - left);
-                    const float away = std::hypot(static_cast<float>(column - nearColumn), static_cast<float>(row - nearRow)) * targetAt.spacing;
+                    const int nearest = (nearRow - low) * wide + (nearColumn - left);
+                    const float steps = std::hypot(static_cast<float>(column - nearColumn), static_cast<float>(row - nearRow));
+                    const float away = steps * targetAt.spacing;
                     const float now = static_cast<const Heightfield&>(target).At(column, row);
                     float next = now;
                     if (away == 0.0f)
                         next = wanted[nearest];                       // exactly: no rounding
-                    else if (away < blend)
+                    else if (blend > 0.0f)
                     {
-                        const float share = 1.0f - away / blend;
-                        next = now + difference[nearest] * share * share * (3.0f - 2.0f * share);
+                        // as many on either side, so none at the ends of the line: what another terrain joins there stays put
+                        const int spread = std::min({ static_cast<int>(steps * 0.5f), nearest, count - 1 - nearest });
+                        const float d = static_cast<float>((sum[nearest + spread + 1] - sum[nearest - spread]) / (2 * spread + 1));
+                        const float width = widthFor(d);
+                        if (away < width)
+                        {
+                            const float share = 1.0f - away / width;
+                            next = now + d * share * share * (3.0f - 2.0f * share);
+                        }
                     }
                     if (next == now) continue;
                     target.At(column, row) = next;
@@ -189,7 +208,17 @@ namespace DXEngine
             return found;
         }
 
-        uint32_t JoinNeighbours(Scene& scene, Entity terrain, float blend, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        std::vector<Entity> Connected(Scene& scene, Entity terrain)
+        {
+            std::vector<Entity> group{ terrain };
+            for (size_t i = 0; i < group.size(); ++i)
+                for (const Neighbour& n : Neighbours(scene, group[i]))
+                    if (std::find(group.begin(), group.end(), n.entity) == group.end()) group.push_back(n.entity);
+            return group;
+        }
+
+        uint32_t JoinNeighbours(Scene& scene, Entity terrain, float blend, const std::shared_ptr<RHI::IGraphicsDevice>& device,
+                                bool meetHalfway)
         {
             std::vector<Placed> all = AllPlaced(scene);
             const size_t count = all.size();
@@ -212,10 +241,30 @@ namespace DXEngine
                 return sculptable[i];
             };
 
+            // moves two terrains to the middle of each other along what they share
+            const auto meet = [&](size_t i, size_t j)
+            {
+                const Shared shared = Between(all[i], all[j]);
+                if (!shared.Touching() || Gap(all[i], all[j]) <= 1e-4f || !writable(i) || !writable(j)) return;
+                std::vector<float> first, second;
+                for (int row = shared.row0; row <= shared.row1; ++row)
+                    for (int column = shared.column0; column <= shared.column1; ++column)
+                    {
+                        const float middle = 0.5f * (all[i].Height(column, row) + all[j].Height(column - shared.dc, row - shared.dr));
+                        first.push_back(middle - all[i].y);
+                        second.push_back(middle - all[j].y);
+                    }
+                changed[i].Include(Fade(*all[i].terrain->heightfield, all[i], shared.column0, shared.column1, shared.row0, shared.row1, first, blend));
+                changed[j].Include(Fade(*all[j].terrain->heightfield, all[j], shared.column0 - shared.dc, shared.column1 - shared.dc,
+                                        shared.row0 - shared.dr, shared.row1 - shared.dr, second, blend));
+            };
+
             settled[source] = true;
             std::vector<size_t> wave;
             for (size_t i = 0; i < count; ++i)
                 if (i != source && Between(all[source], all[i]).Touching()) wave.push_back(i);
+            if (meetHalfway)            // the chosen one gives way too: after this the neighbours only have the rest to do
+                for (const size_t i : wave) meet(source, i);
 
             // ring by ring outwards: each moves onto those already settled, then meets the others of its ring half way
             while (!wave.empty())
@@ -228,22 +277,7 @@ namespace DXEngine
 
                 for (size_t n = 0; n < wave.size(); ++n)
                     for (size_t m = n + 1; m < wave.size(); ++m)
-                    {
-                        const size_t i = wave[n], j = wave[m];
-                        const Shared shared = Between(all[i], all[j]);
-                        if (!shared.Touching() || Gap(all[i], all[j]) <= 1e-4f || !writable(i) || !writable(j)) continue;
-                        std::vector<float> first, second;
-                        for (int row = shared.row0; row <= shared.row1; ++row)
-                            for (int column = shared.column0; column <= shared.column1; ++column)
-                            {
-                                const float middle = 0.5f * (all[i].Height(column, row) + all[j].Height(column - shared.dc, row - shared.dr));
-                                first.push_back(middle - all[i].y);
-                                second.push_back(middle - all[j].y);
-                            }
-                        changed[i].Include(Fade(*all[i].terrain->heightfield, all[i], shared.column0, shared.column1, shared.row0, shared.row1, first, blend));
-                        changed[j].Include(Fade(*all[j].terrain->heightfield, all[j], shared.column0 - shared.dc, shared.column1 - shared.dc,
-                                                shared.row0 - shared.dr, shared.row1 - shared.dr, second, blend));
-                    }
+                        meet(wave[n], wave[m]);
 
                 for (const size_t i : wave) settled[i] = true;
                 std::vector<size_t> next;
@@ -265,6 +299,51 @@ namespace DXEngine
                     ++moved;
                 }
             return moved;
+        }
+
+        float Step(Scene& scene, Entity terrain)
+        {
+            Placed self;
+            float widest = 0.0f;
+            if (!Place(terrain, self)) return widest;
+            for (const Placed& other : AllPlaced(scene))
+                if (other.entity != terrain) widest = std::max(widest, Gap(self, other));
+            return widest;
+        }
+
+        bool BesideNearest(Scene& scene, Entity terrain, DirectX::XMFLOAT3& move)
+        {
+            Placed self;
+            if (!Place(terrain, self) || !Neighbours(scene, terrain).empty()) return false;
+            const std::vector<Placed> all = AllPlaced(scene);
+            const float s = self.spacing;
+            const float reach = 0.25f * static_cast<float>(std::max(self.columns, self.rows) - 1) * s;     // further off was meant to be apart
+            float best = reach;
+            bool found = false;
+            for (const Placed& other : all)
+            {
+                if (other.entity == terrain || std::fabs(other.spacing - s) > 1e-4f * s) continue;
+                // where sample (0, 0) would be on the other's grid: beyond one of its four edges, on a whole sample along it
+                const float column = (self.x0 - other.x0) / s, row = (self.z0 - other.z0) / s;
+                const auto along = [](float at, int mine, int theirs) { return std::clamp(std::round(at), static_cast<float>(1 - mine), static_cast<float>(theirs - 1)); };
+                const float alongColumn = along(column, self.columns, other.columns), alongRow = along(row, self.rows, other.rows);
+                const float places[4][2] = {
+                    { static_cast<float>(other.columns - 1), alongRow }, { static_cast<float>(1 - self.columns), alongRow },
+                    { alongColumn, static_cast<float>(other.rows - 1) }, { alongColumn, static_cast<float>(1 - self.rows) } };
+                for (const auto& place : places)
+                {
+                    const float dx = (place[0] - column) * s, dz = (place[1] - row) * s, away = std::hypot(dx, dz);
+                    if (away > best) continue;
+                    Placed there = self;
+                    there.x0 += dx;
+                    there.z0 += dz;
+                    if (std::any_of(all.begin(), all.end(), [&](const Placed& p) { return p.entity != terrain && Between(there, p).Overlapping(); })) continue;
+                    best = away;
+                    found = true;
+                    move = { dx, 0.0f, dz };
+                }
+            }
+            return found;
         }
 
         Entity AddNeighbour(Scene& scene, Entity terrain, Side side, float blend, const std::shared_ptr<RHI::IGraphicsDevice>& device)
@@ -338,9 +417,15 @@ namespace DXEngine
         }
     }
 
-    bool TerrainSeams::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    bool TerrainSeams::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool stroking)
     {
         std::vector<Placed> all = AllPlaced(scene);
+        if (m_Coarse && !stroking)
+        {
+            for (const Placed& p : all)              // only the chunks that have none are built (BuildLods skips the others)
+                TerrainBuilder::BuildLods(p.terrain->chunks, p.Ground(), p.terrain->settings.uvRepeat, device);
+            m_Coarse = false;
+        }
 
         uint64_t signature = 1469598103934665603ull;
         const auto mix = [&](uint64_t v) { signature = (signature ^ v) * 1099511628211ull; };
@@ -424,17 +509,11 @@ namespace DXEngine
             const Heightfield& ground = *terrain.heightfield;
             const uint32_t cells = TerrainChunks::ClampCells(terrain.settings.chunkCells);
             for (const SampleRect& rect : changed)
-            {
                 TerrainEditing::RebuildChunks(terrain, rect, device);
-                const SampleRect grown = rect.Grown(1, ground.Columns(), ground.Rows());
-                for (const uint32_t index : TerrainChunks::Touching(ground, cells, grown.column0, grown.row0, grown.column1, grown.row1))
-                {
-                    if (index >= terrain.chunks.size()) continue;
-                    std::vector<TerrainChunkMesh> one{ terrain.chunks[index] };       // just these get their coarse levels back
-                    TerrainBuilder::BuildLods(one, ground, terrain.settings.uvRepeat, device);
-                    terrain.chunks[index] = std::move(one[0]);
-                }
-            }
+            if (stroking)
+                m_Coarse = true;
+            else
+                TerrainBuilder::BuildLods(terrain.chunks, ground, terrain.settings.uvRepeat, device);
             rebuilt = true;
         }
         return rebuilt;

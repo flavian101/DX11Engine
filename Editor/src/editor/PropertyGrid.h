@@ -30,7 +30,7 @@ namespace DXEngine
 
         bool Float(const char* label, float& value, float speed = 0.05f, float min = 0.0f, float max = 0.0f, const char* format = "%.2f", const char* tooltip = nullptr);
         bool Slider(const char* label, float& value, float min, float max, const char* format = "%.2f");
-        bool Checkbox(const char* label, bool& value);
+        bool Checkbox(const char* label, bool& value, const char* tooltip = nullptr);
         bool Color3(const char* label, float* rgb, bool hdr = false);
         bool Color4(const char* label, float* rgba);
         bool Combo(const char* label, int& index, const char* const* items, int count);

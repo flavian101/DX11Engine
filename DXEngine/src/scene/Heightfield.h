@@ -55,6 +55,15 @@ namespace DXEngine
             return m_Tiles[(row / kTile) * m_TilesX + column / kTile]->h[(row % kTile) * kTile + column % kTile];
         }
 
+        // A WINDOW of the grid at once, row by row, a tile at a time: what meshing and the brushes use, since At() sample by sample
+        // is slow. The window must lie inside the grid.
+        void CopyRect(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, float* out) const;
+        // The same with one sample more on every side ('out' becomes (columns + 2) x (rows + 2)): past an edge of the grid it is the
+        // apron's height where a neighbour carries the ground on (see below), otherwise the edge's own.
+        void CopyWithRim(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<float>& out) const;
+        // Writes a window back. A tile with no sample that differs stays shared.
+        void WriteRect(uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, const float* in);
+
         // HOLES. A grid CELL (the square between samples (column, row) and (column + 1, row + 1)) can be cut out of the ground, to lead
         // into a cave. The heights stay as they were; the cell is not drawn, clicks pass through it and nothing grows there. Holes live in
         // the same tiles as the heights, so copies, versions and undo carry them alike. A cell outside the grid is never a hole.

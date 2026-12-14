@@ -148,9 +148,9 @@ namespace DXEngine
             return changed;
         }
 
-        bool Checkbox(const char* label, bool& value)
+        bool Checkbox(const char* label, bool& value, const char* tooltip)
         {
-            Label(label);
+            Label(label, tooltip);
             ImGui::PushID(label);
             const bool changed = ImGui::Checkbox("##v", &value);
             ImGui::PopID();
