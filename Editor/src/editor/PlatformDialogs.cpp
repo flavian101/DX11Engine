@@ -4,6 +4,7 @@
 #include <algorithm>
 #include "assets/AssetCatalog.h"
 #include <commdlg.h>
+#include <filesystem>
 #include <vector>
 
 #ifdef _MSC_VER
@@ -132,18 +133,29 @@ namespace DXEngine::PlatformDialogs
     std::string SaveSceneFile(const std::string& suggested)
     {
         const std::wstring filter = SceneFilter();
+        // The dialog takes the folder and the name apart, in Windows' own spelling: given a whole path with '/' (as scene paths are
+        // kept) it refuses the name and returns at once, without ever showing itself, so Save As did nothing.
+        const std::filesystem::path given = std::filesystem::path(Widen(suggested)).make_preferred();
+        const std::wstring folder = given.has_parent_path() ? given.parent_path().wstring() : std::wstring();
+        const std::wstring name = given.filename().wstring();
         std::vector<wchar_t> file(32768, L'\0');
-        const std::wstring initial = Widen(suggested);
-        for (size_t i = 0; i < initial.size() && i + 1 < file.size(); ++i) file[i] = initial[i];
+        for (size_t i = 0; i < name.size() && i + 1 < file.size(); ++i) file[i] = name[i];
         OPENFILENAMEW ofn = {};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = GetActiveWindow();
         ofn.lpstrFilter = filter.c_str();
         ofn.lpstrFile = file.data();
         ofn.nMaxFile = static_cast<DWORD>(file.size());
+        ofn.lpstrInitialDir = folder.empty() ? nullptr : folder.c_str();
         ofn.lpstrDefExt = L"dxscene";
         ofn.lpstrTitle = L"Save scene";
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        if (GetSaveFileNameW(&ofn))
+            return Narrow(file.data());
+        if (CommDlgExtendedError() == 0)
+            return {};                                       // cancelled
+        std::fill(file.begin(), file.end(), L'\0');          // the name was still refused: ask again with none rather than not at all
+        ofn.lpstrInitialDir = nullptr;
         if (!GetSaveFileNameW(&ofn))
             return {};
         return Narrow(file.data());

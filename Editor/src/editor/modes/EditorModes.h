@@ -39,6 +39,8 @@ namespace DXEngine
         bool DrawWindow(EditorContext& ctx, bool* open);
         // The mode bar over the viewport's picture (ImGui buttons in the Viewport window).
         void DrawModeBar(EditorContext& ctx, const ViewportInput& in);
+        // Whether a point (screen pixels) is on the mode bar: the viewport keeps the gizmo, picking and the mode's brush off it.
+        bool OverModeBar(const ViewportInput& in, float x, float y) const;
         // The keys that switch modes, after the active mode's own. True when Delete belongs to the mode.
         bool HandleKeys(EditorContext& ctx);
 
@@ -51,6 +53,8 @@ namespace DXEngine
     private:
         IEditorMode& Get(EditorModeId id);
         const IEditorMode& Get(EditorModeId id) const { return const_cast<EditorModes*>(this)->Get(id); }
+        // Where the mode bar is on the picture (screen pixels): one place, so the drawing and OverModeBar cannot disagree.
+        void ModeBarRect(const ViewportInput& in, float& x0, float& y0, float& x1, float& y1) const;
 
         TerrainBrush m_Brush;               // (before the modes, which hold it)
         std::unique_ptr<IEditorMode> m_Select;

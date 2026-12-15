@@ -140,14 +140,37 @@ namespace DXEngine
         return changed;
     }
 
+    namespace
+    {
+        constexpr ImVec2 kBarPadding(8.0f, 3.0f);
+        constexpr float kBarSpacing = 2.0f;
+    }
+
+    // In the top right corner of the picture (the top left is where a box selection usually starts, the middle shows the fly speed).
+    void EditorModes::ModeBarRect(const ViewportInput& in, float& x0, float& y0, float& x1, float& y1) const
+    {
+        float width = -kBarSpacing;
+        for (const EditorModeId id : kAll) width += ImGui::CalcTextSize(Get(id).Name()).x + kBarPadding.x * 2.0f + kBarSpacing;
+        x0 = in.imageX + in.imageW - width - 8.0f;
+        y0 = in.imageY + 8.0f;
+        x1 = x0 + width;
+        y1 = y0 + ImGui::GetTextLineHeight() + kBarPadding.y * 2.0f;
+    }
+
+    bool EditorModes::OverModeBar(const ViewportInput& in, float x, float y) const
+    {
+        float x0, y0, x1, y1;
+        ModeBarRect(in, x0, y0, x1, y1);
+        return x >= x0 && x < x1 && y >= y0 && y < y1;
+    }
+
     void EditorModes::DrawModeBar(EditorContext& ctx, const ViewportInput& in)
     {
-        // in the top right corner of the picture (the top left is where a box selection usually starts, the middle shows the fly speed)
-        const ImVec2 padding(8.0f, 3.0f);
-        const float spacing = 2.0f;
-        float width = -spacing;
-        for (const EditorModeId id : kAll) width += ImGui::CalcTextSize(Get(id).Name()).x + padding.x * 2.0f + spacing;
-        ImGui::SetCursorScreenPos(ImVec2(in.imageX + in.imageW - width - 8.0f, in.imageY + 8.0f));
+        const ImVec2 padding = kBarPadding;
+        const float spacing = kBarSpacing;
+        float x0, y0, x1, y1;
+        ModeBarRect(in, x0, y0, x1, y1);
+        ImGui::SetCursorScreenPos(ImVec2(x0, y0));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
         for (size_t i = 0; i < std::size(kAll); ++i)
@@ -158,7 +181,8 @@ namespace DXEngine
             ImGui::PushStyleColor(ImGuiCol_Button, current ? EditorTheme::Colors().accent : ImVec4(0.06f, 0.07f, 0.09f, 0.78f));
             char label[48];
             std::snprintf(label, sizeof(label), "%s##bar", mode.Name());
-            const bool clicked = ImGui::Button(label);
+            // on the press, like a toolbar: a click that brings the window forward can lose its release
+            const bool clicked = ImGui::ButtonEx(label, ImVec2(0, 0), ImGuiButtonFlags_PressedOnClick);
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mode.Tooltip());
             if (clicked) Enter(ctx, kAll[i]);

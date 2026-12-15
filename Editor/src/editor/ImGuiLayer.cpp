@@ -138,6 +138,7 @@ namespace DXEngine
     bool ImGuiLayer::WantsMouse() const    { return ShouldBlockMouseEvent(State()); }
     bool ImGuiLayer::WantsKeyboard() const { return ShouldBlockKeyboardEvent(State()); }
     bool ImGuiLayer::WantsTextInput() const{ return m_Active && ImGui::GetIO().WantTextInput; }
+    bool ImGuiLayer::HasOpenPopup() const  { return m_Active && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
 
     void ImGuiLayer::SetMouseEnabled(bool enabled)
     {

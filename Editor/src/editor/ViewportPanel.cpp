@@ -83,6 +83,8 @@ namespace DXEngine
         Entity selected = ctx.selection.Get();
         IEditorMode& mode = ctx.Modes().Current();
         const ViewportInput input{ imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size };
+        // the mode bar comes first: a press on it switches the mode, and nothing under it (a gizmo handle, the picture) gets the press
+        const bool overBar = !ctx.flying && ctx.Modes().OverModeBar(input, ImGui::GetMousePos().x, ImGui::GetMousePos().y);
         if (selected.IsValid() && ctx.camera && ctx.scene)
         {
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
@@ -93,6 +95,7 @@ namespace DXEngine
                 view.view = ctx.camera->GetCamera()->GetViewMatrix4X4();
                 view.projection = ctx.camera->GetCamera()->GetProjection4X4();
                 view.x = imageMin.x; view.y = imageMin.y; view.width = imageSize.x; view.height = imageSize.y;
+                view.interactive = !overBar;
 
                 const DirectX::XMFLOAT4X4 before = selected.Get<TransformComponent>().world;
                 DirectX::XMFLOAT4X4 world = before;
@@ -111,7 +114,7 @@ namespace DXEngine
         if (!ctx.flying) ctx.Modes().DrawModeBar(ctx, input);
 
         // hovered = over the picture and not over a toolbar widget (those have an id, the picture has none)
-        ctx.viewportHovered = overImage && !ImGui::IsAnyItemHovered();
+        ctx.viewportHovered = overImage && !overBar && !ImGui::IsAnyItemHovered();
         ctx.viewportFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
         // ---- the mode: a brush on the terrain, a river's course ... (it may take the left button instead of picking)

@@ -6,7 +6,8 @@
 
 // The editor application: the engine's Application plus the things only an editor has.
 //   * the ImGui layer (top overlay) and the two Application hooks that put its frame around the panels
-//   * the editor's input policy: middle mouse button = the camera owns the mouse, Escape = quit (in Select mode; in another mode
+//   * the editor's input policy: middle mouse button = the camera owns the mouse, F1 = play / stop, Escape = close the editor (in
+//     Select mode with no menu open, and like the X it asks about unsaved changes first; in another mode
 //     Escape goes back to Select)
 // (They used to live in DXEngine::Application itself, which tied the engine library to ImGui; a game built on the
 // engine has neither.)
@@ -32,11 +33,23 @@ protected:
 		DXEngine::EventDispatcher dispatcher(e);
 		dispatcher.Dispatch<DXEngine::KeyPressedEvent>([this](DXEngine::KeyPressedEvent& k)
 		{
+			if (k.GetKeyCode() == VK_F1 && k.GetRepeatCount() == 0)  // play <-> stop: from the press, so a tap between two frames is not lost
+			{
+				m_Layer->RequestPlayToggle();
+				return true;
+			}
 			if (k.GetKeyCode() != VK_ESCAPE) return false;
-			if (m_ImGui->WantsTextInput() || m_Layer->UsesEscape())     // Escape belongs to the text field, or takes the editor back to Select mode
+			// Escape belongs to the text field, closes the open menu or popup, or takes the editor back to Select mode
+			if (m_ImGui->WantsTextInput() || m_ImGui->HasOpenPopup() || m_Layer->UsesEscape())
 				return false;
-			GetWindow().QuitWindow();
+			GetWindow().RequestClose();             // as the X does: unsaved changes are asked about first
 			return true;
+		});
+		dispatcher.Dispatch<DXEngine::WindowCloseEvent>([this](DXEngine::WindowCloseEvent&)
+		{
+			if (m_Layer->MayClose()) return false;      // asked and answered: the window goes
+			m_Layer->RequestQuit();                     // asks about unsaved changes; the answer closes the window again
+			return true;                                // not yet
 		});
 		dispatcher.Dispatch<DXEngine::MouseButtonPressedEvent>([this](DXEngine::MouseButtonPressedEvent& m)
 		{

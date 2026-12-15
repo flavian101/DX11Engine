@@ -51,6 +51,7 @@ namespace DXEngine
         bool WantsMouse() const;       // mouse blocking is on AND the UI wants the mouse
         bool WantsKeyboard() const;    // the UI wants the keyboard (a text field, or keyboard navigation)
         bool WantsTextInput() const;   // a text field is being edited
+        bool HasOpenPopup() const;     // a menu, a combo or a modal is open (Escape closes it)
 
         // The UI ignores the mouse completely (and does not touch the cursor). The editor uses it while the camera
         // owns the mouse (cursor captured): the pointer is re-centred every move and must not click or hover panels.

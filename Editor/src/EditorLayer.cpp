@@ -43,14 +43,15 @@ void EditorLayer::OnUpdate(float dt)
 {
 	Renderer::Get().SetClearColor(0.0066f, 0.0066f, 0.0200f);
 
-	// F1: play <-> stop. (Polled, so not while a text field is being edited.) Here, not in the UI pass: stopping replaces the scene's contents.
-	const bool f1Down = Input::IsKeyPressed(VK_F1);
-	if (f1Down && !m_F1WasDown && !ImGuiLayer::Get().WantsTextInput())
+	// F1: play <-> stop. Taken from the key's press (EditorApp), not from its state once a frame: a quick tap between two frames of a heavy
+	// scene was lost. Not while a text field is being edited. Here, not in the UI pass: stopping replaces the scene's contents.
+	const bool toggle = m_PlayToggleRequested && !ImGuiLayer::Get().WantsTextInput();
+	m_PlayToggleRequested = false;
+	if (toggle)
 	{
 		if (m_Editor.IsPlaying()) m_Editor.Stop();
 		else                      m_Editor.Play();
 	}
-	m_F1WasDown = f1Down;
 
 	m_Editor.Update(dt);                              // gameplay, while playing: it writes components, the systems below derive the rest
 	m_CameraController->Update(dt);                   // (the editor decides when the camera listens: Editor::SetCamera)

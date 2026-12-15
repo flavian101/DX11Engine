@@ -276,6 +276,12 @@ namespace DXEngine {
 			if (m_EventCallback) m_EventCallback(e);
 			return e.Handled ? 0 : DefWindowProc(hWnd, msg, wParam, lParam);
 		}
+		case WM_CLOSE:                       // the X, Alt+F4, RequestClose: the app may say not yet
+		{
+			WindowCloseEvent e;
+			if (m_EventCallback) m_EventCallback(e);
+			return e.Handled ? 0 : DefWindowProc(hWnd, msg, wParam, lParam);
+		}
 		case WM_DESTROY:
 		{
 			PostQuitMessage(0);
@@ -310,6 +316,10 @@ namespace DXEngine {
 	void Window::QuitWindow()
 	{
 		DestroyWindow(hwnd);
+	}
+	void Window::RequestClose()
+	{
+		PostMessage(hwnd, WM_CLOSE, 0, 0);       // posted, not sent: it arrives between frames, never inside the one that asked
 	}
 	void Window::CaptureCursor()
 	{

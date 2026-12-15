@@ -736,6 +736,41 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     terrain by hand does not snap it to the grid (the button lines it up afterwards). A step too large for the terrain's size is still steep. The new terrain's material is a copy: a later change to one's layers does not change the other's.
     A join opened by moving a terrain, or by rebuilding it from new numbers, stays open until joined again.
 
+### Models, loading, cameras and the game runtime (its own series, phases A to E)
+
+Asked for after the terrain series: faster model loading, mesh LOD, good model code, a measuring tool and import scale, the camera kept per
+scene, a camera component, and a game that plays editor scenes. One commit per phase.
+
+* **A. Checks in the real editor and small fixes** (done; checked by hand in the editor). Opening `ship.dxscene` and saving it again gives
+  the same file byte for byte; Play and Stop put the scene back unchanged (New / Open do not ask about unsaved changes afterwards); the
+  scenes saved before the terrain revamp (`first.dxscene`, `island.dxscene`, Dec 12 and 14) open with their terrains, snow and water;
+  `Game.exe` runs. Found and fixed:
+  * *Save As did nothing*: the save dialog was given the whole current path with `/`, which Windows refuses before showing the dialog
+    (`PlatformDialogs.cpp`: folder and name are now passed apart, and a refused name asks again with none).
+  * *Mode-bar clicks were lost* when the selection's gizmo lay under the bar: the gizmo took the press. The bar is hit-tested first
+    (`EditorModes::OverModeBar`); over it the gizmo is drawn but not interactive and the viewport does not pick, and its buttons act on
+    the press. Test: `editor_ui_tests` "modes: the bar over a gizmo, on the press".
+  * *A quick F1 tap could be lost*: F1 was read as the key's state once a frame. It is now taken from the key press (`EditorApp`).
+  * *Escape closed the editor while a menu was open, and nothing asked about unsaved changes on Escape, the window's X or File > Exit.*
+    The window now passes `WM_CLOSE` on as a `WindowCloseEvent` an app may refuse (`Window::RequestClose`); the editor answers it with
+    the same "Unsaved changes" question as New and Open (`SceneFileController::Quit`), and Escape leaves an open menu or popup alone.
+    Test: `editor_ui_tests` "scene files: closing asks about unsaved changes".
+  * *The editor camera was not kept.* `EditorViews` (`editor_views.ini` next to `editor_prefs.ini`, not in the scene file) keeps the
+    position, rotation and fly speed per scene (the last 64), written when switching scenes, on Save As and on exit, and read back when a
+    scene is opened. Test: `editor_tests` "editor views: one camera per scene".
+  * The old scenes are not test fixtures: they name files outside the project (a heightmap in Downloads, `terrains/*.terrain` next to the
+    editor). Their old-format parts are covered by the serializer's inline older-scene tests.
+* **B. Model code, import settings, measuring** (next): a cleaned-up `ModelLoader`; per-model import settings beside the model
+  (`model.gltf.import`: scale or unit, up axis, LOD, largest texture size, compression) with *Reimport*; the model's size in metres in the
+  import report; a reusable measuring tool (M) and the selection's size in the Inspector.
+* **C. Fast loading**: a cooked cache in `<project>/.cache/` (binary meshes, BC-compressed DDS textures via DirectXTex), a job system,
+  parallel loading with a progress bar. Measured before: `ship.dxscene` takes about 80 s to open (Debug) and 2.4 GB, almost all of it the
+  4K textures decoded, mipmapped and uploaded uncompressed on the main thread.
+* **D. Mesh LOD**: levels made with `meshopt_simplify` (or the file's own `_LODn` meshes) sharing one vertex buffer, picked by screen size
+  in `SceneExtraction`, shadows one level coarser, foliage too; LOD bias, freeze and colour-by-LOD tools.
+* **E. Cameras and the game**: a `CameraComponent` that Play looks through; `Game.exe` reads `game.json` and plays an editor scene; built-in
+  gameplay systems (character controller on terrain, rotator / mover); File > Build Game folder.
+
 ## 5. Verification status
 
 * GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render
@@ -777,6 +812,10 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
 * Particles (P3): `particle_*_tests` and `particle_scene_tests` were run natively on Linux (the scene tests with a stand-in precompiled header and the real frustum function). The two shaders compile with DXC at SM 6.0 with warnings as errors and their bindings were read back from the compiled code (`b10`, `t42`, the cbuffer's 48 bytes). The Inspector section ran in a native ImGui harness under AddressSanitizer. Compile-checked with MinGW: the engine and editor files that changed, the editor tests. **Not run:** the Windows build, `scene_serializer_tests` / `editor_tests` / `editor_ui_tests` (they need the D3D headers), anything on a GPU (and FXC, the compiler that really runs). Look at: Add > Effects > Campfire and Smoke, edit values in the Inspector and watch the viewport; Pause and Restart; undo an edit; Play and Stop; duplicate an emitter; save and reopen the scene; the `particles` line in the stats and in the Performance panel.
 * Shaders: every permutation (static and skinned vertex shaders, the shadow caster, the Lit / Unlit / Emissive / Skybox pixel
   shaders) compiles with DXC at shader model 6.0. That checks the HLSL, not the engine's real D3DCompile (shader model 5).
+* Checked by hand in the Windows editor (models series, phase A): File > Save As and Open with the real dialogs, a save of `ship.dxscene`
+  identical to the file it came from, Play and Stop by button and by F1 taps, the two scenes from before the terrain revamp, the camera view
+  coming back per scene, Escape over an open menu, and the "unsaved changes" question on Escape and on the window's X (Cancel and Don't
+  save). `Game.exe` starts and draws its forest. Still not tried by hand: Save in the question, New, and most of the list above.
 * The editor panels are run through real ImGui frames headlessly (`editor_ui_tests`); that cannot say whether the UI looks right.
 
 ## 6. Deliberately not built yet

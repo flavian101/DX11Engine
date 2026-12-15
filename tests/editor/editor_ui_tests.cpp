@@ -442,6 +442,7 @@ struct FileEnv
         };
         hooks.log = [this](const std::string& line, bool warning) { lines.push_back((warning ? "! " : "  ") + line); };
         hooks.pathChanged = [this](const std::string& path) { paths.push_back(path); };
+        hooks.quit = [this] { ++quits; };
         controller = std::make_unique<SceneFileController>(std::move(hooks));
     }
     ~FileEnv() { std::filesystem::remove_all(dir); }
@@ -449,7 +450,7 @@ struct FileEnv
     bool Logged(const char* part) const { for (const auto& l : lines) if (l.find(part) != std::string::npos) return true; return false; }
 
     std::string dir, openAnswer, saveAnswer, lastSuggested;
-    int openDialogs = 0, saveDialogs = 0;
+    int openDialogs = 0, saveDialogs = 0, quits = 0;
     ModelLibrary models;
     ModelImporter importer;
     Assets::ImportLog bridgeLog;
@@ -671,6 +672,46 @@ static void TestSceneFileOpenPath()
     EditorContext none;
     files.OpenPath(none, path);
     CHECK(!files.HasPending() && scene.EntityCount() == 1);
+}
+
+// Closing the editor (Escape, the window's X, File > Exit) asks about unsaved changes like New and Open do: it used to close at once.
+static void TestSceneFileQuit()
+{
+    UiEnv ui;
+    EditorTheme::Apply(1.0f);
+    FileEnv env;
+    SceneFileController& files = *env.controller;
+
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    scene.CreateEntity("saved");
+    env.saveAnswer = env.dir + "/level.dxscene";
+    CHECK(files.Save(ctx));
+
+    files.Quit(ctx);                                          // nothing unsaved: it closes at once
+    CHECK(env.quits == 1 && !files.HasPending());
+
+    scene.CreateEntity("extra");                              // unsaved: it asks, and Cancel stays
+    files.Quit(ctx);
+    CHECK(env.quits == 1 && files.HasPending());
+    files.AnswerPending(ctx, SceneFileController::Choice::Cancel);
+    CHECK(env.quits == 1 && !files.HasPending() && scene.EntityCount() == 2);
+
+    files.Quit(ctx);                                          // Don't Save: closes, the file is as it was
+    files.AnswerPending(ctx, SceneFileController::Choice::DontSave);
+    CHECK(env.quits == 2 && scene.EntityCount() == 2);
+
+    files.Quit(ctx);                                          // Save: saves, then closes
+    files.AnswerPending(ctx, SceneFileController::Choice::Save);
+    CHECK(env.quits == 3 && !files.IsModified(ctx));
+
+    env.saveAnswer.clear();                                   // a never-saved scene whose Save As is cancelled: stays open
+    files.New(ctx);
+    scene.CreateEntity("new");
+    files.Quit(ctx);
+    files.AnswerPending(ctx, SceneFileController::Choice::Save);
+    CHECK(env.quits == 3 && !files.HasPending());
 }
 
 // A file that opens with problems (here: a model that cannot be imported, so its attachments are dropped) must not be overwritten
@@ -2258,6 +2299,74 @@ static void TestViewportModesAndAStroke()
     CHECK(modes.Active() == EditorModeId::Select);
     TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
 }
+
+// A gizmo whose handles are everywhere: it claims every press it is allowed to see.
+class GreedyGizmo final : public IGizmo
+{
+public:
+    const char* Name() const override { return "greedy"; }
+    bool IsAvailable() const override { return true; }
+    bool Manipulate(const GizmoView& view, const GizmoSettings&, DirectX::XMFLOAT4X4&) override { m_Over = view.interactive; return false; }
+    bool IsUsing() const override { return false; }
+    bool IsOver() const override { return m_Over; }
+private:
+    bool m_Over = false;
+};
+
+// The mode bar over the picture takes a press even with a gizmo handle under it, and on the press itself: a click whose release is
+// lost (one that brings the window forward) still switches the mode.
+static void TestModeBarOverAGizmo()
+{
+    static NoInput noInput;
+    Input::Init(&noInput);
+
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    ctx.camera = std::make_shared<CameraController>();
+    ctx.camera->SetFollowWindowAspect(false);
+    ctx.gizmo = std::make_unique<GreedyGizmo>();
+    ctx.gizmoSettings.operation = GizmoOperation::Translate;
+    Entity cube = SceneFactory::CreateCube(scene, nullptr, "cube", 2.0f, MaterialFactory::CreateLitMaterial("cube"));
+    TransformSystem::Update(scene);
+    ctx.selection.Set(cube);
+
+    ViewportPanel panel;
+    bool open = true;
+    ImGuiIO& io = ImGui::GetIO();
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(100, 100));
+        ImGui::SetNextWindowSize(ImVec2(800, 500));
+        panel.OnImGui(ctx, &open);
+        TransformSystem::Update(scene);
+    };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    ImGuiWindow* w = ImGui::FindWindowByName("Viewport");
+    CHECK(w != nullptr);
+    if (!w) return;
+    const ImGuiID target = w->GetID("Landscape##bar");
+    bool found = false;
+    for (float y = w->Pos.y + 4.0f; y < w->Pos.y + 80.0f && !found; y += 4.0f)
+        for (float x = w->Pos.x + w->Size.x - 4.0f; x > w->Pos.x + w->Size.x * 0.5f && !found; x -= 6.0f)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(draw);
+            found = ImGui::GetCurrentContext()->HoveredId == target;
+        }
+    CHECK(found);
+    CHECK(!ctx.viewportHovered && !ctx.gizmo->IsOver());     // over the bar: not the picture's, not the gizmo's
+    io.AddMouseButtonEvent(0, true);                          // a press, no release yet
+    Frame(draw);
+    CHECK(ctx.Modes().Active() == EditorModeId::Landscape);
+    CHECK(ctx.selection.Get().Id() == cube.Id());            // nothing was picked under it
+    io.AddMouseButtonEvent(0, false);
+    Frame(draw);
+    CHECK(ctx.Modes().Active() == EditorModeId::Landscape);
+
+    io.AddMousePosEvent(w->Pos.x + w->Size.x * 0.5f, w->Pos.y + w->Size.y * 0.6f);   // off the bar the gizmo has the mouse again
+    Frame(draw); Frame(draw);
+    CHECK(ctx.gizmo->IsOver());
+}
 static void TestTerrainBiomeButtons()
 {
     UiEnv env;
@@ -2514,6 +2623,7 @@ int main()
         { "landscape mode: biome presets ask before paint", TestTerrainBiomeButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },
         { "scene files: open a chosen path",                TestSceneFileOpenPath },
+        { "scene files: closing asks about unsaved changes", TestSceneFileQuit },
         { "scene files: the original of a damaged file is kept", TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems },
         { "imgui: captures while a button is held",         TestImGuiCapturesWhileAButtonIsHeld },
         { "camera: input gate",                             TestCameraInputGate },
@@ -2537,6 +2647,7 @@ int main()
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },
         { "modes: switching, and a stroke in Landscape",    TestViewportModesAndAStroke },
+        { "modes: the bar over a gizmo, on the press",      TestModeBarOverAGizmo },
     };
     for (auto& t : tests)
     {

@@ -23,7 +23,9 @@ namespace DXEngine {
 		static std::optional<int> ProcessMessages();
 		void SetEventCallback(const EventCallbackFn& callback);
 		void SetNativeMessageHook(NativeMessageHook hook) { m_NativeMessageHook = std::move(hook); }
-		void QuitWindow();
+		void QuitWindow();          // closes now, asking no one
+		// Asks to close, as the title bar's X does: a WindowCloseEvent that an app may refuse (marked Handled), to ask about unsaved work first.
+		void RequestClose();
 		void CaptureCursor();
 		void ReleaseCursor();
 		bool IsCursorCaptured() const { return m_IsCursorCaptured; }

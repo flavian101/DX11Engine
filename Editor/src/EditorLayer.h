@@ -24,6 +24,9 @@ public:
 
 	// Escape leaves an editor mode (Landscape, Water ...) before it means anything else: true while one is active.
 	bool UsesEscape();
+	void RequestPlayToggle() { m_PlayToggleRequested = true; }   // F1, from its key press: one press is one toggle, however short
+	void RequestQuit() { m_Editor.RequestQuit(); }               // asks about unsaved changes, then closes the window
+	bool MayClose() const { return m_Editor.MayClose(); }
 
 private:
 	void BuildDefaultScene();
@@ -33,5 +36,5 @@ private:
 	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene
 	DXEngine::Editor m_Editor;                 // edits m_Scene through m_CameraController; runs m_Game while playing
 	DXEngine::WorldSystems m_World;            // seams, foliage and water derived from the terrains, once a frame
-	bool m_F1WasDown = false;
+	bool m_PlayToggleRequested = false;           // F1 was pressed (RequestPlayToggle): play or stop in the next OnUpdate
 };

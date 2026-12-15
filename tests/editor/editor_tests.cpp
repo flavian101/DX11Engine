@@ -2,6 +2,7 @@
 // transform editing and viewport maths. No GPU, no window, no ImGui: plain asserts so they run anywhere.
 //   build: see tests/CMakeLists.txt  (cmake -DDXENGINE_BUILD_TESTS=ON)
 #include "editor/EditorPrefs.h"
+#include "editor/EditorViews.h"
 #include "editor/EditorSelection.h"
 #include "editor/EntityBounds.h"
 #include "editor/GizmoTypes.h"
@@ -801,6 +802,36 @@ static void TestSpawnAndFlySpeed()
 }
 
 // ------------------------------------------------------------ preferences file
+
+// The editor camera of each scene: written and read back, the latest first, a path with spaces, junk skipped, at most kMostScenes.
+static void TestEditorViews()
+{
+    EditorViews views;
+    views.Set("scenes/a b.dxscene", EditorView{ { 1.0f, 2.0f, 3.0f }, { -0.5f, 1.25f, 0.0f }, 35.0f });
+    views.Set("scenes/b.dxscene", EditorView{ { -10.0f, 50.0f, 7.5f }, { -0.9f, 0.0f, 0.0f }, 120.0f });
+    views.Set("scenes/a b.dxscene", EditorView{ { 4.0f, 5.0f, 6.0f }, { 0.1f, 0.2f, 0.0f }, 20.0f });     // again: replaced, now the latest
+    CHECK(views.Count() == 2);
+    const EditorViews back = EditorViews::Parse(views.Format());
+    CHECK(back.Count() == 2);
+    const EditorView* a = back.Find("scenes/a b.dxscene");
+    const EditorView* b = back.Find("scenes/b.dxscene");
+    CHECK(a && Near(a->position.x, 4.0f) && Near(a->position.z, 6.0f) && Near(a->rotation.y, 0.2f) && Near(a->flySpeed, 20.0f));
+    CHECK(b && Near(b->position.y, 50.0f) && Near(b->rotation.x, -0.9f) && Near(b->flySpeed, 120.0f));
+    CHECK(back.Format().rfind("4.0000", 0) == 0);              // the latest first
+    CHECK(!back.Find("scenes/c.dxscene"));
+
+    const EditorViews junk = EditorViews::Parse("nonsense\n1 2 3\n1 2 3 4 5 6 7\n1 2 3 4 5 6 999 x.dxscene\nnan 0 0 0 0 0 1 y.dxscene\n");
+    CHECK(junk.Count() == 1 && junk.Find("x.dxscene") && Near(junk.Find("x.dxscene")->flySpeed, EditorView{}.flySpeed));
+
+    EditorViews many;
+    for (size_t i = 0; i < EditorViews::kMostScenes + 5; ++i) many.Set("s" + std::to_string(i), EditorView{});
+    CHECK(many.Count() == EditorViews::kMostScenes && many.Find("s0") == nullptr && many.Find("s68") != nullptr);
+
+    views.Save("editor_views_test.ini");
+    CHECK(EditorViews::Load("editor_views_test.ini").Count() == 2);
+    CHECK(EditorViews::Load("no_such_views_file.ini").Count() == 0);
+    std::remove("editor_views_test.ini");
+}
 static void TestEditorPrefs()
 {
     EditorPrefs p;
@@ -1072,6 +1103,7 @@ int main()
         { "transform: uniform scale lock",                  TestUniformScaleEdit },
         { "viewport: spawn point, fly speed",               TestSpawnAndFlySpeed },
         { "preferences: parse, format, files",              TestEditorPrefs },
+        { "editor views: one camera per scene",             TestEditorViews },
         { "create: the default scene",                    TestDefaultScene },
         { "create: primitives and the stress test",         TestPrimitivesAndStressLights },
     };

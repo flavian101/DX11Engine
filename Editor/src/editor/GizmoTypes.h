@@ -55,6 +55,7 @@ namespace DXEngine
         DirectX::XMFLOAT4X4 view;
         DirectX::XMFLOAT4X4 projection;
         float x = 0, y = 0, width = 0, height = 0;     // the viewport rectangle in screen pixels
+        bool interactive = true;                        // false: drawn, but the mouse is left alone (it is over a toolbar on the picture)
     };
 
     class IGizmo

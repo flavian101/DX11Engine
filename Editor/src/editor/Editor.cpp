@@ -28,6 +28,7 @@ namespace DXEngine
     {
         m_Ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
         m_Prefs = LoadEditorPrefs();
+        m_Views = EditorViews::Load();
         TerrainBrush& brush = m_Ctx.Modes().Brush();                   // the Landscape and Foliage brush, as it was left
         brush.radius = m_Prefs.brushSize;
         brush.strength = m_Prefs.brushStrength;
@@ -43,9 +44,10 @@ namespace DXEngine
         hooks.pickSavePath = [](const std::string& suggested) { return PlatformDialogs::SaveSceneFile(suggested); };
         hooks.makeBridge = [this] { return MakeBridge(); };
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
-        hooks.pathChanged = [this](const std::string& path) { RememberScene(path); };
-        hooks.sceneReplaced = [this] { m_HistoryStarted = false; };
+        hooks.pathChanged = [this](const std::string& path) { SwitchView(path); RememberScene(path); };
+        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
+        hooks.quit = [this] { m_QuitApproved = true; Application::Get().GetWindow().RequestClose(); };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
         // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
@@ -72,6 +74,31 @@ namespace DXEngine
         if (stored == m_Prefs.lastScene) return;
         m_Prefs.lastScene = stored;
         SaveEditorPrefs(m_Prefs);
+    }
+
+    void Editor::KeepView()
+    {
+        if (m_ViewScene.empty() || !m_Ctx.camera || !m_Ctx.camera->GetCamera()) return;
+        Camera& camera = *m_Ctx.camera->GetCamera();                  // (its getters are not const)
+        if (!m_Enabled) return;                                        // in play mode the camera is the game's: PlayMode puts the editor's back on Stop
+        m_Views.Set(m_ViewScene, EditorView{ camera.GetPositionFloat3(), camera.GetRotationFloat3(), m_Ctx.camera->GetMoveSpeed() });
+        m_Views.Save();
+    }
+
+    void Editor::SwitchView(const std::string& path)
+    {
+        const std::string scene = path.empty() ? std::string() : AssetNames::ToStoredPath(path, ProjectRoot());
+        const bool replaced = m_SceneJustReplaced;
+        m_SceneJustReplaced = false;
+        KeepView();                                                    // the scene the camera was in (also a plain save)
+        m_ViewScene = scene;
+        if (!replaced) { KeepView(); return; }                         // Save As: the same view, now for the new file too
+        const EditorView* view = m_Views.Find(scene);
+        if (!view || !m_Ctx.camera || !m_Ctx.camera->GetCamera()) return;
+        Camera& camera = *m_Ctx.camera->GetCamera();
+        camera.SetPosition(view->position);
+        camera.SetRotation(view->rotation);
+        m_Ctx.camera->SetMoveSpeed(view->flySpeed);
     }
 
     bool Editor::OpenLastScene()
@@ -101,6 +128,7 @@ namespace DXEngine
 
     Editor::~Editor()
     {
+        KeepView();                                                    // the camera of the scene that is open, for next time
         if (m_Ctx.camera) m_Ctx.camera->SetInputGate(nullptr);        // the gate points at this editor
         if (m_ShaderWatchStarted)
             if (auto shaders = Renderer::Get().GetShaderCache()) shaders->SetErrorHandler(nullptr);     // the handler points at this editor
@@ -255,6 +283,12 @@ namespace DXEngine
         m_NoticeSeconds = 0.0f;
         SetUiEnabled(false);
         return true;
+    }
+
+    void Editor::RequestQuit()
+    {
+        if (IsPlaying()) Stop();                  // the question is about the edited scene, not the one being played
+        m_SceneFile->Quit(m_Ctx);                 // asks first when there is something unsaved; hooks.quit closes the window
     }
 
     void Editor::Stop()
@@ -520,7 +554,7 @@ namespace DXEngine
                 m_Assets.PickAndImport();
             ImGui::Separator();
             if (ImGui::MenuItem("Exit", "Esc"))
-                Application::Get().GetWindow().QuitWindow();
+                RequestQuit();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Edit"))

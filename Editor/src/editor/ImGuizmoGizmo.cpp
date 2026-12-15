@@ -22,6 +22,7 @@ namespace DXEngine
         ImGuizmo::SetOrthographic(false);
         ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
         ImGuizmo::SetRect(view.x, view.y, view.width, view.height);
+        ImGuizmo::Enable(view.interactive);             // (set every call: it is ImGuizmo state)
 
         ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
         if (settings.operation == GizmoOperation::Rotate) operation = ImGuizmo::ROTATE;

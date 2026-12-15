@@ -34,6 +34,8 @@ namespace DXEngine
             std::function<void()> sceneReplaced;
             // Fills the emptied scene of New. Optional: without it New gives an empty scene.
             std::function<void(Scene&)> newScene;
+            // Quit was asked for and may go ahead (nothing unsaved, or the question was answered): the editor closes. Optional.
+            std::function<void()> quit;
         };
 
         explicit SceneFileController(Hooks hooks) : m_Hooks(std::move(hooks)) {}
@@ -48,6 +50,8 @@ namespace DXEngine
         // Like Open, but the file is already chosen (a scene double-clicked in the Content Browser): asks about unsaved changes first,
         // then opens 'path' instead of showing the file dialog.
         void OpenPath(EditorContext& ctx, const std::string& path);
+        // Closing the editor (Escape, the window's X, File > Exit): asks first when the scene has unsaved changes, then calls Hooks::quit.
+        void Quit(EditorContext& ctx);
         bool Save(EditorContext& ctx);       // no file yet: Save As. False when it did not save (cancelled, failed)
         bool SaveAs(EditorContext& ctx);
 
@@ -63,7 +67,7 @@ namespace DXEngine
         bool HasPending() const { return m_Pending != Action::None; }
 
     private:
-        enum class Action { None, New, Open };
+        enum class Action { None, New, Open, Quit };
 
         void Proceed(EditorContext& ctx, Action action);
         bool WriteTo(EditorContext& ctx, const std::string& path);

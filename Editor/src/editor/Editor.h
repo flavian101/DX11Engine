@@ -1,6 +1,7 @@
 #pragma once
 #include "EditorContext.h"
 #include "EditorPrefs.h"
+#include "EditorViews.h"
 #include "PlayMode.h"
 #include "UndoHistory.h"
 #include "AssetsPanel.h"
@@ -78,6 +79,10 @@ namespace DXEngine
         // OnUpdate (F1), not in the middle of a UI frame.
         void Stop();
         bool IsPlaying() const { return !m_Enabled; }
+        // Closing the editor (Escape, the window's X, File > Exit): stops Play, asks about unsaved changes, then closes the window.
+        // MayClose: the close that follows may go ahead.
+        void RequestQuit();
+        bool MayClose() const { return m_QuitApproved; }
 
         // Once per frame from the host's OnUpdate, before its own systems (gameplay first, then animation and transforms, then
         // drawing): runs the game while playing. A game that fails ends the play session (Stop) and the status bar says what happened.
@@ -118,6 +123,10 @@ namespace DXEngine
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
         void RememberScene(const std::string& path);      // the scene file changed: it is the starting scene next time
+        // The scene file changed (opened, saved to a new path, New): the camera is kept for the scene it was in, and an opened scene
+        // looks from where it was left. Also on exit.
+        void SwitchView(const std::string& path);
+        void KeepView();
         void LogLine(const std::string& line, bool warning);
         void Notify(const std::string& text);            // a message in the status bar for a few seconds
         void ApplyCameraMode();
@@ -144,6 +153,10 @@ namespace DXEngine
         PlayMode       m_Play;
         GameRuntime*   m_Game = nullptr;            // the host's, may be null
         EditorPrefs    m_Prefs;
+        EditorViews    m_Views;
+        std::string    m_ViewScene;                        // the scene (stored path) the camera is in; "" = none saved yet
+        bool           m_SceneJustReplaced = false;        // New / Open replaced the scene: its path change restores a view
+        bool           m_QuitApproved = false;             // RequestQuit was answered: the next close of the window goes ahead
         Entity         m_StressTest;                // the parent of the stress lights while they exist
 
         bool  m_Enabled = true;

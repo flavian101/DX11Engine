@@ -61,6 +61,13 @@ namespace DXEngine
         return ReadFrom(ctx, path);
     }
 
+    void SceneFileController::Quit(EditorContext& ctx)
+    {
+        m_RequestedPath.clear();
+        if (ctx.scene && IsModified(ctx)) { m_Pending = Action::Quit; m_OpenPopup = true; return; }
+        Proceed(ctx, Action::Quit);
+    }
+
     bool SceneFileController::Save(EditorContext& ctx)
     {
         if (!ctx.scene) return false;
@@ -93,6 +100,10 @@ namespace DXEngine
             Report("new scene", false);
             Replaced();
             PathChanged();
+        }
+        else if (action == Action::Quit)
+        {
+            if (m_Hooks.quit) m_Hooks.quit();
         }
         else if (action == Action::Open)
         {
