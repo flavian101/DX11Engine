@@ -93,13 +93,31 @@ namespace DXEngine
             bool Removable(Entity) const override { return true; }
             void Remove(EditorContext& ctx, Entity e) override { RemoveWater(ctx, e); }
 
-            void Draw(EditorContext&, Entity e) override
+            void Draw(EditorContext& ctx, Entity e) override
             {
                 TransformComponent& t = e.Get<TransformComponent>();
+                LakeComponent& lake = e.Get<LakeComponent>();
                 if (PropertyGrid::Begin("lake"))
                 {
                     if (PropertyGrid::Float("Water level", t.position.y, 0.05f, 0.0f, 0.0f, "%.2f m", "Raise it and the lake fills further up its hollow.")) t.MarkDirty();
+                    PropertyGrid::Float("Reach", lake.reach, 1.0f, 0.0f, 100000.0f, lake.reach > 0.0f ? "%.0f m" : "no limit",
+                                        "The furthest the water spreads from the lake's place. Past it the water is cut off, so a level set too high "
+                                        "cannot flood the land. 0 = no limit.");
                     PropertyGrid::End();
+                }
+                if (lake.spills)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.72f, 0.35f, 1.0f));
+                    ImGui::TextWrapped("The water is higher than its hollow holds and is cut off at its reach. Lower the level, or let it reach further.");
+                    ImGui::PopStyleColor();
+                    if (ImGui::Button("Lower to the rim", ImVec2(-FLT_MIN, 0)))
+                    {
+                        const DirectX::XMFLOAT3 at = t.WorldPosition();
+                        const float fitted = TerrainWater::LakeLevel(*ctx.scene, at.x, at.z, at.y, lake.reach);
+                        t.position.y += fitted - at.y;                   // the level is the world height: move by the difference
+                        t.MarkDirty();
+                        ctx.MarkEdited();
+                    }
                 }
                 PropertyGrid::Note("It fills only the hollow it stands in: move it to another hollow and it fills that one.");
             }

@@ -198,6 +198,70 @@ static void TestARiverRunsDownAndFalls()
     CHECK(!river.Get<RiverComponent>().bed);
 }
 
+
+// A lake set higher than its hollow holds runs no further than its reach, and says so; LakeLevel finds the highest level that stays
+// in. On a slope there is no hollow at all. Its reach is saved; a lake saved before it had one ("lake": true) has no limit.
+static void TestALakeStaysWithinItsReach()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    const std::string root = std::filesystem::current_path().generic_string();
+
+    Scene scene;
+    MakeGround(scene, TwoHollows);                          // a hollow at -2 m, its rim at 5 m
+    Entity lake = TerrainWater::CreateLake(scene, -30.0f, 0.0f, 6.0f, nullptr);
+    lake.Get<LakeComponent>().reach = 20.0f;
+    const Extent cut = Of(scene, lake);
+    CHECK(TerrainWater::Build(scene, lake).spills);
+    CHECK(!cut.empty() && cut.x0 >= -52.0f && cut.x1 <= -8.0f && cut.z0 >= -22.0f && cut.z1 <= 22.0f);
+
+    lake.Get<LakeComponent>().reach = 0.0f;                 // no limit: the whole land
+    const Extent all = Of(scene, lake);
+    CHECK(!TerrainWater::Build(scene, lake).spills && all.x0 == -64.0f && all.x1 == 64.0f);
+
+    lake.Get<LakeComponent>().reach = 20.0f;
+    WaterBodies bodies;
+    CHECK(bodies.Update(scene, nullptr) && lake.Get<LakeComponent>().spills);
+    lake.Get<TransformComponent>().position.y = 1.0f;       // in its hollow
+    lake.Get<TransformComponent>().MarkDirty();
+    TransformSystem::Update(scene);
+    CHECK(bodies.Update(scene, nullptr) && !lake.Get<LakeComponent>().spills);
+
+    const float rim = TerrainWater::LakeLevel(scene, -30.0f, 0.0f, 6.0f, 20.0f);
+    CHECK(rim > 4.9f && rim <= 5.0f);                        // filled to the rim, not over it
+    CHECK(TerrainWater::LakeLevel(scene, -30.0f, 0.0f, 3.0f, 20.0f) == 3.0f);       // fits as asked
+    CHECK(TerrainWater::LakeLevel(scene, -30.0f, 0.0f, 6.0f, 0.0f) == 6.0f);        // no limit: as asked
+
+    {
+        Scene slope;
+        MakeGround(slope, [](float x, float) { return x * 0.2f; });
+        float ground = 0.0f;
+        CHECK(TerrainQuery::HeightAt(slope, 10.0f, 0.0f, ground));
+        CHECK(TerrainWater::LakeLevel(slope, 10.0f, 0.0f, ground + 3.0f, 20.0f) < ground + 0.1f);   // the water would run away
+    }
+
+    SceneSnapshot saved;
+    {
+        EngineAssetBridge bridge(nullptr, models, importer, log, root);
+        CHECK(saved.Take(scene, bridge).ok);
+    }
+    EngineAssetBridge bridge(nullptr, models, importer, log, root);
+    CHECK(saved.Restore(scene, bridge).ok);
+    float reach = -1.0f;
+    for (const auto id : scene.Registry().view<LakeComponent>()) reach = scene.Registry().get<LakeComponent>(id).reach;
+    CHECK(reach == 20.0f);
+
+    std::string old = saved.Text();                          // the earlier form
+    const size_t at = old.find("\"lake\"");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    old.replace(at, old.find('}', at) + 1 - at, "\"lake\": true");
+    CHECK(SceneSnapshot::RestoreText(old, scene, bridge).ok);
+    reach = -1.0f;
+    for (const auto id : scene.Registry().view<LakeComponent>()) reach = scene.Registry().get<LakeComponent>(id).reach;
+    CHECK(reach == 0.0f);
+}
 static void TestWaterIsSavedAndBuiltAgain()
 {
     ModelLibrary models;
@@ -264,6 +328,8 @@ int main()
     TestASeaIsOnlyWhereTheGroundIsBelowIt();
     std::printf("TestALakeFillsOnlyItsOwnHollow\n");
     TestALakeFillsOnlyItsOwnHollow();
+    std::printf("TestALakeStaysWithinItsReach\n");
+    TestALakeStaysWithinItsReach();
     std::printf("TestARiverRunsDownAndFalls\n");
     TestARiverRunsDownAndFalls();
     std::printf("TestWaterIsSavedAndBuiltAgain\n");

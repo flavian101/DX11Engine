@@ -226,8 +226,14 @@ namespace DXEngine
         std::shared_ptr<const RiverBed> bed;
     };
 
-    // Water that fills only the hollow its entity stands in; the entity's Y is the level.
-    struct LakeComponent {};
+    // Water that fills only the hollow its entity stands in; the entity's Y is the level. It spreads at most 'reach' metres from
+    // the entity (0 = as far as the hollow goes): with the level above the rim of its hollow, or on a slope, the water would
+    // otherwise run on over the land. Where it is stopped, it is cut off, and 'spills' says so.
+    struct LakeComponent
+    {
+        float reach = 250.0f;
+        bool spills = false;             // set by WaterBodies: the water reaches 'reach' and would run on further
+    };
 
     // All ground below the entity's Y, and out to 'reach' metres round the land (0 = only over the land).
     struct SeaComponent { float reach = 0.0f; };

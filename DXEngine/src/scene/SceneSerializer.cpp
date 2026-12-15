@@ -482,7 +482,7 @@ namespace DXEngine
                     o.Set("water", std::move(w));
                 }
                 if (const RiverComponent* river = e.TryGet<RiverComponent>()) o.Set("river", RiverToJson(*river));
-                if (e.Has<LakeComponent>()) o.Set("lake", true);
+                if (const LakeComponent* lake = e.TryGet<LakeComponent>()) { Value l = Value::MakeObject(); l.Set("reach", lake->reach); o.Set("lake", std::move(l)); }
                 if (const SeaComponent* sea = e.TryGet<SeaComponent>()) { Value s = Value::MakeObject(); s.Set("reach", sea->reach); o.Set("sea", std::move(s)); }
 
                 if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>())
@@ -956,7 +956,7 @@ namespace DXEngine
                         if (float v = 0.0f; ReadFloat(w[field.key], v)) body.*field.field = std::clamp(v, field.lowest, field.highest);
                     e.Add<WaterComponent>(std::move(body));
                     if (old == "sea") e.Add<SeaComponent>(SeaComponent{ std::clamp(w["reach"].AsFloat(), 0.0f, 100000.0f) });
-                    else if (old == "lake") e.Add<LakeComponent>();
+                    else if (old == "lake") e.Add<LakeComponent>(LakeComponent{ 0.0f });          // it had no limit
                     else if (old == "river")
                     {
                         RiverComponent river;
@@ -972,7 +972,8 @@ namespace DXEngine
                     }
                 }
                 if (j["river"].IsObject()) e.Add<RiverComponent>(RiverFromJson(j["river"]));
-                if (j["lake"].AsBool()) e.Add<LakeComponent>();
+                if (j["lake"].IsObject()) e.Add<LakeComponent>(LakeComponent{ std::clamp(j["lake"]["reach"].AsFloat(LakeComponent{}.reach), 0.0f, 100000.0f) });
+                else if (j["lake"].AsBool()) e.Add<LakeComponent>(LakeComponent{ 0.0f });     // "lake": true, before it had a reach: no limit
                 if (j["sea"].IsObject()) e.Add<SeaComponent>(SeaComponent{ std::clamp(j["sea"]["reach"].AsFloat(), 0.0f, 100000.0f) });
 
                 // ---- mesh renderer

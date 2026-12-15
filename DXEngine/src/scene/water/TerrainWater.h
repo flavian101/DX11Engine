@@ -30,6 +30,7 @@ namespace DXEngine
         std::vector<DirectX::XMFLOAT4> colors;                          // river: flow speed / 4, foam, 0 middle .. 1 bank; stones: tint
         std::vector<uint32_t> indices;                                  // the water, then the stones
         uint32_t waterIndices = 0;                                      // how many of them are water
+        bool spills = false;                                            // a lake: cut off at its reach, it would run on further
     };
 
     enum class WaterKind : uint8_t { River = 0, Lake, Sea };
@@ -52,6 +53,9 @@ namespace DXEngine
         // empty: points are added afterwards.
         Entity CreateSea(Scene& scene, float level, float reach, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         Entity CreateLake(Scene& scene, float x, float z, float level, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // The highest level, up to 'level', at which a lake at (x, z) stays in its hollow: no further than 'reach' metres from
+        // there (0 = no limit). At or below the ground at (x, z) when there is no hollow to hold any water (a slope).
+        float LakeLevel(Scene& scene, float x, float z, float level, float reach);
         Entity CreateRiver(Scene& scene, const std::vector<DirectX::XMFLOAT3>& course, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         // Makes an existing entity water of a kind (the Inspector's "Add component"). False when it cannot be.
         bool AddBody(Scene& scene, Entity entity, WaterKind kind);

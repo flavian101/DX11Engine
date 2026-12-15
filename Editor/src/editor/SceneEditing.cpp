@@ -67,6 +67,7 @@ namespace DXEngine
                 river.bed.reset();                    // the original dug it; the copy digs its own where it is moved to
                 const bool hasRiver = source.Has<RiverComponent>(), hasLake = source.Has<LakeComponent>(), hasSea = source.Has<SeaComponent>();
                 const SeaComponent sea = hasSea ? source.Get<SeaComponent>() : SeaComponent{};
+                const LakeComponent lake = hasLake ? source.Get<LakeComponent>() : LakeComponent{};
                 if (hasWater) { renderer.mesh = nullptr; renderer.materials.clear(); }      // built for the copy (WaterBodies)
                 const std::vector<Entity> children = scene.GetChildren(source);
 
@@ -81,7 +82,7 @@ namespace DXEngine
                 if (hasFoliage)  copy.Add<FoliageComponent>(foliage);
                 if (hasWater)    copy.Add<WaterComponent>(water);
                 if (hasRiver)    copy.Add<RiverComponent>(river);
-                if (hasLake)     copy.Add<LakeComponent>();
+                if (hasLake)     copy.Add<LakeComponent>(lake);
                 if (hasSea)      copy.Add<SeaComponent>(sea);
 
                 for (Entity child : children)

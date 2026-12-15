@@ -181,6 +181,44 @@ namespace DXEngine
                 }
         }
 
+        // The cells a lake at 'at' covers: below its level and reached from its own place, side to side, no further than 'reach'
+        // metres from it (0 = no limit). True when the water would run on past that.
+        bool Flood(const GroundMap& map, const XMFLOAT3& at, float reach, std::vector<uint8_t>& wet)
+        {
+            const int across = map.columns - 1, down = map.rows - 1;
+            if (across < 1 || down < 1) { wet.clear(); return false; }
+            wet.assign(static_cast<size_t>(across) * down, 0);
+            const float level = at.y, furthest = reach * reach;
+            bool spills = false;
+            std::vector<int> waiting;
+            const auto visit = [&](int column, int row)
+            {
+                if (column < 0 || row < 0 || column >= across || row >= down) return;
+                const size_t i = static_cast<size_t>(row) * across + column;
+                if (wet[i]) return;
+                const float h[4] = { map.At(column, row), map.At(column + 1, row), map.At(column, row + 1), map.At(column + 1, row + 1) };
+                if (h[0] == kNone || h[1] == kNone || h[2] == kNone || h[3] == kNone) return;          // no ground
+                if (std::min({ h[0], h[1], h[2], h[3] }) >= level) return;                             // dry
+                if (reach > 0.0f)
+                {
+                    const float dx = map.x0 + (column + 0.5f) * map.step - at.x, dz = map.z0 + (row + 0.5f) * map.step - at.z;
+                    if (dx * dx + dz * dz > furthest) { spills = true; return; }
+                }
+                wet[i] = 1;
+                waiting.push_back(static_cast<int>(i));
+            };
+            visit(static_cast<int>(std::floor((at.x - map.x0) / map.step)), static_cast<int>(std::floor((at.z - map.z0) / map.step)));
+            while (!waiting.empty())
+            {
+                const int i = waiting.back();
+                waiting.pop_back();
+                const int column = i % across, row = i / across;
+                visit(column - 1, row); visit(column + 1, row); visit(column, row - 1); visit(column, row + 1);
+            }
+            return spills;
+        }
+
+        // 'reach': for a sea, its open water round the land; for a lake, how far it may spread.
         WaterSurface SeaOrLake(bool lake, float reach, const GroundMap& map, const XMFLOAT3& at)
         {
             WaterSurface out;
@@ -192,6 +230,13 @@ namespace DXEngine
                 if (open) Sheet(out, -reach, -reach, reach, reach);
                 return done();
             }
+            if (lake)
+            {
+                std::vector<uint8_t> wet;
+                out.spills = Flood(map, at, reach, wet);
+                Sheets(out, map, wet, at);
+                return done();
+            }
             const int across = map.columns - 1, down = map.rows - 1;
             std::vector<uint8_t> low(static_cast<size_t>(across) * down, 0);       // 1 = water could stand in this cell
             for (int r = 0; r < down; ++r)
@@ -201,32 +246,6 @@ namespace DXEngine
                     const bool onGround = h[0] != kNone && h[1] != kNone && h[2] != kNone && h[3] != kNone;
                     low[static_cast<size_t>(r) * across + c] = onGround ? std::min({ h[0], h[1], h[2], h[3] }) < level : open;
                 }
-
-            if (lake)
-            {
-                // only what is reached from the entity's own place, side to side
-                std::vector<uint8_t> wet(low.size(), 0);
-                std::vector<int> waiting;
-                const auto visit = [&](int column, int row)
-                {
-                    if (column < 0 || row < 0 || column >= across || row >= down) return;
-                    const size_t i = static_cast<size_t>(row) * across + column;
-                    if (!low[i] || wet[i]) return;
-                    wet[i] = 1;
-                    waiting.push_back(static_cast<int>(i));
-                };
-                visit(static_cast<int>(std::floor((at.x - map.x0) / map.step)), static_cast<int>(std::floor((at.z - map.z0) / map.step)));
-                while (!waiting.empty())
-                {
-                    const int i = waiting.back();
-                    waiting.pop_back();
-                    const int column = i % across, row = i / across;
-                    visit(column - 1, row); visit(column + 1, row); visit(column, row - 1); visit(column, row + 1);
-                }
-                Sheets(out, map, wet, at);
-                return done();
-            }
-
             Sheets(out, map, low, at);
             if (open)
             {
@@ -483,11 +502,11 @@ namespace DXEngine
                 const std::vector<Land> without = AllLand(scene, river->bed.get()), now = AllLand(scene);
                 return River(*river, ShapeRiver(*river, at, GroundOf(without)), GroundOf(now), at);
             }
-            const bool lake = water.Has<LakeComponent>();
+            const LakeComponent* lake = water.TryGet<LakeComponent>();
             const SeaComponent* sea = water.TryGet<SeaComponent>();
             if (!lake && !sea) return {};
             const GroundMap own = map ? GroundMap{} : MapGround(AllLand(scene));
-            return SeaOrLake(lake, sea ? sea->reach : 0.0f, map ? *map : own, at);
+            return SeaOrLake(lake != nullptr, lake ? lake->reach : sea->reach, map ? *map : own, at);
         }
 
         Entity NewBody(Scene& scene, const char* name, const XMFLOAT3& at, const char* look)
@@ -704,6 +723,25 @@ namespace DXEngine
             return e;
         }
 
+        float LakeLevel(Scene& scene, float x, float z, float level, float reach)
+        {
+            TransformSystem::Update(scene);
+            float ground = level;
+            if (!TerrainQuery::HeightAt(scene, x, z, ground)) return level;
+            const GroundMap map = MapGround(AllLand(scene));
+            std::vector<uint8_t> wet;
+            const auto spills = [&](float y) { return Flood(map, XMFLOAT3{ x, y, z }, reach, wet); };
+            if (level <= ground || !spills(level)) return level;
+            if (spills(ground)) return ground;                         // a slope: no hollow here
+            float low = ground, high = level;                          // the water stays in at 'low' and runs out at 'high'
+            for (int i = 0; i < 24 && high - low > 0.01f; ++i)
+            {
+                const float middle = 0.5f * (low + high);
+                (spills(middle) ? high : low) = middle;
+            }
+            return low;
+        }
+
         Entity CreateRiver(Scene& scene, const std::vector<XMFLOAT3>& course, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             TransformSystem::Update(scene);
@@ -826,14 +864,16 @@ namespace DXEngine
             else
             {
                 shape.Mix(static_cast<uint64_t>(lake ? 3 : 4));
-                shape.Mix(sea ? sea->reach : 0.0f);
+                shape.Mix(sea ? sea->reach : e.Get<LakeComponent>().reach);
                 shape.Mix(at.x); shape.Mix(at.y); shape.Mix(at.z);
             }
             const auto withMesh = [&] { Hash h = shape; h.Mix(static_cast<const void*>(e.Get<MeshRendererComponent>().mesh.get())); return h.value; };
             if (const auto it = m_Built.find(key); it != m_Built.end() && it->second == withMesh()) continue;
 
             if (!river && !mapped) { map = MapGround(AllLand(scene)); mapped = true; }
-            e.Get<MeshRendererComponent>().mesh = MeshOf(SurfaceOf(scene, e, river ? nullptr : &map), river != nullptr, device);
+            const WaterSurface surface = SurfaceOf(scene, e, river ? nullptr : &map);
+            if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = surface.spills;
+            e.Get<MeshRendererComponent>().mesh = MeshOf(surface, river != nullptr, device);
             m_Built[key] = withMesh();                  // with the new mesh in it
             built = true;
         }

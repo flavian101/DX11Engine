@@ -50,5 +50,6 @@ namespace DXEngine
         int m_Point = -1;
         bool m_Dragging = false;
         float m_LakeDepth = 3.0f;                       // metres of water over the clicked place
+        bool m_NoHollow = false;                        // the last lake click was on a slope: no hollow to hold the water
     };
 }

@@ -581,6 +581,11 @@ needs the one before it):
   Sculpt and Paint tabs; the Foliage section lists the types and their counts and opens Foliage mode; removing foliage takes its rocks
   and plants away. Water presets are recognised field by field (`WaterComponent::operator==`, no `memcmp`), and the material rows take
   the device from the editor, not `Renderer::PrimaryDevice()`. Test: `editor_ui_tests` (inspector: world sections, add and remove).
+* Lake limit: `LakeComponent::reach` (250 m for a new lake; 0 = no limit, which is what a lake saved as `"lake": true` before it
+  gets) is the furthest the water spreads from its place, so a level above the rim of its hollow, or a lake on a slope, no longer floods
+  the land: the water is cut off there and `spills` says so (set by `WaterBodies`; the Inspector warns and offers "Lower to the rim").
+  `TerrainWater::LakeLevel` finds the highest level that stays in: Water mode's lake click fills a hollow no higher than its rim, and
+  on a slope makes no lake and says why. Saved as `"lake": { "reach": n }`. Test: `terrain_water_tests` (a lake stays within its reach).
 * Optional next steps (Phase 7, each its own step): foliage fading out at its draw distance and swaying in the wind; a Ramp sculpt tool
   and a noise brush; height-based blending between layers; user-saved biome and water presets; paint, foliage and hole brushes across
   joins.

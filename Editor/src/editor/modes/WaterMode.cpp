@@ -78,12 +78,17 @@ namespace DXEngine
                 previous = p; has = ok;
             }
         }
-        char text[128];
-        std::snprintf(text, sizeof text, "Lake: click in a hollow to fill it, %.1f m deep   |   [ ] depth   |   Esc cancel", m_LakeDepth);
+        char text[192];
+        std::snprintf(text, sizeof text, m_NoHollow ? "Lake: no hollow there, the water would run down the slope: click lower ground   |   [ ] depth   |   Esc cancel"
+                                                    : "Lake: click in a hollow to fill it, up to %.1f m deep   |   [ ] depth   |   Esc cancel", m_LakeDepth);
         in.Hint(dl, text);
         if (onGround && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            const Entity lake = TerrainWater::CreateLake(*ctx.scene, hit.x, hit.z, hit.y + m_LakeDepth, ctx.device);
+            // no higher than its hollow holds: deeper, and the water would run on over the land
+            const float level = TerrainWater::LakeLevel(*ctx.scene, hit.x, hit.z, hit.y + m_LakeDepth, LakeComponent{}.reach);
+            m_NoHollow = level < hit.y + 0.1f;
+            if (m_NoHollow) return;
+            const Entity lake = TerrainWater::CreateLake(*ctx.scene, hit.x, hit.z, level, ctx.device);
             ctx.selection.Set(lake);
             ctx.revealSelection = true;
             ctx.MarkEdited();
@@ -373,7 +378,7 @@ namespace DXEngine
                 PropertyGrid::Float("Depth", m_LakeDepth, 0.05f, 0.2f, 200.0f, "%.1f m", "Metres of water over the place you click. [ ] in the viewport.");
                 PropertyGrid::End();
             }
-            PropertyGrid::Note("Click a hollow in the ground in the viewport. Esc cancels.");
+            PropertyGrid::Note("Click a hollow in the ground in the viewport. Deeper than the hollow holds, it fills it to the rim. Esc cancels.");
             break;
         case Tool::PlaceSea:
             PropertyGrid::Note("Click the ground in the viewport where the shore should be: the water stands at that height. Esc cancels.");
@@ -408,6 +413,7 @@ namespace DXEngine
     {
         ctx.Modes().Enter(ctx, EditorModeId::Water);
         m_Tool = Tool::PlaceLake;
+        m_NoHollow = false;
         m_Dragging = false;
     }
 
