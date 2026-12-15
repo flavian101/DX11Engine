@@ -182,6 +182,15 @@ namespace DXEngine
         float flowSpeed = 1.2f;          // metres a second, where water runs
         float shoreFoam = 0.35f;
         float whiteWater = 1.0f;         // foam in rapids and under falls
+
+        // field by field (a preset is recognised by its values; no memcmp over padding)
+        bool operator==(const WaterComponent& o) const
+        {
+            const auto same = [](const DirectX::XMFLOAT3& a, const DirectX::XMFLOAT3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+            return same(deepColor, o.deepColor) && same(shallowColor, o.shallowColor) && clarity == o.clarity && opacity == o.opacity
+                && roughness == o.roughness && rippleStrength == o.rippleStrength && rippleSize == o.rippleSize && rippleSpeed == o.rippleSpeed
+                && flowSpeed == o.flowSpeed && shoreFoam == o.shoreFoam && whiteWater == o.whiteWater;
+        }
     };
 
     // A place a river passes through, relative to its entity (it lies on the ground), and how wide it is there.

@@ -533,7 +533,7 @@ needs the one before it):
 
 ### Terrain and world building (its own series, T1 to T4)
 
-**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 to 5 done, tested without a screen):
+**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 to 6 done, tested without a screen):
 * Folders: `scene/terrain/` (the ground, its data, sculpting, paint, layers, joins), `scene/water/`, `scene/foliage/`.
 * `TerrainQuery` is the one way to ask about the ground: `Raycast` (nearest terrain, any transform; a filter keeps a brush on the terrains it may
   touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
@@ -572,7 +572,18 @@ needs the one before it):
   several types), Fill and Clear act on them, "Add type" offers the shapes or a model file. **Water** mode's Sea is placed by a click
   where the shore should be. Esc quits the editor only in Select mode (elsewhere it goes back to Select). Help > Keyboard shortcuts lists
   the mode keys. Tests: `terrain_foliage_tests` (several types, layers moved), `editor_ui_tests`, `editor_tests` (brush prefs).
-* Next phase: an Inspector built from a component registry, with a categorised Add Component menu.
+* Inspector (Phase 6): one `IComponentEditor` per kind of component (`Editor/src/editor/inspector/`: Transform, Mesh renderer, Light,
+  Particle emitter, Animator, Skinned mesh, Skybox, Terrain, Foliage, River, Lake, Sea, Water, an older Water sheet), listed in
+  `ComponentEditors`. The Inspector draws a section for each editor whose component the entity has, with a close button when it can be
+  removed (carried out after the sections are drawn, one undo step), and builds Add Component from the same list: a search field, then
+  what this entity may still have by category (Rendering, Lighting, Effects, World). The Terrain section shows the ground's source
+  (draft and Apply as before), its layers (read only) and its data (version, heightmap export), with buttons into Landscape mode's
+  Sculpt and Paint tabs; the Foliage section lists the types and their counts and opens Foliage mode; removing foliage takes its rocks
+  and plants away. Water presets are recognised field by field (`WaterComponent::operator==`, no `memcmp`), and the material rows take
+  the device from the editor, not `Renderer::PrimaryDevice()`. Test: `editor_ui_tests` (inspector: world sections, add and remove).
+* Optional next steps (Phase 7, each its own step): foliage fading out at its draw distance and swaying in the wind; a Ramp sculpt tool
+  and a noise brush; height-based blending between layers; user-saved biome and water presets; paint, foliage and hole brushes across
+  joins.
 
 The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:
 

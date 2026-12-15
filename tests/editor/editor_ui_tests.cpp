@@ -26,7 +26,7 @@
 #include "editor/ViewportMath.h"
 #include "editor/HierarchyPanel.h"
 #include "editor/InspectorPanel.h"
-#include "editor/InspectorParticles.h"
+#include "editor/inspector/ParticlesInspector.h"
 #include "editor/SceneEditing.h"
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
@@ -48,6 +48,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"      // ImGuiContext::ActiveIdHasBeenEditedThisFrame (what the editor reads to notice edits)
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -2090,7 +2091,7 @@ static void TestViewportGizmoMovesTheWholeSelection()
 }
 
 // Moves the mouse over 'window' until it is on the item with that label, then clicks it. An item inside a tab (or anything else that
-// pushes an id) names that id as its 'scope' (TabScope).
+// pushes an id) names that id as its 'scope' (TabScope). An item below the window's bottom is found by scrolling the window down.
 template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label, ImGuiID scope = 0)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -2098,18 +2099,27 @@ template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const 
     ImGuiWindow* w = ImGui::FindWindowByName(window);
     if (!w) return false;
     const ImGuiID target = scope ? ImHashStr(label, 0, scope) : w->GetID(label);
-    for (float y = w->Pos.y + 4.0f; y < w->Pos.y + w->Size.y; y += 8.0f)
-        for (float x = w->Pos.x + 12.0f; x < w->Pos.x + w->Size.x; x += 24.0f)
+    for (int page = 0; page < 12; ++page)
+    {
+        if (page > 0)
         {
-            io.AddMousePosEvent(x, y);
+            if (w->ScrollMax.y <= 0.0f || w->Scroll.y >= w->ScrollMax.y) break;
+            ImGui::SetScrollY(w, w->Scroll.y + w->Size.y * 0.5f);
             Frame(draw);
-            if (ImGui::GetCurrentContext()->HoveredId != target) continue;
-            io.AddMouseButtonEvent(0, true);
-            Frame(draw);
-            io.AddMouseButtonEvent(0, false);
-            for (int i = 0; i < 3; ++i) Frame(draw);      // (a popup the click asked for is up by now)
-            return true;
         }
+        for (float y = w->Pos.y + 4.0f; y < w->Pos.y + w->Size.y; y += 8.0f)
+            for (float x = w->Pos.x + 12.0f; x < w->Pos.x + w->Size.x; x += 24.0f)
+            {
+                io.AddMousePosEvent(x, y);
+                Frame(draw);
+                if (ImGui::GetCurrentContext()->HoveredId != target) continue;
+                io.AddMouseButtonEvent(0, true);
+                Frame(draw);
+                io.AddMouseButtonEvent(0, false);
+                for (int i = 0; i < 3; ++i) Frame(draw);      // (a popup the click asked for is up by now)
+                return true;
+            }
+    }
     return false;
 }
 
@@ -2309,6 +2319,134 @@ static void TestTerrainBiomeButtons()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+
+// Clicks the close button on a component section of the Inspector (the small one at the section's right edge), scrolling down to it.
+template<typename Fn> static bool ClickRemove(Fn& draw, const char* section)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    Frame(draw);
+    ImGuiWindow* w = ImGui::FindWindowByName("Inspector");
+    if (!w) return false;
+    const ImGuiID scope = ImHashStr(section, 0, ImHashStr(section, 0, w->ID));        // PushID(name), then the open section's own
+    const ImGuiID target = ImHashStr("##removecomponent", 0, scope);
+    ImGui::SetScrollY(w, 0.0f);
+    Frame(draw);
+    for (int page = 0; page < 12; ++page)
+    {
+        if (page > 0)
+        {
+            if (w->ScrollMax.y <= 0.0f || w->Scroll.y >= w->ScrollMax.y) break;
+            ImGui::SetScrollY(w, w->Scroll.y + w->Size.y * 0.5f);
+            Frame(draw);
+        }
+        for (float y = w->Pos.y + 4.0f; y < w->Pos.y + w->Size.y; y += 4.0f)
+            for (float x = w->Pos.x + w->Size.x - 4.0f; x > w->Pos.x + w->Size.x - 60.0f; x -= 4.0f)
+            {
+                io.AddMousePosEvent(x, y);
+                Frame(draw);
+                if (ImGui::GetCurrentContext()->HoveredId != target) continue;
+                io.AddMouseButtonEvent(0, true);
+                Frame(draw);
+                io.AddMouseButtonEvent(0, false);
+                Frame(draw); Frame(draw);
+                return true;
+            }
+    }
+    return false;
+}
+
+// The Inspector is built from one editor per kind of component (ComponentEditors). Every world entity draws all its sections (ImGui's
+// assertions are the oracle); Add Component offers what an entity may still have; a close button removes the component as one undo
+// step (foliage takes its rocks and plants along); a water look is recognised as its preset field by field.
+static void TestInspectorWorldSections()
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    InspectorPanel panel;
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(460, 720));
+        panel.OnImGui(ctx, &open);
+    };
+
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f),
+                                                MaterialFactory::CreateLitMaterial("grass"));
+    TerrainEditing::UseLayers(scene, ground, nullptr);
+    TerrainEditing::UseFoliage(ground);
+    CHECK(TerrainEditing::FillFoliage(scene, ground, 0, 7) > 0);
+    Entity river = TerrainWater::CreateRiver(scene, { { -20.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } }, nullptr);
+    Entity lake = TerrainWater::CreateLake(scene, 0.0f, 0.0f, 1.0f, nullptr);
+    Entity sea = SceneEditing::CreateWater(scene, nullptr);
+    CHECK(sea.Has<SeaComponent>());                                        // (it is a sea from the start)
+    Entity sheet = scene.CreateEntity("old water");
+    MeshRendererComponent sheetRenderer;
+    sheetRenderer.mesh = MakeCube();
+    sheetRenderer.materials.push_back(MaterialFactory::CreateWaterMaterial());
+    sheet.Add<MeshRendererComponent>(sheetRenderer);
+    Entity bare = scene.CreateEntity("bare");
+    TransformSystem::Update(scene);
+
+    // every entity, every section drawn
+    const ComponentEditors& editors = panel.Editors();
+    const auto shows = [&](Entity e, const char* name) { const IComponentEditor* ed = editors.Find(name); return ed && ed->Has(e); };
+    for (Entity e : { ground, river, lake, sea, sheet, bare })
+    {
+        ctx.selection.Set(e);
+        for (int i = 0; i < 3; ++i) Frame(draw);
+    }
+    CHECK(shows(ground, "Terrain") && shows(ground, "Foliage") && shows(ground, "Mesh renderer") && shows(ground, "Transform"));
+    CHECK(shows(river, "River") && shows(river, "Water") && !shows(river, "Mesh renderer"));    // (water's renderer is its shape's)
+    CHECK(shows(lake, "Lake / pond") && shows(sea, "Sea / ocean") && shows(sheet, "Water sheet") && !shows(sheet, "Water"));
+
+    // each editor once, by name
+    for (const auto& a : editors.All())
+        for (const auto& b : editors.All())
+            CHECK(a.get() == b.get() || std::strcmp(a->Name(), b->Name()) != 0);
+
+    // what Add Component offers: foliage only on a terrain without it, water only on what is not a body or a terrain
+    const auto offers = [&](Entity e, const char* name) { const IComponentEditor* ed = editors.Find(name); return ed && ed->CanAdd(ctx, e); };
+    CHECK(!offers(ground, "Foliage") && !offers(ground, "Water") && offers(ground, "Light") && !offers(ground, "Mesh renderer"));
+    CHECK(offers(bare, "Water") && offers(bare, "Light") && offers(bare, "Mesh renderer") && offers(bare, "Particle emitter") && !offers(bare, "Foliage"));
+    CHECK(!offers(river, "Water") && !offers(lake, "Water"));
+    CHECK(!editors.Find("Mesh renderer")->Removable(ground) && editors.Find("Mesh renderer")->Removable(sheet));
+
+    // the close button: a light goes, as one undo step
+    bare.Add<LightComponent>();
+    ctx.selection.Set(bare);
+    ctx.editsPending = false;
+    CHECK(ClickRemove(draw, "Light"));
+    CHECK(!bare.Has<LightComponent>() && ctx.editsPending);
+
+    // foliage goes with its rocks and plants
+    ctx.selection.Set(ground);
+    ctx.editsPending = false;
+    CHECK(ClickRemove(draw, "Foliage"));
+    CHECK(!ground.Has<FoliageComponent>() && ground.Get<TerrainComponent>().foliage->Count() == 0 && ctx.editsPending);
+    CHECK(offers(ground, "Foliage"));
+
+    // a body of water goes whole
+    ctx.selection.Set(lake);
+    CHECK(ClickRemove(draw, "Lake / pond"));
+    CHECK(!lake.Has<LakeComponent>() && !lake.Has<WaterComponent>());
+
+    // a look is its preset while every field is the preset's
+    const WaterLook& look = TerrainWater::Looks().front();
+    WaterComponent copy = look.water;
+    CHECK(copy == look.water);
+    copy.clarity += 0.5f;
+    CHECK(!(copy == look.water));
+
+    // the terrain's buttons open Landscape mode on the right tab
+    ctx.selection.Set(ground);
+    for (int i = 0; i < 2; ++i) Frame(draw);
+    ImGuiWindow* w = ImGui::FindWindowByName("Inspector");
+    const ImGuiID terrainScope = ImHashStr("Terrain", 0, ImHashStr("Terrain", 0, w->ID));
+    CHECK(ClickItem(draw, "Inspector", "Paint  (Landscape)", terrainScope));
+    CHECK(ctx.Modes().Active() == EditorModeId::Landscape && ctx.Modes().Landscape().tools.Painting());
+    TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
+}
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
@@ -2316,6 +2454,7 @@ int main()
         { "hierarchy panel: rows, reveal, every selection", TestHierarchyPanel },
         { "inspector panel: every entity kind",             TestInspectorPanel },
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
+        { "inspector: world sections, add and remove",      TestInspectorWorldSections },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },

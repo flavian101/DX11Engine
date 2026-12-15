@@ -1,8 +1,10 @@
 #include "dxpch.h"
-#include "InspectorParticles.h"
-#include "EditorIcons.h"
-#include "EditorTheme.h"
-#include "PropertyGrid.h"
+#include "editor/inspector/ParticlesInspector.h"
+#include "editor/inspector/ComponentEditor.h"
+#include "editor/SceneEditing.h"
+#include "editor/EditorIcons.h"
+#include "editor/EditorTheme.h"
+#include "editor/PropertyGrid.h"
 #include "particles/ParticleDemoEffects.h"
 #include "scene/ParticleSystem.h"
 
@@ -279,19 +281,8 @@ namespace DXEngine
         }
     }
 
-    bool DrawParticleEmitterSection(ParticleEmitterComponent& c, bool* remove)
+    bool DrawParticleEmitterBody(ParticleEmitterComponent& c)
     {
-        // the section header, the same look as the other components
-        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_SpanAvailWidth |
-                                   ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_DefaultOpen;
-        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-        const bool open = ImGui::TreeNodeEx("Particle emitter", flags);
-        {
-            const float h = ImGui::GetFrameHeight();
-            ImGui::SameLine(right - h);
-            if (EditorIcons::Button("##removeemitter", Icon::Close, false, "Remove component", h) && remove) *remove = true;
-        }
-        if (!open) return false;
 
         bool changed = false;
         EmitterSettings& s = c.settings;
@@ -347,7 +338,46 @@ namespace DXEngine
         }
 
         if (changed) c.MarkChanged();
-        ImGui::TreePop();
         return changed;
     }
+}
+
+namespace DXEngine
+{
+    namespace
+    {
+        class ParticleEmitterEditor final : public IComponentEditor
+        {
+        public:
+            const char* Name() const override { return "Particle emitter"; }
+            ComponentCategory Category() const override { return ComponentCategory::Effects; }
+            bool Has(Entity e) const override { return e.Has<ParticleEmitterComponent>(); }
+            bool Removable(Entity) const override { return true; }
+            void Remove(EditorContext&, Entity e) override { e.Remove<ParticleEmitterComponent>(); }
+            bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<ParticleEmitterComponent>(); }
+
+            bool AddMenu(EditorContext&, Entity e) override
+            {
+                if (!ImGui::BeginMenu(Name())) return false;
+                bool added = false;
+                static const SceneEditing::EmitterPreset kPresets[] = {
+                    SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Smoke };
+                for (SceneEditing::EmitterPreset preset : kPresets)
+                    if (ImGui::MenuItem(SceneEditing::EmitterPresetName(preset)))
+                    {
+                        e.Add<ParticleEmitterComponent>(SceneEditing::MakeEmitter(preset));
+                        added = true;
+                    }
+                ImGui::EndMenu();
+                return added;
+            }
+
+            void Draw(EditorContext& ctx, Entity e) override
+            {
+                if (DrawParticleEmitterBody(e.Get<ParticleEmitterComponent>())) ctx.MarkEdited();      // the settings changed: an undo step
+            }
+        };
+    }
+
+    std::unique_ptr<IComponentEditor> MakeParticleEmitterEditor() { return std::make_unique<ParticleEmitterEditor>(); }
 }
