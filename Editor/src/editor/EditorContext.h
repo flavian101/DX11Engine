@@ -16,6 +16,7 @@
 namespace DXEngine
 {
     namespace RHI { class IGraphicsDevice; }
+    class EditorModes;
 
     // ==================================================================
     // EditorContext: what the panels share. One instance, owned by Editor; panels get it by reference every frame.
@@ -60,36 +61,10 @@ namespace DXEngine
         // A model file (as the project stores paths) as an asset, imported when it is not yet; for scattering your own.
         std::function<std::shared_ptr<ModelAsset>(const std::string&)> loadModel;
 
-        // The terrain sculpt tools: while 'active' a left drag over the selected terrain in the viewport sculpts it (instead of selecting)
-        // and the viewport draws the brush on the ground. The Terrain Tools panel edits it, the viewport reads it.
-        struct TerrainToolState
-        {
-            bool active = false;
-            TerrainTool tool = TerrainTool::Raise;
-            TerrainBrush brush;
-            // The fifth tool: the brush lays down a texture layer ('layer') instead of changing the heights. (Not a TerrainTool: it edits the
-            // splatmap, not the heightfield.) 'layer' is an index into the terrain's TerrainComponent::layers.
-            bool painting = false;
-            uint32_t layer = 0;
-            // The sixth tool: the brush scatters rocks or plants ('foliage' says which), or takes them away with 'erase' (or Shift).
-            // Never on together with 'painting'.
-            bool scattering = false;
-            // The hole brush (cuts cells out of the ground, 'erase' or Shift fills them). Never on together with the other two.
-            bool cutting = false;
-            uint32_t foliage = 0;           // the type: its index in the terrain's FoliageComponent
-            bool erase = false;
-            bool stroking = false;          // the left button is down on the ground with a brush (written by the viewport)
-        } terrainTools;
-
-        // What the mouse does to water in the viewport (WaterViewportTool). A tool of its own: no terrain has to be selected.
-        struct WaterToolState
-        {
-            enum class Mode : uint8_t { None, EditRiver, PlaceLake };
-            Mode mode = Mode::None;
-            int point = -1;                 // the chosen point of the selected river's course
-            bool dragging = false;
-            float lakeDepth = 3.0f;         // metres of water over the clicked place
-        } waterTools;
+        // The editor's modes (Select, Landscape, Water): what the viewport's left button and keys do, and the Tools window's contents.
+        // Made the first time it is asked for. (A shared_ptr so that this header needs only the name.)
+        EditorModes& Modes();
+        std::shared_ptr<EditorModes> modes;
 
         // The folder asset paths are stored relative to (the editor's project root); the heightmap picker needs it.
         std::string projectRoot;

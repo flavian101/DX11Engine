@@ -8,7 +8,8 @@
 #include "PropertyGrid.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "SceneEditing.h"
-#include "WaterViewportTool.h"
+#include "modes/EditorModes.h"
+#include "modes/WaterMode.h"
 #include "scene/water/TerrainWater.h"
 #include "InspectorParticles.h"
 #include "scene/AnimationSystem.h"
@@ -173,7 +174,7 @@ namespace DXEngine
                     if (PropertyGrid::Float("Normal strength", normalStrength, 0.01f, 0.0f, 4.0f)) edit().SetNormalScale(normalStrength);
                     bool flipY = m.GetNormalFlipY();
                     if (PropertyGrid::Checkbox("Flip normal Y", flipY)) edit().SetNormalFlipY(flipY);
-                    PropertyGrid::Note("The ground textures are chosen and painted in the Terrain window.");
+                    PropertyGrid::Note("The ground textures are chosen and painted in Landscape mode.");
                 }
 
                 if (lit)
@@ -383,7 +384,7 @@ namespace DXEngine
             if (ctx.scene) TerrainWater::Heal(*ctx.scene, e, ctx.device);      // a river gives its land back
             e.Remove<RiverComponent>(); e.Remove<LakeComponent>(); e.Remove<SeaComponent>();
             e.Remove<WaterComponent>(); e.Remove<MeshRendererComponent>();
-            WaterViewportTool::Stop(ctx);
+            ctx.Modes().Water().Stop(ctx);
             ctx.MarkEdited();
         }
 
@@ -459,7 +460,7 @@ namespace DXEngine
                 for (const auto& body : kBodies)
                     if (ImGui::MenuItem(body.name) && TerrainWater::AddBody(*ctx.scene, e, body.kind))
                     {
-                        if (body.kind == WaterKind::River) WaterViewportTool::EditCourse(ctx);
+                        if (body.kind == WaterKind::River) ctx.Modes().Water().EditCourse(ctx);
                         ctx.MarkEdited();
                     }
                 ImGui::EndMenu();
@@ -717,7 +718,7 @@ namespace DXEngine
                 // the grid belongs to the data: it is shown, not edited (a different size would not be the same ground)
                 PropertyGrid::Text("Grid", "%u x %u samples, %.2f m apart", terrain.settings.columns, terrain.settings.rows, terrain.settings.spacing);
                 PropertyGrid::Text("Version", "%u", terrain.settings.revision);
-                if (ImGui::Button("Sculpt this terrain  (T)", ImVec2(-FLT_MIN, 0))) ctx.terrainTools.active = true;
+                if (ImGui::Button("Sculpt in Landscape mode  (T)", ImVec2(-FLT_MIN, 0))) ctx.Modes().Enter(ctx, EditorModeId::Landscape);
             }
             else
             {
@@ -726,7 +727,7 @@ namespace DXEngine
                 counter("Rows", draft.rows, lowest, TerrainSettings::kMaxSamples, fromPicture ? "Samples deep. 0 = as many as the picture has." : "Samples deep (z).");
                 PropertyGrid::Float("Spacing", draft.spacing, 0.05f, 0.01f, 1000.0f, "%.2f m");
             }
-            // a terrain of texture layers has no "repeat": each layer says how many metres one repeat covers (Terrain window)
+            // a terrain of texture layers has no "repeat": each layer says how many metres one repeat covers (Landscape mode)
             const MeshRendererComponent* ground = e.TryGet<MeshRendererComponent>();
             const bool layered = ground && !ground->materials.empty() && ground->materials[0] && ground->materials[0]->GetShadingModel() == ShadingModel::Terrain;
             if (!layered) PropertyGrid::Float("Texture repeat", draft.uvRepeat, 0.1f, 0.01f, 1000.0f, "%.1f x");
@@ -875,13 +876,13 @@ namespace DXEngine
     {
         if (!Section("River", &m_RemoveWater)) return;
         RiverComponent& river = e.Get<RiverComponent>();
-        const bool editing = ctx.waterTools.mode == EditorContext::WaterToolState::Mode::EditRiver;
+        const bool editing = ctx.Modes().Active() == EditorModeId::Water && ctx.Modes().Water().CurrentTool() == WaterMode::Tool::EditRiver;
         if (editing) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
         const bool toggle = ImGui::Button(editing ? "Editing the course  (Enter: done)" : "Edit course in the viewport", ImVec2(-FLT_MIN, 0));
         if (editing) ImGui::PopStyleColor();
-        if (toggle) { if (editing) WaterViewportTool::Stop(ctx); else WaterViewportTool::EditCourse(ctx); }
+        if (toggle) { if (editing) ctx.Modes().Water().Stop(ctx); else ctx.Modes().Water().EditCourse(ctx); }
 
-        const int point = ctx.waterTools.point;
+        const int point = ctx.Modes().Water().Point();
         if (PropertyGrid::Begin("course"))
         {
             PropertyGrid::Text("Points", "%zu", river.points.size());

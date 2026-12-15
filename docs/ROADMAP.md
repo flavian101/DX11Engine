@@ -533,7 +533,7 @@ needs the one before it):
 
 ### Terrain and world building (its own series, T1 to T4)
 
-**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 to 3 done, tested without a screen):
+**How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 to 4 done, tested without a screen):
 * Folders: `scene/terrain/` (the ground, its data, sculpting, paint, layers, joins), `scene/water/`, `scene/foliage/`.
 * `TerrainQuery` is the one way to ask about the ground: `Raycast` (nearest terrain, any transform; a filter keeps a brush on the terrains it may
   touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
@@ -556,7 +556,13 @@ needs the one before it):
   four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
   button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
   `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
-* Next phases: editor modes (Select / Landscape / Foliage / Water) and an Inspector
+* Editor modes (`Editor/src/editor/modes/`): Select, Landscape and Water are `IEditorMode`s held by `EditorModes`
+  (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the
+  gizmo shows, and draws its tools in the **Tools** window (which replaces the Terrain window). A mode bar sits in the top right of the
+  picture; Shift+1 / 2 / 4, T and Esc switch, and Q W E R go back to Select. Landscape mode holds the brush, the stroke and what the old
+  Terrain window kept in globals; Water mode holds the river-course and lake tools (once `WaterViewportTool`). A brush stroke reshaping the
+  ground is reported to `WorldSystems` through the modes. Test: `editor_ui_tests` (modes: switching, and a stroke in Landscape).
+* Next phases: the mode UIs (Landscape tabs, a Foliage mode painting several types at once, brush falloff and prefs) and an Inspector
   built from a component registry.
 
 The goal is regions like those of a Souls game: a big ground you shape by hand, textured in several materials, in fog. In this order:
@@ -593,7 +599,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     to 160 bytes: `terrainTileA` / `terrainTileB` are the metres of ground per repeat of layers 0 to 3 and 4 to 7 (saved). A layer without a texture shows a flat
     colour, the material's own `terrainColor0`..`7` (288 bytes now; they start as Grass, Dirt, Rock, Sand, Snow, Mud, Dry grass, Clay from `TerrainLayers.h`,
     and only changed ones are saved), so a new terrain is paintable with no image file.
-  * *Editor.* The Terrain window has a fifth tool, **Paint** (key **5**), and a *Texture layers* section: "Use texture layers" converts the terrain's material,
+  * *Editor.* Landscape mode (once the Terrain window) has a fifth tool, **Paint** (key **5**), and a *Texture layers* section: "Use texture layers" converts the terrain's material,
     one row per layer (selected = the layer you paint), Colour and Normal Browse / Replace / Clear, tile size, Add layer (up to 8). New terrains start with the Terrain material.
     Painting is undoable (one step per stroke) and saved.
   * *Editing cost.* A mouse move packs and uploads only the rectangle under the brush (`ITexture::UpdateRegion`). Undo, redo and the end of a play session take over the
@@ -645,7 +651,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     button is let go.
   * *Limits.* Levels change without blending (a small pop). The border keeps full detail, so a far chunk still has a few hundred triangles. About
     half again as much vertex memory, and a longer load for large terrains (not timed). Chunks are still one draw each. The setting is not saved.
-  **Foliage brush** (done; **checked on a real device, not yet judged by eye in the editor**). The Terrain window's sixth tool, *Scatter* (key 6),
+  **Foliage brush** (done; **checked on a real device, not yet judged by eye in the editor**). Landscape mode's sixth tool, *Scatter* (key 6),
   places rocks, pines, bushes or grass under the brush up to a spacing, off slopes that are too steep; Shift-drag (or *Erase*) takes the chosen
   kind away. The four models are made in code (`FoliageModels`), so no asset is needed. They are not entities: each terrain keeps their places in
   32 m tiles (`FoliageMap`), saved in the `.terrain` file (version 3) with the same per-stroke versions as sculpting and paint, so undo, F1 and
@@ -669,7 +675,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     downstream, pinches and pools, is deeper on the outside of bends, breaks into rapids where it steepens and falls over a cliff into a
     pool; stones lie along its banks and in the rapids. Its bed and banks are dug into the terrain without losing what was there: moving,
     changing or deleting the river puts the land back (sculpting done since is kept). The course is edited in the viewport
-    (`WaterViewportTool`): drag points, click to add or insert, Del removes, [ ] the width at a point. Water flows faster where it is steep
+    (Water mode, `modes/WaterMode.h`): drag points, click to add or insert, Del removes, [ ] the width at a point. Water flows faster where it is steep
     (vertex data read by `Water.ps.hlsl`).
   * *Lakes* fill only the hollow their entity stands in; *Sea* all ground below its level, with *Open sea* out to the horizon.
   Look: the `Water` shading model (`Water.ps.hlsl`), blended: noise ripples, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
@@ -678,7 +684,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* It mirrors the sky only, not the terrain or objects. No refraction bend, no underwater effect, no buoyancy, swimming or
     simulated flow. A waterfall is the same ribbon gone steep: no spray or mist. A river does not notice a lake, sea or other river it runs
     into (no tributaries). Water only lies on terrains that are not rotated or scaled. Lakes and seas have few settings of their own yet.
-  **Holes** (done; **checked on a real device, not yet tried by hand in the editor**). The Terrain window's seventh tool, *Hole* (key 7), cuts
+  **Holes** (done; **checked on a real device, not yet tried by hand in the editor**). Landscape mode's seventh tool, *Hole* (key 7), cuts
   grid cells out of the ground, the way into a cave; Shift-drag (or *Fill back*) restores them. A hole is one bit per cell kept with the
   heights (`Heightfield`), so undo, F1 and saving treat it like sculpting (`.terrain` version 4, written only when there are holes). Cut cells
   are not meshed, picking passes through them, and no rocks or plants stand in them. Tests: `terrain_hole_tests`,

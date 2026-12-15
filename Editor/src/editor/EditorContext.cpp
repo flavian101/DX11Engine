@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "EditorContext.h"
-#include "WaterViewportTool.h"
+#include "modes/EditorModes.h"
+#include "modes/WaterMode.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"
 #include "SceneEditing.h"
@@ -74,11 +75,11 @@ namespace DXEngine
             Entity river = TerrainWater::CreateRiver(scene, {}, ctx.device);
             river.Get<TransformComponent>().position = at;
             river.Get<TransformComponent>().MarkDirty();
-            if (made(river)) WaterViewportTool::EditCourse(ctx);
+            if (made(river)) ctx.Modes().Water().EditCourse(ctx);
         }
         if (IconItem(Icon::Mesh, pal.kindMesh, "Lake or pond"))
         {
-            if (!scene.Registry().view<TerrainComponent>().empty()) WaterViewportTool::PlaceLake(ctx);
+            if (!scene.Registry().view<TerrainComponent>().empty()) ctx.Modes().Water().PlaceLake(ctx);
             else made(SceneEditing::CreateWater(scene, ctx.device, parent));
         }
         if (IconItem(Icon::Mesh, pal.kindMesh, "Sea")) made(SceneEditing::CreateWater(scene, ctx.device, parent));

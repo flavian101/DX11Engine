@@ -8,7 +8,8 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorIcons.h"
 #include "editor/SecondViewPanel.h"
-#include "editor/TerrainToolsPanel.h"
+#include "editor/modes/EditorModes.h"
+#include "editor/modes/LandscapeMode.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/terrain/TerrainData.h"
@@ -28,7 +29,7 @@
 #include "editor/SceneEditing.h"
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
-#include "editor/WaterViewportTool.h"
+#include "editor/modes/WaterMode.h"
 #include "scene/water/TerrainWater.h"
 #include "camera/Camera.h"
 #include "camera/CameraController.h"
@@ -1105,7 +1106,7 @@ static void TestViewportRiverCourse()
     TransformSystem::Update(scene);
     Entity river = TerrainWater::CreateRiver(scene, {}, nullptr);
     ctx.selection.Set(river);
-    WaterViewportTool::EditCourse(ctx);
+    ctx.Modes().Water().EditCourse(ctx);
 
     Camera& camera = *ctx.camera->GetCamera();
     camera.SetPosition({ 0.0f, 60.0f, 40.0f });
@@ -1145,23 +1146,23 @@ static void TestViewportRiverCourse()
     click(screen(-15.0f, 0.0f, 0.0f));
     click(screen(15.0f, 0.0f, 0.0f));
     CHECK(points().size() == 2 && at(0, -15, 0) && at(1, 15, 0));
-    CHECK(ctx.waterTools.point == 1 && ctx.editsPending);
+    CHECK(ctx.Modes().Water().Point() == 1 && ctx.editsPending);
 
     move(screen(-15.0f, 0.15f, 0.0f));                       // grab the first handle and drag it
     button(true);
     move(screen(-15.0f, 0.0f, 10.0f));
     button(false);
-    CHECK(points().size() == 2 && ctx.waterTools.point == 0 && at(0, -15, 10) && at(1, 15, 0));
+    CHECK(points().size() == 2 && ctx.Modes().Water().Point() == 0 && at(0, -15, 10) && at(1, 15, 0));
 
     click(screen(20.0f, 0.0f, -12.0f));                      // the first point is selected: a new one goes before it
     CHECK(points().size() == 3 && at(0, 20, -12));
 
     click(screen(20.0f, 0.15f, -12.0f));                     // select it ...
-    CHECK(points().size() == 3 && ctx.waterTools.point == 0);
+    CHECK(points().size() == 3 && ctx.Modes().Water().Point() == 0);
     key(ImGuiKey_Delete);                                    // ... and Delete removes the point, not the river
     CHECK(river.IsValid() && points().size() == 2 && at(0, -15, 10));
     key(ImGuiKey_Escape);
-    CHECK(ctx.waterTools.mode == EditorContext::WaterToolState::Mode::None);
+    CHECK(ctx.Modes().Active() == EditorModeId::Select && ctx.Modes().Water().CurrentTool() == WaterMode::Tool::None);
 }
 
 // ------------------------------------------------------------ the look
@@ -2110,6 +2111,102 @@ template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const 
     return false;
 }
 
+
+// Modes: Shift+2 enters Landscape; a left drag over the selected terrain then sculpts it instead of selecting, as one undo step, and
+// the world systems are told the ground is being reshaped while it lasts. Esc, Q W E R, T, Shift+4 and the mode bar switch modes.
+static void TestViewportModesAndAStroke()
+{
+    static NoInput noInput;
+    Input::Init(&noInput);
+
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    ctx.camera = std::make_shared<CameraController>();
+    ctx.camera->SetFollowWindowAspect(false);
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(129, 129, 1.0f),
+                                                MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+
+    Camera& camera = *ctx.camera->GetCamera();
+    camera.SetPosition({ 0.0f, 60.0f, 40.0f });
+    camera.SetRotation({ -0.98f, 0.0f, 0.0f });
+    camera.Update(0.0f);
+
+    ViewportPanel panel;
+    bool open = true, tools = true;
+    ImGuiIO& io = ImGui::GetIO();
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(100, 100));
+        ImGui::SetNextWindowSize(ImVec2(800, 500));
+        panel.OnImGui(ctx, &open);
+        ImGui::SetNextWindowPos(ImVec2(920, 0));
+        ImGui::SetNextWindowSize(ImVec2(350, 720));
+        ctx.Modes().DrawWindow(ctx, &tools);
+        TransformSystem::Update(scene);
+    };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const ViewportPanel::Rect img = panel.ImageRect();
+    const DirectX::XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
+    const auto screen = [&](float x, float y, float z)
+    {
+        DirectX::XMFLOAT2 s;
+        ViewportMath::ProjectToViewport({ x, y, z }, view, proj, img.width, img.height, s);
+        return ImVec2(img.x + s.x, img.y + s.y);
+    };
+    const auto move = [&](ImVec2 p) { io.AddMousePosEvent(p.x, p.y); Frame(draw); Frame(draw); };
+    const auto button = [&](bool down) { io.AddMouseButtonEvent(0, down); Frame(draw); };
+    const auto click = [&](ImVec2 p) { move(p); button(true); button(false); Frame(draw); };
+    const auto key = [&](ImGuiKey k, bool shift = false)
+    {
+        if (shift) io.AddKeyEvent(ImGuiMod_Shift, true);
+        io.AddKeyEvent(k, true); Frame(draw); io.AddKeyEvent(k, false);
+        if (shift) io.AddKeyEvent(ImGuiMod_Shift, false);
+        Frame(draw);
+    };
+    const auto height = [&] { return ground.Get<TerrainComponent>().heightfield->HeightAt(0.0f, 0.0f); };
+    EditorModes& modes = ctx.Modes();
+
+    click(screen(0.0f, 0.0f, 0.0f));                        // Select: a click picks the terrain (and the viewport has the keys)
+    CHECK(modes.Active() == EditorModeId::Select && ctx.selection.Get().Id() == ground.Id());
+    const float flat = height();
+
+    key(ImGuiKey_2, true);                                  // Shift+2: Landscape
+    CHECK(modes.Active() == EditorModeId::Landscape && tools);
+    key(ImGuiKey_1);                                        // 1: Raise
+    CHECK(modes.Landscape().tools.Sculpting() && modes.Landscape().tools.tool == TerrainTool::Raise);
+    key(ImGuiKey_6);                                        // 6: Scatter, then back to Raise
+    CHECK(modes.Landscape().tools.scattering);
+    key(ImGuiKey_1);
+
+    ctx.editsPending = false;
+    move(screen(0.0f, 0.0f, 0.0f));
+    button(true);
+    bool shaping = false;
+    for (int i = 0; i < 10; ++i) { Frame(draw); shaping = shaping || modes.ShapingGround(); }
+    button(false);
+    Frame(draw);
+    CHECK(shaping && !modes.ShapingGround());
+    CHECK(height() > flat + 0.1f && ctx.editsPending);       // the stroke raised the ground: one step to record
+    CHECK(ground.Get<TerrainComponent>().settings.revision > 0 && ctx.selection.Get().Id() == ground.Id());
+
+    key(ImGuiKey_Escape);                                   // Esc: back to Select
+    CHECK(modes.Active() == EditorModeId::Select);
+    key(ImGuiKey_T);                                        // T: Landscape on and off again
+    CHECK(modes.Active() == EditorModeId::Landscape);
+    key(ImGuiKey_T);
+    CHECK(modes.Active() == EditorModeId::Select);
+    key(ImGuiKey_4, true);                                  // Shift+4: Water; with no river selected the gizmo stays
+    CHECK(modes.Active() == EditorModeId::Water && modes.Current().ShowsGizmo(ctx));
+    key(ImGuiKey_W);                                        // a gizmo key leaves any mode
+    CHECK(modes.Active() == EditorModeId::Select);
+
+    CHECK(ClickItem(draw, "Viewport", "Landscape##bar"));   // the mode bar over the picture
+    CHECK(modes.Active() == EditorModeId::Landscape);
+    CHECK(ClickItem(draw, EditorModes::kWindowTitle, "Select##mode"));    // and the Tools window's row
+    CHECK(modes.Active() == EditorModeId::Select);
+    TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
+}
 static void TestTerrainBiomeButtons()
 {
     UiEnv env;
@@ -2117,14 +2214,15 @@ static void TestTerrainBiomeButtons()
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f),
                                                 MaterialFactory::CreateTerrainMaterial("ground"));
     ctx.selection.Set(ground);
+    ctx.Modes().Enter(ctx, EditorModeId::Landscape);                           // the presets are Landscape mode's
     bool open = true;
     auto draw = [&]
     {
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(420, 720));
-        TerrainToolsPanel::OnImGui(ctx, &open);
+        ctx.Modes().DrawWindow(ctx, &open);
     };
-    const char* const panel = TerrainToolsPanel::kWindowTitle;
+    const char* const panel = EditorModes::kWindowTitle;
     const char* const question = "Hand painting on this terrain";
     TerrainComponent& t = ground.Get<TerrainComponent>();
 
@@ -2159,6 +2257,7 @@ static void TestTerrainBiomeButtons()
 
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
     struct { const char* name; void (*fn)(); } tests[] = {
         { "hierarchy panel: rows, reveal, every selection", TestHierarchyPanel },
         { "inspector panel: every entity kind",             TestInspectorPanel },
@@ -2166,7 +2265,7 @@ int main()
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
-        { "terrain window: biome presets ask before paint", TestTerrainBiomeButtons },
+        { "landscape mode: biome presets ask before paint", TestTerrainBiomeButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },
         { "scene files: open a chosen path",                TestSceneFileOpenPath },
         { "scene files: the original of a damaged file is kept", TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems },
@@ -2191,6 +2290,7 @@ int main()
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },
+        { "modes: switching, and a stroke in Landscape",    TestViewportModesAndAStroke },
     };
     for (auto& t : tests)
     {

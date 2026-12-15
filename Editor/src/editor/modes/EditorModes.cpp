@@ -1,0 +1,180 @@
+#include "dxpch.h"
+#include "editor/modes/EditorModes.h"
+#include "editor/modes/LandscapeMode.h"
+#include "editor/modes/WaterMode.h"
+#include "editor/EditorTheme.h"
+#include "editor/PropertyGrid.h"
+#include "camera/Camera.h"
+#include "scene/Ray.h"
+
+#include "imgui.h"
+#include "imgui_internal.h"
+
+namespace DXEngine
+{
+    // ---------------------------------------------------------------- the viewport, as a mode sees it
+    bool ViewportInput::MouseRay(const EditorContext& ctx, DirectX::XMFLOAT3& origin, DirectX::XMFLOAT3& direction) const
+    {
+        if (!ctx.camera) return false;
+        const ImVec2 mouse = ImGui::GetMousePos();
+        float x = 0, y = 0;
+        if (!ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageX, imageY, imageW, imageH, target.width, target.height, x, y)) return false;
+        const Ray ray = RayIntersection::ProjectRay(*ctx.camera->GetCamera(), x, y, target.width, target.height);
+        DirectX::XMStoreFloat3(&origin, ray.Origin);
+        DirectX::XMStoreFloat3(&direction, ray.Direction);
+        return true;
+    }
+
+    void ViewportInput::Hint(ImDrawList* dl, const char* text) const
+    {
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        const ImVec2 at(imageX + 10.0f, imageY + imageH - size.y - 12.0f);
+        dl->AddRectFilled(ImVec2(at.x - 6, at.y - 4), ImVec2(at.x + size.x + 6, at.y + size.y + 4), IM_COL32(0, 0, 0, 170), 4.0f);
+        dl->AddText(at, IM_COL32(255, 255, 255, 235), text);
+    }
+
+    // ---------------------------------------------------------------- Select: what the viewport does by itself
+    namespace
+    {
+        class SelectMode final : public IEditorMode
+        {
+        public:
+            EditorModeId Id() const override { return EditorModeId::Select; }
+            const char* Name() const override { return "Select"; }
+            const char* Tooltip() const override { return "Pick, box-select, and move with the gizmo.  (Shift+1, Esc)"; }
+            bool DrawPanel(EditorContext&) override
+            {
+                PropertyGrid::Note("Click an entity in the viewport to select it; drag over empty space for a box. Ctrl / Shift add to the selection.");
+                PropertyGrid::Note("W E R move, rotate and scale it with the gizmo, Q hides the gizmo, F frames the selection.");
+                PropertyGrid::Note("Landscape shapes and paints a terrain, Water makes rivers, lakes and seas.");
+                return false;
+            }
+        };
+    }
+
+    // ---------------------------------------------------------------- the modes
+    EditorModes::EditorModes()
+        : m_Select(std::make_unique<SelectMode>()), m_Landscape(std::make_unique<LandscapeMode>()), m_Water(std::make_unique<WaterMode>())
+    {
+    }
+
+    EditorModes::~EditorModes() = default;
+
+    IEditorMode& EditorModes::Get(EditorModeId id)
+    {
+        switch (id)
+        {
+        case EditorModeId::Landscape: return *m_Landscape;
+        case EditorModeId::Water:     return *m_Water;
+        case EditorModeId::Select:    break;
+        }
+        return *m_Select;
+    }
+
+    IEditorMode& EditorModes::Current() { return Get(m_Active); }
+    LandscapeMode& EditorModes::Landscape() { return *m_Landscape; }
+    WaterMode& EditorModes::Water() { return *m_Water; }
+    bool EditorModes::ShapingGround() const { return m_Active == EditorModeId::Landscape && m_Landscape->ShapingGround(); }
+
+    void EditorModes::Enter(EditorContext& ctx, EditorModeId id)
+    {
+        if (id == m_Active) return;
+        Current().OnExit(ctx);
+        m_Active = id;
+        Current().OnEnter(ctx);
+        if (id != EditorModeId::Select) m_ShowPanel = true;
+    }
+
+    bool EditorModes::DrawWindow(EditorContext& ctx, bool* open)
+    {
+        // a mode was chosen: the window opens, and its tab comes to the front without taking the keyboard from the viewport
+        if (m_ShowPanel)
+        {
+            if (open) *open = true;
+            if (ImGuiWindow* window = ImGui::FindWindowByName(kWindowTitle))
+                if (window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+        }
+        m_ShowPanel = false;
+        if (open && !*open) return false;
+        if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return false; }
+
+        // one button a mode, the active one lit
+        const EditorModeId all[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Water };
+        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
+        for (size_t i = 0; i < std::size(all); ++i)
+        {
+            if (i) ImGui::SameLine();
+            IEditorMode& mode = Get(all[i]);
+            const bool current = all[i] == m_Active;
+            if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
+            char label[48];
+            std::snprintf(label, sizeof(label), "%s##mode", mode.Name());
+            const bool clicked = ImGui::Button(label, ImVec2(width, 0));
+            if (current) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mode.Tooltip());
+            if (clicked) Enter(ctx, all[i]);
+        }
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        const bool changed = Current().DrawPanel(ctx);
+        ImGui::End();
+        return changed;
+    }
+
+    void EditorModes::DrawModeBar(EditorContext& ctx, const ViewportInput& in)
+    {
+        const EditorModeId all[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Water };
+        // in the top right corner of the picture (the top left is where a box selection usually starts, the middle shows the fly speed)
+        const ImVec2 padding(8.0f, 3.0f);
+        const float spacing = 2.0f;
+        float width = -spacing;
+        for (const EditorModeId id : all) width += ImGui::CalcTextSize(Get(id).Name()).x + padding.x * 2.0f + spacing;
+        ImGui::SetCursorScreenPos(ImVec2(in.imageX + in.imageW - width - 8.0f, in.imageY + 8.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
+        for (size_t i = 0; i < std::size(all); ++i)
+        {
+            if (i) ImGui::SameLine();
+            IEditorMode& mode = Get(all[i]);
+            const bool current = all[i] == m_Active;
+            ImGui::PushStyleColor(ImGuiCol_Button, current ? EditorTheme::Colors().accent : ImVec4(0.06f, 0.07f, 0.09f, 0.78f));
+            char label[48];
+            std::snprintf(label, sizeof(label), "%s##bar", mode.Name());
+            const bool clicked = ImGui::Button(label);
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mode.Tooltip());
+            if (clicked) Enter(ctx, all[i]);
+        }
+        ImGui::PopStyleVar(2);
+    }
+
+    bool EditorModes::HandleKeys(EditorContext& ctx)
+    {
+        const bool modeOwnsDelete = Current().HandleKeys(ctx);
+        const ImGuiIO& io = ImGui::GetIO();
+        if (io.KeyShift && !io.KeyCtrl)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_1, false)) Enter(ctx, EditorModeId::Select);
+            if (ImGui::IsKeyPressed(ImGuiKey_2, false)) Enter(ctx, EditorModeId::Landscape);
+            if (ImGui::IsKeyPressed(ImGuiKey_4, false)) Enter(ctx, EditorModeId::Water);
+        }
+        if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false))
+        {
+            const Entity selected = ctx.selection.Get();
+            if (m_Active == EditorModeId::Landscape) Enter(ctx, EditorModeId::Select);
+            else if (selected.IsValid() && selected.Has<TerrainComponent>()) Enter(ctx, EditorModeId::Landscape);
+        }
+        const bool gizmoKey = !io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Q, false) || ImGui::IsKeyPressed(ImGuiKey_W, false)
+                                              || ImGui::IsKeyPressed(ImGuiKey_E, false) || ImGui::IsKeyPressed(ImGuiKey_R, false));
+        if (gizmoKey || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) Enter(ctx, EditorModeId::Select);
+        return modeOwnsDelete && m_Active != EditorModeId::Select;
+    }
+
+    // ---------------------------------------------------------------- the context's
+    EditorModes& EditorContext::Modes()
+    {
+        if (!modes) modes = std::make_shared<EditorModes>();
+        return *modes;
+    }
+}
