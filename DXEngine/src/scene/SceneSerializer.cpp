@@ -514,6 +514,7 @@ namespace DXEngine
                         }
                         rj.Set("materials", materials);
                         rj.Set("visible", r->visible).Set("castsShadows", r->castsShadows).Set("receivesShadows", r->receivesShadows);
+                        if (r->lodBias != 0) rj.Set("lodBias", r->lodBias);          // only when set: files without it read the same
                         o.Set("meshRenderer", rj);
                     }
                 }
@@ -1013,6 +1014,7 @@ namespace DXEngine
                         r.visible = rj["visible"].AsBool(true);
                         r.castsShadows = rj["castsShadows"].AsBool(true);
                         r.receivesShadows = rj["receivesShadows"].AsBool(true);
+                        r.lodBias = std::clamp(rj["lodBias"].AsInt(0), -8, 8);
                         e.Add<MeshRendererComponent>(std::move(r));
                     }
                 }

@@ -25,6 +25,7 @@
 #include "camera/Camera.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
+#include "resources/material/Material.h"
 #include <cassert>
 #include <algorithm>
 
@@ -71,6 +72,7 @@ namespace DXEngine
 
         bool debugInfo = false;
         bool wireframe = false;
+        std::vector<std::shared_ptr<Material>> lodColours;   // the "colour by level of detail" view, made when first turned on
     };
 
     // ------------------------------------------------------------------ lifetime
@@ -417,6 +419,51 @@ namespace DXEngine
         ExtractionConfig cfg = m_Impl->extraction.GetConfig();
         cfg.terrainLodPixels = std::max(pixels, 0.0f);
         m_Impl->extraction.SetConfig(cfg);
+    }
+
+    void Renderer::SetMeshLodOptions(const MeshLodOptions& options)
+    {
+        if (!m_Impl) return;
+        ExtractionConfig cfg = m_Impl->extraction.GetConfig();
+        cfg.meshLodPixels = std::max(options.pixels, 0.0f);
+        cfg.lodBias       = options.bias;
+        cfg.forcedLod     = options.forced;
+        cfg.lodFrozen     = options.frozen;
+        cfg.lodFrozenAt   = options.frozenAt;
+        cfg.minScreenSize = std::max(options.minScreenSize, 0.0f);
+        cfg.lodColours.clear();
+        if (options.colourByLevel)
+        {
+            // one plain lit material per level, made the first time they are asked for and kept
+            if (m_Impl->lodColours.empty())
+            {
+                const DirectX::XMFLOAT4 colours[] = { { 0.9f, 0.9f, 0.9f, 1.0f }, { 0.2f, 0.8f, 0.2f, 1.0f }, { 0.95f, 0.85f, 0.1f, 1.0f },
+                                                      { 1.0f, 0.5f, 0.05f, 1.0f }, { 0.9f, 0.1f, 0.1f, 1.0f }, { 0.6f, 0.2f, 0.9f, 1.0f } };
+                for (size_t i = 0; i < std::size(colours); ++i)
+                {
+                    std::shared_ptr<Material> material = MaterialFactory::CreateLitMaterial("LOD " + std::to_string(i));
+                    material->SetDiffuseColor(colours[i]);
+                    m_Impl->lodColours.push_back(std::move(material));
+                }
+            }
+            cfg.lodColours = m_Impl->lodColours;
+        }
+        m_Impl->extraction.SetConfig(cfg);
+    }
+
+    Renderer::MeshLodOptions Renderer::GetMeshLodOptions() const
+    {
+        MeshLodOptions options;
+        if (!m_Impl) return options;
+        const ExtractionConfig& cfg = m_Impl->extraction.GetConfig();
+        options.pixels        = cfg.meshLodPixels;
+        options.bias          = cfg.lodBias;
+        options.forced        = cfg.forcedLod;
+        options.frozen        = cfg.lodFrozen;
+        options.frozenAt      = cfg.lodFrozenAt;
+        options.minScreenSize = cfg.minScreenSize;
+        options.colourByLevel = !cfg.lodColours.empty();
+        return options;
     }
 
     void Renderer::EnableDebugInfo(bool enable) { if (m_Impl) m_Impl->debugInfo = enable; }

@@ -812,8 +812,32 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
   * Tests: `job_system_tests`; `texture_cache_tests` (cooked once, read back the same, new names for a changed file or setting, BC7
     sizes, RGBA8 for odd sizes, a broken cooked file ignored); `model_loader_tests` (a BC7 texture with every level uploads and is
     counted).
-* **D. Mesh LOD**: levels made with `meshopt_simplify` (or the file's own `_LODn` meshes) sharing one vertex buffer, picked by screen size
-  in `SceneExtraction`, shadows one level coarser, foliage too; LOD bias, freeze and colour-by-LOD tools.
+* **D. Mesh LOD** (done).
+  * *Levels at import*: `MeshResource::GenerateLods` makes up to 4 coarser levels (each aiming at half the triangles of the one before)
+    with meshoptimizer's simplifier, from the full triangles each time, with the normals as attributes. Every level uses the mesh's own
+    vertices, so a level only appends index ranges to the index buffer (one per submesh) and is drawn exactly like level 0. Each level
+    keeps its error in the mesh's units. Vertices where two submeshes meet are locked, so materials still meet at every level; small
+    separate pieces may go (meshoptimizer's prune), otherwise a model of many planks hardly gets coarser (the ship stalled at 3x).
+    A level hardly smaller than the one before is not kept, and meshes under 256 triangles get none. Per model in its import settings
+    (`lod_levels`, `lod_reduction`); the meshes of a model are simplified side by side on the job system. meshoptimizer is now compiled
+    optimised in Debug builds too.
+  * *Choosing*: `SceneExtraction::SelectLod` picks the coarsest level whose error covers at most `meshLodPixels` (1 px) on screen,
+    judged at the nearest point of the object's bounding sphere (the same rule as the terrain's chunks, rather than Unreal's screen-size
+    thresholds), plus a global and a per-object bias (`MeshRendererComponent::lodBias`, saved with the scene when set). The level is part
+    of the sort and merge key, so equal objects at one level are still one instanced draw. Shadows are drawn one level coarser. Foliage
+    tiles go near to far, so each level is one run of instances; an optional "hide smaller than" share of the screen skips specks.
+  * *Tools*: Renderer panel > Levels of detail (detail error, bias, show one level, freeze the choice where the camera is, colour by level,
+    hide small); the Mesh renderer section lists the levels (triangles, error) with the object's bias; Statistics counts objects drawn
+    coarser and too small.
+  * Measured: the ship (168k triangles) gets levels down to 17k in 0.24 s (Debug); `ship.dxscene` from its saved view draws 944k
+    triangles at 42 FPS instead of 1,087k at 30 (the GPU change below counts for part of it).
+  * Not done: a model's own `_LOD0.._LODn` meshes are not joined into one mesh's levels (they are separate meshes with vertices of their
+    own; that needs the vertex buffers merged); no cross-fade between levels (a level pops); no impostors, HLOD or occlusion culling.
+  * Also: the device is created on the high-performance GPU (`D3D11Device::PickAdapter`, DXGI 1.6 GPU preference; the EXEs also export
+    the NVIDIA / AMD switchable-graphics hints). It was the integrated one on a laptop with two. The Statistics panel names the GPU.
+  * Tests: `mesh_lod_tests` (levels shrink over the same vertices, what drops them, 16-bit indices, normals from level 0, submeshes that
+    still meet, the choice by error / bias / forced / frozen, the extraction with colours, small objects and shadows);
+    `model_import_settings_tests` (the LOD keys).
 * **E. Cameras and the game**: a `CameraComponent` that Play looks through; `Game.exe` reads `game.json` and plays an editor scene; built-in
   gameplay systems (character controller on terrain, rotator / mover); File > Build Game folder.
 

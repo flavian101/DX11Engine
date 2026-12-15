@@ -30,6 +30,9 @@ namespace DXEngine
         float    globalScale = 1.0f;           // then the whole model is scaled by this (on its root node)
         bool     zUp = false;                  // the file is Z-up: turned so that its up is the engine's +Y
         uint32_t maxTextureSize = 0;           // a larger texture is halved until it fits; 0 = as in the file
+        // ---- levels of detail
+        uint32_t lodLevels = 4;                // coarser levels made for each mesh at most; 0 = none
+        float    lodReduction = 0.5f;          // each level aims at this share of the triangles of the one before
 
         // Every field, so that two loads with different options never share a cached result.
         std::string Key() const
@@ -39,7 +42,7 @@ namespace DXEngine
                                removeRedundantMaterials, fixInfacingNormals, limitBoneWeights, optimizeMeshes, loadAnimations,
                                loadMaterials, loadTextures, useFileUnit, zUp })
                 key += flag ? '1' : '0';
-            key += "|" + std::to_string(globalScale) + "|" + std::to_string(maxTextureSize);
+            key += "|" + std::to_string(globalScale) + "|" + std::to_string(maxTextureSize) + "|" + std::to_string(lodLevels) + "|" + std::to_string(lodReduction);
             return key;
         }
     };

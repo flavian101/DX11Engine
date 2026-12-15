@@ -32,6 +32,8 @@ namespace DXEngine {
         // Reorders the triangles for the GPU's vertex cache (see MeshResource::OptimizeForRendering) and marks the GPU
         // copy outdated, so it is uploaded again before the next draw. Returns true when something changed.
         bool OptimizeForRendering();
+        // Makes the coarser levels of detail (MeshResource::GenerateLods) and marks the GPU copy outdated. Returns the levels made.
+        uint32_t GenerateLods(const LodSettings& settings = {});
 
         // GPU resources
         bool EnsureGPUResources()const;

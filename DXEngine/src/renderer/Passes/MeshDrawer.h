@@ -72,9 +72,9 @@ namespace DXEngine
         void UploadBonesFor(const Mesh& mesh, const std::vector<DirectX::XMFLOAT4X4>* bones);
         void BindMaterial(FrameContext& ctx, Material& material);
         // 'afterPrepass': the depth pre-pass already drew this surface (see GetPipeline's flag)
-        void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex,
+        void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
                       bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount);
-        void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t firstInstance, uint32_t instanceCount);
+        void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount);
         std::shared_ptr<ShaderProgram> ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material);
         RHI::IPipeline* DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull, const Material* cutout);
         RHI::IPipeline* PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material);

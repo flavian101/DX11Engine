@@ -111,6 +111,22 @@ namespace DXEngine
             ImGui::SetTooltip("Larger textures are made smaller when the model is imported: less memory, faster to load, less sharp\n"
                               "up close. 4K textures take about 85 MB each; at 1024 px about 5 MB.");
 
+        Label("Levels of detail");
+        ImGui::SetNextItemWidth(width);
+        int levels = static_cast<int>(m_Edit.lodLevels);
+        if (ImGui::SliderInt("##lodlevels", &levels, 0, static_cast<int>(ModelImportSettings::kMaxLodLevels), levels == 0 ? "none" : "%d"))
+            m_Edit.lodLevels = static_cast<uint32_t>(levels);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Coarser copies of each mesh, drawn when it is far away (fewer triangles, the same picture).\n"
+                              "Small meshes get none. 0 = always the full mesh.");
+        ImGui::BeginDisabled(m_Edit.lodLevels == 0);
+        Label("Each level keeps");
+        ImGui::SetNextItemWidth(width);
+        float keep = m_Edit.lodReduction * 100.0f;
+        if (ImGui::SliderFloat("##lodkeep", &keep, 10.0f, 90.0f, "%.0f %% of the triangles"))
+            m_Edit.lodReduction = keep / 100.0f;
+        ImGui::EndDisabled();
+
         for (const std::string& p : m_Problems)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, c.warning);

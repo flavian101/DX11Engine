@@ -42,6 +42,15 @@ namespace DXEngine {
         return true;
     }
 
+    uint32_t Mesh::GenerateLods(const LodSettings& settings)
+    {
+        if (!m_Resource) return 0;
+        const bool had = m_Resource->GetLodCount() > 1;
+        const uint32_t made = m_Resource->GenerateLods(settings);
+        if (made > 0 || had) InvalidateGPUResources();       // the index buffer grew (or shrank back)
+        return made;
+    }
+
     bool Mesh::EnsureGPUResources() const
     {
         if (!m_GPUResourcesDirty && m_Buffers.IsValid())

@@ -32,3 +32,26 @@ namespace DXEngine::MeshOpt
     // reused, ~0.5 = the best a closed mesh can do.
     float AverageCacheMissRatio(const uint32_t* indices, size_t indexCount, size_t vertexCount, unsigned cacheSize = 16);
 }
+
+// ---- 3. LEVELS OF DETAIL: fewer triangles over the SAME vertices (a coarser level only drops triangles and moves none), so every level
+//         of a mesh shares its vertex buffer and only adds a range to its index buffer.
+namespace DXEngine::MeshOpt
+{
+    struct SimplifyResult
+    {
+        std::vector<uint32_t> indices;           // the coarser triangles, vertex-cache ordered; empty when nothing could be removed
+        float error = 0.0f;                      // how far the surface moved, RELATIVE to the mesh's size (times SimplifyScale = metres)
+    };
+
+    // Removes triangles from indices[0 .. indexCount) until about 'targetIndexCount' remain or the surface would move more than
+    // 'maxError' (relative). 'positions' are float3 at 'stride' bytes apart. 'normals' (optional, same stride rules) keep the shading:
+    // an edge whose normals disagree costs more. 'locked' (optional, one byte per vertex, non-zero = keep) pins vertices in place: where
+    // two draw ranges of one mesh meet, so that ranges simplified apart still meet. Small separate pieces (a plank, a rivet) may vanish
+    // altogether when that is what the target needs; the error says how much that changed.
+    SimplifyResult Simplify(const uint32_t* indices, size_t indexCount, const float* positions, size_t vertexCount, size_t stride,
+                            size_t targetIndexCount, float maxError, const float* normals = nullptr, size_t normalStride = 0,
+                            const uint8_t* locked = nullptr);
+
+    // The factor from Simplify's relative error to the mesh's own units (its extent).
+    float SimplifyScale(const float* positions, size_t vertexCount, size_t stride);
+}

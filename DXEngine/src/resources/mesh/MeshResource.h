@@ -68,6 +68,31 @@ namespace DXEngine
 		}
 	};
 
+	// A run of the index buffer that one draw reads.
+	struct IndexRange
+	{
+		uint32_t start = 0;
+		uint32_t count = 0;
+	};
+
+	// One coarser LEVEL OF DETAIL of a mesh: the same vertices, fewer triangles. Its triangles follow the mesh's own in the index buffer, one
+	// range per drawn submesh (one for a mesh without submeshes), so a level draws exactly like level 0 with other numbers.
+	struct MeshLod
+	{
+		float error = 0.0f;                   // how far its surface is from the full one, at most, in the mesh's own units
+		std::vector<IndexRange> ranges;       // [drawn submesh]
+		size_t triangles = 0;
+	};
+
+	// How the levels are made (ModelImportSettings gives them per model).
+	struct LodSettings
+	{
+		uint32_t levels = 4;                  // coarser levels made at most (level 0, the mesh itself, is not counted)
+		float    reduction = 0.5f;            // each level aims at this share of the triangles of the one before
+		size_t   minTriangles = 256;          // a mesh with fewer triangles gets no levels; a level is not made below a quarter of this
+		float    maxError = 0.1f;             // the surface may move this much at most, relative to the mesh's size
+	};
+
 	class MeshResource
 	{
 	public:
@@ -125,6 +150,22 @@ namespace DXEngine
 		// Returns true when index or vertex data changed (so a GPU copy of it is outdated).
 		bool OptimizeForRendering();
 
+		// ---- levels of detail (see MeshLod). Level 0 is the mesh itself; GenerateLods appends the coarser ones (meshoptimizer's simplifier:
+		// normals respected, the seams between submeshes kept, small separate pieces may go) and returns how many it made: it stops early when a level would hardly be smaller than the one
+		// before. Any earlier levels are replaced. New index data drops them (SetIndexData).
+		uint32_t GenerateLods(const LodSettings& settings = {});
+		void ClearLods();
+		uint32_t GetLodCount() const { return 1 + static_cast<uint32_t>(m_Lods.size()); }
+		const std::vector<MeshLod>& GetLods() const { return m_Lods; }
+		// The error of a level in the mesh's units (0 for level 0); a level past the last is the last.
+		float GetLodError(uint32_t lod) const;
+		// What a draw of drawn submesh 'submesh' at level 'lod' reads (a level past the last is the last). The whole buffer for a mesh
+		// without submeshes at level 0; {0, 0} for a mesh without indices.
+		IndexRange GetIndexRange(size_t submesh, uint32_t lod = 0) const;
+		size_t GetLodTriangleCount(uint32_t lod) const;
+		// The indices of level 0 (the mesh's own triangles): the levels' triangles follow them in the buffer.
+		size_t GetBaseIndexCount() const;
+
 		// Debug/Statistics
 		size_t GetMemoryUsage() const;
 		std::string GetDebugInfo() const;
@@ -175,6 +216,8 @@ namespace DXEngine
 		RHI::PrimitiveTopology m_Topology = RHI::PrimitiveTopology::TriangleList;
 
 		std::vector<SubMesh> m_SubMeshes;
+		std::vector<MeshLod> m_Lods;                  // level 1, 2, ...
+		size_t m_BaseIndexCount = 0;                  // with levels: the indices before theirs
 
 		BoundingBox m_BoundingBox;
 		BoundingSphere m_BoundingSphere;

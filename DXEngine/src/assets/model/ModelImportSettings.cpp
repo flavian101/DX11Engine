@@ -76,6 +76,8 @@ namespace DXEngine
         }
         if (up == UpAxis::Z) base.zUp = true;
         base.maxTextureSize = maxTextureSize;
+        base.lodLevels = lodLevels;
+        base.lodReduction = lodReduction;
         return base;
     }
 
@@ -87,6 +89,8 @@ namespace DXEngine
         if (unit == Unit::Custom) out << "scale=" << customScale << "\n";
         out << "up=" << ToString(up) << "\n";
         out << "max_texture=" << maxTextureSize << "\n";
+        out << "lod_levels=" << lodLevels << "\n";
+        out << "lod_reduction=" << lodReduction << "\n";
         return out.str();
     }
 
@@ -136,6 +140,18 @@ namespace DXEngine
                     v == std::floor(v);
                 if (known) s.maxTextureSize = static_cast<uint32_t>(v);
                 else problem("line " + std::to_string(number) + ": max_texture must be 0, 256, 512, 1024, 2048 or 4096, not '" + value + "'");
+            }
+            else if (key == "lod_levels")
+            {
+                float v = 0.0f;
+                if (ParseFloat(value, v) && v >= 0.0f && v <= float(kMaxLodLevels) && v == std::floor(v)) s.lodLevels = static_cast<uint32_t>(v);
+                else problem("line " + std::to_string(number) + ": lod_levels must be a whole number from 0 to " + std::to_string(kMaxLodLevels) + ", not '" + value + "'");
+            }
+            else if (key == "lod_reduction")
+            {
+                float v = 0.0f;
+                if (ParseFloat(value, v) && v >= 0.1f && v <= 0.9f) s.lodReduction = v;
+                else problem("line " + std::to_string(number) + ": lod_reduction must be a number from 0.1 to 0.9, not '" + value + "'");
             }
             else
                 problem("line " + std::to_string(number) + ": unknown setting '" + key + "'");

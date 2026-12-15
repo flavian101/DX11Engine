@@ -129,7 +129,7 @@ namespace DXEngine
         size_t total = 0;
         for (const ModelMesh& m : meshes)
             if (m.mesh && m.mesh->GetResource() && m.mesh->GetResource()->GetIndexData())
-                total += m.mesh->GetResource()->GetIndexData()->GetIndexCount() / 3;
+                total += m.mesh->GetResource()->GetLodTriangleCount(0);
         return total;
     }
 

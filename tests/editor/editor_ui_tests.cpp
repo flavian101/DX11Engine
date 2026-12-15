@@ -99,6 +99,9 @@ namespace DXEngine
     bool Renderer::IsFrustumCullingEnabled() const { return g_culling; }
     void Renderer::SetTerrainLodPixels(float) {}
     float Renderer::GetTerrainLodPixels() const { return 2.0f; }
+    static Renderer::MeshLodOptions g_lod;
+    void Renderer::SetMeshLodOptions(const MeshLodOptions& o) { g_lod = o; }
+    Renderer::MeshLodOptions Renderer::GetMeshLodOptions() const { return g_lod; }
     void Renderer::SetEnvironment(const RenderEnvironment& e) { g_env = e; }
     RenderEnvironment Renderer::GetEnvironment() const { return g_env; }
     static std::shared_ptr<EnvironmentMap> g_environmentMap;

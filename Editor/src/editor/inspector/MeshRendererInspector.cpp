@@ -5,6 +5,7 @@
 #include "editor/SceneEditing.h"
 #include "assets/model/ModelAsset.h"
 #include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageLoader.h"
 
@@ -348,6 +349,24 @@ namespace DXEngine
                         PropertyGrid::Text("Vertices", "%zu", mr.mesh->GetVertexCount());
                         PropertyGrid::Text("Indices", "%zu", mr.mesh->GetIndexCount());
                         PropertyGrid::Text("Size", "%.2f x %.2f x %.2f", b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
+                        // the levels of detail: triangles of each, and how far each one's surface is from the full mesh
+                        if (const MeshResource* resource = mr.mesh->GetResource().get(); resource && resource->GetLodCount() > 1)
+                        {
+                            std::string triangles = std::to_string(resource->GetLodTriangleCount(0)), errors = "0";
+                            for (uint32_t l = 1; l < resource->GetLodCount(); ++l)
+                            {
+                                char error[32];
+                                snprintf(error, sizeof(error), " / %.1f", resource->GetLodError(l) * 100.0f);
+                                triangles += " / " + std::to_string(resource->GetLodTriangleCount(l));
+                                errors += error;
+                            }
+                            PropertyGrid::Text("Levels of detail", "%u levels: %s triangles", resource->GetLodCount(), triangles.c_str());
+                            PropertyGrid::Text("Level error", "%s cm", errors.c_str());
+                            PropertyGrid::Label("Detail bias", "Added to the level the camera picks for this object: +1 = one coarser, -1 = one finer.");
+                            ImGui::SliderInt("##lodbias", &mr.lodBias, -2, 4);
+                        }
+                        else if (resource)
+                            PropertyGrid::Text("Levels of detail", "none (%zu triangles)", resource->GetLodTriangleCount(0));
                     }
                     else if (const TerrainComponent* terrain = e.TryGet<TerrainComponent>())
                         PropertyGrid::Text("Mesh", "the terrain, %zu chunks", terrain->chunks.size());

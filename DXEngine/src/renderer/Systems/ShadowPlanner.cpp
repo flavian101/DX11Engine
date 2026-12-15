@@ -132,7 +132,7 @@ namespace DXEngine
         bool SameShadowDraw(const ShadowCaster& a, const ShadowCaster& b)
         {
             return !a.IsSkinned() && !b.IsSkinned()
-                && a.mesh == b.mesh && a.submeshIndex == b.submeshIndex && CasterCull(a) == CasterCull(b)
+                && a.mesh == b.mesh && a.submeshIndex == b.submeshIndex && a.lod == b.lod && CasterCull(a) == CasterCull(b)
                 && a.CutoutMaterial() == b.CutoutMaterial();       // solid casters (null) merge as before; cut-outs only with the same picture
         }
     }

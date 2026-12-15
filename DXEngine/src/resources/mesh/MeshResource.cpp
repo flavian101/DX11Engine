@@ -3,6 +3,7 @@
 #include "TangentMath.h"
 #include "MeshOptimizer.h"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <cassert>
 #include <cstring>
@@ -142,6 +143,8 @@ namespace DXEngine
 
     void MeshResource::SetIndexData(std::unique_ptr<IndexData> indexData)
     {
+        m_Lods.clear();                          // they were ranges of the old buffer
+        m_BaseIndexCount = 0;
         m_IndexData = std::move(indexData);
         OnDataChanged();
     }
@@ -263,7 +266,7 @@ namespace DXEngine
         }
 
         // Calculate face normals and accumulate
-        size_t indexCount = m_IndexData->GetIndexCount();
+        size_t indexCount = GetBaseIndexCount();          // level 0: the levels' triangles would count twice
         for (size_t i = 0; i < indexCount; i += 3)
         {
             uint32_t i0 = m_IndexData->GetIndex(i);
@@ -332,7 +335,7 @@ namespace DXEngine
         std::vector<DirectX::XMFLOAT3> bitangents(vertexCount, DirectX::XMFLOAT3(0.0f, 0.0f, 0.0f));
 
         // Calculate tangents using Lengyel's method
-        size_t indexCount = m_IndexData->GetIndexCount();
+        size_t indexCount = GetBaseIndexCount();          // level 0: the levels' triangles would count twice
         for (size_t i = 0; i < indexCount; i += 3)
         {
             uint32_t i0 = m_IndexData->GetIndex(i);
@@ -421,6 +424,7 @@ namespace DXEngine
 
     bool MeshResource::OptimizeForRendering()
     {
+        ClearLods();                             // the levels are made from the optimised mesh, after this
         if (!m_IndexData || !m_VertexData || m_IndexData->GetIndexCount() == 0)
             return false;
 
@@ -481,6 +485,198 @@ namespace DXEngine
         if (changed)
             OnDataChanged();
         return changed;
+    }
+
+    // ------------------------------------------------------------------
+    // Levels of detail
+    // ------------------------------------------------------------------
+    size_t MeshResource::GetBaseIndexCount() const
+    {
+        if (!m_IndexData) return 0;
+        return m_Lods.empty() ? m_IndexData->GetIndexCount() : m_BaseIndexCount;
+    }
+
+    float MeshResource::GetLodError(uint32_t lod) const
+    {
+        if (lod == 0 || m_Lods.empty()) return 0.0f;
+        return m_Lods[std::min<size_t>(lod, m_Lods.size()) - 1].error;
+    }
+
+    IndexRange MeshResource::GetIndexRange(size_t submesh, uint32_t lod) const
+    {
+        if (!HasIndices()) return {};
+        if (lod > 0 && !m_Lods.empty())
+        {
+            const MeshLod& level = m_Lods[std::min<size_t>(lod, m_Lods.size()) - 1];
+            if (submesh < level.ranges.size()) return level.ranges[submesh];
+        }
+        if (!m_SubMeshes.empty())
+        {
+            if (submesh >= m_SubMeshes.size()) return {};
+            return { m_SubMeshes[submesh].indexStart, m_SubMeshes[submesh].indexCount };
+        }
+        return { 0, static_cast<uint32_t>(GetBaseIndexCount()) };
+    }
+
+    size_t MeshResource::GetLodTriangleCount(uint32_t lod) const
+    {
+        if (lod > 0 && !m_Lods.empty()) return m_Lods[std::min<size_t>(lod, m_Lods.size()) - 1].triangles;
+        if (!HasIndices()) return m_VertexData ? m_VertexData->GetVertexCount() / 3 : 0;
+        if (m_SubMeshes.empty()) return GetBaseIndexCount() / 3;
+        size_t total = 0;
+        for (const SubMesh& submesh : m_SubMeshes) total += submesh.indexCount / 3;
+        return total;
+    }
+
+    void MeshResource::ClearLods()
+    {
+        if (m_Lods.empty()) return;
+        if (m_IndexData && m_BaseIndexCount < m_IndexData->GetIndexCount())
+        {
+            // drop the levels' triangles from the end of the buffer, in the buffer's own index size
+            if (m_IndexData->GetIndexType() == IndexType::UInt16)
+            {
+                std::vector<uint16_t> kept(m_BaseIndexCount);
+                for (size_t i = 0; i < m_BaseIndexCount; ++i) kept[i] = static_cast<uint16_t>(m_IndexData->GetIndex(i));
+                m_IndexData->SetIndices(kept);
+            }
+            else
+            {
+                std::vector<uint32_t> kept(m_BaseIndexCount);
+                for (size_t i = 0; i < m_BaseIndexCount; ++i) kept[i] = m_IndexData->GetIndex(i);
+                m_IndexData->SetIndices(kept);
+            }
+        }
+        m_Lods.clear();
+        m_BaseIndexCount = 0;
+        OnDataChanged();
+    }
+
+    uint32_t MeshResource::GenerateLods(const LodSettings& settings)
+    {
+        ClearLods();
+        if (!m_IndexData || !m_VertexData || m_Topology != RHI::PrimitiveTopology::TriangleList) return 0;
+        if (!m_VertexData->GetLayout().HasAttribute(RHI::VertexAttributeType::Position)) return 0;
+
+        const size_t vertexCount = m_VertexData->GetVertexCount();
+        const size_t baseCount = m_IndexData->GetIndexCount();
+        if (vertexCount == 0 || baseCount / 3 < std::max<size_t>(settings.minTriangles, 1) || settings.levels == 0) return 0;
+
+        // what the simplifier reads: the positions, the normals when there are any, the full triangles
+        // The positions and normals as the simplifier reads them: straight from the vertex buffer when they are float3 in it (no copy),
+        // else copied out one vertex at a time.
+        const VertexLayout& layout = m_VertexData->GetLayout();
+        std::vector<float> positionCopy, normalCopy;
+        auto read = [&](RHI::VertexAttributeType type, std::vector<float>& copy, size_t& stride) -> const float*
+        {
+            const RHI::VertexAttribute* attribute = layout.FindAttribute(type, 0);
+            if (!attribute) return nullptr;
+            stride = layout.GetStride(0);
+            if (attribute->Format == RHI::DataFormat::Float3 && stride % sizeof(float) == 0 && stride <= 256 && attribute->Offset % sizeof(float) == 0)
+                return reinterpret_cast<const float*>(static_cast<const uint8_t*>(m_VertexData->GetVertexData(0)) + attribute->Offset);
+            copy.resize(vertexCount * 3);
+            for (size_t v = 0; v < vertexCount; ++v)
+            {
+                const DirectX::XMFLOAT3 value = m_VertexData->GetAttribute<DirectX::XMFLOAT3>(v, type);
+                copy[v * 3 + 0] = value.x; copy[v * 3 + 1] = value.y; copy[v * 3 + 2] = value.z;
+            }
+            stride = sizeof(float) * 3;
+            return copy.data();
+        };
+        size_t positionStride = 0, normalStride = 0;
+        const float* positions = read(RHI::VertexAttributeType::Position, positionCopy, positionStride);
+        const float* normals = read(RHI::VertexAttributeType::Normal, normalCopy, normalStride);
+        if (!positions) return 0;
+
+        std::vector<uint32_t> all(baseCount);
+        if (m_IndexData->GetIndexType() == IndexType::UInt32)
+            std::memcpy(all.data(), m_IndexData->GetData(), baseCount * sizeof(uint32_t));
+        else
+            for (size_t i = 0; i < baseCount; ++i) all[i] = static_cast<const uint16_t*>(m_IndexData->GetData())[i];
+        const float scale = MeshOpt::SimplifyScale(positions, vertexCount, positionStride);
+
+        // the draw ranges of level 0: one per submesh, or the whole buffer
+        std::vector<IndexRange> base;
+        if (m_SubMeshes.empty()) base.push_back({ 0, static_cast<uint32_t>(baseCount) });
+        else for (const SubMesh& s : m_SubMeshes) base.push_back({ s.indexStart, s.indexCount });
+        for (const IndexRange& r : base)
+            if (size_t(r.start) + r.count > baseCount) return 0;          // a broken submesh: no levels rather than wrong ones
+
+        // where two submeshes meet (a vertex both use), the vertex stays put: each submesh is simplified on its own, and they must
+        // still meet at every level
+        std::vector<uint8_t> locked;
+        if (base.size() > 1)
+        {
+            std::vector<uint32_t> owner(vertexCount, UINT32_MAX);
+            locked.assign(vertexCount, 0);
+            for (uint32_t part = 0; part < base.size(); ++part)
+                for (uint32_t i = base[part].start, end = base[part].start + base[part].count; i < end; ++i)
+                {
+                    uint32_t& o = owner[all[i]];
+                    if (o == UINT32_MAX) o = part;
+                    else if (o != part) locked[all[i]] = 1;
+                }
+        }
+
+        size_t previousTriangles = 0;
+        for (const IndexRange& r : base) previousTriangles += r.count / 3;
+        std::vector<IndexRange> previous = base;
+        float previousError = 0.0f;
+        const size_t floorTriangles = std::max<size_t>(settings.minTriangles / 4, 1);
+
+        for (uint32_t level = 1; level <= settings.levels && level <= 8; ++level)
+        {
+            const double share = std::pow(double(settings.reduction), double(level));
+            MeshLod lod;
+            lod.error = previousError;
+            for (size_t part = 0; part < base.size(); ++part)
+            {
+                const IndexRange& from = base[part];
+                // each level is made from the FULL triangles, so its error is its own (errors of a chain would only add up)
+                const size_t target = static_cast<size_t>(double(from.count / 3) * share) * 3;
+                MeshOpt::SimplifyResult simple;
+                if (from.count >= 3 * 8 && target < from.count)
+                    simple = MeshOpt::Simplify(all.data() + from.start, from.count, positions, vertexCount, positionStride,
+                                               target, settings.maxError, normals, normalStride,
+                                               locked.empty() ? nullptr : locked.data());
+                const IndexRange& before = previous[part];
+                if (simple.indices.empty() || simple.indices.size() >= before.count)
+                {
+                    lod.ranges.push_back(before);                          // this part cannot get coarser: the level reuses its triangles
+                    lod.triangles += before.count / 3;
+                    continue;
+                }
+                IndexRange range{ static_cast<uint32_t>(all.size()), static_cast<uint32_t>(simple.indices.size()) };
+                all.insert(all.end(), simple.indices.begin(), simple.indices.end());
+                lod.ranges.push_back(range);
+                lod.triangles += range.count / 3;
+                lod.error = std::max(lod.error, simple.error * scale);
+            }
+
+            // a level that is hardly smaller is not worth a switch: stop (and forget the triangles it appended)
+            if (lod.triangles * 100 > previousTriangles * 85 || lod.triangles < floorTriangles)
+            {
+                size_t end = baseCount;
+                for (const MeshLod& kept : m_Lods)
+                    for (const IndexRange& r : kept.ranges) end = std::max<size_t>(end, size_t(r.start) + r.count);
+                all.resize(end);
+                break;
+            }
+            previous = lod.ranges;
+            previousTriangles = lod.triangles;
+            previousError = lod.error;
+            m_Lods.push_back(std::move(lod));
+        }
+
+        if (m_Lods.empty()) return 0;
+
+        m_BaseIndexCount = baseCount;
+        if (m_IndexData->GetIndexType() == IndexType::UInt16)
+            m_IndexData->SetIndices(std::vector<uint16_t>(all.begin(), all.end()));    // the same vertices: they still fit 16 bits
+        else
+            m_IndexData->SetIndices(all);
+        OnDataChanged();
+        return static_cast<uint32_t>(m_Lods.size());
     }
 
     size_t MeshResource::GetMemoryUsage() const

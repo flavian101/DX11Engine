@@ -17,6 +17,7 @@ namespace DXEngine
 
 		// Individual operations
 		void OptimizeModel(const std::shared_ptr<ModelAsset>& asset);        // meshoptimizer: see MeshResource::OptimizeForRendering
+		void GenerateLods(const std::shared_ptr<ModelAsset>& asset, const ModelLoadOptions& options);   // levels of detail for every mesh, side by side
 		void ValidateModel(const std::shared_ptr<ModelAsset>& asset);        // structure problems -> warnings
 		void EnsureDefaultMaterials(const std::shared_ptr<ModelAsset>& asset);
 

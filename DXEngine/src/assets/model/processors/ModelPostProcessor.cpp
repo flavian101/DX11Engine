@@ -6,6 +6,10 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
+#include "core/JobSystem.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 
 namespace DXEngine {
 
@@ -23,6 +27,8 @@ namespace DXEngine {
 
         if (options.optimizeMeshes)
             OptimizeModel(asset);
+        if (options.lodLevels > 0)
+            GenerateLods(asset, options);                  // after the optimisation: the levels are made of the optimised triangles
 
         UpdateSkinnedBounds(asset);                        // after the optimisation: it reorders the vertices
 
@@ -65,6 +71,28 @@ namespace DXEngine {
 
         OutputDebugStringA(("ModelPostProcessor: vertex cache and fetch order improved for " +
             std::to_string(reordered) + " of " + std::to_string(asset->meshes.size()) + " meshes\n").c_str());
+    }
+
+    void ModelPostProcessor::GenerateLods(const std::shared_ptr<ModelAsset>& asset, const ModelLoadOptions& options)
+    {
+        const auto started = std::chrono::steady_clock::now();
+        LodSettings settings;
+        settings.levels = options.lodLevels;
+        settings.reduction = options.lodReduction;
+
+        // every mesh on its own (each once, should two entries share one): the simplifier reads only its mesh, and no mesh is drawn while
+        // the model loads
+        std::vector<Mesh*> meshes;
+        for (const ModelMesh& entry : asset->meshes)
+            if (entry.mesh && entry.mesh->IsValid() && std::find(meshes.begin(), meshes.end(), entry.mesh.get()) == meshes.end())
+                meshes.push_back(entry.mesh.get());
+        std::atomic<uint32_t> made{ 0 };
+        JobSystem::Get().ParallelFor(meshes.size(), [&](size_t i)
+        {
+            if (meshes[i]->GenerateLods(settings) > 0) made.fetch_add(1);
+        });
+        asset->loadTimes.lodMeshes = made.load();
+        asset->loadTimes.lods = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     }
 
     void ModelPostProcessor::UpdateSkinnedBounds(const std::shared_ptr<ModelAsset>& asset)

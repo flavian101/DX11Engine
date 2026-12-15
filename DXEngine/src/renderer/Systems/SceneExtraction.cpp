@@ -6,6 +6,7 @@
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
 #include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,7 @@ namespace DXEngine
             if (a.material->get() != b.material->get()) return PtrLess(a.material->get(), b.material->get());
             if (a.mesh->get() != b.mesh->get())         return PtrLess(a.mesh->get(), b.mesh->get());
             if (a.submesh != b.submesh)                 return a.submesh < b.submesh;
+            if (a.lod != b.lod)                         return a.lod < b.lod;
             if (a.receivesShadows != b.receivesShadows) return a.receivesShadows > b.receivesShadows;
             return a.distance < b.distance;
         }
@@ -44,7 +46,7 @@ namespace DXEngine
         {
             return !a.bones && !b.bones
                 && a.material->get() == b.material->get() && a.mesh->get() == b.mesh->get()
-                && a.submesh == b.submesh && a.receivesShadows == b.receivesShadows;
+                && a.submesh == b.submesh && a.lod == b.lod && a.receivesShadows == b.receivesShadows;
         }
 
         float AxisLength(float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); }
@@ -142,6 +144,28 @@ namespace DXEngine
             const float dz = std::max(std::fabs(p.z - box.Center.z) - box.Extents.z, 0.0f);
             return std::sqrt(dx * dx + dy * dy + dz * dz);
         }
+
+        // Where levels of detail are judged from: the camera, or the place they were frozen at.
+        const XMFLOAT3& LodEye(const ExtractionConfig& config, const ExtractionCamera& camera)
+        {
+            return config.lodFrozen ? config.lodFrozenAt : camera.position;
+        }
+
+        // The distance a level is chosen by: to the nearest point of the object's sphere (from inside it: 0, full detail).
+        float LodDistance(const ExtractionConfig& config, const ExtractionCamera& camera, const XMFLOAT3& center, float radius)
+        {
+            const XMFLOAT3& eye = LodEye(config, camera);
+            const float dx = center.x - eye.x, dy = center.y - eye.y, dz = center.z - eye.z;
+            return std::max(std::sqrt(dx * dx + dy * dy + dz * dz) - radius, 0.0f);
+        }
+
+        // The material an object at 'lod' is drawn with: its own, or its level's colour in the debug view.
+        const std::shared_ptr<Material>& LodColour(const ExtractionConfig& config, uint32_t lod, const std::shared_ptr<Material>& own)
+        {
+            if (config.lodColours.empty()) return own;
+            const std::shared_ptr<Material>& colour = config.lodColours[std::min<size_t>(lod, config.lodColours.size() - 1)];
+            return colour ? colour : own;
+        }
     }
 
     BoundingFrustum SceneExtraction::BuildFrustum
@@ -153,6 +177,34 @@ namespace DXEngine
         // CreateFromMatrix gives a VIEW-space frustum; move it to world space.
         frustum.Transform(frustum, XMMatrixInverse(nullptr, XMLoadFloat4x4(&camera.view)));
         return frustum;
+    }
+
+    float SceneExtraction::PixelsPerMetre(const ExtractionCamera& camera, float distance)
+    {
+        if (camera.viewportHeight <= 0.0f) return 0.0f;
+        const bool perspective = camera.projection._44 == 0.0f;
+        const float half = 0.5f * camera.viewportHeight * std::fabs(camera.projection._22);
+        return perspective ? half / std::max(distance, 0.01f) : half;
+    }
+
+    uint32_t SceneExtraction::SelectLod(const MeshResource& mesh, float worldScale, float distance, const ExtractionCamera& camera,
+                                        const ExtractionConfig& config, int bias)
+    {
+        const int last = static_cast<int>(mesh.GetLodCount()) - 1;
+        if (last <= 0) return 0;
+        if (config.forcedLod >= 0) return static_cast<uint32_t>(std::min(config.forcedLod, last));
+
+        int level = 0;
+        const float pixels = PixelsPerMetre(camera, distance) * worldScale;      // what one unit of the mesh covers there
+        if (config.meshLodPixels > 0.0f && pixels > 0.0f)
+        {
+            for (int l = 1; l <= last; ++l)
+            {
+                if (mesh.GetLodError(static_cast<uint32_t>(l)) * pixels > config.meshLodPixels) break;
+                level = l;
+            }
+        }
+        return static_cast<uint32_t>(std::clamp(level + config.lodBias + bias, 0, last));
     }
 
     void SceneExtraction::Extract(Scene& scene, const ExtractionCamera& camera, BatchQueue& out, RenderStatistics& stats) const
@@ -201,20 +253,39 @@ namespace DXEngine
             const float dx = center.x - camera.position.x, dy = center.y - camera.position.y, dz = center.z - camera.position.z;
             const float distance = isSky ? 0.0f : std::sqrt(dx * dx + dy * dy + dz * dz);
 
+            // ---- too small on screen to matter: not drawn (its shadow still is)
+            if (!isSky && m_Config.minScreenSize > 0.0f && camera.viewportHeight > 0.0f
+                && 2.0f * radius * PixelsPerMetre(camera, distance) < m_Config.minScreenSize * camera.viewportHeight)
+            {
+                ++stats.objectsTooSmall;
+                ++stats.objectsCulled;
+                continue;
+            }
+
+            // ---- level of detail, judged at the nearest point of the bounding sphere
+            uint32_t lod = 0;
+            if (!isSky && renderer.mesh->GetResource())
+            {
+                lod = SelectLod(*renderer.mesh->GetResource(), maxScale, LodDistance(m_Config, camera, center, radius), camera, m_Config, renderer.lodBias);
+                if (lod > 0) ++stats.objectsCoarser;
+            }
+
             const size_t submeshCount = renderer.mesh->GetDrawnSubmeshCount();
             for (size_t si = 0; si < submeshCount; ++si)
             {
                 // one material per submesh: the renderer's own entry, else the mesh's
                 // (a reference into the component or the mesh: no reference count is touched until a DrawItem is made)
-                const std::shared_ptr<Material>& material =
+                const std::shared_ptr<Material>& own =
                     (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
                                                                                : renderer.mesh->GetMaterial(si);
-                if (!material) continue;
+                if (!own) continue;
+                // the debug view "colour by level of detail" swaps the material (the bucket stays the object's own)
+                const std::shared_ptr<Material>& material = isSky ? own : LodColour(m_Config, lod, own);
 
                 // The bucket comes from the MATERIAL's render state (an explicit queue, else blended -> Transparent, else
                 // Opaque). SkyboxComponent still decides the PLACEMENT (it follows the camera, is never culled) and
                 // forces the background bucket for meshes that have it.
-                const RenderQueue queue = material->GetRenderQueue();
+                const RenderQueue queue = own->GetRenderQueue();
                 const bool toBackground = isSky || queue == RenderQueue::Background;
                 if (!toBackground && queue != RenderQueue::Transparent && queue != RenderQueue::Opaque)
                     continue;                                               // Overlay-queue materials are not part of the 3D scene
@@ -226,6 +297,7 @@ namespace DXEngine
                     item.mesh             = renderer.mesh;
                     item.material         = material;
                     item.submeshIndex     = static_cast<uint32_t>(si);
+                    item.lod              = lod;
                     item.firstInstance    = static_cast<uint32_t>(out.instances.size());
                     item.instanceCount    = 1;
                     item.distanceToCamera = distance;
@@ -239,7 +311,7 @@ namespace DXEngine
                 // Candidates point at the shared_ptrs inside the components (stable until the scene changes), so the
                 // reference counts are touched once per DRAW further down, not once per object here.
                 Candidate c{ &renderer.mesh, &material, skin.bones, world, distance,
-                             static_cast<uint32_t>(si), renderer.receivesShadows };
+                             static_cast<uint32_t>(si), lod, renderer.receivesShadows };
                 (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
             }
         }
@@ -272,7 +344,7 @@ namespace DXEngine
 
                 const float dx = sphere.Center.x - camera.position.x, dy = sphere.Center.y - camera.position.y, dz = sphere.Center.z - camera.position.z;
                 const std::shared_ptr<Mesh>& level = ChunkLevel(chunk, transform.world, camera, m_Config.terrainLodPixels);
-                Candidate c{ &level, &material, nullptr, transform.world, std::sqrt(dx * dx + dy * dy + dz * dz), 0u, renderer.receivesShadows };
+                Candidate c{ &level, &material, nullptr, transform.world, std::sqrt(dx * dx + dy * dy + dz * dz), 0u, 0u, renderer.receivesShadows };
                 (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
             }
         }
@@ -286,6 +358,7 @@ namespace DXEngine
             item.mesh             = *c.mesh;
             item.material         = *c.material;
             item.submeshIndex     = c.submesh;
+            item.lod              = c.lod;
             item.firstInstance    = static_cast<uint32_t>(out.instances.size());
             item.instanceCount    = count;
             item.distanceToCamera = c.distance;          // sorted near-to-far: the first of a run is its nearest
@@ -312,13 +385,17 @@ namespace DXEngine
         }
 
         // ---- foliage: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each type one
-        // instanced draw per part of its model (a pine's trunk and its needles draw the same instances).
+        // instanced draw per part of its model (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles
+        // go near to far, so the tiles of one level are one run of instances (a level never comes back further away).
         for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
             if (!renderer.visible || renderer.mesh) continue;
             const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+            const float entityScale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13),
+                                                 AxisLength(transform.world._21, transform.world._22, transform.world._23),
+                                                 AxisLength(transform.world._31, transform.world._32, transform.world._33) });
             for (uint32_t type = 0; type < foliage.types.size(); ++type)
             {
                 const FoliageRule& rule = foliage.types[type].rule;
@@ -326,8 +403,8 @@ namespace DXEngine
                 if (!model) continue;
                 const std::vector<FoliagePart>& parts = model->parts;
                 const float reach = model->radius * rule.maxScale;
-                const uint32_t first = static_cast<uint32_t>(out.instances.size());
-                float nearest = rule.viewDistance;
+
+                m_TileScratch.clear();
                 for (const auto& [key, cell] : placed->cells)
                 {
                     if (type >= cell.matrices.size()) continue;
@@ -341,17 +418,26 @@ namespace DXEngine
                         stats.objectsCulled += static_cast<uint32_t>(matrices.size());
                         continue;
                     }
-                    nearest = std::min(nearest, distance);
-                    for (const XMFLOAT4X4& local : matrices)
+                    const float lodDistance = m_Config.lodFrozen ? DistanceTo(box, m_Config.lodFrozenAt) : distance;
+                    m_TileScratch.push_back({ &matrices, lodDistance, 0 });
+                }
+                if (m_TileScratch.empty()) continue;
+                std::sort(m_TileScratch.begin(), m_TileScratch.end(), [](const FoliageTile& a, const FoliageTile& b) { return a.distance < b.distance; });
+
+                const uint32_t first = static_cast<uint32_t>(out.instances.size());
+                for (FoliageTile& tile : m_TileScratch)
+                {
+                    tile.start = static_cast<uint32_t>(out.instances.size()) - first;
+                    for (const XMFLOAT4X4& local : *tile.matrices)
                     {
                         InstanceGPU instance;
                         XMStoreFloat4x4(&instance.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
                         out.instances.push_back(instance);
                     }
                 }
-
                 const uint32_t count = static_cast<uint32_t>(out.instances.size()) - first;
-                if (count == 0) continue;
+                const float nearest = m_TileScratch.front().distance;
+
                 for (const FoliagePart& part : parts)
                 {
                     uint32_t from = first;
@@ -366,15 +452,33 @@ namespace DXEngine
                             out.instances.push_back(instance);
                         }
                     }
-                    DrawItem item;
-                    item.mesh             = part.mesh;
-                    item.material         = part.material;
-                    item.submeshIndex     = part.submesh;
-                    item.firstInstance    = from;
-                    item.instanceCount    = count;
-                    item.distanceToCamera = nearest;
-                    item.receivesShadows  = renderer.receivesShadows;
-                    (part.material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+
+                    // the level of each tile (judged at the largest size the type grows to), then one draw per run of equal levels
+                    m_TileLods.clear();
+                    for (const FoliageTile& tile : m_TileScratch)
+                        m_TileLods.push_back(part.mesh && part.mesh->GetResource()
+                            ? SelectLod(*part.mesh->GetResource(), entityScale * rule.maxScale, tile.distance, camera, m_Config) : 0u);
+
+                    for (size_t t = 0, n = m_TileScratch.size(); t < n;)
+                    {
+                        size_t u = t + 1;
+                        while (u < n && m_TileLods[u] == m_TileLods[t]) ++u;
+                        const uint32_t start = m_TileScratch[t].start;
+                        const uint32_t end = u < n ? m_TileScratch[u].start : count;
+                        if (m_TileLods[t] > 0) stats.objectsCoarser += end - start;
+
+                        DrawItem item;
+                        item.mesh             = part.mesh;
+                        item.material         = LodColour(m_Config, m_TileLods[t], part.material);
+                        item.submeshIndex     = part.submesh;
+                        item.lod              = m_TileLods[t];
+                        item.firstInstance    = from + start;
+                        item.instanceCount    = end - start;
+                        item.distanceToCamera = t == 0 ? nearest : m_TileScratch[t].distance;
+                        item.receivesShadows  = renderer.receivesShadows;
+                        (part.material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+                        t = u;
+                    }
                 }
             }
         }
@@ -400,6 +504,17 @@ namespace DXEngine
             const XMFLOAT4X4& world = skin.space ? *skin.space : transform.world;
 
             DirectX::BoundingSphere sphere = WorldSphere(*renderer.mesh, world);
+            // a shadow is drawn one level coarser than its object: it is seen blurred and from further (the light's view). Without a
+            // camera, from level 0.
+            uint32_t lod = 0;
+            if (camera && renderer.mesh->GetResource())
+            {
+                const MeshResource& resource = *renderer.mesh->GetResource();
+                const float scale = std::max({ AxisLength(world._11, world._12, world._13), AxisLength(world._21, world._22, world._23),
+                                               AxisLength(world._31, world._32, world._33) });
+                lod = std::min(SelectLod(resource, scale, LodDistance(m_Config, *camera, sphere.Center, sphere.Radius), *camera, m_Config, renderer.lodBias) + 1,
+                               resource.GetLodCount() - 1);
+            }
             sphere.Radius *= m_Config.boundsMargin;
 
             const size_t submeshCount = renderer.mesh->GetDrawnSubmeshCount();
@@ -415,6 +530,7 @@ namespace DXEngine
                 c.caster.mesh         = renderer.mesh.get();
                 c.caster.material     = material.get();                      // only its cull mode matters to the shadow pass
                 c.caster.submeshIndex = static_cast<uint32_t>(si);
+                c.caster.lod          = lod;
                 c.caster.world        = world;
                 c.caster.boneMatrices = skin.bones;
                 c.sphere              = sphere;
@@ -459,6 +575,9 @@ namespace DXEngine
             const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+            const float entityScale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13),
+                                                 AxisLength(transform.world._21, transform.world._22, transform.world._23),
+                                                 AxisLength(transform.world._31, transform.world._32, transform.world._33) });
             for (uint32_t type = 0; type < foliage.types.size(); ++type)
             {
                 const FoliageRule& rule = foliage.types[type].rule;
@@ -470,7 +589,20 @@ namespace DXEngine
                 for (const auto& [key, cell] : placed->cells)
                 {
                     if (type >= cell.matrices.size() || cell.matrices[type].empty()) continue;
-                    if (camera && DistanceTo(FoliageBox(key, cell, radius * rule.maxScale, transform.world), camera->position) > rule.viewDistance) continue;
+                    const DirectX::BoundingBox box = FoliageBox(key, cell, radius * rule.maxScale, transform.world);
+                    if (camera && DistanceTo(box, camera->position) > rule.viewDistance) continue;
+                    // each part's level in this tile: one coarser than the tile is drawn with (see Extract)
+                    m_TileLods.assign(parts.size(), 0u);
+                    if (camera)
+                    {
+                        const float lodDistance = DistanceTo(box, LodEye(m_Config, *camera));
+                        for (size_t p = 0; p < parts.size(); ++p)
+                            if (parts[p].mesh && parts[p].mesh->GetResource())
+                            {
+                                const MeshResource& resource = *parts[p].mesh->GetResource();
+                                m_TileLods[p] = std::min(SelectLod(resource, entityScale * rule.maxScale, lodDistance, *camera, m_Config) + 1, resource.GetLodCount() - 1);
+                            }
+                    }
                     for (const XMFLOAT4X4& local : cell.matrices[type])
                     {
                         CasterCandidate c;
@@ -478,8 +610,10 @@ namespace DXEngine
                         const XMFLOAT4X4& m = c.caster.world;
                         c.sphere = DirectX::BoundingSphere(XMFLOAT3(m._41, m._42, m._43), radius * AxisLength(m._11, m._12, m._13) * m_Config.boundsMargin);
                         const XMFLOAT4X4 foot = c.caster.world;
-                        for (const FoliagePart& part : parts)
+                        for (size_t p = 0; p < parts.size(); ++p)
                         {
+                            const FoliagePart& part = parts[p];
+                            c.caster.lod = m_TileLods[p];
                             if (part.moved) XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&part.local), XMLoadFloat4x4(&foot)));
                             else            c.caster.world = foot;
                             c.caster.mesh         = part.mesh.get();
@@ -502,6 +636,7 @@ namespace DXEngine
         {
             if (a.caster.mesh != b.caster.mesh)                 return PtrLess(a.caster.mesh, b.caster.mesh);
             if (a.caster.submeshIndex != b.caster.submeshIndex) return a.caster.submeshIndex < b.caster.submeshIndex;
+            if (a.caster.lod != b.caster.lod)                   return a.caster.lod < b.caster.lod;
             if (a.cull != b.cull)                               return a.cull < b.cull;
             if (a.cutout != b.cutout)                           return PtrLess(a.cutout, b.cutout);   // solid first (null), then one run per cut-out picture
             return a.order < b.order;

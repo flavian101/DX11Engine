@@ -419,6 +419,37 @@ namespace DXEngine
             return changed;
         }
 
+        // Mesh levels of detail: how coarse far objects may get, and the tools to look at the choice (a level for everything, the choice
+        // frozen where the camera is now, every object in the colour of its level). These last until the editor closes.
+        void DrawLevelsOfDetail(CameraController* controller)
+        {
+            if (!PropertyGrid::Section("Levels of detail", false) || !PropertyGrid::Begin("lod")) return;
+            Renderer::MeshLodOptions lod = Renderer::Get().GetMeshLodOptions();
+            bool set = false;
+
+            PropertyGrid::Label("Detail error", "How many pixels a coarser level may be off the full mesh on screen. 0 = always full detail.");
+            set |= ImGui::SliderFloat("##lodpixels", &lod.pixels, 0.0f, 8.0f, "%.1f px");
+            PropertyGrid::Label("Bias", "Added to every object's level: +1 = everything one level coarser, -1 = one finer.");
+            set |= ImGui::SliderInt("##lodbias", &lod.bias, -2, 4);
+            static const char* kShow[] = { "Chosen by distance", "Level 0 (full)", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5" };
+            int show = lod.forced + 1;
+            if (PropertyGrid::Combo("Show", show, kShow, static_cast<int>(std::size(kShow)))) { lod.forced = show - 1; set = true; }
+            bool frozen = lod.frozen;
+            if (PropertyGrid::Checkbox("Freeze", frozen, "Keep the levels chosen from where the camera is now, and fly around them."))
+            {
+                lod.frozen = frozen;
+                if (frozen && controller) lod.frozenAt = controller->GetCamera()->GetPositionFloat3();
+                set = true;
+            }
+            set |= PropertyGrid::Checkbox("Colour by level", lod.colourByLevel,
+                                          "Every object in the colour of its level: white 0, green 1, yellow 2, orange 3, red 4, purple 5.");
+            float percent = lod.minScreenSize * 100.0f;
+            PropertyGrid::Label("Hide smaller than", "Objects that cover less of the screen's height are not drawn (their shadows are). 0 = never.");
+            if (ImGui::SliderFloat("##lodsmall", &percent, 0.0f, 5.0f, "%.2f %%")) { lod.minScreenSize = percent / 100.0f; set = true; }
+            PropertyGrid::End();
+            if (set) Renderer::Get().SetMeshLodOptions(lod);
+        }
+
         bool DrawRendererSettings(RenderEnvironment& env, CameraController* controller)
         {
             bool changed = false;
@@ -449,6 +480,7 @@ namespace DXEngine
                 changed |= PropertyGrid::Checkbox("Depth pre-pass", env.depthPrepass);      // worth it with overdraw and many lights
                 PropertyGrid::End();
             }
+            DrawLevelsOfDetail(controller);
             if (controller && PropertyGrid::Section("Viewport camera", false) && PropertyGrid::Begin("camera"))
             {
                 Camera& camera = *controller->GetCamera();
@@ -551,6 +583,8 @@ namespace DXEngine
                 const float fps = ImGui::GetIO().Framerate;
                 PropertyGrid::Text("Frame", "%.1f FPS  (%.2f ms)", fps, fps > 0.0f ? 1000.0f / fps : 0.0f);
                 PropertyGrid::Text("Objects", "%u drawn, %u culled", st.objectsSubmitted, st.objectsCulled);
+                if (st.objectsCoarser || st.objectsTooSmall)
+                    PropertyGrid::Text("Levels of detail", "%u objects coarser, %u too small to draw", st.objectsCoarser, st.objectsTooSmall);
                 PropertyGrid::Text("Draw calls", "%u", st.drawCalls);
                 PropertyGrid::Text("Triangles", "%u", st.trianglesRendered);
                 PropertyGrid::Text("State changes", "%u pipeline, %u material", st.pipelineChanges, st.materialChanges);
@@ -569,6 +603,7 @@ namespace DXEngine
                 if (const std::shared_ptr<RHI::IGraphicsDevice> device = Renderer::PrimaryDevice())
                 {
                     const RHI::IGraphicsDevice::MemoryStats memory = device->GetMemoryStats();
+                    PropertyGrid::Text("GPU", "%s", device->GetCapabilities().deviceName.c_str());
                     PropertyGrid::Text("Textures", "%u, %.0f MB", memory.textureCount, memory.textureMemory / (1024.0 * 1024.0));
                 }
                 // the cooked texture cache, this run: a first load cooks (compresses on the GPU), later ones read

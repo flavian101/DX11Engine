@@ -46,3 +46,40 @@ namespace DXEngine::MeshOpt
         return meshopt_analyzeVertexCache(indices, indexCount, vertexCount, cacheSize, 0, 0).acmr;
     }
 }
+
+namespace DXEngine::MeshOpt
+{
+    SimplifyResult Simplify(const uint32_t* indices, size_t indexCount, const float* positions, size_t vertexCount, size_t stride,
+                            size_t targetIndexCount, float maxError, const float* normals, size_t normalStride, const uint8_t* locked)
+    {
+        SimplifyResult result;
+        if (!positions || stride < sizeof(float) * 3 || !ValidTriangles(indices, indexCount, vertexCount))
+            return result;
+        targetIndexCount -= targetIndexCount % 3;
+
+        result.indices.resize(indexCount);
+        const bool withNormals = normals && normalStride >= sizeof(float) * 3;
+        const float weights[3] = { 0.5f, 0.5f, 0.5f };
+        // Prune: separate small pieces may go (otherwise a model of many planks cannot get much coarser)
+        const size_t count = meshopt_simplifyWithAttributes(result.indices.data(), indices, indexCount, positions, vertexCount, stride,
+                                                            withNormals ? normals : nullptr, withNormals ? normalStride : 0,
+                                                            withNormals ? weights : nullptr, withNormals ? 3 : 0,
+                                                            reinterpret_cast<const unsigned char*>(locked), targetIndexCount, maxError,
+                                                            meshopt_SimplifyPrune, &result.error);
+        if (count == 0 || count >= indexCount)
+        {
+            result.indices.clear();
+            result.error = 0.0f;
+            return result;
+        }
+        result.indices.resize(count);
+        OptimizeVertexCache(result.indices.data(), count, vertexCount);
+        return result;
+    }
+
+    float SimplifyScale(const float* positions, size_t vertexCount, size_t stride)
+    {
+        if (!positions || vertexCount == 0 || stride < sizeof(float) * 3) return 0.0f;
+        return meshopt_simplifyScale(positions, vertexCount, stride);
+    }
+}

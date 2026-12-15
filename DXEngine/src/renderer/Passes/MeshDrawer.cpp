@@ -199,7 +199,7 @@ namespace DXEngine
         }
 
         UploadBonesFor(*caster.mesh, caster.boneMatrices);
-        IssueDraw(ctx, *caster.mesh, caster.submeshIndex, firstInstance, instanceCount);
+        IssueDraw(ctx, *caster.mesh, caster.submeshIndex, caster.lod, firstInstance, instanceCount);
         return true;
     }
 
@@ -264,7 +264,7 @@ namespace DXEngine
         }
 
         UploadBonesFor(*item.mesh, item.boneMatrices);
-        IssueDraw(ctx, *item.mesh, item.submeshIndex, item.firstInstance, instanceCount);
+        IssueDraw(ctx, *item.mesh, item.submeshIndex, item.lod, item.firstInstance, instanceCount);
         return true;
     }
 
@@ -280,7 +280,7 @@ namespace DXEngine
         m_ReceiveShadows = item.receivesShadows ? 1.0f : 0.0f;
 
         UploadBonesFor(*item.mesh, item.boneMatrices);
-        DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.depthPrepassed, item.firstInstance, instanceCount);
+        DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.lod, item.depthPrepassed, item.firstInstance, instanceCount);
     }
 
     // The shader variant of a material on a mesh: the colour pass and the depth pre-pass must pick the SAME program, so
@@ -301,7 +301,7 @@ namespace DXEngine
         return program;
     }
 
-    void MeshDrawer::DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex,
+    void MeshDrawer::DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
                               bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount)
     {
         auto& svc = *ctx.services;
@@ -329,7 +329,7 @@ namespace DXEngine
         }
 
         // 3) geometry
-        IssueDraw(ctx, mesh, submeshIndex, firstInstance, instanceCount);
+        IssueDraw(ctx, mesh, submeshIndex, lod, firstInstance, instanceCount);
     }
 
     // ------------------------------------------------------------------
@@ -415,7 +415,7 @@ namespace DXEngine
                 m_Cmd->SetTexture(textures[slot].get(), slot, RHI::ShaderStage::Pixel);
     }
 
-    void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t firstInstance, uint32_t instanceCount)
+    void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount)
     {
         if (&mesh != m_LastMesh)
         {
@@ -433,15 +433,10 @@ namespace DXEngine
 
         if (res.HasIndices())
         {
-            uint32_t start = 0;
-            uint32_t count = static_cast<uint32_t>(res.GetIndexData()->GetIndexCount());
-
-            if (res.HasSubmeshes() && submeshIndex < res.GetSubMeshCount())
-            {
-                const SubMesh& sm = res.GetSubMesh(submeshIndex);
-                start = sm.indexStart;
-                count = sm.indexCount;              // submesh indices are absolute -> baseVertex 0
-            }
+            // the submesh at the level asked for (indices are absolute -> baseVertex 0); a submesh past the last draws the whole level 0
+            IndexRange range = res.GetIndexRange(submeshIndex, lod);
+            if (range.count == 0 && submeshIndex >= res.GetSubMeshCount()) range = { 0, static_cast<uint32_t>(res.GetBaseIndexCount()) };
+            const uint32_t start = range.start, count = range.count;
             m_Cmd->DrawIndexedInstanced(count, instanceCount, start, 0, 0);
             if (m_Kind == DrawKind::Scene) ctx.stats.trianglesRendered += (count / 3) * instanceCount;
         }

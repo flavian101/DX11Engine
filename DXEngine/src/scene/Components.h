@@ -251,6 +251,7 @@ namespace DXEngine
         bool visible = true;
         bool castsShadows = true;
         bool receivesShadows = true;
+        int  lodBias = 0;            // levels of detail: added to the level the camera picks (+1 = one coarser, -1 = one finer)
     };
 
     // ------------------------------------------------------------------

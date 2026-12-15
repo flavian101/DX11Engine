@@ -133,7 +133,7 @@ namespace DXEngine {
         if (indexData && indexData->GetIndexCount() > 0)
         {
             // Use indexed rendering
-            size_t indexCount = indexData->GetIndexCount();
+            size_t indexCount = meshResource->GetBaseIndexCount();     // level 0 (the coarser levels follow it)
 
             // Process triangles (assuming triangle list topology)
             for (size_t i = 0; i < indexCount; i += 3)

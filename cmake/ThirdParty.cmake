@@ -12,11 +12,20 @@ set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
 set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DXENGINE_VENDOR_DIR}/assimp)
 
-# ---- meshoptimizer (zeux/meshoptimizer, MIT): vertex cache + vertex fetch optimisation of imported meshes -------------
+# ---- meshoptimizer (zeux/meshoptimizer, MIT): vertex cache + vertex fetch optimisation and levels of detail of imported meshes
 set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
 set(MESHOPT_INSTALL OFF CACHE BOOL "" FORCE)
+# Optimised in Debug builds too: unoptimised, its simplifier makes a model's levels of detail several times slower on every import.
+# Its interface is plain C (pointers and numbers), so nothing else has to match. Only this subdirectory sees the changed flags.
+set(DXENGINE_SAVED_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+if(MSVC)
+    string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(REPLACE "/Od" "/O2" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(REPLACE "/Ob0" "/Ob2" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+endif()
 add_subdirectory(${DXENGINE_VENDOR_DIR}/meshoptimizer)
+set(CMAKE_CXX_FLAGS_DEBUG "${DXENGINE_SAVED_CXX_FLAGS_DEBUG}")
 
 # ---- DirectXTex (microsoft/DirectXTex, MIT): DDS files and BC compression for the cooked texture cache -----------------
 # Only the library. BUILD_DX11 keeps its GPU BC6H / BC7 encoder (its shaders are compiled with the SDK's fxc); the CPU

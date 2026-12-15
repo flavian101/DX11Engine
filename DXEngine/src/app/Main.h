@@ -5,6 +5,14 @@
 
 extern DXEngine::Application* DXEngine::CreateApplication();
 
+// Laptops with two GPUs: ask the NVIDIA and AMD drivers for the fast one. They look for these names exported from the EXE itself (this
+// header is part of each executable). The device also picks the high-performance adapter itself (D3D11Device::PickAdapter).
+extern "C"
+{
+    __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+    __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
 // The application's files are found from the project root (the folder that has assets/shaders), not from wherever it was
 // started: look from the executable's folder, then from the working directory, and make the root the working directory.
 // Nothing found leaves the working directory alone (the shader loader then says what it cannot find).

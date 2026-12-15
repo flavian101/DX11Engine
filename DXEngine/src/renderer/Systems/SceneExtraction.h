@@ -2,10 +2,14 @@
 #include "../Core/RenderTypes.h"
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
+#include <memory>
+#include <vector>
 
 namespace DXEngine
 {
     class Scene;
+    class Material;
+    class MeshResource;
 
     // What extraction needs to know about the camera (plain data: no Camera class, so it is testable).
     struct ExtractionCamera
@@ -23,6 +27,19 @@ namespace DXEngine
         // Terrain level of detail: a chunk is drawn from its coarsest mesh that is at most this many PIXELS off the full one on screen.
         // 0 = always every sample.
         float terrainLodPixels = 2.0f;
+
+        // Mesh levels of detail (MeshResource::GenerateLods): an object is drawn from its coarsest level whose error stays within this
+        // many PIXELS on screen, the way the terrain is. 0 = always level 0. Needs the viewport height (ExtractionCamera).
+        float meshLodPixels = 1.0f;
+        int   lodBias = 0;                 // added to every object's level (+1 = everything one coarser); objects add their own bias
+        int   forcedLod = -1;              // >= 0: every mesh at this level (its last when it has fewer), to look at a level
+        bool  lodFrozen = false;           // the levels are chosen from 'lodFrozenAt', not from the camera: fly around a choice
+        DirectX::XMFLOAT3 lodFrozenAt = { 0.0f, 0.0f, 0.0f };
+        // An object whose bounding sphere covers less than this share of the screen's height is not drawn at all (0 = never). Its
+        // shadow stays: a small rock far away still darkens the ground under it.
+        float minScreenSize = 0.0f;
+        // Debug: each level drawn with a material of its own colour, lodColours[level] (the last for deeper levels). Empty = off.
+        std::vector<std::shared_ptr<Material>> lodColours;
     };
 
     // ==================================================================
@@ -61,6 +78,14 @@ namespace DXEngine
 
         static DirectX::BoundingFrustum BuildFrustum(const ExtractionCamera& camera);
 
+        // The level of detail 'mesh' is drawn at: the coarsest whose error, scaled by 'worldScale' (the largest axis scale of its matrix) and
+        // seen 'distance' metres away, covers at most config.meshLodPixels; then config.lodBias and 'bias' are added, and the result is
+        // clamped to the levels the mesh has. config.forcedLod overrides it all.
+        static uint32_t SelectLod(const MeshResource& mesh, float worldScale, float distance, const ExtractionCamera& camera,
+                                  const ExtractionConfig& config, int bias = 0);
+        // How many pixels of the screen's height one metre covers at 'distance' (0 when the viewport height is not known).
+        static float PixelsPerMetre(const ExtractionCamera& camera, float distance);
+
     private:
         // One object x submesh that passed culling, before it becomes (part of) a DrawItem. Raw pointers into the
         // components, valid during Extract only: sorting these moves ~100 bytes and touches no reference count.
@@ -72,6 +97,7 @@ namespace DXEngine
             DirectX::XMFLOAT4X4                     world;
             float                                   distance;
             uint32_t                                submesh;
+            uint32_t                                lod;
             bool                                    receivesShadows;
         };
         struct CasterCandidate
@@ -90,5 +116,13 @@ namespace DXEngine
         mutable std::vector<Candidate>       m_OpaqueScratch;
         mutable std::vector<Candidate>       m_TransparentScratch;
         mutable std::vector<CasterCandidate> m_CasterScratch;
+        struct FoliageTile
+        {
+            const std::vector<DirectX::XMFLOAT4X4>* matrices;
+            float    distance;
+            uint32_t start;                     // where its instances begin, counted from the type's first
+        };
+        mutable std::vector<FoliageTile>     m_TileScratch;
+        mutable std::vector<uint32_t>        m_TileLods;
     };
 }

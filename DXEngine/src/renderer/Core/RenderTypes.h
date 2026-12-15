@@ -28,6 +28,7 @@ namespace DXEngine
         std::shared_ptr<Mesh>     mesh;
         std::shared_ptr<Material> material;      // already resolved: override ?? model's material
         uint32_t                  submeshIndex = 0;
+        uint32_t                  lod = 0;       // the mesh's level of detail to draw (MeshResource::GetIndexRange)
 
         uint32_t firstInstance = 0;              // index into BatchQueue::instances
         uint32_t instanceCount = 1;              // > 1 only for opaque, static (not skinned) draws that are identical in
@@ -75,6 +76,7 @@ namespace DXEngine
         Mesh*                     mesh = nullptr;
         Material*                 material = nullptr;   // its cull mode, and, for a cut-out, its picture (see CutoutMaterial)
         uint32_t                  submeshIndex = 0;
+        uint32_t                  lod = 0;              // level of detail (a shadow is drawn coarser than the object)
         DirectX::XMFLOAT4X4       world;         // NOT transposed
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices = nullptr;   // non-owning, valid for the frame
 
@@ -182,6 +184,8 @@ namespace DXEngine
         uint32_t particleEmitters    = 0;  // emitters that had something to draw               (written by ParticleExtraction)
         uint32_t particlesDrawn      = 0;  // particles sent to the GPU (one quad each)
         uint32_t particlesDropped    = 0;  // particles over kMaxParticleInstances that were not drawn (0 in a healthy scene)
+        uint32_t objectsCoarser      = 0;  // objects drawn from a coarser level of detail than their own   (written by SceneExtraction)
+        uint32_t objectsTooSmall     = 0;  // objects not drawn because they cover less of the screen than ExtractionConfig::minScreenSize
 
         void Reset() { *this = RenderStatistics{}; }
 

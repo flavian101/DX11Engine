@@ -28,6 +28,11 @@ namespace DXEngine
         uint32_t maxTextureSize = 0;           // 0 = as in the file; otherwise one of kTextureSizes
 
         static constexpr uint32_t kTextureSizes[] = { 0, 256, 512, 1024, 2048, 4096 };
+        // levels of detail: how many coarser levels each mesh gets at most (0 = none), each with about this share of the triangles of the one
+        // before (see MeshResource::GenerateLods)
+        uint32_t lodLevels = 4;
+        float    lodReduction = 0.5f;
+        static constexpr uint32_t kMaxLodLevels = 6;
 
         bool operator==(const ModelImportSettings&) const = default;
         bool IsDefault() const { return *this == ModelImportSettings{}; }

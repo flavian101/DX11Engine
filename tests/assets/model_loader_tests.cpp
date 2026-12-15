@@ -162,6 +162,24 @@ static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const 
         std::printf("%-22s total %6.2f s  read %5.2f  textures %6.2f (%u)  build %5.2f   cache: read %u, written %u, compressed %u (GPU %u, error %08lx) in %.2f s   texture memory %.0f MB\n",
                     label, t.total, t.read, t.textures, t.textureCount, t.build, s.read, s.written, s.compressed, s.onGpu, static_cast<unsigned long>(s.gpuError), s.compressSeconds,
                     gpuBytes / (1024.0 * 1024.0));
+        size_t full = 0, coarsest = 0;
+        for (const ModelMesh& m : asset->meshes)
+            if (m.mesh && m.mesh->GetResource())
+            {
+                const MeshResource& r = *m.mesh->GetResource();
+                full += r.GetLodTriangleCount(0);
+                coarsest += r.GetLodTriangleCount(r.GetLodCount() - 1);
+            }
+        std::printf("%-22s levels of detail: %u meshes in %.2f s, %zu triangles -> %zu at the coarsest level\n", "", t.lodMeshes, t.lods, full, coarsest);
+        if (std::getenv("DX_LOD_DETAIL"))
+            for (const ModelMesh& m : asset->meshes)
+                if (m.mesh && m.mesh->GetResource())
+                {
+                    const MeshResource& r = *m.mesh->GetResource();
+                    std::printf("    %-40s %zu submeshes, %zu", m.name.c_str(), r.GetSubMeshCount(), r.GetLodTriangleCount(0));
+                    for (uint32_t l = 1; l < r.GetLodCount(); ++l) std::printf(" -> %zu (%.4f)", r.GetLodTriangleCount(l), r.GetLodError(l));
+                    std::printf("   radius %.2f\n", r.GetBoundingSphere().radius);
+                }
     };
     TextureCache::SetDirectory("");
     run("no cache:");
@@ -185,6 +203,7 @@ int main(int argc, char** argv)
         return 0;
     }
     g_device = device;
+    std::printf("GPU: %s\n", device->GetCapabilities().deviceName.c_str());
     if (argc >= 2)
         return TimeModel(device, argv[1], argc >= 3 ? argv[2] : (std::filesystem::temp_directory_path() / "dxengine_texture_cache").generic_string());
 

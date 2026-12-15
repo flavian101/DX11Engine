@@ -207,7 +207,7 @@ namespace DXEngine
                     if (submeshCount == 0)
                     {
                         const IndexData* indices = resource.GetIndexData();
-                        const uint32_t count = indices && indices->GetIndexCount() > 0 ? uint32_t(indices->GetIndexCount())
+                        const uint32_t count = indices && indices->GetIndexCount() > 0 ? uint32_t(resource.GetBaseIndexCount())
                                                                                         : uint32_t(resource.GetVertexData()->GetVertexCount());
                         hit = NearestTriangle(resource, 0, count, local, cullOf(0), mirrored);
                     }

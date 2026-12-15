@@ -58,8 +58,10 @@ namespace DXEngine
             double read = 0;              // the file parsed (assimp)
             double textures = 0;          // the textures made ready and uploaded (side by side, see TextureLoader::Prefetch)
             double build = 0;             // meshes, materials, skeleton, animations
+            double lods = 0;              // the levels of detail made (part of build)
             double total = 0;
             uint32_t textureCount = 0;    // textures loaded for it
+            uint32_t lodMeshes = 0;       // meshes that got coarser levels
         } loadTimes;
 
         // ---- building (the importer, tests)

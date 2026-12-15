@@ -7,6 +7,7 @@
 #include "D3D11Texture.h"
 #include "D3D11CommandBuffer.h"
 #include "D3D11Sampler.h"
+#include <dxgi1_6.h>
 
 namespace DXEngine::RHI
 {
@@ -304,6 +305,56 @@ namespace DXEngine::RHI
 		return 10000000;
 	}
 
+	namespace
+	{
+		// The GPU to draw with: the high-performance one. A laptop with switchable graphics otherwise gets the integrated GPU (the
+		// "default" adapter is the one the display hangs on). Windows' per-app graphics setting is honoured by the same call. Null when
+		// no hardware adapter is found (then D3D11 picks).
+		ComPtr<IDXGIAdapter1> PickAdapter()
+		{
+			ComPtr<IDXGIFactory1> factory;
+			if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return nullptr;
+
+			ComPtr<IDXGIFactory6> factory6;
+			if (SUCCEEDED(factory.As(&factory6)))
+			{
+				ComPtr<IDXGIAdapter1> adapter;
+				for (UINT i = 0; SUCCEEDED(factory6->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter))); ++i)
+				{
+					DXGI_ADAPTER_DESC1 desc{};
+					adapter->GetDesc1(&desc);
+					if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return adapter;
+					adapter.Reset();
+				}
+			}
+
+			// older Windows: the hardware adapter with the most video memory of its own
+			ComPtr<IDXGIAdapter1> best, adapter;
+			SIZE_T bestMemory = 0;
+			for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i)
+			{
+				DXGI_ADAPTER_DESC1 desc{};
+				adapter->GetDesc1(&desc);
+				if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && (!best || desc.DedicatedVideoMemory > bestMemory))
+				{
+					best = adapter;
+					bestMemory = desc.DedicatedVideoMemory;
+				}
+				adapter.Reset();
+			}
+			return best;
+		}
+
+		std::string AdapterName(IDXGIAdapter1* adapter)
+		{
+			DXGI_ADAPTER_DESC1 desc{};
+			if (!adapter || FAILED(adapter->GetDesc1(&desc))) return {};
+			char name[256] = {};
+			WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
+			return name;
+		}
+	}
+
 	bool D3D11Device::CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height)
 	{
 		DXGI_SWAP_CHAIN_DESC swapChainDesc = {};
@@ -324,14 +375,29 @@ namespace DXEngine::RHI
 #ifdef _DEBUG
 		flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
-		HRESULT hr = D3D11CreateDeviceAndSwapChain(
-			nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-			nullptr, 0, D3D11_SDK_VERSION,
-			&swapChainDesc, m_SwapChain.GetAddressOf(),
-			m_Device.GetAddressOf(), &featureLevel, m_Context.GetAddressOf()
-		);
+		// on the chosen adapter (its driver type must then be UNKNOWN); if that fails, wherever D3D11 likes
+		ComPtr<IDXGIAdapter1> adapter = PickAdapter();
+		HRESULT hr = E_FAIL;
+		if (adapter)
+			hr = D3D11CreateDeviceAndSwapChain(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
+				&swapChainDesc, m_SwapChain.GetAddressOf(), m_Device.GetAddressOf(), &featureLevel, m_Context.GetAddressOf());
+		if (FAILED(hr))
+		{
+			adapter.Reset();
+			hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
+				&swapChainDesc, m_SwapChain.GetAddressOf(), m_Device.GetAddressOf(), &featureLevel, m_Context.GetAddressOf());
+		}
+		if (FAILED(hr)) return false;
 
-		return SUCCEEDED(hr);
+		// which GPU it is (the Statistics panel shows it)
+		if (!adapter)
+		{
+			ComPtr<IDXGIDevice> dxgiDevice;
+			ComPtr<IDXGIAdapter> used;
+			if (SUCCEEDED(m_Device.As(&dxgiDevice)) && SUCCEEDED(dxgiDevice->GetAdapter(&used))) used.As(&adapter);
+		}
+		m_AdapterName = AdapterName(adapter.Get());
+		return true;
 	}
 
 	bool D3D11Device::CreateBackBuffer()
@@ -384,7 +450,7 @@ namespace DXEngine::RHI
 		m_Capabilities.supportsCompute = true;
 		m_Capabilities.supportsGeometryShaders = true;
 		m_Capabilities.supportsTessellation = true;
-		m_Capabilities.deviceName = "D3D11 Device";
+		m_Capabilities.deviceName = m_AdapterName.empty() ? std::string("D3D11 Device") : m_AdapterName;
 	}
 
 	std::unique_ptr<IGraphicsDevice> GraphicsDeviceFactory::Create(GraphicsAPI api) {

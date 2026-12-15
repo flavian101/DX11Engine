@@ -121,6 +121,20 @@ namespace DXEngine
         // Terrain level of detail: how many pixels off the full mesh a coarser chunk may be. 0 = always every sample.
         void SetTerrainLodPixels(float pixels);
         float GetTerrainLodPixels() const;
+        // Mesh levels of detail (see ExtractionConfig: meshLodPixels, lodBias, forcedLod, lodFrozen, minScreenSize). colourByLevel draws every
+        // object in the colour of the level it is drawn at: white, green, yellow, orange, red, purple from level 0 on.
+        struct MeshLodOptions
+        {
+            float pixels = 1.0f;
+            int   bias = 0;
+            int   forced = -1;
+            bool  frozen = false;
+            DirectX::XMFLOAT3 frozenAt = { 0.0f, 0.0f, 0.0f };
+            float minScreenSize = 0.0f;
+            bool  colourByLevel = false;
+        };
+        void SetMeshLodOptions(const MeshLodOptions& options);
+        MeshLodOptions GetMeshLodOptions() const;
         bool IsWireframeEnabled() const;          // so a UI shows the real state, whoever changed it last
         bool IsFrustumCullingEnabled() const;
         void EnableDebugInfo(bool enable);

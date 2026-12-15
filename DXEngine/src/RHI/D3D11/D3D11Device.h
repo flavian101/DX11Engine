@@ -73,6 +73,7 @@ namespace DXEngine::RHI
 		std::shared_ptr<D3D11Texture> m_DepthStencil;
 
 		DeviceCapability m_Capabilities;
+		std::string m_AdapterName;          // the GPU the device runs on (its driver's description)
 		uint32_t m_Width = 0;
 		uint32_t m_Height = 0;
 		HWND m_WindowHandle = nullptr;
