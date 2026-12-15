@@ -69,7 +69,8 @@ namespace DXEngine
             return false;                       // the left button picks, as in Select mode
         }
 
-        const bool erasing = erase || ImGui::GetIO().KeyShift;
+        const bool shift = ImGui::GetIO().KeyShift;
+        const bool erasing = erase != shift;                                    // Shift turns the chosen tool round, either way
         TerrainBrushTool::Look look;
         look.color = erasing ? IM_COL32(255, 140, 120, 230) : IM_COL32(150, 240, 130, 230);
         const bool owns = m_Tool.Update(ctx, in, terrain, m_Brush, TerrainEditing::BrushAction::Scatter(painting, erasing), look);
@@ -80,7 +81,7 @@ namespace DXEngine
             for (const uint16_t i : painting) what += (what.empty() ? "" : ", ") + f.types[i].name;
             char hint[240];
             std::snprintf(hint, sizeof(hint), "%s %s: drag on the ground   |   1-9 type   |   [ ] or Ctrl+wheel: size   |   %s   |   Esc: Select",
-                          erasing ? "Erase" : "Paint", what.c_str(), erasing ? "release Shift: paint" : "Shift: erase");
+                          erasing ? "Erase" : "Paint", what.c_str(), shift ? (erasing ? "release Shift: paint" : "release Shift: erase") : erasing ? "Shift: paint" : "Shift: erase");
             in.Hint(ImGui::GetWindowDrawList(), hint);
         }
         return owns;
@@ -347,7 +348,7 @@ namespace DXEngine
             if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
             if (ImGui::Button(e ? "Erase" : "Paint", ImVec2(width, 0))) { m_Tool.End(ctx); erase = e; }
             if (current) ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(e ? "Take the ticked types away under the brush." : "Scatter the ticked types under the brush. Shift erases.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(e ? "Take the ticked types away under the brush. Shift paints." : "Scatter the ticked types under the brush. Shift erases.");
         }
         ImGui::Spacing();
         TerrainBrushTool::DrawSettings(m_Brush);

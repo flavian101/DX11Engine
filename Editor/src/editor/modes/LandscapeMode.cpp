@@ -5,6 +5,7 @@
 #include "editor/PropertyGrid.h"
 #include "editor/SceneEditing.h"
 #include "resources/material/Material.h"
+#include "RHI/GraphicsDevice.h"
 #include "resources/texture/ImageLoader.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBiomes.h"
@@ -347,8 +348,15 @@ namespace DXEngine
             std::snprintf(label, sizeof(label), "       %u   %s%s", i + 1, layer.name.c_str(), i > 0 && layer.rule.enabled ? "   [auto]" : "");
             if (ImGui::Selectable(label, tools.layer == i, 0, ImVec2(0, h + 6.0f))) tools.Paint(i);     // choosing a layer is choosing to paint it
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Paint %s.  (%u)", layer.name.c_str(), i + 1);
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 2.0f), ImVec2(start.x + 2.0f + h * 1.6f, start.y + 4.0f + h),
-                                                      layer.albedo ? IM_COL32(150, 150, 150, 255) : ImGui::ColorConvertFloat4ToU32(LayerColor(layer)), 3.0f);
+            {
+                // its image when it has one, else its colour
+                const ImVec2 a(start.x + 2.0f, start.y + 2.0f), b(start.x + 2.0f + h * 1.6f, start.y + 4.0f + h);
+                if (layer.albedo && layer.albedo->GetNativeHandle())
+                    ImGui::GetWindowDrawList()->AddImageRounded(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(layer.albedo->GetNativeHandle()))),
+                                                                a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 3.0f);
+                else
+                    ImGui::GetWindowDrawList()->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(LayerColor(layer)), 3.0f);
+            }
             ImGui::PopID();
         }
 
@@ -633,8 +641,6 @@ namespace DXEngine
         Entity selected = SelectedTerrain(ctx);
         if (!selected.IsValid())
         {
-            ImGui::TextWrapped("Select a terrain to shape it, or make a new one.");
-            ImGui::Spacing();
             return CreatePanel(ctx);
         }
 

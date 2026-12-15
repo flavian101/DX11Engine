@@ -15,6 +15,7 @@ namespace DXEngine
     class HierarchyPanel
     {
     public:
+        static constexpr const char* kWindowTitle = "Hierarchy";
         void OnImGui(EditorContext& ctx, bool* open);
 
         void BeginRename(Entity e);

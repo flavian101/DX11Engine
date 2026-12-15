@@ -9,6 +9,8 @@
 #include "resources/texture/ImageLoader.h"
 
 #include "imgui.h"
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 // The Mesh renderer: whether it is drawn and casts shadows, the mesh, and a block per material. A model's materials are shared by every
@@ -114,10 +116,11 @@ namespace DXEngine
             const bool shaded = lit || m.GetShadingModel() == ShadingModel::Emissive || m.GetShadingModel() == ShadingModel::Unlit;
 
             // the title carries a colour swatch, so a long list can be told apart at a glance
-            const std::string title = "     " + m.GetName() + (origin == MaterialOrigin::Override ? "  (edited)" : "") + "###mat" + std::to_string(index);   // "###": the ID ignores the label, so the node keeps its open state and a drag in progress when the first edit makes the override
+            const float h = ImGui::GetTextLineHeight();
+            const std::string gap(static_cast<size_t>(std::ceil((h * 1.3f + 6.0f) / std::max(ImGui::CalcTextSize(" ").x, 1.0f))), ' ');   // room for the swatch
+            const std::string title = gap + m.GetName() + (origin == MaterialOrigin::Override ? "  (edited)" : "") + "###mat" + std::to_string(index);   // "###": the ID ignores the label, so the node keeps its open state and a drag in progress when the first edit makes the override
             const ImVec2 start = ImGui::GetCursorScreenPos();
             const bool open = ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
-            const float h = ImGui::GetTextLineHeight();
             const float x0 = start.x + ImGui::GetTreeNodeToLabelSpacing();           // where the label begins: the swatch goes in the blank we left
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x0, start.y + 1.0f), ImVec2(x0 + h * 1.3f, start.y + 1.0f + h),
                                                       ImGui::ColorConvertFloat4ToU32(ImVec4(p.diffuseColor.x, p.diffuseColor.y, p.diffuseColor.z, 1.0f)), 3.0f);

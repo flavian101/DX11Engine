@@ -11,6 +11,7 @@
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainChunks.h"
 #include "resources/material/Material.h"
+#include "RHI/GraphicsDevice.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -201,9 +202,12 @@ namespace DXEngine
                     const TerrainLayer& layer = layers[i];
                     const ImVec2 at = ImGui::GetCursorScreenPos();
                     const auto display = [](float v) { return std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f); };
-                    const ImU32 swatch = layer.albedo ? IM_COL32(150, 150, 150, 255)
-                                                      : ImGui::ColorConvertFloat4ToU32(ImVec4(display(layer.color.x), display(layer.color.y), display(layer.color.z), 1.0f));
-                    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + 1.0f), ImVec2(at.x + h * 1.4f, at.y + h), swatch, 3.0f);
+                    const ImVec2 a(at.x, at.y + 1.0f), b(at.x + h * 1.4f, at.y + h);
+                    if (layer.albedo && layer.albedo->GetNativeHandle())        // its image when it has one, else its colour
+                        ImGui::GetWindowDrawList()->AddImageRounded(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(layer.albedo->GetNativeHandle()))),
+                                                                    a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 3.0f);
+                    else
+                        ImGui::GetWindowDrawList()->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(ImVec4(display(layer.color.x), display(layer.color.y), display(layer.color.z), 1.0f)), 3.0f);
                     ImGui::Dummy(ImVec2(h * 1.4f, h));
                     ImGui::SameLine();
                     ImGui::Text("%zu  %s%s   %.1f m tile", i + 1, layer.name.c_str(), i > 0 && layer.rule.enabled ? "   [auto]" : "", layer.tile);

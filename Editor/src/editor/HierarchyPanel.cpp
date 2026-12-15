@@ -78,7 +78,7 @@ namespace DXEngine
     void HierarchyPanel::OnImGui(EditorContext& ctx, bool* open)
     {
         if (open && !*open) return;
-        if (!ImGui::Begin("Hierarchy", open))
+        if (!ImGui::Begin(kWindowTitle, open))
         {
             ImGui::End();
             return;

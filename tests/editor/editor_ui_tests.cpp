@@ -2447,6 +2447,58 @@ static void TestInspectorWorldSections()
     CHECK(ctx.Modes().Active() == EditorModeId::Landscape && ctx.Modes().Landscape().tools.Painting());
     TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
 }
+
+// The Inspector and the Tools window docked as tabs of one node, the Inspector in front: a button in the Inspector that opens a mode
+// brings the Tools tab to the front (it was left behind, the click had focused the Inspector).
+static void TestModeButtonShowsToolsTab()
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    InspectorPanel panel;
+    bool inspectorOpen = true, toolsOpen = true;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(33, 33, 1.0f),
+                                                MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+    ctx.selection.Set(ground);
+
+    ImGuiID dock = 0;
+    auto draw = [&]
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(vp->Pos);
+        ImGui::SetNextWindowSize(ImVec2(460, 720));
+        ImGui::Begin("host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking);
+        if (!dock)
+        {
+            dock = ImGui::GetID("testdock");
+            ImGui::DockBuilderRemoveNode(dock);
+            ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_None);
+            ImGui::DockBuilderSetNodeSize(dock, ImVec2(460, 720));
+            ImGui::DockBuilderDockWindow(EditorModes::kWindowTitle, dock);
+            ImGui::DockBuilderDockWindow("Inspector", dock);
+            ImGui::DockBuilderFinish(dock);
+        }
+        ImGui::DockSpace(dock);
+        ImGui::End();
+        panel.OnImGui(ctx, &inspectorOpen);
+        ctx.Modes().DrawWindow(ctx, &toolsOpen);
+    };
+    for (int i = 0; i < 4; ++i) Frame(draw);
+    ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+    ImGuiWindow* tools = ImGui::FindWindowByName(EditorModes::kWindowTitle);
+    CHECK(inspector && tools && inspector->DockNode && inspector->DockNode == tools->DockNode);
+    if (!inspector || !tools || !inspector->DockNode) return;
+    ImGui::FocusWindow(inspector);                                            // the Inspector in front, with the keyboard
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(inspector->DockNode->TabBar->SelectedTabId == inspector->TabId);
+
+    const ImGuiID terrainScope = ImHashStr("Terrain", 0, ImHashStr("Terrain", 0, inspector->ID));
+    CHECK(ClickItem(draw, "Inspector", "Paint  (Landscape)", terrainScope));
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(ctx.Modes().Active() == EditorModeId::Landscape && ctx.Modes().Landscape().tools.Painting());
+    CHECK(tools->DockNode && tools->DockNode->TabBar->SelectedTabId == tools->TabId);
+    TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
+}
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
@@ -2455,6 +2507,7 @@ int main()
         { "inspector panel: every entity kind",             TestInspectorPanel },
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "inspector: world sections, add and remove",      TestInspectorWorldSections },
+        { "inspector: a mode button shows the Tools tab",   TestModeButtonShowsToolsTab },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },

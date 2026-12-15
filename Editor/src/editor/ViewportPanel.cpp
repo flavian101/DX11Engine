@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ViewportPanel.h"
 #include "AssetsPanel.h"
+#include "HierarchyPanel.h"
 #include "EntityBounds.h"
 #include "SceneEditing.h"
 #include "modes/EditorModes.h"
@@ -11,6 +12,8 @@
 #include "scene/ScenePicking.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"      // NavWindow: which window has the keyboard
+#include <cstring>
 
 namespace DXEngine
 {
@@ -148,7 +151,11 @@ namespace DXEngine
             }
         }
 
-        if (ctx.viewportFocused && !ctx.flying && !ImGui::GetIO().WantTextInput)
+        // The viewport's keys work while it has the keyboard, and also while the mouse is over it: picking a tool in the Tools window
+        // must not turn the brush and mode keys off. Not while the keyboard is in the Hierarchy, whose Delete / Ctrl+D are its own.
+        const ImGuiWindow* keyboard = ImGui::GetCurrentContext()->NavWindow;
+        const bool hierarchyKeys = keyboard && keyboard->RootWindow && std::strcmp(keyboard->RootWindow->Name, HierarchyPanel::kWindowTitle) == 0;
+        if ((ctx.viewportFocused || (ctx.viewportHovered && !hierarchyKeys)) && !ctx.flying && !ImGui::GetIO().WantTextInput)
             HandleShortcuts(ctx);
 
         ImGui::End();
@@ -306,8 +313,18 @@ namespace DXEngine
 
         const EntityBounds b = ComputeSelectionBounds(ctx.selection.All());     // all of it, not just the primary
         Camera& camera = *ctx.camera->GetCamera();
-        const XMFLOAT3 forward = camera.GetForwardVector();         // keep the way the camera looks, back off along it
-        const float distance = std::max(b.radius * 3.0f, 2.0f);
+        // keep the way the camera looks and back off along it, but never past the far plane: something as big as a terrain would vanish.
+        // Then the camera looks down on it from above instead, close enough to work on.
+        float distance = std::max(b.radius * 3.0f, 2.0f);
+        const float reach = camera.GetFarPlane() * 0.45f;
+        if (distance > reach)
+        {
+            distance = reach;
+            XMFLOAT3 rotation = camera.GetRotationFloat3();         // pitch, yaw, roll
+            rotation.x = std::min(rotation.x, -0.6f);               // at least ~35 degrees down
+            camera.SetRotation(rotation);
+        }
+        const XMFLOAT3 forward = camera.GetForwardVector();
         camera.SetPosition({ b.center.x - forward.x * distance, b.center.y - forward.y * distance, b.center.z - forward.z * distance });
     }
 }

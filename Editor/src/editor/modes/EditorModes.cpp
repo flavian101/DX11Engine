@@ -95,11 +95,26 @@ namespace DXEngine
         if (m_ShowPanel)
         {
             if (open) *open = true;
-            if (ImGuiWindow* window = ImGui::FindWindowByName(kWindowTitle))
-                if (window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+            if (ImGuiWindow* window = ImGui::FindWindowByName(kWindowTitle); window && window->DockNode && window->DockNode->TabBar)
+            {
+                window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+                // A dock node puts the tab of the window that has the keyboard back in front every frame. When that window shares
+                // the node (a button in the Inspector opened the mode), the Tools window takes the keyboard, or its tab would stay behind.
+                const ImGuiWindow* keyboard = ImGui::GetCurrentContext()->NavWindow;
+                if (keyboard && keyboard->RootWindow && keyboard->RootWindow->DockNode == window->DockNode)
+                    ImGui::SetNextWindowFocus();
+            }
         }
         m_ShowPanel = false;
         if (open && !*open) return false;
+        // the first time ever (a layout saved before this window existed has no place for it): a tab beside the Inspector, not a
+        // tiny floating window
+        if (!ImGui::FindWindowSettingsByID(ImHashStr(kWindowTitle)))
+        {
+            if (const ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector"); inspector && inspector->DockId)
+                ImGui::SetNextWindowDockID(inspector->DockId, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(380.0f * EditorTheme::Scale(), 560.0f * EditorTheme::Scale()), ImGuiCond_FirstUseEver);
+        }
         if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return false; }
 
         // one button a mode, the active one lit
