@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "MaterialProcessor.h"
+#include "assets/model/TextureSearch.h"
 #include "resources/material/Material.h"
 #include "TextureLoader.h"
 #include "RHI/GraphicsDevice.h"
@@ -286,85 +287,10 @@ namespace DXEngine
 		const std::string& texturePath,
 		const std::string& modelDirectory)
 	{
-		namespace fs = std::filesystem;
-
-		// If path is embedded, return as-is
-		if (!texturePath.empty() && texturePath[0] == '*')
-			return texturePath;
-
-		// Try different path resolution strategies
-		std::vector<std::string> pathsToTry;
-
-		// 1. Exact path as specified (might be absolute)
-		pathsToTry.push_back(texturePath);
-
-		// 2. Relative to model directory
-		if (!modelDirectory.empty()) {
-			fs::path modelDir(modelDirectory);
-			fs::path texPath(texturePath);
-			pathsToTry.push_back((modelDir / texPath).string());
-		}
-
-		// 3. Just the filename in model directory
-		fs::path textureFilename = fs::path(texturePath).filename();
-		if (!modelDirectory.empty()) {
-			fs::path modelDir(modelDirectory);
-			pathsToTry.push_back((modelDir / textureFilename).string());
-		}
-
-		// 4. Look in common texture subdirectories
-		if (!modelDirectory.empty()) {
-			std::vector<std::string> commonTextureDirs = {
-				"textures", "Textures", "TEXTURES",
-				"maps", "Maps", "MAPS",
-				"materials", "Materials"
-			};
-
-			for (const auto& subdir : commonTextureDirs) {
-				fs::path modelDir(modelDirectory);
-				fs::path combined = modelDir / subdir / textureFilename;
-				pathsToTry.push_back(combined.string());
-
-				// Also try parent directory
-				fs::path parentCombined = modelDir.parent_path() / subdir / textureFilename;
-				pathsToTry.push_back(parentCombined.string());
-			}
-		}
-
-		// Try each path
-		for (const auto& path : pathsToTry) {
-			try {
-				fs::path fsPath(path);
-				if (fs::exists(fsPath)) {
-#ifdef DX_DEBUG
-					OutputDebugStringA(("MaterialProcessor: Resolved texture path: " +
-						texturePath + " -> " + fsPath.string() + "\n").c_str());
-#endif
-					return fsPath.string();
-				}
-			}
-			catch (const std::exception&) {
-				// Invalid path, continue trying
-				continue;
-			}
-		}
-
-		// Could not resolve path
-		OutputDebugStringA(("MaterialProcessor: Could not find texture file: " +
-			texturePath + " (searched " + std::to_string(pathsToTry.size()) +
-			" locations)\n").c_str());
-
-#ifdef DX_DEBUG
-		OutputDebugStringA("  Searched paths:\n");
-		for (size_t i = 0; i < std::min(pathsToTry.size(), size_t(5)); ++i) {
-			OutputDebugStringA(("    " + pathsToTry[i] + "\n").c_str());
-		}
-		if (pathsToTry.size() > 5) {
-			OutputDebugStringA(("    ... and " +
-				std::to_string(pathsToTry.size() - 5) + " more\n").c_str());
-		}
-#endif
-
-		return ""; // Not found
+		// the one rule, shared with File > Build Game (which copies what this will look for)
+		const std::string found = TextureSearch::Resolve(texturePath, modelDirectory);
+		if (found.empty())
+			OutputDebugStringA(("MaterialProcessor: could not find the texture '" + texturePath + "'\n").c_str());
+		return found;
 	}
 }

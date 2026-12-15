@@ -4,6 +4,7 @@
 #include "assets/AssetNames.h"
 #include "assets/AssetIndex.h"
 #include "assets/model/ModelImportSettings.h"
+#include "assets/model/TextureSearch.h"
 #include "resources/texture/TextureCache.h"
 #include "serialization/Json.h"
 #include <algorithm>
@@ -335,6 +336,17 @@ namespace DXEngine
                 if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
                 if (it->is_regular_file(ec) && IsDependencyKind(it->path()))
                     byName[Lower(it->path().filename().string())].push_back(it->path().lexically_normal());
+            }
+            // and the texture folders the importer also looks in that are not below the model (horse/source/Horse.fbx uses
+            // horse/textures/): the same rule as the importer's (TextureSearch), so the build has what the editor shows
+            for (const fs::path& folder : TextureSearch::Folders(home))
+            {
+                const fs::path normal = folder.lexically_normal();
+                const fs::path inside = normal.lexically_relative(home.lexically_normal());
+                if (!inside.empty() && *inside.begin() != "..") continue;           // below the model: indexed above
+                for (const auto& entry : fs::directory_iterator(normal, fs::directory_options::skip_permission_denied, ec))
+                    if (entry.is_regular_file(ec) && IsDependencyKind(entry.path()))
+                        byName[Lower(entry.path().filename().string())].push_back(entry.path().lexically_normal());
             }
 
             std::vector<fs::path> found;

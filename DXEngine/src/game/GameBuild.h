@@ -54,7 +54,8 @@ namespace DXEngine
         std::string Destination(const std::filesystem::path& file, const std::filesystem::path& projectRoot);
 
         // The files next to a model that the model refers to (by name, anywhere in its bytes: .gltf buffers and images, an .obj's
-        // .mtl and the textures in that, an .fbx's textures), found in the model's folder and below it. Absolute paths.
+        // .mtl and the textures in that, an .fbx's textures), found in the model's folder and below it and in the texture folders beside
+        // it that the importer also looks in (TextureSearch::Folders). Absolute paths.
         std::vector<std::filesystem::path> ModelDependencies(const std::filesystem::path& model);
 
         // A model file, by its extension.

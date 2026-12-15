@@ -3,6 +3,7 @@
 // No GPU: the "Game.exe" is a stand-in file and textures are checked by name, not decoded.
 #include "assets/AssetNames.h"
 #include "assets/EngineAssetBridge.h"
+#include "assets/model/TextureSearch.h"
 #include "game/GameBuild.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
@@ -331,6 +332,59 @@ static void TestCookedTexturesComeAlong()
     CHECK(bare.ok && bare.warnings.empty() && !fs::exists(p.output / ".cache"));
 }
 
+// A model that names its textures as they were on its author's disk, kept in a "textures" folder BESIDE the model's folder (an asset
+// store's horse/source/Horse.fbx and horse/textures/): the importer finds them there (TextureSearch), so the build must copy them, to
+// the same place relative to the model, where the importer will find them again in the game.
+static void TestTexturesBesideTheModelsFolder()
+{
+    Project p;
+    const fs::path horse = p.root / "assets/models/horse";
+    // as a binary FBX has them: strings between length bytes, one with a stray letter after it
+    std::string fbx = "Kaydara FBX Binary";
+    for (const char* s : { "RelativeFilename", "C:\\Users\\artist\\Desktop\\Horse\\Horse.fbm\\TX_Horse_Albedo.png", "Filename",
+                           "D:/old/TX_Horse_Normals.pngQ", "D:/old/TX_Horse_Normals.png" })
+    {
+        fbx.push_back('\0');
+        fbx.push_back('\x01');
+        fbx += s;
+    }
+    WriteFile(horse / "source/Horse.fbx", fbx);
+    WriteFile(horse / "textures/TX_Horse_Albedo.png", "albedo");
+    WriteFile(horse / "textures/TX_Horse_Normals.png", "normals");
+    WriteFile(horse / "textures/TX_Unused.png", "not named");
+
+    // the rule itself
+    const std::vector<fs::path> folders = TextureSearch::Folders(horse / "source");
+    CHECK(!folders.empty() && fs::equivalent(folders.front(), horse / "source"));
+    bool sibling = false;
+    for (const fs::path& f : folders) sibling = sibling || fs::equivalent(f, horse / "textures");
+    CHECK(sibling);
+    CHECK(fs::path(TextureSearch::Resolve("C:\\Users\\artist\\Desktop\\Horse\\TX_Horse_Albedo.png", horse / "source")) == fs::path(horse / "textures/TX_Horse_Albedo.png"));
+    CHECK(TextureSearch::Resolve("nowhere.png", horse / "source").empty());
+    CHECK(TextureSearch::Resolve("*0", horse / "source") == "*0");
+
+    // what the build takes along, and where
+    const std::vector<fs::path> dependencies = GameBuild::ModelDependencies(horse / "source/Horse.fbx");
+    std::set<std::string> names;
+    for (const fs::path& d : dependencies) names.insert(d.filename().string());
+    CHECK(names.count("TX_Horse_Albedo.png") && names.count("TX_Horse_Normals.png") && !names.count("TX_Unused.png"));
+
+    WriteFile(p.root / "scenes/horse.dxscene", R"({ "format": "dxengine.scene", "version": 1, "entities": [
+        { "id": "0000000000000001", "name": "Horse", "meshRenderer": { "mesh": "model/assets/models/horse/source/Horse.fbx#mesh/0", "materials": [] } } ] })");
+    GameBuild::Options options;
+    options.output = p.output;
+    options.scene = p.root / "scenes/horse.dxscene";
+    options.projectRoot = p.root;
+    const GameBuild::Result r = GameBuild::Build(options);
+    CHECK(r.ok);
+    CHECK(fs::is_regular_file(p.output / "assets/models/horse/source/Horse.fbx"));
+    CHECK(fs::is_regular_file(p.output / "assets/models/horse/textures/TX_Horse_Albedo.png"));
+    CHECK(fs::is_regular_file(p.output / "assets/models/horse/textures/TX_Horse_Normals.png"));
+    CHECK(!fs::exists(p.output / "assets/models/horse/textures/TX_Unused.png"));
+    // and the game's importer finds them from the built model's folder
+    CHECK(!TextureSearch::Resolve("C:\\Users\\artist\\Desktop\\Horse\\TX_Horse_Albedo.png", p.output / "assets/models/horse/source").empty());
+}
+
 static void TestSculptedGroundAndMissingFiles()
 {
     Project p;
@@ -446,6 +500,7 @@ int main(int argc, char** argv)
     const Test tests[] = {
         { "build into a folder, load the scene from there",   TestBuildAndLoad },
         { "cooked textures come along, found again",         TestCookedTexturesComeAlong },
+        { "textures beside the model's folder (the horse)",   TestTexturesBesideTheModelsFolder },
         { "sculpted ground, missing files",                    TestSculptedGroundAndMissingFiles },
         { "refusals: the project itself, no runtime, bad scene", TestRefusals },
         { "where files go",                                    TestDestinations },
