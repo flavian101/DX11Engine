@@ -1,0 +1,290 @@
+#include "dxpch.h"
+#include "TextureCache.h"
+#include <d3d11.h>                 // before DirectXTex.h: it then declares the GPU encoder
+#include "DirectXTex.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <mutex>
+
+namespace DXEngine
+{
+    namespace TextureCache
+    {
+        namespace
+        {
+            namespace fs = std::filesystem;
+
+            std::mutex  g_Mutex;
+            std::string g_Directory;
+            bool        g_Compression = true;
+            Stats       g_Stats;
+
+            void Fail(std::string* error, const std::string& message) { if (error) *error = message; }
+
+            uint64_t Fnv1a(const std::string& text)
+            {
+                uint64_t hash = 1469598103934665603ull;
+                for (unsigned char c : text) { hash ^= c; hash *= 1099511628211ull; }
+                return hash;
+            }
+
+            // a file-name-safe stem: letters, digits, '-' and '_' only, at most 48 characters
+            std::string SafeStem(const fs::path& source)
+            {
+                std::string stem = source.stem().string(), out;
+                for (char c : stem)
+                {
+                    if (out.size() >= 48) break;
+                    const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                    out += plain ? c : '_';
+                }
+                return out.empty() ? std::string("texture") : out;
+            }
+
+            DXGI_FORMAT ToDxgi(RHI::TextureFormat format)
+            {
+                switch (format)
+                {
+                case RHI::TextureFormat::RGBA8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
+                case RHI::TextureFormat::RGBA8_SRGB:  return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+                case RHI::TextureFormat::BC7_UNORM:   return DXGI_FORMAT_BC7_UNORM;
+                case RHI::TextureFormat::BC7_SRGB:    return DXGI_FORMAT_BC7_UNORM_SRGB;
+                default:                              return DXGI_FORMAT_UNKNOWN;
+                }
+            }
+
+            bool FromDxgi(DXGI_FORMAT format, RHI::TextureFormat& out)
+            {
+                switch (format)
+                {
+                case DXGI_FORMAT_R8G8B8A8_UNORM:      out = RHI::TextureFormat::RGBA8_UNORM; return true;
+                case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: out = RHI::TextureFormat::RGBA8_SRGB;  return true;
+                case DXGI_FORMAT_BC7_UNORM:           out = RHI::TextureFormat::BC7_UNORM;   return true;
+                case DXGI_FORMAT_BC7_UNORM_SRGB:      out = RHI::TextureFormat::BC7_SRGB;    return true;
+                default:                              return false;
+                }
+            }
+
+            // the bytes of one level, as the RHI and DirectXTex both lay them out (rows of pixels, or rows of 4x4 blocks)
+            void LevelLayout(RHI::TextureFormat format, uint32_t width, uint32_t height, size_t& rowPitch, size_t& rows)
+            {
+                const bool blocks = format == RHI::TextureFormat::BC7_UNORM || format == RHI::TextureFormat::BC7_SRGB;
+                rowPitch = blocks ? static_cast<size_t>((std::max)(1u, (width + 3) / 4)) * 16 : static_cast<size_t>(width) * 4;
+                rows = blocks ? (std::max)(1u, (height + 3) / 4) : height;
+            }
+
+            // DirectXTex images pointing into 'image.data', one per level
+            std::vector<DirectX::Image> Levels(const PreparedImage& image)
+            {
+                std::vector<DirectX::Image> levels;
+                const DXGI_FORMAT format = ToDxgi(image.format);
+                uint32_t w = image.width, h = image.height;
+                size_t offset = 0;
+                for (uint32_t mip = 0; mip < image.mipLevels; ++mip)
+                {
+                    size_t pitch = 0, rows = 0;
+                    LevelLayout(image.format, w, h, pitch, rows);
+                    if (offset + pitch * rows > image.data.size()) return {};
+                    DirectX::Image level{};
+                    level.width = w;
+                    level.height = h;
+                    level.format = format;
+                    level.rowPitch = pitch;
+                    level.slicePitch = pitch * rows;
+                    level.pixels = const_cast<uint8_t*>(image.data.data() + offset);
+                    levels.push_back(level);
+                    offset += pitch * rows;
+                    w = (std::max)(1u, w / 2);
+                    h = (std::max)(1u, h / 2);
+                }
+                return levels;
+            }
+
+            DirectX::TexMetadata Metadata(const PreparedImage& image)
+            {
+                DirectX::TexMetadata meta{};
+                meta.width = image.width;
+                meta.height = image.height;
+                meta.depth = 1;
+                meta.arraySize = 1;
+                meta.mipLevels = image.mipLevels;
+                meta.format = ToDxgi(image.format);
+                meta.dimension = DirectX::TEX_DIMENSION_TEXTURE2D;
+                return meta;
+            }
+
+            // a whole ScratchImage (2D, one slice) back into 'image'
+            bool TakeLevels(const DirectX::ScratchImage& scratch, PreparedImage& image)
+            {
+                const DirectX::TexMetadata& meta = scratch.GetMetadata();
+                RHI::TextureFormat format;
+                if (meta.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || meta.arraySize != 1 || meta.depth != 1 || meta.mipLevels == 0 ||
+                    !FromDxgi(meta.format, format))
+                    return false;
+                std::vector<uint8_t> data;
+                for (size_t mip = 0; mip < meta.mipLevels; ++mip)
+                {
+                    const DirectX::Image* level = scratch.GetImage(mip, 0, 0);
+                    if (!level || !level->pixels) return false;
+                    size_t pitch = 0, rows = 0;
+                    LevelLayout(format, static_cast<uint32_t>(level->width), static_cast<uint32_t>(level->height), pitch, rows);
+                    if (level->rowPitch != pitch) return false;                  // (never for these formats: the layouts agree)
+                    data.insert(data.end(), level->pixels, level->pixels + pitch * rows);
+                }
+                image.format = format;
+                image.width = static_cast<uint32_t>(meta.width);
+                image.height = static_cast<uint32_t>(meta.height);
+                image.mipLevels = static_cast<uint32_t>(meta.mipLevels);
+                image.data = std::move(data);
+                return true;
+            }
+        }
+
+        void SetDirectory(const std::string& directory)
+        {
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            g_Directory = directory;
+        }
+
+        std::string Directory()
+        {
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            return g_Directory;
+        }
+
+        void SetCompression(bool enabled)
+        {
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            g_Compression = enabled;
+        }
+
+        bool Compression()
+        {
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            return g_Compression;
+        }
+
+        std::string CookedFileFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips)
+        {
+            const std::string directory = Directory();
+            if (directory.empty() || source.empty()) return {};
+            std::error_code ec;
+            const fs::path path(source);
+            if (!fs::is_regular_file(path, ec)) return {};
+            const uintmax_t size = fs::file_size(path, ec);
+            if (ec) return {};
+            const auto changed = fs::last_write_time(path, ec);
+            if (ec) return {};
+            fs::path absolute = fs::absolute(path, ec);
+            if (ec) absolute = path;
+
+            const std::string key = absolute.lexically_normal().generic_string() + "|" + std::to_string(size) + "|" +
+                                    std::to_string(changed.time_since_epoch().count()) + "|" +
+                                    (colorSpace == TextureColorSpace::SRGB ? "srgb" : "linear") + "|" + std::to_string(maxSize) + "|" +
+                                    (mips ? "mips" : "one") + "|" + (Compression() ? "bc7" : "rgba8") + "|v" + std::to_string(kCookVersion);
+            char hash[17];
+            std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(Fnv1a(key)));
+            return (fs::path(directory) / (SafeStem(path) + "-" + hash + ".dds")).generic_string();
+        }
+
+        bool Read(const std::string& file, PreparedImage& image, std::string* error)
+        {
+            if (file.empty()) { Fail(error, "no cooked file"); return false; }
+            std::error_code ec;
+            if (!fs::is_regular_file(fs::path(file), ec)) { Fail(error, "no cooked copy yet"); return false; }
+            DirectX::TexMetadata meta{};
+            DirectX::ScratchImage scratch;
+            if (FAILED(DirectX::LoadFromDDSFile(fs::path(file).wstring().c_str(), DirectX::DDS_FLAGS_NONE, &meta, scratch)))
+            {
+                Fail(error, "the cooked copy '" + file + "' could not be read");
+                return false;
+            }
+            PreparedImage read = image;
+            if (!TakeLevels(scratch, read)) { Fail(error, "the cooked copy '" + file + "' is not a texture this engine cooks"); return false; }
+            image = std::move(read);
+            image.fromCache = true;
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            ++g_Stats.read;
+            return true;
+        }
+
+        bool Write(const std::string& file, const PreparedImage& image, std::string* error)
+        {
+            if (file.empty() || !image.ok()) { Fail(error, "nothing to write"); return false; }
+            const std::vector<DirectX::Image> levels = Levels(image);
+            if (levels.empty() || ToDxgi(image.format) == DXGI_FORMAT_UNKNOWN) { Fail(error, "the image cannot be stored as a cooked copy"); return false; }
+
+            std::error_code ec;
+            const fs::path target(file);
+            fs::create_directories(target.parent_path(), ec);
+            fs::path temporary = target;
+            temporary += ".tmp";
+            if (FAILED(DirectX::SaveToDDSFile(levels.data(), levels.size(), Metadata(image), DirectX::DDS_FLAGS_NONE, temporary.wstring().c_str())))
+            {
+                fs::remove(temporary, ec);
+                Fail(error, "the cooked copy '" + file + "' could not be written");
+                return false;
+            }
+            fs::rename(temporary, target, ec);
+            if (ec)
+            {
+                fs::remove(temporary, ec);
+                Fail(error, "the cooked copy '" + file + "' could not be put in place");
+                return false;
+            }
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            ++g_Stats.written;
+            return true;
+        }
+
+        bool CompressBC7(PreparedImage& image, void* d3d11Device, std::string* error)
+        {
+            const bool srgb = image.format == RHI::TextureFormat::RGBA8_SRGB;
+            if (!image.ok() || (image.format != RHI::TextureFormat::RGBA8_UNORM && !srgb)) { Fail(error, "only RGBA8 images are compressed"); return false; }
+            if (image.width % 4 != 0 || image.height % 4 != 0) { Fail(error, "its sides are not multiples of 4"); return false; }
+            const std::vector<DirectX::Image> levels = Levels(image);
+            if (levels.empty()) { Fail(error, "the image's levels do not add up"); return false; }
+
+            const auto start = std::chrono::steady_clock::now();
+            const DXGI_FORMAT target = srgb ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
+            DirectX::ScratchImage compressed;
+            HRESULT hr = E_FAIL;
+            bool onGpu = false;
+            if (d3d11Device)
+            {
+                hr = DirectX::Compress(static_cast<ID3D11Device*>(d3d11Device), levels.data(), levels.size(), Metadata(image), target,
+                                       DirectX::TEX_COMPRESS_BC7_QUICK, 1.0f, compressed);
+                onGpu = SUCCEEDED(hr);
+                if (!onGpu) { std::lock_guard<std::mutex> lock(g_Mutex); g_Stats.gpuError = static_cast<long>(hr); }
+            }
+            if (FAILED(hr))                                           // no device, or its encoder failed: the CPU's
+                hr = DirectX::Compress(levels.data(), levels.size(), Metadata(image), target, DirectX::TEX_COMPRESS_BC7_QUICK,
+                                       DirectX::TEX_THRESHOLD_DEFAULT, compressed);
+            if (FAILED(hr)) { Fail(error, "BC7 compression failed"); return false; }
+
+            PreparedImage result = image;
+            if (!TakeLevels(compressed, result)) { Fail(error, "the compressed levels are not what was asked for"); return false; }
+            image = std::move(result);
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            ++g_Stats.compressed;
+            if (onGpu) ++g_Stats.onGpu;
+            g_Stats.compressSeconds += seconds;
+            return true;
+        }
+
+        Stats GetStats()
+        {
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            return g_Stats;
+        }
+
+        void ResetStats()
+        {
+            std::lock_guard<std::mutex> lock(g_Mutex);
+            g_Stats = Stats();
+        }
+    }
+}

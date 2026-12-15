@@ -14,6 +14,9 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
+#include "resources/texture/TextureCache.h"
+#include "resources/texture/ImageLoader.h"
+#include "RHI/GraphicsTypes.h"
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -140,7 +143,35 @@ static void CheckModel(ModelLoader& loader, const char* relativePath, bool expec
     for (const std::string& w : asset->warnings) std::printf("      warning: %s\n", w.c_str());
 }
 
-int main()
+// "model_loader_tests <model> [cache folder]": how long one model takes, without the cooked texture cache, then with it twice
+// (the first fills it, the second reads it). For measuring by hand; ctest runs it with no arguments.
+static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& path, const std::string& cache)
+{
+    auto run = [&](const char* label)
+    {
+        ModelLoader loader(device);                       // a fresh loader: nothing kept from the run before
+        TextureCache::ResetStats();
+        auto asset = loader.LoadModel(path);
+        if (!asset) { std::printf("%-22s failed: %s\n", label, loader.GetLastError().c_str()); return; }
+        const ModelAsset::LoadTimes& t = asset->loadTimes;
+        const TextureCache::Stats s = TextureCache::GetStats();
+        size_t gpuBytes = 0;
+        for (const auto& material : asset->materials)
+            for (int slot = 0; slot < static_cast<int>(TextureSlot::Count); ++slot)
+                if (auto texture = material->GetTexture(static_cast<TextureSlot>(slot))) gpuBytes += texture->GetMemoryUsage();
+        std::printf("%-22s total %6.2f s  read %5.2f  textures %6.2f (%u)  build %5.2f   cache: read %u, written %u, compressed %u (GPU %u, error %08lx) in %.2f s   texture memory %.0f MB\n",
+                    label, t.total, t.read, t.textures, t.textureCount, t.build, s.read, s.written, s.compressed, s.onGpu, static_cast<unsigned long>(s.gpuError), s.compressSeconds,
+                    gpuBytes / (1024.0 * 1024.0));
+    };
+    TextureCache::SetDirectory("");
+    run("no cache:");
+    TextureCache::SetDirectory(cache);
+    run("cache, first time:");
+    run("cache, again:");
+    return 0;
+}
+
+int main(int argc, char** argv)
 {
     WNDCLASSA wc = {}; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(nullptr); wc.lpszClassName = "model_loader_tests";
     RegisterClassA(&wc);
@@ -154,6 +185,32 @@ int main()
         return 0;
     }
     g_device = device;
+    if (argc >= 2)
+        return TimeModel(device, argv[1], argc >= 3 ? argv[2] : (std::filesystem::temp_directory_path() / "dxengine_texture_cache").generic_string());
+
+    // a BC7 texture with every level uploads (rows of 4x4 blocks, down to 1x1 levels that are still one block), compressed on the GPU,
+    // and the device counts its memory
+    {
+        PreparedImage image;
+        image.name = "bc7 check";
+        image.colorSpace = TextureColorSpace::SRGB;
+        image.format = RHI::TextureFormat::RGBA8_SRGB;
+        image.width = image.height = 64;
+        image.mipLevels = 7;
+        for (uint32_t s = 64; s >= 1; s /= 2) image.data.resize(image.data.size() + size_t(s) * s * 4, 200);
+        TextureCache::ResetStats();
+        CHECK(TextureCache::CompressBC7(image, device->GetnativeDevice()));
+        CHECK(image.format == RHI::TextureFormat::BC7_SRGB && TextureCache::GetStats().onGpu == 1);
+        const size_t before = device->GetMemoryStats().textureMemory;
+        auto texture = ImageLoader::CreatePrepared(*device, image);
+        CHECK(texture != nullptr);
+        if (texture)
+        {
+            CHECK(texture->GetMemoryUsage() == 343u * 16u);                // 256 + 64 + 16 + 4 + 1 + 1 + 1 blocks
+            CHECK(device->GetMemoryStats().textureMemory == before + texture->GetMemoryUsage());
+        }
+        CHECK(image.data.empty());                                          // released once uploaded
+    }
 
     ModelLoader loader(device);
     std::printf("models in %s/models:\n", DX_ASSETS_DIR);

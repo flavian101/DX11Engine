@@ -14,7 +14,11 @@ namespace DXEngine::RHI
             ID3D11Texture2D* existingTexture,
             ID3D11RenderTargetView* existingRTV,
             const TextureDesc& desc);
-        ~D3D11Texture() override = default;
+        ~D3D11Texture() override;
+
+        // Every live texture's memory and count, for the device's memory statistics (GPU memory the textures take, estimated).
+        static size_t LiveBytes();
+        static uint32_t LiveCount();
 
         // IGraphicsResource
         const std::string& GetDebugName() const override { return m_DebugName; }
@@ -51,6 +55,7 @@ namespace DXEngine::RHI
         ID3D11DepthStencilView* GetDSV() const { return m_DSV.Get(); }
 
     private:
+        size_t m_CountedBytes = 0;                   // what this texture added to LiveBytes
         bool CreateTexture2D(const TextureDesc& desc);
         bool CreateTexture3D(const TextureDesc& desc);
         bool CreateViews(const TextureDesc& desc, DXGI_FORMAT format);

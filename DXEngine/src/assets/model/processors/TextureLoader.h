@@ -5,6 +5,9 @@
 #include <unordered_map>
 #include <assimp/scene.h>
 #include "resources/material/MaterialSlots.h"   // TextureColorSpace
+#include "resources/texture/PreparedImage.h"
+#include <functional>
+#include <vector>
 
 namespace DXEngine
 {
@@ -31,6 +34,18 @@ namespace DXEngine
 		void SetMaxSize(uint32_t maxSize) { m_MaxSize = maxSize; }
 
 
+		// ---- loading a model's textures side by side
+		// While recording, LoadTexture only notes which file is wanted, in which colour space, and returns null: a dry run of the
+		// materials gives the list. Prefetch then makes them ready at once (cached copies read, or files decoded and mipped, on the
+		// job system's threads) and uploads them on this thread; the real LoadTexture calls find them loaded. The prefetched
+		// textures are held until ReleasePrefetched (the cache itself keeps only weak references). Embedded images are not prefetched.
+		struct Request { std::string path; TextureColorSpace colorSpace = TextureColorSpace::Linear; };
+		void BeginRecording();
+		std::vector<Request> EndRecording();
+		// 'label' names the load in LoadProgress reports ("loading the textures of ship.gltf"). Returns how many were loaded.
+		size_t Prefetch(const std::vector<Request>& requests, const std::string& label = {});
+		void ReleasePrefetched() { m_Held.clear(); }
+
 		// Texture type utilities
 		std::string GetTextureTypeName(aiTextureType type) const;
 		// Decided from the FILE NAME (an RHI texture does not remember where it came from).
@@ -46,7 +61,14 @@ namespace DXEngine
 		void ResetStats() { m_TexturesLoaded = 0; }
 
 	private:
+		std::string CacheKey(const std::string& filepath, TextureColorSpace colorSpace) const;
+		static PreparedImage Prepare(const std::string& filepath, TextureColorSpace colorSpace, uint32_t maxSize);   // any thread
+		std::shared_ptr<RHI::ITexture> Upload(const std::string& cacheKey, const std::string& filepath, PreparedImage& image);
+
 		std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+		bool                                         m_Recording = false;
+		std::vector<Request>                         m_Recorded;
+		std::vector<std::shared_ptr<RHI::ITexture>>  m_Held;
 		std::unordered_map<std::string, std::weak_ptr<RHI::ITexture>> m_TextureCache;
 		const aiScene* m_CurrentScene = nullptr;
 		bool   m_CachingEnabled = true;

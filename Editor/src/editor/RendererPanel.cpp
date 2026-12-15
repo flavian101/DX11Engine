@@ -13,6 +13,7 @@
 #include "scene/Scene.h"
 #include <filesystem>
 #include "resources/texture/ImageDecode.h"
+#include "resources/texture/TextureCache.h"
 #include "assets/AssetNames.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -561,6 +562,22 @@ namespace DXEngine
                 Warn("Lights dropped", st.lightsDropped);
                 Warn("Cluster pairs dropped", st.clusterDropped);
                 Warn("Shadow lights dropped", st.shadowLightsDropped);
+                PropertyGrid::End();
+            }
+            if (PropertyGrid::Section("Memory and loading") && PropertyGrid::Begin("memory"))
+            {
+                if (const std::shared_ptr<RHI::IGraphicsDevice> device = Renderer::PrimaryDevice())
+                {
+                    const RHI::IGraphicsDevice::MemoryStats memory = device->GetMemoryStats();
+                    PropertyGrid::Text("Textures", "%u, %.0f MB", memory.textureCount, memory.textureMemory / (1024.0 * 1024.0));
+                }
+                // the cooked texture cache, this run: a first load cooks (compresses on the GPU), later ones read
+                const TextureCache::Stats cache = TextureCache::GetStats();
+                PropertyGrid::Text("Texture cache", "%u read, %u cooked", cache.read, cache.written);
+                if (cache.compressed)
+                    PropertyGrid::Text("Compressed", "%u to BC7 (%u on the GPU) in %.1f s", cache.compressed, cache.onGpu, cache.compressSeconds);
+                const std::string folder = TextureCache::Directory();
+                PropertyGrid::Text("Cache folder", "%s", folder.empty() ? "(off)" : folder.c_str());
                 PropertyGrid::End();
             }
             if (PropertyGrid::Section("GPU time", false))

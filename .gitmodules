@@ -17,3 +17,6 @@
 [submodule "DXEngine/vendor/tinyexr"]
 	path = DXEngine/vendor/tinyexr
 	url = https://github.com/syoyo/tinyexr.git
+[submodule "DXEngine/vendor/DirectXTex"]
+	path = DXEngine/vendor/DirectXTex
+	url = https://github.com/microsoft/DirectXTex.git

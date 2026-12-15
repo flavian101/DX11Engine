@@ -74,8 +74,13 @@ namespace DXEngine
         DirectX::XMFLOAT3 lo, hi;                              // the size: a model at the wrong scale shows at once
         if (asset->ComputeBounds(lo, hi))
             summary += ", " + FormatSize(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z);
-        char time[32];
-        snprintf(time, sizeof(time), " in %.0f ms", ms);
+        char time[160];
+        const ModelAsset::LoadTimes& t = asset->loadTimes;
+        if (t.total > 0.0)                                     // where the time went: reading, textures, building
+            snprintf(time, sizeof(time), " in %.0f ms (read %.0f, %u textures %.0f, build %.0f)", ms, t.read * 1000.0,
+                     t.textureCount, t.textures * 1000.0, t.build * 1000.0);
+        else
+            snprintf(time, sizeof(time), " in %.0f ms", ms);
         result.message = summary + time;
         log.Info(result.message);
         for (const std::string& w : asset->warnings)

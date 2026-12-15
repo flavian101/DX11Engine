@@ -108,6 +108,8 @@ dx_add_test(rhi/rhi_tests)                      # RHI rules that need no device 
 dx_add_test(resources/material_tests)           # texture slot table, Material's derived texture mask, colour-space aware mips; reads the HLSL (SHADER_DIR)
 dx_add_test(resources/mesh_optimizer_tests)     # the wrapper around meshoptimizer, against the real library
 dx_add_test(resources/image_decode_tests)       # image files -> 8-bit pixels (stb_image, Radiance HDR, OpenEXR through tinyexr)
+dx_add_test(resources/texture_cache_tests)      # cooked textures: decoded once, read back after; names change with the file and the settings; BC7 (CPU)
+dx_add_test(core/job_system_tests)              # the worker pool: every index once, pools of any size, nested ParallelFor, Submit
 
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select
 dx_add_test(editor/undo_history_tests EDITOR)   # undo / redo: scene states, selection by id, limits, refusing what cannot be written back

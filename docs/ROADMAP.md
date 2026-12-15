@@ -785,9 +785,33 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
   * Tests: `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
     on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),
     `editor_ui_tests` "measure: points, snapping, keys, grid, size".
-* **C. Fast loading**: a cooked cache in `<project>/.cache/` (binary meshes, BC-compressed DDS textures via DirectXTex), a job system,
-  parallel loading with a progress bar. Measured before: `ship.dxscene` takes about 80 s to open (Debug) and 2.4 GB, almost all of it the
-  4K textures decoded, mipmapped and uploaded uncompressed on the main thread.
+* **C. Fast loading** (done). Measured before: `ship.dxscene` took about 80 s to open (Debug) and 2.4 GB, almost all of it the 4K
+  textures decoded, mipmapped and uploaded uncompressed on the main thread, one after another. Changed:
+  * *A cooked texture cache* (`TextureCache`, in `<working folder>/.cache/textures`, set by `Application`). A texture is decoded, capped,
+    mipped and compressed once and kept as a DDS file whose name hashes everything the result depends on (the source's path, size and
+    time of change, colour space, size cap, mips, the cook version), so a changed file or setting is cooked again and nothing is read
+    stale. DDS files and BC7 compression come from **DirectXTex** (`DXEngine/vendor/DirectXTex`, submodule at `dec2026`, MIT), with
+    its GPU encoder in quick mode (BC7 mode 6; the default mode was 10 times slower). Colours are `BC7_SRGB`, normal and data maps
+    `BC7_UNORM` (not BC5 as planned: the same one byte a pixel, and the shaders read the maps unchanged). An image whose sides are not
+    multiples of 4 is kept as RGBA8, because D3D11 refuses it compressed. The D3D11 upload now lays compressed levels out in 4x4 blocks.
+  * *A job system* (`core/JobSystem`: a worker pool, `Submit` and `ParallelFor`). `ImageLoader` is split into `PrepareTexture2D` (any
+    thread: the cooked copy, or the file decoded and mipped) and `CreatePrepared` (the device's thread: GPU compression, the cooked copy
+    written, the upload). The model loader makes a dry run of a model's materials to learn which textures they want, then
+    `TextureLoader::Prefetch` prepares them on the workers while the main thread compresses and uploads each as soon as it is ready.
+  * *Progress*: loads report through `LoadProgress`; the app writes it in the window's title ("loading the textures of
+    ship_pinnace_4k.gltf (5 of 21)") and keeps the window answering Windows, so it is never marked "Not responding". (Not a progress
+    bar drawn in the window: a scene is opened from inside an ImGui frame, where no other frame can be drawn.)
+  * *Numbers*: the import report gives the time of each step (read, textures, build); the Statistics panel shows the texture memory
+    (`D3D11Texture` counts what is alive), what the cache read and cooked, and the compression time; opening a scene logs its time.
+  * Measured on `ship_pinnace_4k.gltf` (21 textures at 4K, Debug, `model_loader_tests <model> [cache folder]`): without the cache
+    10.4 s (the decoding now side by side) and 2389 MB of textures; the first load with the cache 51 s (the GPU compression, once);
+    after that 3.3 s (textures 0.5 s) and 597 MB. In the editor, `ship.dxscene` opens with its models loaded about 15 s after start
+    (was about 80 s for the open alone), and the editor process uses about 0.9 GB instead of 2.4 GB.
+  * Not done: a cooked mesh file. Reading and building the ship's meshes with assimp takes 2.7 s of the 3.3 s; a binary mesh cache
+    would save most of that and is the next step here.
+  * Tests: `job_system_tests`; `texture_cache_tests` (cooked once, read back the same, new names for a changed file or setting, BC7
+    sizes, RGBA8 for odd sizes, a broken cooked file ignored); `model_loader_tests` (a BC7 texture with every level uploads and is
+    counted).
 * **D. Mesh LOD**: levels made with `meshopt_simplify` (or the file's own `_LODn` meshes) sharing one vertex buffer, picked by screen size
   in `SceneExtraction`, shadows one level coarser, foliage too; LOD bias, freeze and colour-by-LOD tools.
 * **E. Cameras and the game**: a `CameraComponent` that Play looks through; `Game.exe` reads `game.json` and plays an editor scene; built-in

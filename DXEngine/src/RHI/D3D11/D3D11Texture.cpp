@@ -1,9 +1,22 @@
 #include "dxpch.h"
 #include "D3D11Texture.h"
+#include <atomic>
 
 
 namespace DXEngine::RHI
 {
+    namespace
+    {
+        std::atomic<size_t>   g_LiveBytes{ 0 };
+        std::atomic<uint32_t> g_LiveCount{ 0 };
+    }
+    size_t D3D11Texture::LiveBytes() { return g_LiveBytes.load(); }
+    uint32_t D3D11Texture::LiveCount() { return g_LiveCount.load(); }
+    D3D11Texture::~D3D11Texture()
+    {
+        g_LiveBytes -= m_CountedBytes;
+        if (m_CountedBytes) --g_LiveCount;
+    }
 	static bool IsDepthFormat(TextureFormat format) {
 		return format == TextureFormat::D24_UNORM_S8_UINT ||
 			format == TextureFormat::D32_FLOAT ||
@@ -35,6 +48,7 @@ namespace DXEngine::RHI
 		case TextureFormat::BC5_UNORM: return DXGI_FORMAT_BC5_UNORM;
 		case TextureFormat::BC6H_UFLOAT: return DXGI_FORMAT_BC6H_UF16;
 		case TextureFormat::BC7_UNORM: return DXGI_FORMAT_BC7_UNORM;
+		case TextureFormat::BC7_SRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
 		default: return DXGI_FORMAT_R8G8B8A8_UNORM;
 		}
 	}
@@ -88,6 +102,7 @@ namespace DXEngine::RHI
 		case TextureFormat::R11G11B10_FLOAT:    return 4;
 		case TextureFormat::BC6H_UFLOAT:        return 16; // Compressed: 16 bytes per 4x4 block
 		case TextureFormat::BC7_UNORM:          return 16; // Compressed: 16 bytes per 4x4 block
+		case TextureFormat::BC7_SRGB:           return 16;
 		case TextureFormat::BC1_UNORM:          return 8;  // Compressed: 8 bytes per 4x4 block
 		case TextureFormat::BC3_UNORM:          return 16;  // Compressed: 16 bytes per 4x4 block
 		case TextureFormat::BC5_UNORM:          return 16;  // Compressed: 16 bytes per 4x4 block
@@ -101,7 +116,8 @@ namespace DXEngine::RHI
             format == TextureFormat::BC3_UNORM ||
             format == TextureFormat::BC5_UNORM ||
             format == TextureFormat::BC6H_UFLOAT ||
-            format == TextureFormat::BC7_UNORM;
+            format == TextureFormat::BC7_UNORM ||
+            format == TextureFormat::BC7_SRGB;
     }
 
     D3D11Texture::D3D11Texture(ID3D11Device* device, const TextureDesc& desc)
@@ -139,6 +155,9 @@ namespace DXEngine::RHI
         if (!desc.debugName.empty()) {
             SetDebugName(desc.debugName);
         }
+        m_CountedBytes = (std::max)(GetMemoryUsage(), static_cast<size_t>(1));     // (counted once it exists: a failed one throws before)
+        g_LiveBytes += m_CountedBytes;
+        ++g_LiveCount;
     }
 
     D3D11Texture::D3D11Texture(ID3D11Device* device, ID3D11Texture2D* existingTexture, ID3D11RenderTargetView* existingRTV, const TextureDesc& desc)
@@ -217,7 +236,8 @@ namespace DXEngine::RHI
             uint32_t numSubresources = texDesc.ArraySize * texDesc.MipLevels;
             initDataArray.resize(numSubresources);
 
-            uint32_t bytesPerPixel = GetBytesPerPixel(desc.format);
+            uint32_t bytesPerPixel = GetBytesPerPixel(desc.format);     // (a compressed format: bytes per 4x4 block)
+            const bool compressed = IsCompressedFormat(desc.format);
             const uint8_t* srcData = static_cast<const uint8_t*>(desc.initialData);
             size_t offset = 0;
 
@@ -228,11 +248,14 @@ namespace DXEngine::RHI
                 for (uint32_t mip = 0; mip < texDesc.MipLevels; ++mip) {
                     uint32_t subresourceIndex = mip + arraySlice * texDesc.MipLevels;
 
+                    // a compressed level is rows of 4x4 blocks: a row is one block high, a 2x2 or 1x1 level is still one block
+                    const uint32_t rows  = compressed ? (std::max)(1u, (height + 3) / 4) : height;
+                    const uint32_t pitch = compressed ? (std::max)(1u, (width + 3) / 4) * bytesPerPixel : width * bytesPerPixel;
                     initDataArray[subresourceIndex].pSysMem = srcData + offset;
-                    initDataArray[subresourceIndex].SysMemPitch = width * bytesPerPixel;
+                    initDataArray[subresourceIndex].SysMemPitch = pitch;
                     initDataArray[subresourceIndex].SysMemSlicePitch = 0;
 
-                    offset += width * height * bytesPerPixel;
+                    offset += static_cast<size_t>(pitch) * rows;
 
                     // Calculate next mip dimensions
                     width = std::max(1u, width / 2);
@@ -401,6 +424,7 @@ namespace DXEngine::RHI
         case TextureFormat::BC5_UNORM:
         case TextureFormat::BC6H_UFLOAT:
         case TextureFormat::BC7_UNORM:
+        case TextureFormat::BC7_SRGB:
             bytesPerBlock = 16;
             break;
         default:

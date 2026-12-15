@@ -1,0 +1,60 @@
+#pragma once
+// ============================================================================
+// TextureCache: cooked copies of image files, so a texture is decoded, mipped and compressed once, not on every load.
+//
+// A cooked copy is a DDS file in the cache folder (the app sets it: the editor uses "<project>/.cache/textures"). Its name
+// carries a hash of everything the result depends on: the source's full path, its size and time of change, the colour space,
+// the size cap, whether it has mips, and kCookVersion. A changed source or setting therefore simply finds no copy and cooks a new
+// one; nothing is ever read stale. (Copies of old versions stay until the folder is emptied.)
+//
+// What is stored: BC7 (sRGB for colours) when compression is on and the image's sides are multiples of 4, which D3D11 needs for
+// a compressed texture; otherwise the RGBA8 levels, which still saves decoding and building the mips. BC7 is used for normal and
+// data maps too: one byte a pixel like BC5, every channel kept, and the shaders read them unchanged.
+// ============================================================================
+#include "PreparedImage.h"
+#include <cstdint>
+#include <string>
+
+namespace DXEngine
+{
+    namespace TextureCache
+    {
+        constexpr uint32_t kCookVersion = 1;     // raise it when what a cooked file holds changes
+
+        // "" turns the cache off (the default). The folder is made when the first copy is written.
+        void SetDirectory(const std::string& directory);
+        std::string Directory();
+
+        // BC7 for cooked copies (on by default). Off: cooked copies keep RGBA8.
+        void SetCompression(bool enabled);
+        bool Compression();
+
+        // Where the cooked copy of 'source' would be. "" when the cache is off or 'source' is not a readable file.
+        std::string CookedFileFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips);
+
+        // Reads a cooked copy into 'image' (format, size, levels, data; the name and colour space are left alone). False when it is
+        // missing or unreadable (then 'image' is unchanged).
+        bool Read(const std::string& file, PreparedImage& image, std::string* error = nullptr);
+
+        // Writes 'image' as a cooked copy (to a temporary name first, so a half-written file is never read).
+        bool Write(const std::string& file, const PreparedImage& image, std::string* error = nullptr);
+
+        // RGBA8 levels -> BC7. 'd3d11Device' (an ID3D11Device*): its GPU encoder, which must run on the thread that owns the
+        // device's immediate context; null: the CPU encoder (much slower: small images, tests). False leaves 'image' as it was:
+        // also when its sides are not multiples of 4.
+        bool CompressBC7(PreparedImage& image, void* d3d11Device, std::string* error = nullptr);
+
+        // What this run did, for the Statistics panel and the import report.
+        struct Stats
+        {
+            uint32_t read = 0;            // cooked copies used
+            uint32_t written = 0;         // cooked copies made
+            uint32_t compressed = 0;      // images compressed to BC7
+            uint32_t onGpu = 0;           // of those, by the GPU encoder
+            long     gpuError = 0;        // the last HRESULT of a GPU encoder that failed (0: none did)
+            double   compressSeconds = 0; // time spent compressing
+        };
+        Stats GetStats();
+        void ResetStats();
+    }
+}

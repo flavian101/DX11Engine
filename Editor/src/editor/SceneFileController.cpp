@@ -5,6 +5,8 @@
 #include "scene/TransformSystem.h"
 #include <set>
 #include "imgui.h"
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 
 namespace DXEngine
@@ -161,6 +163,7 @@ namespace DXEngine
     bool SceneFileController::ReadFrom(EditorContext& ctx, const std::string& path)
     {
         if (!m_Hooks.makeBridge) return false;
+        const auto started = std::chrono::steady_clock::now();
         std::string text;
         const SceneIO::IoResult io = SceneIO::ReadTextFile(path, text);
         if (!io.ok) { Report("open failed: " + io.error, true); return false; }
@@ -183,7 +186,9 @@ namespace DXEngine
         TransformSystem::Update(*ctx.scene);                                            // world matrices are not saved
         m_Path = path;
         RememberBaseline(ctx);                                                          // what a save would write now
-        Report("opened '" + path + "': " + std::to_string(r.entities) + " entities" +
+        char took[32];
+        std::snprintf(took, sizeof(took), " in %.1f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+        Report("opened '" + path + "': " + std::to_string(r.entities) + " entities" + took +
                (r.warnings.empty() ? std::string() : ", " + std::to_string(r.warnings.size()) + " warning" + (r.warnings.size() == 1 ? "" : "s")), false);
         Replaced();
         PathChanged();

@@ -18,6 +18,16 @@ set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
 set(MESHOPT_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DXENGINE_VENDOR_DIR}/meshoptimizer)
 
+# ---- DirectXTex (microsoft/DirectXTex, MIT): DDS files and BC compression for the cooked texture cache -----------------
+# Only the library. BUILD_DX11 keeps its GPU BC6H / BC7 encoder (its shaders are compiled with the SDK's fxc); the CPU
+# encoders are run from the engine's own job system, so OpenMP is not used.
+set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
+set(BUILD_DX11 ON CACHE BOOL "" FORCE)
+set(BUILD_DX12 OFF CACHE BOOL "" FORCE)
+set(BC_USE_OPENMP OFF CACHE BOOL "" FORCE)
+add_subdirectory(${DXENGINE_VENDOR_DIR}/DirectXTex)
+
 # ---- Dear ImGui, DOCKING branch ----------------------------------------------------------------------------------------
 # (the submodule follows the 'docking' branch of the fork, see .gitmodules)
 #
@@ -58,7 +68,7 @@ target_include_directories(dx_vendor_headers INTERFACE
 )
 
 # Keep the third-party targets together in the Visual Studio solution
-foreach(vendor_target assimp zlibstatic meshoptimizer ImGui ImGuizmo)
+foreach(vendor_target assimp zlibstatic meshoptimizer DirectXTex ImGui ImGuizmo)
     if(TARGET ${vendor_target})
         set_target_properties(${vendor_target} PROPERTIES FOLDER "ThirdParty")
     endif()

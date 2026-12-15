@@ -4,6 +4,7 @@
 #include "ImageMips.h"
 
 #include "ImageDecode.h"       // the decoding (stb_image, Radiance HDR, OpenEXR) lives there, away from the GPU
+#include "TextureCache.h"
 
 #include <algorithm>
 #include <vector>
@@ -59,18 +60,77 @@ namespace DXEngine
         }
     }
 
+    PreparedImage ImageLoader::PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize)
+    {
+        PreparedImage prepared;
+        prepared.name = path;
+        prepared.colorSpace = colorSpace;
+        prepared.cookedFile = TextureCache::CookedFileFor(path, colorSpace, maxSize, generateMipChain);
+        if (!prepared.cookedFile.empty() && TextureCache::Read(prepared.cookedFile, prepared))
+            return prepared;                                            // cooked before: nothing to decode
+
+        try
+        {
+            ImageDecode::Image image = ImageDecode::DecodeFile(path, colorSpace);
+            if (!image.ok())
+            {
+                prepared.error = image.error.empty() ? "'" + path + "' could not be decoded" : image.error;
+                return prepared;
+            }
+            uint32_t width = static_cast<uint32_t>(image.width), height = static_cast<uint32_t>(image.height);
+            ImageMips::ShrinkToFit(image.rgba, width, height, maxSize, colorSpace);
+            prepared.format = FormatFor(colorSpace);
+            prepared.width = width;
+            prepared.height = height;
+            prepared.mipLevels = generateMipChain ? ImageMips::AppendMipChain(image.rgba, width, height, colorSpace) : 1;
+            prepared.data = std::move(image.rgba);
+        }
+        catch (const std::exception& e)                                 // (out of memory on a huge image, say: a job must not throw)
+        {
+            prepared.error = "'" + path + "': " + e.what();
+        }
+        return prepared;
+    }
+
+    std::shared_ptr<RHI::ITexture> ImageLoader::CreatePrepared(RHI::IGraphicsDevice& device, PreparedImage& image)
+    {
+        if (!image.ok())
+        {
+            Log(image.error.empty() ? "no image for '" + image.name + "'" : image.error);
+            return nullptr;
+        }
+        if (!image.fromCache && !image.cookedFile.empty())
+        {
+            // the first time: compressed on the GPU (when it can be), then kept, so the next load only reads it
+            void* native = device.GetAPI() == RHI::GraphicsAPI::DirectX11 ? device.GetnativeDevice() : nullptr;
+            if (TextureCache::Compression() && native)
+                TextureCache::CompressBC7(image, native);              // false: it stays RGBA8 (sides not multiples of 4)
+            std::string error;
+            if (!TextureCache::Write(image.cookedFile, image, &error))
+                Log(error);
+        }
+
+        RHI::TextureDesc desc;
+        desc.type        = RHI::TextureType::Texture2D;
+        desc.format      = image.format;
+        desc.width       = image.width;
+        desc.height      = image.height;
+        desc.mipLevels   = image.mipLevels;
+        desc.initialData = image.data.data();
+        desc.debugName   = image.name;
+        auto texture = CreateTexture(device, desc);
+        image.data.clear();                                             // the GPU has it now
+        image.data.shrink_to_fit();
+        return texture;
+    }
+
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadTexture2D(RHI::IGraphicsDevice& device,
                                                               const std::string& path,
                                                               TextureColorSpace colorSpace,
                                                               bool generateMipChain, uint32_t maxSize)
     {
-        ImageDecode::Image image = ImageDecode::DecodeFile(path, colorSpace);
-        if (!image.ok())
-        {
-            Log(image.error);
-            return nullptr;
-        }
-        return CreateFromRGBA8(device, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), path, colorSpace, generateMipChain, maxSize);
+        PreparedImage image = PrepareTexture2D(path, colorSpace, generateMipChain, maxSize);
+        return CreatePrepared(device, image);
     }
 
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadTexture2DFromMemory(RHI::IGraphicsDevice& device,

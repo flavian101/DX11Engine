@@ -269,6 +269,8 @@ namespace DXEngine::RHI
 				// approximation
 			}
 		}
+		m_MemoryStats.textureMemory = D3D11Texture::LiveBytes();
+		m_MemoryStats.textureCount = D3D11Texture::LiveCount();
 		return m_MemoryStats;
 	}
 

@@ -52,6 +52,16 @@ namespace DXEngine
         // skeleton, ...). The editor shows them: an import that quietly drops things is worse than one that says so.
         std::vector<std::string> warnings;
 
+        // How long the import took, in seconds (0 for an asset made in code). For the import report.
+        struct LoadTimes
+        {
+            double read = 0;              // the file parsed (assimp)
+            double textures = 0;          // the textures made ready and uploaded (side by side, see TextureLoader::Prefetch)
+            double build = 0;             // meshes, materials, skeleton, animations
+            double total = 0;
+            uint32_t textureCount = 0;    // textures loaded for it
+        } loadTimes;
+
         // ---- building (the importer, tests)
         // 'local' is the node's transform relative to its parent, in the engine's row-vector convention.
         uint32_t AddNode(const std::string& nodeName, int parent, const DirectX::XMFLOAT4X4& local);

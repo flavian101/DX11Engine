@@ -2,6 +2,10 @@
 #include "Application.h"
 #include "events/Event.h"
 #include "input/Input.h"
+#include "core/LoadProgress.h"
+#include "resources/texture/TextureCache.h"
+#include <chrono>
+#include <filesystem>
 #include <stdexcept>
 
 namespace DXEngine {
@@ -24,10 +28,31 @@ namespace DXEngine {
 		m_Renderer = std::make_unique<Renderer>();
 		if (!m_Renderer->Init(m_Window->GetHwnd(), m_Window->GetWidth(), m_Window->GetHeight()))
 			throw std::runtime_error("The renderer could not be initialised (see the debugger output). A DirectX 11 capable GPU is required.");
+
+		// Textures are cooked once into the working folder's cache (TextureCache), and a long load shows how far it has got.
+		std::error_code ec;
+		TextureCache::SetDirectory((std::filesystem::current_path(ec) / ".cache" / "textures").generic_string());
+		HWND hwnd = m_Window->GetHwnd();
+		LoadProgress::SetListener([hwnd, shown = std::chrono::steady_clock::time_point()](const std::string& what, size_t done, size_t total) mutable
+		{
+			if (what.empty() && total == 0) { SetWindowTextW(hwnd, L"DXEngine"); return; }      // finished
+			const auto now = std::chrono::steady_clock::now();
+			if (done != 0 && done != total && now - shown < std::chrono::milliseconds(100)) return;   // at most ten a second
+			shown = now;
+			std::string title = "DXEngine - " + what;
+			if (total > 1) title += " (" + std::to_string(done) + " of " + std::to_string(total) + ")";
+			SetWindowTextA(hwnd, title.c_str());
+			// Windows marks a window "Not responding" when its thread has not looked at its messages for 5 s. Looking (not taking:
+			// nothing is handled in the middle of a load) is enough.
+			MSG msg;
+			PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+		});
 	}
 
 	Application::~Application()
 	{
+		LoadProgress::SetListener({});
+
 		// Layers own scenes (meshes, materials, textures) and the UI backend, which all hold device objects: they go
 		// before the renderer does. (They used to be deleted by the member destructors AFTER Renderer::Shutdown.)
 		m_LayerStack.Clear();

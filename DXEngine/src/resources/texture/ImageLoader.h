@@ -1,6 +1,7 @@
 #pragma once
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/MaterialSlots.h"   // TextureColorSpace, TextureSlot
+#include "PreparedImage.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -33,6 +34,15 @@ namespace DXEngine
                                                             const std::string& path,
                                                             TextureColorSpace colorSpace,
                                                             bool generateMipChain = true, uint32_t maxSize = 0);
+
+        // LoadTexture2D in two halves, so many textures can be made ready at once:
+        //   PrepareTexture2D: no device, any thread. The cooked copy when the cache has one (TextureCache), otherwise the file
+        //                     decoded, capped to 'maxSize' and mipped. Never throws; a failure is in 'error'.
+        //   CreatePrepared:   the device's thread. An image not from the cache is compressed (GPU BC7, when the cache is on) and its
+        //                     cooked copy written; then it is uploaded. The image's pixels are released either way.
+        static PreparedImage PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace,
+                                              bool generateMipChain = true, uint32_t maxSize = 0);
+        static std::shared_ptr<RHI::ITexture> CreatePrepared(RHI::IGraphicsDevice& device, PreparedImage& image);
 
         // The colour space comes from the slot the texture is meant for: Diffuse -> sRGB, Normal -> linear, ...
         static std::shared_ptr<RHI::ITexture> LoadForSlot(RHI::IGraphicsDevice& device, const std::string& path,

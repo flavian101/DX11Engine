@@ -35,6 +35,7 @@ namespace DXEngine::RHI
         D16_UNORM,            // Low precision depth
         BC6H_UFLOAT,          // HDR compressed
         BC7_UNORM,            // High quality compressed
+        BC7_SRGB,             // BC7 holding colours: the GPU converts to linear when it samples
         R11G11B10_FLOAT       // HDR format
     };
 

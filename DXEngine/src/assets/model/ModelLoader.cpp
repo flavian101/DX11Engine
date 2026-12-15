@@ -11,9 +11,11 @@
 #include "processors/ModelPostProcessor.h"
 #include "processors/SkeletonProcessor.h"
 #include "processors/TextureLoader.h"
+#include "core/LoadProgress.h"
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
+#include <chrono>
 #include <filesystem>
 
 namespace DXEngine
@@ -85,13 +87,21 @@ namespace DXEngine
         std::error_code ec;
         if (!std::filesystem::is_regular_file(std::filesystem::path(filePath), ec)) { m_LastError = "the file does not exist: " + filePath; return nullptr; }
 
+        using Clock = std::chrono::steady_clock;
+        auto seconds = [](Clock::time_point from) { return std::chrono::duration<double>(Clock::now() - from).count(); };
+        const Clock::time_point start = Clock::now();
+        const std::string fileName = std::filesystem::path(filePath).filename().string();
+        LoadProgress::Report("reading " + fileName, 0, 1);
+
         const aiScene* scene = m_Importer->ReadFile(filePath, ProcessingFlags(options));
         if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode)
         {
             m_LastError = m_Importer->GetErrorString();
             if (m_LastError.empty()) m_LastError = "the file could not be read";
+            LoadProgress::Finished();
             return nullptr;
         }
+        const double readTime = seconds(start);
 
         ImportContext ctx(options);
         ctx.scene = scene;
@@ -99,7 +109,23 @@ namespace DXEngine
 
         m_TextureLoader->SetCurrentScene(scene);           // embedded textures ("*0") belong to THIS scene, only while it is read
         m_TextureLoader->SetMaxSize(options.maxTextureSize);
+
+        // the textures first, all at once: a dry run of the materials says which files they want (the same choices the real run
+        // makes), then they are made ready side by side and uploaded; the real run below finds them loaded
+        const Clock::time_point texturesStart = Clock::now();
+        size_t textureCount = 0;
+        if (options.loadMaterials && options.loadTextures)
+        {
+            m_TextureLoader->BeginRecording();
+            for (unsigned int i = 0; i < scene->mNumMaterials; ++i)
+                m_MaterialProcessor->ProcessMaterial(scene->mMaterials[i], ctx.directory, options, nullptr);
+            textureCount = m_TextureLoader->Prefetch(m_TextureLoader->EndRecording(), "loading the textures of " + fileName);
+        }
+        const double texturesTime = seconds(texturesStart);
+
+        const Clock::time_point buildStart = Clock::now();
         std::shared_ptr<ModelAsset> asset = BuildAsset(ctx);
+        m_TextureLoader->ReleasePrefetched();              // the materials hold them now
         m_TextureLoader->SetCurrentScene(nullptr);
         m_Importer->FreeScene();                           // the asset holds everything it needs
 
@@ -107,6 +133,13 @@ namespace DXEngine
         asset->name = std::filesystem::path(filePath).filename().string();
         m_PostProcessor->PostProcess(asset, options);      // scale, turn, GPU-friendly order, bounds, checks (problems -> warnings)
 
+        asset->loadTimes.read = readTime;
+        asset->loadTimes.textures = texturesTime;
+        asset->loadTimes.build = seconds(buildStart);
+        asset->loadTimes.total = seconds(start);
+        asset->loadTimes.textureCount = static_cast<uint32_t>(textureCount);
+
+        LoadProgress::Finished();
         m_Loaded[key] = asset;
         return asset;
     }

@@ -3,6 +3,12 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureNaming.h"
+#include "core/JobSystem.h"
+#include "core/LoadProgress.h"
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <algorithm>
 
 #include <filesystem>
 
@@ -54,53 +60,141 @@ namespace DXEngine
             return LoadEmbeddedTexture(m_CurrentScene, filepath, colorSpace);
         }
 
+        if (m_Recording)                                 // a dry run: only which files are wanted
+        {
+            m_Recorded.push_back({ filepath, colorSpace });
+            return nullptr;
+        }
+
         // Check cache first. The colour space is part of the key (see LoadTexture in the header).
-        const std::string cacheKey = filepath + (colorSpace == TextureColorSpace::SRGB ? "|srgb" : "|linear") + "|" + std::to_string(m_MaxSize);
+        const std::string cacheKey = CacheKey(filepath, colorSpace);
         if (m_CachingEnabled)
         {
             auto it = m_TextureCache.find(cacheKey);
             if (it != m_TextureCache.end())
             {
                 if (auto cached = it->second.lock())
-                {
                     return cached;
-                }
-                else
-                {
-                    m_TextureCache.erase(it);
-                }
+                m_TextureCache.erase(it);
             }
         }
 
         if (!m_Device)
             return nullptr;
 
-        // the file itself, then (when it is missing or cannot be decoded) a converted copy next to it
-        std::shared_ptr<RHI::ITexture> texture;
+        PreparedImage image = Prepare(filepath, colorSpace, m_MaxSize);
+        return Upload(cacheKey, filepath, image);
+    }
+
+    std::string TextureLoader::CacheKey(const std::string& filepath, TextureColorSpace colorSpace) const
+    {
+        return filepath + (colorSpace == TextureColorSpace::SRGB ? "|srgb" : "|linear") + "|" + std::to_string(m_MaxSize);
+    }
+
+    // the file itself, then (when it is missing or cannot be decoded) a converted copy next to it. Any thread.
+    PreparedImage TextureLoader::Prepare(const std::string& filepath, TextureColorSpace colorSpace, uint32_t maxSize)
+    {
+        PreparedImage image;
         std::error_code existsError;
         if (std::filesystem::is_regular_file(std::filesystem::path(filepath), existsError))
-            texture = ImageLoader::LoadTexture2D(*m_Device, filepath, colorSpace, true, m_MaxSize);      // logs the reason on failure
+            image = ImageLoader::PrepareTexture2D(filepath, colorSpace, true, maxSize);
         else
-            OutputDebugStringA(("TextureLoader: Texture file not found: " + filepath + "\n").c_str());
+            image.error = "the texture file is missing: " + filepath;
 
-        if (!texture)
+        if (!image.ok())
         {
             const std::string alternate = FindAlternateImage(filepath);
             if (!alternate.empty())
             {
-                texture = ImageLoader::LoadTexture2D(*m_Device, alternate, colorSpace, true, m_MaxSize);
-                if (texture)
-                    OutputDebugStringA(("TextureLoader: using '" + alternate + "' instead of '" + filepath + "'\n").c_str());
+                PreparedImage instead = ImageLoader::PrepareTexture2D(alternate, colorSpace, true, maxSize);
+                if (instead.ok())
+                    image = std::move(instead);
             }
         }
+        return image;
+    }
 
+    std::shared_ptr<RHI::ITexture> TextureLoader::Upload(const std::string& cacheKey, const std::string& filepath, PreparedImage& image)
+    {
+        if (!image.ok())
+        {
+            OutputDebugStringA(("TextureLoader: " + image.error + "\n").c_str());
+            return nullptr;
+        }
+        if (image.name != filepath)
+            OutputDebugStringA(("TextureLoader: using '" + image.name + "' instead of '" + filepath + "'\n").c_str());
+        std::shared_ptr<RHI::ITexture> texture = ImageLoader::CreatePrepared(*m_Device, image);
         if (!texture)
             return nullptr;
-
         if (m_CachingEnabled)
             m_TextureCache[cacheKey] = texture;
         m_TexturesLoaded++;
         return texture;
+    }
+
+    void TextureLoader::BeginRecording()
+    {
+        m_Recording = true;
+        m_Recorded.clear();
+    }
+
+    std::vector<TextureLoader::Request> TextureLoader::EndRecording()
+    {
+        m_Recording = false;
+        return std::move(m_Recorded);
+    }
+
+    size_t TextureLoader::Prefetch(const std::vector<Request>& requests, const std::string& label)
+    {
+        if (!m_Device || !m_CachingEnabled) return 0;
+
+        // each file once, and not the ones already loaded
+        struct Job { std::string key; Request request; PreparedImage image; };
+        std::vector<Job> jobs;
+        for (const Request& r : requests)
+        {
+            if (r.path.empty() || r.path[0] == '*') continue;
+            const std::string key = CacheKey(r.path, r.colorSpace);
+            if (auto it = m_TextureCache.find(key); it != m_TextureCache.end() && !it->second.expired()) continue;
+            if (std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.key == key; })) continue;
+            jobs.push_back({ key, r, {} });
+        }
+
+        // The CPU work on the workers, side by side; the uploads (and the GPU compression of a first load) here, each as soon as its
+        // image is ready, so this thread compresses one while the workers still decode the others.
+        if (!jobs.empty()) LoadProgress::Report(label, 0, jobs.size());
+        const uint32_t maxSize = m_MaxSize;
+        std::mutex mutex;
+        std::condition_variable readyChanged;
+        std::deque<size_t> ready;
+        for (size_t i = 0; i < jobs.size(); ++i)
+            JobSystem::Get().Submit([&, i]
+            {
+                jobs[i].image = Prepare(jobs[i].request.path, jobs[i].request.colorSpace, maxSize);
+                std::lock_guard<std::mutex> lock(mutex);
+                ready.push_back(i);
+                readyChanged.notify_one();           // under the lock: once it is released, this job touches nothing of the caller's
+            });
+
+        size_t loaded = 0;
+        for (size_t n = 0; n < jobs.size(); ++n)
+        {
+            size_t next = 0;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                readyChanged.wait(lock, [&] { return !ready.empty(); });
+                next = ready.front();
+                ready.pop_front();
+            }
+            Job& job = jobs[next];
+            if (std::shared_ptr<RHI::ITexture> texture = Upload(job.key, job.request.path, job.image))
+            {
+                m_Held.push_back(std::move(texture));   // kept until the materials have taken them (the cache only holds weak ones)
+                ++loaded;
+            }
+            LoadProgress::Report(label, n + 1, jobs.size());
+        }
+        return loaded;
     }
 
     std::shared_ptr<RHI::ITexture> TextureLoader::LoadEmbeddedTexture(const aiScene* scene, const std::string& filepath, TextureColorSpace colorSpace)
