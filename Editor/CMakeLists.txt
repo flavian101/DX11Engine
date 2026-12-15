@@ -27,6 +27,9 @@ target_link_libraries(DXEngineEditor
 
 dx_enable_pch(DXEngineEditor)
 
+# File > Build Game copies Game.exe: in the build tree it is the Game target's output (a shipped editor finds it next to itself)
+target_compile_definitions(DXEngineEditor PRIVATE DX_GAME_EXE="$<TARGET_FILE:Game>")
+
 set_target_properties(DXEngineEditor PROPERTIES FOLDER "Editor")
 
 # ---- the application ----------------------------------------------------------------------------------------------------
@@ -37,6 +40,7 @@ add_executable(Editor
 )
 
 target_link_libraries(Editor PRIVATE DXEngineEditor)
+add_dependencies(Editor Game)          # Build Game needs a current Game.exe
 dx_embed_windows_resources(Editor)
 
 # Copy what the editor needs next to the executable (multi-config safe): the engine's shaders and the sample assets (hundreds

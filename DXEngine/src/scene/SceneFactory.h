@@ -61,6 +61,12 @@ namespace DXEngine
         Entity CreateDirectionalLight(Scene& scene, const std::string& name, const DirectX::XMFLOAT3& direction,
                                       const DirectX::XMFLOAT3& color, float intensity);
 
+        // A camera (CameraComponent with its defaults: primary, 60 degrees). It looks along its +Z axis.
+        Entity CreateCamera(Scene& scene, const std::string& name = "Camera", Entity parent = Entity());
+
+        // Someone to play: a CharacterController at 'feet' with a primary camera as its child, 'eyeHeight' metres up.
+        Entity CreatePlayer(Scene& scene, const DirectX::XMFLOAT3& feet, const std::string& name = "Player", float eyeHeight = 1.7f);
+
         // An imported model becomes entities: the asset's node tree as a hierarchy (the root entity is named 'name' and
         // carries the root node's transform), a MeshRenderer wherever a node has a mesh, and for a skinned model an
         // Animator on the root plus a SkinnedMeshComponent on every skinned mesh. Meshes, materials, skeleton and clips are

@@ -1503,6 +1503,98 @@ static void TestFoliageTypesAreSaved()
     for (auto [id, foliage] : third.Registry().view<FoliageComponent>().each()) CHECK(foliage.types[4].shape == "bush" && foliage.types[4].name == "Fern");
 }
 
+// ------------------------------------------------------------------------------------------------ camera and gameplay
+static void TestCameraAndGameplayRoundTrip()
+{
+    FakeBridge bridge;
+    Scene scene;
+    Entity player = SceneFactory::CreatePlayer(scene, { 1.0f, 2.0f, 3.0f }, "Player", 1.6f);
+    CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
+    c.walkSpeed = 3.25f; c.runSpeed = 9.5f; c.jumpSpeed = 6.0f; c.gravity = 12.0f; c.lookSensitivity = 0.2f; c.maxPitch = 70.0f;
+    c.runtime.started = true; c.runtime.verticalSpeed = -4.0f;            // runtime: never saved
+    Entity eyes = scene.FirstChild(player);
+    CameraComponent& lens = eyes.Get<CameraComponent>();
+    lens.fieldOfView = 75.0f; lens.nearPlane = 0.25f; lens.farPlane = 800.0f; lens.primary = true;
+
+    Entity other = SceneFactory::CreateCamera(scene, "Security cam");
+    other.Get<CameraComponent>().primary = false;
+
+    Entity fan = scene.CreateEntity("Fan");
+    RotatorComponent r; r.axis = { 0.0f, 0.0f, 1.0f }; r.degreesPerSecond = -90.0f; r.localAxis = false;
+    fan.Add<RotatorComponent>(r);
+    Entity lift = scene.CreateEntity("Lift");
+    MoverComponent m; m.offset = { 0.0f, 5.0f, -1.0f }; m.duration = 3.5f; m.pingPong = false; m.smooth = false;
+    m.runtime.started = true; m.runtime.time = 2.0f;
+    lift.Add<MoverComponent>(m);
+
+    const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty());
+    CHECK(saved.text.find("verticalSpeed") == std::string::npos && saved.text.find("\"time\"") == std::string::npos);
+
+    Scene back;
+    const SceneSerializer::LoadResult loaded = SceneSerializer::Load(saved.text, back, bridge);
+    CHECK(loaded.ok && loaded.warnings.empty());
+    Entity p = back.FindByName("Player");
+    CHECK(p.Has<CharacterControllerComponent>());
+    if (p.Has<CharacterControllerComponent>())
+    {
+        const CharacterControllerComponent& bc = p.Get<CharacterControllerComponent>();
+        CHECK(bc.walkSpeed == 3.25f && bc.runSpeed == 9.5f && bc.jumpSpeed == 6.0f && bc.gravity == 12.0f && bc.lookSensitivity == 0.2f && bc.maxPitch == 70.0f);
+        CHECK(!bc.runtime.started && bc.runtime.verticalSpeed == 0.0f);
+    }
+    Entity e = back.FirstChild(p);
+    CHECK(e.Has<CameraComponent>() && e.Get<NameComponent>().name == "Eyes");
+    if (e.Has<CameraComponent>())
+    {
+        const CameraComponent& bl = e.Get<CameraComponent>();
+        CHECK(bl.fieldOfView == 75.0f && bl.nearPlane == 0.25f && bl.farPlane == 800.0f && bl.primary);
+        CHECK(Near(e.Get<TransformComponent>().position.y, 1.6f));
+    }
+    Entity sec = back.FindByName("Security cam");
+    CHECK(sec.Has<CameraComponent>() && !sec.Get<CameraComponent>().primary);
+    Entity f = back.FindByName("Fan");
+    CHECK(f.Has<RotatorComponent>());
+    if (f.Has<RotatorComponent>())
+    {
+        const RotatorComponent& br = f.Get<RotatorComponent>();
+        CHECK(br.axis.z == 1.0f && br.axis.y == 0.0f && br.degreesPerSecond == -90.0f && !br.localAxis);
+    }
+    Entity l = back.FindByName("Lift");
+    CHECK(l.Has<MoverComponent>());
+    if (l.Has<MoverComponent>())
+    {
+        const MoverComponent& bm = l.Get<MoverComponent>();
+        CHECK(bm.offset.y == 5.0f && bm.offset.z == -1.0f && bm.duration == 3.5f && !bm.pingPong && !bm.smooth);
+        CHECK(!bm.runtime.started && bm.runtime.time == 0.0f);
+    }
+
+    // saved again: the same text (nothing is lost or added on the way)
+    CHECK(SceneSerializer::Save(back, bridge).text == saved.text);
+}
+
+static void TestCameraAndGameplayLoadRepairs()
+{
+    FakeBridge bridge;
+    const std::string text = R"({ "format": "dxengine.scene", "version": 1, "entities": [
+        { "id": "0000000000000001", "name": "Cam", "camera": { "fov": 500, "near": "x", "far": 0.0001, "primary": false } },
+        { "id": "0000000000000002", "name": "Walker", "character": { "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
+        { "id": "0000000000000003", "name": "Spin", "rotator": { "axis": [1, 2], "degreesPerSecond": 30 } },
+        { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1 } }
+    ] })";
+    Scene scene;
+    const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
+    CHECK(loaded.ok);
+    CHECK(loaded.warnings.size() >= 8);
+    const CameraComponent& c = scene.FindByName("Cam").Get<CameraComponent>();
+    CHECK(c.fieldOfView == 170.0f && c.nearPlane == CameraComponent{}.nearPlane && c.farPlane > c.nearPlane && !c.primary);
+    const CharacterControllerComponent& w = scene.FindByName("Walker").Get<CharacterControllerComponent>();
+    CHECK(w.walkSpeed == 0.0f && w.gravity == CharacterControllerComponent{}.gravity && w.maxPitch == 89.9f);
+    const RotatorComponent& r = scene.FindByName("Spin").Get<RotatorComponent>();
+    CHECK(r.axis.y == 1.0f && r.axis.x == 0.0f && r.degreesPerSecond == 30.0f);
+    const MoverComponent& m = scene.FindByName("Door").Get<MoverComponent>();
+    CHECK(m.offset.y == MoverComponent{}.offset.y && m.duration == 0.0f);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -1547,6 +1639,8 @@ int main()
         { "terrain layers from an older scene",          TestOlderTerrainLayersAreRead },
         { "foliage rules from an older scene",           TestOlderFoliageRulesAreRead },
         { "foliage types are saved",                     TestFoliageTypesAreSaved },
+        { "camera and gameplay: saved and loaded back",  TestCameraAndGameplayRoundTrip },
+        { "camera and gameplay: bad values are repaired", TestCameraAndGameplayLoadRepairs },
     };
     for (const Test& t : tests)
     {

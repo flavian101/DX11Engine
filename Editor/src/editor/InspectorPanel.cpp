@@ -132,6 +132,7 @@ namespace DXEngine
         }
         else if (e.Has<SkyboxComponent>())             { icon = Icon::Sky;       color = pal.kindSky; }
         else if (e.Has<ParticleEmitterComponent>())    { icon = Icon::Particles; color = pal.kindParticles; }
+        else if (e.Has<CameraComponent>())             { icon = Icon::Camera;    color = pal.kindSky; }
         else if (e.Has<MeshRendererComponent>())       { icon = Icon::Mesh;      color = pal.kindMesh; }
         const ImVec2 p = ImGui::GetCursorScreenPos();
         EditorIcons::Draw(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.75f, ImGui::ColorConvertFloat4ToU32(color));
@@ -174,7 +175,8 @@ namespace DXEngine
 
         bool added = false, any = false;
         const ComponentCategory order[] = { ComponentCategory::General, ComponentCategory::Rendering, ComponentCategory::Lighting,
-                                            ComponentCategory::Effects, ComponentCategory::Animation, ComponentCategory::World };
+                                            ComponentCategory::Effects, ComponentCategory::Animation, ComponentCategory::World,
+                                            ComponentCategory::Gameplay };
         for (const ComponentCategory category : order)
         {
             bool heading = false;

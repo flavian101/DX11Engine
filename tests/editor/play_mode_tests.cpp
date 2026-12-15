@@ -4,7 +4,9 @@
 #include "editor/HierarchyModel.h"
 #include "editor/PlayMode.h"
 #include "assets/model/ModelAsset.h"
+#include "game/GameSystems.h"
 #include "scene/GameRuntime.h"
+#include "scene/SceneFactory.h"
 #include "scene/Scene.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/TransformSystem.h"
@@ -446,6 +448,62 @@ static void TestStopThatCannotRestoreStillEndsThePlay()
     CHECK(play.Stop(ctx, &game, BridgeOf(w)).ok);
 }
 
+// Play from the scene camera: the game is drawn through the primary camera (a camera of PlayMode's own, where that entity is); from the
+// editor view, or in a scene without a camera, through the editor's. The editor's camera is never moved by it. The built-in gameplay
+// (a player walking) runs on the snapshot and is undone by Stop.
+static void TestPlayLooksThroughTheSceneCamera()
+{
+    World w;
+    EditorContext ctx;
+    ctx.scene = &w.scene;
+    ctx.camera = std::make_shared<CameraController>();
+    Camera& editorCamera = *ctx.camera->GetCamera();
+    editorCamera.SetPosition({ 1.0f, 2.0f, 3.0f });
+    Entity player = SceneFactory::CreatePlayer(w.scene, { 10.0f, 0.0f, 0.0f });
+    Entity eyes = w.scene.FirstChild(player);
+    TransformSystem::Update(w.scene);
+
+    PlayMode play;
+    CHECK(play.GetView() == PlayMode::View::SceneCamera);
+    CHECK(!play.ViewEntity(ctx).IsValid());                                    // not playing: nothing to look through
+    CHECK(play.ViewCamera(ctx, 2.0f) == ctx.camera->GetCamera());
+
+    GameRuntime game;
+    PlayerInput walk; walk.moveZ = 1.0f;
+    GameSystems::RegisterBuiltIn(game, [&walk] { return walk; });
+    CHECK(play.Start(ctx, &game, BridgeOf(w)).ok);
+    Entity eyesNow = w.scene.FindByUuid(w.scene.GetUuid(eyes));
+    CHECK(play.ViewEntity(ctx) == eyesNow);
+    for (int i = 0; i < 30; ++i) { game.Update(w.scene, 1.0f / 30.0f); TransformSystem::Update(w.scene); }
+    std::shared_ptr<Camera> view = play.ViewCamera(ctx, 2.0f);
+    CHECK(view && view != ctx.camera->GetCamera());
+    const DirectX::XMFLOAT3 at = view->GetPositionFloat3();
+    CHECK(Near(at.x, 10.0f, 1e-3f) && Near(at.y, 1.7f, 1e-3f) && Near(at.z, 4.0f, 0.05f));   // the player walked 4 m with its eyes
+    CHECK(Near(view->GetAspectRatio(), 2.0f));
+    CHECK(Near(editorCamera.GetPositionFloat3().x, 1.0f));                     // the editor's camera stayed where it was
+
+    play.SetView(PlayMode::View::EditorView);                                   // the menu can switch while playing
+    CHECK(play.ViewCamera(ctx, 2.0f) == ctx.camera->GetCamera() && !play.ViewEntity(ctx).IsValid());
+    play.SetView(PlayMode::View::SceneCamera);
+
+    CHECK(play.Stop(ctx, &game, BridgeOf(w)).ok);
+    CHECK(!play.ViewEntity(ctx).IsValid() && play.ViewCamera(ctx, 2.0f) == ctx.camera->GetCamera());
+    Entity back = w.scene.FindByUuid(w.scene.GetUuid(eyes));
+    CHECK(back.IsValid() && back.Get<CameraComponent>().primary);
+    Entity playerBack = w.scene.FindByName("Player");
+    CHECK(Near(playerBack.Get<TransformComponent>().position.z, 0.0f));         // the walk was undone
+
+    // a scene without a camera plays from the editor's view
+    World plain;
+    EditorContext ctx2;
+    ctx2.scene = &plain.scene;
+    ctx2.camera = std::make_shared<CameraController>();
+    PlayMode play2;
+    CHECK(play2.Start(ctx2, nullptr, BridgeOf(plain)).ok);
+    CHECK(play2.ViewCamera(ctx2, 1.5f) == ctx2.camera->GetCamera());
+    CHECK(play2.Stop(ctx2, nullptr, BridgeOf(plain)).ok);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -462,6 +520,7 @@ int main()
         { "play: without a game",                               TestPlayWithoutGame },
         { "play: a game that cannot start",                     TestGameThatCannotStartLeavesTheSceneAlone },
         { "play: a stop that cannot restore still ends play",   TestStopThatCannotRestoreStillEndsThePlay },
+        { "play: through the scene camera, built-in gameplay",  TestPlayLooksThroughTheSceneCamera },
     };
     for (const Test& t : tests)
     {

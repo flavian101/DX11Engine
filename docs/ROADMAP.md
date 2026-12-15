@@ -768,8 +768,35 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
   4K textures decoded, mipmapped and uploaded uncompressed on the main thread.
 * **D. Mesh LOD**: levels made with `meshopt_simplify` (or the file's own `_LODn` meshes) sharing one vertex buffer, picked by screen size
   in `SceneExtraction`, shadows one level coarser, foliage too; LOD bias, freeze and colour-by-LOD tools.
-* **E. Cameras and the game**: a `CameraComponent` that Play looks through; `Game.exe` reads `game.json` and plays an editor scene; built-in
-  gameplay systems (character controller on terrain, rotator / mover); File > Build Game folder.
+* **E. Cameras and the game** (done; built a copy of `island.dxscene` with a player added, and `Game.exe` opened it from the build folder
+  and walked it). The reusable pieces live in the engine (`DXEngine/src/game/`, `scene/SceneCamera`), so the editor's Play and `Game.exe`
+  run the same code:
+  * *`CameraComponent`* (vertical field of view, near, far, `primary`): saved and loaded (bad values repaired with a warning), a Camera
+    section in the Inspector (making one primary clears the others), a frustum outline in the viewport for the selected camera (blue when
+    primary, cut at 4 m), Create > Camera (placed where the editor looks). `SceneCamera::FindPrimary / Apply / FrustumCorners`.
+  * *Play looks through the primary camera* (a camera of `PlayMode`'s own, so the editor camera is never moved); Tools > Play from: Scene
+    camera / Editor view, kept in the prefs (`play_from`). A scene without a camera plays from the editor view as before. While playing,
+    a click captures the mouse for looking and Escape lets it go.
+  * *Gameplay systems*: `GameSystems::RegisterBuiltIn(GameRuntime&, input)`, used by the editor's Play and by `Game.exe`:
+    `CharacterControllerComponent` (walks on every terrain via `TerrainQuery::HeightAt`, gravity, jump, run, WASD / arrows, mouse look
+    through a camera child "Eyes"; where there is no terrain the height it started at is the floor), `RotatorComponent` (own or world
+    axis) and `MoverComponent` (offset, duration, ping-pong, smoothstep). Runtime state is never saved and resets on copy, so Stop and
+    snapshots start it fresh. `GameInput` turns keys and captured mouse moves into a `PlayerInput`. Create > Player makes a walker with
+    eyes, standing on the ground. Inspector editors in a new "Gameplay" category.
+  * *`Game.exe` plays editor scenes*: it reads `game.json` (`GameProject`: title, start scene) next to the exe or in the working folder,
+    loads the scene through `EngineAssetBridge` rooted there, and looks through the primary camera (a fly camera when there is none). No
+    `game.json`: the forest, as before.
+  * *File > Build Game...*: picks a folder (remembered), saves the scene first, and `GameBuild::Build` copies `Game.exe` with its DLLs, the
+    shaders, the scene (`scenes/`) and every file it names: textures, cube-map faces, heightmaps, sculpted `terrains/<id>.terrain`, and
+    models with the files they name inside them (`.bin`, `.mtl`, textures, found by scanning the model file). A file inside the project
+    keeps its path; one outside goes to `external/<folder>-<hash>/`; the scene is rewritten to the new relative names. A missing file
+    keeps its name and is a warning. The cooked cache (phase C) is not copied yet.
+  * Tests: `game_systems_tests` (cameras, character on a slope / jump / mouse look, rotator, mover, input, `game.json`),
+    `game_build_tests` (builds into a temp folder and loads the scene from there with a file-checking bridge and with `EngineAssetBridge`;
+    run as `game_build_tests <scene> <project root> <output> <Game.exe>` it builds a real scene and plays ten seconds of it headless),
+    `scene_serializer_tests` (camera and gameplay round trip and repairs), `play_mode_tests` (Play through the scene camera, undone by Stop).
+  * Note: a Debug `Game.exe` on a 1000 x 1000 terrain draws only a few frames a second, and a frame is at most 0.1 s of game time, so a
+    player dropped from high up takes a while to land there. Release is the build to judge feel by.
 
 ## 5. Verification status
 

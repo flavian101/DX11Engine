@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "PlayMode.h"
+#include "scene/SceneCamera.h"
+#include <cmath>
 
 namespace DXEngine
 {
@@ -46,6 +48,23 @@ namespace DXEngine
 
         out.ok = true;
         return out;
+    }
+
+    Entity PlayMode::ViewEntity(EditorContext& ctx) const
+    {
+        if (!m_Playing || m_View != View::SceneCamera || !ctx.scene) return Entity();
+        return SceneCamera::FindPrimary(*ctx.scene);
+    }
+
+    std::shared_ptr<Camera> PlayMode::ViewCamera(EditorContext& ctx, float aspect)
+    {
+        std::shared_ptr<Camera> editor = ctx.camera ? ctx.camera->GetCamera() : nullptr;
+        const Entity through = ViewEntity(ctx);
+        if (!through.IsValid()) return editor;
+        if (!m_SceneCamera) m_SceneCamera = std::make_shared<Camera>();
+        if (aspect > 0.0f && std::isfinite(aspect)) m_SceneCamera->SetAspectRatio(aspect);
+        SceneCamera::Apply(through, *m_SceneCamera);
+        return m_SceneCamera;
     }
 
     PlayMode::Outcome PlayMode::Stop(EditorContext& ctx, GameRuntime* game, std::unique_ptr<IAssetBridge> bridge)

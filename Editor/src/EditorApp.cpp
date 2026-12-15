@@ -30,15 +30,19 @@ protected:
 
 	void OnApplicationEvent(DXEngine::Event& e) override
 	{
+		if (m_GameMouse && !m_Layer->IsPlaying()) ReleaseGameMouse();   // play ended some other way (a game that failed, File > Exit)
 		DXEngine::EventDispatcher dispatcher(e);
 		dispatcher.Dispatch<DXEngine::KeyPressedEvent>([this](DXEngine::KeyPressedEvent& k)
 		{
 			if (k.GetKeyCode() == VK_F1 && k.GetRepeatCount() == 0)  // play <-> stop: from the press, so a tap between two frames is not lost
 			{
+				if (m_Layer->IsPlaying()) ReleaseGameMouse();        // the editor gets its pointer back
 				m_Layer->RequestPlayToggle();
 				return true;
 			}
 			if (k.GetKeyCode() != VK_ESCAPE) return false;
+			if (m_GameMouse) { ReleaseGameMouse(); return true; }   // playing with the mouse taken: Escape gives it back first
+
 			// Escape belongs to the text field, closes the open menu or popup, or takes the editor back to Select mode
 			if (m_ImGui->WantsTextInput() || m_ImGui->HasOpenPopup() || m_Layer->UsesEscape())
 				return false;
@@ -53,6 +57,14 @@ protected:
 		});
 		dispatcher.Dispatch<DXEngine::MouseButtonPressedEvent>([this](DXEngine::MouseButtonPressedEvent& m)
 		{
+			// playing: a left click gives the mouse to the game (mouse look) until Escape or Stop
+			if (m.GetMouseButton() == VK_LBUTTON && m_Layer->IsPlaying() && !GetWindow().IsCursorCaptured())
+			{
+				GetWindow().CaptureCursor();
+				m_ImGui->SetMouseEnabled(false);
+				m_GameMouse = true;
+				return true;
+			}
 			if (m.GetMouseButton() != VK_MBUTTON) return false;
 			if (m_ImGui->WantsMouse())              // the click is on a panel, not on the scene
 				return false;
@@ -62,7 +74,7 @@ protected:
 		});
 		dispatcher.Dispatch<DXEngine::MouseButtonReleasedEvent>([this](DXEngine::MouseButtonReleasedEvent& m)
 		{
-			if (m.GetMouseButton() != VK_MBUTTON) return false;
+			if (m.GetMouseButton() != VK_MBUTTON || m_GameMouse) return false;     // (the game's capture lasts past the button)
 			GetWindow().ReleaseCursor();
 			m_ImGui->SetMouseEnabled(true);
 			return true;
@@ -70,6 +82,15 @@ protected:
 	}
 
 private:
+	void ReleaseGameMouse()
+	{
+		if (!m_GameMouse) return;
+		m_GameMouse = false;
+		GetWindow().ReleaseCursor();
+		m_ImGui->SetMouseEnabled(true);
+	}
+
+	bool m_GameMouse = false;                    // playing, and the game holds the mouse (a left click took it)
 	DXEngine::ImGuiLayer* m_ImGui = nullptr;     // owned by the layer stack
 	EditorLayer* m_Layer = nullptr;              // owned by the layer stack
 };

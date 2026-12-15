@@ -1,15 +1,30 @@
 #include "DXEngine.h"
 #include "app/Main.h"
 #include "ForestScene.h"
+#include "assets/EngineAssetBridge.h"
+#include "assets/model/ModelLoaderAdapter.h"
+#include "game/GameInput.h"
+#include "game/GameProject.h"
+#include "game/GameSystems.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
+#include "scene/SceneCamera.h"
+#include "scene/SceneSerializer.h"
 #include "scene/WorldSystems.h"
+#include "scene/terrain/TerrainQuery.h"
+#include <fstream>
+#include <sstream>
 
 using namespace DXEngine;
 
-// The smallest application on the engine: a forest to walk through (terrain, trees, a sun), a fly camera, nothing else
-// (no UI, no editor). Close the window to quit. It links DXEngineCore only; see Game/CMakeLists.txt.
+// The game: plays a scene made in the editor, with no editor code (it links DXEngineCore only; see Game/CMakeLists.txt).
 //
-// What the scene is made of lives in ForestScene.cpp. Gameplay is a system of the GameRuntime (the same kind the editor runs
-// between Play and Stop); there is none yet. The camera is kept above the ground here, in the layer, until there is a player.
+//   game.json   next to the exe, or in the project root (the working directory Main.h entered): the window title and the start
+//               scene (GameProject). File > Build Game in the editor writes one, with the scene and its files.
+//   no game.json  the forest of ForestScene.cpp, to walk through with a fly camera.
+//
+// The view is the scene's primary CameraComponent (a Player's eyes, say); a scene without one is flown through (W A S D, the mouse
+// while it is held: click). Gameplay is the engine's built-in systems (GameSystems): characters, rotators, movers.
+//   click  the mouse looks       Esc  lets the mouse go; again: quit
 class GameLayer : public Layer
 {
 public:
@@ -20,13 +35,18 @@ public:
         Renderer::Get().SetEnvironment(RenderEnvironment());
         Renderer::Get().SetClearColor(0.0013f, 0.0025f, 0.0066f);
 
-        auto device = Renderer::Get().GetDevice();
-        m_Terrain = Forest::Build(m_Scene, device);
+        m_Fly = std::make_shared<CameraController>();
+        m_Fly->SetMoveSpeed(8.0f);
+        m_View = std::make_shared<Camera>();
 
-        m_Camera = std::make_shared<CameraController>();
-        m_Camera->SetMoveSpeed(8.0f);
-        m_Camera->GetCamera()->SetPosition({ 0.0f, m_Terrain.HeightAt(0.0f, 0.0f) + kEyeHeight, 0.0f });
+        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Input.Read(); });
 
+        if (!OpenGame())
+        {
+            Forest::Build(m_Scene, Renderer::Get().GetDevice());
+            m_Fly->GetCamera()->SetPosition({ 0.0f, GroundAt(0.0f, 0.0f) + kEyeHeight, 0.0f });
+        }
+        TransformSystem::Update(m_Scene);
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last
     }
 
@@ -34,39 +54,158 @@ public:
 
     void OnUpdate(float dt) override
     {
-        m_Game.Update(m_Scene, dt);                                 // gameplay first: it writes components, the systems below derive the rest
-        m_Camera->Update(dt);
-        KeepCameraAboveGround();
+        if (!m_Game.Update(m_Scene, dt))                            // gameplay first: it writes components, the systems below derive the rest
+            OutputDebugStringA(("Game: a gameplay system failed and the game stopped: " + m_Game.LastError() + "\n").c_str());
         AnimationSystem::Update(m_Scene, dt);
+        Environment::DriveCelestialLights(m_Scene);
         TransformSystem::Update(m_Scene);
         m_World.Update(m_Scene, Renderer::Get().GetDevice());        // seams, plants and water, as in the editor
         ParticleSystem::Update(m_Scene, dt);
+        if (m_SceneFromFile) m_Environment.Update(m_Scene, Renderer::Get());   // the scene's sky and light (the forest keeps the defaults)
 
-        Renderer::Get().BeginScene(m_Camera->GetCamera());
+        std::shared_ptr<Camera> camera;
+        const Entity primary = SceneCamera::FindPrimary(m_Scene);
+        if (primary.IsValid())
+        {
+            m_View->SetAspectRatio(WindowAspect());
+            SceneCamera::Apply(primary, *m_View);
+            camera = m_View;
+        }
+        else
+        {
+            m_Fly->Update(dt);
+            KeepFlyCameraAboveGround();
+            camera = m_Fly->GetCamera();
+        }
+
+        Renderer::Get().BeginScene(camera);
         Renderer::Get().Submit(m_Scene);
         Renderer::Get().EndScene();
     }
 
-    void OnEvent(Event& event) override { m_Camera->OnEvent(event); }
+    void OnEvent(Event& event) override
+    {
+        Window& window = Application::Get().GetWindow();
+        EventDispatcher dispatcher(event);
+        dispatcher.Dispatch<MouseButtonPressedEvent>([&window](MouseButtonPressedEvent& m)
+        {
+            if (m.GetMouseButton() != VK_LBUTTON || window.IsCursorCaptured()) return false;
+            window.CaptureCursor();                                 // the mouse looks around until Escape
+            return true;
+        });
+        dispatcher.Dispatch<KeyPressedEvent>([&window](KeyPressedEvent& k)
+        {
+            if (k.GetKeyCode() != VK_ESCAPE || k.GetRepeatCount() != 0) return false;
+            if (window.IsCursorCaptured()) window.ReleaseCursor();
+            else window.RequestClose();
+            return true;
+        });
+        m_Input.OnEvent(event);
+        if (!SceneCamera::FindPrimary(m_Scene).IsValid()) m_Fly->OnEvent(event);
+    }
 
 private:
-    static constexpr float kEyeHeight = 1.7f;                       // metres above the ground
+    static constexpr float kEyeHeight = 1.7f;                       // metres above the ground (the fly camera)
 
-    // The terrain is data (a Heightfield), so "how high is the ground under the camera" is one call. The controller moves
-    // the camera by changes of position, so setting it here sticks.
-    void KeepCameraAboveGround()
+    // game.json -> the start scene. False when there is no game.json (the forest then) or its scene cannot be opened (said in a box).
+    bool OpenGame()
     {
-        const auto& camera = m_Camera->GetCamera();
+        std::vector<std::filesystem::path> folders;
+        wchar_t exe[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (length > 0 && length < MAX_PATH) folders.push_back(std::filesystem::path(exe).parent_path());
+        folders.push_back(std::filesystem::current_path());
+
+        std::string error;
+        const std::optional<FoundGameProject> found = FindGameProject(folders, &error);
+        if (!found)
+        {
+            if (!error.empty()) Complain("game.json cannot be used: " + error + "\n\nThe sample forest is shown instead.");
+            return false;
+        }
+        SetWindowTextW(Application::Get().GetWindow().GetHwnd(), Widen(found->project.title).c_str());
+
+        const std::filesystem::path scenePath = found->project.StartScenePath(found->folder);
+        std::ifstream in(scenePath, std::ios::binary);
+        if (!in)
+        {
+            Complain("The start scene '" + scenePath.generic_string() + "' cannot be read.\n\nThe sample forest is shown instead.");
+            return false;
+        }
+        std::ostringstream text;
+        text << in.rdbuf();
+
+        // the engine's own asset services, rooted where game.json is (the scene's names are relative to that folder)
+        auto device = Renderer::Get().GetDevice();
+        m_Importer.SetLoadFunction(MakeModelLoaderFunction([device] { return device; }));
+        EngineAssetBridge bridge(device, m_Models, m_Importer, m_Log, found->folder.generic_string());
+        const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text.str(), m_Scene, bridge);
+        for (const std::string& w : loaded.warnings) OutputDebugStringA(("Game: " + w + "\n").c_str());
+        for (const auto& line : m_Log.Lines()) OutputDebugStringA(("Game: " + line.text + "\n").c_str());
+        if (!loaded.ok)
+        {
+            Complain("The start scene '" + scenePath.generic_string() + "' cannot be loaded: " + loaded.error + "\n\nThe sample forest is shown instead.");
+            return false;
+        }
+        m_SceneFromFile = true;
+
+        // no camera in the scene: fly, from above the middle of it
+        TransformSystem::Update(m_Scene);
+        m_Fly->GetCamera()->SetPosition({ 0.0f, GroundAt(0.0f, 0.0f) + 10.0f, 20.0f });
+        m_Fly->GetCamera()->SetRotation({ -0.3f, 0.0f, 0.0f });
+        return true;
+    }
+
+    static void Complain(const std::string& text)
+    {
+        MessageBoxA(Application::Get().GetWindow().GetHwnd(), text.c_str(), "Game", MB_OK | MB_ICONWARNING);
+    }
+
+    static std::wstring Widen(const std::string& s)
+    {
+        if (s.empty()) return {};
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+        if (!w.empty()) w.pop_back();
+        return w;
+    }
+
+    float GroundAt(float x, float z)
+    {
+        float h = 0.0f;
+        TerrainQuery::HeightAt(m_Scene, x, z, h);
+        return h;
+    }
+
+    static float WindowAspect()
+    {
+        const Window& w = Application::Get().GetWindow();
+        return (w.GetWidth() > 0 && w.GetHeight() > 0) ? static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight()) : 16.0f / 9.0f;
+    }
+
+    // The terrain is data, so "how high is the ground under the camera" is one call. The controller moves the camera by changes of
+    // position, so setting it here sticks.
+    void KeepFlyCameraAboveGround()
+    {
+        const auto& camera = m_Fly->GetCamera();
         DirectX::XMFLOAT3 p = camera->GetPositionFloat3();
-        const float lowest = m_Terrain.HeightAt(p.x, p.z) + kEyeHeight;
-        if (p.y < lowest) { p.y = lowest; camera->SetPosition(p); }
+        float ground = 0.0f;
+        if (!TerrainQuery::HeightAt(m_Scene, p.x, p.z, ground)) return;
+        if (p.y < ground + kEyeHeight) { p.y = ground + kEyeHeight; camera->SetPosition(p); }
     }
 
     Scene m_Scene;
-    Heightfield m_Terrain{ 2, 2, 1.0f };                            // replaced in OnAttach
     GameRuntime m_Game;
+    GameInput m_Input;
     WorldSystems m_World;
-    std::shared_ptr<CameraController> m_Camera;
+    EnvironmentSync m_Environment;
+    bool m_SceneFromFile = false;
+    ModelLibrary m_Models;
+    ModelImporter m_Importer;
+    Assets::ImportLog m_Log;
+    std::shared_ptr<CameraController> m_Fly;                        // when the scene has no primary camera
+    std::shared_ptr<Camera> m_View;                                 // the primary camera's view
 };
 
 class GameApp : public Application

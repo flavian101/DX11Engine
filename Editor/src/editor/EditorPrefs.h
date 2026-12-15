@@ -17,6 +17,8 @@ namespace DXEngine
         float brushSize = 15.0f;       // the Landscape and Foliage brush (TerrainBrush: radius, strength, hardness), as last left
         float brushStrength = 0.5f;
         float brushFalloff = 0.3f;
+        bool  playFromEditorView = false;  // Tools > Play from: false = the scene's primary camera, true = the editor's view
+        std::string buildFolder;       // the folder File > Build Game built into last ("" = never)
     };
 
     EditorPrefs ParseEditorPrefs(const std::string& text);

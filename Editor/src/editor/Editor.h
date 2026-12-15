@@ -79,6 +79,15 @@ namespace DXEngine
         // OnUpdate (F1), not in the middle of a UI frame.
         void Stop();
         bool IsPlaying() const { return !m_Enabled; }
+        // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
+        // camera; otherwise the editor's. Call it after the game and the transforms have been updated.
+        std::shared_ptr<Camera> ViewCamera();
+        // Playing, and looking through a camera of the scene (not the editor's): the game owns the mouse and keys.
+        bool PlaysThroughSceneCamera() { return IsPlaying() && m_Play.ViewEntity(m_Ctx).IsValid(); }
+
+        // File > Build Game: saves the scene when needed, asks for a folder and builds a game there that starts with this scene
+        // (GameBuild). The outcome goes to the status bar and the Content Browser's log.
+        void BuildGame();
         // Closing the editor (Escape, the window's X, File > Exit): stops Play, asks about unsaved changes, then closes the window.
         // MayClose: the close that follows may go ahead.
         void RequestQuit();
@@ -122,6 +131,8 @@ namespace DXEngine
         std::shared_ptr<RHI::IGraphicsDevice> Device() const;
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
+        std::string GameExecutable() const;               // Game.exe: next to the editor, else where the build put it ("" = not found)
+        void SetPlayView(bool editorView);                // Tools > Play from (remembered)
         void RememberScene(const std::string& path);      // the scene file changed: it is the starting scene next time
         // The scene file changed (opened, saved to a new path, New): the camera is kept for the scene it was in, and an opened scene
         // looks from where it was left. Also on exit.

@@ -3,6 +3,7 @@
 #include "editor/ImGuiLayer.h"
 #include "editor/SceneEditing.h"
 #include "editor/modes/EditorModes.h"
+#include "game/GameSystems.h"
 #include "scene/ParticleSystem.h"
 
 using namespace DXEngine;
@@ -25,6 +26,8 @@ void EditorLayer::OnAttach()
 
 	m_Editor.SetScene(&m_Scene);
 	m_Editor.SetCamera(m_CameraController);
+	// the engine's own gameplay (characters, rotators, movers): the same systems Game.exe runs
+	GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Input.Read(); });
 	m_Editor.SetGame(&m_Game);
 
 	// The starting scene is the file last opened or saved; the scene built below is what there is before any file exists (or when
@@ -53,6 +56,7 @@ void EditorLayer::OnUpdate(float dt)
 		else                      m_Editor.Play();
 	}
 
+	if (m_Input.IsEnabled() != m_Editor.IsPlaying()) m_Input.SetEnabled(m_Editor.IsPlaying());   // nothing collected while editing
 	m_Editor.Update(dt);                              // gameplay, while playing: it writes components, the systems below derive the rest
 	m_CameraController->Update(dt);                   // (the editor decides when the camera listens: Editor::SetCamera)
 	AnimationSystem::Update(m_Scene, dt);             // advance animations (before transforms are derived)
@@ -64,7 +68,7 @@ void EditorLayer::OnUpdate(float dt)
 	ParticleSystem::Update(m_Scene, dt);              // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
-	Renderer::Get().BeginScene(m_CameraController->GetCamera());
+	Renderer::Get().BeginScene(m_Editor.ViewCamera());   // the editor's camera, or while playing the scene's primary camera (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	Renderer::Get().EndScene();
 }
@@ -76,6 +80,7 @@ void EditorLayer::OnUIRender()
 
 void EditorLayer::OnEvent(DXEngine::Event& event)
 {
+	if (m_Editor.IsPlaying()) m_Input.OnEvent(event); // the game's mouse look (it only reads; the camera below may also listen)
 	if (!m_Editor.OnEvent(event))                     // the mouse wheel sets the fly speed while flying ...
 		m_CameraController->OnEvent(event);           // ... everything else is the camera's
 }
