@@ -3,8 +3,9 @@
 // TextureCache: cooked copies of image files, so a texture is decoded, mipped and compressed once, not on every load.
 //
 // A cooked copy is a DDS file in the cache folder (the app sets it: the editor uses "<project>/.cache/textures"). Its name
-// carries a hash of everything the result depends on: the source's full path, its size and time of change, the colour space,
-// the size cap, whether it has mips, and kCookVersion. A changed source or setting therefore simply finds no copy and cooks a new
+// carries a hash of everything the result depends on: the source's file name, its size and time of change, the colour space,
+// the size cap, whether it has mips, BC7 or not, and kCookVersion. Not its folder: a built game (GameBuild) moves the textures, and a
+// copy that keeps its time of change still finds its cooked copy there. A changed source or setting therefore simply finds no copy and cooks a new
 // one; nothing is ever read stale. (Copies of old versions stay until the folder is emptied.)
 //
 // What is stored: BC7 (sRGB for colours) when compression is on and the image's sides are multiples of 4, which D3D11 needs for
@@ -14,12 +15,13 @@
 #include "PreparedImage.h"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace DXEngine
 {
     namespace TextureCache
     {
-        constexpr uint32_t kCookVersion = 1;     // raise it when what a cooked file holds changes
+        constexpr uint32_t kCookVersion = 2;     // raise it when what a cooked file holds changes (2: the name no longer has the folder)
 
         // "" turns the cache off (the default). The folder is made when the first copy is written.
         void SetDirectory(const std::string& directory);
@@ -31,6 +33,12 @@ namespace DXEngine
 
         // Where the cooked copy of 'source' would be. "" when the cache is off or 'source' is not a readable file.
         std::string CookedFileFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips);
+
+        // The cooked file's name alone (no folder), for these settings. "" when 'source' is not a readable file.
+        std::string CookedNameFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips, bool compressed);
+        // Every name 'source' may have been cooked under: both colour spaces, each of 'sizeCaps', with and without mips and BC7 (what a
+        // build copies along with the texture: it cannot know which material reads it how).
+        std::vector<std::string> CookedNamesFor(const std::string& source, const std::vector<uint32_t>& sizeCaps);
 
         // Reads a cooked copy into 'image' (format, size, levels, data; the name and colour space are left alone). False when it is
         // missing or unreadable (then 'image' is unchanged).

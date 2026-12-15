@@ -1,0 +1,345 @@
+// The game layer without a GPU: scene cameras (the primary one, the view a Camera gets, the frustum the viewport draws), the built-in
+// gameplay systems (character controller on a terrain, rotator, mover), GameInput and game.json.
+#include "camera/Camera.h"
+#include "events/MouseEvent.h"
+#include "game/GameInput.h"
+#include "game/GameProject.h"
+#include "game/GameSystems.h"
+#include "resources/material/Material.h"
+#include "scene/GameRuntime.h"
+#include "scene/SceneCamera.h"
+#include "scene/SceneFactory.h"
+#include "scene/TransformSystem.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainEditing.h"
+#include <cmath>
+#include <cstdio>
+
+using namespace DXEngine;
+using namespace DirectX;
+
+static int g_failed = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAILED line %d: %s\n", __LINE__, #c); ++g_failed; } } while (0)
+static bool Near(float a, float b, float e = 1e-3f) { return std::fabs(a - b) <= e; }
+
+// 64 m square centred on the origin; the ground rises 0.1 m per metre towards +X (height = 3 + 0.1 x)
+static Entity Slope(Scene& scene)
+{
+    TerrainSettings s = TerrainEditing::FlatSettings(65, 65, 1.0f);
+    Entity e = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
+    Heightfield& ground = *e.Get<TerrainComponent>().heightfield;
+    for (uint32_t r = 0; r < ground.Rows(); ++r)
+        for (uint32_t c = 0; c < ground.Columns(); ++c) ground.At(c, r) = 3.0f + 0.1f * (static_cast<float>(c) - 32.0f);
+    TransformSystem::Update(scene);
+    return e;
+}
+
+static XMFLOAT3 Forward(const XMFLOAT4& q)
+{
+    XMFLOAT3 f;
+    XMStoreFloat3(&f, XMVector3Rotate(XMVectorSet(0, 0, 1, 0), XMLoadFloat4(&q)));
+    return f;
+}
+
+// ------------------------------------------------------------------------------------------------ scene cameras
+static void TestFindPrimary()
+{
+    Scene scene;
+    CHECK(!SceneCamera::FindPrimary(scene).IsValid());
+    Entity a = SceneFactory::CreateCamera(scene, "a");
+    a.Get<CameraComponent>().primary = false;
+    CHECK(!SceneCamera::FindPrimary(scene).IsValid());          // a camera that is not primary is never looked through
+    Entity b = SceneFactory::CreateCamera(scene, "b");
+    Entity c = SceneFactory::CreateCamera(scene, "c");
+    CHECK(SceneCamera::FindPrimary(scene) == b);                 // two primaries: the first made
+    b.Remove<CameraComponent>();
+    CHECK(SceneCamera::FindPrimary(scene) == c);
+}
+
+static void TestCameraLooksWhereTheEntityLooks()
+{
+    const XMFLOAT3 directions[] = { { 0, 0, 1 }, { 1, 0, 0 }, { 0, 0, -1 }, { 0.3f, -0.5f, 0.8f }, { -0.7f, 0.6f, -0.1f } };
+    for (const XMFLOAT3& d : directions)
+    {
+        Camera camera;
+        camera.SetRotation(SceneCamera::RotationLookingAlong(d));
+        const XMFLOAT3 f = camera.GetForwardVector();
+        const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        CHECK(Near(f.x, d.x / len) && Near(f.y, d.y / len) && Near(f.z, d.z / len));
+    }
+
+    Scene scene;
+    Entity cam = SceneFactory::CreateCamera(scene, "cam");
+    TransformComponent& t = cam.Get<TransformComponent>();
+    t.position = { 5.0f, 6.0f, 7.0f };
+    t.SetEulerDegrees(20.0f, 135.0f, 0.0f);
+    t.scale = { 3.0f, 3.0f, 3.0f };                             // a scaled camera entity still looks the same way
+    CameraComponent& lens = cam.Get<CameraComponent>();
+    lens.fieldOfView = 90.0f; lens.nearPlane = 0.5f; lens.farPlane = 300.0f;
+    TransformSystem::Update(scene);
+
+    Camera camera;
+    camera.SetAspectRatio(2.0f);
+    CHECK(SceneCamera::Apply(cam, camera));
+    const XMFLOAT3 p = camera.GetPositionFloat3();
+    CHECK(Near(p.x, 5.0f) && Near(p.y, 6.0f) && Near(p.z, 7.0f));
+    const XMFLOAT3 want = Forward(t.rotation), got = camera.GetForwardVector();
+    CHECK(Near(got.x, want.x) && Near(got.y, want.y) && Near(got.z, want.z));
+    CHECK(Near(camera.GetFieldOfView(), XM_PIDIV2) && Near(camera.GetNearPlane(), 0.5f) && Near(camera.GetFarPlane(), 300.0f));
+    CHECK(Near(camera.GetAspectRatio(), 2.0f));                  // the window's, kept
+
+    // a point straight ahead lands in the middle of the picture
+    const XMVECTOR ahead = XMVectorSet(5.0f + want.x * 10.0f, 6.0f + want.y * 10.0f, 7.0f + want.z * 10.0f, 1.0f);
+    const XMVECTOR clip = XMVector4Transform(XMVector4Transform(ahead, camera.GetViewMatrix()), camera.GetProjectionMatrix());
+    CHECK(Near(XMVectorGetX(clip) / XMVectorGetW(clip), 0.0f) && Near(XMVectorGetY(clip) / XMVectorGetW(clip), 0.0f));
+
+    Entity bare = scene.CreateEntity("no camera");
+    CHECK(!SceneCamera::Apply(bare, camera));
+}
+
+static void TestFrustumCorners()
+{
+    CameraComponent lens;
+    lens.fieldOfView = 90.0f; lens.nearPlane = 1.0f; lens.farPlane = 1000.0f;
+    XMFLOAT4X4 world;
+    XMStoreFloat4x4(&world, XMMatrixTranslation(10.0f, 0.0f, 0.0f));     // looking along +Z from (10, 0, 0)
+    const auto c = SceneCamera::FrustumCorners(world, lens, 2.0f, 4.0f);
+    // near: 1 m out, half height tan(45) = 1, half width 2; far is cut at 4 m
+    CHECK(Near(c[0].x, 8.0f) && Near(c[0].y, -1.0f) && Near(c[0].z, 1.0f));      // bottom-left
+    CHECK(Near(c[2].x, 12.0f) && Near(c[2].y, 1.0f) && Near(c[2].z, 1.0f));      // top-right
+    CHECK(Near(c[4].x, 2.0f) && Near(c[4].y, -4.0f) && Near(c[4].z, 4.0f));
+    CHECK(Near(c[6].x, 18.0f) && Near(c[6].y, 4.0f) && Near(c[6].z, 4.0f));
+    // nonsense lenses still give a volume
+    CameraComponent broken; broken.fieldOfView = 0.0f; broken.nearPlane = -1.0f; broken.farPlane = -5.0f;
+    const auto d = SceneCamera::FrustumCorners(world, broken, 0.0f);
+    for (const XMFLOAT3& p : d) CHECK(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
+}
+
+// ------------------------------------------------------------------------------------------------ the character controller
+static void TestCharacterStandsOnTheGroundAndWalks()
+{
+    Scene scene;
+    Slope(scene);
+    Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 20.0f, 0.0f });
+    TransformSystem::Update(scene);
+    TransformComponent& t = player.Get<TransformComponent>();
+    const CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
+
+    // falls from 20 m onto the ground (3 m at x = 0)
+    for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    CHECK(Near(t.position.y, 3.0f) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
+
+    // walks forward (+Z, it faces +Z) for one second at walking speed, staying on the ground
+    PlayerInput forward; forward.moveZ = 1.0f;
+    for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, player, forward, 1.0f / 60.0f);
+    CHECK(Near(t.position.z, c.walkSpeed, 0.05f) && Near(t.position.x, 0.0f) && Near(t.position.y, 3.0f, 0.01f));
+
+    // runs to the right (+X) up the slope: faster, and the feet follow the rising ground
+    PlayerInput right; right.moveX = 1.0f; right.run = true;
+    for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, player, right, 1.0f / 60.0f);
+    CHECK(Near(t.position.x, c.runSpeed, 0.1f) && Near(t.position.y, 3.0f + 0.1f * t.position.x, 0.02f));
+
+    // back down the slope (left): the feet stay on it instead of hopping
+    PlayerInput left; left.moveX = -1.0f;
+    for (int i = 0; i < 30; ++i)
+    {
+        GameSystems::StepCharacter(scene, player, left, 1.0f / 60.0f);
+        CHECK(c.runtime.grounded);
+    }
+    CHECK(Near(t.position.y, 3.0f + 0.1f * t.position.x, 0.02f));
+
+    // diagonals are not faster
+    const XMFLOAT3 before = t.position;
+    PlayerInput diagonal; diagonal.moveX = 1.0f; diagonal.moveZ = 1.0f;
+    GameSystems::StepCharacter(scene, player, diagonal, 0.1f);
+    const float moved = std::sqrt((t.position.x - before.x) * (t.position.x - before.x) + (t.position.z - before.z) * (t.position.z - before.z));
+    CHECK(Near(moved, c.walkSpeed * 0.1f, 0.01f));
+}
+
+static void TestCharacterJumpsAndFalls()
+{
+    Scene scene;
+    Slope(scene);
+    Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 3.0f, 0.0f });
+    TransformSystem::Update(scene);
+    TransformComponent& t = player.Get<TransformComponent>();
+    CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
+    GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    CHECK(c.runtime.grounded);
+
+    PlayerInput jump; jump.jump = true;
+    GameSystems::StepCharacter(scene, player, jump, 1.0f / 60.0f);
+    CHECK(!c.runtime.grounded && t.position.y > 3.0f);
+    float highest = t.position.y;
+    int frames = 0;
+    for (; frames < 300 && !c.runtime.grounded; ++frames)
+    {
+        GameSystems::StepCharacter(scene, player, jump, 1.0f / 60.0f);    // held: no second jump in the air
+        highest = (std::max)(highest, t.position.y);
+    }
+    // v^2 / 2g = 25 / 36 = 0.69 m high (a frame-stepped flight is a few cm lower); the flight lasts 2v/g = 0.56 s
+    CHECK(c.runtime.grounded && Near(t.position.y, 3.0f));
+    CHECK(Near(highest - 3.0f, c.jumpSpeed * c.jumpSpeed / (2.0f * c.gravity), 0.07f));
+    CHECK(frames > 25 && frames < 40);
+
+    // off the edge of the terrain: the height it started at is the floor
+    t.position = { 200.0f, 10.0f, 0.0f };
+    for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    CHECK(Near(t.position.y, 3.0f) && c.runtime.grounded);
+
+    // a long hitch is cut down: it does not fall through the ground
+    t.position = { 0.0f, 3.5f, 0.0f };
+    GameSystems::StepCharacter(scene, player, {}, 5.0f);
+    CHECK(t.position.y >= 3.0f);
+}
+
+static void TestCharacterLooksWithTheMouse()
+{
+    Scene scene;
+    Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 0.0f, 0.0f });
+    player.Get<TransformComponent>().SetEulerDegrees(0.0f, 90.0f, 0.0f);       // faces +X at the start
+    TransformSystem::Update(scene);
+    const CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
+    Entity eyes = GameSystems::CharacterCamera(scene, player);
+    CHECK(eyes.IsValid() && Near(eyes.Get<TransformComponent>().position.y, 1.7f));
+
+    GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    XMFLOAT3 f = Forward(player.Get<TransformComponent>().rotation);
+    CHECK(Near(f.x, 1.0f) && Near(f.z, 0.0f));                                  // the facing it had is kept
+
+    // 600 px right at 0.15 deg/px = 90 degrees: now it faces -Z; walking forward goes there
+    PlayerInput look; look.lookX = 600.0f;
+    GameSystems::StepCharacter(scene, player, look, 1.0f / 60.0f);
+    f = Forward(player.Get<TransformComponent>().rotation);
+    CHECK(Near(f.x, 0.0f) && Near(f.z, -1.0f));
+    const XMFLOAT3 before = player.Get<TransformComponent>().position;
+    PlayerInput walk; walk.moveZ = 1.0f;
+    GameSystems::StepCharacter(scene, player, walk, 0.1f);
+    CHECK(player.Get<TransformComponent>().position.z < before.z - 0.3f);
+
+    // the mouse down tilts the eyes down, never past the limit; the body stays upright
+    PlayerInput down; down.lookY = 10000.0f;
+    GameSystems::StepCharacter(scene, player, down, 1.0f / 60.0f);
+    TransformSystem::Update(scene);
+    CHECK(Near(c.runtime.pitch, XMConvertToRadians(c.maxPitch)));
+    const XMFLOAT3 eyeForward = eyes.Get<TransformComponent>().WorldForward();
+    CHECK(eyeForward.y < -0.99f);
+    CHECK(Near(Forward(player.Get<TransformComponent>().rotation).y, 0.0f));
+
+    // the camera the game looks through follows the eyes
+    Camera camera;
+    CHECK(SceneCamera::FindPrimary(scene) == eyes);
+    SceneCamera::Apply(eyes, camera);
+    CHECK(Near(camera.GetForwardVector().y, eyeForward.y));
+}
+
+// ------------------------------------------------------------------------------------------------ rotator, mover, the runtime
+static void TestRotatorAndMover()
+{
+    Scene scene;
+    Entity fan = scene.CreateEntity("fan");
+    RotatorComponent r; r.axis = { 0.0f, 2.0f, 0.0f }; r.degreesPerSecond = 90.0f;      // the axis need not be unit length
+    fan.Add<RotatorComponent>(r);
+    Entity tilted = scene.CreateEntity("tilted");
+    tilted.Get<TransformComponent>().SetEulerDegrees(0.0f, 0.0f, 90.0f);              // its own +Y is world -X
+    RotatorComponent local; local.axis = { 0.0f, 1.0f, 0.0f }; local.degreesPerSecond = 90.0f; local.localAxis = true;
+    tilted.Add<RotatorComponent>(local);
+
+    Entity lift = scene.CreateEntity("lift");
+    lift.Get<TransformComponent>().position = { 1.0f, 0.0f, 0.0f };
+    MoverComponent m; m.offset = { 0.0f, 4.0f, 0.0f }; m.duration = 2.0f; m.smooth = false;
+    lift.Add<MoverComponent>(m);
+    Entity door = scene.CreateEntity("door");
+    MoverComponent once; once.offset = { 2.0f, 0.0f, 0.0f }; once.duration = 1.0f; once.pingPong = false;
+    door.Add<MoverComponent>(once);
+
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    CHECK(game.SystemCount() == 3);
+    CHECK(game.Start(scene));
+    for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
+
+    XMFLOAT3 f = Forward(fan.Get<TransformComponent>().rotation);
+    CHECK(Near(f.x, 1.0f) && Near(f.z, 0.0f));                        // +Z turned 90 degrees about +Y
+    f = Forward(tilted.Get<TransformComponent>().rotation);
+    CHECK(Near(f.y, 1.0f) || Near(f.y, -1.0f));                       // about its own (tipped) axis: +Z swings through the vertical
+    CHECK(Near(lift.Get<TransformComponent>().position.y, 2.0f) && Near(lift.Get<TransformComponent>().position.x, 1.0f));   // half way up
+    for (int i = 0; i < 20; ++i) game.Update(scene, 0.1f);            // three seconds: up at 2 s, half way down at 3
+    CHECK(Near(lift.Get<TransformComponent>().position.y, 2.0f));
+    game.Update(scene, 1.0f);
+    CHECK(Near(lift.Get<TransformComponent>().position.y, 0.0f));     // back where it started
+    CHECK(Near(door.Get<TransformComponent>().position.x, 2.0f));     // once: stays at the end
+    game.Stop(scene);
+}
+
+static void TestGameInput()
+{
+    GameInput input;
+    MouseMovedEvent free(100.0f, 100.0f);                              // a free cursor points, it does not look
+    input.OnEvent(free);
+    MouseMovedEvent a(5.0f, -2.0f); a.SetIsCaptured(true);
+    MouseMovedEvent b(3.0f, 1.0f);  b.SetIsCaptured(true);
+    input.OnEvent(a);
+    input.OnEvent(b);
+    PlayerInput in = input.Read();                                     // (no window: no keys)
+    CHECK(in.lookX == 8.0f && in.lookY == -1.0f && in.moveX == 0.0f && !in.jump);
+    in = input.Read();
+    CHECK(in.lookX == 0.0f && in.lookY == 0.0f);                       // read once
+    input.SetEnabled(false);
+    input.OnEvent(a);
+    CHECK(input.Read().lookX == 0.0f);
+}
+
+// ------------------------------------------------------------------------------------------------ game.json
+static void TestGameProject()
+{
+    GameProject p;
+    p.title = "Island \"Run\"";
+    p.startScene = "scenes/island.dxscene";
+    GameProject back;
+    const GameProject::ParseResult r = GameProject::FromJson(p.ToJson(), back);
+    CHECK(r.ok && r.warnings.empty() && back.title == p.title && back.startScene == p.startScene);
+    CHECK(back.StartScenePath("C:/games/island").generic_string() == "C:/games/island/scenes/island.dxscene");
+
+    GameProject untouched;
+    CHECK(!GameProject::FromJson("{ \"format\": \"dxengine.scene\" }", untouched).ok);
+    CHECK(!GameProject::FromJson("{ \"version\": 99, \"startScene\": \"a\" }", untouched).ok);
+    CHECK(!GameProject::FromJson("not json", untouched).ok);
+    CHECK(untouched.startScene.empty());
+    const GameProject::ParseResult empty = GameProject::FromJson("{}", untouched);
+    CHECK(empty.ok && !empty.warnings.empty() && untouched.title == "DXEngine Game");
+
+    // found in the first folder that has one
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "dx_game_project_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "b");
+    CHECK(!FindGameProject({ dir / "a", dir / "b" }).has_value());
+    CHECK(p.Save(dir / "b" / GameProject::kFileName));
+    const auto found = FindGameProject({ dir / "a", dir / "b" });
+    CHECK(found.has_value() && found->folder == dir / "b" && found->project.startScene == p.startScene);
+    std::filesystem::remove_all(dir);
+}
+
+int main()
+{
+    struct Test { const char* name; void (*fn)(); };
+    const Test tests[] = {
+        { "scene camera: the primary one",                 TestFindPrimary },
+        { "scene camera: looks where its entity looks",    TestCameraLooksWhereTheEntityLooks },
+        { "scene camera: frustum corners",                 TestFrustumCorners },
+        { "character: on the ground, walking, slopes",     TestCharacterStandsOnTheGroundAndWalks },
+        { "character: jump, gravity, no terrain",          TestCharacterJumpsAndFalls },
+        { "character: mouse look, eyes tilt",              TestCharacterLooksWithTheMouse },
+        { "rotator and mover through the runtime",         TestRotatorAndMover },
+        { "game input: mouse while captured",              TestGameInput },
+        { "game.json",                                     TestGameProject },
+    };
+    for (const Test& t : tests)
+    {
+        const int before = g_failed;
+        t.fn();
+        std::printf("%s  %s\n", g_failed == before ? "PASS" : "FAIL", t.name);
+    }
+    std::printf(g_failed ? "\n%d check(s) FAILED\n" : "\nAll game systems tests passed\n", g_failed);
+    return g_failed ? 1 : 0;
+}

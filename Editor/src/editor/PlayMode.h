@@ -41,6 +41,19 @@ namespace DXEngine
 
         bool IsPlaying() const { return m_Playing; }
 
+        // Where Play looks from. SceneCamera: through the scene's primary CameraComponent (SceneCamera::FindPrimary), and from the
+        // editor's view when the scene has none. EditorView: always the editor's camera, flown as in the editor.
+        enum class View : uint8_t { SceneCamera, EditorView };
+        void SetView(View view) { m_View = view; }
+        View GetView() const { return m_View; }
+
+        // The camera the game is drawn with this frame: while playing from the scene camera, a camera of PlayMode's own placed where
+        // the primary camera entity is now (world matrices current) with its lens and 'aspect'; otherwise the editor's. Null when
+        // there is neither.
+        std::shared_ptr<Camera> ViewCamera(EditorContext& ctx, float aspect);
+        // The entity the game is looked at through right now (invalid: the editor's camera).
+        Entity ViewEntity(EditorContext& ctx) const;
+
     private:
         Outcome Restore(EditorContext& ctx, IAssetBridge& bridge);
 
@@ -48,6 +61,8 @@ namespace DXEngine
         std::vector<Entity> m_Kept;                   // the entities passed as 'keep' (their pins follow the selection's)
         size_t m_SelectedCount = 0;                   // how many entities were selected (they are pinned first, the primary last)
         bool m_Playing = false;
+        View m_View = View::SceneCamera;
+        std::shared_ptr<Camera> m_SceneCamera;        // the primary camera entity's view, made on first use
 
         // the editor camera is not part of the scene: its pose is put back by hand
         bool m_HasCamera = false;

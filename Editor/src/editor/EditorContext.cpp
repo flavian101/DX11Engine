@@ -2,6 +2,9 @@
 #include "EditorContext.h"
 #include "modes/EditorModes.h"
 #include "modes/WaterMode.h"
+#include "camera/Camera.h"
+#include "camera/CameraController.h"
+#include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"
 #include "SceneEditing.h"
@@ -90,6 +93,34 @@ namespace DXEngine
         if (IconItem(Icon::Light, pal.kindLight, "Point light"))       place(SceneEditing::CreateLight(scene, LightType::Point, parent));
         if (IconItem(Icon::Spot,  pal.kindLight, "Spot light"))        place(SceneEditing::CreateLight(scene, LightType::Spot, parent));
         if (IconItem(Icon::Sun,   pal.kindLight, "Directional light")) place(SceneEditing::CreateLight(scene, LightType::Directional, parent));
+
+        ImGui::SeparatorText("Camera and gameplay");
+        if (IconItem(Icon::Camera, pal.kindSky, "Camera"))
+        {
+            // the first camera of a scene is the one the game looks through; a second one is not, until it is made so
+            bool another = false;
+            for (const auto [id, camera] : scene.Registry().view<CameraComponent>().each()) another = another || camera.primary;
+            Entity camera = SceneFactory::CreateCamera(scene, "Camera", parent);
+            camera.Get<CameraComponent>().primary = !another;
+            place(camera);
+            if (!underParent && ctx.camera && ctx.camera->GetCamera())
+            {
+                // it looks where the editor camera looks, so Play starts from the view that was being looked at
+                const DirectX::XMFLOAT3 f = ctx.camera->GetCamera()->GetForwardVector();
+                camera.Get<TransformComponent>().SetForward(f);
+                camera.Get<TransformComponent>().position = ctx.camera->GetCamera()->GetPositionFloat3();
+            }
+        }
+        if (IconItem(Icon::Entity, pal.kindEmpty, "Player (walks, with a camera)"))
+        {
+            DirectX::XMFLOAT3 at = ctx.SpawnPoint();
+            TerrainQuery::HeightAt(scene, at.x, at.z, at.y);         // standing on the ground, where there is some
+            for (const auto [id, camera] : scene.Registry().view<CameraComponent>().each()) camera.primary = false;   // the player's eyes are the view
+            Entity player = SceneFactory::CreatePlayer(scene, at);
+            ctx.MarkEdited();
+            ctx.selection.Set(player);
+            ctx.revealSelection = true;
+        }
 
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));

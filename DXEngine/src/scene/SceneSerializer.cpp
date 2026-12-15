@@ -11,6 +11,7 @@
 #include "resources/material/MaterialFields.h"
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -109,7 +110,13 @@ namespace DXEngine
                 { "bankWidth", &RiverComponent::bankWidth, 0.0f, 6.0f }, { "stones", &RiverComponent::stones, 0.0f, 1.0f },
                 { "stoneSize", &RiverComponent::stoneSize, 0.1f, 6.0f } };
 
-            constexpr const char* kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            const NumberField<CharacterControllerComponent> kCharacterFields[] = {
+                { "walkSpeed", &CharacterControllerComponent::walkSpeed, 0.0f, 100.0f }, { "runSpeed", &CharacterControllerComponent::runSpeed, 0.0f, 200.0f },
+                { "jumpSpeed", &CharacterControllerComponent::jumpSpeed, 0.0f, 100.0f }, { "gravity", &CharacterControllerComponent::gravity, 0.0f, 200.0f },
+                { "lookSensitivity", &CharacterControllerComponent::lookSensitivity, 0.0f, 5.0f },
+                { "maxPitch", &CharacterControllerComponent::maxPitch, 0.0f, 89.9f } };
+
+            constexpr const char* kBase64 ="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
             std::string ToBase64(const void* data, size_t bytes)
             {
@@ -456,6 +463,32 @@ namespace DXEngine
 
                 if (const ParticleEmitterComponent* p = e.TryGet<ParticleEmitterComponent>())
                     o.Set("particles", ParticleSerialization::ToJson(*p));
+
+                // ---- a camera and the built-in gameplay (their runtime state is never saved)
+                if (const CameraComponent* c = e.TryGet<CameraComponent>())
+                {
+                    Value cj = Value::MakeObject();
+                    cj.Set("fov", c->fieldOfView).Set("near", c->nearPlane).Set("far", c->farPlane).Set("primary", c->primary);
+                    o.Set("camera", std::move(cj));
+                }
+                if (const CharacterControllerComponent* c = e.TryGet<CharacterControllerComponent>())
+                {
+                    Value cj = Value::MakeObject();
+                    for (const auto& field : kCharacterFields) cj.Set(field.key, c->*field.field);
+                    o.Set("character", std::move(cj));
+                }
+                if (const RotatorComponent* r = e.TryGet<RotatorComponent>())
+                {
+                    Value rj = Value::MakeObject();
+                    rj.Set("axis", Floats(&r->axis.x, 3)).Set("degreesPerSecond", r->degreesPerSecond).Set("localAxis", r->localAxis);
+                    o.Set("rotator", std::move(rj));
+                }
+                if (const MoverComponent* m = e.TryGet<MoverComponent>())
+                {
+                    Value mj = Value::MakeObject();
+                    mj.Set("offset", Floats(&m->offset.x, 3)).Set("duration", m->duration).Set("pingPong", m->pingPong).Set("smooth", m->smooth);
+                    o.Set("mover", std::move(mj));
+                }
 
                 if (e.Has<SkyboxComponent>())    o.Set("skybox", true);
                 if (e.Has<SkinnedMeshComponent>()) o.Set("skinned", true);
@@ -899,6 +932,57 @@ namespace DXEngine
                     ParticleEmitterComponent emitter;
                     ParticleSerialization::FromJson(j["particles"], emitter, ctx.warnings, who);
                     e.Add<ParticleEmitterComponent>(std::move(emitter));
+                }
+
+                // ---- camera and gameplay: a value that is not a number, or out of range, keeps the default / is clamped, with a warning
+                const auto number = [&](const Value& from, const char* what, const char* key, float& dst, float lowest, float highest)
+                {
+                    if (!from.Has(key)) return;
+                    float v = dst;
+                    if (!ReadFloat(from[key], v)) { ctx.warnings.push_back(who + ": " + what + " '" + key + "' is not a number, kept the default"); return; }
+                    const float clamped = std::clamp(v, lowest, highest);
+                    if (clamped != v) ctx.warnings.push_back(who + ": " + what + " '" + key + "' is out of range, clamped");
+                    dst = clamped;
+                };
+                if (j["camera"].IsObject())
+                {
+                    const Value& cj = j["camera"];
+                    CameraComponent c;
+                    number(cj, "camera", "fov", c.fieldOfView, 1.0f, 170.0f);
+                    number(cj, "camera", "near", c.nearPlane, 0.001f, 1000.0f);
+                    number(cj, "camera", "far", c.farPlane, 0.01f, 1.0e7f);
+                    if (c.farPlane <= c.nearPlane)
+                    {
+                        ctx.warnings.push_back(who + ": the camera's far plane is not beyond its near plane, moved out");
+                        c.farPlane = c.nearPlane * 1000.0f;
+                    }
+                    c.primary = cj["primary"].AsBool(c.primary);
+                    e.Add<CameraComponent>(c);
+                }
+                if (j["character"].IsObject())
+                {
+                    CharacterControllerComponent c;
+                    for (const auto& field : kCharacterFields) number(j["character"], "character", field.key, c.*field.field, field.lowest, field.highest);
+                    e.Add<CharacterControllerComponent>(c);
+                }
+                if (j["rotator"].IsObject())
+                {
+                    const Value& rj = j["rotator"];
+                    RotatorComponent r;
+                    if (rj.Has("axis") && !ReadFloats(rj["axis"], &r.axis.x, 3)) ctx.warnings.push_back(who + ": rotator axis is not 3 numbers, kept the default");
+                    number(rj, "rotator", "degreesPerSecond", r.degreesPerSecond, -36000.0f, 36000.0f);
+                    r.localAxis = rj["localAxis"].AsBool(r.localAxis);
+                    e.Add<RotatorComponent>(r);
+                }
+                if (j["mover"].IsObject())
+                {
+                    const Value& mj = j["mover"];
+                    MoverComponent m;
+                    if (mj.Has("offset") && !ReadFloats(mj["offset"], &m.offset.x, 3)) ctx.warnings.push_back(who + ": mover offset is not 3 numbers, kept the default");
+                    number(mj, "mover", "duration", m.duration, 0.0f, 3600.0f);
+                    m.pingPong = mj["pingPong"].AsBool(m.pingPong);
+                    m.smooth = mj["smooth"].AsBool(m.smooth);
+                    e.Add<MoverComponent>(m);
                 }
 
                 if (j["skybox"].AsBool())  e.Add<SkyboxComponent>();

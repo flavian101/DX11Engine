@@ -41,7 +41,8 @@ namespace DXEngine
             if (eq == std::string::npos) continue;
             const std::string key = Trim(line.substr(0, eq));
             const std::string value = Trim(line.substr(eq + 1));
-            if (key == "last_scene") { prefs.lastScene = value; continue; }          // the one text setting (a path may contain '=')
+            if (key == "last_scene") { prefs.lastScene = value; continue; }          // the text settings (a path may contain '=')
+            if (key == "build_folder") { prefs.buildFolder = value; continue; }
             float v = 0.0f;
             if (!ParseFloat(value, v)) continue;
             if (key == "ui_scale"  && v >= 0.75f && v <= 2.5f)   prefs.uiScale = v;
@@ -50,6 +51,7 @@ namespace DXEngine
             if (key == "brush_size"     && v >= 0.5f && v <= 500.0f) prefs.brushSize = v;
             if (key == "brush_strength" && v >= 0.0f && v <= 1.0f)   prefs.brushStrength = v;
             if (key == "brush_falloff"  && v >= 0.0f && v <= 1.0f)   prefs.brushFalloff = v;
+            if (key == "play_from"      && (v == 0.0f || v == 1.0f)) prefs.playFromEditorView = v == 1.0f;
         }
         return prefs;
     }
@@ -60,7 +62,9 @@ namespace DXEngine
         snprintf(buffer, sizeof(buffer), "ui_scale=%.3f\nfly_speed=%.3f\nvsync=%d\nbrush_size=%.3f\nbrush_strength=%.3f\nbrush_falloff=%.3f\n",
                  prefs.uiScale, prefs.flySpeed, prefs.vsync ? 1 : 0, prefs.brushSize, prefs.brushStrength, prefs.brushFalloff);
         std::string text = buffer;
+        text += prefs.playFromEditorView ? "play_from=1\n" : "play_from=0\n";
         if (!prefs.lastScene.empty()) text += "last_scene=" + prefs.lastScene + "\n";
+        if (!prefs.buildFolder.empty()) text += "build_folder=" + prefs.buildFolder + "\n";
         return text;
     }
 

@@ -10,7 +10,9 @@
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 #include "scene/Ray.h"
+#include "scene/SceneCamera.h"
 #include "scene/ScenePicking.h"
+#include <array>
 
 #include "imgui.h"
 #include "imgui_internal.h"      // NavWindow: which window has the keyboard
@@ -255,6 +257,28 @@ namespace DXEngine
         for (Entity e : selected)
         {
             const ImU32 outline = ctx.selection.IsPrimary(e) ? kOutline : kOutlineOthers;
+            if (const CameraComponent* lens = e.TryGet<CameraComponent>())
+            {
+                // what the camera sees, cut a few metres out: the near rectangle, the far one, the edges between, an arrow for up
+                // (in the picture's shape: the game's window is not known here)
+                const float aspect = imageW / imageH;
+                const XMFLOAT4X4& world = e.Get<TransformComponent>().world;
+                const std::array<XMFLOAT3, 8> c = SceneCamera::FrustumCorners(world, *lens, aspect, 4.0f);
+                const ImU32 color = lens->primary ? IM_COL32(120, 200, 255, 255) : IM_COL32(170, 180, 200, 220);
+                const XMFLOAT3 eye{ world._41, world._42, world._43 };
+                for (int i = 0; i < 4; ++i)
+                {
+                    line(c[i], c[(i + 1) % 4], color, 1.5f);
+                    line(c[4 + i], c[4 + (i + 1) % 4], color, 1.5f);
+                    line(c[i], c[4 + i], color, 1.5f);
+                    line(eye, c[i], color, 1.0f);
+                }
+                const XMFLOAT3 topMid{ (c[6].x + c[7].x) * 0.5f, (c[6].y + c[7].y) * 0.5f, (c[6].z + c[7].z) * 0.5f };
+                const XMFLOAT3 up{ topMid.x + (c[7].x - c[4].x) * 0.15f, topMid.y + (c[7].y - c[4].y) * 0.15f, topMid.z + (c[7].z - c[4].z) * 0.15f };
+                const XMFLOAT3 edge{ (c[7].x - c[6].x) * 0.15f, (c[7].y - c[6].y) * 0.15f, (c[7].z - c[6].z) * 0.15f };
+                line({ topMid.x + edge.x, topMid.y + edge.y, topMid.z + edge.z }, up, color, 1.5f);
+                line({ topMid.x - edge.x, topMid.y - edge.y, topMid.z - edge.z }, up, color, 1.5f);
+            }
             const EntityBounds bounds = ComputeEntityBounds(e);
             if (bounds.hasBox)
             {

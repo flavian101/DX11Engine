@@ -166,10 +166,9 @@ namespace DXEngine
             return g_Compression;
         }
 
-        std::string CookedFileFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips)
+        std::string CookedNameFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips, bool compressed)
         {
-            const std::string directory = Directory();
-            if (directory.empty() || source.empty()) return {};
+            if (source.empty()) return {};
             std::error_code ec;
             const fs::path path(source);
             if (!fs::is_regular_file(path, ec)) return {};
@@ -177,16 +176,38 @@ namespace DXEngine
             if (ec) return {};
             const auto changed = fs::last_write_time(path, ec);
             if (ec) return {};
-            fs::path absolute = fs::absolute(path, ec);
-            if (ec) absolute = path;
 
-            const std::string key = absolute.lexically_normal().generic_string() + "|" + std::to_string(size) + "|" +
+            // the file's name, not its folder: a moved copy with the same bytes and time finds the same cooked file
+            const std::string key = path.filename().generic_string() + "|" + std::to_string(size) + "|" +
                                     std::to_string(changed.time_since_epoch().count()) + "|" +
                                     (colorSpace == TextureColorSpace::SRGB ? "srgb" : "linear") + "|" + std::to_string(maxSize) + "|" +
-                                    (mips ? "mips" : "one") + "|" + (Compression() ? "bc7" : "rgba8") + "|v" + std::to_string(kCookVersion);
+                                    (mips ? "mips" : "one") + "|" + (compressed ? "bc7" : "rgba8") + "|v" + std::to_string(kCookVersion);
             char hash[17];
             std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(Fnv1a(key)));
-            return (fs::path(directory) / (SafeStem(path) + "-" + hash + ".dds")).generic_string();
+            return SafeStem(path) + "-" + hash + ".dds";
+        }
+
+        std::string CookedFileFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips)
+        {
+            const std::string directory = Directory();
+            if (directory.empty()) return {};
+            const std::string name = CookedNameFor(source, colorSpace, maxSize, mips, Compression());
+            return name.empty() ? std::string() : (fs::path(directory) / name).generic_string();
+        }
+
+        std::vector<std::string> CookedNamesFor(const std::string& source, const std::vector<uint32_t>& sizeCaps)
+        {
+            std::vector<std::string> names;
+            for (TextureColorSpace colorSpace : { TextureColorSpace::SRGB, TextureColorSpace::Linear })
+                for (uint32_t cap : sizeCaps)
+                    for (bool mips : { true, false })
+                        for (bool compressed : { true, false })
+                        {
+                            std::string name = CookedNameFor(source, colorSpace, cap, mips, compressed);
+                            if (name.empty()) return {};
+                            names.push_back(std::move(name));
+                        }
+            return names;
         }
 
         bool Read(const std::string& file, PreparedImage& image, std::string* error)

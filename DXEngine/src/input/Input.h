@@ -7,6 +7,7 @@ namespace DXEngine {
 	{
 	public:
 		static void Init(Input* instance) { s_Instance = instance; }
+		static bool HasInstance() { return s_Instance != nullptr; }      // false before a window exists (tests, tools)
 
 		inline static bool IsKeyPressed(int keycode) { return s_Instance->IsKeyPressedImpl(keycode); }
 		inline static bool IsMouseButtonPressed(int button) { return s_Instance->IsButtonPressedImpl(button); }

@@ -76,6 +76,9 @@ dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rule
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 
+dx_add_test(game/game_systems_tests)            # scene cameras (primary, view, frustum), character controller on terrain, rotator, mover, input, game.json
+dx_add_test(game/game_build_tests)              # File > Build Game: runtime, shaders, the scene and every file it names copied, names rewritten, loaded from there
+
 dx_add_test(serialization/json_tests)           # the JSON model, writer and parser
 
 dx_add_test(assets/asset_names_tests)           # the names scene files use for assets (pure functions)

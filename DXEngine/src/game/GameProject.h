@@ -1,0 +1,56 @@
+#pragma once
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace DXEngine
+{
+    // ==================================================================
+    // GameProject: game.json, what a game is made of. Game.exe reads it at start-up; File > Build Game writes it.
+    //
+    //     {
+    //       "format": "dxengine.game",
+    //       "version": 1,
+    //       "title": "My Game",                       the window's title
+    //       "startScene": "scenes/level1.dxscene"     relative to the folder game.json is in (or absolute)
+    //     }
+    //
+    // Unknown keys are ignored, so an older Game.exe reads a newer file as far as it can.
+    // ==================================================================
+    struct GameProject
+    {
+        static constexpr const char* kFileName = "game.json";
+        static constexpr int kVersion = 1;
+
+        std::string title = "DXEngine Game";
+        std::string startScene;
+
+        std::string ToJson() const;
+
+        struct ParseResult
+        {
+            bool ok = false;
+            std::string error;
+            std::vector<std::string> warnings;
+        };
+        // Reads the text into 'out'. On failure 'out' is untouched.
+        static ParseResult FromJson(const std::string& text, GameProject& out);
+
+        // The start scene as a path that can be opened, given the folder game.json is in.
+        std::filesystem::path StartScenePath(const std::filesystem::path& folder) const;
+
+        bool Save(const std::filesystem::path& file, std::string* error = nullptr) const;
+    };
+
+    // A game.json found on disk: what it says and the folder it is in (the start scene is relative to that folder).
+    struct FoundGameProject
+    {
+        GameProject project;
+        std::filesystem::path folder;
+    };
+
+    // The first folder of 'folders' that has a game.json, and that file read. Nothing when none has one, or when the first one found
+    // cannot be read ('error' then says why).
+    std::optional<FoundGameProject> FindGameProject(const std::vector<std::filesystem::path>& folders, std::string* error = nullptr);
+}

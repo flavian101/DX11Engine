@@ -384,4 +384,83 @@ namespace DXEngine
         float outerConeDegrees = 30.0f;    // spot only
         bool  castsShadows = false;
     };
+
+    // ------------------------------------------------------------------
+    // Camera: a view into the scene from the entity, looking along its +Z axis (SceneCamera.h turns it into a renderer Camera).
+    // The game looks through the PRIMARY camera (SceneCamera::FindPrimary); the editor's Play does too, unless it is told to play
+    // from the editor's own view. The aspect ratio is the window's, so it is not stored.
+    // ------------------------------------------------------------------
+    struct CameraComponent
+    {
+        float fieldOfView = 60.0f;         // vertical, degrees
+        float nearPlane = 0.1f;            // metres
+        float farPlane = 2000.0f;
+        bool  primary = true;              // the one the game looks through
+    };
+
+    // ------------------------------------------------------------------
+    // GAMEPLAY. Plain settings that the built-in systems (game/GameSystems.h) act on while the game runs. What a system keeps
+    // between frames (a velocity, where a mover started) is a Runtime member: never saved, and a copy starts without it, so a
+    // duplicate or a scene put back after Play begins afresh.
+    // ------------------------------------------------------------------
+
+    // A walking character: WASD moves it over the ground (TerrainQuery::HeightAt), the mouse turns it (yaw) and tilts its child
+    // camera (pitch), Space jumps, Shift runs, gravity pulls it down. Where there is no terrain under it, the height it started at
+    // is the floor. The entity is the character's feet and should be a root (it moves in its parent's space); give it a child with
+    // a CameraComponent at eye height to look through it (SceneFactory::CreatePlayer).
+    struct CharacterRuntime
+    {
+        bool  started = false;             // the system has read the facing from the transform
+        float yaw = 0.0f;                  // radians about +Y
+        float pitch = 0.0f;                // radians, the child camera's tilt
+        float verticalSpeed = 0.0f;        // metres a second, up positive
+        bool  grounded = false;
+        float startHeight = 0.0f;          // where it stood when the game began: the floor where there is no terrain
+
+        CharacterRuntime() = default;
+        CharacterRuntime(const CharacterRuntime&) {}
+        CharacterRuntime& operator=(const CharacterRuntime&) { started = false; yaw = pitch = verticalSpeed = startHeight = 0.0f; grounded = false; return *this; }
+    };
+
+    struct CharacterControllerComponent
+    {
+        float walkSpeed = 4.0f;            // metres a second
+        float runSpeed = 8.0f;             // with Shift held
+        float jumpSpeed = 5.0f;            // metres a second, straight up, when it leaves the ground
+        float gravity = 18.0f;             // metres a second squared (more than 9.81 feels right for a game)
+        float lookSensitivity = 0.15f;     // degrees per pixel of mouse movement
+        float maxPitch = 85.0f;            // degrees, up and down
+
+        CharacterRuntime runtime;
+    };
+
+    // Turns its entity at a constant rate about an axis (a fan, a windmill, a coin).
+    struct RotatorComponent
+    {
+        DirectX::XMFLOAT3 axis{ 0.0f, 1.0f, 0.0f };
+        float degreesPerSecond = 45.0f;
+        bool  localAxis = true;            // the axis turns with the entity (false: a world axis)
+    };
+
+    // Moves its entity from where it stands to 'offset' further on and, with pingPong, back again (a door, a lift, a platform).
+    struct MoverRuntime
+    {
+        bool started = false;
+        DirectX::XMFLOAT3 origin{ 0.0f, 0.0f, 0.0f };   // the local position when the game started
+        float time = 0.0f;
+
+        MoverRuntime() = default;
+        MoverRuntime(const MoverRuntime&) {}
+        MoverRuntime& operator=(const MoverRuntime&) { started = false; origin = { 0.0f, 0.0f, 0.0f }; time = 0.0f; return *this; }
+    };
+
+    struct MoverComponent
+    {
+        DirectX::XMFLOAT3 offset{ 0.0f, 2.0f, 0.0f };   // in the parent's space, as the position is
+        float duration = 2.0f;             // seconds for one way
+        bool  pingPong = true;             // back and forth for ever (false: once, then it stays at the end)
+        bool  smooth = true;               // eases in and out at the ends
+
+        MoverRuntime runtime;
+    };
 }

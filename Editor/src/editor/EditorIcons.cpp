@@ -116,6 +116,11 @@ namespace DXEngine
                 l->AddCircleFilled(sp(0.28f, -0.22f), size * 0.06f, col);
                 l->AddCircleFilled(sp(-0.04f, -0.34f), size * 0.055f, col);
                 break;
+            case Icon::Camera:       // a box with a lens cone on its right
+                l->AddRect(sp(-0.40f, -0.22f), sp(0.14f, 0.24f), col, size * 0.05f, 0, th);
+                l->AddTriangle(sp(0.14f, 0.01f), sp(0.40f, -0.18f), sp(0.40f, 0.20f), col, th);
+                l->AddCircleFilled(sp(-0.13f, 0.01f), size * 0.08f, col);
+                break;
             case Icon::Spot:         // a cone of light
                 l->AddTriangle(sp(0, -0.40f), sp(-0.34f, 0.32f), sp(0.34f, 0.32f), col, th);
                 l->AddLine(sp(-0.34f, 0.32f), sp(0.34f, 0.32f), col, th);

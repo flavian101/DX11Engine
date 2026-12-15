@@ -4,6 +4,7 @@
 #include <algorithm>
 #include "assets/AssetCatalog.h"
 #include <commdlg.h>
+#include <shobjidl.h>
 #include <filesystem>
 #include <vector>
 
@@ -255,5 +256,38 @@ namespace DXEngine::PlatformDialogs
             ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else
             ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + wide + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    }
+
+    std::string PickFolder(const std::string& title)
+    {
+        // the Vista "Select folder" dialog (IFileOpenDialog with FOS_PICKFOLDERS): COM, on this thread, for the dialog's lifetime
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        std::string chosen;
+        IFileOpenDialog* dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+        {
+            DWORD options = 0;
+            dialog->GetOptions(&options);
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+            const std::wstring caption = Widen(title);
+            if (!caption.empty()) dialog->SetTitle(caption.c_str());
+            if (SUCCEEDED(dialog->Show(GetActiveWindow())))
+            {
+                IShellItem* item = nullptr;
+                if (SUCCEEDED(dialog->GetResult(&item)))
+                {
+                    PWSTR path = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+                    {
+                        chosen = Narrow(path);
+                        CoTaskMemFree(path);
+                    }
+                    item->Release();
+                }
+            }
+            dialog->Release();
+        }
+        if (SUCCEEDED(init)) CoUninitialize();
+        return chosen;
     }
 }

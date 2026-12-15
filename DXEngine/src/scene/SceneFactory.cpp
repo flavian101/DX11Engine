@@ -97,6 +97,23 @@ namespace DXEngine
             return sky;
         }
 
+        Entity CreateCamera(Scene& scene, const std::string& name, Entity parent)
+        {
+            Entity entity = scene.CreateEntity(name, parent);
+            entity.Add<CameraComponent>();
+            return entity;
+        }
+
+        Entity CreatePlayer(Scene& scene, const DirectX::XMFLOAT3& feet, const std::string& name, float eyeHeight)
+        {
+            Entity player = scene.CreateEntity(name);
+            player.Get<TransformComponent>().position = feet;
+            player.Add<CharacterControllerComponent>();
+            Entity eyes = CreateCamera(scene, "Eyes", player);
+            eyes.Get<TransformComponent>().position = { 0.0f, eyeHeight, 0.0f };
+            return player;
+        }
+
         Entity CreatePointLight(Scene& scene, const std::string& name, const DirectX::XMFLOAT3& position,
                                 const DirectX::XMFLOAT3& color, float intensity, float range)
         {

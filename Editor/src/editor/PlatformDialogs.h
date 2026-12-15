@@ -31,4 +31,8 @@ namespace DXEngine::PlatformDialogs
 
     std::string OpenSceneFile();
     std::string SaveSceneFile(const std::string& suggested);
+
+    // The system "Select folder" dialog (File > Build Game). The chosen folder (UTF-8) or "" when cancelled; 'title' is the dialog's
+    // caption. Same contract as the others.
+    std::string PickFolder(const std::string& title);
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "DXEngine.h"
 #include "editor/Editor.h"
+#include "game/GameInput.h"
 #include "scene/WorldSystems.h"
 #include <memory>
 
@@ -27,13 +28,15 @@ public:
 	void RequestPlayToggle() { m_PlayToggleRequested = true; }   // F1, from its key press: one press is one toggle, however short
 	void RequestQuit() { m_Editor.RequestQuit(); }               // asks about unsaved changes, then closes the window
 	bool MayClose() const { return m_Editor.MayClose(); }
+	bool IsPlaying() const { return m_Editor.IsPlaying(); }
 
 private:
 	void BuildDefaultScene();
 
 	std::shared_ptr<DXEngine::CameraController> m_CameraController;
 	DXEngine::Scene  m_Scene;
-	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene
+	DXEngine::GameInput m_Input;               // keys and mouse for the gameplay, while playing
+	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene (GameSystems::RegisterBuiltIn)
 	DXEngine::Editor m_Editor;                 // edits m_Scene through m_CameraController; runs m_Game while playing
 	DXEngine::WorldSystems m_World;            // seams, foliage and water derived from the terrains, once a frame
 	bool m_PlayToggleRequested = false;           // F1 was pressed (RequestPlayToggle): play or stop in the next OnUpdate

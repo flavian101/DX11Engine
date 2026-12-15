@@ -11,6 +11,8 @@
 #include "PlatformDialogs.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
+#include "game/GameBuild.h"
+#include "scene/SceneCamera.h"
 #include <algorithm>
 #include <filesystem>
 #include "app/Application.h"
@@ -29,6 +31,7 @@ namespace DXEngine
         m_Ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
         m_Prefs = LoadEditorPrefs();
         m_Views = EditorViews::Load();
+        m_Play.SetView(m_Prefs.playFromEditorView ? PlayMode::View::EditorView : PlayMode::View::SceneCamera);
         TerrainBrush& brush = m_Ctx.Modes().Brush();                   // the Landscape and Foliage brush, as it was left
         brush.radius = m_Prefs.brushSize;
         brush.strength = m_Prefs.brushStrength;
@@ -66,6 +69,85 @@ namespace DXEngine
     std::string Editor::ProjectRoot() const
     {
         return std::filesystem::current_path().generic_string();
+    }
+
+    std::string Editor::GameExecutable() const
+    {
+        std::error_code ec;
+        wchar_t exe[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (length > 0 && length < MAX_PATH)
+        {
+            const std::filesystem::path beside = std::filesystem::path(exe).parent_path() / "Game.exe";     // a shipped editor
+            if (std::filesystem::is_regular_file(beside, ec)) return beside.generic_string();
+        }
+#ifdef DX_GAME_EXE
+        if (std::filesystem::is_regular_file(DX_GAME_EXE, ec)) return DX_GAME_EXE;                          // the build tree (Editor/CMakeLists.txt)
+#endif
+        return {};
+    }
+
+    void Editor::SetPlayView(bool editorView)
+    {
+        m_Play.SetView(editorView ? PlayMode::View::EditorView : PlayMode::View::SceneCamera);
+        if (m_Prefs.playFromEditorView == editorView) return;
+        m_Prefs.playFromEditorView = editorView;
+        SaveEditorPrefs(m_Prefs);
+    }
+
+    std::shared_ptr<Camera> Editor::ViewCamera()
+    {
+        if (!IsPlaying()) return m_Ctx.camera ? m_Ctx.camera->GetCamera() : nullptr;
+        float aspect = 0.0f;
+        if (Application::HasInstance())
+        {
+            const Window& w = Application::Get().GetWindow();
+            if (w.GetWidth() > 0 && w.GetHeight() > 0) aspect = static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight());
+        }
+        return m_Play.ViewCamera(m_Ctx, aspect);
+    }
+
+    void Editor::BuildGame()
+    {
+        if (!m_Ctx.scene) { Notify("Nothing to build: there is no scene"); return; }
+        if (IsPlaying()) Stop();
+        // the game starts with the scene as it is saved: save first when it has changes (or was never saved)
+        if (m_SceneFile->Path().empty() || m_SceneFile->IsModified(m_Ctx))
+            if (!m_SceneFile->Save(m_Ctx) || m_SceneFile->Path().empty())
+            {
+                Notify("Build Game: save the scene first");
+                return;
+            }
+
+        const std::string folder = PlatformDialogs::PickFolder("Build the game into this folder");
+        if (folder.empty()) return;
+
+        GameBuild::Options options;
+        options.output = folder;
+        options.scene = m_SceneFile->Path();
+        options.projectRoot = ProjectRoot();
+        options.executable = GameExecutable();
+        options.title = std::filesystem::path(m_SceneFile->Path()).stem().string();
+        if (options.executable.empty())
+        {
+            LogLine("build: Game.exe was not found next to the editor or in the build folder (build the Game target)", true);
+            Notify("Build Game: Game.exe was not found (build the Game target first)");
+            return;
+        }
+
+        const GameBuild::Result r = GameBuild::Build(options);
+        for (const std::string& w : r.warnings) LogLine("build: " + w, true);
+        if (!r.ok)
+        {
+            LogLine("build: " + r.error, true);
+            Notify("Build Game failed: " + r.error);
+            return;
+        }
+        LogLine("build: " + std::to_string(r.copied.size()) + " files written to " + folder, false);
+        m_Prefs.buildFolder = folder;
+        SaveEditorPrefs(m_Prefs);
+        Notify("Game built in " + folder + (r.warnings.empty() ? std::string() : "  (" + std::to_string(r.warnings.size()) + " warnings in the Content Browser's log)"));
+        PlatformDialogs::RevealInFileBrowser((std::filesystem::path(folder) / options.executable.filename()).generic_string());
     }
 
     void Editor::RememberScene(const std::string& path)
@@ -163,7 +245,8 @@ namespace DXEngine
         {
             // In the editor the camera listens only while it is flown (middle button held over the viewport): the keys
             // that move it are the ones a text field needs. In play mode it always listens. Asked live, per event.
-            m_Ctx.camera->SetInputGate([this] { return !m_Enabled || IsFlying(); });
+            // While playing through a scene camera the editor's is not shown: the keys and the mouse are the game's.
+            m_Ctx.camera->SetInputGate([this] { return m_Enabled ? IsFlying() : !m_Play.ViewEntity(m_Ctx).IsValid(); });
             m_Ctx.camera->SetMoveSpeed(m_Prefs.flySpeed);
         }
         ApplyCameraMode();
@@ -520,7 +603,7 @@ namespace DXEngine
         if (m_PlayHint <= 0.0f) return;
         m_PlayHint -= ImGui::GetIO().DeltaTime;
 
-        const char* text = "Playing   -   F1 stops and puts the scene back";
+        const char* text = "Playing   -   F1 stops and puts the scene back      click: look with the mouse   Esc: let it go";
         const ImVec2 size = ImGui::CalcTextSize(text);
         const float pad = 10.0f * EditorTheme::Scale();
         const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -552,6 +635,11 @@ namespace DXEngine
             ImGui::Separator();
             if (ImGui::MenuItem("Import Model...", nullptr, false, !m_Assets.IsBusy()))
                 m_Assets.PickAndImport();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Build Game...", nullptr, false, scene != nullptr))
+                BuildGame();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("A folder with Game.exe that starts with this scene, and every file the scene uses");
             ImGui::Separator();
             if (ImGui::MenuItem("Exit", "Esc"))
                 RequestQuit();
@@ -620,6 +708,17 @@ namespace DXEngine
         {
             if (ImGui::MenuItem("Play", "F1"))
                 Play();
+            if (ImGui::BeginMenu("Play from"))
+            {
+                const bool editorView = m_Play.GetView() == PlayMode::View::EditorView;
+                const bool hasCamera = scene && SceneCamera::FindPrimary(*scene).IsValid();
+                if (ImGui::MenuItem("Scene camera", nullptr, !editorView)) SetPlayView(false);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(hasCamera ? "Play looks through the scene's primary camera"
+                                                : "Play looks through the scene's primary camera (this scene has none: the editor's view is used)");
+                if (ImGui::MenuItem("Editor view", nullptr, editorView)) SetPlayView(true);
+                ImGui::EndMenu();
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Stress test: 1000 point lights", nullptr, m_StressTest.IsValid(), scene != nullptr))
                 ToggleStressTest();
