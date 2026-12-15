@@ -4,16 +4,11 @@
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
 #include "editor/SceneEditing.h"
-#include "assets/AssetNames.h"
-#include "assets/model/ModelAsset.h"
-#include "camera/Camera.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageLoader.h"
-#include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBiomes.h"
 #include "scene/terrain/TerrainLayers.h"
-#include "scene/terrain/TerrainQuery.h"
 #include "scene/TransformSystem.h"
 
 #include "imgui.h"
@@ -129,149 +124,81 @@ namespace DXEngine
         return kPresets;
     }
 
-    bool LandscapeMode::ShowsGizmo(const EditorContext& ctx) const { return !SelectedTerrain(ctx).IsValid(); }
-
-    // ---------------------------------------------------------------- the brush in the viewport
-    void LandscapeMode::EndStroke(EditorContext& ctx)
+    bool LandscapeMode::ShowsGizmo(const EditorContext& ctx) const
     {
-        if (m_Stroke && m_Stroke->Finish()) ctx.MarkEdited();           // a new revision: one undo step for the whole stroke
-        m_Stroke.reset();
-        m_Shaping = false;
+        return !SelectedTerrain(ctx).IsValid() || tools.tab == Tab::Manage;
     }
 
+    // ---------------------------------------------------------------- the brush in the viewport
     TerrainEditing::BrushAction LandscapeMode::CurrentAction() const
     {
         using TerrainEditing::BrushAction;
         const bool shift = ImGui::GetIO().KeyShift;
-        if (tools.cutting)    return BrushAction::Hole(tools.erase || shift);
-        if (tools.scattering) return BrushAction::Scatter(static_cast<uint16_t>(tools.foliage), tools.erase || shift);
-        if (tools.painting)   return BrushAction::Paint(tools.layer);
-        return BrushAction::Sculpt(tools.tool);
+        if (tools.Painting()) return BrushAction::Paint(tools.layer);
+        if (tools.cutting)    return BrushAction::Hole(tools.fill || shift);
+        TerrainTool tool = tools.tool;                                     // Shift: the other way
+        if (shift && tool == TerrainTool::Raise) tool = TerrainTool::Lower;
+        else if (shift && tool == TerrainTool::Lower) tool = TerrainTool::Raise;
+        return BrushAction::Sculpt(tool);
     }
 
     bool LandscapeMode::OnViewport(EditorContext& ctx, const ViewportInput& in)
     {
-        using namespace DirectX;
         Entity terrain = SelectedTerrain(ctx);
-        TerrainComponent* component = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
-        const TransformComponent* transform = terrain.IsValid() ? terrain.TryGet<TransformComponent>() : nullptr;
-        if (!component || !component->heightfield || !transform || !ctx.scene || !ctx.camera || ctx.flying)
+        if (!terrain.IsValid() || tools.tab == Tab::Manage)
         {
-            EndStroke(ctx);                     // the selection moved, or the camera took the mouse, mid-stroke
-            return false;                       // no terrain: the left button picks, as in Select mode
+            m_Tool.End(ctx);
+            if (!ctx.flying)
+                in.Hint(ImGui::GetWindowDrawList(), terrain.IsValid() ? "Landscape, Manage: the gizmo moves the terrain   |   Sculpt and Paint tabs: the brushes   |   Esc: Select"
+                                                                      : "Landscape: select a terrain to shape it, or make one in the Tools window   |   Esc: Select");
+            return false;                       // the left button picks, as in Select mode
         }
 
-        const bool over = ctx.viewportHovered;
-        const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        const bool stroking = m_Stroke != nullptr;
-        if (stroking && !down) { EndStroke(ctx); return true; }
-
-        // where the mouse ray meets the ground, in the terrain's own space. The sculpt brush works over the joined neighbours too
-        // (TerrainStitch): the ray may meet one of them first, and the point is still given in this terrain's space.
-        const XMMATRIX world = transform->World();
-        XMVECTOR determinant;
-        const XMMATRIX inverse = XMMatrixInverse(&determinant, world);
-        std::vector<Entity> reach{ terrain };
-        if (tools.Sculpting())
-            for (const TerrainStitch::Neighbour& n : TerrainStitch::Neighbours(*ctx.scene, terrain)) reach.push_back(n.entity);
-        float localX = 0, localZ = 0;
-        bool hit = false;
-        XMFLOAT3 origin, direction;
-        if ((over || stroking) && std::fabs(XMVectorGetX(determinant)) > 1e-18f && in.MouseRay(ctx, origin, direction))
+        TerrainBrushTool::Look look;
+        look.acrossJoins = tools.Sculpting();
+        look.color = tools.Painting() ? IM_COL32(120, 230, 255, 230) : tools.cutting ? IM_COL32(255, 140, 120, 230) : IM_COL32(255, 255, 255, 230);
+        const bool owns = m_Tool.Update(ctx, in, terrain, m_Brush, CurrentAction(), look);
+        if (!ctx.flying)
         {
-            TerrainHit ground;
-            if (TerrainQuery::Raycast(*ctx.scene, origin, direction, ground, 1.0e9f, TerrainQuery::Filter{ &reach }))
+            char hint[200];
+            if (tools.Painting())
             {
-                XMFLOAT3 local;
-                XMStoreFloat3(&local, XMVector3Transform(XMLoadFloat3(&ground.point), inverse));
-                localX = local.x;
-                localZ = local.z;
-                hit = true;
+                const auto& layers = terrain.Get<TerrainComponent>().layers;
+                std::snprintf(hint, sizeof(hint), "Paint %s: drag on the ground   |   1-8 layer   |   [ ] or Ctrl+wheel: size   |   Esc: Select",
+                              tools.layer < layers.size() ? layers[tools.layer].name.c_str() : "");
             }
+            else
+                std::snprintf(hint, sizeof(hint), "%s: drag on the ground   |   1-7 tools   |   [ ] or Ctrl+wheel: size   |   %s   |   Esc: Select",
+                              tools.cutting ? "Hole" : ToolName(tools.tool),
+                              tools.cutting ? "Shift: fill back" : tools.tool == TerrainTool::Raise ? "Shift: lower"
+                                            : tools.tool == TerrainTool::Lower ? "Shift: raise" : "Ctrl+Z: undo a stroke");
+            in.Hint(ImGui::GetWindowDrawList(), hint);
         }
-
-        // the brush is in metres of the WORLD; the ground is measured in its own units, which a scaled entity makes different
-        const float scale = std::max(XMVectorGetX(XMVector3Length(world.r[0])), 1e-4f);
-        TerrainBrush brush = tools.brush;
-        brush.radius /= scale;
-
-        if (hit && over && !stroking && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-        {
-            bool materialChanged = false;
-            m_Stroke = TerrainEditing::BeginStroke(*ctx.scene, terrain, CurrentAction(), brush, localX, localZ, ctx.device, &materialChanged);
-            if (materialChanged) ctx.MarkEdited();
-        }
-        if (down && hit && m_Stroke)
-        {
-            m_Stroke->Move(localX, localZ, ImGui::GetIO().DeltaTime);
-            m_Shaping = m_Stroke->ShapesGround();
-        }
-
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->PushClipRect(ImVec2(in.imageX, in.imageY), ImVec2(in.imageX + in.imageW, in.imageY + in.imageH), true);
-        // the ring on the ground: 64 points at the brush radius, each on the surface (a ring on a hill hugs the hill)
-        if (hit)
-        {
-            const Heightfield& ground = *component->heightfield;
-            Camera& camera = *ctx.camera->GetCamera();
-            const XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
-            const ImU32 color = stroking ? IM_COL32(255, 200, 70, 255)
-                                : tools.cutting ? IM_COL32(255, 140, 120, 230)
-                                : tools.painting ? IM_COL32(120, 230, 255, 230)
-                                : tools.scattering ? IM_COL32(150, 240, 130, 230) : IM_COL32(255, 255, 255, 230);
-            const auto ringPoint = [&](float x, float z, ImVec2& out)
-            {
-                XMFLOAT3 w;
-                XMStoreFloat3(&w, XMVector3Transform(XMVectorSet(x, ground.HeightAt(x, z), z, 1.0f), world));
-                if (std::fabs(x) > ground.Width() * 0.5f || std::fabs(z) > ground.Depth() * 0.5f)       // over a neighbour (not rotated or scaled)
-                    TerrainQuery::HeightAt(*ctx.scene, w.x, w.z, w.y, TerrainQuery::Filter{ &reach });
-                w.y += 0.05f;
-                XMFLOAT2 s;
-                if (!ViewportMath::ProjectToViewport(w, view, proj, in.imageW, in.imageH, s)) return false;
-                out = ImVec2(in.imageX + s.x, in.imageY + s.y);
-                return true;
-            };
-            for (const float radius : { brush.radius, brush.radius * brush.hardness })       // the edge, and where full strength ends
-            {
-                if (radius < 0.05f) continue;
-                ImVec2 previous; bool havePrevious = false;
-                for (int i = 0; i <= 64; ++i)
-                {
-                    const float a = 6.2831853f * static_cast<float>(i) / 64.0f;
-                    ImVec2 p;
-                    const bool ok = ringPoint(localX + radius * std::cos(a), localZ + radius * std::sin(a), p);
-                    if (ok && havePrevious) dl->AddLine(previous, p, radius == brush.radius ? color : (color & 0x00FFFFFF) | 0x70000000, radius == brush.radius ? 2.0f : 1.0f);
-                    previous = p; havePrevious = ok;
-                }
-            }
-            ImVec2 center;
-            if (ringPoint(localX, localZ, center)) dl->AddCircleFilled(center, 2.5f, color);
-        }
-        char hint[160];
-        std::snprintf(hint, sizeof(hint), "%s: drag on the ground   |   1-9 tools   |   [ ] size   |   %s   |   Esc: Select",
-                      tools.cutting ? "Hole" : tools.painting ? "Paint" : tools.scattering ? "Scatter" : ToolName(tools.tool),
-                      tools.cutting ? "Shift: fill back" : tools.scattering ? "Shift: take away" : "Ctrl+Z: undo a stroke");
-        in.Hint(dl, hint);
-        dl->PopClipRect();
-        return over || stroking;       // over the picture: a click here uses the brush; no picking, no box
+        return owns;
     }
 
     bool LandscapeMode::HandleKeys(EditorContext& ctx)
     {
         const ImGuiIO& io = ImGui::GetIO();
-        if (io.KeyShift || io.KeyCtrl || !SelectedTerrain(ctx).IsValid()) return false;      // (Shift+number switches modes)
-        if (ImGui::IsKeyPressed(ImGuiKey_1, false)) tools.Sculpt(TerrainTool::Raise);
-        if (ImGui::IsKeyPressed(ImGuiKey_2, false)) tools.Sculpt(TerrainTool::Lower);
-        if (ImGui::IsKeyPressed(ImGuiKey_3, false)) tools.Sculpt(TerrainTool::Smooth);
-        if (ImGui::IsKeyPressed(ImGuiKey_4, false)) tools.Sculpt(TerrainTool::Flatten);
-        if (ImGui::IsKeyPressed(ImGuiKey_5, false)) tools.Paint();
-        if (ImGui::IsKeyPressed(ImGuiKey_6, false)) tools.Scatter();
-        if (ImGui::IsKeyPressed(ImGuiKey_7, false)) tools.Cut();
-        if (ImGui::IsKeyPressed(ImGuiKey_8, false)) tools.Sculpt(TerrainTool::Roughen);
-        if (ImGui::IsKeyPressed(ImGuiKey_9, false)) tools.Sculpt(TerrainTool::Erode);
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))  tools.brush.radius *= 0.9f;
-        if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) tools.brush.radius *= 1.1f;
-        tools.brush.Clamp();
+        Entity terrain = SelectedTerrain(ctx);
+        if (io.KeyShift || io.KeyCtrl || !terrain.IsValid()) return false;      // (Shift+number switches modes)
+        const ImGuiKey numbers[] = { ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5, ImGuiKey_6, ImGuiKey_7, ImGuiKey_8 };
+        if (tools.tab == Tab::Sculpt)
+        {
+            const TerrainTool sculpt[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten, TerrainTool::Roughen, TerrainTool::Erode };
+            for (size_t i = 0; i < std::size(sculpt); ++i)
+                if (ImGui::IsKeyPressed(numbers[i], false)) { m_Tool.End(ctx); tools.Sculpt(sculpt[i]); }
+            if (ImGui::IsKeyPressed(ImGuiKey_7, false)) { m_Tool.End(ctx); tools.Cut(); }
+        }
+        else if (tools.tab == Tab::Paint)
+        {
+            const size_t count = terrain.Get<TerrainComponent>().layers.size();
+            for (size_t i = 0; i < std::size(numbers) && i < count; ++i)
+                if (ImGui::IsKeyPressed(numbers[i], false)) { m_Tool.End(ctx); tools.Paint(static_cast<uint32_t>(i)); }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))  m_Brush.radius *= 0.9f;
+        if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) m_Brush.radius *= 1.1f;
+        m_Brush.Clamp();
         return false;
     }
 
@@ -368,55 +295,6 @@ namespace DXEngine
         m_RuleDragRevision = terrain.settings.revision;
     }
 
-    // Which model one foliage type draws, on the selected terrain and the terrains joined to it that have the same type (by name at that
-    // place in their list). True when it changed.
-    bool LandscapeMode::FoliageModelRow(EditorContext& ctx, Entity selected, uint32_t index)
-    {
-        const FoliageComponent& f = selected.Get<FoliageComponent>();
-        const FoliageType& type = f.types[index];
-        const std::string current = type.model;
-        const std::string shown = current.empty() ? "Built in (" + type.shape + ")" : current.substr(current.find_last_of("/\\") + 1);
-        PropertyGrid::Label("Model");
-        ImGui::TextUnformatted(shown.c_str());
-        if (const FoliageModel* own = index < f.runtime.models.size() ? f.runtime.models[index].get() : nullptr)
-            ImGui::TextDisabled(own->fitted == 1.0f ? "%.2f m tall at 1 x" : "%.2f m tall at 1 x (resized to fit)", own->height);
-
-        const std::string name = type.name;
-        const auto use = [&](const std::string& path, const ModelAsset* asset)
-        {
-            bool any = false;
-            for (const Entity terrain : ctx.scene ? TerrainStitch::Connected(*ctx.scene, selected) : std::vector<Entity>{ selected })
-            {
-                const FoliageComponent* other = terrain.TryGet<FoliageComponent>();
-                if (other && index < other->types.size() && other->types[index].name == name)
-                    any |= TerrainEditing::SetFoliageModel(terrain, index, path, asset);
-            }
-            if (any) ctx.MarkEdited();
-            return any;
-        };
-        bool changed = false;
-        PropertyGrid::Label("");
-        if (ImGui::Button("Use my model...") && ctx.loadModel)
-        {
-            const std::string picked = PlatformDialogs::OpenModelFile();
-            if (!picked.empty())
-            {
-                const std::string path = AssetNames::ToStoredPath(picked, ctx.projectRoot);
-                const std::shared_ptr<ModelAsset> asset = ctx.loadModel(path);
-                changed = asset && use(path, asset.get());
-                m_ModelProblem = changed ? nullptr : !asset ? "That file could not be imported (the Console says why)."
-                                                            : "That model has nothing to scatter: it needs a mesh that is not animated.";
-            }
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any model the engine imports (glTF, FBX, OBJ ...). Set its size with Smallest and Biggest.");
-        if (!current.empty())
-        {
-            PropertyGrid::SameLineIfFits("Built in");
-            if (ImGui::Button("Built in")) { changed |= use(std::string(), nullptr); m_ModelProblem = nullptr; }
-        }
-        return changed;
-    }
-
     bool LandscapeMode::CreatePanel(EditorContext& ctx)
     {
         bool changedScene = false;
@@ -451,95 +329,122 @@ namespace DXEngine
         return changedScene;
     }
 
-    bool LandscapeMode::LayersSection(EditorContext& ctx, Entity selected)
+    // The texture layers as a palette: one row each (its swatch, number and name), the one the brush paints lit. Add, move up and down,
+    // remove under it. True when it changed the scene.
+    bool LandscapeMode::LayerPalette(EditorContext& ctx, Entity selected)
     {
         bool changedScene = false;
-        if (!PropertyGrid::Section("Texture layers")) return false;
-        const TerrainComponent& terrain = selected.Get<TerrainComponent>();
-        if (!HasLayers(selected))
-        {
-            PropertyGrid::Note("This terrain has one material. Texture layers let you paint grass, dirt, rock ... onto it.");
-            if (ImGui::Button("Use texture layers", ImVec2(-FLT_MIN, 0)) && ctx.scene)
-                if (TerrainEditing::UseLayers(*ctx.scene, selected, ctx.device)) { ctx.MarkEdited(); changedScene = true; }
-            return changedScene;
-        }
-
         std::vector<TerrainLayer>& layers = selected.Get<TerrainComponent>().layers;
         const uint32_t count = static_cast<uint32_t>(layers.size());
         tools.layer = std::min(tools.layer, count - 1);
-        bool layersEdited = false;               // the material is derived from them again, once, after the list
-
+        const float h = ImGui::GetTextLineHeight();
         for (uint32_t i = 0; i < count; ++i)
         {
             ImGui::PushID(static_cast<int>(i));
-            TerrainLayer& layer = layers[i];
-            const bool selectedLayer = tools.layer == i;
-
-            // one line per layer: its swatch (its flat colour, or grey when an image covers it), its name and whether the brush paints it
+            const TerrainLayer& layer = layers[i];
             const ImVec2 start = ImGui::GetCursorScreenPos();
             char label[96];
-            std::snprintf(label, sizeof(label), "      %u  %s%s%s", i + 1, layer.name.c_str(),
-                          i > 0 && layer.rule.enabled ? "   [auto]" : "", selectedLayer && tools.painting ? "   (painting)" : "");
-            if (ImGui::Selectable(label, selectedLayer, 0, ImVec2(0, ImGui::GetTextLineHeight() + 4.0f)))
-            {
-                tools.layer = i;
-                tools.Paint();                                   // choosing a layer is choosing to paint it
-            }
-            const float h = ImGui::GetTextLineHeight();
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 1.0f), ImVec2(start.x + 2.0f + h * 1.3f, start.y + 1.0f + h),
+            std::snprintf(label, sizeof(label), "       %u   %s%s", i + 1, layer.name.c_str(), i > 0 && layer.rule.enabled ? "   [auto]" : "");
+            if (ImGui::Selectable(label, tools.layer == i, 0, ImVec2(0, h + 6.0f))) tools.Paint(i);     // choosing a layer is choosing to paint it
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Paint %s.  (%u)", layer.name.c_str(), i + 1);
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(start.x + 2.0f, start.y + 2.0f), ImVec2(start.x + 2.0f + h * 1.6f, start.y + 4.0f + h),
                                                       layer.albedo ? IM_COL32(150, 150, 150, 255) : ImGui::ColorConvertFloat4ToU32(LayerColor(layer)), 3.0f);
-
-            if (selectedLayer && PropertyGrid::Begin("layer"))
-            {
-                bool edited = false;
-                char name[64];
-                std::snprintf(name, sizeof(name), "%s", layer.name.c_str());
-                PropertyGrid::Label("Name");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::InputText("##name", name, sizeof(name))) { layer.name = name; edited = true; }
-                edited |= LayerTextureRow(ctx, layer.albedo, TerrainAlbedoSlot(i), "Colour");
-                edited |= LayerTextureRow(ctx, layer.normal, TerrainNormalSlot(i), "Normal");
-                if (!layer.albedo)
-                {
-                    float rgb[3] = { ToDisplay(layer.color.x), ToDisplay(layer.color.y), ToDisplay(layer.color.z) };
-                    if (PropertyGrid::Color3("Flat colour", rgb))
-                    {
-                        layer.color = { ToLinear(rgb[0]), ToLinear(rgb[1]), ToLinear(rgb[2]) };
-                        edited = true;
-                    }
-                }
-                edited |= PropertyGrid::Float("Tile size", layer.tile, 0.1f, TerrainLayers::kMinTile, 1000.0f, "%.1f m",
-                                              "How many metres of ground one repeat of the texture covers.");
-                PropertyGrid::End();
-                layersEdited |= edited;
-            }
-            if (selectedLayer && i > 0 && PropertyGrid::Begin("layerrule"))       // (layer 1 is the ground everywhere: no rule)
-            {
-                if (LayerRuleRows(layer.rule)) { FollowRules(ctx, selected); ctx.MarkEdited(); changedScene = true; }
-                PropertyGrid::End();
-            }
             ImGui::PopID();
         }
 
+        // add, up, down, remove: the last three act on the chosen layer, as one undo step each, and its paint goes with it
+        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3.0f) / 4.0f;
+        const uint32_t chosen = tools.layer;
         ImGui::BeginDisabled(count >= TerrainLayers::kMaxLayers);
-        if (ImGui::Button("Add layer", ImVec2(-FLT_MIN, 0)))
+        if (ImGui::Button("Add", ImVec2(width, 0)) && ctx.scene)
         {
             TerrainLayers::Grow(layers, count + 1);
-            tools.layer = count;
-            tools.Paint();
-            layersEdited = true;
-        }
-        ImGui::EndDisabled();
-        PropertyGrid::Note("Painting a layer fades the others out under the brush. Paint layer 1 to erase.");
-        if (layersEdited && ctx.scene)
-        {
             TerrainEditing::SyncLayers(*ctx.scene, selected, ctx.device);
+            tools.Paint(count);
             ctx.MarkEdited();
             changedScene = true;
         }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(chosen == 0);
+        if (ImGui::Button("Up", ImVec2(width, 0)) && ctx.scene && TerrainEditing::MoveLayer(*ctx.scene, selected, chosen, chosen - 1, ctx.device))
+        {
+            tools.Paint(chosen - 1);
+            ctx.MarkEdited();
+            changedScene = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Layer 1 is the ground wherever nothing else is painted.");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(chosen + 1 >= count);
+        if (ImGui::Button("Down", ImVec2(width, 0)) && ctx.scene && TerrainEditing::MoveLayer(*ctx.scene, selected, chosen, chosen + 1, ctx.device))
+        {
+            tools.Paint(chosen + 1);
+            ctx.MarkEdited();
+            changedScene = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(count < 2);
+        if (ImGui::Button("Remove", ImVec2(width, 0)) && ctx.scene && TerrainEditing::RemoveLayer(*ctx.scene, selected, chosen, ctx.device))
+        {
+            tools.Paint(std::min<uint32_t>(chosen, static_cast<uint32_t>(layers.size()) - 1));
+            ctx.MarkEdited();
+            changedScene = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Takes the chosen layer and its paint away (the ground under it shows layer 1). Ctrl+Z brings it back.");
+        ImGui::EndDisabled();
+        return changedScene;
+    }
 
-        // ---- the layer rules: cliffs, sand and snow from the shape of the ground
-        ImGui::Spacing();
+    // The chosen layer: its name, images, flat colour and tile size. True when it changed the scene.
+    bool LandscapeMode::LayerDetails(EditorContext& ctx, Entity selected)
+    {
+        std::vector<TerrainLayer>& layers = selected.Get<TerrainComponent>().layers;
+        if (tools.layer >= layers.size() || !PropertyGrid::Begin("layer")) return false;
+        const uint32_t i = tools.layer;
+        TerrainLayer& layer = layers[i];
+        bool edited = false;
+        char name[64];
+        std::snprintf(name, sizeof(name), "%s", layer.name.c_str());
+        PropertyGrid::Label("Name");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputText("##name", name, sizeof(name))) { layer.name = name; edited = true; }
+        edited |= LayerTextureRow(ctx, layer.albedo, TerrainAlbedoSlot(i), "Colour");
+        edited |= LayerTextureRow(ctx, layer.normal, TerrainNormalSlot(i), "Normal");
+        if (!layer.albedo)
+        {
+            float rgb[3] = { ToDisplay(layer.color.x), ToDisplay(layer.color.y), ToDisplay(layer.color.z) };
+            if (PropertyGrid::Color3("Flat colour", rgb))
+            {
+                layer.color = { ToLinear(rgb[0]), ToLinear(rgb[1]), ToLinear(rgb[2]) };
+                edited = true;
+            }
+        }
+        edited |= PropertyGrid::Float("Tile size", layer.tile, 0.1f, TerrainLayers::kMinTile, 1000.0f, "%.1f m",
+                                      "How many metres of ground one repeat of the texture covers.");
+        PropertyGrid::End();
+        if (!edited || !ctx.scene) return false;
+        TerrainEditing::SyncLayers(*ctx.scene, selected, ctx.device);       // the material is derived from the layers again
+        ctx.MarkEdited();
+        return true;
+    }
+
+    // Where the ground itself asks for the chosen layer (cliffs, sand, snow), and the buttons that apply the rules. True when it changed the scene.
+    bool LandscapeMode::LayerRules(EditorContext& ctx, Entity selected)
+    {
+        bool changedScene = false;
+        const TerrainComponent& terrain = selected.Get<TerrainComponent>();
+        std::vector<TerrainLayer>& layers = selected.Get<TerrainComponent>().layers;
+        if (tools.layer > 0 && tools.layer < layers.size() && PropertyGrid::Begin("layerrule"))       // (layer 1 is the ground everywhere: no rule)
+        {
+            if (LayerRuleRows(layers[tools.layer].rule)) { FollowRules(ctx, selected); ctx.MarkEdited(); changedScene = true; }
+            PropertyGrid::End();
+        }
+        else if (tools.layer == 0)
+            PropertyGrid::Note("Layer 1 is the ground wherever no other layer is painted or placed by a rule.");
+
         const TerrainBiome* biome = TerrainBiomes::Find(terrain.biome);
         if (ImGui::Button(biome ? "Reset the rules to the preset" : "Suggest rock, sand and snow", ImVec2(-FLT_MIN, 0)) && terrain.heightfield)
         {
@@ -560,111 +465,6 @@ namespace DXEngine
             PropertyGrid::Note("The paint follows the rules as you change them and as you sculpt. Painting by hand stops the following.");
         else
             PropertyGrid::Note("There is hand painting here, so changing a rule leaves it alone. Apply rules replaces it (Ctrl+Z brings it back), and the paint follows the rules again.");
-        return changedScene;
-    }
-
-    bool LandscapeMode::FoliageSection(EditorContext& ctx, Entity selected)
-    {
-        bool changedScene = false;
-        if (!PropertyGrid::Section("Rocks and plants")) return false;
-        TerrainComponent& t = selected.Get<TerrainComponent>();
-        if (!selected.Has<FoliageComponent>())
-        {
-            PropertyGrid::Note("Foliage lets you scatter rocks, trees, bushes and grass on this terrain, by brush or over all of it.");
-            if (ImGui::Button("Add foliage", ImVec2(-FLT_MIN, 0)) && TerrainEditing::UseFoliage(selected)) { ctx.MarkEdited(); changedScene = true; }
-            return changedScene;
-        }
-
-        FoliageComponent& f = selected.Get<FoliageComponent>();
-        tools.foliage = f.types.empty() ? 0u : std::min<uint32_t>(tools.foliage, static_cast<uint32_t>(f.types.size()) - 1);
-        int removeType = -1;
-        for (uint32_t i = 0; i < f.types.size(); ++i)
-        {
-            const uint16_t type = static_cast<uint16_t>(i);
-            const bool chosen = tools.foliage == i;
-            ImGui::PushID(static_cast<int>(i));
-            char label[96];
-            std::snprintf(label, sizeof(label), "%s   (%zu placed)", f.types[i].name.c_str(), t.foliage ? t.foliage->Count(type) : 0);
-            if (ImGui::Selectable(label, chosen))
-            {
-                tools.foliage = i;
-                tools.Scatter();                         // choosing one is choosing to scatter it
-            }
-            if (chosen && PropertyGrid::Begin("foliage"))
-            {
-                if (FoliageModelRow(ctx, selected, i)) changedScene = true;
-                FoliageType& ft = f.types[i];
-                FoliageRule& rule = ft.rule;
-                bool edited = false;
-                char name[64];
-                std::snprintf(name, sizeof(name), "%s", ft.name.c_str());
-                PropertyGrid::Label("Name");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::InputText("##name", name, sizeof(name)) && name[0]) { ft.name = name; edited = true; }
-                int shape = 0;
-                for (int s = 0; s < static_cast<int>(std::size(FoliageTypes::kShapes)); ++s) if (ft.shape == FoliageTypes::kShapes[s]) shape = s;
-                if (PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes))))
-                {
-                    ft.shape = FoliageTypes::kShapes[shape];
-                    edited = true;
-                }
-                edited |= PropertyGrid::Float("Spacing", rule.spacing, 0.05f, 0.25f, 100.0f, "%.2f m", "How close two of them may stand. Used by the strokes that follow.");
-                edited |= PropertyGrid::Float("Smallest", rule.minScale, 0.01f, 0.05f, 20.0f, "%.2f x");
-                edited |= PropertyGrid::Float("Biggest", rule.maxScale, 0.01f, 0.05f, 20.0f, "%.2f x");
-                edited |= PropertyGrid::Float("Max slope", rule.maxSlope, 0.5f, 0.0f, 90.0f, "%.0f deg", "Steeper ground gets none.");
-                edited |= PropertyGrid::Slider("Lean with slope", rule.lean, 0.0f, 1.0f, "%.2f");
-                edited |= PropertyGrid::Checkbox("Under water", rule.underWater, "May stand under a lake or the sea (stones). Plants do not.");
-                edited |= PropertyGrid::Checkbox("Not below", rule.useMinHeight);
-                if (rule.useMinHeight) edited |= PropertyGrid::Float("Lowest", rule.minHeight, 0.1f, -100000.0f, 100000.0f, "%.1f m");
-                edited |= PropertyGrid::Checkbox("Not above", rule.useMaxHeight);
-                if (rule.useMaxHeight) edited |= PropertyGrid::Float("Highest", rule.maxHeight, 0.1f, -100000.0f, 100000.0f, "%.1f m");
-                std::vector<const char*> layerItems{ "Any" };
-                for (const TerrainLayer& layer : t.layers) layerItems.push_back(layer.name.c_str());
-                int onLayer = std::clamp(rule.layer + 1, 0, static_cast<int>(layerItems.size()) - 1);
-                if (PropertyGrid::Combo("Only on layer", onLayer, layerItems.data(), static_cast<int>(layerItems.size())))
-                {
-                    rule.layer = onLayer - 1;
-                    edited = true;
-                }
-                edited |= PropertyGrid::Float("Draw distance", rule.viewDistance, 1.0f, 5.0f, 10000.0f, "%.0f m", "Farther than this they are not drawn: what keeps a big meadow fast.");
-                edited |= PropertyGrid::Checkbox("Shadows", rule.castsShadows);
-                if (edited) { FoliageTypes::Sanitize(f.types); ctx.MarkEdited(); changedScene = true; }
-                PropertyGrid::End();
-            }
-            if (chosen)
-            {
-                if (ImGui::Button("Fill the terrain") && ctx.scene)
-                    if (TerrainEditing::FillFoliage(*ctx.scene, selected, i, t.settings.revision + 1) > 0) { ctx.MarkEdited(); changedScene = true; }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Up to its spacing everywhere its rule lets it stand. Ctrl+Z takes it back.");
-                ImGui::SameLine();
-                ImGui::BeginDisabled(!t.foliage || t.foliage->Count(type) == 0);
-                if (ImGui::Button("Clear"))
-                    if (TerrainEditing::ClearFoliage(selected, i)) { ctx.MarkEdited(); changedScene = true; }
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button("Remove type")) removeType = static_cast<int>(i);
-            }
-            ImGui::PopID();
-        }
-        if (removeType >= 0 && TerrainEditing::RemoveFoliageType(selected, static_cast<uint32_t>(removeType))) { ctx.MarkEdited(); changedScene = true; }
-
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-        ImGui::Combo("##newshape", &m_NewShape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes)));
-        ImGui::SameLine();
-        ImGui::BeginDisabled(f.types.size() >= FoliageTypes::kMaxTypes);
-        if (ImGui::Button("Add type", ImVec2(-FLT_MIN, 0)))
-        {
-            const int added = TerrainEditing::AddFoliageType(selected, FoliageTypes::Builtin(FoliageTypes::kShapes[m_NewShape]));
-            if (added >= 0) { tools.foliage = static_cast<uint32_t>(added); ctx.MarkEdited(); changedScene = true; }
-        }
-        ImGui::EndDisabled();
-        if (m_ModelProblem) PropertyGrid::Note("%s", m_ModelProblem);
-        if (PropertyGrid::Begin("scatter"))
-        {
-            PropertyGrid::Checkbox("Erase", tools.erase);
-            PropertyGrid::End();
-        }
-        PropertyGrid::Note("Drag over the ground to fill the brush; Size, Strength and Hardness above apply. Shift-drag takes the chosen type away.");
         return changedScene;
     }
 
@@ -730,70 +530,10 @@ namespace DXEngine
         return changedScene;
     }
 
-    bool LandscapeMode::DrawPanel(EditorContext& ctx)
+    // ---------------------------------------------------------------- the tabs
+    bool LandscapeMode::ManageTab(EditorContext& ctx, Entity selected)
     {
-        if (!ImGui::IsAnyItemActive()) m_RuleDrag = entt::null;          // nothing held: the next change is a new undo step
-        Entity selected = SelectedTerrain(ctx);
-        if (!selected.IsValid()) return CreatePanel(ctx);
-
         bool changedScene = false;
-        // ---- the tools: six sculpt tools, paint, scatter, hole ----
-        const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten, TerrainTool::Roughen, TerrainTool::Erode };
-        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
-        static const char* const kHints[] = { "Push the ground up.  (1)", "Dig.  (2)", "Soften bumps and sharp edges.  (3)",
-                                              "Pull the ground to the height where the stroke started: terraces, building plots.  (4)",
-                                              "Break smooth slopes into rocky ridges: cliffs stop looking flat.  (8)",
-                                              "Rain runs down and cuts gullies, leaving fans below, as on real mountains.  (9)",
-                                              "Paint a texture layer onto the ground (choose the layer below).  (5)",
-                                              "Scatter rocks and plants (choose which below). Shift takes them away.  (6)",
-                                              "Cut a hole in the ground, the way into a cave. Shift fills it back.  (7)" };
-        for (int i = 0; i < 9; ++i)
-        {
-            if (i % 3) ImGui::SameLine();
-            const bool isPaint = i == 6, isScatter = i == 7, isHole = i == 8;
-            const bool current = isPaint ? tools.painting : isScatter ? tools.scattering : isHole ? tools.cutting
-                                         : tools.Sculpting() && tools.tool == all[i];
-            if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
-            const bool clicked = ImGui::Button(isPaint ? "Paint" : isScatter ? "Scatter" : isHole ? "Hole" : ToolName(all[i]), ImVec2(width, 0));
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kHints[i]);
-            if (current) ImGui::PopStyleColor();
-            if (!clicked) continue;
-            if (isPaint) tools.Paint();
-            else if (isScatter) tools.Scatter();
-            else if (isHole) tools.Cut();
-            else tools.Sculpt(all[i]);
-        }
-
-        if (PropertyGrid::Begin("brush"))
-        {
-            bool brushChanged = false;
-            brushChanged |= PropertyGrid::Float("Size", tools.brush.radius, 0.5f, TerrainBrush::kMinRadius, TerrainBrush::kMaxRadius, "%.1f m", "The brush radius. [ and ] change it in the viewport.");
-            brushChanged |= PropertyGrid::Slider("Strength", tools.brush.strength, 0.0f, 1.0f, "%.2f");
-            brushChanged |= PropertyGrid::Slider("Hardness", tools.brush.hardness, 0.0f, 1.0f, "%.2f");
-            if (tools.tool == TerrainTool::Roughen && tools.Sculpting())
-                brushChanged |= PropertyGrid::Float("Feature size", tools.brush.detail, 0.25f, 1.0f, 500.0f, "%.1f m", "Metres between the ridges: small for broken rock, large for crags.");
-            if (brushChanged) tools.brush.Clamp();
-            PropertyGrid::End();
-        }
-        if (tools.cutting)
-        {
-            if (PropertyGrid::Begin("holes"))
-            {
-                PropertyGrid::Checkbox("Fill back", tools.erase);
-                PropertyGrid::End();
-            }
-            PropertyGrid::Note("Drag to cut squares of ground away; Size above applies, Shift-drag fills them again. Put a cave model under the hole. For a dark inside, turn on \"Casts shadows\" for the terrain in the Inspector.");
-        }
-
-        ImGui::Spacing();
-        changedScene |= BiomePresets(ctx, selected);
-        ImGui::Spacing();
-        changedScene |= LayersSection(ctx, selected);
-        ImGui::Spacing();
-        changedScene |= FoliageSection(ctx, selected);
-
-        // ---- what the ground is ----
-        ImGui::Spacing();
         const TerrainComponent& terrain = selected.Get<TerrainComponent>();
         if (PropertyGrid::Section("Ground") && PropertyGrid::Begin("ground"))
         {
@@ -813,10 +553,116 @@ namespace DXEngine
                 PropertyGrid::Text("Ground", "generated (the first stroke makes it sculpted)");
             PropertyGrid::End();
         }
+        PropertyGrid::Note("Sculpted ground is saved next to the scene's project in 'terrains/' when you save the scene. The gizmo moves the terrain in this tab.");
         ImGui::Spacing();
-        changedScene |= NeighboursSection(ctx, selected);
+        changedScene |= NeighboursSection(ctx, selected);       // (adding one can move the components read above)
+        ImGui::Spacing();
+        if (PropertyGrid::Section("New terrain", false)) changedScene |= CreatePanel(ctx);
+        return changedScene;
+    }
 
-        PropertyGrid::Note("Ctrl+Z undoes a whole stroke, sculpted or painted. Sculpted ground is saved next to the scene's project in 'terrains/' when you save the scene.");
+    bool LandscapeMode::SculptTab(EditorContext& ctx, Entity)
+    {
+        // seven tools, four to a row: the six sculpt tools and Hole
+        const TerrainTool all[] = { TerrainTool::Raise, TerrainTool::Lower, TerrainTool::Smooth, TerrainTool::Flatten, TerrainTool::Roughen, TerrainTool::Erode };
+        static const char* const kHints[] = { "Push the ground up. Shift lowers.  (1)", "Dig. Shift raises.  (2)", "Soften bumps and sharp edges.  (3)",
+                                              "Pull the ground to the height where the stroke started: terraces, building plots.  (4)",
+                                              "Break smooth slopes into rocky ridges: cliffs stop looking flat.  (5)",
+                                              "Rain runs down and cuts gullies, leaving fans below, as on real mountains.  (6)",
+                                              "Cut a hole in the ground, the way into a cave. Shift fills it back.  (7)" };
+        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3.0f) / 4.0f;
+        for (int i = 0; i < 7; ++i)
+        {
+            if (i % 4) ImGui::SameLine();
+            const bool isHole = i == 6;
+            const bool current = isHole ? tools.cutting : tools.Sculpting() && tools.tool == all[i];
+            if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
+            const bool clicked = ImGui::Button(isHole ? "Hole" : ToolName(all[i]), ImVec2(width, 0));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kHints[i]);
+            if (current) ImGui::PopStyleColor();
+            if (!clicked) continue;
+            m_Tool.End(ctx);
+            if (isHole) tools.Cut();
+            else tools.Sculpt(all[i]);
+        }
+        ImGui::Spacing();
+        TerrainBrushTool::DrawSettings(m_Brush, tools.Sculpting() && tools.tool == TerrainTool::Roughen);
+        if (tools.cutting)
+        {
+            if (PropertyGrid::Begin("holes"))
+            {
+                PropertyGrid::Checkbox("Fill back", tools.fill);
+                PropertyGrid::End();
+            }
+            PropertyGrid::Note("Drag to cut squares of ground away; Size applies, Shift-drag fills them again. Put a cave model under the hole. For a dark inside, turn on \"Casts shadows\" for the terrain in the Inspector.");
+        }
+        else
+            PropertyGrid::Note("A stroke reaches over the terrains joined to this one. Ctrl+Z undoes a whole stroke.");
+        return false;
+    }
+
+    bool LandscapeMode::PaintTab(EditorContext& ctx, Entity selected)
+    {
+        bool changedScene = false;
+        if (!HasLayers(selected))
+        {
+            PropertyGrid::Note("This terrain has one material. Texture layers let you paint grass, dirt, rock ... onto it.");
+            if (ImGui::Button("Use texture layers", ImVec2(-FLT_MIN, 0)) && ctx.scene)
+                if (TerrainEditing::UseLayers(*ctx.scene, selected, ctx.device)) { ctx.MarkEdited(); changedScene = true; }
+            ImGui::Spacing();
+            changedScene |= BiomePresets(ctx, selected);
+            return changedScene;
+        }
+        TerrainBrushTool::DrawSettings(m_Brush);
+        ImGui::Spacing();
+        changedScene |= BiomePresets(ctx, selected);                 // a starting point: layers, colours and rules in one click
+        ImGui::Spacing();
+        if (PropertyGrid::Section("Layers"))
+        {
+            changedScene |= LayerPalette(ctx, selected);
+            PropertyGrid::Note("Painting a layer fades the others out under the brush. Paint layer 1 to erase.");
+        }
+        if (PropertyGrid::Section("Chosen layer")) changedScene |= LayerDetails(ctx, selected);
+        if (PropertyGrid::Section("Rules")) changedScene |= LayerRules(ctx, selected);
+        return changedScene;
+    }
+
+    bool LandscapeMode::DrawPanel(EditorContext& ctx)
+    {
+        if (!ImGui::IsAnyItemActive()) m_RuleDrag = entt::null;          // nothing held: the next change is a new undo step
+        Entity selected = SelectedTerrain(ctx);
+        if (!selected.IsValid())
+        {
+            ImGui::TextWrapped("Select a terrain to shape it, or make a new one.");
+            ImGui::Spacing();
+            return CreatePanel(ctx);
+        }
+
+        bool changedScene = false;
+        if (!ImGui::BeginTabBar("landscape")) return false;
+        const bool bringForward = tools.tab != m_ShownTab;       // a key or a click elsewhere chose another tab
+        const struct { Tab tab; const char* name; const char* tip; } tabs[] = {
+            { Tab::Manage, "Manage", "What the ground is, new terrains and terrains side by side. The gizmo moves the terrain." },
+            { Tab::Sculpt, "Sculpt", "Raise, lower, smooth, flatten, roughen, erode, holes." },
+            { Tab::Paint,  "Paint",  "Texture layers: paint them, their images and rules, biome presets." } };
+        for (const auto& t : tabs)
+        {
+            const ImGuiTabItemFlags flags = bringForward && t.tab == tools.tab ? ImGuiTabItemFlags_SetSelected : 0;
+            const bool open = ImGui::BeginTabItem(t.name, nullptr, flags);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t.tip);
+            if (!open) continue;
+            if (!bringForward && tools.tab != t.tab) { m_Tool.End(ctx); tools.tab = t.tab; }       // the user clicked this tab
+            m_ShownTab = t.tab;
+            ImGui::Spacing();
+            switch (t.tab)
+            {
+            case Tab::Manage: changedScene |= ManageTab(ctx, selected); break;
+            case Tab::Sculpt: changedScene |= SculptTab(ctx, selected); break;
+            case Tab::Paint:  changedScene |= PaintTab(ctx, selected);  break;
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
         return changedScene;
     }
 }

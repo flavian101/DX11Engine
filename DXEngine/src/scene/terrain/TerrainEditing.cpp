@@ -247,6 +247,92 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
+    bool RemapLayers(Scene& scene, Entity entity, const std::vector<int>& newIndex, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        if (!terrain || terrain->layers.empty() || newIndex.size() != terrain->layers.size()) return false;
+        const size_t count = terrain->layers.size();
+        std::vector<int> oldOf(count, -1);                  // the old layer at each new place
+        size_t kept = 0;
+        bool same = true;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const int to = newIndex[i];
+            same = same && to == static_cast<int>(i);
+            if (to < 0) continue;
+            if (to >= static_cast<int>(count) || oldOf[to] >= 0) return false;
+            oldOf[to] = static_cast<int>(i);
+            ++kept;
+        }
+        if (same || kept == 0) return false;
+        for (size_t j = 0; j < kept; ++j) if (oldOf[j] < 0) return false;          // the new places are 0 .. kept-1, none left empty
+        if (!MakeSculptable(scene, entity)) return false;
+
+        std::vector<TerrainLayer> layers(kept);
+        for (size_t j = 0; j < kept; ++j) layers[j] = std::move(terrain->layers[oldOf[j]]);
+        terrain->layers = std::move(layers);
+        terrain->biome.clear();                             // the layers no longer stand where the preset put them
+
+        // the paint: each weight goes with its layer; a sample left with none is the (new) first layer. Unpainted ground is all layer 0,
+        // so when that layer moves the ground is painted with it where it went.
+        if (!terrain->splat && newIndex[0] > 0)
+        {
+            const Heightfield& ground = *terrain->heightfield;
+            terrain->splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
+        }
+        if (terrain->splat)
+        {
+            auto next = std::make_shared<Splatmap>(*terrain->splat);       // (shares the tiles until a sample is written)
+            for (uint32_t row = 0; row < next->Rows(); ++row)
+                for (uint32_t column = 0; column < next->Columns(); ++column)
+                {
+                    const Splatmap::Weights w = next->At(column, row);
+                    Splatmap::Weights out{};
+                    for (size_t i = 0; i < count; ++i)
+                        if (newIndex[i] >= 0) out[newIndex[i]] = w[i];
+                    if (out != w) next->Set(column, row, out);
+                }
+            terrain->splat = std::move(next);
+            DropSharedImages(scene, entity, *terrain);
+            TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures);
+        }
+
+        // foliage kept to a layer keeps to it where it went; to a layer taken away, to none
+        if (FoliageComponent* foliage = entity.TryGet<FoliageComponent>())
+            for (FoliageType& type : foliage->types)
+                if (type.rule.layer >= 0)
+                    type.rule.layer = type.rule.layer < static_cast<int32_t>(count) ? newIndex[type.rule.layer] : -1;
+
+        SyncLayers(scene, entity, device);
+        TerrainSettings& s = terrain->settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get(), terrain->foliage.get());
+        return true;
+    }
+
+    bool RemoveLayer(Scene& scene, Entity terrain, uint32_t index, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        const TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
+        if (!t || t->layers.size() < 2 || index >= t->layers.size()) return false;
+        std::vector<int> to(t->layers.size());
+        for (uint32_t i = 0; i < to.size(); ++i) to[i] = i < index ? static_cast<int>(i) : i == index ? -1 : static_cast<int>(i) - 1;
+        return RemapLayers(scene, terrain, to, device);
+    }
+
+    bool MoveLayer(Scene& scene, Entity terrain, uint32_t from, uint32_t to, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        const TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
+        if (!t || from >= t->layers.size() || to >= t->layers.size() || from == to) return false;
+        std::vector<uint32_t> order(t->layers.size());                 // the old layers in their new order
+        for (uint32_t i = 0; i < order.size(); ++i) order[i] = i;
+        order.erase(order.begin() + from);
+        order.insert(order.begin() + to, from);
+        std::vector<int> newIndex(order.size());
+        for (uint32_t j = 0; j < order.size(); ++j) newIndex[order[j]] = static_cast<int>(j);
+        return RemapLayers(scene, terrain, newIndex, device);
+    }
+
     void HeightRange(Scene& scene, Entity entity, float& lowest, float& highest)
     {
         lowest = highest = 0.0f;
@@ -683,19 +769,38 @@ namespace DXEngine::TerrainEditing
 
     ScatterStroke::ScatterStroke(Scene& scene, Entity terrain, uint16_t type, const TerrainBrush& brush, bool erase,
                                  const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        : ScatterStroke(scene, terrain, std::vector<uint16_t>{ type }, brush, erase, device)
+    {
+    }
+
+    ScatterStroke::ScatterStroke(Scene& scene, Entity terrain, const std::vector<uint16_t>& types, const TerrainBrush& brush, bool erase,
+                                 const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         (void)device;
         const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage || type >= foliage->types.size() || !MakeSculptable(scene, terrain)) return;
-        const FoliageRule rule = foliage->types[type].rule;
+        if (!foliage) return;
+        std::vector<std::pair<uint16_t, FoliageRule>> chosen;           // each type once, and only those the terrain has
+        for (const uint16_t type : types)
+            if (type < foliage->types.size() && std::none_of(chosen.begin(), chosen.end(), [&](const auto& c) { return c.first == type; }))
+                chosen.emplace_back(type, foliage->types[type].rule);
+        if (chosen.empty() || !MakeSculptable(scene, terrain)) return;
         m_Terrain = terrain.TryGet<TerrainComponent>();
         // its own map (a duplicate shares the original's until now; the tiles stay shared until one is written to)
         m_Terrain->foliage = m_Terrain->foliage ? std::make_shared<FoliageMap>(*m_Terrain->foliage) : std::make_shared<FoliageMap>();
         const TerrainSettings& s = m_Terrain->settings;
-        const uint32_t seed = static_cast<uint32_t>(s.dataId) ^ (s.revision * 2654435761u);      // a new one for every stroke
-        m_Stroke = std::make_unique<FoliageStroke>(type, rule, brush, erase, seed);
-        m_Stroke->SetPaint(m_Terrain->splat.get());
-        if (!rule.underWater) m_Stroke->Avoid(UnderWater(scene, terrain));     // plants do not grow in a lake
+        std::function<bool(float, float, float)> water;
+        for (const auto& [type, rule] : chosen)
+        {
+            const uint32_t seed = static_cast<uint32_t>(s.dataId) ^ (s.revision * 2654435761u) ^ (type * 40503u);   // a new one for every stroke
+            auto stroke = std::make_unique<FoliageStroke>(type, rule, brush, erase, seed);
+            stroke->SetPaint(m_Terrain->splat.get());
+            if (!rule.underWater)                                   // plants do not grow in a lake
+            {
+                if (!water) water = UnderWater(scene, terrain);
+                stroke->Avoid(water);
+            }
+            m_Strokes.push_back(std::move(stroke));
+        }
     }
 
     size_t FillFoliage(Scene& scene, Entity terrain, uint32_t index, uint32_t seed)
@@ -718,8 +823,10 @@ namespace DXEngine::TerrainEditing
 
     bool ScatterStroke::Move(float x, float z, float dt)
     {
-        if (!m_Terrain || !m_Stroke) return false;
-        if (!m_Stroke->Move(*m_Terrain->foliage, *m_Terrain->heightfield, x, z, dt)) return false;
+        if (!m_Terrain || m_Strokes.empty()) return false;
+        bool any = false;
+        for (const auto& stroke : m_Strokes) any |= stroke->Move(*m_Terrain->foliage, *m_Terrain->heightfield, x, z, dt);
+        if (!any) return false;
         m_Changed = true;
         return true;
     }

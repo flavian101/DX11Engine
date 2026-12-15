@@ -836,6 +836,14 @@ static void TestEditorPrefs()
     CHECK(ParseEditorPrefs("last_scene=  a.dxscene \r\nui_scale=1.5\r\n").lastScene == "a.dxscene");
     CHECK(Near(ParseEditorPrefs(FormatEditorPrefs(withScene)).uiScale, 1.0f));                                  // the other keys are not disturbed
 
+    // the Landscape and Foliage brush: round trip, its defaults from an older file, its limits
+    EditorPrefs brush; brush.brushSize = 42.5f; brush.brushStrength = 0.8f; brush.brushFalloff = 0.1f;
+    const EditorPrefs brushBack = ParseEditorPrefs(FormatEditorPrefs(brush));
+    CHECK(Near(brushBack.brushSize, 42.5f) && Near(brushBack.brushStrength, 0.8f) && Near(brushBack.brushFalloff, 0.1f));
+    CHECK(Near(ParseEditorPrefs("ui_scale=1.2\n").brushSize, 15.0f) && Near(ParseEditorPrefs("ui_scale=1.2\n").brushFalloff, 0.3f));
+    CHECK(Near(ParseEditorPrefs("brush_size=9000\nbrush_strength=2\nbrush_falloff=-1\n").brushSize, 15.0f));
+    CHECK(Near(ParseEditorPrefs("brush_strength=2\n").brushStrength, 0.5f) && Near(ParseEditorPrefs("brush_falloff=-1\n").brushFalloff, 0.3f));
+
     // files: a missing file is the defaults, a saved one comes back
     CHECK(Near(LoadEditorPrefs("no_such_file_for_the_test.ini").uiScale, 1.0f));
     SaveEditorPrefs(p, "editor_prefs_test.ini");

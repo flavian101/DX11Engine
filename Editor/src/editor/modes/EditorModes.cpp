@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
+#include "editor/modes/FoliageMode.h"
 #include "editor/modes/WaterMode.h"
 #include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
@@ -46,7 +47,7 @@ namespace DXEngine
             {
                 PropertyGrid::Note("Click an entity in the viewport to select it; drag over empty space for a box. Ctrl / Shift add to the selection.");
                 PropertyGrid::Note("W E R move, rotate and scale it with the gizmo, Q hides the gizmo, F frames the selection.");
-                PropertyGrid::Note("Landscape shapes and paints a terrain, Water makes rivers, lakes and seas.");
+                PropertyGrid::Note("Landscape shapes and paints a terrain, Foliage scatters rocks and plants on it, Water makes rivers, lakes and seas.");
                 return false;
             }
         };
@@ -54,7 +55,8 @@ namespace DXEngine
 
     // ---------------------------------------------------------------- the modes
     EditorModes::EditorModes()
-        : m_Select(std::make_unique<SelectMode>()), m_Landscape(std::make_unique<LandscapeMode>()), m_Water(std::make_unique<WaterMode>())
+        : m_Select(std::make_unique<SelectMode>()), m_Landscape(std::make_unique<LandscapeMode>(m_Brush)),
+          m_Foliage(std::make_unique<FoliageMode>(m_Brush)), m_Water(std::make_unique<WaterMode>())
     {
     }
 
@@ -65,6 +67,7 @@ namespace DXEngine
         switch (id)
         {
         case EditorModeId::Landscape: return *m_Landscape;
+        case EditorModeId::Foliage:   return *m_Foliage;
         case EditorModeId::Water:     return *m_Water;
         case EditorModeId::Select:    break;
         }
@@ -73,8 +76,9 @@ namespace DXEngine
 
     IEditorMode& EditorModes::Current() { return Get(m_Active); }
     LandscapeMode& EditorModes::Landscape() { return *m_Landscape; }
+    FoliageMode& EditorModes::Foliage() { return *m_Foliage; }
     WaterMode& EditorModes::Water() { return *m_Water; }
-    bool EditorModes::ShapingGround() const { return m_Active == EditorModeId::Landscape && m_Landscape->ShapingGround(); }
+    bool EditorModes::ShapingGround() const { return Get(m_Active).ShapingGround(); }
 
     void EditorModes::Enter(EditorContext& ctx, EditorModeId id)
     {
@@ -99,20 +103,19 @@ namespace DXEngine
         if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return false; }
 
         // one button a mode, the active one lit
-        const EditorModeId all[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Water };
-        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
-        for (size_t i = 0; i < std::size(all); ++i)
+        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 3.0f) / 4.0f;
+        for (size_t i = 0; i < std::size(kAll); ++i)
         {
             if (i) ImGui::SameLine();
-            IEditorMode& mode = Get(all[i]);
-            const bool current = all[i] == m_Active;
+            IEditorMode& mode = Get(kAll[i]);
+            const bool current = kAll[i] == m_Active;
             if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
             char label[48];
             std::snprintf(label, sizeof(label), "%s##mode", mode.Name());
             const bool clicked = ImGui::Button(label, ImVec2(width, 0));
             if (current) ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mode.Tooltip());
-            if (clicked) Enter(ctx, all[i]);
+            if (clicked) Enter(ctx, kAll[i]);
         }
         ImGui::Separator();
         ImGui::Spacing();
@@ -124,27 +127,26 @@ namespace DXEngine
 
     void EditorModes::DrawModeBar(EditorContext& ctx, const ViewportInput& in)
     {
-        const EditorModeId all[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Water };
         // in the top right corner of the picture (the top left is where a box selection usually starts, the middle shows the fly speed)
         const ImVec2 padding(8.0f, 3.0f);
         const float spacing = 2.0f;
         float width = -spacing;
-        for (const EditorModeId id : all) width += ImGui::CalcTextSize(Get(id).Name()).x + padding.x * 2.0f + spacing;
+        for (const EditorModeId id : kAll) width += ImGui::CalcTextSize(Get(id).Name()).x + padding.x * 2.0f + spacing;
         ImGui::SetCursorScreenPos(ImVec2(in.imageX + in.imageW - width - 8.0f, in.imageY + 8.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, padding);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(spacing, spacing));
-        for (size_t i = 0; i < std::size(all); ++i)
+        for (size_t i = 0; i < std::size(kAll); ++i)
         {
             if (i) ImGui::SameLine();
-            IEditorMode& mode = Get(all[i]);
-            const bool current = all[i] == m_Active;
+            IEditorMode& mode = Get(kAll[i]);
+            const bool current = kAll[i] == m_Active;
             ImGui::PushStyleColor(ImGuiCol_Button, current ? EditorTheme::Colors().accent : ImVec4(0.06f, 0.07f, 0.09f, 0.78f));
             char label[48];
             std::snprintf(label, sizeof(label), "%s##bar", mode.Name());
             const bool clicked = ImGui::Button(label);
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mode.Tooltip());
-            if (clicked) Enter(ctx, all[i]);
+            if (clicked) Enter(ctx, kAll[i]);
         }
         ImGui::PopStyleVar(2);
     }
@@ -157,6 +159,7 @@ namespace DXEngine
         {
             if (ImGui::IsKeyPressed(ImGuiKey_1, false)) Enter(ctx, EditorModeId::Select);
             if (ImGui::IsKeyPressed(ImGuiKey_2, false)) Enter(ctx, EditorModeId::Landscape);
+            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) Enter(ctx, EditorModeId::Foliage);
             if (ImGui::IsKeyPressed(ImGuiKey_4, false)) Enter(ctx, EditorModeId::Water);
         }
         if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false))

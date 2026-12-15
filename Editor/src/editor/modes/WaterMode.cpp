@@ -91,6 +91,38 @@ namespace DXEngine
         }
     }
 
+    void WaterMode::Sea(EditorContext& ctx, const ViewportInput& in, ImDrawList* dl)
+    {
+        Camera& camera = *ctx.camera->GetCamera();
+        const Screen screen{ camera.GetViewMatrix4X4(), camera.GetProjection4X4(), in };
+        XMFLOAT3 hit{};
+        const bool onGround = ctx.viewportHovered && Under(ctx, in, hit);
+        if (onGround)           // a level line through the point: where the shore will be
+        {
+            ImVec2 a, b;
+            if (screen.Project({ hit.x - 6.0f, hit.y, hit.z }, a) && screen.Project({ hit.x + 6.0f, hit.y, hit.z }, b)) dl->AddLine(a, b, kLine, 2.0f);
+            if (screen.Project({ hit.x, hit.y, hit.z - 6.0f }, a) && screen.Project({ hit.x, hit.y, hit.z + 6.0f }, b)) dl->AddLine(a, b, kLine, 2.0f);
+        }
+        char text[128];
+        std::snprintf(text, sizeof text, onGround ? "Sea: click where the shore should be: the water stands at %.1f m   |   Esc cancel"
+                                                  : "Sea: click where the shore should be   |   Esc cancel", hit.y);
+        in.Hint(dl, text);
+        if (onGround && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            Entity sea = SceneEditing::CreateWater(*ctx.scene, ctx.device, Entity());
+            if (sea.IsValid())
+            {
+                TransformComponent& transform = sea.Get<TransformComponent>();
+                transform.position.y = hit.y;
+                transform.MarkDirty();
+                ctx.selection.Set(sea);
+                ctx.revealSelection = true;
+                ctx.MarkEdited();
+            }
+            Stop(ctx);
+        }
+    }
+
     void WaterMode::River(EditorContext& ctx, Entity river, const ViewportInput& in, ImDrawList* dl)
     {
         Camera& camera = *ctx.camera->GetCamera();
@@ -230,11 +262,17 @@ namespace DXEngine
         const Entity river = SelectedRiver(ctx);
         if (m_Tool == Tool::None && river.IsValid()) EditCourse(ctx);
         if (m_Tool == Tool::EditRiver && !river.IsValid()) { m_Tool = Tool::None; m_Point = -1; }
+        if (m_Tool == Tool::None && !ctx.flying)
+        {
+            in.Hint(ImGui::GetWindowDrawList(), "Water: make a River, Lake or Sea in the Tools window   |   select a river to shape its course   |   Esc: Select");
+            return false;
+        }
         if (m_Tool == Tool::None || !ctx.scene || !ctx.camera || ctx.flying) { m_Dragging = false; return m_Tool != Tool::None; }
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->PushClipRect(ImVec2(in.imageX, in.imageY), ImVec2(in.imageX + in.imageW, in.imageY + in.imageH), true);
         if (m_Tool == Tool::PlaceLake) Lake(ctx, in, dl);
+        else if (m_Tool == Tool::PlaceSea) Sea(ctx, in, dl);
         else River(ctx, river, in, dl);
         dl->PopClipRect();
         return true;
@@ -245,6 +283,7 @@ namespace DXEngine
         if (m_Tool == Tool::None) return false;
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) { Stop(ctx); return false; }
         const bool narrower = ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true), wider = ImGui::IsKeyPressed(ImGuiKey_RightBracket, true);
+        if (m_Tool == Tool::PlaceSea) return false;
         if (m_Tool == Tool::PlaceLake)
         {
             if (narrower) m_LakeDepth = std::max(m_LakeDepth * 0.85f, 0.2f);
@@ -306,16 +345,22 @@ namespace DXEngine
             ImGui::SameLine();
             if (ImGui::Button("Sea", ImVec2(width, 0)) && ctx.scene)
             {
-                Entity sea = SceneEditing::CreateWater(*ctx.scene, ctx.device, Entity());
-                if (sea.IsValid())
+                if (anyGround) PlaceSea(ctx);           // the level is where the shore is clicked
+                else
                 {
-                    ctx.selection.Set(sea);
-                    ctx.revealSelection = true;
-                    ctx.MarkEdited();
-                    changed = true;
+                    Entity sea = SceneEditing::CreateWater(*ctx.scene, ctx.device, Entity());
+                    if (sea.IsValid())
+                    {
+                        ctx.selection.Set(sea);
+                        ctx.revealSelection = true;
+                        ctx.MarkEdited();
+                        changed = true;
+                    }
                 }
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("A level of water as far as you can see. Move it up or down with the gizmo in Select mode.");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(anyGround ? "Then click the ground where the shore should be: the water stands at that height, as far as you can see."
+                                            : "A level of water as far as you can see. Move it up or down with the gizmo in Select mode.");
             ImGui::EndDisabled();
         }
 
@@ -329,6 +374,9 @@ namespace DXEngine
                 PropertyGrid::End();
             }
             PropertyGrid::Note("Click a hollow in the ground in the viewport. Esc cancels.");
+            break;
+        case Tool::PlaceSea:
+            PropertyGrid::Note("Click the ground in the viewport where the shore should be: the water stands at that height. Esc cancels.");
             break;
         case Tool::EditRiver:
             PropertyGrid::Note("Editing the selected river's course in the viewport. Its shape and look are in the Inspector. Enter when done.");
@@ -360,6 +408,13 @@ namespace DXEngine
     {
         ctx.Modes().Enter(ctx, EditorModeId::Water);
         m_Tool = Tool::PlaceLake;
+        m_Dragging = false;
+    }
+
+    void WaterMode::PlaceSea(EditorContext& ctx)
+    {
+        ctx.Modes().Enter(ctx, EditorModeId::Water);
+        m_Tool = Tool::PlaceSea;
         m_Dragging = false;
     }
 

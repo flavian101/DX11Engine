@@ -78,3 +78,8 @@ void EditorLayer::OnEvent(DXEngine::Event& event)
 	if (!m_Editor.OnEvent(event))                     // the mouse wheel sets the fly speed while flying ...
 		m_CameraController->OnEvent(event);           // ... everything else is the camera's
 }
+
+bool EditorLayer::UsesEscape()
+{
+	return m_Editor.Context().Modes().Active() != DXEngine::EditorModeId::Select;
+}

@@ -22,6 +22,9 @@ public:
 	void OnUIRender() override;
 	void OnEvent(DXEngine::Event& event) override;
 
+	// Escape leaves an editor mode (Landscape, Water ...) before it means anything else: true while one is active.
+	bool UsesEscape();
+
 private:
 	void BuildDefaultScene();
 

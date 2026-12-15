@@ -28,6 +28,11 @@ namespace DXEngine
     {
         m_Ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
         m_Prefs = LoadEditorPrefs();
+        TerrainBrush& brush = m_Ctx.Modes().Brush();                   // the Landscape and Foliage brush, as it was left
+        brush.radius = m_Prefs.brushSize;
+        brush.strength = m_Prefs.brushStrength;
+        brush.hardness = m_Prefs.brushFalloff;
+        brush.Clamp();
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
         m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }));
 
@@ -455,6 +460,15 @@ namespace DXEngine
             m_Prefs.flySpeed = m_Ctx.camera->GetMoveSpeed();       // set from the panel: remembered like the wheel's
             SaveEditorPrefs(m_Prefs);
         }
+        const TerrainBrush& brush = m_Ctx.Modes().Brush();
+        if ((brush.radius != m_Prefs.brushSize || brush.strength != m_Prefs.brushStrength || brush.hardness != m_Prefs.brushFalloff)
+            && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            m_Prefs.brushSize = brush.radius;                       // remembered once a drag of the sliders has ended
+            m_Prefs.brushStrength = brush.strength;
+            m_Prefs.brushFalloff = brush.hardness;
+            SaveEditorPrefs(m_Prefs);
+        }
         m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden
         m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
         DrawShortcutsWindow();
@@ -599,7 +613,7 @@ namespace DXEngine
     void Editor::DrawShortcutsWindow()
     {
         if (!m_ShowShortcuts) return;
-        ImGui::SetNextWindowSize(ImVec2(440.0f * EditorTheme::Scale(), 0.0f), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(ImVec2(560.0f * EditorTheme::Scale(), 0.0f), ImGuiCond_Appearing);
         if (ImGui::Begin("Keyboard shortcuts", &m_ShowShortcuts, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize))
         {
             static const struct { const char* keys; const char* what; } kRows[] = {
@@ -609,20 +623,25 @@ namespace DXEngine
                 { "Ctrl / Shift + click", "Add to the selection (Ctrl: take out); in the hierarchy Shift selects a range" },
                 { "Left drag (viewport)", "Select everything inside the box" },
                 { "Ctrl + A", "Select all" },
-                { "Q  W  E  R", "Select / move / rotate / scale tool" },
-                { "T", "Terrain sculpt tools on / off (a terrain is selected)" },
-                { "1 2 3 4 5   [ ]", "While sculpting: Raise, Lower, Smooth, Flatten, Paint (texture layers);  brush smaller / bigger" },
+                { "Q  W  E  R", "Select / move / rotate / scale tool (and back to Select mode)" },
+                { "Shift + 1  2  3  4", "Select / Landscape / Foliage / Water mode (or the mode bar over the viewport)" },
+                { "T", "Landscape mode on / off (a terrain is selected)" },
+                { "1 .. 7  (Landscape, Sculpt)", "Raise, Lower, Smooth, Flatten, Roughen, Erode, Hole;  Shift: the other way" },
+                { "1 .. 8  (Landscape, Paint)", "The texture layer the brush paints" },
+                { "1 .. 9  (Foliage)", "Paint only that type;  Shift: erase" },
+                { "[ ]  or  Ctrl + wheel", "Brush smaller / bigger;  in Water mode: lake depth, river width" },
+                { "Enter  (Water)", "Done with a river's course;  Del removes its chosen point" },
                 { "F", "Frame the selection" },
                 { "F2", "Rename (hierarchy)" },
                 { "Ctrl + Z  /  Ctrl + Y", "Undo / redo (Ctrl + Shift + Z also redoes)" },
                 { "Ctrl + D", "Duplicate" },
                 { "Delete", "Delete" },
                 { "F1", "Play / Stop (Stop puts the scene back as it was)" },
-                { "Esc", "Quit (not while typing in a field)" },
+                { "Esc", "Back to Select mode;  in Select mode: quit (not while typing in a field)" },
             };
             if (ImGui::BeginTable("##shortcuts", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX))
             {
-                ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 190.0f * EditorTheme::Scale());
+                ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 210.0f * EditorTheme::Scale());
                 ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch);
                 for (const auto& r : kRows)
                 {

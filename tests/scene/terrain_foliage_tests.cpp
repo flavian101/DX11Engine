@@ -1,7 +1,8 @@
 // Foliage: rocks and plants of a terrain's foliage types (its FoliageComponent), scattered with a brush or filled over the ground by
 // their rules. The brush fills to the spacing and no further, keeps off steep ground, a stroke is one version of the terrain's data,
 // what stands on the ground follows it when it is sculpted, the .terrain file keeps it, and the renderer is handed one instanced draw
-// per model part. No GPU, no window.
+// per model part. One stroke may scatter several types; texture layers taken away or moved take their paint and foliage rules with
+// them. No GPU, no window.
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelAsset.h"
 #include "renderer/Systems/SceneExtraction.h"
@@ -14,6 +15,8 @@
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainLayers.h"
+#include "scene/terrain/Splatmap.h"
 #include "scene/TransformSystem.h"
 #include "scene/WorldSystems.h"
 #include <cmath>
@@ -606,6 +609,73 @@ static void TestTheFileKeepsTheTypes()
     CHECK(broken.ok() && broken.foliage && broken.foliage->Count() == 2 && broken.foliage->Count(kRock) == 1);
 }
 
+
+// One stroke may scatter several types at once (the Foliage mode's checked types): each by its own spacing, all in one version.
+static void TestOneStrokeScattersSeveralTypes()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    TerrainEditing::ScatterStroke stroke(scene, ground, std::vector<uint16_t>{ kRock, kGrass, kGrass, 99 }, Brush(12.0f), false, nullptr);
+    CHECK(stroke.valid());
+    for (int i = 0; i < 40; ++i) stroke.Move(0.0f, 0.0f, 0.05f);
+    CHECK(stroke.Finish() && t.settings.revision == 2);
+    CHECK(t.foliage->Count(kRock) > 2 && t.foliage->Count(kGrass) > t.foliage->Count(kRock));    // grass stands closer
+    CHECK(t.foliage->Count(kPine) == 0 && t.foliage->Count(kBush) == 0);
+
+    TerrainEditing::ScatterStroke erase(scene, ground, std::vector<uint16_t>{ kGrass }, Brush(200.0f), true, nullptr);
+    for (int i = 0; i < 5; ++i) erase.Move(0.0f, 0.0f, 0.05f);
+    CHECK(erase.Finish() && t.foliage->Count(kGrass) == 0 && t.foliage->Count(kRock) > 2);
+    CHECK(!TerrainEditing::ScatterStroke(scene, ground, std::vector<uint16_t>{ 42 }, Brush(5.0f), false, nullptr).valid());
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+}
+
+// Texture layers taken away or put in another order: the paint and the foliage kept to a layer go with them, as one version.
+static void TestLayersMoveWithTheirPaint()
+{
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(TerrainEditing::UseLayers(scene, ground, nullptr));
+    TerrainLayers::Grow(t.layers, 4);
+    for (uint32_t i = 0; i < 4; ++i) t.layers[i].name = std::string(1, static_cast<char>('A' + i));
+    TerrainEditing::SyncLayers(scene, ground, nullptr);
+    TerrainEditing::PaintStroke paint(scene, ground, 2, Brush(10.0f), nullptr);        // C in the middle
+    for (int i = 0; i < 20; ++i) paint.Move(0.0f, 0.0f, 0.25f);
+    CHECK(paint.Finish());
+    const uint32_t mid = 64, edge = 2;
+    CHECK(t.splat->Weight(mid, mid, 2) == Splatmap::kOne && t.splat->Weight(edge, edge, 0) == Splatmap::kOne);
+    FoliageComponent& f = ground.Get<FoliageComponent>();
+    f.types[kGrass].rule.layer = 2;
+    f.types[kBush].rule.layer = 1;
+    const uint32_t before = t.settings.revision;
+
+    CHECK(TerrainEditing::MoveLayer(scene, ground, 2, 0, nullptr));                     // C A B D
+    CHECK(t.layers.size() == 4 && t.layers[0].name == "C" && t.layers[1].name == "A" && t.layers[2].name == "B" && t.layers[3].name == "D");
+    CHECK(t.splat->Weight(mid, mid, 0) == Splatmap::kOne && t.splat->Weight(edge, edge, 1) == Splatmap::kOne);
+    CHECK(f.types[kGrass].rule.layer == 0 && f.types[kBush].rule.layer == 2);
+    CHECK(t.settings.revision == before + 1 && TerrainDataStore::Instance().GetSplat(t.settings.dataId, t.settings.revision));
+    CHECK(!TerrainEditing::MoveLayer(scene, ground, 1, 1, nullptr) && !TerrainEditing::MoveLayer(scene, ground, 0, 9, nullptr));
+
+    CHECK(TerrainEditing::RemoveLayer(scene, ground, 0, nullptr));                     // A B D: the middle is A again (the first)
+    CHECK(t.layers.size() == 3 && t.layers[0].name == "A" && t.splat->Weight(mid, mid, 0) == Splatmap::kOne);
+    CHECK(f.types[kGrass].rule.layer == -1 && f.types[kBush].rule.layer == 1);
+    CHECK(TerrainEditing::RemapLayers(scene, ground, { 1, 0, 2 }, nullptr) && t.layers[0].name == "B");
+    CHECK(!TerrainEditing::RemapLayers(scene, ground, { 0, 0, 1 }, nullptr) && !TerrainEditing::RemapLayers(scene, ground, { 0, 2, -1 }, nullptr));
+    CHECK(TerrainEditing::RemoveLayer(scene, ground, 0, nullptr) && TerrainEditing::RemoveLayer(scene, ground, 0, nullptr));
+    CHECK(t.layers.size() == 1 && !TerrainEditing::RemoveLayer(scene, ground, 0, nullptr));       // the last one stays
+
+    // never painted, the first layer moved: the ground keeps showing it
+    Scene other;
+    Entity bare = MakeFlatTerrain(other);
+    TerrainComponent& b = bare.Get<TerrainComponent>();
+    TerrainEditing::UseLayers(other, bare, nullptr);
+    TerrainLayers::Grow(b.layers, 2);
+    b.splat.reset();
+    CHECK(TerrainEditing::MoveLayer(other, bare, 0, 1, nullptr) && b.splat && b.splat->Weight(10, 10, 1) == Splatmap::kOne);
+    TerrainDataStore::Instance().Forget(t.settings.dataId);
+    TerrainDataStore::Instance().Forget(b.settings.dataId);
+}
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -624,6 +694,8 @@ int main()
         { "foliage: a rule says where it stands",                   TestARuleSaysWhereItStands },
         { "foliage: a fill follows the rule",                       TestFillFollowsTheRule },
         { "foliage: the file keeps the types",                      TestTheFileKeepsTheTypes },
+        { "foliage: one stroke scatters several types",             TestOneStrokeScattersSeveralTypes },
+        { "layers: taken away or moved, the paint goes with them",  TestLayersMoveWithTheirPaint },
     };
     for (auto& t : tests)
     {

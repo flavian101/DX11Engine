@@ -1,18 +1,21 @@
 #pragma once
 #include "editor/modes/EditorMode.h"
+#include "scene/terrain/TerrainSculpt.h"
 #include <memory>
 
 namespace DXEngine
 {
     class LandscapeMode;
+    class FoliageMode;
     class WaterMode;
 
     // ==================================================================
     // The editor's modes and which one is active (EditorContext::Modes()). Switching ends what the old mode had under way.
     //
     //   mode bar        over the top right of the viewport, one button a mode
-    //   Shift+1 .. 4    Select, Landscape, (Foliage: to come), Water
+    //   Shift+1 .. 4    Select, Landscape, Foliage, Water
     //   T               Landscape on / off (a terrain is selected)
+    //   the brush       one size, strength and falloff for Landscape and Foliage modes (Brush(); the editor keeps it between runs)
     //   Esc, Q W E R    back to Select (Q W E R also pick the gizmo tool)
     //   "Tools" window  the active mode's tools (it opens, its tab in front, when a mode other than Select is chosen)
     // ==================================================================
@@ -29,6 +32,7 @@ namespace DXEngine
         void Enter(EditorContext& ctx, EditorModeId id);
 
         LandscapeMode& Landscape();
+        FoliageMode& Foliage();
         WaterMode& Water();
 
         // The "Tools" window: the mode buttons, then the active mode's tools. True when it changed the scene.
@@ -40,11 +44,18 @@ namespace DXEngine
 
         bool ShapingGround() const;
 
+        TerrainBrush& Brush() { return m_Brush; }
+        // The modes in the order of the mode bar (and of Shift+1 .. 4).
+        static constexpr EditorModeId kAll[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Foliage, EditorModeId::Water };
+
     private:
         IEditorMode& Get(EditorModeId id);
+        const IEditorMode& Get(EditorModeId id) const { return const_cast<EditorModes*>(this)->Get(id); }
 
+        TerrainBrush m_Brush;               // (before the modes, which hold it)
         std::unique_ptr<IEditorMode> m_Select;
         std::unique_ptr<LandscapeMode> m_Landscape;
+        std::unique_ptr<FoliageMode> m_Foliage;
         std::unique_ptr<WaterMode> m_Water;
         EditorModeId m_Active = EditorModeId::Select;
         bool m_ShowPanel = false;           // a mode was chosen: the Tools window opens and its tab comes to the front

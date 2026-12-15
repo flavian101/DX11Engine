@@ -6,7 +6,8 @@
 
 // The editor application: the engine's Application plus the things only an editor has.
 //   * the ImGui layer (top overlay) and the two Application hooks that put its frame around the panels
-//   * the editor's input policy: middle mouse button = the camera owns the mouse, Escape = quit
+//   * the editor's input policy: middle mouse button = the camera owns the mouse, Escape = quit (in Select mode; in another mode
+//     Escape goes back to Select)
 // (They used to live in DXEngine::Application itself, which tied the engine library to ImGui; a game built on the
 // engine has neither.)
 class EditorApp : public DXEngine::Application
@@ -18,7 +19,8 @@ public:
 		// An overlay is always above the layers, so it is the first to see events whatever the push order.
 		m_ImGui = new DXEngine::ImGuiLayer();
 		PushOverlay(m_ImGui);
-		PushLayer(new EditorLayer());
+		m_Layer = new EditorLayer();
+		PushLayer(m_Layer);
 	}
 
 protected:
@@ -31,7 +33,7 @@ protected:
 		dispatcher.Dispatch<DXEngine::KeyPressedEvent>([this](DXEngine::KeyPressedEvent& k)
 		{
 			if (k.GetKeyCode() != VK_ESCAPE) return false;
-			if (m_ImGui->WantsTextInput())          // Escape belongs to the text field being edited
+			if (m_ImGui->WantsTextInput() || m_Layer->UsesEscape())     // Escape belongs to the text field, or takes the editor back to Select mode
 				return false;
 			GetWindow().QuitWindow();
 			return true;
@@ -56,6 +58,7 @@ protected:
 
 private:
 	DXEngine::ImGuiLayer* m_ImGui = nullptr;     // owned by the layer stack
+	EditorLayer* m_Layer = nullptr;              // owned by the layer stack
 };
 
 DXEngine::Application* DXEngine::CreateApplication()

@@ -61,6 +61,15 @@ namespace DXEngine
         // Whether the paint may follow the rules by itself: it came from them, or nothing is painted. False once it was painted by hand.
         bool PaintFollowsRules(const TerrainComponent& terrain);
 
+        // Takes texture layers away or puts them in another order: old layer i becomes layer newIndex[i] (-1: taken away; the new places
+        // must be 0 .. n-1 with none left empty). The paint goes with its layer (where only removed layers were, the new first layer shows),
+        // foliage kept to a layer follows it (to no layer when it is removed), the material is derived again, and the result is a new
+        // revision: one undo step. The biome name is dropped (the layers are no longer the preset's). False when nothing would change.
+        bool RemapLayers(Scene& scene, Entity terrain, const std::vector<int>& newIndex, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // The two everyday cases: take layer 'index' away (never the last one left), or move layer 'from' to place 'to'.
+        bool RemoveLayer(Scene& scene, Entity terrain, uint32_t index, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        bool MoveLayer(Scene& scene, Entity terrain, uint32_t from, uint32_t to, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // How a preset's image files are loaded (null back = not there: the layer keeps its flat colour). Without one, no textures.
         using TextureLoader = std::function<std::shared_ptr<RHI::ITexture>(const char* path, TextureSlot slot)>;
 
@@ -129,12 +138,13 @@ namespace DXEngine
             Kind        kind = Kind::Sculpt;
             TerrainTool tool = TerrainTool::Raise;       // Sculpt
             uint32_t    layer = 0;                       // Paint
-            uint16_t    foliage = 0;                     // Foliage: the type (its index in the FoliageComponent)
+            std::vector<uint16_t> foliage;               // Foliage: the types (their indices in the FoliageComponent), painted together
             bool        erase = false;                   // Foliage: take away; Hole: fill back
 
             static BrushAction Sculpt(TerrainTool t)          { BrushAction a; a.kind = Kind::Sculpt; a.tool = t; return a; }
             static BrushAction Paint(uint32_t layer)          { BrushAction a; a.kind = Kind::Paint; a.layer = layer; return a; }
-            static BrushAction Scatter(uint16_t type, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = type; a.erase = e; return a; }
+            static BrushAction Scatter(uint16_t type, bool e) { return Scatter(std::vector<uint16_t>{ type }, e); }
+            static BrushAction Scatter(std::vector<uint16_t> types, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = std::move(types); a.erase = e; return a; }
             static BrushAction Hole(bool fill)                { BrushAction a; a.kind = Kind::Hole; a.erase = fill; return a; }
         };
 
@@ -214,11 +224,14 @@ namespace DXEngine
         // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
         // follows as the mouse moves, and Finish keeps both in the one revision.
 
-        // A stroke of the FOLIAGE brush: the same life again. It scatters one type of rock or plant under the brush, by that type's rule
-        // (FoliageComponent), or with 'erase' takes that type away. One stroke is one undo step.
+        // A stroke of the FOLIAGE brush: the same life again. It scatters one or more types of rock or plant under the brush, each by its rule
+        // (FoliageComponent; each type keeps its own spacing), or with 'erase' takes those types away. One stroke is one undo step. Types the
+        // terrain does not have are left out; with none left the stroke is not valid.
         class ScatterStroke : public ITerrainStroke
         {
         public:
+            ScatterStroke(Scene& scene, Entity terrain, const std::vector<uint16_t>& types, const TerrainBrush& brush, bool erase,
+                          const std::shared_ptr<RHI::IGraphicsDevice>& device);
             ScatterStroke(Scene& scene, Entity terrain, uint16_t type, const TerrainBrush& brush, bool erase,
                           const std::shared_ptr<RHI::IGraphicsDevice>& device);
             ~ScatterStroke();
@@ -232,7 +245,7 @@ namespace DXEngine
 
         private:
             TerrainComponent* m_Terrain = nullptr;
-            std::unique_ptr<FoliageStroke> m_Stroke;
+            std::vector<std::unique_ptr<FoliageStroke>> m_Strokes;
             bool m_Changed = false;
         };
 

@@ -47,14 +47,18 @@ namespace DXEngine
             if (key == "ui_scale"  && v >= 0.75f && v <= 2.5f)   prefs.uiScale = v;
             if (key == "fly_speed" && v >= 0.5f  && v <= 400.0f) prefs.flySpeed = v;
             if (key == "vsync"     && (v == 0.0f || v == 1.0f))  prefs.vsync = v == 1.0f;
+            if (key == "brush_size"     && v >= 0.5f && v <= 500.0f) prefs.brushSize = v;
+            if (key == "brush_strength" && v >= 0.0f && v <= 1.0f)   prefs.brushStrength = v;
+            if (key == "brush_falloff"  && v >= 0.0f && v <= 1.0f)   prefs.brushFalloff = v;
         }
         return prefs;
     }
 
     std::string FormatEditorPrefs(const EditorPrefs& prefs)
     {
-        char buffer[128];
-        snprintf(buffer, sizeof(buffer), "ui_scale=%.3f\nfly_speed=%.3f\nvsync=%d\n", prefs.uiScale, prefs.flySpeed, prefs.vsync ? 1 : 0);
+        char buffer[256];
+        snprintf(buffer, sizeof(buffer), "ui_scale=%.3f\nfly_speed=%.3f\nvsync=%d\nbrush_size=%.3f\nbrush_strength=%.3f\nbrush_falloff=%.3f\n",
+                 prefs.uiScale, prefs.flySpeed, prefs.vsync ? 1 : 0, prefs.brushSize, prefs.brushStrength, prefs.brushFalloff);
         std::string text = buffer;
         if (!prefs.lastScene.empty()) text += "last_scene=" + prefs.lastScene + "\n";
         return text;

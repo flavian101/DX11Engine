@@ -1,79 +1,86 @@
 #pragma once
 #include "editor/modes/EditorMode.h"
+#include "editor/modes/TerrainBrushTool.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainSculpt.h"
 #include "scene/terrain/TerrainStitch.h"
-#include <memory>
 
 namespace DXEngine
 {
     struct TerrainBiome;
 
     // ==================================================================
-    // Landscape mode: the selected terrain's brushes and everything about its ground.
+    // Landscape mode: the selected terrain's ground, in three tabs.
     //
-    //   viewport        a left drag over the selected terrain uses the brush (a sculpt stroke reaches over the joined neighbours);
-    //                   the ring shows where. With no terrain selected, a click picks as in Select mode.
-    //   keys            1 2 3 4 Raise / Lower / Smooth / Flatten, 8 9 Roughen / Erode, 5 Paint, 6 Scatter, 7 Hole, [ ] brush size,
-    //                   Shift: the other way (erase, fill back)
-    //   Tools window    no terrain selected: make one (size, flat or hills). One selected: the tools and the brush, biome presets,
-    //                   texture layers and their rules, rocks and plants, what the ground is, neighbouring terrains.
+    //   Manage   what the ground is, a new terrain, terrains side by side (add, join, line up). The viewport picks and the gizmo moves.
+    //   Sculpt   Raise, Lower, Smooth, Flatten, Roughen, Erode and Hole (keys 1 .. 7). A drag over the terrain uses the brush; a sculpt
+    //            stroke reaches over the joined neighbours. Shift: Raise lowers, Lower raises, Hole fills back.
+    //   Paint    the texture layers: a palette to choose the one the brush paints (keys 1 .. 8), add, remove and reorder them, their
+    //            images, colours, tile sizes and rules, and the biome presets.
+    //
+    //   [ ]  or  Ctrl + wheel  brush size (the brush is shared with Foliage mode and remembered between runs)
+    //   With no terrain selected the panel makes one and the viewport picks as in Select mode.
     // ==================================================================
     class LandscapeMode final : public IEditorMode
     {
     public:
-        // What the brush does: one sculpt tool, or painting, scattering or cutting holes (at most one of the three).
+        enum class Tab : uint8_t { Manage, Sculpt, Paint };
+
+        // What the brush does: the tab, and the tool in it.
         struct Tools
         {
-            TerrainTool tool = TerrainTool::Raise;
-            TerrainBrush brush;
-            bool painting = false;          // lays down texture layer 'layer' (an index into TerrainComponent::layers)
-            uint32_t layer = 0;
-            bool scattering = false;        // places foliage type 'foliage' (an index into the terrain's FoliageComponent)
-            uint32_t foliage = 0;
-            bool cutting = false;           // cuts holes
-            bool erase = false;             // scattering takes away, cutting fills back (Shift does the same)
+            Tab tab = Tab::Sculpt;
+            TerrainTool tool = TerrainTool::Raise;     // Sculpt
+            bool cutting = false;                      // Sculpt: the Hole tool in place of a sculpt tool
+            bool fill = false;                         // Hole: fill back (Shift does the same)
+            uint32_t layer = 0;                        // Paint: the texture layer painted (an index into TerrainComponent::layers)
 
-            void Sculpt(TerrainTool t) { tool = t; painting = scattering = cutting = false; }
-            void Paint() { painting = true; scattering = cutting = false; }
-            void Scatter() { scattering = true; painting = cutting = false; }
-            void Cut() { cutting = true; painting = scattering = false; }
-            bool Sculpting() const { return !painting && !scattering && !cutting; }
+            void Sculpt(TerrainTool t) { tab = Tab::Sculpt; tool = t; cutting = false; }
+            void Cut() { tab = Tab::Sculpt; cutting = true; }
+            void Paint(uint32_t l) { tab = Tab::Paint; layer = l; }
+            bool Sculpting() const { return tab == Tab::Sculpt && !cutting; }
+            bool Painting() const { return tab == Tab::Paint; }
         };
 
         // The sizes "Create terrain" offers.
         struct Preset { const char* name; uint32_t samples; float spacing; };
         static const Preset* Presets(int& count);
 
+        explicit LandscapeMode(TerrainBrush& brush) : m_Brush(brush) {}
+
         EditorModeId Id() const override { return EditorModeId::Landscape; }
         const char* Name() const override { return "Landscape"; }
-        const char* Tooltip() const override { return "Sculpt, paint and scatter on the selected terrain, or make a new one.  (Shift+2, T)"; }
-        void OnExit(EditorContext& ctx) override { EndStroke(ctx); }
+        const char* Tooltip() const override { return "Shape the selected terrain and paint its texture layers, or make a new one.  (Shift+2, T)"; }
+        void OnExit(EditorContext& ctx) override { m_Tool.End(ctx); }
         bool DrawPanel(EditorContext& ctx) override;
         bool OnViewport(EditorContext& ctx, const ViewportInput& in) override;
         bool HandleKeys(EditorContext& ctx) override;
         bool ShowsGizmo(const EditorContext& ctx) const override;
-        bool ShapingGround() const override { return m_Shaping; }
+        bool ShapingGround() const override { return m_Tool.Shaping(); }
 
         Tools tools;
 
     private:
-        void EndStroke(EditorContext& ctx);
         TerrainEditing::BrushAction CurrentAction() const;
 
-        // the panel's parts
+        // the tabs and their parts
+        bool ManageTab(EditorContext& ctx, Entity selected);
+        bool SculptTab(EditorContext& ctx, Entity selected);
+        bool PaintTab(EditorContext& ctx, Entity selected);
         bool CreatePanel(EditorContext& ctx);
         bool BiomePresets(EditorContext& ctx, Entity selected);
         bool PutBiome(EditorContext& ctx, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint);
         std::vector<Entity> BiomeTargets(EditorContext& ctx, Entity terrain) const;
         void FollowRules(EditorContext& ctx, Entity entity);
-        bool FoliageModelRow(EditorContext& ctx, Entity selected, uint32_t index);
-        bool LayersSection(EditorContext& ctx, Entity selected);
-        bool FoliageSection(EditorContext& ctx, Entity selected);
+        bool LayerPalette(EditorContext& ctx, Entity selected);
+        bool LayerDetails(EditorContext& ctx, Entity selected);
+        bool LayerRules(EditorContext& ctx, Entity selected);
         bool NeighboursSection(EditorContext& ctx, Entity selected);
 
-        std::unique_ptr<TerrainEditing::ITerrainStroke> m_Stroke;     // under the left button, while there is one
-        bool m_Shaping = false;
+        TerrainBrush& m_Brush;                             // EditorModes' (shared with Foliage mode)
+        TerrainBrushTool m_Tool;
+        Tab m_ShownTab = Tab::Manage;                      // the tab the panel shows: a different 'tools.tab' brings that one forward
+                                                           // (it starts unlike tools.tab: the tab bar opens on its first tab)
 
         // what the panel remembers between frames
         int   m_Preset = 1;
@@ -85,7 +92,5 @@ namespace DXEngine
         entt::entity m_PendingTerrain = entt::null;
         entt::entity m_RuleDrag = entt::null;              // the rule drag under way and the revision it made: one undo step
         uint32_t m_RuleDragRevision = 0;
-        const char* m_ModelProblem = nullptr;              // why the last model chosen for a foliage type was not taken
-        int m_NewShape = 0;
     };
 }

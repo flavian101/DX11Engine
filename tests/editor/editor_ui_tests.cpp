@@ -10,6 +10,7 @@
 #include "editor/SecondViewPanel.h"
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
+#include "editor/modes/FoliageMode.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/terrain/TerrainData.h"
@@ -2088,14 +2089,15 @@ static void TestViewportGizmoMovesTheWholeSelection()
     CHECK(r.ctx.editsPending);
 }
 
-// Moves the mouse over 'window' until it is on the item with that label, then clicks it.
-template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label)
+// Moves the mouse over 'window' until it is on the item with that label, then clicks it. An item inside a tab (or anything else that
+// pushes an id) names that id as its 'scope' (TabScope).
+template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label, ImGuiID scope = 0)
 {
     ImGuiIO& io = ImGui::GetIO();
     Frame(draw);
     ImGuiWindow* w = ImGui::FindWindowByName(window);
     if (!w) return false;
-    const ImGuiID target = w->GetID(label);
+    const ImGuiID target = scope ? ImHashStr(label, 0, scope) : w->GetID(label);
     for (float y = w->Pos.y + 4.0f; y < w->Pos.y + w->Size.y; y += 8.0f)
         for (float x = w->Pos.x + 12.0f; x < w->Pos.x + w->Size.x; x += 24.0f)
         {
@@ -2111,9 +2113,18 @@ template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const 
     return false;
 }
 
+// The id the items of one tab are made under: window -> tab bar -> tab (what BeginTabBar and BeginTabItem push).
+static ImGuiID TabScope(const char* window, const char* tabBar, const char* tab)
+{
+    ImGuiWindow* w = ImGui::FindWindowByName(window);
+    return w ? ImHashStr(tab, 0, ImHashStr(tabBar, 0, w->ID)) : 0;
+}
 
-// Modes: Shift+2 enters Landscape; a left drag over the selected terrain then sculpts it instead of selecting, as one undo step, and
-// the world systems are told the ground is being reshaped while it lasts. Esc, Q W E R, T, Shift+4 and the mode bar switch modes.
+
+// Modes: Shift+2 enters Landscape; its number keys pick the tools of the tab, Ctrl + wheel sizes the brush, and a left drag over the
+// selected terrain sculpts it instead of selecting, as one undo step, while
+// the world systems are told the ground is being reshaped. Shift+3: Foliage paints two ticked types in one stroke. Esc, Q W E R, T,
+// Shift+4 and the mode bar switch modes.
 static void TestViewportModesAndAStroke()
 {
     static NoInput noInput;
@@ -2175,9 +2186,22 @@ static void TestViewportModesAndAStroke()
     CHECK(modes.Active() == EditorModeId::Landscape && tools);
     key(ImGuiKey_1);                                        // 1: Raise
     CHECK(modes.Landscape().tools.Sculpting() && modes.Landscape().tools.tool == TerrainTool::Raise);
-    key(ImGuiKey_6);                                        // 6: Scatter, then back to Raise
-    CHECK(modes.Landscape().tools.scattering);
+    key(ImGuiKey_7);                                        // 7: Hole, then back to Raise
+    CHECK(modes.Landscape().tools.cutting && !modes.Landscape().tools.Sculpting());
     key(ImGuiKey_1);
+    CHECK(modes.Landscape().tools.Sculpting() && !modes.Current().ShowsGizmo(ctx));
+    modes.Landscape().tools.tab = LandscapeMode::Tab::Manage;       // the Manage tab: no brush, the gizmo moves the terrain
+    Frame(draw); Frame(draw);
+    CHECK(modes.Current().ShowsGizmo(ctx));
+    modes.Landscape().tools.tab = LandscapeMode::Tab::Sculpt;
+    Frame(draw); Frame(draw);
+
+    const float size = modes.Brush().radius;                // Ctrl + wheel over the picture: the brush size
+    move(screen(0.0f, 0.0f, 0.0f));
+    io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddMouseWheelEvent(0.0f, 1.0f); Frame(draw);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false); Frame(draw);
+    CHECK(modes.Brush().radius > size * 1.05f);
+    modes.Brush().radius = size;
 
     ctx.editsPending = false;
     move(screen(0.0f, 0.0f, 0.0f));
@@ -2196,6 +2220,23 @@ static void TestViewportModesAndAStroke()
     CHECK(modes.Active() == EditorModeId::Landscape);
     key(ImGuiKey_T);
     CHECK(modes.Active() == EditorModeId::Select);
+
+    key(ImGuiKey_3, true);                                  // Shift+3: Foliage, on the selected terrain
+    CHECK(modes.Active() == EditorModeId::Foliage && !modes.Current().ShowsGizmo(ctx));
+    CHECK(TerrainEditing::UseFoliage(ground));              // (what its "Add foliage" button does)
+    FoliageMode& foliage = modes.Foliage();
+    foliage.painting = { 0, 3 };                            // rock and grass, ticked together
+    ctx.editsPending = false;
+    move(screen(10.0f, 0.0f, 10.0f));
+    button(true);
+    for (int i = 0; i < 20; ++i) Frame(draw);
+    button(false);
+    Frame(draw);
+    const FoliageMap* placed = ground.Get<TerrainComponent>().foliage.get();
+    CHECK(placed && placed->Count(0) > 0 && placed->Count(3) > placed->Count(0) && placed->Count(1) == 0);
+    CHECK(ctx.editsPending);                                // one stroke, one undo step
+    key(ImGuiKey_2);                                        // 2: only the second type
+    CHECK(foliage.painting.size() == 1 && foliage.painting[0] == 1 && foliage.chosen == 1);
     key(ImGuiKey_4, true);                                  // Shift+4: Water; with no river selected the gizmo stays
     CHECK(modes.Active() == EditorModeId::Water && modes.Current().ShowsGizmo(ctx));
     key(ImGuiKey_W);                                        // a gizmo key leaves any mode
@@ -2214,7 +2255,8 @@ static void TestTerrainBiomeButtons()
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f),
                                                 MaterialFactory::CreateTerrainMaterial("ground"));
     ctx.selection.Set(ground);
-    ctx.Modes().Enter(ctx, EditorModeId::Landscape);                           // the presets are Landscape mode's
+    ctx.Modes().Enter(ctx, EditorModeId::Landscape);                           // the presets are in Landscape mode's Paint tab
+    ctx.Modes().Landscape().tools.Paint(0);
     bool open = true;
     auto draw = [&]
     {
@@ -2224,10 +2266,12 @@ static void TestTerrainBiomeButtons()
     };
     const char* const panel = EditorModes::kWindowTitle;
     const char* const question = "Hand painting on this terrain";
+    for (int i = 0; i < 3; ++i) Frame(draw);                                    // (the Paint tab comes forward)
+    const ImGuiID paintTab = TabScope(panel, "landscape", "Paint");
     TerrainComponent& t = ground.Get<TerrainComponent>();
 
     // nothing painted: one click, no question
-    CHECK(ClickItem(draw, panel, "Desert"));
+    CHECK(ClickItem(draw, panel, "Desert", paintTab));
     CHECK(t.biome == "Desert" && ctx.editsPending && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
 
     TerrainBrush brush; brush.radius = 5.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
@@ -2240,18 +2284,28 @@ static void TestTerrainBiomeButtons()
     ctx.editsPending = false;
 
     // painted by hand: the click only asks, and nothing changes until it is answered
-    CHECK(ClickItem(draw, panel, "Swamp"));
+    CHECK(ClickItem(draw, panel, "Swamp", paintTab));
     CHECK(t.biome == "Desert" && !ctx.editsPending && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
     CHECK(ClickItem(draw, question, "Cancel"));
     CHECK(t.biome == "Desert" && !ctx.editsPending && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
 
-    CHECK(ClickItem(draw, panel, "Swamp"));
+    CHECK(ClickItem(draw, panel, "Swamp", paintTab));
     CHECK(ClickItem(draw, question, "Keep my paint"));
     CHECK(t.biome == "Swamp" && ctx.editsPending && t.splat->SameAs(painted) && !t.paintFromRules);
 
-    CHECK(ClickItem(draw, panel, "Volcanic"));
+    CHECK(ClickItem(draw, panel, "Volcanic", paintTab));
     CHECK(ClickItem(draw, question, "Replace it"));
     CHECK(t.biome == "Volcanic" && t.paintFromRules && !t.splat->SameAs(painted));
+
+    // the layer palette: Remove and Up act on the chosen layer, one undo step each
+    const size_t layers = t.layers.size();
+    ctx.Modes().Landscape().tools.Paint(2);
+    const std::string third = t.layers[2].name;
+    ctx.editsPending = false;
+    CHECK(ClickItem(draw, panel, "Up", paintTab));
+    CHECK(t.layers[1].name == third && ctx.Modes().Landscape().tools.layer == 1 && ctx.editsPending);
+    CHECK(ClickItem(draw, panel, "Remove", paintTab));
+    CHECK(t.layers.size() == layers - 1 && ctx.Modes().Landscape().tools.layer == 1);
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
