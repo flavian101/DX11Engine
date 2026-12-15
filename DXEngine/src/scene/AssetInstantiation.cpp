@@ -67,3 +67,44 @@ namespace DXEngine
         }
     }
 }
+
+namespace DXEngine
+{
+    namespace SceneFactory
+    {
+        size_t UpdateInstances(Scene& scene, const ModelAsset& from, const ModelAsset& to)
+        {
+            if (&from == &to) return 0;
+            auto meshFor = [&](const std::shared_ptr<Mesh>& mesh) -> std::shared_ptr<Mesh> {
+                for (size_t i = 0; i < from.meshes.size() && i < to.meshes.size(); ++i)
+                    if (from.meshes[i].mesh == mesh) return to.meshes[i].mesh;
+                return nullptr;
+            };
+            auto materialFor = [&](const std::shared_ptr<Material>& material) -> std::shared_ptr<Material> {
+                for (size_t i = 0; i < from.materials.size() && i < to.materials.size(); ++i)
+                    if (from.materials[i] == material) return to.materials[i];
+                return nullptr;
+            };
+
+            size_t changed = 0;
+            for (auto [id, renderer] : scene.Registry().view<MeshRendererComponent>().each())
+            {
+                bool any = false;
+                if (std::shared_ptr<Mesh> replacement = meshFor(renderer.mesh)) { renderer.mesh = std::move(replacement); any = true; }
+                for (std::shared_ptr<Material>& material : renderer.materials)
+                    if (std::shared_ptr<Material> replacement = materialFor(material)) { material = std::move(replacement); any = true; }
+                if (any) ++changed;
+            }
+            for (auto [id, animator] : scene.Registry().view<AnimatorComponent>().each())
+            {
+                if (!from.skeleton || animator.skeleton != from.skeleton) continue;
+                animator.skeleton = to.skeleton;
+                if (animator.clips == from.clips) animator.clips = to.clips;
+                if (animator.clip >= static_cast<int>(animator.clips.size())) animator.clip = animator.clips.empty() ? -1 : 0;
+                animator.runtime = AnimatorRuntime();          // a controller built for the old skeleton is built again
+                ++changed;
+            }
+            return changed;
+        }
+    }
+}

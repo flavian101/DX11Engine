@@ -241,6 +241,47 @@ static void SkinnedInstantiateGetsAnAnimator()
     CHECK(AnimationSystem::FindAnimator(scene, entt::null) == nullptr);
 }
 
+// A reimport: the copies already in the scene take the new asset's meshes, materials and skeleton; their transforms stay theirs.
+static void AReimportReachesTheCopies()
+{
+    Scene scene;
+    auto before = StaticAsset();
+    before->materials = { std::make_shared<Material>("old") };
+    Entity copy = SceneFactory::Instantiate(scene, before, "Statue");
+    Entity arm = scene.GetChildren(copy)[0];
+    arm.Get<MeshRendererComponent>().materials = { before->materials[0] };   // a material the user set on it
+    arm.Get<TransformComponent>().position.y = 42.0f;                        // and a place the user moved it to
+    Entity other = scene.CreateEntity("other");
+    auto unrelated = CubeMesh();
+    other.Add<MeshRendererComponent>().mesh = unrelated;
+
+    auto after = StaticAsset();
+    after->materials = { std::make_shared<Material>("new") };
+    const size_t changed = SceneFactory::UpdateInstances(scene, *before, *after);
+    CHECK(changed == 3);                                                     // the arm, and the hand's two parts
+    CHECK(arm.Get<MeshRendererComponent>().mesh == after->meshes[0].mesh);
+    CHECK(arm.Get<MeshRendererComponent>().materials.size() == 1 && arm.Get<MeshRendererComponent>().materials[0] == after->materials[0]);
+    CHECK(Near(arm.Get<TransformComponent>().position.y, 42.0f));
+    for (Entity part : scene.GetChildren(scene.GetChildren(arm)[0]))
+    {
+        const std::shared_ptr<Mesh>& mesh = part.Get<MeshRendererComponent>().mesh;
+        CHECK(mesh == after->meshes[0].mesh || mesh == after->meshes[1].mesh);
+    }
+    CHECK(other.Get<MeshRendererComponent>().mesh == unrelated);             // not a copy of this model: untouched
+    CHECK(SceneFactory::UpdateInstances(scene, *before, *after) == 0);       // nothing of the old one is left
+    CHECK(SceneFactory::UpdateInstances(scene, *after, *after) == 0);
+
+    // a skinned copy gets the new skeleton and clips; a clip that no longer exists falls back to the first
+    auto hero = SkinnedAsset();
+    Entity heroCopy = SceneFactory::Instantiate(scene, hero, "Hero");
+    heroCopy.Get<AnimatorComponent>().clip = 1;
+    auto hero2 = SkinnedAsset();
+    hero2->clips.resize(1);
+    SceneFactory::UpdateInstances(scene, *hero, *hero2);
+    const AnimatorComponent& animator = heroCopy.Get<AnimatorComponent>();
+    CHECK(animator.skeleton == hero2->skeleton && animator.clips.size() == 1 && animator.clip == 0);
+}
+
 // ------------------------------------------------------------------ the animator
 static Entity Animated(Scene& scene, std::shared_ptr<ModelAsset> asset = nullptr)
 {
@@ -540,6 +581,7 @@ int main()
     InstantiateBuildsTheNodeTree();
     TwoInstancesShareTheDataNotTheEntities();
     SkinnedInstantiateGetsAnAnimator();
+    AReimportReachesTheCopies();
     TheSystemAdvancesAndPublishesBones();
     SettingsAreAppliedEveryFrame();
     ScrubbingJumpsToTheTime();

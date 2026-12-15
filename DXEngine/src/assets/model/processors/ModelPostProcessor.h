@@ -1,5 +1,5 @@
 #pragma once
-#include "ModelLoaderUtils.h"
+#include "assets/model/ModelLoadOptions.h"
 #include <memory>
 
 namespace DXEngine
@@ -23,6 +23,5 @@ namespace DXEngine
 		// The bounding box of a skinned mesh made from the vertices AFTER skinning (bind pose and every pose the clips sample),
 		// not from the raw positions: see utils/Mesh/Utils/SkinnedBounds.h. Culling, picking and the selection box use it.
 		void UpdateSkinnedBounds(const std::shared_ptr<ModelAsset>& asset);
-		void ApplyGlobalScale(const std::shared_ptr<ModelAsset>& asset, float scale);
 	};
 }

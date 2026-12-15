@@ -17,7 +17,8 @@ namespace DXEngine
         Folder, FolderOpen, Image, SceneFile, Code, File,     // what an asset or a folder is
         Grid, List, Refresh, Download,                        // view and actions
         ChevronLeft, ChevronRight, ChevronDown,               // navigation
-        Info, Warning, Error, Check, Cloud                    // status (Cloud: a remote source, e.g. Poly Haven)
+        Info, Warning, Error, Check, Cloud,                   // status (Cloud: a remote source, e.g. Poly Haven)
+        Ruler                                                 // the measuring tool
     };
 
     namespace EditorIcons

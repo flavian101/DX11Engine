@@ -81,6 +81,7 @@ static fs::path MakeTree()
     Touch(root / "shaders" / "lit.hlsl", 30);
     Touch(root / ".cache" / "thumbnails" / "abc.tga", 30);                             // hidden: never listed
     Touch(root / ".hidden.png", 5);
+    Touch(root / "models" / "ship" / "hull.glb.import", 20);                         // its import settings: part of the model, not listed
     Touch(root / "readme.txt", 5);
     return root;
 }
@@ -94,6 +95,7 @@ static void ScanClassifiesAndGroups()
     CHECK(!ScanAssets("").size());
 
     for (const AssetEntry& e : all) CHECK(e.path.find(".cache") == std::string::npos && e.name[0] != '.');
+    CHECK(!Find(all, "models/ship/hull.glb.import"));
 
     const AssetEntry* hull = Find(all, "models/ship/hull.glb");
     CHECK(hull && hull->kind == AssetKind::Model && hull->folder == "models/ship" && hull->name == "hull.glb" && hull->sizeBytes == 1000 && hull->Stem() == "hull");

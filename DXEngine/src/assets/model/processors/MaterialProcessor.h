@@ -2,7 +2,7 @@
 #include <memory>
 #include <assimp/scene.h>
 #include <assimp/material.h>
-#include "ModelLoaderUtils.h"
+#include "assets/model/ModelLoadOptions.h"
 #include "resources/material/MaterialTypes.h"   // TextureSlot (its underlying type must match: no forward declaration)
 #include <functional>
 #include <string>

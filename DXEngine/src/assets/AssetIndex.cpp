@@ -192,6 +192,7 @@ namespace DXEngine::Assets
             }
             if (!it->is_regular_file(itemEc) || itemEc) continue;
             if (!leaf.empty() && leaf[0] == '.') continue;
+            if (it->path().extension() == ".import") continue;                     // a model's import settings: part of the model
 
             RawFile f;
             const fs::path relative = it->path().lexically_relative(root);

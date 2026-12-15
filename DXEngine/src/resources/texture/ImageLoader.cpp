@@ -44,8 +44,9 @@ namespace DXEngine
                                                        std::vector<uint8_t>& pixels,
                                                        uint32_t width, uint32_t height,
                                                        const std::string& debugName, TextureColorSpace colorSpace,
-                                                       bool generateMipChain)
+                                                       bool generateMipChain, uint32_t maxSize = 0)
         {
+            ImageMips::ShrinkToFit(pixels, width, height, maxSize, colorSpace);    // a capped texture is its own smaller mip
             RHI::TextureDesc desc;
             desc.type      = RHI::TextureType::Texture2D;
             desc.format    = FormatFor(colorSpace);
@@ -61,7 +62,7 @@ namespace DXEngine
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadTexture2D(RHI::IGraphicsDevice& device,
                                                               const std::string& path,
                                                               TextureColorSpace colorSpace,
-                                                              bool generateMipChain)
+                                                              bool generateMipChain, uint32_t maxSize)
     {
         ImageDecode::Image image = ImageDecode::DecodeFile(path, colorSpace);
         if (!image.ok())
@@ -69,14 +70,14 @@ namespace DXEngine
             Log(image.error);
             return nullptr;
         }
-        return CreateFromRGBA8(device, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), path, colorSpace, generateMipChain);
+        return CreateFromRGBA8(device, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), path, colorSpace, generateMipChain, maxSize);
     }
 
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadTexture2DFromMemory(RHI::IGraphicsDevice& device,
                                                                         const uint8_t* data, size_t sizeBytes,
                                                                         const std::string& debugName,
                                                                         TextureColorSpace colorSpace,
-                                                                        bool generateMipChain)
+                                                                        bool generateMipChain, uint32_t maxSize)
     {
         ImageDecode::Image image = ImageDecode::DecodeMemory(data, sizeBytes, debugName, colorSpace);
         if (!image.ok())
@@ -84,7 +85,7 @@ namespace DXEngine
             Log(image.error);
             return nullptr;
         }
-        return CreateFromRGBA8(device, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), debugName, colorSpace, generateMipChain);
+        return CreateFromRGBA8(device, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), debugName, colorSpace, generateMipChain, maxSize);
     }
 
     std::shared_ptr<RHI::ITexture> ImageLoader::CreateTexture2DFromRGBA8(RHI::IGraphicsDevice& device,
@@ -92,7 +93,7 @@ namespace DXEngine
                                                                          uint32_t width, uint32_t height,
                                                                          const std::string& debugName,
                                                                          TextureColorSpace colorSpace,
-                                                                         bool generateMipChain)
+                                                                         bool generateMipChain, uint32_t maxSize)
     {
         if (!rgba || width == 0 || height == 0)
         {
@@ -100,7 +101,7 @@ namespace DXEngine
             return nullptr;
         }
         std::vector<uint8_t> pixels(rgba, rgba + static_cast<size_t>(width) * height * 4);
-        return CreateFromRGBA8(device, pixels, width, height, debugName, colorSpace, generateMipChain);
+        return CreateFromRGBA8(device, pixels, width, height, debugName, colorSpace, generateMipChain, maxSize);
     }
 
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadCubeMap(RHI::IGraphicsDevice& device,

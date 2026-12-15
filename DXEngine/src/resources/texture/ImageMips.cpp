@@ -41,21 +41,15 @@ namespace DXEngine
             return levels;
         }
 
-        uint32_t AppendMipChain(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, TextureColorSpace colorSpace)
+        namespace
         {
-            const bool srgb = colorSpace == TextureColorSpace::SRGB;
-            uint32_t levels = 1;
-            size_t prevOffset = 0;
-            uint32_t pw = width, ph = height;
-
-            while (pw > 1 || ph > 1)
+            // One 2x2 box-filter step: the level at 'src' (pw x ph) becomes max(1, pw/2) x max(1, ph/2) pixels at 'dst'. sRGB colour is
+            // averaged as light, data and alpha as plain numbers. 'src' and 'dst' may be the same buffer (each output pixel is written
+            // after the four it reads, which come at or after it).
+            void HalveLevel(const uint8_t* src, uint32_t pw, uint32_t ph, uint8_t* dst, bool srgb)
             {
                 const uint32_t nw = std::max(1u, pw / 2);
                 const uint32_t nh = std::max(1u, ph / 2);
-
-                const size_t newOffset = pixels.size();
-                pixels.resize(newOffset + static_cast<size_t>(nw) * nh * 4);   // may reallocate: index, never hold pointers
-
                 for (uint32_t y = 0; y < nh; ++y)
                 {
                     const uint32_t y0 = std::min(2 * y,     ph - 1);
@@ -64,29 +58,57 @@ namespace DXEngine
                     {
                         const uint32_t x0 = std::min(2 * x,     pw - 1);
                         const uint32_t x1 = std::min(2 * x + 1, pw - 1);
-
+                        uint8_t out[4];
                         for (uint32_t c = 0; c < 4; ++c)
                         {
-                            auto at = [&](uint32_t sx, uint32_t sy) -> uint8_t {
-                                return pixels[prevOffset + (static_cast<size_t>(sy) * pw + sx) * 4 + c];
-                            };
-                            uint8_t result;
+                            auto at = [&](uint32_t sx, uint32_t sy) -> uint8_t { return src[(static_cast<size_t>(sy) * pw + sx) * 4 + c]; };
                             if (srgb && c < 3)       // colour channels of an sRGB image: average the LIGHT, not the code values
-                                result = LinearToSrgb(0.25f * (SrgbToLinear(at(x0, y0)) + SrgbToLinear(at(x1, y0)) +
+                                out[c] = LinearToSrgb(0.25f * (SrgbToLinear(at(x0, y0)) + SrgbToLinear(at(x1, y0)) +
                                                                SrgbToLinear(at(x0, y1)) + SrgbToLinear(at(x1, y1))));
                             else                     // data, and alpha of everything: the plain average (rounded)
-                                result = static_cast<uint8_t>((static_cast<uint32_t>(at(x0, y0)) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4);
-                            pixels[newOffset + (static_cast<size_t>(y) * nw + x) * 4 + c] = result;
+                                out[c] = static_cast<uint8_t>((static_cast<uint32_t>(at(x0, y0)) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4);
                         }
+                        std::copy(out, out + 4, dst + (static_cast<size_t>(y) * nw + x) * 4);
                     }
                 }
+            }
+        }
 
+        uint32_t AppendMipChain(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, TextureColorSpace colorSpace)
+        {
+            const bool srgb = colorSpace == TextureColorSpace::SRGB;
+            uint32_t levels = 1;
+            size_t prevOffset = 0;
+            uint32_t pw = width, ph = height;
+            while (pw > 1 || ph > 1)
+            {
+                const uint32_t nw = std::max(1u, pw / 2);
+                const uint32_t nh = std::max(1u, ph / 2);
+                const size_t newOffset = pixels.size();
+                pixels.resize(newOffset + static_cast<size_t>(nw) * nh * 4);   // may reallocate: take the pointers after it
+                HalveLevel(pixels.data() + prevOffset, pw, ph, pixels.data() + newOffset, srgb);
                 prevOffset = newOffset;
                 pw = nw;
                 ph = nh;
                 ++levels;
             }
             return levels;
+        }
+
+        uint32_t ShrinkToFit(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height, uint32_t maxSize, TextureColorSpace colorSpace)
+        {
+            if (maxSize == 0) return 0;
+            const bool srgb = colorSpace == TextureColorSpace::SRGB;
+            uint32_t halvings = 0;
+            while (width > maxSize || height > maxSize)
+            {
+                HalveLevel(pixels.data(), width, height, pixels.data(), srgb);       // in place: the smaller level overwrites the front
+                width = std::max(1u, width / 2);
+                height = std::max(1u, height / 2);
+                ++halvings;
+            }
+            pixels.resize(static_cast<size_t>(width) * height * 4);
+            return halvings;
         }
     }
 }

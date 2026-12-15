@@ -312,6 +312,19 @@ namespace DXEngine
                 l->AddCircle(sp(0.26f, 0.04f), size * 0.14f, col, 14, th);
                 l->AddLine(sp(-0.14f, 0.18f), sp(0.26f, 0.18f), col, th);
                 break;
+            case Icon::Ruler:        // a ruler on a slant with its marks
+            {
+                const ImVec2 a = sp(-0.44f, 0.20f), b = sp(0.20f, -0.44f), c = sp(0.44f, -0.20f), d = sp(-0.20f, 0.44f);
+                l->AddQuad(a, b, c, d, col, th);
+                for (int i = 1; i <= 5; ++i)
+                {
+                    const float t = i / 6.0f;
+                    const ImVec2 p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                    const float len = (i % 2 ? 0.12f : 0.20f) * size;
+                    l->AddLine(p, ImVec2(p.x + len * 0.7071f, p.y + len * 0.7071f), col, th);
+                }
+                break;
+            }
             }
         }
 

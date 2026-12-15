@@ -1,0 +1,157 @@
+#include "dxpch.h"
+#include "ModelImportSettingsEditor.h"
+#include "EditorTheme.h"
+#include "assets/model/ModelAsset.h"
+#include "assets/model/ModelImporter.h"
+#include "imgui.h"
+#include <cstdio>
+
+namespace DXEngine
+{
+    namespace
+    {
+        constexpr ModelImportSettings::Unit kUnits[] = {
+            ModelImportSettings::Unit::File, ModelImportSettings::Unit::Metres, ModelImportSettings::Unit::Centimetres,
+            ModelImportSettings::Unit::Millimetres, ModelImportSettings::Unit::Inches, ModelImportSettings::Unit::Feet,
+            ModelImportSettings::Unit::Custom };
+
+        const char* UpName(ModelImportSettings::UpAxis up)
+        {
+            switch (up)
+            {
+            case ModelImportSettings::UpAxis::Y: return "Y is up";
+            case ModelImportSettings::UpAxis::Z: return "Z is up (Blender, 3ds Max, CAD)";
+            default:                             return "As the file says";
+            }
+        }
+
+        std::string TextureSizeName(uint32_t size) { return size == 0 ? std::string("As in the file") : std::to_string(size) + " px"; }
+
+        void Label(const char* text)
+        {
+            ImGui::TextColored(EditorTheme::Colors().textDim, "%s", text);
+        }
+    }
+
+    void ModelImportSettingsEditor::Load(const std::string& modelPath)
+    {
+        m_Path = modelPath;
+        m_Problems.clear();
+        m_Error.clear();
+        m_Saved = ModelImportSettings::LoadFor(modelPath, &m_Problems);
+        m_Edit = m_Saved;
+    }
+
+    ModelImportSettingsEditor::Action ModelImportSettingsEditor::Draw(const std::string& modelPath, const ModelAsset* imported, bool busy)
+    {
+        if (modelPath != m_Path) Load(modelPath);
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        Action action = Action::None;
+
+        ImGui::PushID("model_import_settings");
+        if (!ImGui::CollapsingHeader("Import settings", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::PopID();
+            return action;
+        }
+
+        // ---- the size it comes in at: the quickest way to see a wrong unit
+        if (imported)
+        {
+            DirectX::XMFLOAT3 lo, hi;
+            Label("Size (width x height x depth)");
+            if (imported->ComputeBounds(lo, hi))
+                ImGui::TextUnformatted(ModelImporter::FormatSize(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z).c_str());
+            else
+                ImGui::TextUnformatted("Nothing to measure");
+            ImGui::Spacing();
+        }
+
+        const float width = -1.0f;
+        Label("The file's numbers are in");
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##unit", DisplayName(m_Edit.unit)))
+        {
+            for (ModelImportSettings::Unit u : kUnits)
+                if (ImGui::Selectable(DisplayName(u), m_Edit.unit == u)) m_Edit.unit = u;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The engine works in metres. 'As the file says' trusts the unit written in the file (FBX can say\n"
+                              "centimetres; glTF is always metres). Choose the unit yourself when the model comes in 100 times\n"
+                              "too big or too small.");
+        if (m_Edit.unit == ModelImportSettings::Unit::Custom)
+        {
+            Label("Metres per unit");
+            ImGui::SetNextItemWidth(width);
+            float scale = m_Edit.customScale;
+            if (ImGui::InputFloat("##scale", &scale, 0.0f, 0.0f, "%.6g") && scale > 0.0f) m_Edit.customScale = scale;
+        }
+
+        Label("Up axis");
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##up", UpName(m_Edit.up)))
+        {
+            for (ModelImportSettings::UpAxis up : { ModelImportSettings::UpAxis::File, ModelImportSettings::UpAxis::Y, ModelImportSettings::UpAxis::Z })
+                if (ImGui::Selectable(UpName(up), m_Edit.up == up)) m_Edit.up = up;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("A model lying on its back was made with Z up: choose 'Z is up' to stand it up.");
+
+        Label("Largest texture size");
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##maxtex", TextureSizeName(m_Edit.maxTextureSize).c_str()))
+        {
+            for (uint32_t size : ModelImportSettings::kTextureSizes)
+                if (ImGui::Selectable(TextureSizeName(size).c_str(), m_Edit.maxTextureSize == size)) m_Edit.maxTextureSize = size;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Larger textures are made smaller when the model is imported: less memory, faster to load, less sharp\n"
+                              "up close. 4K textures take about 85 MB each; at 1024 px about 5 MB.");
+
+        for (const std::string& p : m_Problems)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, c.warning);
+            ImGui::TextWrapped("%s: %s", ModelImportSettings::FileFor(m_Path).c_str(), p.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (!m_Error.empty())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, c.warning);
+            ImGui::TextWrapped("%s", m_Error.c_str());
+            ImGui::PopStyleColor();
+        }
+
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!HasChanges() || busy);
+        const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button(imported ? "Apply and reimport" : "Apply", ImVec2(half, 0.0f)))
+        {
+            m_Error.clear();
+            if (ModelImportSettings::SaveFor(m_Path, m_Edit, &m_Error))
+            {
+                m_Saved = m_Edit;
+                m_Problems.clear();                         // the file is ours now
+                if (imported) action = Action::Reimport;
+            }
+            else if (m_Error.empty())
+                m_Error = "the settings could not be saved";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Revert", ImVec2(half, 0.0f))) m_Edit = m_Saved;
+        ImGui::EndDisabled();
+        if (!imported)
+            ImGui::TextColored(c.textDim, "Used when the model is imported.");
+        else if (m_Edit.unit != m_Saved.unit || m_Edit.customScale != m_Saved.customScale || m_Edit.up != m_Saved.up)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, c.textDim);
+            ImGui::TextWrapped("Copies already in the scene get the new meshes and textures but keep their size and turn; copies added from now on use the new unit and up axis.");
+            ImGui::PopStyleColor();
+        }
+
+        ImGui::PopID();
+        return action;
+    }
+}

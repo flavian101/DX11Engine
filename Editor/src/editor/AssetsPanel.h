@@ -1,5 +1,6 @@
 #pragma once
 #include "ThumbnailCache.h"
+#include "ModelImportSettingsEditor.h"
 #include "assets/AssetCatalog.h"
 #include "assets/AssetIndex.h"
 #include "assets/ImportLog.h"
@@ -161,6 +162,7 @@ namespace DXEngine
 
         // ---- pictures
         ThumbnailCache                 m_Thumbs;
+        ModelImportSettingsEditor      m_ImportSettings;      // the selected model's import settings (details pane)
         std::unique_ptr<ModelThumbnailRenderer> m_ModelRenderer;
         std::set<std::string>          m_RenderFailed;          // models whose picture could not be drawn (not tried again every frame)
         std::deque<std::string>        m_PreviewQueue;

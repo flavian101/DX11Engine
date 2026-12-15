@@ -71,6 +71,50 @@ namespace DXEngine
         root.position = { root.position.x * factor, root.position.y * factor, root.position.z * factor };
     }
 
+    void ModelAsset::TurnZUpToYUp()
+    {
+        if (nodes.empty()) return;
+        // Row vectors: the turn comes after the root's own transform. The importer has already mirrored the file to left-handed
+        // (z -> -z), so the file's up +Z arrives as -Z; +90 degrees about X takes (x, y, -z) to (x, z, y): the usual right-handed
+        // Z-up -> left-handed Y-up, with the file's +Y (Blender's back) becoming +Z.
+        const XMVECTOR turn = XMQuaternionRotationAxis(XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), XM_PIDIV2);
+        ModelNode& root = nodes[0];
+        XMStoreFloat4(&root.rotation, XMQuaternionNormalize(XMQuaternionMultiply(XMLoadFloat4(&root.rotation), turn)));
+        XMStoreFloat3(&root.position, XMVector3Rotate(XMLoadFloat3(&root.position), turn));
+    }
+
+    bool ModelAsset::ComputeBounds(XMFLOAT3& outMin, XMFLOAT3& outMax) const
+    {
+        std::vector<XMMATRIX> world(nodes.size());
+        XMVECTOR lo = XMVectorReplicate(FLT_MAX), hi = XMVectorReplicate(-FLT_MAX);
+        bool any = false;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            const ModelNode& n = nodes[i];
+            const XMMATRIX local = XMMatrixAffineTransformation(XMLoadFloat3(&n.scale), XMVectorZero(), XMLoadFloat4(&n.rotation), XMLoadFloat3(&n.position));
+            world[i] = (n.parent >= 0 && static_cast<size_t>(n.parent) < i) ? local * world[n.parent] : local;   // parents come first
+            for (uint32_t m : n.meshes)
+            {
+                if (m >= meshes.size() || !meshes[m].mesh) continue;
+                const BoundingBox& box = meshes[m].mesh->GetBoundingBox();
+                if (box.min.x > box.max.x) continue;                                // an empty mesh
+                for (int corner = 0; corner < 8; ++corner)
+                {
+                    const XMVECTOR p = XMVectorSet(corner & 1 ? box.max.x : box.min.x, corner & 2 ? box.max.y : box.min.y,
+                                                   corner & 4 ? box.max.z : box.min.z, 1.0f);
+                    const XMVECTOR w = XMVector3TransformCoord(p, world[i]);
+                    lo = XMVectorMin(lo, w);
+                    hi = XMVectorMax(hi, w);
+                    any = true;
+                }
+            }
+        }
+        if (!any) return false;
+        XMStoreFloat3(&outMin, lo);
+        XMStoreFloat3(&outMax, hi);
+        return true;
+    }
+
     size_t ModelAsset::GetTotalVertexCount() const
     {
         size_t total = 0;

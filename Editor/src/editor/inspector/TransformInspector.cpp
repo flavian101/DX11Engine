@@ -2,6 +2,8 @@
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/PropertyGrid.h"
 #include "editor/TransformEditing.h"
+#include "editor/EntityBounds.h"
+#include "assets/model/ModelImporter.h"
 
 #include "imgui.h"
 
@@ -37,6 +39,9 @@ namespace DXEngine
 
                     const DirectX::XMFLOAT3 wp = t.WorldPosition();
                     PropertyGrid::Text("World position", "%.2f  %.2f  %.2f", wp.x, wp.y, wp.z);
+                    DirectX::XMFLOAT3 lo, hi;                 // what it takes up in the world, everything under it included
+                    if (ComputeSubtreeBox(e, lo, hi))
+                        PropertyGrid::Text("Size", "%s", ModelImporter::FormatSize(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z).c_str());
                     PropertyGrid::End();
                 }
                 if (ImGui::SmallButton("Reset transform"))

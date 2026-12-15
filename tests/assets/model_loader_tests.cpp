@@ -178,6 +178,19 @@ int main()
         ModelLoadOptions noMaterials; noMaterials.loadMaterials = false;
         auto d = loader.LoadModel(ring, noMaterials);
         CHECK(d && d != a);
+
+        // the import settings' options: a Z-up turn on the root, and textures capped at a size (the largest side of each texture)
+        ModelLoadOptions zUp; zUp.zUp = true;
+        auto e = loader.LoadModel(ring, zUp);
+        CHECK(e && e != a);
+        if (a && e) CHECK(std::fabs(e->nodes[0].rotation.w - a->nodes[0].rotation.w) > 1e-3f || std::fabs(e->nodes[0].rotation.x - a->nodes[0].rotation.x) > 1e-3f);
+        ModelLoadOptions capped; capped.maxTextureSize = 64;
+        auto f = loader.LoadModel(ring, capped);
+        CHECK(f && f != a);
+        if (f)
+            for (const auto& material : f->materials)
+                for (const auto& texture : material->GetTextures())
+                    if (texture) CHECK(texture->GetWidth() <= 64 && texture->GetHeight() <= 64);
     }
 
     // a file that is not a model, and one that does not exist: no asset, an error message, no crash

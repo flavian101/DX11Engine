@@ -2,6 +2,8 @@
 #include "ModelLoaderAdapter.h"
 #include "ModelAsset.h"
 #include "ModelLoader.h"
+#include "ModelImportSettings.h"
+#include <algorithm>
 
 namespace DXEngine
 {
@@ -21,8 +23,15 @@ namespace DXEngine
                 *loader = std::make_unique<ModelLoader>(device);
             }
             if (reload) (*loader)->ClearCache();                    // a reimport must read the file again
-            std::shared_ptr<ModelAsset> asset = (*loader)->LoadModel(path);
-            if (!asset) error = (*loader)->GetLastError();
+            std::vector<std::string> problems;                      // the model's own import settings, kept next to it
+            const ModelImportSettings settings = ModelImportSettings::LoadFor(path, &problems);
+            std::shared_ptr<ModelAsset> asset = (*loader)->LoadModel(path, settings.ToLoadOptions());
+            if (!asset) { error = (*loader)->GetLastError(); return nullptr; }
+            for (const std::string& p : problems)                   // once: a cached asset comes back here again
+            {
+                const std::string line = "import settings ('" + ModelImportSettings::FileFor(path) + "'): " + p;
+                if (std::find(asset->warnings.begin(), asset->warnings.end(), line) == asset->warnings.end()) asset->warnings.push_back(line);
+            }
             return asset;
         };
     }

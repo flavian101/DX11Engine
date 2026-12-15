@@ -25,5 +25,9 @@ namespace DXEngine
         // `pixels` holds level 0 (width * height * 4 bytes). Appends levels 1..N behind it, each max(1, size / 2) in both
         // directions (the rule D3D11Texture uses for the initial data), and returns the level count.
         uint32_t AppendMipChain(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, TextureColorSpace colorSpace);
+
+        // Halves the image (the same filter as the mips) until neither side is larger than maxSize: a 4096 texture capped at 1024 is
+        // the 1024 mip of itself. 0 = no limit. Updates width / height, trims the buffer, and returns how many times it halved.
+        uint32_t ShrinkToFit(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height, uint32_t maxSize, TextureColorSpace colorSpace);
     }
 }

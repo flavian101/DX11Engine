@@ -10,7 +10,7 @@
 
 namespace DXEngine::Assets
 {
-    // The model formats the importer reads (one list: ModelLoaderUtils::IsSupportedFormat asks this function).
+    // The model formats the importer reads (the one list: the Content Browser, the import dialog and drag-and-drop ask it).
     // 'extension' with or without the dot, any case.
     bool IsModelExtension(const std::string& extension);
 

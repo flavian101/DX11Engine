@@ -2,11 +2,32 @@
 #include "ModelImporter.h"
 #include "assets/AssetCatalog.h"
 #include "ModelAsset.h"
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 
 namespace DXEngine
 {
+    std::string ModelImporter::FormatSize(float x, float y, float z)
+    {
+        // metres with three significant figures, or centimetres for something under a metre
+        auto one = [](float v) {
+            char text[32];
+            if (v >= 100.0f)     snprintf(text, sizeof(text), "%.0f", v);
+            else if (v >= 10.0f) snprintf(text, sizeof(text), "%.1f", v);
+            else                 snprintf(text, sizeof(text), "%.2f", v);
+            return std::string(text);
+        };
+        const float largest = std::max({ x, y, z });
+        if (largest > 0.0f && largest < 1.0f)
+        {
+            char text[64];
+            snprintf(text, sizeof(text), "%.1f x %.1f x %.1f cm", x * 100.0f, y * 100.0f, z * 100.0f);
+            return text;
+        }
+        return one(x) + " x " + one(y) + " x " + one(z) + " m";
+    }
+
     ModelImporter::Result ModelImporter::Import(ModelLibrary& library, Assets::ImportLog& log, const std::string& path, bool reload)
     {
         Result result;
@@ -50,6 +71,9 @@ namespace DXEngine
             std::to_string(asset->materials.size()) + " materials";
         if (asset->IsSkinned())
             summary += ", " + std::to_string(asset->clips.size()) + " animations";
+        DirectX::XMFLOAT3 lo, hi;                              // the size: a model at the wrong scale shows at once
+        if (asset->ComputeBounds(lo, hi))
+            summary += ", " + FormatSize(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z);
         char time[32];
         snprintf(time, sizeof(time), " in %.0f ms", ms);
         result.message = summary + time;

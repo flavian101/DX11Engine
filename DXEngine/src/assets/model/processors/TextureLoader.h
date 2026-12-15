@@ -27,6 +27,9 @@ namespace DXEngine
 		// while it processes a scene and clears it afterwards; it is never owned or kept.
 		void SetCurrentScene(const aiScene* scene) { m_CurrentScene = scene; }
 
+		// The largest side a texture keeps (a larger one is halved until it fits; 0 = no limit): the import setting. Part of the cache key.
+		void SetMaxSize(uint32_t maxSize) { m_MaxSize = maxSize; }
+
 
 		// Texture type utilities
 		std::string GetTextureTypeName(aiTextureType type) const;
@@ -48,5 +51,6 @@ namespace DXEngine
 		const aiScene* m_CurrentScene = nullptr;
 		bool   m_CachingEnabled = true;
 		size_t m_TexturesLoaded = 0;
+		uint32_t m_MaxSize = 0;
 	};
 }

@@ -2,7 +2,7 @@
 #include <memory>
 #include <assimp/scene.h>
 #include <assimp/mesh.h>
-#include "ModelLoaderUtils.h"
+#include "assets/model/ModelLoadOptions.h"
 #include "resources/mesh/Mesh.h"
 
 

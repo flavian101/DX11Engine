@@ -24,6 +24,9 @@
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "editor/ImGuizmoGizmo.h"
 #include "editor/ViewportMath.h"
+#include "editor/EntityBounds.h"
+#include "editor/MeasureTool.h"
+#include "editor/MetreGrid.h"
 #include "editor/HierarchyPanel.h"
 #include "editor/InspectorPanel.h"
 #include "editor/inspector/ParticlesInspector.h"
@@ -2099,6 +2102,93 @@ static void TestViewportClickAndBoxMultiSelect()
     CHECK(sel.Count() == 4 && sel.Is(r.lamp));
 }
 
+// The measuring tool: while it is on, clicks are points (on what is under the mouse), not picks; the reading is in metres.
+static void TestMeasureTool()
+{
+    using namespace DirectX;
+    // the arithmetic
+    const MeasureTool::Reading r = MeasureTool::Measure({ 0, 0, 0 }, { 3, 4, 0 });
+    CHECK(std::fabs(r.distance - 5.0f) < 1e-4f && std::fabs(r.level - 3.0f) < 1e-4f && std::fabs(r.rise - 4.0f) < 1e-4f);
+    CHECK(MeasureTool::FormatDistance(1.25f) == "1.25 m");
+    CHECK(MeasureTool::FormatDistance(0.35f) == "35.0 cm");
+    CHECK(MeasureTool::FormatDistance(0.004f) == "4 mm");
+    CHECK(MeasureTool::FormatDistance(1200.0f) == "1.20 km");
+    CHECK(MeasureTool::FormatDistance(-2.0f) == "-2.00 m");
+
+    ViewportMultiRig rig;                                       // three 2 m cubes at x = -3, 0, 3; the camera at z = 10 looking at them
+    rig.ctx.selection.Set(rig.left);
+    rig.ctx.measure.SetActive(true);
+
+    // a click on the middle cube's face and one on the right one's: two points on the faces (z = 1)
+    rig.Click(rig.Screen(rig.middle));
+    rig.Click(rig.Screen(rig.right));
+    const auto& points = rig.ctx.measure.Points();
+    CHECK(points.size() == 2);
+    if (points.size() == 2)
+    {
+        CHECK(std::fabs(points[0].z - 1.0f) < 0.01f && std::fabs(points[1].z - 1.0f) < 0.01f);
+        // (the ray from the camera at z = 10 through the right cube's centre meets its face at x = 3 * 9 / 10)
+        CHECK(std::fabs(points[0].x) < 0.05f && std::fabs(points[1].x - 2.7f) < 0.05f);
+        CHECK(std::fabs(MeasureTool::Measure(points[0], points[1]).distance - 2.7f) < 0.05f);
+    }
+    CHECK(rig.ctx.selection.Count() == 1 && rig.ctx.selection.Is(rig.left));       // measuring did not pick
+    CHECK(std::fabs(rig.ctx.measure.PathLength() - 2.7f) < 0.05f);
+
+    // Ctrl: the point lands on the cube's nearest corner
+    rig.Hold(ImGuiMod_Ctrl, true);
+    const ImVec2 m = rig.Screen(rig.middle), corner = rig.Screen(XMFLOAT3{ 1, 1, 1 });
+    rig.Click(ImVec2(m.x + (corner.x - m.x) * 0.7f, m.y + (corner.y - m.y) * 0.7f));
+    rig.Hold(ImGuiMod_Ctrl, false);
+    CHECK(points.size() == 3);
+    if (points.size() == 3)
+        CHECK(std::fabs(points[2].x - 1.0f) < 1e-3f && std::fabs(points[2].y - 1.0f) < 1e-3f && std::fabs(points[2].z - 1.0f) < 1e-3f);
+
+    // a click on nothing adds nothing
+    const ViewportPanel::Rect img = rig.panel.ImageRect();
+    rig.Click(ImVec2(img.x + 15.0f, img.y + img.height - 60.0f));
+    CHECK(points.size() == 3);
+
+    // Backspace takes one back; Esc clears, a second Esc puts the tool away; then a click picks again
+    auto press = [&](ImGuiKey key) { rig.IO().AddKeyEvent(key, true); rig.Draw(); rig.IO().AddKeyEvent(key, false); rig.Draw(); };
+    press(ImGuiKey_Backspace);
+    CHECK(points.size() == 2);
+    press(ImGuiKey_Escape);
+    CHECK(points.empty() && rig.ctx.measure.IsActive());
+    press(ImGuiKey_Escape);
+    CHECK(!rig.ctx.measure.IsActive());
+    press(ImGuiKey_M);                                                             // M switches it on and off
+    CHECK(rig.ctx.measure.IsActive());
+    press(ImGuiKey_M);
+    CHECK(!rig.ctx.measure.IsActive());
+    rig.Click(rig.Screen(rig.right));
+    CHECK(rig.ctx.selection.Is(rig.right));
+
+    // the metre grid draws without upsetting anything, and G toggles it
+    press(ImGuiKey_G);
+    CHECK(rig.ctx.metreGrid);
+    rig.Draw();
+    press(ImGuiKey_G);
+    CHECK(!rig.ctx.metreGrid);
+
+    // what the Inspector's size line measures: the box around the entity and everything under it
+    Entity group = rig.scene.CreateEntity("group");
+    rig.scene.SetParent(rig.left, group);
+    rig.scene.SetParent(rig.right, group);
+    TransformSystem::Update(rig.scene);
+    XMFLOAT3 lo, hi;
+    CHECK(ComputeSubtreeBox(group, lo, hi));
+    CHECK(std::fabs((hi.x - lo.x) - 8.0f) < 1e-3f && std::fabs((hi.y - lo.y) - 2.0f) < 1e-3f);   // -4 .. 4 across, 2 high
+    CHECK(!ComputeSubtreeBox(rig.lamp, lo, hi));                                  // no mesh: no size
+
+    // the grid's lines are cut at the camera's near plane
+    XMFLOAT4X4 view;
+    XMStoreFloat4x4(&view, XMMatrixIdentity());                                    // looking down +z from the origin
+    XMFLOAT3 a{ 0, 0, -5 }, b{ 0, 0, 5 };
+    CHECK(MetreGrid::ClipToNear(a, b, view, 0.1f) && std::fabs(a.z - 0.1f) < 1e-4f && b.z == 5.0f);
+    XMFLOAT3 c{ 0, 0, -5 }, d{ 0, 0, -1 };
+    CHECK(!MetreGrid::ClipToNear(c, d, view, 0.1f));
+}
+
 static void TestViewportGizmoMovesTheWholeSelection()
 {
     ViewportMultiRig r(true);
@@ -2642,6 +2732,7 @@ int main()
         { "hierarchy: Ctrl / Shift click, range, right click", TestHierarchyMultiSelection },
         { "hierarchy: delete, duplicate, drag act on all",     TestHierarchyCommandsActOnTheWholeSelection },
         { "viewport: Ctrl / Shift click and a box",            TestViewportClickAndBoxMultiSelect },
+        { "measure: points, snapping, keys, grid, size",     TestMeasureTool },
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },

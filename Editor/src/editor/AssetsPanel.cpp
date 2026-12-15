@@ -391,6 +391,8 @@ namespace DXEngine
     void AssetsPanel::Execute(EditorContext& ctx, const Request& request)
     {
         const bool wasImported = ctx.models.Contains(request.path);
+        std::shared_ptr<ModelAsset> before;                   // a reimport: the copies in the scene move to the new asset
+        if (request.reload) if (const ImportedModel* known = ctx.models.Find(request.path)) before = known->asset;
         const ModelImporter::Result result = m_Importer.Import(ctx.models, m_Log, request.path, request.reload);
         if (!request.previewOnly) m_Status = result.message;
 
@@ -398,6 +400,9 @@ namespace DXEngine
         {
             m_Thumbs.Invalidate(request.path);                   // it may look different now: drawn again
             m_RenderFailed.erase(Assets::NormalizePath(request.path));
+            if (before && ctx.scene && before != result.model->asset)
+                if (const size_t changed = SceneFactory::UpdateInstances(*ctx.scene, *before, *result.model->asset))
+                    m_Log.Info("Updated " + std::to_string(changed) + " part" + (changed == 1 ? "" : "s") + " of its copies in the scene");
         }
         if (result.model && request.addToScene)
             AddToScene(ctx, request.path);
@@ -1229,6 +1234,10 @@ namespace DXEngine
             }
             else
                 Field("Imported", "Not yet. Adding it to the scene imports it.");
+
+            if (m_ImportSettings.Draw(full, model ? model->asset.get() : nullptr, m_HasRequest) == ModelImportSettingsEditor::Action::Reimport)
+                RequestImport(full, false, true);
+            ImGui::Spacing();
 
             ImGui::BeginDisabled(m_HasRequest);
             ImGui::PushStyleColor(ImGuiCol_Button, c.accent);

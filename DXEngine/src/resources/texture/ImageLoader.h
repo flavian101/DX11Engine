@@ -26,13 +26,13 @@ namespace DXEngine
     class ImageLoader
     {
     public:
-        // generateMipChain: build the full mip chain on the CPU (2x2 box filter).
+        // generateMipChain: build the full mip chain on the CPU (2x2 box filter). maxSize: a larger image is halved until it fits (0: no limit).
         // The legacy loader created a single level, which shimmers badly on tiled ground.
         // (For sRGB images the chain is filtered in linear light: see ImageMips.h.)
         static std::shared_ptr<RHI::ITexture> LoadTexture2D(RHI::IGraphicsDevice& device,
                                                             const std::string& path,
                                                             TextureColorSpace colorSpace,
-                                                            bool generateMipChain = true);
+                                                            bool generateMipChain = true, uint32_t maxSize = 0);
 
         // The colour space comes from the slot the texture is meant for: Diffuse -> sRGB, Normal -> linear, ...
         static std::shared_ptr<RHI::ITexture> LoadForSlot(RHI::IGraphicsDevice& device, const std::string& path,
@@ -43,7 +43,7 @@ namespace DXEngine
                                                                       const uint8_t* data, size_t sizeBytes,
                                                                       const std::string& debugName,
                                                                       TextureColorSpace colorSpace,
-                                                                      bool generateMipChain = true);
+                                                                      bool generateMipChain = true, uint32_t maxSize = 0);
 
         // Raw RGBA8 pixels (width * height * 4 bytes), for example an uncompressed embedded texture.
         static std::shared_ptr<RHI::ITexture> CreateTexture2DFromRGBA8(RHI::IGraphicsDevice& device,
@@ -51,7 +51,7 @@ namespace DXEngine
                                                                        uint32_t width, uint32_t height,
                                                                        const std::string& debugName,
                                                                        TextureColorSpace colorSpace,
-                                                                       bool generateMipChain = true);
+                                                                       bool generateMipChain = true, uint32_t maxSize = 0);
 
         // Face i of the array comes from facePaths[i] (same order as the legacy CubeMapTexture).
         // All six images must have the same size.

@@ -33,6 +33,9 @@ namespace DXEngine
         // happened (the summary, each import warning, a failure) is added to 'log'.
         Result Import(ModelLibrary& library, Assets::ImportLog& log, const std::string& path, bool reload = false);
 
+        // "12.4 x 3.10 x 40.0 m" (width x height x depth); under a metre in centimetres. The import line ends with the model's size.
+        static std::string FormatSize(float x, float y, float z);
+
     private:
         LoadFunction m_Load;
     };

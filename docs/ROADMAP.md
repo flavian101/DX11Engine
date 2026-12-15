@@ -760,9 +760,31 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     scene is opened. Test: `editor_tests` "editor views: one camera per scene".
   * The old scenes are not test fixtures: they name files outside the project (a heightmap in Downloads, `terrains/*.terrain` next to the
     editor). Their old-format parts are covered by the serializer's inline older-scene tests.
-* **B. Model code, import settings, measuring** (next): a cleaned-up `ModelLoader`; per-model import settings beside the model
-  (`model.gltf.import`: scale or unit, up axis, LOD, largest texture size, compression) with *Reimport*; the model's size in metres in the
-  import report; a reusable measuring tool (M) and the selection's size in the Inspector.
+* **B. Model code, import settings, measuring** (done). Found and changed:
+  * *`ModelLoader` cleaned up.* Its header no longer includes assimp. It needs a device (no fallback to the renderer's), owns the
+    importer and its processors (`unique_ptr`), and has one public call, `LoadModel(path, options)`. Gone: the unused helpers
+    (`ModelLoaderUtils.h`, `AssimpContext.*`), the presets, the format list kept apart from `Assets::IsModelExtension`, the mutex with no
+    threads, and the `OutputDebugString` errors (errors go to the import log). The cache is keyed by the path *and* the options, and assimp's
+    scene is freed after the build.
+  * *Import settings beside the model* (`ModelImportSettings`, `model.gltf.import`): the unit (the file's own, m, cm, mm, in, ft or a
+    custom scale), the up axis (the file's, Y, or Z turned to Y), and the largest texture size (bigger textures are halved on the CPU
+    before upload, in linear light like the mips). The file is `key=value` lines and not JSON, because no JSON library is vendored; it is
+    written only when something differs from the defaults, and a bad line is reported, not fatal. The Content Browser shows them for a
+    selected model (`ModelImportSettingsEditor`, a component of its own) with *Apply and reimport*; `.import` files are not listed as assets.
+    The LOD and compression settings arrive with phases D and C.
+  * *A reimport reaches the copies already in the scene* (`SceneFactory::UpdateInstances`): meshes, the materials a renderer names and
+    the Animator's skeleton and clips are swapped by index from the old asset to the new one. Their transforms stay as the user left them,
+    so a new unit or up axis applies to copies added afterwards; the panel says so.
+  * *Sizes in metres.* The import report gives the model's size (`ModelAsset::ComputeBounds`, `ModelImporter::FormatSize`); the Inspector's
+    Transform section shows the selection's size, its children included (`ComputeSubtreeBox`).
+  * *Measuring* (`MeasureTool`, not part of any mode; toolbar ruler or M): clicks put points on the model or ground under the mouse,
+    Ctrl snaps to the model's nearest vertex; it shows the distance, the level distance and the height of the last segment, and the
+    length of a path. Backspace takes a point back, Esc clears, a second Esc puts it away. While it is on, clicks measure instead of select.
+  * *Metre grid* (`MetreGrid`, toolbar grid or G): a line every metre near the selection and every 10 m further out, at the selection's
+    foot (height 0 with nothing selected), with the world's X and Z axes.
+  * Tests: `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
+    on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),
+    `editor_ui_tests` "measure: points, snapping, keys, grid, size".
 * **C. Fast loading**: a cooked cache in `<project>/.cache/` (binary meshes, BC-compressed DDS textures via DirectXTex), a job system,
   parallel loading with a progress bar. Measured before: `ship.dxscene` takes about 80 s to open (Debug) and 2.4 GB, almost all of it the
   4K textures decoded, mipmapped and uploaded uncompressed on the main thread.

@@ -104,3 +104,29 @@ namespace DXEngine
         return out;
     }
 }
+
+namespace DXEngine
+{
+    bool ComputeSubtreeBox(Entity entity, DirectX::XMFLOAT3& min, DirectX::XMFLOAT3& max)
+    {
+        if (!entity.IsValid() || !entity.GetScene()) return false;
+        Scene& scene = *entity.GetScene();
+        bool any = false;
+        std::vector<Entity> pending{ entity };
+        while (!pending.empty())
+        {
+            const Entity e = pending.back();
+            pending.pop_back();
+            const EntityBounds b = ComputeEntityBounds(e);
+            if (b.hasBox)
+                for (const DirectX::XMFLOAT3& p : b.corners)
+                {
+                    if (!any) { min = max = p; any = true; continue; }
+                    min = { std::min(min.x, p.x), std::min(min.y, p.y), std::min(min.z, p.z) };
+                    max = { std::max(max.x, p.x), std::max(max.y, p.y), std::max(max.z, p.z) };
+                }
+            for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) pending.push_back(c);
+        }
+        return any;
+    }
+}

@@ -67,5 +67,11 @@ namespace DXEngine
         // SHARED with the asset (and with every other instance); the playback state is the instance's own.
         // Returns an invalid Entity if 'asset' is null or has no nodes.
         Entity Instantiate(Scene& scene, const std::shared_ptr<ModelAsset>& asset, const std::string& name);
+
+        // A model was imported again (new import settings, a changed file): the copies already in the scene take the new asset's parts
+        // in place of the old one's, matched by index: meshes, the materials a MeshRenderer names, the Animator's skeleton and clips.
+        // Their transforms are not touched (where a copy stands and how big the user made it stay; a new unit or up axis reaches
+        // new copies). A mesh with no counterpart in the new asset is left as it was. Returns how many components changed.
+        size_t UpdateInstances(Scene& scene, const ModelAsset& from, const ModelAsset& to);
     }
 }

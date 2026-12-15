@@ -82,5 +82,5 @@ void EditorLayer::OnEvent(DXEngine::Event& event)
 
 bool EditorLayer::UsesEscape()
 {
-	return m_Editor.Context().Modes().Active() != DXEngine::EditorModeId::Select;
+	return m_Editor.Context().Modes().Active() != DXEngine::EditorModeId::Select || m_Editor.Context().measure.IsActive();   // Esc clears the measure
 }

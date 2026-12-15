@@ -17,15 +17,16 @@ namespace DXEngine {
         EnsureDefaultMaterials(asset);
 
         if (options.globalScale != 1.0f)
-            ApplyGlobalScale(asset, options.globalScale);
+            asset->ApplyScale(options.globalScale);          // the root node carries it
+        if (options.zUp)
+            asset->TurnZUpToYUp();
 
         if (options.optimizeMeshes)
             OptimizeModel(asset);
 
         UpdateSkinnedBounds(asset);                        // after the optimisation: it reorders the vertices
 
-        if (options.validateDataStructure)
-            ValidateModel(asset);
+        ValidateModel(asset);
     }
 
     void ModelPostProcessor::EnsureDefaultMaterials(const std::shared_ptr<ModelAsset>& asset)
@@ -150,11 +151,5 @@ namespace DXEngine {
             if (asset->clips[i] && asset->clips[i]->GetDuration() <= 0.0f)
                 asset->warnings.push_back("Animation '" + asset->clips[i]->GetName() + "' has zero duration");
         }
-    }
-
-    void ModelPostProcessor::ApplyGlobalScale(const std::shared_ptr<ModelAsset>& asset, float scale)
-    {
-        if (asset)
-            asset->ApplyScale(scale);
     }
 }

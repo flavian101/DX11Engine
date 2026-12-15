@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorSelection.h"
+#include "MeasureTool.h"
 #include "GizmoTypes.h"
 #include "camera/Camera.h"
 #include "camera/CameraController.h"
@@ -32,6 +33,8 @@ namespace DXEngine
 
         EditorSelection selection;
         GizmoSettings   gizmoSettings;
+        MeasureTool     measure;             // the measuring tool (toolbar ruler, M): while on, it takes the left button in the viewport
+        bool            metreGrid = false;   // the metre grid over the viewport (toolbar grid button, G)
         std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
 
         // for creating GPU meshes (the Create menu). Set by the editor every frame; null in tests.

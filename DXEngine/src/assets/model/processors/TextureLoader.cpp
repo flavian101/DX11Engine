@@ -3,7 +3,7 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureNaming.h"
-#include "ModelLoaderUtils.h"
+
 #include <filesystem>
 
 namespace DXEngine
@@ -55,7 +55,7 @@ namespace DXEngine
         }
 
         // Check cache first. The colour space is part of the key (see LoadTexture in the header).
-        const std::string cacheKey = filepath + (colorSpace == TextureColorSpace::SRGB ? "|srgb" : "|linear");
+        const std::string cacheKey = filepath + (colorSpace == TextureColorSpace::SRGB ? "|srgb" : "|linear") + "|" + std::to_string(m_MaxSize);
         if (m_CachingEnabled)
         {
             auto it = m_TextureCache.find(cacheKey);
@@ -77,8 +77,9 @@ namespace DXEngine
 
         // the file itself, then (when it is missing or cannot be decoded) a converted copy next to it
         std::shared_ptr<RHI::ITexture> texture;
-        if (ModelLoaderUtils::FileExists(filepath))
-            texture = ImageLoader::LoadTexture2D(*m_Device, filepath, colorSpace);      // logs the reason on failure
+        std::error_code existsError;
+        if (std::filesystem::is_regular_file(std::filesystem::path(filepath), existsError))
+            texture = ImageLoader::LoadTexture2D(*m_Device, filepath, colorSpace, true, m_MaxSize);      // logs the reason on failure
         else
             OutputDebugStringA(("TextureLoader: Texture file not found: " + filepath + "\n").c_str());
 
@@ -87,7 +88,7 @@ namespace DXEngine
             const std::string alternate = FindAlternateImage(filepath);
             if (!alternate.empty())
             {
-                texture = ImageLoader::LoadTexture2D(*m_Device, alternate, colorSpace);
+                texture = ImageLoader::LoadTexture2D(*m_Device, alternate, colorSpace, true, m_MaxSize);
                 if (texture)
                     OutputDebugStringA(("TextureLoader: using '" + alternate + "' instead of '" + filepath + "'\n").c_str());
             }
@@ -122,7 +123,7 @@ namespace DXEngine
                 const unsigned char* data = reinterpret_cast<const unsigned char*>(texture->pcData);
                 size_t dataSize = texture->mWidth;
 
-                auto loadedTexture = m_Device ? ImageLoader::LoadTexture2DFromMemory(*m_Device, data, dataSize, filepath, colorSpace) : nullptr;
+                auto loadedTexture = m_Device ? ImageLoader::LoadTexture2DFromMemory(*m_Device, data, dataSize, filepath, colorSpace, true, m_MaxSize) : nullptr;
                 if (loadedTexture)
                 {
                     m_TexturesLoaded++;
@@ -149,7 +150,7 @@ namespace DXEngine
                 }
 
                 auto loadedTexture = m_Device ? ImageLoader::CreateTexture2DFromRGBA8(*m_Device, pixels.data(),
-                    static_cast<uint32_t>(width), static_cast<uint32_t>(height), filepath, colorSpace) : nullptr;
+                    static_cast<uint32_t>(width), static_cast<uint32_t>(height), filepath, colorSpace, true, m_MaxSize) : nullptr;
 
                 if (loadedTexture)
                 {

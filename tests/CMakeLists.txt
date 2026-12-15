@@ -84,6 +84,7 @@ dx_add_test(assets/engine_asset_bridge_tests)   # naming and finding assets with
 dx_add_test(assets/asset_tests)                 # ModelAsset / Instantiate / Animator (meshes are made without a device)
 dx_add_test(assets/asset_catalog_tests)         # which model files lie in the assets folder
 dx_add_test(assets/asset_index_tests)           # every asset kind, cube map folders, the folder tree, queries, thumbnail maths
+dx_add_test(assets/model_import_settings_tests) # the "<model>.import" settings: unit, up axis, texture cap; the size in metres
 
 dx_add_test(renderer/shader_cache_tests)        # shader variant lookup: the integer key, the layout hash, what variants are compiled with, hot reload, zero allocations on a hit
 dx_add_test(renderer/render_tests)              # scene extraction: culling, routing, sorting, materials (meshes are made without a device)

@@ -3,6 +3,7 @@
 #include "AssetsPanel.h"
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
+#include "MetreGrid.h"
 #include "SceneEditing.h"
 #include "modes/EditorModes.h"
 #include "camera/Camera.h"
@@ -81,6 +82,16 @@ namespace DXEngine
         // ---- gizmo, outline, mode bar ----
         bool gizmoBusy = false;
         Entity selected = ctx.selection.Get();
+        if (ctx.metreGrid && ctx.camera)          // under the outline and the gizmo: at the foot of the selection, or at height 0
+        {
+            Camera& gridCamera = *ctx.camera->GetCamera();
+            DirectX::XMFLOAT3 centre = gridCamera.GetPositionFloat3(), lo, hi;
+            centre.y = 0.0f;
+            if (selected.IsValid() && ComputeSubtreeBox(selected, lo, hi))
+                centre = { (lo.x + hi.x) * 0.5f, lo.y, (lo.z + hi.z) * 0.5f };
+            MetreGrid::Draw(ImGui::GetWindowDrawList(), gridCamera.GetViewMatrix4X4(), gridCamera.GetProjection4X4(), gridCamera.GetNearPlane(),
+                            imageMin.x, imageMin.y, imageSize.x, imageSize.y, centre);
+        }
         IEditorMode& mode = ctx.Modes().Current();
         const ViewportInput input{ imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size };
         // the mode bar comes first: a press on it switches the mode, and nothing under it (a gizmo handle, the picture) gets the press
@@ -95,7 +106,7 @@ namespace DXEngine
                 view.view = ctx.camera->GetCamera()->GetViewMatrix4X4();
                 view.projection = ctx.camera->GetCamera()->GetProjection4X4();
                 view.x = imageMin.x; view.y = imageMin.y; view.width = imageSize.x; view.height = imageSize.y;
-                view.interactive = !overBar;
+                view.interactive = !overBar && !ctx.measure.IsActive();     // measuring: a click is a point, not a drag of a handle
 
                 const DirectX::XMFLOAT4X4 before = selected.Get<TransformComponent>().world;
                 DirectX::XMFLOAT4X4 world = before;
@@ -119,7 +130,8 @@ namespace DXEngine
 
         // ---- the mode: a brush on the terrain, a river's course ... (it may take the left button instead of picking)
         IEditorMode& current = ctx.Modes().Current();          // (the mode bar may have switched it)
-        const bool modeOwnsMouse = current.OnViewport(ctx, input);
+        // (while measuring the tool has the left button, and the mode waits)
+        const bool modeOwnsMouse = ctx.measure.IsActive() ? ctx.measure.OnViewport(ctx, input) : current.OnViewport(ctx, input);
 
         // ---- pick, or a box ----
         // A press in the picture starts it; the release decides: the mouse hardly moved = a click (pick), it moved = a box.
@@ -279,6 +291,11 @@ namespace DXEngine
 
     void ViewportPanel::HandleShortcuts(EditorContext& ctx)
     {
+        // the measuring tool first: its Esc clears the points before a mode would take Esc as "back to Select"
+        if (ctx.measure.HandleKeys()) return;
+        if (ImGui::IsKeyPressed(ImGuiKey_M, false) && !ImGui::GetIO().KeyCtrl) ctx.measure.Toggle();
+        if (ImGui::IsKeyPressed(ImGuiKey_G, false) && !ImGui::GetIO().KeyCtrl) ctx.metreGrid = !ctx.metreGrid;
+
         // the mode's keys (a landscape tool, a river's point ...) and the ones that switch modes (Shift+1 .., T, Esc; Q W E R go to Select)
         const bool modeOwnsDelete = ctx.Modes().HandleKeys(ctx);
 

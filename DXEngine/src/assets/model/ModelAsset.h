@@ -61,6 +61,13 @@ namespace DXEngine
 
         // A uniform scale on the whole model (the root node carries it: every instance gets it).
         void ApplyScale(float factor);
+        // The file is Z-up (Blender, 3ds Max, CAD): a quarter turn about X on the root node makes its up the engine's +Y (it expects
+        // the importer's left-handed conversion: ModelLoadOptions::makeLeftHanded).
+        void TurnZUpToYUp();
+
+        // The box around every mesh at its node, in the model's space (the root node's scale and turn included): what one instance
+        // placed with an identity transform covers, in metres. False when there is nothing to measure.
+        bool ComputeBounds(DirectX::XMFLOAT3& min, DirectX::XMFLOAT3& max) const;
 
         // ---- queries
         bool   IsSkinned() const { return skeleton && skeleton->GetBoneCount() > 0; }
