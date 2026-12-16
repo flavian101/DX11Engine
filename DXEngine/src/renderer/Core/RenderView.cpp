@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "RenderView.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
@@ -61,7 +62,7 @@ namespace DXEngine
                 }
                 catch (const std::exception& e)       // D3D11Texture reports failure by throwing
                 {
-                    OutputDebugStringA(("WARNING: the texture of view '" + m_Name + "' could not be created, drawing into the back buffer: " + e.what() + "\n").c_str());
+                    Log::Warning("Renderer", "the texture of view '" + m_Name + "' could not be created, drawing into the back buffer: " + e.what());
                     m_Color.reset();
                     m_Depth.reset();
                     m_Size = {};
@@ -98,7 +99,7 @@ namespace DXEngine
         }
         catch (const std::exception& e)
         {
-            OutputDebugStringA(("ERROR: the HDR scene target of view '" + m_Name + "' could not be created: " + e.what() + "\n").c_str());
+            Log::Error("Renderer", "the HDR scene target of view '" + m_Name + "' could not be created: " + e.what());
             m_Hdr.reset();
         }
     }

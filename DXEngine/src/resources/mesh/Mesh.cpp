@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "Mesh.h"
 #include "assets/AssetNames.h"
 #include "scene/terrain/TerrainChunks.h"
@@ -106,13 +107,13 @@ namespace DXEngine {
     {
         if (!cmd)
         {
-            OutputDebugStringA("ERROR: Mesh::Bind - command buffer is null\n");
+            Log::Error("Mesh", "Mesh::Bind - command buffer is null");
             return;
         }
 
         if (!EnsureGPUResources())
         {
-            OutputDebugStringA("ERROR: Mesh::Bind - failed to ensure GPU resources\n");
+            Log::Error("Mesh", "Mesh::Bind - failed to ensure GPU resources");
             return;
         }
 

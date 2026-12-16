@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11Pipeline.h"
 #include "D3D11Shader.h"
 
@@ -102,7 +103,7 @@ namespace DXEngine::RHI
 		// Get shader bytecode
 		auto* vsShader = static_cast<D3D11Shader*>(desc.vertexShader);
 		if (!vsShader || !vsShader->GetBytecode()) {
-			OutputDebugStringA("D3D11Pipeline: Vertex shader bytecode is invalid\n");
+			Log::Error("RHI", "D3D11Pipeline: Vertex shader bytecode is invalid");
 			return false;
 		}
 

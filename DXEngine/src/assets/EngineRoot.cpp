@@ -1,17 +1,18 @@
 #include "dxpch.h"
-#include "ProjectRoot.h"
+#include "EngineRoot.h"
+#include <mutex>
 
 namespace DXEngine
 {
     namespace fs = std::filesystem;
 
-    bool ProjectRoot::IsRoot(const fs::path& folder)
+    bool EngineRoot::IsRoot(const fs::path& folder)
     {
         std::error_code ec;
         return fs::is_directory(folder / "assets" / "shaders", ec);
     }
 
-    std::optional<fs::path> ProjectRoot::Find(const std::vector<fs::path>& starts, int maxLevels)
+    std::optional<fs::path> EngineRoot::Find(const std::vector<fs::path>& starts, int maxLevels)
     {
         for (const fs::path& start : starts)
         {
@@ -32,13 +33,43 @@ namespace DXEngine
         return std::nullopt;
     }
 
-    std::optional<fs::path> ProjectRoot::Enter(const std::vector<fs::path>& starts, int maxLevels)
+    std::optional<fs::path> EngineRoot::Enter(const std::vector<fs::path>& starts, int maxLevels)
     {
         const std::optional<fs::path> root = Find(starts, maxLevels);
         if (!root) return std::nullopt;
         std::error_code ec;
         fs::current_path(*root, ec);
         if (ec) return std::nullopt;
+        Set(*root);
         return root;
     }
+
+    namespace
+    {
+        std::mutex& RootMutex() { static std::mutex m; return m; }
+        std::optional<fs::path>& RootSlot() { static std::optional<fs::path> root; return root; }
+    }
+
+    fs::path EngineRoot::Get()
+    {
+        std::lock_guard<std::mutex> lock(RootMutex());
+        std::optional<fs::path>& root = RootSlot();
+        if (!root)
+        {
+            std::error_code ec;
+            root = fs::current_path(ec).lexically_normal();
+        }
+        return *root;
+    }
+
+    void EngineRoot::Set(const fs::path& root)
+    {
+        std::error_code ec;
+        const fs::path absolute = fs::absolute(root, ec).lexically_normal();
+        std::lock_guard<std::mutex> lock(RootMutex());
+        RootSlot() = ec ? root : absolute;
+    }
+
+    fs::path EngineRoot::Shaders() { return Get() / "assets" / "shaders"; }
+    fs::path EngineRoot::Content() { return Get() / "assets" / "content"; }
 }

@@ -26,7 +26,8 @@ set(DXENGINE_TEST_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data")     # small files
 #   GPU              needs a real D3D11 device: labelled 'gpu', run by hand after touching src/RHI, the profiler or the importer.
 #
 # Every test is told where the shared files are, so a test needs no per-test definitions:
-#   DX_TEST_DATA_DIR  tests/data      DX_ASSETS_DIR  Editor/assets (sample models, textures)      SHADER_DIR  the HLSL
+#   DX_TEST_DATA_DIR  tests/data      SHADER_DIR  the HLSL      DX_ENGINE_ROOT  DXEngine (assets/shaders, assets/content)
+#   DX_SAMPLES_DIR    the sample project (DXENGINE_SAMPLES_DIR, outside the repository; "" = none: the tests that use it skip)
 function(dx_add_test path)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "EDITOR;GPU" "" "")
     get_filename_component(name  "${path}" NAME)
@@ -40,7 +41,8 @@ function(dx_add_test path)
     endif()
     target_compile_definitions(${name} PRIVATE
         DX_TEST_DATA_DIR="${DXENGINE_TEST_DATA_DIR}"
-        DX_ASSETS_DIR="${DXENGINE_SAMPLE_ASSETS_DIR}"
+        DX_SAMPLES_DIR="${DXENGINE_SAMPLES_DIR}"
+        DX_ENGINE_ROOT="${DXENGINE_ENGINE_ROOT}"
         SHADER_DIR="${DXENGINE_SHADER_DIR}/")
     set_target_properties(${name} PROPERTIES FOLDER "Tests/${group}")
 
@@ -59,6 +61,7 @@ endfunction()
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
+dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(scene/terrain_tests)                # terrain settings -> ground: noise, 16-bit heightmaps (raw + PNG), limits, errors
 dx_add_test(scene/terrain_chunks_tests)         # a height grid cut into chunks: every cell in one chunk, shared borders, tight height ranges
@@ -83,7 +86,8 @@ dx_add_test(game/game_build_tests)              # File > Build Game: runtime, sh
 dx_add_test(serialization/json_tests)           # the JSON model, writer and parser
 
 dx_add_test(assets/asset_names_tests)           # the names scene files use for assets (pure functions)
-dx_add_test(assets/project_root_tests)          # finding the folder that has assets/shaders, from the exe folder or the working directory
+dx_add_test(assets/engine_root_tests)           # finding the engine's folder (the one that has assets/shaders), from the exe folder or the working directory
+dx_add_test(assets/project_tests)               # a project folder (.dxproject: make, open, the file) and the engine's "engine:" names
 dx_add_test(assets/engine_asset_bridge_tests)   # naming and finding assets with the model library, no device
 dx_add_test(assets/asset_tests)                 # ModelAsset / Instantiate / Animator (meshes are made without a device)
 dx_add_test(assets/asset_catalog_tests)         # which model files lie in the assets folder
@@ -122,6 +126,8 @@ dx_add_test(editor/editor_camera_tests EDITOR)  # the editor camera (fly, orbit,
 dx_add_test(editor/hierarchy_tests EDITOR)      # scene order (roots, MoveSibling, saved), drops, duplicate, lock / hidden in editor, inspector copy / paste / reset
 dx_add_test(editor/undo_history_tests EDITOR)   # undo / redo: scene states, selection by id, limits, refusing what cannot be written back
 dx_add_test(editor/play_mode_tests EDITOR)      # play mode: scene snapshot + restore, the game runtime, PlayMode (Start / Stop, selection, camera)
+dx_add_test(editor/console_tests EDITOR)        # the engine Log (levels, categories, the file) and the Console's filters, counts and collapsing
+dx_add_test(editor/project_startup_tests EDITOR) # which project the editor opens (command line, recent list, default) and carrying its state over
 dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, duplicate / reparent / gizmo write-back, picking, ...
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked

@@ -290,6 +290,13 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 
 ### C6 decision: assets stay in git, growth is stopped, no LFS, no history rewrite
 
+**Superseded (2026-12-16).** The sample models and textures are no longer in the tree: they are a project of their own outside the
+repository (`Project`, `.dxproject`; `DXENGINE_SAMPLES_DIR` for the tests), the engine keeps only what it names itself in
+`DXEngine/assets/content` (`engine:` names, a few MB), and the tests keep their two files in `tests/data`. With nothing large left in
+the tree, the reasoning below no longer holds: almost all of the 512 MiB pack is history, so a history rewrite now removes it. The
+plan for that rewrite (branches first, a backup, `git filter-repo` in a mirror, verify, force-push, re-clone) is the next step; the
+commit guard stays. What follows is the decision as it was made.
+
 Measured on the Renderer branch: the pack is 512 MiB; every blob ever committed adds up to 576 MB, and the current tree
 holds 452 MB of those. Only about 52 MB of big blobs exist solely in history. So:
 

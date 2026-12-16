@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "EnvironmentMap.h"
 
 namespace DXEngine
@@ -21,7 +22,7 @@ namespace DXEngine
             try { return device.CreateTexture(desc); }              // the D3D11 backend reports failure by throwing
             catch (const std::exception& e)
             {
-                OutputDebugStringA(("ERROR: EnvironmentMap: could not create '" + name + "': " + e.what() + "\n").c_str());
+                Log::Error("Renderer", "EnvironmentMap: could not create '" + name + "': " + e.what());
                 return nullptr;
             }
         }

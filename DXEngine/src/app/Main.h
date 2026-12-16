@@ -13,24 +13,25 @@ extern "C"
     __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 
-// The application's files are found from the project root (the folder that has assets/shaders), not from wherever it was
-// started: look from the executable's folder, then from the working directory, and make the root the working directory.
+// The engine's files are found from the engine root (the folder that has assets/shaders, see EngineRoot), not from wherever it was
+// started: look from the executable's folder, then from the working directory, and make the root the working directory (a
+// game's folder is also its project; the editor enters its project afterwards, in CreateApplication).
 // Nothing found leaves the working directory alone (the shader loader then says what it cannot find).
-static void EnterProjectRoot()
+static void EnterEngineRoot()
 {
     std::vector<std::filesystem::path> starts;
     wchar_t exe[MAX_PATH];
     const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (length > 0 && length < MAX_PATH) starts.push_back(std::filesystem::path(exe).parent_path());
     starts.push_back(std::filesystem::current_path());
-    DXEngine::ProjectRoot::Enter(starts);
+    DXEngine::EngineRoot::Enter(starts);
 }
 
 int main(int argc, char** argv)
 {
     try
     {
-        EnterProjectRoot();
+        EnterEngineRoot();
         auto application = DXEngine::CreateApplication();
         int result = application->createLoop();
         delete application;

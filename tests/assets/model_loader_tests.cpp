@@ -25,8 +25,12 @@
 using namespace DXEngine;
 using namespace DirectX;
 
-#ifndef DX_ASSETS_DIR
-#define DX_ASSETS_DIR "Editor/assets"
+#ifndef DX_TEST_DATA_DIR
+#define DX_TEST_DATA_DIR "tests/data"
+#endif
+// The sample project (DXENGINE_SAMPLES_DIR, outside the repository): its models are loaded when it is there, skipped when not.
+#ifndef DX_SAMPLES_DIR
+#define DX_SAMPLES_DIR ""
 #endif
 
 // The loaders' default constructors ask the Renderer for its device; the test hands the loader a device itself, and this is
@@ -74,7 +78,8 @@ static XMFLOAT3 WorldExtent(Scene& scene, Entity e, XMVECTOR& lo, XMVECTOR& hi)
 
 static void CheckModel(ModelLoader& loader, const char* relativePath, bool expectAnimation)
 {
-    const std::string path = std::string(DX_ASSETS_DIR) + "/models/" + relativePath;
+    const std::string path = std::string(DX_SAMPLES_DIR) + "/assets/models/" + relativePath;
+    if (std::string(DX_SAMPLES_DIR).empty()) { std::printf("  %-34s no sample project, skipped\n", relativePath); return; }
     if (!std::filesystem::exists(path)) { std::printf("  %-34s not found, skipped\n", relativePath); return; }
 
     auto asset = loader.LoadModel(path);
@@ -232,7 +237,7 @@ int main(int argc, char** argv)
     }
 
     ModelLoader loader(device);
-    std::printf("models in %s/models:\n", DX_ASSETS_DIR);
+    std::printf("models in %s/assets/models:\n", DX_SAMPLES_DIR);
     CheckModel(loader, "ring.gltf", false);
     CheckModel(loader, "cube/cube.fbx", false);
     CheckModel(loader, "lion/lionHead.fbx", false);
@@ -241,7 +246,7 @@ int main(int argc, char** argv)
     CheckModel(loader, "tunnel/future_tunnel.glb", false);
 
     // the cache: the same file with the same options is the same asset; ANY option that changes the result is a new one
-    const std::string ring = std::string(DX_ASSETS_DIR) + "/models/ring.gltf";
+    const std::string ring = std::string(DX_TEST_DATA_DIR) + "/models/ring.gltf";      // (a copy in the repository: the cache is tested everywhere)
     if (std::filesystem::exists(ring))
     {
         auto a = loader.LoadModel(ring);
@@ -270,7 +275,7 @@ int main(int argc, char** argv)
     }
 
     // a file that is not a model, and one that does not exist: no asset, an error message, no crash
-    CHECK(loader.LoadModel(std::string(DX_ASSETS_DIR) + "/does_not_exist.fbx") == nullptr && loader.HasError());
+    CHECK(loader.LoadModel(std::string(DX_TEST_DATA_DIR) + "/does_not_exist.fbx") == nullptr && loader.HasError());
 
     loader.ClearCache();
     g_device.reset();

@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "AnimationProcessor.h"
 #include "scene/animation/AnimationClip.h"
 #include <set>
@@ -12,7 +13,7 @@ namespace DXEngine
 
 		if (!scene || !scene->HasAnimations() || !skeleton)
 		{
-			OutputDebugStringA("AnimationProcessor: No animations or skeleton\n");
+			Log::Trace("Import", "AnimationProcessor: No animations or skeleton");
 			return animations;
 		}
 		animations.reserve(scene->mNumAnimations);
@@ -26,9 +27,9 @@ namespace DXEngine
 				animations.push_back(clip);
 				m_AnimationsProcessed++;
 
-				OutputDebugStringA(("AnimationProcessor: Processed '" + clip->GetName() +
+				Log::Trace("Import", "AnimationProcessor: Processed '" + clip->GetName() +
 					"' - Duration: " + std::to_string(clip->GetDuration()) +
-					"s, Channels: " + std::to_string(aiAnim->mNumChannels) + "\n").c_str());
+					"s, Channels: " + std::to_string(aiAnim->mNumChannels));
 
 			}
 		}
@@ -39,7 +40,7 @@ namespace DXEngine
 	{
 		if (!aiAnim || !skeleton)
 		{
-			OutputDebugStringA("AnimationProcessor: Invalid animation or skeleton\n");
+			Log::Warning("Import", "AnimationProcessor: Invalid animation or skeleton");
 			return nullptr;
 		}
 
@@ -57,7 +58,7 @@ namespace DXEngine
 		// Default to 30 fps if not specified
 		if (ticksPerSecond <= 0.0f) {
 			ticksPerSecond = 30.0f;
-			OutputDebugStringA(("AnimationProcessor: No ticks per second, defaulting to 25fps\n"));
+			Log::Trace("Import", "AnimationProcessor: No ticks per second, defaulting to 25fps");
 		}
 		auto clip = std::make_shared<AnimationClip>(animName, duration);
 		clip->SetTicksPerSecond(ticksPerSecond);
@@ -78,8 +79,8 @@ namespace DXEngine
 			if (boneIndex < 0) {
 				skippedChannels++;
 #ifdef DX_DEBUG
-				OutputDebugStringA(("  Skipping channel for non-skeleton node: " +
-					boneName + "\n").c_str());
+				Log::Trace("Import", "  Skipping channel for non-skeleton node: " +
+					boneName);
 #endif
 				continue;
 			}
@@ -96,13 +97,13 @@ namespace DXEngine
 
 		// Validate the clip
 		if (processedChannels == 0) {
-			OutputDebugStringA(("AnimationProcessor: No valid channels in animation '" +
-				animName + "'\n").c_str());
+			Log::Warning("Import", "AnimationProcessor: No valid channels in animation '" +
+				animName + "'");
 			return nullptr;
 		}
 
-		OutputDebugStringA(("  Processed " + std::to_string(processedChannels) +
-			" channels, skipped " + std::to_string(skippedChannels) + "\n").c_str());
+		Log::Trace("Import", "  Processed " + std::to_string(processedChannels) +
+			" channels, skipped " + std::to_string(skippedChannels));
 
 		return clip;
 	}

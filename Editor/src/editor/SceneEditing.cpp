@@ -2,6 +2,8 @@
 #include "SceneEditing.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/water/TerrainWater.h"
+#include "assets/AssetNames.h"
+#include "scene/ComponentRegistry.h"
 #include "scene/SceneFactory.h"
 #include "TransformEditing.h"
 #include "scene/TransformSystem.h"
@@ -39,67 +41,14 @@ namespace DXEngine
                 for (Entity child : scene.GetChildren(e)) HealRivers(scene, child, device);
             }
 
-            // Copies 'source' under 'parent' (invalid = a root) and recurses into its children.
+            // Copies 'source' under 'parent' (invalid = a root) and recurses into its children. Every registered component is copied
+            // the way its ComponentType says (a fresh runtime, an own material override, a camera that is not primary, ...); the
+            // ones marked NotDuplicated (the editor's marks) stay with the original.
             Entity CloneSubtree(Scene& scene, Entity source, Entity parent, const std::string& name)
             {
-                // Copy the values FIRST: creating an entity can grow the component pools, which would leave references
-                // into them dangling.
-                const TransformComponent transform = source.Get<TransformComponent>();
-                const bool hasRenderer = source.Has<MeshRendererComponent>();
-                MeshRendererComponent renderer = hasRenderer ? source.Get<MeshRendererComponent>() : MeshRendererComponent{};
-                // A material override belongs to ONE object (Material::GetParent): the copy gets an override of its own, or recolouring
-                // the copy would recolour the original too. Materials that are not overrides stay shared, as they always were.
-                for (std::shared_ptr<Material>& material : renderer.materials)
-                    if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
-                const bool hasLight = source.Has<LightComponent>();
-                const LightComponent light = hasLight ? source.Get<LightComponent>() : LightComponent{};
-                const bool hasAnimator = source.Has<AnimatorComponent>();
-                const AnimatorComponent animator = hasAnimator ? source.Get<AnimatorComponent>() : AnimatorComponent{};   // the copy gets its own playback (see AnimatorRuntime)
-                const bool hasParticles = source.Has<ParticleEmitterComponent>();
-                const ParticleEmitterComponent particles = hasParticles ? source.Get<ParticleEmitterComponent>() : ParticleEmitterComponent{};   // the copy runs its own simulation (see ParticleEmitterRuntime)
-                const bool isSkinned = source.Has<SkinnedMeshComponent>();
-                // A terrain copies by sharing what was built from it: the ground and the mesh are never edited in place (SetTerrain
-                // swaps in new ones), and the copy's renderer still draws the same mesh as its terrain, so it is saved as a terrain too.
-                const bool hasTerrain = source.Has<TerrainComponent>();
-                const TerrainComponent terrain = hasTerrain ? source.Get<TerrainComponent>() : TerrainComponent{};
-                const bool hasFoliage = hasTerrain && source.Has<FoliageComponent>();
-                const FoliageComponent foliage = hasFoliage ? source.Get<FoliageComponent>() : FoliageComponent{};   // shares the cache until FoliageSystem gives it its own
-                const bool hasWater = source.Has<WaterComponent>();
-                const WaterComponent water = hasWater ? source.Get<WaterComponent>() : WaterComponent{};
-                RiverComponent river = source.Has<RiverComponent>() ? source.Get<RiverComponent>() : RiverComponent{};
-                river.bed.reset();                    // the original dug it; the copy digs its own where it is moved to
-                const bool hasRiver = source.Has<RiverComponent>(), hasLake = source.Has<LakeComponent>(), hasSea = source.Has<SeaComponent>();
-                const SeaComponent sea = hasSea ? source.Get<SeaComponent>() : SeaComponent{};
-                const LakeComponent lake = hasLake ? source.Get<LakeComponent>() : LakeComponent{};
-                if (hasWater) { renderer.mesh = nullptr; renderer.materials.clear(); }      // built for the copy (WaterBodies)
-                // Gameplay: the values are copied and the copy starts its own run (a fresh runtime). A copied camera is not primary:
-                // two primaries would leave which one the game looks through to creation order.
-                const CameraComponent* cameraSource = source.TryGet<CameraComponent>();
-                std::optional<CameraComponent> camera; if (cameraSource) { camera = *cameraSource; camera->primary = false; }
-                std::optional<SpringArmComponent> arm; if (const auto* a = source.TryGet<SpringArmComponent>()) { arm = *a; arm->runtime = {}; }
-                std::optional<CharacterControllerComponent> character; if (const auto* c = source.TryGet<CharacterControllerComponent>()) { character = *c; character->runtime = {}; }
-                std::optional<RotatorComponent> rotator; if (const auto* r = source.TryGet<RotatorComponent>()) rotator = *r;
-                std::optional<MoverComponent> mover; if (const auto* m = source.TryGet<MoverComponent>()) { mover = *m; mover->runtime = {}; }
                 const std::vector<Entity> children = scene.GetChildren(source);
-
                 Entity copy = scene.CreateEntity(name, parent);
-                copy.Get<TransformComponent>() = transform;       // local TRS and the current world matrix
-                if (hasRenderer) copy.Add<MeshRendererComponent>(renderer);
-                if (hasLight)    copy.Add<LightComponent>(light);
-                if (hasAnimator) copy.Add<AnimatorComponent>(animator);
-                if (hasParticles) copy.Add<ParticleEmitterComponent>(particles);
-                if (isSkinned)   copy.Add<SkinnedMeshComponent>();
-                if (hasTerrain)  copy.Add<TerrainComponent>(terrain);
-                if (hasFoliage)  copy.Add<FoliageComponent>(foliage);
-                if (hasWater)    copy.Add<WaterComponent>(water);
-                if (hasRiver)    copy.Add<RiverComponent>(river);
-                if (hasLake)     copy.Add<LakeComponent>(lake);
-                if (hasSea)      copy.Add<SeaComponent>(sea);
-                if (camera)      copy.Add<CameraComponent>(*camera);
-                if (arm)         copy.Add<SpringArmComponent>(*arm);
-                if (character)   copy.Add<CharacterControllerComponent>(*character);
-                if (rotator)     copy.Add<RotatorComponent>(*rotator);
-                if (mover)       copy.Add<MoverComponent>(*mover);
+                ComponentRegistry::Get().CopyComponents(scene, source.Id(), scene, copy.Id());
 
                 for (Entity child : children)
                     CloneSubtree(scene, child, copy, child.Get<NameComponent>().name);
@@ -367,13 +316,14 @@ namespace DXEngine
             Entity ground = CreateTerrain(scene, device, Entity(), hills, "Terrain");
             if (!ground.IsValid() || !device) return;
             const std::shared_ptr<Material> material = ground.Get<MeshRendererComponent>().materials[0];
-            const auto texture = [&](TextureSlot slot, const char* path)
+            const auto texture = [&](TextureSlot slot, const char* name)
             {
-                if (std::filesystem::exists(path))                       // (relative to the project folder, as scene files name it)
+                const std::string path = AssetNames::FromStoredPath(name, std::filesystem::current_path().generic_string());
+                if (std::filesystem::exists(path))                       // the engine's own grass (EngineRoot): every project has it
                     material->SetTexture(slot, ImageLoader::LoadForSlot(*device, path, slot));
             };
-            texture(TerrainAlbedoSlot(0), "assets/textures/grass.jpg");
-            texture(TerrainNormalSlot(0), "assets/textures/grassNormal.jpg");
+            texture(TerrainAlbedoSlot(0), "engine:content/terrain/grass.jpg");
+            texture(TerrainNormalSlot(0), "engine:content/terrain/grass_normal.jpg");
         }
 
         Entity CreateOcean(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)

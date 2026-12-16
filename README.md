@@ -32,17 +32,27 @@ that moves a submodule, run the `git submodule update` line again.
 The repository has no Visual Studio project files: CMake generates them (`cmake -S . -B build -A x64` writes
 `build/DX11Engine.sln`), so there is one build description to keep right.
 
-The Editor's build copies `Editor/assets` (sample models and textures) and `DXEngine/assets/shaders` next to the executable. Assets and
-shaders are found under the **project root**: the nearest folder that has `assets/shaders`, looked for from the executable's
-folder upwards and then from the working directory upwards (`ProjectRoot`). The application makes it the working directory
-when it starts, so the Editor and the Game start the same way from Visual Studio, a shortcut or a terminal. The Editor watches the shader
-files (and the files they `#include`) under the root and rebuilds what depends on a saved one within about half a second; a compile
-error shows in the status bar and in Renderer > Shaders, and the old version keeps drawing until the file compiles. After a CMake build
-the root is the executable's folder, so edit the copy of a shader there (a build copies the original, `DXEngine/assets/shaders`, over it again). Scene files are stored relative to the root; save yours
-under `assets/scenes/` of the folder the Editor runs from (next to the executable after a CMake build; the copy step never
-deletes, but a clean build folder starts without them).
-The Editor starts with the scene file you last opened or saved (`last_scene` in `editor_prefs.ini`); before there is one, or
-when it is gone, it builds a small demo scene.
+**Engine and projects are separate.** The build copies the engine's own files, `DXEngine/assets/shaders` and `DXEngine/assets/content`
+(a few MB: the terrain presets' textures), next to the executable. That folder is the **engine root**: the nearest folder that has
+`assets/shaders`, looked for from the executable's folder upwards and then from the working directory upwards (`EngineRoot`).
+A game's models, textures and scenes live in a **project**, any folder with a `.dxproject` file, outside this repository:
+
+```
+MyGame/  MyGame.dxproject   assets/{scenes,models,textures}   terrains/   .cache/ (cooked textures, thumbnails, logs)   .editor/ (layout, last scene)
+```
+
+The Editor opens the project named on its command line (`Editor.exe --project D:\Games\MyGame`), else the one it had open last,
+else `Documents\DXEngine Projects\My Project` (made the first time). **File > New Project / Open Project / Recent Projects** switch
+to another one (the editor restarts on it, asking about unsaved changes first). Scene files store names relative to the project, so
+a project moves between machines as a whole; the engine's own files are named `engine:content/...` and are found wherever the engine
+is. The sample models and textures are a project of their own, outside the repository: open it with File > Open Project, and set
+`-DDXENGINE_SAMPLES_DIR=<its folder>` when configuring so the tests that load its models find them.
+
+The Editor watches the shader files (and the files they `#include`) under the engine root and rebuilds what depends on a saved one
+within about half a second; a compile error shows in the status bar, in the Console and in Renderer > Shaders, and the old version
+keeps drawing until the file compiles. After a CMake build the engine root is the executable's folder, so edit the copy of a shader
+there (a build copies the original, `DXEngine/assets/shaders`, over it again). A project starts with the scene you last opened or
+saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gone, it builds a small demo scene.
 
 ## Using the editor
 
@@ -58,7 +68,11 @@ when it is gone, it builds a small demo scene.
   them). Pictures are kept in `.cache/thumbnails`, which is safe to delete.
 * **File > Save / Open / New** (Ctrl+S / Ctrl+O / Ctrl+N, Ctrl+Shift+S for Save As) write and read the scene as a `.dxscene` text file. It stores
   names for meshes, models and textures, not the assets themselves, so keep the files it names where they were. Problems found while loading
-  are listed in the Content Browser's log (click the status line at its bottom).
+  are listed in the Console.
+* The **Console** (a tab beside the Content Browser, View > Console) shows what the engine says: errors, warnings and what happened
+  (an import, a scene opened, a shader reloaded), filtered by level, category and text. **Verbose** adds the engine's detail for
+  debugging it (each mesh imported, each shader variant built). Everything, verbose included, also goes to the debugger's output and to
+  `.cache/logs/Editor.log` in the project (`Game.log` in the game's folder): neither opens a console window.
 * **View > View 2** shows the scene through a second camera in its own window (it starts at the editor camera's pose;
   "Pin to editor camera" copies the pose again).
 
@@ -85,11 +99,11 @@ Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_a
 | `DXEngine/src/renderer` | frame context, render graph, passes, systems (extraction, lights, shadows), shader and resource caches |
 | `DXEngine/src/scene` | scene, entities, components, transform and animation systems, the picking ray |
 | `DXEngine/src/resources` | what the renderer draws with: meshes, materials, textures and image loading, shader programs |
-| `DXEngine/src/assets` | the asset catalog, the project root, model import (`assets/model`) |
+| `DXEngine/src/assets` | the asset catalog, the engine root and projects (`EngineRoot`, `Project`), model import (`assets/model`) |
 | `DXEngine/src/serialization` | the JSON model the scene files are written with |
 | `DXEngine/assets` | engine files every application needs: the HLSL (`shaders/`) and the icon |
 | `Editor/src/editor` | editor panels, GPU-free editor logic and the ImGui layer: the `DXEngineEditor` library (the engine, `DXEngineCore`, does not link ImGui) |
-| `Editor` | the editor application and its sample assets (`Editor/assets`: models, textures) |
+| `Editor` | the editor application (the sample models and textures are a project outside the repository) |
 | `Game` | the smallest application on the engine: a generated forest (terrain + trees) to fly through, no UI, links `DXEngineCore` only (CMake only) |
 | `tests` | tests, in folders that mirror the source tree (`tests/scene`, `tests/renderer`, ...) |
 | `cmake` | CMake modules: third-party libraries and helper functions |

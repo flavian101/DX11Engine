@@ -51,9 +51,15 @@ namespace DXEngine
         bool ParseCubeMapName(const std::string& name, std::array<std::string, 6>& faces);   // no face may be empty
 
         // ---- file paths inside a name
-        // Stored form: '/' separators, relative to 'root' when the file is under it (so a project moves between machines),
-        // otherwise the absolute path. Stored -> usable: a relative name is looked up under 'root'.
-        // (std::filesystem's lexical rules only: nothing touches the disk. 'root' empty = names are used as they are.)
+        // Stored form: '/' separators, relative to 'root' (the project) when the file is under it, so a project moves between
+        // machines; else, when it is one of the ENGINE's files (under <engine root>/assets, see EngineRoot), "engine:" and its path
+        // from there ("engine:content/terrain/grass.jpg"), so a scene that uses the engine's own textures works wherever the engine
+        // is; otherwise the absolute path. Stored -> usable: an engine name is looked up under <engine root>/assets, any other
+        // relative name under 'root'. (std::filesystem's lexical rules only: nothing touches the disk. 'root' empty = names are
+        // used as they are, engine names aside.)
+        constexpr const char* kEnginePrefix = "engine:";
+        bool IsEngineName(const std::string& stored);
+        std::string EngineName(const std::string& pathUnderEngineAssets);   // "content/terrain/grass.jpg" -> "engine:content/terrain/grass.jpg"
         std::string ToStoredPath(const std::string& path, const std::string& root);
         std::string FromStoredPath(const std::string& stored, const std::string& root);
     }

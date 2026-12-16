@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11Device.h"
 #include "D3D11Query.h"
 #include "D3D11Pipeline.h"
@@ -92,7 +93,7 @@ namespace DXEngine::RHI
 		}
 		catch (const std::exception& e)
 		{
-			OutputDebugStringA(("Failed to create sampler: " + std::string(e.what()) + "\n").c_str());
+			Log::Error("RHI", "Failed to create sampler: " + std::string(e.what()));
 			return nullptr;
 		}
 	}
@@ -104,7 +105,7 @@ namespace DXEngine::RHI
 	std::shared_ptr<IRenderPass> D3D11Device::CreateRenderPass(const RenderPassDesc& desc)
 	{
 		//D3D11 does not have explicit render passes, so we return an empty implementation
-		OutputDebugStringA("D3D11Device::CreateRenderPass - Render passes are implicit in D3D11\n");
+		Log::Trace("RHI", "D3D11Device::CreateRenderPass - Render passes are implicit in D3D11");
 		return nullptr;
 	}
 
@@ -185,7 +186,7 @@ namespace DXEngine::RHI
 		auto query = std::make_shared<D3D11Query>(m_Device.Get(), m_Context.Get(), desc);
 		if (!query->IsValid())
 		{
-			OutputDebugStringA("D3D11Device::CreateQuery - the device could not create the query\n");
+			Log::Warning("RHI", "D3D11Device::CreateQuery - the device could not create the query");
 			return nullptr;
 		}
 		return query;
@@ -241,12 +242,12 @@ namespace DXEngine::RHI
 		const HRESULT hr = m_SwapChain->ResizeBuffers(1, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
 		if (FAILED(hr))
 		{
-			OutputDebugStringA("D3D11Device::Resize: ResizeBuffers failed\n");
+			Log::Error("RHI", "D3D11Device::Resize: ResizeBuffers failed");
 			return;
 		}
 
 		if (!CreateBackBuffer())
-			OutputDebugStringA("D3D11Device::Resize: could not recreate the back buffer\n");
+			Log::Error("RHI", "D3D11Device::Resize: could not recreate the back buffer");
 	}
 
 	IGraphicsDevice::MemoryStats D3D11Device::GetMemoryStats() const
@@ -434,7 +435,7 @@ namespace DXEngine::RHI
 		{
 			// D3D11Texture reports failure by throwing. Turn it into the documented "return false" so
 			// Initialize() fails cleanly instead of crashing with an unhandled exception.
-			OutputDebugStringA((std::string("D3D11Device::CreateBackBuffer failed: ") + e.what() + "\n").c_str());
+			Log::Error("RHI", std::string("D3D11Device::CreateBackBuffer failed: ") + e.what());
 			m_BackBuffer.reset();
 			m_DepthStencil.reset();
 			return false;

@@ -11,9 +11,13 @@
 #include "PlatformDialogs.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
+#include "assets/EngineRoot.h"
+#include "assets/Project.h"
+#include "ProjectStartup.h"
 #include "game/GameBuild.h"
 #include "scene/SceneCamera.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include "app/Application.h"
 #include "events/MouseEvent.h"
@@ -58,7 +62,22 @@ namespace DXEngine
         hooks.pathChanged = [this](const std::string& path) { SwitchView(path); RememberScene(path); };
         hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
-        hooks.quit = [this] { m_QuitApproved = true; Application::Get().GetWindow().RequestClose(); };
+        hooks.quit = [this]
+        {
+            if (!m_PendingProject.empty())            // switching project: the new editor starts first, then this one closes
+            {
+                std::string error;
+                if (!ProjectStartup::Relaunch(m_PendingProject, &error))
+                {
+                    LogLine("project: " + error, true);
+                    Notify("The project could not be opened: " + error);
+                    m_PendingProject.clear();
+                    return;
+                }
+            }
+            m_QuitApproved = true;
+            Application::Get().GetWindow().RequestClose();
+        };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
         // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
@@ -134,6 +153,7 @@ namespace DXEngine
         options.output = folder;
         options.scene = m_SceneFile->Path();
         options.projectRoot = ProjectRoot();
+        options.engineRoot = EngineRoot::Get();          // the shaders and the engine's content come from there, not from the project
         options.executable = GameExecutable();
         options.title = std::filesystem::path(m_SceneFile->Path()).stem().string();
         if (options.executable.empty())
@@ -202,10 +222,16 @@ namespace DXEngine
         return m_SceneFile->OpenFile(m_Ctx, path);          // (a file that cannot be read says so in the log and leaves the scene alone)
     }
 
+    // "scene: Loaded ..." goes to the Assets panel's status line and to the Log under "Scene" (the prefix names the category)
     void Editor::LogLine(const std::string& line, bool warning)
     {
-        if (warning) m_Assets.MutableLog().Warning(line);
-        else         m_Assets.MutableLog().Info(line);
+        static const std::pair<const char*, const char*> kCategories[] = {
+            { "scene: ", "Scene" }, { "build: ", "Build" }, { "start-up: ", "Editor" }, { "project: ", "Project" }, { "undo: ", "Undo" }, { "redo: ", "Undo" }, { "play: ", "Play" } };
+        const char* category = "Editor";
+        std::string text = line;
+        for (const auto& [prefix, name] : kCategories)
+            if (line.rfind(prefix, 0) == 0) { category = name; text = line.substr(std::strlen(prefix)); break; }
+        m_Assets.MutableLog().Add(warning ? Assets::LogSeverity::Warning : Assets::LogSeverity::Info, std::move(text), category);
     }
 
     void Editor::Notify(const std::string& text)
@@ -230,11 +256,11 @@ namespace DXEngine
         {
             m_ShaderWatchStarted = true;
             shaders->EnableHotReload(true);                            // a saved shader (or a file it #includes) is rebuilt within half a second
-            // Called when a shader fails to compile (possibly in the middle of drawing): into the Assets log and the status bar. The old program
+            // Called when a shader fails to compile (possibly in the middle of drawing): the status bar says so (the cache has already put the
+            // error in the Log, so the Console lists it). The old program
             // keeps drawing after a failed reload, so nothing disappears; the error stays listed in the Renderer panel until it compiles.
             shaders->SetErrorHandler([this](const ShaderCompileError& error)
             {
-                LogLine("shader: " + error.file + ": " + error.message, true);
                 const size_t firstLine = error.message.find('\n');
                 Notify("Shader error in " + error.file + ": " + error.message.substr(0, firstLine) + "  (see the Statistics window)");
             });
@@ -374,8 +400,35 @@ namespace DXEngine
 
     void Editor::RequestQuit()
     {
+        m_PendingProject.clear();                 // a plain quit: no project to open after it
         if (IsPlaying()) Stop();                  // the question is about the edited scene, not the one being played
         m_SceneFile->Quit(m_Ctx);                 // asks first when there is something unsaved; hooks.quit closes the window
+    }
+
+    // ---------------------------------------------------------------- projects
+    void Editor::SwitchProject(const std::filesystem::path& project)
+    {
+        const Project::Opened opened = Project::Open(project);
+        if (!opened.ok) { LogLine("project: " + opened.error, true); Notify(opened.error); return; }
+        if (IsPlaying()) Stop();
+        m_PendingProject = opened.folder;
+        m_SceneFile->Quit(m_Ctx);                 // asks about unsaved changes; when the answer lets the editor close, hooks.quit starts the new one
+    }
+
+    void Editor::NewProject()
+    {
+        const std::string folder = PlatformDialogs::PickFolder("A folder for the new project (it may be empty or hold assets already)");
+        if (folder.empty()) return;
+        const Project::Opened made = Project::Create(std::filesystem::u8path(folder));
+        if (!made.ok) { LogLine("project: " + made.error, true); Notify("New Project: " + made.error); return; }
+        LogLine("project: made '" + made.folder.generic_string() + "'", false);
+        SwitchProject(made.folder);
+    }
+
+    void Editor::OpenProject()
+    {
+        const std::string folder = PlatformDialogs::PickFolder("The project's folder (the one with the .dxproject file)");
+        if (!folder.empty()) SwitchProject(std::filesystem::u8path(folder));
     }
 
     void Editor::Stop()
@@ -667,6 +720,10 @@ namespace DXEngine
         }
         m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden
         m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
+        m_Console.Update();                                        // the Log since last frame, also while the window is closed
+        if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
+            ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);   // a layout saved before the Console existed: a tab beside the browser
+        m_Console.OnImGui(&m_ShowConsole);
         DrawShortcutsWindow();
 
         // Over the scene picture the mouse belongs to the scene (picking, cursor capture); everywhere else to the panels.
@@ -702,6 +759,25 @@ namespace DXEngine
 
         if (ImGui::BeginMenu("File"))
         {
+            if (ImGui::MenuItem("New Project..."))
+                NewProject();
+            if (ImGui::MenuItem("Open Project..."))
+                OpenProject();
+            if (ImGui::BeginMenu("Recent Projects"))
+            {
+                const std::vector<std::filesystem::path> recent = ProjectStartup::LoadRecent(ProjectStartup::RecentFile());
+                bool any = false;
+                for (const std::filesystem::path& folder : recent)
+                {
+                    if (folder == ProjectStartup::Current()) continue;     // the one that is open
+                    any = true;
+                    const std::string label = folder.filename().string() + "   " + folder.parent_path().generic_string();
+                    if (ImGui::MenuItem(label.c_str())) SwitchProject(folder);
+                }
+                if (!any) ImGui::MenuItem("(none yet)", nullptr, false, false);
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("New Scene", "Ctrl+N", false, scene != nullptr))
                 m_SceneFile->New(m_Ctx);
             if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, scene != nullptr))
@@ -768,6 +844,7 @@ namespace DXEngine
             ImGui::MenuItem("Renderer",  nullptr, &m_ShowRenderer);
             ImGui::MenuItem("Statistics", nullptr, &m_ShowStatistics);
             ImGui::MenuItem(AssetsPanel::kWindowTitle, nullptr, &m_ShowAssets);
+            ImGui::MenuItem(ConsolePanel::kWindowTitle, nullptr, &m_ShowConsole);
             ImGui::Separator();
             if (ImGui::BeginMenu("UI scale"))
             {
@@ -809,9 +886,10 @@ namespace DXEngine
             ImGui::MenuItem("Keyboard shortcuts", nullptr, &m_ShowShortcuts);
             ImGui::EndMenu();
         }
-        // the scene's file, at the right end of the bar
+        // the project and the scene's file, at the right end of the bar
         {
-            const std::string label = m_SceneFile->Path().empty() ? std::string("unsaved scene") : std::filesystem::path(m_SceneFile->Path()).filename().string();
+            const std::string sceneName = m_SceneFile->Path().empty() ? std::string("unsaved scene") : std::filesystem::path(m_SceneFile->Path()).filename().string();
+            const std::string label = ProjectStartup::Current().empty() ? sceneName : ProjectStartup::Current().filename().string() + "  /  " + sceneName;
             const float width = ImGui::CalcTextSize(label.c_str()).x;
             const float x = ImGui::GetWindowWidth() - width - 16.0f * EditorTheme::Scale();
             if (x > ImGui::GetCursorPosX())
@@ -920,6 +998,7 @@ namespace DXEngine
 
             ImGui::DockBuilderDockWindow("Hierarchy", left);
             ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
+            ImGui::DockBuilderDockWindow(ConsolePanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
             ImGui::DockBuilderDockWindow("Environment", right);

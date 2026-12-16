@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "ParticlePass.h"
 #include "../Cache/ResourceCache.h"
 #include "../ShaderCache.h"
@@ -40,7 +41,7 @@ namespace DXEngine
         {
             std::shared_ptr<RHI::ITexture> texture = ImageLoader::LoadForSlot(*ctx.services->device, path, TextureSlot::Diffuse);
             if (!texture)
-                OutputDebugStringA(("WARNING: ParticlePass: the sprite '" + path + "' could not be loaded, drawing the built-in soft round sprite instead\n").c_str());
+                Log::Warning("Renderer", "ParticlePass: the sprite '" + path + "' could not be loaded, drawing the built-in soft round sprite instead");
             it = m_Sprites.emplace(path, std::move(texture)).first;
         }
         return it->second.get();
@@ -59,7 +60,7 @@ namespace DXEngine
             if (!m_ReportedShader)
             {
                 m_ReportedShader = true;
-                OutputDebugStringA("ERROR: ParticlePass: Particle.vs.hlsl / Particle.ps.hlsl did not compile or could not be read: particles are not drawn (see the shader errors)\n");
+                Log::Error("Renderer", "ParticlePass: Particle.vs.hlsl / Particle.ps.hlsl did not compile or could not be read: particles are not drawn (see the shader errors)");
             }
             return;
         }

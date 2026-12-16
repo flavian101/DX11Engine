@@ -1,5 +1,8 @@
 #pragma once
-// A short history of what the importer did, for the Assets panel: one line per event, newest last, capped.
+// A short history of what the importer (and the editor's scene, build and undo work) did, for the Assets panel's status line: one
+// line per event, newest last, capped. Every line is also a message of the engine's Log (core/Log.h), so the Console and the log
+// file have it too: under the line's category, "Import" when none is given.
+#include "core/Log.h"
 #include <cstddef>
 #include <deque>
 #include <string>
@@ -19,8 +22,10 @@ namespace DXEngine::Assets
     public:
         static constexpr size_t kMaxLines = 200;
 
-        void Add(LogSeverity severity, std::string text)
+        void Add(LogSeverity severity, std::string text, const char* category = "Import")
         {
+            Log::Write(severity == LogSeverity::Error ? LogLevel::Error : severity == LogSeverity::Warning ? LogLevel::Warning : LogLevel::Info,
+                       category, text);
             m_Lines.push_back({ severity, std::move(text) });
             while (m_Lines.size() > kMaxLines) m_Lines.pop_front();
         }

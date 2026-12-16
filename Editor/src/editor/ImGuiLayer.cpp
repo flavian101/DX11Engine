@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "editor/ImGuiLayer.h"
 #include "app/Application.h"
 #include "renderer/Renderer.h"
@@ -43,7 +44,7 @@ namespace DXEngine
         RHI::D3D11Device* d3d = GetD3D11Device();
         if (!d3d)
         {
-            OutputDebugStringA("ImGuiLayer: only the DirectX 11 backend exists, the UI layer stays inactive\n");
+            Log::Warning("Editor", "ImGuiLayer: only the DirectX 11 backend exists, the UI layer stays inactive");
             return;
         }
 

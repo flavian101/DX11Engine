@@ -140,11 +140,11 @@ namespace DXEngine
                             if (entry.is_regular_file(ec) && ExtensionOf(entry.path()) == ".dll")
                                 Copy(entry.path(), entry.path().filename().generic_string());
                     }
-                    const fs::path shaders = m_Options.shaders.empty() ? m_Root / "assets" / "shaders" : m_Options.shaders;
+                    const fs::path engine = m_Options.engineRoot.empty() ? m_Root : fs::absolute(m_Options.engineRoot).lexically_normal();
+                    const fs::path shaders = m_Options.shaders.empty() ? engine / "assets" / "shaders" : m_Options.shaders;
                     if (!fs::is_directory(shaders, ec)) return Fail("the shaders were not found at '" + shaders.generic_string() + "'");
-                    for (auto it = fs::recursive_directory_iterator(shaders, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
-                        if (it->is_regular_file(ec))
-                            Copy(it->path(), "assets/shaders/" + it->path().lexically_relative(shaders).generic_string());
+                    CopyFolder(shaders, "assets/shaders/");
+                    CopyFolder(engine / "assets" / "content", "assets/content/");      // what a scene names as "engine:..." (small: the presets' textures)
 
                     // ---- everything the scene names, and the scene with the names that point at the copies
                     const Json::Value rewritten = Rewrite(parsed.value, "");
@@ -162,6 +162,16 @@ namespace DXEngine
 
             private:
                 bool Fail(const std::string& why) { m_Result.error = why; return false; }
+
+                // Every file under 'from', to 'destination' + its path from there.
+                void CopyFolder(const fs::path& from, const std::string& destination)
+                {
+                    std::error_code ec;
+                    if (!fs::is_directory(from, ec)) return;
+                    for (auto it = fs::recursive_directory_iterator(from, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+                        if (it->is_regular_file(ec))
+                            Copy(it->path(), destination + it->path().lexically_relative(from).generic_string());
+                }
                 void Warn(const std::string& what) { m_Result.warnings.push_back(what); }
 
                 bool Copy(const fs::path& from, const std::string& destination)
@@ -217,6 +227,7 @@ namespace DXEngine
                 // A stored name of a file -> its stored name in the build (copying it, and for a model what it refers to). "" = no such file.
                 std::string MapFile(const std::string& stored)
                 {
+                    if (AssetNames::IsEngineName(stored)) return stored;     // the engine's content is copied whole, and found by the same name
                     const auto known = m_Mapped.find(stored);
                     if (known != m_Mapped.end()) return known->second;
                     std::error_code ec;
@@ -243,7 +254,7 @@ namespace DXEngine
 
                 std::string RewriteText(const std::string& s)
                 {
-                    if (s.empty() || s.size() > 4096 || s.rfind("primitive/", 0) == 0) return s;
+                    if (s.empty() || s.size() > 4096 || s.rfind("primitive/", 0) == 0 || AssetNames::IsEngineName(s)) return s;
                     std::string modelPath;
                     AssetNames::ModelPart part{};
                     size_t index = 0;

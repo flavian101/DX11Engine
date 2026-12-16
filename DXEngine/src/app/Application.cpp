@@ -3,6 +3,7 @@
 #include "events/Event.h"
 #include "input/Input.h"
 #include "core/LoadProgress.h"
+#include "core/Log.h"
 #include "resources/texture/TextureCache.h"
 #include <chrono>
 #include <filesystem>
@@ -22,7 +23,19 @@ namespace DXEngine {
 		int nCmdShow = SW_SHOW;
 
 		s_Instance = this;
-		m_Window = std::make_unique<Window>(hInstance, nCmdShow, L"DXEngine", L"DirectX", 1270, 720);
+
+		// Everything the engine says (Trace included) goes to .cache/logs/<program>.log in the working folder, the project root: there is
+		// no console window, and the debugger is not always attached.
+		{
+			wchar_t exe[MAX_PATH];
+			const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+			const std::string program = length > 0 && length < MAX_PATH ? std::filesystem::path(exe).stem().string() : std::string("DXEngine");
+			std::error_code cwd;
+			if (!Log::OpenFile((std::filesystem::current_path(cwd) / ".cache" / "logs" / (program + ".log")).string()))
+				Log::Warning("Engine", "the log file could not be written: messages go to the debugger only");
+		}
+
+		m_Window =std::make_unique<Window>(hInstance, nCmdShow, L"DXEngine", L"DirectX", 1270, 720);
 		m_Window->SetEventCallback([this](Event& e) { OnEvent(e); });
 
 		m_Renderer = std::make_unique<Renderer>();

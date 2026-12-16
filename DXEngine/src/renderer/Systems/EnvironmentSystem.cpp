@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "EnvironmentSystem.h"
 #include "../Cache/ResourceCache.h"
 #include "RHI/GraphicsDevice.h"
@@ -23,7 +24,7 @@ namespace DXEngine
         try { m_BrdfLut = services.device->CreateTexture(desc); }
         catch (const std::exception& e)
         {
-            OutputDebugStringA((std::string("ERROR: EnvironmentSystem: the BRDF table could not be created: ") + e.what() + "\n").c_str());
+            Log::Error("Renderer", std::string("EnvironmentSystem: the BRDF table could not be created: ") + e.what());
             return false;
         }
         return m_BrdfLut != nullptr;

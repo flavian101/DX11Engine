@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "ModelPostProcessor.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/animation/AnimationEvaluator.h"
@@ -69,8 +70,8 @@ namespace DXEngine {
                 ++reordered;
         }
 
-        OutputDebugStringA(("ModelPostProcessor: vertex cache and fetch order improved for " +
-            std::to_string(reordered) + " of " + std::to_string(asset->meshes.size()) + " meshes\n").c_str());
+        Log::Trace("Import", "ModelPostProcessor: vertex cache and fetch order improved for " +
+            std::to_string(reordered) + " of " + std::to_string(asset->meshes.size()) + " meshes");
     }
 
     void ModelPostProcessor::GenerateLods(const std::shared_ptr<ModelAsset>& asset, const ModelLoadOptions& options)

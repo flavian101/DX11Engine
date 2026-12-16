@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "MeshProcessor.h"
 #include "resources/mesh/TangentMath.h"
 #include "scene/animation/AnimationController.h"
@@ -13,7 +14,7 @@ namespace DXEngine
 	{
 		if (!aiMesh || !scene)
 		{
-			OutputDebugStringA("MeshProcessor: Invalid aiMesh or scene\n");
+			Log::Warning("Import", "MeshProcessor: Invalid aiMesh or scene");
 			return nullptr;
 		}
 
@@ -69,8 +70,8 @@ namespace DXEngine
 		m_MeshesProcessed++;
 
 #ifdef DX_DEBUG
-		OutputDebugStringA(("MeshProcessor: Processed mesh '" + meshName +
-			"' - Skinned: " + (meshNeedsSkinning ? "Yes" : "No") + "\n").c_str());
+		Log::Trace("Import", "MeshProcessor: Processed mesh '" + meshName +
+			"' - Skinned: " + (meshNeedsSkinning ? "Yes" : "No"));
 #endif
 
 		return meshResource;
@@ -147,7 +148,7 @@ namespace DXEngine
 	{
 		if (!aiMesh->HasBones() || !skeleton)
 		{
-			OutputDebugStringA("MeshProcessor: Invalid aiMesh or skeleton for bone weights\n");
+			Log::Warning("Import", "MeshProcessor: Invalid aiMesh or skeleton for bone weights");
 			return;
 		}
 
@@ -165,8 +166,8 @@ namespace DXEngine
 
 			int skeletonBoneIndex = skeleton->GetBoneIndex(boneName);
 			if (skeletonBoneIndex < 0) {
-				OutputDebugStringA(("MeshProcessor: Bone not found in skeleton: " +
-					boneName + "\n").c_str());
+				Log::Warning("Import", "MeshProcessor: Bone not found in skeleton: " +
+					boneName);
 				continue;
 			}
 
@@ -223,9 +224,9 @@ namespace DXEngine
 		}
 
 		if (verticesWithoutWeights > 0) {
-			OutputDebugStringA(("MeshProcessor: Warning - " +
+			Log::Warning("Import", "MeshProcessor: Warning - " +
 				std::to_string(verticesWithoutWeights) +
-				" vertices have no bone weights\n").c_str());
+				" vertices have no bone weights");
 		}
 	}
 
@@ -290,7 +291,7 @@ namespace DXEngine
 		if (needsSkinning) {
 			layout.BlendData();
 #ifdef DX_DEBUG
-			OutputDebugStringA("MeshProcessor: Adding blend data to vertex layout\n");
+			Log::Trace("Import", "MeshProcessor: Adding blend data to vertex layout");
 #endif
 		}
 

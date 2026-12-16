@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "ImageLoader.h"
 #include "assets/AssetNames.h"
 #include "ImageMips.h"
@@ -13,7 +14,7 @@ namespace DXEngine
 {
     namespace
     {
-        void Log(const std::string& msg) { OutputDebugStringA(("[ImageLoader] " + msg + "\n").c_str()); }
+        void Say(const std::string& msg) { Log::Warning("Texture", msg); }      // (every message here is a texture that could not be read or made)
 
         // sRGB data is stored in an RGBA8_SRGB texture: the GPU then converts to linear when it samples (and filters in
         // linear). Everything else is plain RGBA8_UNORM.
@@ -27,12 +28,12 @@ namespace DXEngine
             try
             {
                 auto texture = device.CreateTexture(desc);
-                if (!texture) Log("device failed to create texture '" + desc.debugName + "'");
+                if (!texture) Say("device failed to create texture '" + desc.debugName + "'");
                 return texture;
             }
             catch (const std::exception& e)      // D3D11Texture reports failure by throwing
             {
-                Log("creating '" + desc.debugName + "' failed: " + e.what());
+                Say("creating '" + desc.debugName + "' failed: " + e.what());
                 return nullptr;
             }
         }
@@ -96,7 +97,7 @@ namespace DXEngine
     {
         if (!image.ok())
         {
-            Log(image.error.empty() ? "no image for '" + image.name + "'" : image.error);
+            Say(image.error.empty() ? "no image for '" + image.name + "'" : image.error);
             return nullptr;
         }
         if (!image.fromCache && !image.cookedFile.empty())
@@ -107,7 +108,7 @@ namespace DXEngine
                 TextureCache::CompressBC7(image, native);              // false: it stays RGBA8 (sides not multiples of 4)
             std::string error;
             if (!TextureCache::Write(image.cookedFile, image, &error))
-                Log(error);
+                Say(error);
         }
 
         RHI::TextureDesc desc;
@@ -142,7 +143,7 @@ namespace DXEngine
         ImageDecode::Image image = ImageDecode::DecodeMemory(data, sizeBytes, debugName, colorSpace);
         if (!image.ok())
         {
-            Log(image.error);
+            Say(image.error);
             return nullptr;
         }
         return CreateFromRGBA8(device, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), debugName, colorSpace, generateMipChain, maxSize);
@@ -157,7 +158,7 @@ namespace DXEngine
     {
         if (!rgba || width == 0 || height == 0)
         {
-            Log("invalid pixel data for '" + debugName + "'");
+            Say("invalid pixel data for '" + debugName + "'");
             return nullptr;
         }
         std::vector<uint8_t> pixels(rgba, rgba + static_cast<size_t>(width) * height * 4);
@@ -176,13 +177,13 @@ namespace DXEngine
             ImageDecode::Image face = ImageDecode::DecodeFile(facePaths[i], colorSpace);
             if (!face.ok())
             {
-                Log("cube face: " + face.error);
+                Say("cube face: " + face.error);
                 return nullptr;
             }
             if (i == 0) { width = face.width; height = face.height; pixels.reserve(static_cast<size_t>(width) * height * 4 * 6); }
             if (face.width != width || face.height != height)
             {
-                Log("cube face '" + facePaths[i] + "' has a different size than the first face");
+                Say("cube face '" + facePaths[i] + "' has a different size than the first face");
                 return nullptr;
             }
             pixels.insert(pixels.end(), face.rgba.begin(), face.rgba.end());

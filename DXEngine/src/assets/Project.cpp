@@ -1,0 +1,145 @@
+#include "dxpch.h"
+#include "Project.h"
+#include "serialization/Json.h"
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+namespace DXEngine
+{
+    namespace fs = std::filesystem;
+
+    namespace
+    {
+        std::string Lower(std::string s)
+        {
+            std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return s;
+        }
+
+        bool ReadText(const fs::path& file, std::string& text)
+        {
+            std::ifstream in(file, std::ios::binary);
+            if (!in) return false;
+            std::ostringstream s;
+            s << in.rdbuf();
+            text = s.str();
+            return true;
+        }
+
+        bool WriteText(const fs::path& file, const std::string& text)
+        {
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << text;
+            return static_cast<bool>(out);
+        }
+    }
+
+    namespace Project
+    {
+        std::optional<fs::path> FileIn(const fs::path& folder)
+        {
+            std::error_code ec;
+            if (!fs::is_directory(folder, ec)) return std::nullopt;
+            std::vector<fs::path> found;
+            for (const auto& entry : fs::directory_iterator(folder, ec))
+                if (entry.is_regular_file(ec) && Lower(entry.path().extension().string()) == kExtension)
+                    found.push_back(entry.path());
+            if (found.empty()) return std::nullopt;
+            std::sort(found.begin(), found.end());
+            return found.front();
+        }
+
+        bool IsProject(const fs::path& folder) { return FileIn(folder).has_value(); }
+
+        std::optional<fs::path> FolderOf(const fs::path& folderOrFile)
+        {
+            std::error_code ec;
+            const fs::path absolute = fs::absolute(folderOrFile, ec).lexically_normal();
+            if (ec) return std::nullopt;
+            if (fs::is_regular_file(absolute, ec))
+                return Lower(absolute.extension().string()) == kExtension ? std::optional<fs::path>(absolute.parent_path()) : std::nullopt;
+            fs::path folder = absolute;
+            if (!folder.has_filename()) folder = folder.parent_path();          // "a/b/" -> "a/b"
+            return IsProject(folder) ? std::optional<fs::path>(folder) : std::nullopt;
+        }
+
+        std::string ToJson(const ProjectInfo& info)
+        {
+            Json::Value o = Json::Value::MakeObject();
+            o.Set("format", kFormat).Set("version", kVersion).Set("name", info.name);
+            if (!info.startScene.empty()) o.Set("startScene", info.startScene);
+            return o.Dump(2) + "\n";
+        }
+
+        bool FromJson(const std::string& text, ProjectInfo& out, std::string* error)
+        {
+            const auto fail = [error](const std::string& why) { if (error) *error = why; return false; };
+            const Json::ParseResult parsed = Json::Parse(text);
+            if (!parsed.ok) return fail("not valid JSON: " + parsed.error);
+            const Json::Value& j = parsed.value;
+            if (!j.IsObject() || j["format"].AsString() != kFormat) return fail("not a DXEngine project file (the 'format' key is missing or different)");
+            const int version = j["version"].AsInt(0);
+            if (version < 1) return fail("the project file has no valid version");
+            if (version > kVersion) return fail("the project was made by a newer version of the engine (version " + std::to_string(version) + ")");
+            ProjectInfo info;
+            info.name = j["name"].AsString();
+            info.startScene = j["startScene"].AsString();
+            out = std::move(info);
+            return true;
+        }
+
+        Opened Open(const fs::path& folderOrFile)
+        {
+            Opened r;
+            const std::optional<fs::path> folder = FolderOf(folderOrFile);
+            if (!folder) { r.error = "'" + folderOrFile.generic_string() + "' is not a project (it has no " + kExtension + " file)"; return r; }
+            std::error_code ec;
+            const fs::path file = fs::is_regular_file(folderOrFile, ec) ? fs::absolute(folderOrFile, ec).lexically_normal() : *FileIn(*folder);
+            std::string text;
+            if (!ReadText(file, text)) { r.error = "'" + file.generic_string() + "' cannot be read"; return r; }
+            if (!FromJson(text, r.info, &r.error)) { r.error = file.filename().generic_string() + ": " + r.error; return r; }
+            if (r.info.name.empty()) r.info.name = file.stem().string();
+            r.folder = *folder;
+            r.file = file;
+            r.ok = true;
+            return r;
+        }
+
+        Opened Create(const fs::path& folder, const std::string& name)
+        {
+            Opened r;
+            std::error_code ec;
+            fs::path at = fs::absolute(folder, ec).lexically_normal();
+            if (!at.has_filename()) at = at.parent_path();
+            if (ec || at.empty()) { r.error = "no folder was given"; return r; }
+            if (fs::exists(at, ec) && !fs::is_directory(at, ec)) { r.error = "'" + at.generic_string() + "' is a file, not a folder"; return r; }
+            if (IsProject(at)) { r.error = "'" + at.generic_string() + "' is a project already"; return r; }
+
+            r.info.name = name.empty() ? at.filename().string() : name;
+            for (const char* sub : { "assets/scenes", "assets/models", "assets/textures" })
+                fs::create_directories(at / sub, ec);
+            if (!fs::is_directory(at / "assets", ec)) { r.error = "the folder '" + at.generic_string() + "' cannot be made"; return r; }
+
+            // a file name the name can be: what Windows refuses becomes '_'
+            std::string stem = r.info.name;
+            for (char& c : stem) if (std::string("<>:\"/\\|?*").find(c) != std::string::npos || static_cast<unsigned char>(c) < 32) c = '_';
+            if (stem.empty()) stem = "Project";
+            r.file = at / (stem + kExtension);
+            if (!WriteText(r.file, ToJson(r.info))) { r.error = "'" + r.file.generic_string() + "' cannot be written"; return r; }
+            if (!fs::exists(at / ".gitignore", ec))
+                WriteText(at / ".gitignore", "# made again by the engine and the editor\n.cache/\n.editor/\n");
+            r.folder = at;
+            r.ok = true;
+            return r;
+        }
+
+        bool Enter(const fs::path& folder)
+        {
+            std::error_code ec;
+            fs::current_path(folder, ec);
+            return !ec;
+        }
+    }
+}

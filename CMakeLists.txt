@@ -33,7 +33,11 @@ option(DXENGINE_USE_PCH "Use a precompiled header for the engine and the editor 
 
 # ---- folders that more than one target needs: they are named once, here -------------------------------------------------
 set(DXENGINE_SHADER_DIR         "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/assets/shaders")      # the HLSL every application ships
-set(DXENGINE_SAMPLE_ASSETS_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/Editor/assets")                # sample models and textures
+set(DXENGINE_ENGINE_ROOT        "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine")                     # the engine root of the source tree (EngineRoot)
+set(DXENGINE_CONTENT_DIR        "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/assets/content")      # what the engine itself names ("engine:..."): small
+# The sample project (models, textures and scenes: a folder with a .dxproject file) lives OUTSIDE the repository. Optional: when it is
+# set, the tests that load sample models use it; the editor opens any project with File > Open Project either way.
+set(DXENGINE_SAMPLES_DIR "" CACHE PATH "The sample project folder (outside the repository), for the tests that load its models")
 set(DXENGINE_PCH_HEADER         "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/src/dxpch.h")
 set(DXENGINE_RESOURCE_SCRIPT    "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/src/platform/windows/engine.rc")
 

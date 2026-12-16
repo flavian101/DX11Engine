@@ -1,0 +1,221 @@
+#pragma once
+// ============================================================================
+// ComponentSerialization: what a component's save and load functions (ComponentType::save / load, see ComponentRegistry.h) are
+// handed, and the small JSON helpers they share. SceneSerializer makes one context per save or load and walks the registry.
+//
+//   ComponentSaveContext   the asset bridge (names for meshes, materials, textures), the warnings, the entity being written,
+//                          and the scene's material table (a material that has no name is written once and referred to by index)
+//   ComponentLoadContext   the bridge again, with caches: entities that shared a mesh, a material or a model when they were saved
+//                          share it again, and a name that failed is not tried (or reported) twice
+//
+// Warnings are sentences that name the entity (ctx.who: "'Lamp' (3f2a...)"): what could not be written or read, and what was
+// done instead. Loading is best effort: a value that is wrong keeps the default or is clamped, with a warning.
+// ============================================================================
+#include "scene/SceneSerializer.h"
+#include "serialization/Json.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace DXEngine
+{
+    class Mesh;
+    class Material;
+    class ModelAsset;
+
+    struct ComponentSaveContext
+    {
+        IAssetBridge& bridge;
+        std::vector<std::string>& warnings;
+        std::string who;                                              // the entity being written, for warnings
+
+        // The scene's material table: materials without a name of their own are written once each, entities point at them.
+        std::vector<std::shared_ptr<Material>> inlineMaterials;
+        std::unordered_map<const Material*, int> inlineIndex;
+        // Terrain materials derived from a terrain's layers (TerrainLayers::SyncMaterial): their layer colours, tile sizes and
+        // layer images are in the terrain's "layers", so they are not written a second time.
+        std::unordered_set<const Material*> fromLayers;
+
+        ComponentSaveContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
+
+        void Warn(std::string text) { warnings.push_back(std::move(text)); }
+
+        // The index of 'm' in the material table (a material used twice is written once).
+        int InlineMaterial(const std::shared_ptr<Material>& m)
+        {
+            const auto it = inlineIndex.find(m.get());
+            if (it != inlineIndex.end()) return it->second;
+            const int index = static_cast<int>(inlineMaterials.size());
+            inlineMaterials.push_back(m);
+            inlineIndex.emplace(m.get(), index);
+            return index;
+        }
+    };
+
+    struct ComponentLoadContext
+    {
+        IAssetBridge& bridge;
+        std::vector<std::string>& warnings;
+        std::string who;                                              // the entity being read, for warnings
+        std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
+
+        ComponentLoadContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
+
+        void Warn(std::string text) { warnings.push_back(std::move(text)); }
+
+        std::shared_ptr<Mesh> ResolveMesh(const std::string& name)
+        {
+            return Cached(m_Meshes, name, [&](const std::string& n) { return bridge.ResolveMesh(n); });
+        }
+        std::shared_ptr<Material> ResolveMaterial(const std::string& name)
+        {
+            return Cached(m_Materials, name, [&](const std::string& n) { return bridge.ResolveMaterial(n); });
+        }
+        std::shared_ptr<ModelAsset> ResolveModel(const std::string& name)
+        {
+            return Cached(m_Models, name, [&](const std::string& n) { return bridge.ResolveModel(n); });
+        }
+
+    private:
+        // name -> what it resolved to (null: it failed, and is not tried again)
+        template<class T> using Cache = std::unordered_map<std::string, std::shared_ptr<T>>;
+
+        template<class T, class F>
+        static std::shared_ptr<T> Cached(Cache<T>& cache, const std::string& name, F&& resolve)
+        {
+            if (const auto it = cache.find(name); it != cache.end()) return it->second;
+            std::shared_ptr<T> r = resolve(name);
+            cache.emplace(name, r);
+            return r;
+        }
+
+        Cache<Mesh>       m_Meshes;
+        Cache<Material>   m_Materials;
+        Cache<ModelAsset> m_Models;
+    };
+
+    // ---- JSON helpers for component (and material) save / load functions
+    namespace SceneJson
+    {
+        using Json::Value;
+
+        // The name an entity has in warnings: 'Lamp' (3f2a...)
+        inline std::string Describe(const std::string& name, const std::string& id) { return "'" + name + "' (" + id + ")"; }
+
+        // ---- enumerators by name
+        template<class E> struct EnumName { E value; const char* name; };
+
+        template<class E, size_t N>
+        const char* NameOf(const EnumName<E> (&table)[N], E value)
+        {
+            for (const auto& row : table) if (row.value == value) return row.name;
+            return table[0].name;
+        }
+        template<class E, size_t N>
+        bool ParseEnum(const EnumName<E> (&table)[N], const std::string& text, E& out)
+        {
+            for (const auto& row : table) if (text == row.name) { out = row.value; return true; }
+            return false;
+        }
+
+        // ---- numbers
+        inline Value Floats(const float* v, size_t n)
+        {
+            Value a = Value::MakeArray();
+            for (size_t i = 0; i < n; ++i) a.Push(v[i]);
+            return a;
+        }
+
+        // Reads exactly n finite numbers. False (and 'out' untouched) for anything else: a repaired value is a decision the caller
+        // makes, a half-read vector is never handed out.
+        inline bool ReadFloats(const Value& v, float* out, size_t n)
+        {
+            if (!v.IsArray() || v.Size() != n || n > 16) return false;
+            float tmp[16];
+            for (size_t i = 0; i < n; ++i)
+            {
+                if (!v.At(i).IsNumber() || !std::isfinite(v.At(i).AsNumber())) return false;
+                tmp[i] = v.At(i).AsFloat();
+            }
+            for (size_t i = 0; i < n; ++i) out[i] = tmp[i];
+            return true;
+        }
+
+        inline bool ReadFloat(const Value& v, float& out)
+        {
+            if (!v.IsNumber() || !std::isfinite(v.AsNumber())) return false;
+            out = v.AsFloat();
+            return true;
+        }
+
+        // from[key] into 'dst' when it is there: not a number keeps the default, out of [lowest, highest] is clamped; both with a
+        // warning that names the entity and 'what' ("camera 'fov' is out of range, clamped").
+        inline void ReadClamped(ComponentLoadContext& ctx, const Value& from, const char* what, const char* key, float& dst, float lowest, float highest)
+        {
+            if (!from.Has(key)) return;
+            float v = dst;
+            if (!ReadFloat(from[key], v)) { ctx.Warn(ctx.who + ": " + what + " '" + key + "' is not a number, kept the default"); return; }
+            const float clamped = std::clamp(v, lowest, highest);
+            if (clamped != v) ctx.Warn(ctx.who + ": " + what + " '" + key + "' is out of range, clamped");
+            dst = clamped;
+        }
+
+        // A float member with its file key and its range: each number written once, for saving and loading.
+        template<class T> struct NumberField { const char* key; float T::* field; float lowest, highest; };
+
+        // ---- 64-bit ids (a double keeps 53 bits) and binary blobs
+        inline std::string Hex(uint64_t v)
+        {
+            char text[24];
+            std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(v));
+            return text;
+        }
+
+        inline constexpr const char* kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+        inline std::string ToBase64(const void* data, size_t bytes)
+        {
+            const unsigned char* p = static_cast<const unsigned char*>(data);
+            std::string out;
+            out.reserve((bytes + 2) / 3 * 4);
+            for (size_t i = 0; i < bytes; i += 3)
+            {
+                const uint32_t three = static_cast<uint32_t>(p[i]) << 16 | (i + 1 < bytes ? static_cast<uint32_t>(p[i + 1]) << 8 : 0u)
+                                     | (i + 2 < bytes ? static_cast<uint32_t>(p[i + 2]) : 0u);
+                out += kBase64[three >> 18 & 63];
+                out += kBase64[three >> 12 & 63];
+                out += i + 1 < bytes ? kBase64[three >> 6 & 63] : '=';
+                out += i + 2 < bytes ? kBase64[three & 63] : '=';
+            }
+            return out;
+        }
+
+        // The 4-byte values of a base64 text; empty when it is not one.
+        template<class T> std::vector<T> FromBase64(const std::string& text)
+        {
+            static_assert(sizeof(T) == 4);
+            std::vector<unsigned char> bytes;
+            bytes.reserve(text.size() / 4 * 3);
+            uint32_t held = 0;
+            int bits = 0;
+            for (const char c : text)
+            {
+                if (c == '=') break;
+                const char* at = std::strchr(kBase64, c);
+                if (!at || !c) return {};
+                held = held << 6 | static_cast<uint32_t>(at - kBase64);
+                if ((bits += 6) >= 8) bytes.push_back(static_cast<unsigned char>(held >> (bits -= 8)));
+            }
+            std::vector<T> out(bytes.size() / 4);
+            if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * 4);
+            return out;
+        }
+    }
+}

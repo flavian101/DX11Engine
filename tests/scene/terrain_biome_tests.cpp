@@ -1,6 +1,8 @@
 // Biome presets: a named set of layers (colours, tile sizes, images) and their rules, put on a terrain in one step. Hand painting is kept
 // unless it is asked to go, and everything is saved with the scene. No GPU.
+#include "assets/AssetNames.h"
 #include "assets/EngineAssetBridge.h"
+#include "assets/EngineRoot.h"
 #include "resources/material/Material.h"
 #include "scene/Components.h"
 #include "scene/terrain/Heightfield.h"
@@ -82,9 +84,14 @@ static void TestThePresets()
             CHECK(layer.name && layer.name[0]);
             CHECK(layer.r >= 0.0f && layer.r <= 1.0f && layer.g >= 0.0f && layer.g <= 1.0f && layer.b >= 0.0f && layer.b <= 1.0f);
             CHECK(layer.tile >= 0.1f);
-            // an image a preset names is one the project has (without it the layer would quietly be its flat colour)
-            for (const char* path : { layer.albedo, layer.normal })
-                if (path) CHECK(std::filesystem::exists(std::filesystem::path(DX_ASSETS_DIR).parent_path() / path));
+            // an image a preset names is one of the engine's own ("engine:content/..."), and the engine has it (without it the layer would
+            // quietly be its flat colour, in every project)
+            for (const char* name : { layer.albedo, layer.normal })
+                if (name)
+                {
+                    CHECK(AssetNames::IsEngineName(name));
+                    CHECK(std::filesystem::exists(AssetNames::FromStoredPath(name, "")));
+                }
         }
         const TerrainLayerRules rules = TerrainBiomes::Rules(biome, -5.0f, 60.0f);
         CHECK(!rules[0].enabled && !rules[1].enabled);                      // the ground itself, and the one kept for painting
@@ -286,6 +293,9 @@ static void TestJoinedTerrainsShareTheirBands()
 
 int main()
 {
+#ifdef DX_ENGINE_ROOT
+    EngineRoot::Set(DX_ENGINE_ROOT);                         // the engine's source folder: it has assets/shaders and assets/content
+#endif
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "biomes: the presets",                        TestThePresets },
         { "biomes: layers and rules in one call",       TestApplyingPutsOnTheLayersAndTheRules },

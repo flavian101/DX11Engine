@@ -23,6 +23,7 @@ target_link_libraries(DXEngineEditor
       ImGui
       ImGuizmo
       comdlg32
+      shell32         # CommandLineToArgvW (ProjectStartup)
 )
 
 dx_enable_pch(DXEngineEditor)
@@ -42,11 +43,12 @@ add_executable(Editor
 target_link_libraries(Editor PRIVATE DXEngineEditor)
 add_dependencies(Editor Game)          # Build Game needs a current Game.exe
 dx_embed_windows_resources(Editor)
+dx_windows_application(Editor)         # no console window: the Console panel and the log file have the messages
 
-# Copy what the editor needs next to the executable (multi-config safe): the engine's shaders and the sample assets (hundreds
-# of MB of textures and models). The engine finds them from there: see dx_stage_directory.
-dx_stage_directory(Editor "${DXENGINE_SHADER_DIR}"        assets/shaders)
-dx_stage_directory(Editor "${DXENGINE_SAMPLE_ASSETS_DIR}" assets)
+# Copy what the engine needs next to the executable (multi-config safe): its shaders and its own content, a few MB. That makes the
+# exe's folder the engine root (EngineRoot). A game's content is in a PROJECT, a folder of its own that the editor opens (ProjectStartup).
+dx_stage_directory(Editor "${DXENGINE_SHADER_DIR}"  assets/shaders)
+dx_stage_directory(Editor "${DXENGINE_CONTENT_DIR}" assets/content)
 
 set_target_properties(Editor PROPERTIES
     FOLDER "Editor"

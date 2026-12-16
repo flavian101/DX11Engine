@@ -1,6 +1,7 @@
 #include "DXEngine.h"
 #include "EditorLayer.h"
 #include "editor/ImGuiLayer.h"
+#include "editor/ProjectStartup.h"
 
 #include "app/Main.h"
 
@@ -103,5 +104,7 @@ private:
 
 DXEngine::Application* DXEngine::CreateApplication()
 {
+	// the project first: the texture cache, the log file and the window layout the application makes next are the project's
+	DXEngine::ProjectStartup::EnterAtStartup();
 	return new EditorApp();
 }

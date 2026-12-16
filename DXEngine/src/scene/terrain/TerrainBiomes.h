@@ -22,7 +22,7 @@ namespace DXEngine
         const char* name;
         float r, g, b;                       // the flat colour, LINEAR
         float tile;                          // metres of ground per repeat of its texture
-        const char* albedo = nullptr;        // image files relative to the project folder; null (or a missing file) = the flat colour
+        const char* albedo = nullptr;        // stored names (AssetNames): the engine's own content, "engine:content/terrain/..."; null (or a missing file) = the flat colour
         const char* normal = nullptr;
 
         // ---- where the ground itself asks for this layer (never read for the first layer)

@@ -2,6 +2,7 @@
 #include "EditorPrefs.h"
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -86,6 +87,9 @@ namespace DXEngine
 
     void SaveEditorPrefs(const EditorPrefs& prefs, const char* path)
     {
+        std::error_code ec;
+        if (const std::filesystem::path folder = std::filesystem::path(path).parent_path(); !folder.empty())
+            std::filesystem::create_directories(folder, ec);
         std::ofstream file(path, std::ios::trunc);
         if (file) file << FormatEditorPrefs(prefs);
     }

@@ -1,4 +1,6 @@
 #include "dxpch.h"
+#include "core/Log.h"
+#include "assets/EngineRoot.h"
 #include "ShaderCache.h"
 #include <filesystem>
 #include <fstream>
@@ -41,6 +43,14 @@ namespace DXEngine
 		}
 		m_Config = config;
 		m_Stats.Reset();
+
+		// A relative folder ("assets/shaders/", the default) is the engine's: under the engine root, not the working directory (which
+		// is the project in the editor).
+		if (!m_Config.shaderDirectory.empty() && std::filesystem::path(m_Config.shaderDirectory).is_relative())
+		{
+			m_Config.shaderDirectory = (EngineRoot::Get() / m_Config.shaderDirectory).generic_string();
+			if (m_Config.shaderDirectory.back() != '/') m_Config.shaderDirectory += '/';
+		}
 
 		//Verify shader directry exists
 		if (!std::filesystem::exists(m_Config.shaderDirectory)) {
@@ -744,7 +754,7 @@ namespace DXEngine
 		m_FailedFallbacks.clear();
 
 		UpdateFileTimestamp(path);
-		LogInfo("Reloaded shader " + path + ": " + std::to_string(rebuilt) + " rebuilt" + (failed ? ", " + std::to_string(failed) + " failed (the old program stays)" : std::string()));
+		Log::Info("Shader", "Reloaded " + path + ": " + std::to_string(rebuilt) + " rebuilt" + (failed ? ", " + std::to_string(failed) + " failed (the old program stays)" : std::string()));
 	}
 
 	void ShaderCache::ReloadAllShaders() {
@@ -780,7 +790,7 @@ namespace DXEngine
 			UpdateFileTimestamp(path);
 		}
 
-		LogInfo("Reloaded all shader variants (" + std::to_string(rebuilt) + " rebuilt" + (failed ? ", " + std::to_string(failed) + " failed (the old program stays)" : std::string()) + ")");
+		Log::Info("Shader", "Reloaded all shader variants (" + std::to_string(rebuilt) + " rebuilt" + (failed ? ", " + std::to_string(failed) + " failed (the old program stays)" : std::string()) + ")");
 	}
 
 	void ShaderCache::CheckForFileChanges() {
@@ -979,15 +989,15 @@ namespace DXEngine
 	}
 
 	void ShaderCache::LogError(const std::string& message) {
-		OutputDebugStringA(("[ShaderCache ERROR] " + message + "\n").c_str());
+		Log::Error("Shader", message);
 	}
 
 	void ShaderCache::LogWarning(const std::string& message) {
-		OutputDebugStringA(("[ShaderCache WARNING] " + message + "\n").c_str());
+		Log::Warning("Shader", message);
 	}
 
 	void ShaderCache::LogInfo(const std::string& message) {
-		OutputDebugStringA(("[ShaderCache INFO] " + message + "\n").c_str());
+		Log::Trace("Shader", message);         // the cache at work: detail (a reload says so with Log::Info)
 	}
 
 	namespace ShaderUtils {

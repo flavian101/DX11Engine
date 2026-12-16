@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "RenderGraph.h"
 #include "GpuProfiler.h"
 #include "RenderPass.h"
@@ -7,7 +8,13 @@
 
 namespace DXEngine
 {
-    static void Log(const std::string& msg) { OutputDebugStringA((msg + "\n").c_str()); }
+    // "ERROR: ..." / "WARNING: ..." / anything else is detail
+    static void Say(const std::string& msg)
+    {
+        if (msg.rfind("ERROR: ", 0) == 0)        Log::Error("Renderer", msg.substr(7));
+        else if (msg.rfind("WARNING: ", 0) == 0) Log::Warning("Renderer", msg.substr(9));
+        else                                     Log::Trace("Renderer", msg);
+    }
 
     int RenderGraph::FindIndex(const std::string& name) const
     {
@@ -20,7 +27,7 @@ namespace DXEngine
     {
         if (!pass || FindIndex(name) >= 0)
         {
-            Log("WARNING: RenderGraph::AddPass - null pass or duplicate name: " + name);
+            Say("WARNING: RenderGraph::AddPass - null pass or duplicate name: " + name);
             return false;
         }
         m_Nodes.push_back({ name, std::move(pass), {} });
@@ -31,7 +38,7 @@ namespace DXEngine
     RenderGraph& RenderGraph::DependsOn(const std::string& passName, const std::string& mustRunBefore)
     {
         const int i = FindIndex(passName);
-        if (i < 0) { Log("WARNING: RenderGraph::DependsOn - unknown pass: " + passName); return *this; }
+        if (i < 0) { Say("WARNING: RenderGraph::DependsOn - unknown pass: " + passName); return *this; }
         m_Nodes[i].runAfter.push_back(mustRunBefore);
         m_Compiled = false;
         return *this;
@@ -59,7 +66,7 @@ namespace DXEngine
             for (const auto& dep : n.runAfter)
                 if (FindIndex(dep) < 0)
                 {
-                    Log("ERROR: RenderGraph::Compile - '" + n.name + "' depends on unknown pass '" + dep + "'");
+                    Say("ERROR: RenderGraph::Compile - '" + n.name + "' depends on unknown pass '" + dep + "'");
                     return false;
                 }
 
@@ -90,27 +97,27 @@ namespace DXEngine
             }
             if (!progressed)
             {
-                Log("ERROR: RenderGraph::Compile - cycle in pass dependencies");
+                Say("ERROR: RenderGraph::Compile - cycle in pass dependencies");
                 m_Order.clear();
                 return false;
             }
         }
 
         m_Compiled = true;
-        Log("RenderGraph compiled:\n" + GetDebugInfo());
+        Say("RenderGraph compiled:\n" + GetDebugInfo());
         return true;
     }
 
     bool RenderGraph::Initialize(FrameContext& ctx)
     {
-        if (!m_Compiled) { Log("ERROR: RenderGraph::Initialize - call Compile() first"); return false; }
+        if (!m_Compiled) { Say("ERROR: RenderGraph::Initialize - call Compile() first"); return false; }
 
         for (size_t idx : m_Order)
         {
             auto& n = m_Nodes[idx];
             if (!n.pass->Initialize(ctx))
             {
-                Log("ERROR: pass failed to initialize: " + n.name);
+                Say("ERROR: pass failed to initialize: " + n.name);
                 return false;
             }
         }

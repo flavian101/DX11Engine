@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "MaterialProcessor.h"
 #include "assets/model/TextureSearch.h"
 #include "resources/material/Material.h"
@@ -30,7 +31,7 @@ namespace DXEngine
 	{
 		if (!aiMaterial)
 		{
-			OutputDebugStringA("MaterialProcessor: Null aiMaterial\n");
+			Log::Warning("Import", "MaterialProcessor: Null aiMaterial");
 			return nullptr;
 		}
 
@@ -57,8 +58,8 @@ namespace DXEngine
 		m_MaterialsProcessed++;
 
 #ifdef DX_DEBUG
-		OutputDebugStringA(("MaterialProcessor: Processed material '" + name +
-			"' (Model: " + ShadingModels::Name(model) + ")\n").c_str());
+		Log::Trace("Import", "MaterialProcessor: Processed material '" + name +
+			"' (Model: " + ShadingModels::Name(model) + ")");
 #endif
 
 		return material;
@@ -68,7 +69,7 @@ namespace DXEngine
 	{
 		if (!material)
 		{
-			OutputDebugStringA("MaterialProcessor: aiMaterial is null\n");
+			Log::Warning("Import", "MaterialProcessor: aiMaterial is null");
 			return ShadingModel::Unlit;
 		}
 
@@ -290,7 +291,7 @@ namespace DXEngine
 		// the one rule, shared with File > Build Game (which copies what this will look for)
 		const std::string found = TextureSearch::Resolve(texturePath, modelDirectory);
 		if (found.empty())
-			OutputDebugStringA(("MaterialProcessor: could not find the texture '" + texturePath + "'\n").c_str());
+			Log::Warning("Import", "MaterialProcessor: could not find the texture '" + texturePath + "'");
 		return found;
 	}
 }

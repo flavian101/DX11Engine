@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "SkeletonProcessor.h"
 #include "scene/animation/AnimationController.h"
 #include "scene/animation/AnimationClip.h"
@@ -9,7 +10,7 @@ namespace DXEngine
 	{
 		if (!mesh || !mesh->HasBones() || !scene)
 		{
-			OutputDebugStringA("SkeletonProcessor: Empty aiScene or emtpy aiMesh");
+			Log::Warning("Import", "SkeletonProcessor: Empty aiScene or emtpy aiMesh");
 			return nullptr;
 		}
 
@@ -49,14 +50,14 @@ namespace DXEngine
 	    // ========================================================================
 		if (!ValidateSkeleton(skeleton))
 		{
-			OutputDebugStringA("SkeletonProcessor: Skeleton validation failed\n");
+			Log::Warning("Import", "SkeletonProcessor: Skeleton validation failed");
 			return nullptr;
 		}
 
 		m_BonesProcessed += static_cast<uint32_t>(skeleton->GetBoneCount());
 
-		OutputDebugStringA(("SkeletonProcessor: Created skeleton with " +
-			std::to_string(skeleton->GetBoneCount()) + " bones\n").c_str());
+		Log::Trace("Import", "SkeletonProcessor: Created skeleton with " +
+			std::to_string(skeleton->GetBoneCount()) + " bones");
 
 		return skeleton;
 	}
@@ -64,7 +65,7 @@ namespace DXEngine
 	{
 		if (!node || !skeleton)
 		{
-			OutputDebugStringA("SkeletonProcessor: null node or skeleton");
+			Log::Warning("Import", "SkeletonProcessor: null node or skeleton");
 			return;
 		}
 
@@ -102,9 +103,9 @@ namespace DXEngine
 			parentIndex = currentBoneIndex;
 
 #ifdef DX_DEBUG
-			OutputDebugStringA(("  Bone: " + nodeName +
+			Log::Trace("Import", "  Bone: " + nodeName +
 				" (Index: " + std::to_string(currentBoneIndex) +
-				", Parent: " + std::to_string(bone.ParentIndex) + ")\n").c_str());
+				", Parent: " + std::to_string(bone.ParentIndex) + ")");
 #endif
 		}
 
@@ -118,18 +119,18 @@ namespace DXEngine
 	{
 		if (!skeleton)
 		{
-			OutputDebugStringA("ValidateSkeleton: skeleton is NULL\n");
+			Log::Warning("Import", "ValidateSkeleton: skeleton is NULL");
 			return false;
 		}
 
 		if (skeleton->GetBoneCount() == 0)
 		{
-			OutputDebugStringA("ValidateSkeleton: skeleton has 0 bones\n");
+			Log::Warning("Import", "ValidateSkeleton: skeleton has 0 bones");
 			return false;
 		}
 
-		OutputDebugStringA(("Validating skeleton with " +
-			std::to_string(skeleton->GetBoneCount()) + " bones...\n").c_str());
+		Log::Trace("Import", "Validating skeleton with " +
+			std::to_string(skeleton->GetBoneCount()) + " bones...");
 
 		// Check for circular dependencies
 		std::vector<bool> visited(skeleton->GetBoneCount(), false);
@@ -141,8 +142,8 @@ namespace DXEngine
 
 			if (!ValidateBoneHierarchy(skeleton, i, visited))
 			{
-				OutputDebugStringA(("ValidateSkeleton: Invalid hierarchy at bone " +
-					std::to_string(i) + " (" + skeleton->GetBone(i).Name + ")\n").c_str());
+				Log::Warning("Import", "ValidateSkeleton: Invalid hierarchy at bone " +
+					std::to_string(i) + " (" + skeleton->GetBone(i).Name + ")");
 				return false;
 			}
 		}
@@ -156,24 +157,24 @@ namespace DXEngine
 			{
 				rootCount++;
 #ifdef DX_DEBUG
-				OutputDebugStringA(("  Root bone found: " + bone.Name + "\n").c_str());
+				Log::Trace("Import", "  Root bone found: " + bone.Name);
 #endif
 			}
 		}
 
 		if (rootCount == 0)
 		{
-			OutputDebugStringA("ValidateSkeleton: No root bone found\n");
+			Log::Warning("Import", "ValidateSkeleton: No root bone found");
 			return false;
 		}
 
 		if (rootCount > 1)
 		{
-			OutputDebugStringA(("ValidateSkeleton: Multiple root bones found (" +
-				std::to_string(rootCount) + ") - this is acceptable\n").c_str());
+			Log::Warning("Import", "ValidateSkeleton: Multiple root bones found (" +
+				std::to_string(rootCount) + ") - this is acceptable");
 		}
 
-		OutputDebugStringA("Skeleton validation passed\n");
+		Log::Trace("Import", "Skeleton validation passed");
 		return true;
 	}
 	bool SkeletonProcessor::ValidateBoneHierarchy(std::shared_ptr<Skeleton> skeleton, int boneIndex, std::vector<bool>& visited) const
@@ -185,9 +186,9 @@ namespace DXEngine
 		// Circular dependency check
 		if (visited[boneIndex])
 		{
-			OutputDebugStringA(("Circular dependency detected at bone " +
+			Log::Warning("Import", "Circular dependency detected at bone " +
 				std::to_string(boneIndex) + " (" +
-				skeleton->GetBone(boneIndex).Name + ")\n").c_str());
+				skeleton->GetBone(boneIndex).Name + ")");
 			return false;
 		}
 
@@ -200,9 +201,9 @@ namespace DXEngine
 		{
 			if (bone.ParentIndex >= static_cast<int>(skeleton->GetBoneCount()))
 			{
-				OutputDebugStringA(("Invalid parent index " +
+				Log::Warning("Import", "Invalid parent index " +
 					std::to_string(bone.ParentIndex) + " for bone " +
-					std::to_string(boneIndex) + " (" + bone.Name + ")\n").c_str());
+					std::to_string(boneIndex) + " (" + bone.Name + ")");
 				return false;
 			}
 

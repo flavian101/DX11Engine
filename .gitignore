@@ -387,3 +387,6 @@ CMakeCache.txt
 CMakeUserPresets.json
 .cache/
 /restructure.py
+
+# Sample models and textures are a project of their own now, outside the repository (DXENGINE_SAMPLES_DIR, docs/ROADMAP.md C6)
+Editor/assets/

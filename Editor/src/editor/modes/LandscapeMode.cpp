@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/modes/LandscapeMode.h"
+#include "assets/AssetNames.h"
 #include "editor/EditorTheme.h"
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
@@ -53,10 +54,12 @@ namespace DXEngine
             return ImVec4(ToDisplay(layer.color.x), ToDisplay(layer.color.y), ToDisplay(layer.color.z), 1.0f);
         }
 
-        // The image files a biome preset names, relative to the project folder; one that is not there leaves the flat colour.
-        std::shared_ptr<RHI::ITexture> LoadPresetImage(const std::shared_ptr<RHI::IGraphicsDevice>& device, const char* path, TextureSlot slot)
+        // The image a biome preset names (a stored name: "engine:content/terrain/grass.jpg" is the engine's own); one that is not there
+        // leaves the flat colour.
+        std::shared_ptr<RHI::ITexture> LoadPresetImage(const std::shared_ptr<RHI::IGraphicsDevice>& device, const char* name, TextureSlot slot)
         {
             std::error_code ec;
+            const std::string path = AssetNames::FromStoredPath(name, std::filesystem::current_path(ec).generic_string());
             if (!device || !std::filesystem::exists(path, ec)) return nullptr;
             return ImageLoader::LoadForSlot(*device, path, slot);
         }

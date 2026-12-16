@@ -2,6 +2,7 @@
 #include "EditorViews.h"
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -56,6 +57,9 @@ namespace DXEngine
 
     void EditorViews::Save(const char* path) const
     {
+        std::error_code ec;
+        if (const std::filesystem::path folder = std::filesystem::path(path).parent_path(); !folder.empty())
+            std::filesystem::create_directories(folder, ec);
         std::ofstream file(path, std::ios::trunc);
         if (file) file << Format();
     }

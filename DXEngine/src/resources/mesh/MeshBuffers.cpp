@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "MeshBuffers.h"
 
 namespace DXEngine
@@ -62,7 +63,7 @@ namespace DXEngine
             // mesh was then drawn with DrawIndexed and no index buffer)
             if (!CreateIndexBuffer(device, indexData, resource.GetName()))
             {
-                OutputDebugStringA(("ERROR: MeshBuffers: index buffer creation failed for " + resource.GetName() + "\n").c_str());
+                Log::Error("Mesh", "MeshBuffers: index buffer creation failed for " + resource.GetName());
                 return false;
             }
         }
@@ -75,7 +76,7 @@ namespace DXEngine
     {
         if (!device)
         {
-            OutputDebugStringA("ERROR: Device is null\n");
+            Log::Error("Mesh", "Device is null");
             return false;
         }
 
@@ -130,12 +131,12 @@ namespace DXEngine
     void MeshBuffers::BindVertexBuffers(RHI::ICommandBuffer* cmd, uint32_t startSlot) const
     {
         if (!cmd) {
-            OutputDebugStringA("ERROR: MeshBuffers::BindVertexBuffers - cmd is null\n");
+            Log::Error("Mesh", "MeshBuffers::BindVertexBuffers - cmd is null");
             return;
         }
 
         if (m_VertexBuffers.empty()) {
-            OutputDebugStringA("WARNING: MeshBuffers::BindVertexBuffers - No vertex buffers to bind\n");
+            Log::Warning("Mesh", "MeshBuffers::BindVertexBuffers - No vertex buffers to bind");
             return;
         }
 
@@ -143,14 +144,14 @@ namespace DXEngine
         {
             // CRITICAL: Check buffer validity before use
             if (!data.buffer) {
-                OutputDebugStringA(("ERROR: MeshBuffers - Null buffer at slot " +
-                    std::to_string(slot) + "\n").c_str());
+                Log::Error("Mesh", "MeshBuffers - Null buffer at slot " +
+                    std::to_string(slot));
                 continue;
             }
 
             if (!data.buffer->IsValid()) {
-                OutputDebugStringA(("ERROR: MeshBuffers - Invalid buffer at slot " +
-                    std::to_string(slot) + "\n").c_str());
+                Log::Error("Mesh", "MeshBuffers - Invalid buffer at slot " +
+                    std::to_string(slot));
                 continue;
             }
 
@@ -164,7 +165,7 @@ namespace DXEngine
             return;
 
         if (!cmd) {
-            OutputDebugStringA("ERROR: MeshBuffers::BindIndexBuffer - cmd is null\n");
+            Log::Error("Mesh", "MeshBuffers::BindIndexBuffer - cmd is null");
             return;
         }
 
@@ -174,7 +175,7 @@ namespace DXEngine
         }
 
         if (!m_IndexBuffer->IsValid()) {
-            OutputDebugStringA("ERROR: MeshBuffers::BindIndexBuffer -Index buffer invalid\n");
+            Log::Error("Mesh", "MeshBuffers::BindIndexBuffer -Index buffer invalid");
             return;
         }
 

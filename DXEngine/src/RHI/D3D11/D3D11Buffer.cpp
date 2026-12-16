@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11Buffer.h"
 
 
@@ -58,7 +59,7 @@ namespace DXEngine::RHI
 		const std::string problem = ValidateBufferDesc(desc);
 		if (!problem.empty())
 		{
-			OutputDebugStringA(("D3D11Buffer: " + problem + "\n").c_str());
+			Log::Error("RHI", "D3D11Buffer: " + problem);
 			throw std::runtime_error("Invalid buffer description: " + problem);
 		}
 
@@ -133,20 +134,20 @@ namespace DXEngine::RHI
 	{
 		if (!data || !m_Buffer)
 		{
-			OutputDebugStringA("D3D11Buffer: The buffer or data is null");
+			Log::Warning("RHI", "D3D11Buffer: The buffer or data is null");
 			return false;
 		}
 
 		// A write past the end would be a heap overflow on the Map path (memcpy) and an invalid box otherwise.
 		if (offset > m_ByteWidth || size > m_ByteWidth - offset)
 		{
-			OutputDebugStringA("D3D11Buffer::Update: the range is outside the buffer\n");
+			Log::Warning("RHI", "D3D11Buffer::Update: the range is outside the buffer");
 			return false;
 		}
 
 		if (m_D3DUsage == D3D11_USAGE_IMMUTABLE)
 		{
-			OutputDebugStringA("D3D11Buffer::Update: a Static buffer cannot be updated\n");
+			Log::Warning("RHI", "D3D11Buffer::Update: a Static buffer cannot be updated");
 			return false;
 		}
 
@@ -227,13 +228,13 @@ namespace DXEngine::RHI
 		// only CPU-writable (dynamic / stream) buffers can be mapped
 		if (m_D3DUsage != D3D11_USAGE_DYNAMIC)
 		{
-			OutputDebugStringA("D3D11Buffer::MapRange: only dynamic buffers can be mapped\n");
+			Log::Warning("RHI", "D3D11Buffer::MapRange: only dynamic buffers can be mapped");
 			return nullptr;
 		}
 
 		if (size == 0 || offset > m_ByteWidth || size > m_ByteWidth - offset)
 		{
-			OutputDebugStringA("D3D11Buffer::MapRange: range is outside the buffer\n");
+			Log::Warning("RHI", "D3D11Buffer::MapRange: range is outside the buffer");
 			return nullptr;
 		}
 

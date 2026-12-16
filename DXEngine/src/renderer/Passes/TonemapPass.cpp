@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "TonemapPass.h"
 #include "../Cache/ResourceCache.h"
 #include "../ShaderCache.h"
@@ -32,8 +33,8 @@ namespace DXEngine
             if (!reported)
             {
                 reported = true;
-                OutputDebugStringA(program ? "ERROR: TonemapPass: the fullscreen pipeline could not be created (see the lines above)\n"
-                                           : "ERROR: TonemapPass: Tonemap.ps.hlsl / Fullscreen.vs.hlsl did not compile or could not be read (see the shader errors)\n");
+                Log::Error("Renderer", program ? "TonemapPass: the fullscreen pipeline could not be created (see the lines above)"
+                                                     : "TonemapPass: Tonemap.ps.hlsl / Fullscreen.vs.hlsl did not compile or could not be read (see the shader errors)");
             }
             return;
         }

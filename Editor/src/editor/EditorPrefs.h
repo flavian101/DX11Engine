@@ -5,7 +5,7 @@ namespace DXEngine
 {
     // ==================================================================
     // EditorPrefs: the few settings that outlive a run (not the window layout: ImGui keeps that in editor_layout_v3.ini).
-    // Stored as "key=value" lines in editor_prefs.ini next to the executable. Parsing is forgiving: unknown keys, junk lines
+    // Stored as "key=value" lines in .editor/editor_prefs.ini in the project. Parsing is forgiving: unknown keys, junk lines
     // and out-of-range values are ignored and the default stays, so a hand-edited or old file can never break start-up.
     // ==================================================================
     struct EditorPrefs
@@ -29,6 +29,7 @@ namespace DXEngine
     std::string FormatEditorPrefs(const EditorPrefs& prefs);
 
     // file access; a missing file gives the defaults, a failed write is ignored (preferences are not worth an error)
-    EditorPrefs LoadEditorPrefs(const char* path = "editor_prefs.ini");
-    void SaveEditorPrefs(const EditorPrefs& prefs, const char* path = "editor_prefs.ini");
+    // In the project's .editor folder (the working directory is the project): the last scene and the camera belong to the project.
+    EditorPrefs LoadEditorPrefs(const char* path = ".editor/editor_prefs.ini");
+    void SaveEditorPrefs(const EditorPrefs& prefs, const char* path = ".editor/editor_prefs.ini");   // (the folder is made)
 }

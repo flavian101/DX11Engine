@@ -14,9 +14,6 @@ namespace fs = std::filesystem;
 #ifndef DX_TEST_DATA_DIR
 #define DX_TEST_DATA_DIR "tests/data"
 #endif
-#ifndef DX_ASSETS_DIR
-#define DX_ASSETS_DIR "Editor/assets"
-#endif
 
 static int g_failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); ++g_failures; } } while (0)
@@ -74,7 +71,7 @@ static void DwaaIsRefusedWithAClearMessage()
     CHECK(Contains(dwaa.error, "DWAA") && Contains(dwaa.error, "Re-export") && Contains(dwaa.error, "rgb_dwaa.exr"));
 
     // the real maps of the sample lion are DWAA too
-    const std::string lion = std::string(DX_ASSETS_DIR) + "/models/lion/textures/lion_head_rough_2k.exr";
+    const std::string lion = std::string(DX_TEST_DATA_DIR) + "/lion_head_rough_2k.exr";
     if (fs::exists(lion))
     {
         Image real = DecodeFile(lion, TextureColorSpace::Linear);

@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "Renderer.h"
 
 #include "Core/FrameContext.h"
@@ -37,7 +38,13 @@ namespace DXEngine
     {
         Renderer* s_Primary = nullptr;
 
-        void Log(const char* msg) { OutputDebugStringA(msg); }
+        // "ERROR: ..." / "WARNING: ..." / anything else is detail
+        void Say(const std::string& msg)
+        {
+            if (msg.rfind("ERROR: ", 0) == 0)        Log::Error("Renderer", msg.substr(7));
+            else if (msg.rfind("WARNING: ", 0) == 0) Log::Warning("Renderer", msg.substr(9));
+            else                                     Log::Trace("Renderer", msg);
+        }
 
         // The colour the window is cleared to while the first view of a frame draws into a texture (nothing in the graph
         // touches the back buffer then). The editor covers all of it with its panels; this is what shows between frames
@@ -120,7 +127,7 @@ namespace DXEngine
             RHI::GraphicsDeviceFactory::Create(RHI::GraphicsAPI::DirectX11));
         if (!s.device || !s.device->Initialize(windowHandle, width, height))
         {
-            Log("ERROR: Renderer::Init - device creation failed\n");
+            Say("ERROR: Renderer::Init - device creation failed\n");
             m_Impl.reset();
             return false;
         }
@@ -132,7 +139,7 @@ namespace DXEngine
         if (!s.resources->Initialize() || !s.shaders->Initialize() || !s.materials->Initialize() ||
             !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.lights.Initialize(s) || !g.ibl.Initialize(s))
         {
-            Log("ERROR: Renderer::Init - service initialisation failed\n");
+            Say("ERROR: Renderer::Init - service initialisation failed\n");
             m_Impl.reset();
             return false;
         }
@@ -143,7 +150,7 @@ namespace DXEngine
         // GPU timing per pass (the render graph opens a scope for each). Optional: without queries the renderer runs the same.
         s.profiler = std::make_shared<GpuProfiler>();
         if (!s.profiler->Initialize(s.device))
-            Log("WARNING: Renderer::Init - GPU timing queries are not available\n");
+            Say("WARNING: Renderer::Init - GPU timing queries are not available\n");
 
         // 3) the frame: passes run in the order they are added
         g.graph.AddPass<ShadowPass>("shadow");          // first: every lit draw below samples the atlas it fills
@@ -158,12 +165,12 @@ namespace DXEngine
 
         if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
         {
-            Log("ERROR: Renderer::Init - render graph setup failed\n");
+            Say("ERROR: Renderer::Init - render graph setup failed\n");
             m_Impl.reset();
             return false;
         }
         s_Primary = this;
-        Log("Renderer initialised\n");
+        Say("Renderer initialised\n");
         return true;
     }
 
@@ -235,8 +242,8 @@ namespace DXEngine
     // ------------------------------------------------------------------ one picture
     void Renderer::Render(RenderView& view, Scene* scene, const std::shared_ptr<Camera>& camera)
     {
-        if (!m_Impl || !camera) { Log("WARNING: Renderer::Render without renderer or camera\n"); return; }
-        if (view.m_Owner != this) { Log("WARNING: Renderer::Render with a view of another renderer\n"); return; }
+        if (!m_Impl || !camera) { Say("WARNING: Renderer::Render without renderer or camera\n"); return; }
+        if (view.m_Owner != this) { Say("WARNING: Renderer::Render with a view of another renderer\n"); return; }
 
         // The renderer only READS the scene. World matrices are the application's to bring up to date
         // (TransformSystem::Update, after gameplay and animation, before Render); a stale one is drawn where it was.
@@ -273,7 +280,7 @@ namespace DXEngine
         view.ApplySize(*g.services.device);
         if (!view.GetHdrTexture())
         {
-            Log("WARNING: Renderer::Render skipped: the view has no HDR scene target (no window size, or the texture could not be created)\n");
+            Say("WARNING: Renderer::Render skipped: the view has no HDR scene target (no window size, or the texture could not be created)\n");
             f.scene.Clear();
             f.camera.reset();
             return;
@@ -336,13 +343,13 @@ namespace DXEngine
         f.hidden = nullptr;
         f.camera.reset();
 
-        if (g.debugInfo && firstView) Log(GetDebugInfo().c_str());
+        if (g.debugInfo && firstView) Say(GetDebugInfo());
     }
 
     // ------------------------------------------------------------------ the main view, in the old sequence
     void Renderer::BeginScene(const std::shared_ptr<Camera>& camera)
     {
-        if (!m_Impl || !camera) { Log("WARNING: BeginScene without renderer or camera\n"); return; }
+        if (!m_Impl || !camera) { Say("WARNING: BeginScene without renderer or camera\n"); return; }
         m_Impl->pendingCamera = camera;
         m_Impl->pendingScene  = nullptr;
         m_Impl->inScene = true;

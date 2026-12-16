@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11Query.h"
 #include <chrono>
 #include <cstring>
@@ -179,7 +180,7 @@ namespace DXEngine::RHI
         ComPtr<ID3D11Query> event;
         if (FAILED(m_Device->CreateQuery(&qd, event.GetAddressOf())))
         {
-            OutputDebugStringA("D3D11Fence::Signal: could not create the event query\n");
+            Log::Warning("RHI", "D3D11Fence::Signal: could not create the event query");
             return;
         }
         m_Context->End(event.Get());

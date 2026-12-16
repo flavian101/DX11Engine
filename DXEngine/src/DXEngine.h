@@ -28,7 +28,7 @@
 #include "scene/TransformSystem.h"
 #include "scene/GameRuntime.h"
 #include "scene/SceneSnapshot.h"
-#include "assets/ProjectRoot.h"
+#include "assets/EngineRoot.h"
 
 
 #define DX_BIND_EVENT_FN(fn) std::bind(&fn, this, std::placeholders::_1)

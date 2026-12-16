@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "Material.h"
 #include <algorithm>
 #include <cmath>
@@ -32,7 +33,7 @@ namespace DXEngine {
 	{
 		if (!MaterialSlots::IsValid(slot))
 		{
-			OutputDebugStringA(("Material::SetTexture: invalid texture slot " + std::to_string(static_cast<uint32_t>(slot)) + " ignored\n").c_str());
+			Log::Warning("Material", "Material::SetTexture: invalid texture slot " + std::to_string(static_cast<uint32_t>(slot)) + " ignored");
 			return;
 		}
 

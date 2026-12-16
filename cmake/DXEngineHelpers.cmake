@@ -57,3 +57,14 @@ function(dx_embed_windows_resources target)
         source_group("Resources" FILES "${DXENGINE_RESOURCE_SCRIPT}")
     endif()
 endfunction()
+
+# dx_windows_application(<target>)
+#
+# A window program, not a console one: no command prompt opens next to it. What the engine says goes to the editor's Console, the
+# debugger and .cache/logs/<program>.log (core/Log.h) instead. The entry point stays main() (app/Main.h): mainCRTStartup.
+function(dx_windows_application target)
+    set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MSVC)
+        target_link_options(${target} PRIVATE "/ENTRY:mainCRTStartup")
+    endif()
+endfunction()

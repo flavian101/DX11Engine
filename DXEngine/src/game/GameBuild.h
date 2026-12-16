@@ -9,7 +9,9 @@ namespace DXEngine
     // GameBuild: a folder that runs on its own (File > Build Game...).
     //
     //     <output>/Game.exe, its DLLs        the runtime (Game/), copied from where it was built
-    //     <output>/assets/shaders/           the HLSL it compiles at start-up (its presence makes the folder the project root)
+    //     <output>/assets/shaders/           the HLSL it compiles at start-up (its presence makes the folder the engine root)
+    //     <output>/assets/content/           the engine's own files (the terrain presets' textures): the scene's "engine:" names find them
+    //                                        there, as the built folder is the game's engine root and its project at once
     //     <output>/game.json                 the title and the start scene (GameProject)
     //     <output>/scenes/<start>.dxscene    the start scene, its asset names rewritten to point into the folder
     //     <output>/...                       every file the scene names: models (with the files next to them that the model
@@ -32,7 +34,8 @@ namespace DXEngine
             std::filesystem::path scene;            // the start scene file
             std::filesystem::path projectRoot;      // what the scene's stored names are relative to
             std::filesystem::path executable;       // Game.exe; the .dll files next to it come along. Empty = no runtime (tests)
-            std::filesystem::path shaders;          // the shader folder; empty = <projectRoot>/assets/shaders
+            std::filesystem::path engineRoot;       // the engine's folder (EngineRoot): its shaders and content come along; empty = projectRoot
+            std::filesystem::path shaders;          // the shader folder; empty = <engineRoot>/assets/shaders
             std::filesystem::path textureCache;     // the cooked textures (TextureCache); empty = <projectRoot>/.cache/textures
             std::string title = "DXEngine Game";
         };

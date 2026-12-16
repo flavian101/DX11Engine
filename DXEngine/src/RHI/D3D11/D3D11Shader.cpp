@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11Shader.h"
 #include <d3d11shader.h>   // ID3D11ShaderReflection
 #include <d3dcompiler.h>   // D3DReflect
@@ -74,7 +75,8 @@ namespace DXEngine::RHI
 
         if (FAILED(hr)) {
             if (errorBlob) {
-                OutputDebugStringA((char*)errorBlob->GetBufferPointer());
+                // a caller that takes the message (ShaderCache) reports it with the file's name: here it is only detail
+                Log::Write(desc.errorOutput ? LogLevel::Trace : LogLevel::Error, "Shader", static_cast<const char*>(errorBlob->GetBufferPointer()));
                 if (desc.errorOutput)
                     desc.errorOutput->assign(static_cast<const char*>(errorBlob->GetBufferPointer()), errorBlob->GetBufferSize());
             }
@@ -103,7 +105,7 @@ namespace DXEngine::RHI
         default:
             // Geometry / hull / domain / compute shaders are not created by this backend yet. This used to
             // fall through and report SUCCESS with a null shader object.
-            OutputDebugStringA(("D3D11Shader: stage not supported by the D3D11 backend yet: " + desc.debugName + "\n").c_str());
+            Log::Warning("Shader", "D3D11Shader: stage not supported by the D3D11 backend yet: " + desc.debugName);
             return false;
         }
 
@@ -123,7 +125,7 @@ namespace DXEngine::RHI
         if (FAILED(D3DReflect(m_Bytecode->GetBufferPointer(), m_Bytecode->GetBufferSize(),
                               IID_ID3D11ShaderReflection, reinterpret_cast<void**>(reflector.GetAddressOf()))))
         {
-            OutputDebugStringA(("D3D11Shader: reflection unavailable for " + desc.debugName + "\n").c_str());
+            Log::Trace("Shader", "D3D11Shader: reflection unavailable for " + desc.debugName);
             return;   // not fatal: the shader itself works, the reflection data is just empty
         }
 

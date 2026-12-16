@@ -1,7 +1,9 @@
 #include "dxpch.h"
 #include "AssetNames.h"
+#include "EngineRoot.h"
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <map>
 
@@ -171,24 +173,41 @@ namespace DXEngine
         }
 
         // ---------------------------------------------------------------- paths
+        bool IsEngineName(const std::string& stored) { return stored.rfind(kEnginePrefix, 0) == 0; }
+
+        std::string EngineName(const std::string& pathUnderEngineAssets)
+        {
+            return kEnginePrefix + std::filesystem::path(Slashes(pathUnderEngineAssets)).lexically_normal().generic_string();
+        }
+
         std::string ToStoredPath(const std::string& path, const std::string& root)
         {
             namespace fs = std::filesystem;
             if (path.empty()) return {};
+            if (IsEngineName(path)) return path;                // stored already
             fs::path p = fs::path(Slashes(path)).lexically_normal();
             if (root.empty()) return p.generic_string();
-            fs::path r = fs::path(Slashes(root)).lexically_normal();
             if (p.is_relative()) return p.generic_string();     // already "from the root": the file's own business
-            if (r.is_relative()) r = fs::absolute(r).lexically_normal();
-            const fs::path rel = p.lexically_relative(r);
-            if (!rel.empty() && *rel.begin() != "..") return rel.generic_string();
-            return p.generic_string();                          // outside the root: absolute
+            // 'p' inside 'folder': its path from there
+            const auto inside = [&p](fs::path folder, fs::path& rel)
+            {
+                folder = folder.lexically_normal();
+                if (folder.is_relative()) folder = fs::absolute(folder).lexically_normal();
+                rel = p.lexically_relative(folder);
+                return !rel.empty() && *rel.begin() != "..";
+            };
+            fs::path rel;
+            if (inside(fs::path(Slashes(root)), rel)) return rel.generic_string();                    // the project's
+            if (inside(EngineRoot::Get() / "assets", rel)) return EngineName(rel.generic_string());   // one of the engine's own files
+            return p.generic_string();                          // outside both: absolute
         }
 
         std::string FromStoredPath(const std::string& stored, const std::string& root)
         {
             namespace fs = std::filesystem;
             if (stored.empty()) return {};
+            if (IsEngineName(stored))
+                return (EngineRoot::Get() / "assets" / fs::path(Slashes(stored.substr(std::strlen(kEnginePrefix))))).lexically_normal().generic_string();
             const fs::path s(Slashes(stored));
             if (root.empty() || s.is_absolute()) return s.generic_string();
             return (fs::path(Slashes(root)) / s).lexically_normal().generic_string();

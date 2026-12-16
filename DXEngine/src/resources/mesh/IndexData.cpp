@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "IndexData.h"
 #include "MeshOptimizer.h"
 
@@ -104,7 +105,7 @@ namespace DXEngine
             // Check if index fits in uint16_t
             if (index > UINT16_MAX)
             {
-                OutputDebugStringA("Warning: Index value exceeds uint16_t range, clamping to UINT16_MAX\n");
+                Log::Warning("Mesh", "Index value exceeds uint16_t range, clamping to UINT16_MAX");
                 index = UINT16_MAX;
             }
 
@@ -171,7 +172,7 @@ namespace DXEngine
                     uint32_t val = static_cast<uint32_t>(index);
                     if (val > UINT16_MAX)
                     {
-                        OutputDebugStringA("Warning: Index value exceeds uint16_t range, clamping\n");
+                        Log::Warning("Mesh", "Index value exceeds uint16_t range, clamping");
                         val = UINT16_MAX;
                     }
                     converted.push_back(static_cast<uint16_t>(val));
@@ -273,7 +274,7 @@ namespace DXEngine
         {
             if (value > UINT16_MAX)
             {
-                OutputDebugStringA("Warning: Index value exceeds uint16_t range, clamping\n");
+                Log::Warning("Mesh", "Index value exceeds uint16_t range, clamping");
                 value = UINT16_MAX;
             }
             std::get<std::vector<uint16_t>>(m_Indices)[index] = static_cast<uint16_t>(value);

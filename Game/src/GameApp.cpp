@@ -1,5 +1,6 @@
 #include "DXEngine.h"
 #include "app/Main.h"
+#include "core/Log.h"
 #include "ForestScene.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
@@ -57,7 +58,7 @@ public:
     {
         m_FrameInput = m_Input.Read();
         if (!m_Game.Update(m_Scene, dt))                            // gameplay first: it writes components, the systems below derive the rest
-            OutputDebugStringA(("Game: a gameplay system failed and the game stopped: " + m_Game.LastError() + "\n").c_str());
+            Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
         AnimationSystem::Update(m_Scene, dt);
         Environment::DriveCelestialLights(m_Scene);
         TransformSystem::Update(m_Scene);
@@ -138,8 +139,7 @@ private:
         m_Importer.SetLoadFunction(MakeModelLoaderFunction([device] { return device; }));
         EngineAssetBridge bridge(device, m_Models, m_Importer, m_Log, found->folder.generic_string());
         const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text.str(), m_Scene, bridge);
-        for (const std::string& w : loaded.warnings) OutputDebugStringA(("Game: " + w + "\n").c_str());
-        for (const auto& line : m_Log.Lines()) OutputDebugStringA(("Game: " + line.text + "\n").c_str());
+        for (const std::string& w : loaded.warnings) Log::Warning("Scene", w);       // (what the importer said is in the Log already: ImportLog)
         if (!loaded.ok)
         {
             Complain("The start scene '" + scenePath.generic_string() + "' cannot be loaded: " + loaded.error + "\n\nThe sample forest is shown instead.");

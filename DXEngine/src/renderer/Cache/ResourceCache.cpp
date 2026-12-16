@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "ResourceCache.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
@@ -27,7 +28,7 @@ namespace DXEngine
 
     bool ResourceCache::Initialize()
     {
-        if (!m_Device) { OutputDebugStringA("ERROR: ResourceCache::Initialize - null device\n"); return false; }
+        if (!m_Device) { Log::Error("Renderer", "ResourceCache::Initialize - null device"); return false; }
         m_Pipelines.reserve(64);
         m_ConstantBuffers.reserve(16);
         return true;
@@ -90,7 +91,7 @@ namespace DXEngine
         auto pipeline = m_Device->CreatePipeline(desc);
         if (!pipeline || !pipeline->IsValid())
         {
-            OutputDebugStringA(("ERROR: ResourceCache: pipeline creation failed for " + material.GetName() + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: pipeline creation failed for " + material.GetName());
             return nullptr;
         }
 
@@ -145,12 +146,12 @@ namespace DXEngine
         }
         catch (const std::exception& e)
         {
-            OutputDebugStringA((std::string("ERROR: ResourceCache: pre-pass pipeline creation failed for ") + material.GetName() + ": " + e.what() + "\n").c_str());
+            Log::Error("Renderer", std::string("ResourceCache: pre-pass pipeline creation failed for ") + material.GetName() + ": " + e.what());
             return nullptr;
         }
         if (!pipeline || !pipeline->IsValid())
         {
-            OutputDebugStringA(("ERROR: ResourceCache: pre-pass pipeline creation failed for " + material.GetName() + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: pre-pass pipeline creation failed for " + material.GetName());
             return nullptr;
         }
 
@@ -207,12 +208,12 @@ namespace DXEngine
         }
         catch (const std::exception& e)
         {
-            OutputDebugStringA((std::string("ERROR: ResourceCache: depth-only pipeline creation failed: ") + e.what() + "\n").c_str());
+            Log::Error("Renderer", std::string("ResourceCache: depth-only pipeline creation failed: ") + e.what());
             return nullptr;
         }
         if (!pipeline || !pipeline->IsValid())
         {
-            OutputDebugStringA("ERROR: ResourceCache: depth-only pipeline creation failed\n");
+            Log::Error("Renderer", "ResourceCache: depth-only pipeline creation failed");
             return nullptr;
         }
 
@@ -247,12 +248,12 @@ namespace DXEngine
         }
         catch (const std::exception& e)
         {
-            OutputDebugStringA(("ERROR: ResourceCache: failed to create depth texture " + name + ": " + e.what() + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: failed to create depth texture " + name + ": " + e.what());
             return nullptr;
         }
         if (!texture || !texture->IsValid())
         {
-            OutputDebugStringA(("ERROR: ResourceCache: failed to create depth texture " + name + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: failed to create depth texture " + name);
             return nullptr;
         }
         m_DepthTextures[name] = texture;
@@ -296,7 +297,7 @@ namespace DXEngine
         auto buffer = m_Device->CreateBuffer(desc);
         if (!buffer || !buffer->IsValid())
         {
-            OutputDebugStringA(("ERROR: ResourceCache: failed to create constant buffer " + name + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: failed to create constant buffer " + name);
             return nullptr;
         }
         m_ConstantBuffers[name] = { buffer, aligned };
@@ -326,13 +327,13 @@ namespace DXEngine
         }
         catch (const std::exception& e)
         {
-            OutputDebugStringA(("ERROR: ResourceCache: failed to create structured buffer " + name + ": " + e.what() + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: failed to create structured buffer " + name + ": " + e.what());
             return nullptr;
         }
 
         if (!buffer || !buffer->IsValid())
         {
-            OutputDebugStringA(("ERROR: ResourceCache: failed to create structured buffer " + name + "\n").c_str());
+            Log::Error("Renderer", "ResourceCache: failed to create structured buffer " + name);
             return nullptr;
         }
         m_StructuredBuffers[name] = { buffer, sizeBytes };
@@ -368,7 +369,7 @@ namespace DXEngine
         auto pipeline = m_Device->CreatePipeline(desc);
         if (!pipeline || !pipeline->IsValid())
         {
-            OutputDebugStringA("ERROR: ResourceCache: the fullscreen pipeline could not be created\n");
+            Log::Error("Renderer", "ResourceCache: the fullscreen pipeline could not be created");
             return nullptr;
         }
         m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
@@ -411,7 +412,7 @@ namespace DXEngine
         try { pipeline = m_Device->CreatePipeline(desc); }
         catch (const std::exception& e)
         {
-            OutputDebugStringA((std::string("ERROR: ResourceCache: highlight mask pipeline for ") + material.GetName() + ": " + e.what() + "\n").c_str());
+            Log::Error("Renderer", std::string("ResourceCache: highlight mask pipeline for ") + material.GetName() + ": " + e.what());
             return nullptr;
         }
         if (!pipeline || !pipeline->IsValid()) return nullptr;
@@ -451,7 +452,7 @@ namespace DXEngine
         auto pipeline = m_Device->CreatePipeline(desc);
         if (!pipeline || !pipeline->IsValid())
         {
-            OutputDebugStringA("ERROR: ResourceCache: the particle pipeline could not be created\n");
+            Log::Error("Renderer", "ResourceCache: the particle pipeline could not be created");
             return nullptr;
         }
         m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });

@@ -5,6 +5,8 @@
 #include "PlayMode.h"
 #include "UndoHistory.h"
 #include "AssetsPanel.h"
+#include <filesystem>
+#include "ConsolePanel.h"
 #include "HierarchyPanel.h"
 #include "SceneFileController.h"
 #include "InspectorPanel.h"
@@ -93,6 +95,12 @@ namespace DXEngine
         void RequestQuit();
         bool MayClose() const { return m_QuitApproved; }
 
+        // File > New Project / Open Project / Recent Projects: asks about unsaved changes like Exit, then starts an editor on that
+        // project and closes this one (ProjectStartup::Relaunch). A folder that is not a project is refused with a notice.
+        void SwitchProject(const std::filesystem::path& project);
+        void NewProject();
+        void OpenProject();
+
         // Once per frame from the host's OnUpdate, before its own systems (gameplay first, then animation and transforms, then
         // drawing): runs the game while playing. A game that fails ends the play session (Stop) and the status bar says what happened.
         void Update(float deltaSeconds);
@@ -162,6 +170,7 @@ namespace DXEngine
         ViewportPanel  m_Viewport;
         SecondViewPanel m_SecondView;
         AssetsPanel    m_Assets;
+        ConsolePanel   m_Console;
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)
         UndoHistory    m_History;
         bool           m_ShaderWatchStarted = false;
@@ -176,6 +185,7 @@ namespace DXEngine
         std::string    m_ViewScene;                        // the scene (stored path) the camera is in; "" = none saved yet
         bool           m_SceneJustReplaced = false;        // New / Open replaced the scene: its path change restores a view
         bool           m_QuitApproved = false;             // RequestQuit was answered: the next close of the window goes ahead
+        std::filesystem::path m_PendingProject;            // SwitchProject: opened in a new editor once the quit is approved
         Entity         m_StressTest;                // the parent of the stress lights while they exist
 
         bool  m_Enabled = true;
@@ -192,6 +202,7 @@ namespace DXEngine
         int   m_FocusInspector = 0;          // frames until the Inspector is brought to the front of a new layout
         EnvironmentSync m_EnvironmentSync;
         bool  m_ShowAssets    = true;
+        bool  m_ShowConsole   = true;       // the engine's Log, filtered (View > Console)
         bool  m_ShowShortcuts = false;
         bool  m_ResetLayout   = false;
         float m_PlayHint = 0.0f;                    // seconds left of the "F1 to stop" hint after entering play mode

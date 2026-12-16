@@ -10,7 +10,7 @@ namespace DXEngine::TerrainBiomes
         // name, colour, tile, albedo, normal, rule, minSlope, maxSlope, below, above, ragged
         const std::array<TerrainBiome, kCount> kBiomes = { {
             { "Temperate", "Grass, rock cliffs, sand in the low parts, snow on the heights.", { {
-                { "Grass",  0.12f, 0.25f, 0.07f, 4.0f, "assets/textures/grass.jpg", "assets/textures/grassNormal.jpg" },
+                { "Grass",  0.12f, 0.25f, 0.07f, 4.0f, "engine:content/terrain/grass.jpg", "engine:content/terrain/grass_normal.jpg" },
                 { "Dirt",   0.30f, 0.20f, 0.10f, 4.0f },
                 { "Rock",   0.30f, 0.30f, 0.30f, 6.0f, nullptr, nullptr, true, 35.0f, 90.0f, -1.0f, -1.0f, 0.4f },
                 { "Sand",   0.55f, 0.45f, 0.28f, 4.0f, nullptr, nullptr, true,  0.0f, 22.0f, 0.12f, -1.0f, 0.2f },
@@ -31,7 +31,7 @@ namespace DXEngine::TerrainBiomes
                 { "Powder",          0.92f, 0.94f, 0.97f, 6.0f, nullptr, nullptr, true,  0.0f, 35.0f, -1.0f, 0.6f, 0.5f },
             } } },
             { "Swamp", "Marsh ground, mossy rock, mud in the dips, dry grass on the rises.", { {
-                { "Marsh",           0.06f, 0.10f, 0.03f, 6.0f, "assets/textures/grass/grass_with_mud_and_stones_39_46_diffuse.jpg" },
+                { "Marsh",           0.06f, 0.10f, 0.03f, 6.0f, "engine:content/terrain/marsh.jpg" },
                 { "Peat",            0.09f, 0.06f, 0.03f, 4.0f },
                 { "Mossy rock",      0.10f, 0.13f, 0.08f, 6.0f, nullptr, nullptr, true, 35.0f, 90.0f, -1.0f, -1.0f, 0.6f },
                 { "Mud",             0.055f, 0.045f, 0.025f, 4.0f, nullptr, nullptr, true, 0.0f, 20.0f, 0.35f, -1.0f, 0.8f },

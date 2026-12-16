@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11CommandBuffer.h"
 #include "D3D11Query.h"
 #include "D3D11Pipeline.h"
@@ -148,7 +149,7 @@ namespace DXEngine::RHI
 			if (!srv)
 			{
 				// Not a Storage buffer. Unbind instead of leaving a stale resource in the slot.
-				OutputDebugStringA("D3D11CommandBuffer::SetBuffer: the buffer has no shader resource view (BufferType::Storage required)\n");
+				Log::Warning("RHI", "D3D11CommandBuffer::SetBuffer: the buffer has no shader resource view (BufferType::Storage required)");
 				assert(false && "SetBuffer needs a BufferType::Storage buffer");
 			}
 		}
@@ -158,7 +159,7 @@ namespace DXEngine::RHI
 	{
 		if (!sampler)
 		{
-			OutputDebugStringA("Warning: Setting null sampler. This will unbind any sampler at this slot.\n");
+			Log::Trace("RHI", "Setting null sampler. This will unbind any sampler at this slot.");
 			return;
 		}
 		auto* d3d11Sampler = static_cast<D3D11Sampler*>(sampler);
@@ -197,7 +198,7 @@ namespace DXEngine::RHI
 			break;
 		}
 		default:
-			OutputDebugStringA("Warning: Unsupported shader stage for sampler binding.\n");
+			Log::Warning("RHI", "Unsupported shader stage for sampler binding.");
 			break;
 		}
 	}
@@ -207,7 +208,7 @@ namespace DXEngine::RHI
 	{
 		if (!buffers || count == 0)
 		{
-			OutputDebugStringA("Warning: Setting null vertex buffers. This will unbind any vertex buffers at these slots.\n");
+			Log::Trace("RHI", "Setting null vertex buffers. This will unbind any vertex buffers at these slots.");
 			return;
 		}
 		std::vector<ID3D11Buffer*> d3dBuffers(count);
@@ -225,7 +226,7 @@ namespace DXEngine::RHI
 			}
 			else
 			{
-				//OutputDebugStringA("Warning: Null vertex buffer at index " + std::to_string(i) + ". This will unbind any vertex buffer at this slot.\n");
+				//Log::Warning("RHI", "Null vertex buffer at index " + std::to_string(i) + ". This will unbind any vertex buffer at this slot.");
 				d3dBuffers[i] = nullptr;
 				strides[i] = 0;
 				offsets[i] = 0;
@@ -347,7 +348,7 @@ namespace DXEngine::RHI
 
 		if (!renderPass)
 		{
-			OutputDebugStringA("Warning: BeginRenderPass called with null renderPass (ignored in D3D11)\n");
+			Log::Trace("RHI", "BeginRenderPass called with null renderPass (ignored in D3D11)");
 			return;
 		}
 
@@ -378,7 +379,7 @@ namespace DXEngine::RHI
 	{
 		// D3D11 handles resource transitions automatically - no-op
 #ifdef DX_DEBUG
-		OutputDebugStringA("D3D11CommandBuffer::TransitionBarrier - No-op in D3D11 (automatic transitions)\n");
+		Log::Trace("RHI", "D3D11CommandBuffer::TransitionBarrier - No-op in D3D11 (automatic transitions)");
 #endif
 
 	}
@@ -386,19 +387,19 @@ namespace DXEngine::RHI
 	{
 		// D3D11 handles resource transitions automatically - no-op
 #ifdef DX_DEBUG
-		OutputDebugStringA("D3D11CommandBuffer::TransitionBarrier - No-op in D3D11 (automatic transitions)\n");
+		Log::Trace("RHI", "D3D11CommandBuffer::TransitionBarrier - No-op in D3D11 (automatic transitions)");
 #endif
 	}
 	void D3D11CommandBuffer::CopyBuffer(IBuffer* src, IBuffer* dst, uint32_t srcOffset, uint32_t dstOffset, uint32_t size)
 	{
 		if (!src)
 		{
-			OutputDebugStringA("Warning: CopyBuffer called with null source buffer.\n");
+			Log::Warning("RHI", "CopyBuffer called with null source buffer.");
 			return;
 		}
 		if (!dst)
 		{
-			OutputDebugStringA("Warning: CopyBuffer called with null destination buffer.\n");
+			Log::Warning("RHI", "CopyBuffer called with null destination buffer.");
 			return;
 		}
 
@@ -421,12 +422,12 @@ namespace DXEngine::RHI
 	{
 		if (!src)
 		{
-			OutputDebugStringA("Warning: CopyTexture called with null source texture.\n");
+			Log::Warning("RHI", "CopyTexture called with null source texture.");
 			return;
 		}
 		if (!dst)
 		{
-			OutputDebugStringA("Warning: CopyTexture called with null destination texture.\n");
+			Log::Warning("RHI", "CopyTexture called with null destination texture.");
 			return;
 		}
 
@@ -437,7 +438,7 @@ namespace DXEngine::RHI
 	void D3D11CommandBuffer::CopyBufferToTexture(IBuffer* src, ITexture* dst, uint32_t mipLevel, uint32_t arraySlice)
 	{
 		if (!src || !dst) return;
-		OutputDebugStringA("Warning: CopyBufferToTexture not yet implemented for D3D11\n");
+		Log::Warning("RHI", "CopyBufferToTexture not yet implemented for D3D11");
 
 	}
 	void D3D11CommandBuffer::Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
@@ -473,6 +474,6 @@ namespace DXEngine::RHI
 	{
 		// D3D11 doesn't have push constants
 		// Would need to emulate with a small constant buffer
-		OutputDebugStringA("Warning: PushConstants not natively supported in D3D11 (use constant buffers)\n");
+		Log::Trace("RHI", "PushConstants not natively supported in D3D11 (use constant buffers)");
 	}
 }

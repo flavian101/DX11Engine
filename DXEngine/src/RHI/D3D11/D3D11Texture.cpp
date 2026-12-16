@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "D3D11Texture.h"
 #include <atomic>
 
@@ -493,7 +494,7 @@ namespace DXEngine::RHI
     {
         if (!outData || !m_Texture2D)
         {
-            OutputDebugStringA("D3D11Texture: Cannot Read pixles as either outData or m_Texture2D in null");
+            Log::Warning("RHI", "D3D11Texture: Cannot Read pixles as either outData or m_Texture2D in null");
             return false;
         }
 

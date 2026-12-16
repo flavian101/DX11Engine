@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "TextureLoader.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/ImageLoader.h"
@@ -43,7 +44,7 @@ namespace DXEngine
     {
         if (filepath.empty())
         {
-            OutputDebugStringA("TextureLoader: Filepath is empty\n");
+            Log::Warning("Import", "TextureLoader: Filepath is empty");
             return nullptr;
         }
 
@@ -52,7 +53,7 @@ namespace DXEngine
         {
             if (!m_CurrentScene)
             {
-                OutputDebugStringA("TextureLoader: Embedded texture detected but no scene provided\n");
+                Log::Warning("Import", "TextureLoader: Embedded texture detected but no scene provided");
                 return nullptr;
             }
 
@@ -118,11 +119,11 @@ namespace DXEngine
     {
         if (!image.ok())
         {
-            OutputDebugStringA(("TextureLoader: " + image.error + "\n").c_str());
+            Log::Warning("Import", "TextureLoader: " + image.error);
             return nullptr;
         }
         if (image.name != filepath)
-            OutputDebugStringA(("TextureLoader: using '" + image.name + "' instead of '" + filepath + "'\n").c_str());
+            Log::Warning("Import", "TextureLoader: using '" + image.name + "' instead of '" + filepath + "'");
         std::shared_ptr<RHI::ITexture> texture = ImageLoader::CreatePrepared(*m_Device, image);
         if (!texture)
             return nullptr;
@@ -201,7 +202,7 @@ namespace DXEngine
     {
         if (!scene || filepath.empty() || filepath[0] != '*')
         {
-            OutputDebugStringA("TextureLoader: Invalid embedded texture path\n");
+            Log::Warning("Import", "TextureLoader: Invalid embedded texture path");
             return nullptr;
         }
 
@@ -222,7 +223,7 @@ namespace DXEngine
                 {
                     m_TexturesLoaded++;
 #ifdef DX_DEBUG
-                    OutputDebugStringA(("TextureLoader: Loaded embedded compressed texture\n"));
+                    Log::Trace("Import", "TextureLoader: Loaded embedded compressed texture");
 #endif
                     return loadedTexture;
                 }
@@ -250,15 +251,15 @@ namespace DXEngine
                 {
                     m_TexturesLoaded++;
 #ifdef DX_DEBUG
-                    OutputDebugStringA(("TextureLoader: Loaded embedded uncompressed texture\n"));
+                    Log::Trace("Import", "TextureLoader: Loaded embedded uncompressed texture");
 #endif
                     return loadedTexture;
                 }
             }
         }
 
-        OutputDebugStringA(("TextureLoader: Failed to load embedded texture at index " +
-            std::to_string(textureIndex) + "\n").c_str());
+        Log::Warning("Import", "TextureLoader: Failed to load embedded texture at index " +
+            std::to_string(textureIndex));
         return nullptr;
     }
 

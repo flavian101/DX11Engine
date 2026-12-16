@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/Log.h"
 #include "MaterialSystem.h"
 #include "renderer/ShaderCache.h"
 
@@ -19,33 +20,33 @@ namespace DXEngine
 	}
 	bool MaterialSystem::Initialize()
 	{
-		OutputDebugStringA("MaterialSystem: Initializing...\n");
+		Log::Trace("Renderer", "MaterialSystem: Initializing...");
 
 		CreateDefaultMaterials();
 
-		OutputDebugStringA("MaterialSystem: Initialized\n");
+		Log::Trace("Renderer", "MaterialSystem: Initialized");
 		return true;
 	}
 	void MaterialSystem::Shutdown()
 	{
 		m_Materials.clear();
 		m_DefaultMaterials.clear();
-		OutputDebugStringA("MaterialSystem: Shutdown complete\n");
+		Log::Trace("Renderer", "MaterialSystem: Shutdown complete");
 
 	}
 	std::shared_ptr<Material> MaterialSystem::CreateMaterial(const std::string& name, ShadingModel model)
 	{
 		auto it = m_Materials.find(name);
 		if (it != m_Materials.end()) {
-			OutputDebugStringA(("MaterialSystem: Material already exists: " +
-				name + "\n").c_str());
+			Log::Warning("Renderer", "MaterialSystem: Material already exists: " +
+				name);
 			return it->second;
 		}
 
 		auto material = std::make_shared<Material>(name, model);
 		m_Materials[name] = material;
 
-		OutputDebugStringA(("MaterialSystem: Created material: " + name + "\n").c_str());
+		Log::Trace("Renderer", "MaterialSystem: Created material: " + name);
 		return material;
 	}
 	std::shared_ptr<Material> MaterialSystem::GetMaterial(const std::string& name)
@@ -82,7 +83,7 @@ namespace DXEngine
 		add("DefaultLit",      MaterialFactory::CreateLitMaterial());
 		add("DefaultEmissive", MaterialFactory::CreateEmissiveMaterial());
 
-		OutputDebugStringA("MaterialSystem: Default materials created\n");
+		Log::Trace("Renderer", "MaterialSystem: Default materials created");
 	}
 
 	size_t MaterialSystem::GetMaterialCount() const
