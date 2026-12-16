@@ -62,6 +62,13 @@ namespace DXEngine
         }
         const float* GetClearColor() const { return m_Clear; }
 
+        // Entities to outline in this view (an editor's selection and hover; empty = no outline, and the outline pass costs nothing).
+        // A Highlight names ONE entity: an editor that wants a parent's subtree outlined lists the subtree. Kept until set again.
+        void SetHighlights(std::vector<Highlight> highlights) { m_Highlights = std::move(highlights); }
+        const std::vector<Highlight>& GetHighlights() const { return m_Highlights; }
+        void SetOutline(const OutlineSettings& outline) { m_Outline = outline; }
+        const OutlineSettings& GetOutline() const { return m_Outline; }
+
         // Of the last Render through this view (empty before the first one).
         const RenderStatistics& GetStats() const { return m_Stats; }
 
@@ -88,5 +95,7 @@ namespace DXEngine
 
         float m_Clear[4] = { 0.01f, 0.01f, 0.01f, 1.0f };   // linear light: a very dark grey
         RenderStatistics m_Stats;
+        std::vector<Highlight> m_Highlights;
+        OutlineSettings m_Outline;
     };
 }

@@ -1,0 +1,205 @@
+// ============================================================================
+// selection_outline_tests: the outline an editor draws around what is selected (SelectionOutlinePass). A real scene, a real render
+// into a texture view, the pixels read back:
+//   - the pixels just outside the selected cube turn the outline colour, the cube itself is only tinted, the rest is untouched
+//   - where a wall hides part of the cube, the outline is still there, but fainter
+//   - Hover is a different colour; a view without highlights is the plain picture; a highlight of an entity with no mesh draws nothing
+//
+// Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand (ctest -L gpu).
+// ============================================================================
+#include "camera/Camera.h"
+#include "renderer/Renderer.h"
+#include "renderer/Core/RenderView.h"
+#include "RHI/GraphicsDevice.h"
+#include "resources/material/Material.h"
+#include "scene/Components.h"
+#include "scene/Scene.h"
+#include "scene/SceneFactory.h"
+#include "scene/TransformSystem.h"
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <windows.h>
+
+using namespace DXEngine;
+
+static int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
+
+namespace
+{
+    constexpr uint32_t kSize = 128;
+
+    struct Picture
+    {
+        std::vector<uint8_t> rgba;
+        int R(uint32_t x, uint32_t y) const { return rgba[(y * kSize + x) * 4 + 0]; }
+        int G(uint32_t x, uint32_t y) const { return rgba[(y * kSize + x) * 4 + 1]; }
+        int B(uint32_t x, uint32_t y) const { return rgba[(y * kSize + x) * 4 + 2]; }
+        int Difference(const Picture& o, uint32_t x, uint32_t y) const
+        {
+            return std::abs(R(x, y) - o.R(x, y)) + std::abs(G(x, y) - o.G(x, y)) + std::abs(B(x, y) - o.B(x, y));
+        }
+    };
+
+    Picture Draw(Renderer& renderer, RenderView& view, Scene& scene, const std::shared_ptr<Camera>& camera)
+    {
+        TransformSystem::Update(scene);
+        renderer.Render(view, &scene, camera);
+        Picture p;
+        renderer.GetDevice()->ReadTexture(view.GetTexture(), 0, 0, p.rgba);
+        renderer.Present();
+        if (p.rgba.size() < kSize * kSize * 4) p.rgba.assign(kSize * kSize * 4, 0);
+        return p;
+    }
+
+    // Which pixels the cube covers: where the picture with it differs from the one without it.
+    std::vector<bool> Coverage(const Picture& with, const Picture& without)
+    {
+        std::vector<bool> covered(kSize * kSize);
+        for (uint32_t y = 0; y < kSize; ++y)
+            for (uint32_t x = 0; x < kSize; ++x) covered[y * kSize + x] = with.Difference(without, x, y) > 24;
+        return covered;
+    }
+
+    // Distance in pixels (up to 'limit') from (x, y) to the nearest covered pixel; limit + 1 when none is that near.
+    int DistanceToCovered(const std::vector<bool>& covered, uint32_t x, uint32_t y, int limit)
+    {
+        int best = limit + 1;
+        for (int dy = -limit; dy <= limit; ++dy)
+            for (int dx = -limit; dx <= limit; ++dx)
+            {
+                const int px = static_cast<int>(x) + dx, py = static_cast<int>(y) + dy;
+                if (px < 0 || py < 0 || px >= static_cast<int>(kSize) || py >= static_cast<int>(kSize)) continue;
+                if (covered[py * kSize + px]) best = std::min(best, std::max(std::abs(dx), std::abs(dy)));
+            }
+        return best;
+    }
+
+    // How orange a pixel became compared with the plain picture: red up, blue down.
+    int Orange(const Picture& p, const Picture& plain, uint32_t x, uint32_t y)
+    {
+        return (p.R(x, y) - plain.R(x, y)) - (p.B(x, y) - plain.B(x, y));
+    }
+}
+
+int main()
+{
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());
+
+    HWND window = CreateWindowExA(0, "STATIC", "selection outline test", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+    Renderer renderer;
+    if (!window || !renderer.Init(window, 320, 240)) { std::printf("SKIPPED: no D3D11 device\n"); return 0; }
+    const auto device = renderer.GetDevice();
+
+    Scene scene;
+    SceneFactory::CreateDirectionalLight(scene, "Sun", { -0.3f, -1.0f, 0.4f }, { 1.0f, 1.0f, 1.0f }, 2.0f);
+    Entity cube = SceneFactory::CreateCube(scene, device, "Cube", 2.0f, MaterialFactory::CreateLitMaterial("Cube"));
+    auto wallLook = MaterialFactory::CreateLitMaterial("Wall");
+    wallLook->SetDiffuseColor({ 0.1f, 0.6f, 0.1f, 1.0f });                    // green: told apart from the cube in the picture
+    wallLook->SetEmissiveColor({ 0.0f, 0.3f, 0.0f, 1.0f });
+    Entity wall = SceneFactory::CreateCube(scene, device, "Wall", 1.0f, wallLook);
+    wall.Get<TransformComponent>().position = { -1.0f, 0.0f, 2.0f };          // in front of one half of the cube
+    wall.Get<TransformComponent>().scale = { 2.0f, 4.0f, 0.2f };
+    Entity light = SceneFactory::CreatePointLight(scene, "Lamp", { 0.0f, 3.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 5.0f);
+
+    auto camera = std::make_shared<Camera>();
+    camera->SetProjectionParams(0.9f, 1.0f, 0.1f, 100.0f);
+    camera->SetPosition({ 0.0f, 0.0f, 6.0f });
+    camera->SetRotation({ 0.0f, 0.0f, 0.0f });                                   // looking down -z (Camera's forward), at the cube
+    camera->GetViewMatrix4X4();
+    camera->GetProjection4X4();
+
+    auto view = renderer.CreateView("outline");
+    view->SetSize(static_cast<int>(kSize), static_cast<int>(kSize));
+    view->SetClearColor(0.0f, 0.0f, 0.0f);
+
+    // the cube's coverage, from the pictures with and without it (the wall hidden too, so all of the cube shows)
+    wall.Get<MeshRendererComponent>().visible = false;
+    const Picture bare = Draw(renderer, *view, scene, camera);
+    cube.Get<MeshRendererComponent>().visible = false;
+    const Picture empty = Draw(renderer, *view, scene, camera);
+    cube.Get<MeshRendererComponent>().visible = true;
+    std::printf("centre with the cube %d %d %d, without %d %d %d, read %zu bytes\n", bare.R(64, 64), bare.G(64, 64), bare.B(64, 64), empty.R(64, 64), empty.G(64, 64), empty.B(64, 64), bare.rgba.size());
+    const std::vector<bool> covered = Coverage(bare, empty);
+    size_t coveredCount = 0;
+    for (bool c : covered) coveredCount += c ? 1 : 0;
+    std::printf("the cube covers %zu pixels\n", coveredCount);
+    CHECK(coveredCount > 400 && coveredCount < kSize * kSize / 2);
+
+    // ---- selected (primary), nothing in front
+    view->SetHighlights({ Highlight{ static_cast<uint32_t>(cube.Id()), HighlightStyle::Primary } });
+    const Picture selected = Draw(renderer, *view, scene, camera);
+    int ringOrange = 0, ringCount = 0, farChanged = 0, insideChanged = 0, insideCount = 0;
+    for (uint32_t y = 0; y < kSize; ++y)
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            const int d = DistanceToCovered(covered, x, y, 6);
+            if (d == 1) { ringOrange += Orange(selected, bare, x, y) > 60 ? 1 : 0; ++ringCount; }
+            if (d > 5) farChanged += selected.Difference(bare, x, y) > 6 ? 1 : 0;
+            if (d == 0) { insideChanged += selected.Difference(bare, x, y); ++insideCount; }
+        }
+    std::printf("ring %d of %d orange; %d far pixels changed; inside changed by %.1f on average\n", ringOrange, ringCount, farChanged,
+                insideCount ? static_cast<float>(insideChanged) / insideCount : 0.0f);
+    CHECK(ringCount > 0 && ringOrange > ringCount * 8 / 10);          // around the cube: the outline
+    CHECK(farChanged == 0);                                            // away from it: the picture as it was
+    CHECK(insideCount > 0 && insideChanged / insideCount < 60);        // the cube itself: a light tint at most
+
+    // ---- the wall in front of the left part: the outline there is fainter, the right part's is as before
+    wall.Get<MeshRendererComponent>().visible = true;
+    view->SetHighlights({});
+    const Picture walled = Draw(renderer, *view, scene, camera);
+    view->SetHighlights({ Highlight{ static_cast<uint32_t>(cube.Id()), HighlightStyle::Primary } });
+    const Picture walledSelected = Draw(renderer, *view, scene, camera);
+    // the outline's top edge: the first row above the cube's top, on the left (behind the wall) and on the right (in front)
+    uint32_t top = kSize;
+    for (uint32_t y = 0; y < kSize && top == kSize; ++y)
+        if (covered[y * kSize + kSize / 2]) top = y;
+    CHECK(top > 1 && top < kSize / 2);
+    const uint32_t row = top - 1;
+    int hiddenSum = 0, hiddenCount = 0, shownSum = 0, shownCount = 0;
+    for (uint32_t x = 0; x < kSize; ++x)
+    {
+        if (!covered[(row + 1) * kSize + x]) continue;
+        // behind the wall: the cube's top row looks different with the wall there (whichever side of the picture that is)
+        const bool behind = walled.Difference(bare, x, row + 1) > 24 && walled.Difference(bare, x, row) > 24;
+        const bool clear = walled.Difference(bare, x, row + 1) <= 6 && walled.Difference(bare, x, row) <= 6;
+        const int o = Orange(walledSelected, walled, x, row);
+        if (behind) { hiddenSum += o; ++hiddenCount; }
+        if (clear) { shownSum += o; ++shownCount; }
+    }
+    // averages: a column right at the wall's edge has a visible neighbour within the outline's width
+    const int hiddenOrange = hiddenCount ? hiddenSum / hiddenCount : 0, shownOrange = shownCount ? shownSum / shownCount : 0;
+    CHECK(hiddenCount > 3 && shownCount > 3);
+    std::printf("outline behind the wall %d (%d columns), in front %d (%d columns)\n", hiddenOrange, hiddenCount, shownOrange, shownCount);
+    CHECK(shownOrange > 100);
+    CHECK(hiddenOrange > 15 && hiddenOrange < shownOrange * 6 / 10);
+
+    // ---- hover: another colour (white, not orange)
+    wall.Get<MeshRendererComponent>().visible = false;
+    view->SetHighlights({ Highlight{ static_cast<uint32_t>(cube.Id()), HighlightStyle::Hover } });
+    const Picture hovered = Draw(renderer, *view, scene, camera);
+    int hoverBlueUp = 0;
+    for (uint32_t x = 0; x < kSize; ++x)
+        if (covered[(row + 1) * kSize + x]) hoverBlueUp = std::max(hoverBlueUp, hovered.B(x, row) - bare.B(x, row));
+    CHECK(hoverBlueUp > 100);
+
+    // ---- no highlights, or one of something without a mesh: the plain picture
+    view->SetHighlights({ Highlight{ static_cast<uint32_t>(light.Id()), HighlightStyle::Primary } });
+    const Picture lampOnly = Draw(renderer, *view, scene, camera);
+    view->SetHighlights({});
+    const Picture none = Draw(renderer, *view, scene, camera);
+    int lampChanged = 0, noneChanged = 0;
+    for (uint32_t y = 0; y < kSize; ++y)
+        for (uint32_t x = 0; x < kSize; ++x)
+        {
+            lampChanged += lampOnly.Difference(bare, x, y) > 6 ? 1 : 0;
+            noneChanged += none.Difference(bare, x, y) > 6 ? 1 : 0;
+        }
+    CHECK(lampChanged == 0 && noneChanged == 0);
+
+    std::printf(fails ? "selection_outline_tests: %d check(s) failed\n" : "selection_outline_tests: all passed\n", fails);
+    DestroyWindow(window);
+    return fails ? 1 : 0;
+}

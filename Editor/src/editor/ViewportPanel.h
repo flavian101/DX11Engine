@@ -3,6 +3,13 @@
 #include "ViewportMath.h"
 #include "imgui.h"
 #include <memory>
+#include <vector>
+
+namespace DXEngine
+{
+    class Camera;
+    class RenderView;
+}
 
 namespace DXEngine
 {
@@ -11,7 +18,9 @@ namespace DXEngine
     //
     // Every frame it asks the renderer for a scene texture the size of the panel (applied at the NEXT BeginScene, so the image
     // is one frame behind a resize), keeps the camera's aspect ratio equal to the panel's, and shows the texture.
-    // On top of the image: a toolbar, the outline of the selected entity, and the gizmo (when a backend is installed).
+    // On top of the image: the icons of lights, cameras and emitters (ViewportIcons; a click on one selects it), the shapes of a selected
+    // light, a selected camera's frustum and its view inset in the corner, and the gizmo (when a backend is installed). The selection
+    // itself is outlined by the renderer (SelectionHighlights -> SelectionOutlinePass), and so is what a click would select.
     //
     //   left click        pick the entity under the cursor (not while a gizmo handle is under it); Ctrl / Shift: add it to the
     //                     selection (or take it out, with Ctrl); on empty space it clears the selection
@@ -33,6 +42,11 @@ namespace DXEngine
     class ViewportPanel
     {
     public:
+        ViewportPanel();
+        ~ViewportPanel();                        // (the preview view is an incomplete type here)
+        ViewportPanel(const ViewportPanel&) = delete;
+        ViewportPanel& operator=(const ViewportPanel&) = delete;
+
         void OnImGui(EditorContext& ctx, bool* open);
 
         // the size of the scene texture last asked for (what picking maps the mouse to)
@@ -49,6 +63,7 @@ namespace DXEngine
         void DrawSelectionOutline(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH);
         void HandleShortcuts(EditorContext& ctx);
         void DrawFlyHud(EditorContext& ctx, float imageX, float imageY, float imageW);
+        void DrawCameraPreview(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH);
         void FinishClickOrBox(EditorContext& ctx, const ImVec2& mouse, float imageX, float imageY, float imageW, float imageH);
 
         ViewportMath::Size m_Size;
@@ -58,5 +73,10 @@ namespace DXEngine
         bool   m_Pressing = false;
         bool   m_Boxing = false;                     // the mouse moved far enough from the press: it is a box
         ImVec2 m_PressPos;
+        Entity m_Hovered;                        // what a click would select now (outlined as Hover)
+        ImVec2 m_HoverAt{ -1.0f, -1.0f };        // where the cursor was when it was picked (picking again only when it moves)
+        std::vector<ViewportIcon> m_Icons;       // this frame's icons (drawn, and asked before meshes when a click picks)
+        std::unique_ptr<RenderView> m_Preview;   // a selected camera's view, inset in the corner
+        std::shared_ptr<Camera> m_PreviewCamera;
     };
 }

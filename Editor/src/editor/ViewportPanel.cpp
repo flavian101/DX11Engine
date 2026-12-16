@@ -4,19 +4,26 @@
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
 #include "MetreGrid.h"
+#include "EditorTheme.h"
 #include "SceneEditing.h"
+#include "SelectionHighlights.h"
+#include "LightShapes.h"
+#include "ViewportIcons.h"
 #include "modes/EditorModes.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
+#include "renderer/Core/RenderView.h"
 #include "RHI/GraphicsDevice.h"
 #include "scene/Ray.h"
 #include "scene/SceneCamera.h"
 #include "scene/ScenePicking.h"
+#include "scene/TransformSystem.h"
 #include <array>
 
 #include "imgui.h"
 #include "imgui_internal.h"      // NavWindow: which window has the keyboard
 #include <cstring>
+#include <cmath>
 
 namespace DXEngine
 {
@@ -26,6 +33,9 @@ namespace DXEngine
         constexpr ImU32 kOutlineOthers = IM_COL32(255, 200, 110, 190);   // the rest of a multi-selection
 
     }
+
+    ViewportPanel::ViewportPanel() = default;
+    ViewportPanel::~ViewportPanel() = default;
 
     void ViewportPanel::OnImGui(EditorContext& ctx, bool* open)
     {
@@ -94,6 +104,20 @@ namespace DXEngine
             MetreGrid::Draw(ImGui::GetWindowDrawList(), gridCamera.GetViewMatrix4X4(), gridCamera.GetProjection4X4(), gridCamera.GetNearPlane(),
                             imageMin.x, imageMin.y, imageSize.x, imageSize.y, centre);
         }
+        // the icons of what has no mesh (lights, cameras, emitters): under the gizmo and the outline's extras, clickable
+        m_Icons.clear();
+        if (ctx.camera && ctx.scene && !ctx.flying)
+        {
+            Camera& c = *ctx.camera->GetCamera();
+            const float* p = ctx.outline.primary;
+            const ImU32 selectedColour = ImGui::ColorConvertFloat4ToU32(ImVec4(p[0], p[1], p[2], 1.0f));
+            m_Icons = ViewportIcons::Collect(*ctx.scene, c.GetViewMatrix4X4(), c.GetProjection4X4(), c.GetPositionFloat3(),
+                                             imageMin.x, imageMin.y, imageSize.x, imageSize.y, ctx.icons, ctx.selection, selectedColour);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
+            ViewportIcons::Draw(dl, m_Icons);
+            dl->PopClipRect();
+        }
         IEditorMode& mode = ctx.Modes().Current();
         const ViewportInput input{ imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size };
         // the mode bar comes first: a press on it switches the mode, and nothing under it (a gizmo handle, the picture) gets the press
@@ -124,6 +148,7 @@ namespace DXEngine
             }
         }
         DrawFlyHud(ctx, imageMin.x, imageMin.y, imageSize.x);
+        DrawCameraPreview(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
         if (!ctx.flying) ctx.Modes().DrawModeBar(ctx, input);
 
         // hovered = over the picture and not over a toolbar widget (those have an id, the picture has none)
@@ -168,6 +193,32 @@ namespace DXEngine
             }
         }
 
+        // ---- what a click would select: outlined thinly (Hover), picked again only when the cursor moves
+        const bool mayHover = ctx.viewportHovered && !modeOwnsMouse && !gizmoBusy && !ctx.flying && !m_Boxing && ctx.camera && ctx.scene
+                              && !ImGui::IsAnyMouseDown() && !ctx.measure.IsActive();
+        if (!mayHover)
+        {
+            m_Hovered = Entity();
+            m_HoverAt = ImVec2(-1.0f, -1.0f);
+        }
+        else
+        {
+            const ImVec2 mouse = ImGui::GetMousePos();
+            if (mouse.x != m_HoverAt.x || mouse.y != m_HoverAt.y)
+            {
+                m_HoverAt = mouse;
+                float x = 0, y = 0;
+                m_Hovered = ViewportIcons::HitTest(m_Icons, mouse);          // an icon first: it is drawn over everything
+                if (!m_Hovered.IsValid() && ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size.width, m_Size.height, x, y))
+                    m_Hovered = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height).entity;
+            }
+        }
+
+        // ---- the outline (drawn by the renderer into the next picture): the selection's subtrees and the hovered one
+        RenderView& mainView = Renderer::Get().GetMainView();
+        mainView.SetOutline(ctx.outline);
+        mainView.SetHighlights(ctx.scene ? SelectionHighlights::Build(*ctx.scene, ctx.selection, m_Hovered) : std::vector<Highlight>{});
+
         // The viewport's keys work while it has the keyboard, and also while the mouse is over it: picking a tool in the Tools window
         // must not turn the brush and mode keys off. Not while the keyboard is in the Hierarchy, whose Delete / Ctrl+D are its own.
         const ImGuiWindow* keyboard = ImGui::GetCurrentContext()->NavWindow;
@@ -198,20 +249,67 @@ namespace DXEngine
             return;
         }
 
-        // a click: what is under the press
+        // a click: what is under the press (an icon first: it is drawn over the meshes)
+        Entity hit = ViewportIcons::HitTest(m_Icons, m_PressPos);
         float x = 0, y = 0;
-        if (!ViewportMath::ScreenToTarget(m_PressPos.x, m_PressPos.y, imageX, imageY, imageW, imageH, m_Size.width, m_Size.height, x, y))
-            return;
-        const PickResult hit = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height);
-        if (hit)
+        if (!hit.IsValid())
         {
-            if (io.KeyCtrl)       ctx.selection.Toggle(hit.entity);
-            else if (io.KeyShift) ctx.selection.Add(hit.entity);
-            else                  ctx.selection.Set(hit.entity);
+            if (!ViewportMath::ScreenToTarget(m_PressPos.x, m_PressPos.y, imageX, imageY, imageW, imageH, m_Size.width, m_Size.height, x, y))
+                return;
+            hit = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height).entity;
+        }
+        if (hit.IsValid())
+        {
+            if (io.KeyCtrl)       ctx.selection.Toggle(hit);
+            else if (io.KeyShift) ctx.selection.Add(hit);
+            else                  ctx.selection.Set(hit);
             ctx.revealSelection = true;
         }
         else if (!adding)
             ctx.selection.Clear();
+    }
+
+    // A selected camera's view, inset in the lower right corner (as Unity's Camera Preview and Unreal's camera preview do): what the game
+    // will see through it, while it is being placed. Drawn through a view of its own, a quarter of the viewport's width.
+    void ViewportPanel::DrawCameraPreview(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH)
+    {
+        Entity selected = ctx.selection.Get();
+        const bool show = ctx.cameraPreview && !ctx.flying && ctx.scene && selected.IsValid() && selected.Has<CameraComponent>()
+                          && selected.Has<TransformComponent>() && Renderer::HasInstance() && imageW > 200.0f && imageH > 150.0f;
+        if (!show)
+        {
+            m_Preview.reset();                     // its textures go with it: nothing is kept for a camera nobody looks through
+            return;
+        }
+
+        Renderer& renderer = Renderer::Get();
+        if (!m_Preview) m_Preview = renderer.CreateView("Camera preview");
+        if (!m_PreviewCamera) m_PreviewCamera = std::make_shared<Camera>();
+        if (!m_Preview) return;
+
+        const float scale = EditorTheme::Scale();
+        const float w = std::floor(imageW * 0.25f), h = std::floor(w * imageH / imageW);
+        const float margin = 10.0f * scale, labelH = ImGui::GetTextLineHeightWithSpacing();
+        const ImVec2 min(imageX + imageW - w - margin, imageY + imageH - h - margin);
+        const ImVec2 max(min.x + w, min.y + h);
+
+        m_PreviewCamera->SetAspectRatio(w / h);
+        SceneCamera::Apply(selected, *m_PreviewCamera);
+        m_PreviewCamera->GetViewMatrix4X4();      // the renderer reads the cached matrices
+        m_PreviewCamera->GetProjection4X4();
+        m_Preview->SetSize(static_cast<int>(w), static_cast<int>(h));
+        const float* clear = renderer.GetMainView().GetClearColor();
+        m_Preview->SetClearColor(clear[0], clear[1], clear[2], clear[3]);
+        TransformSystem::Update(*ctx.scene);       // a gizmo drag earlier in this frame may have moved the camera
+        renderer.Render(*m_Preview, ctx.scene, m_PreviewCamera);
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(min.x - 2, min.y - labelH - 2), ImVec2(max.x + 2, max.y + 2), IM_COL32(12, 14, 20, 230), 4.0f);
+        if (RHI::ITexture* texture = m_Preview->GetTexture())
+            dl->AddImage(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(texture->GetNativeHandle())), min, max);
+        dl->AddRect(ImVec2(min.x - 1, min.y - 1), ImVec2(max.x + 1, max.y + 1), IM_COL32(120, 200, 255, 200), 0.0f, 0, 1.0f);
+        const std::string label = selected.Get<NameComponent>().name + (selected.Get<CameraComponent>().primary ? "  (primary)" : "");
+        dl->AddText(ImVec2(min.x + 4 * scale, min.y - labelH), IM_COL32(200, 215, 235, 255), label.c_str());
     }
 
     void ViewportPanel::DrawFlyHud(EditorContext& ctx, float imageX, float imageY, float imageW)
@@ -282,24 +380,29 @@ namespace DXEngine
             const EntityBounds bounds = ComputeEntityBounds(e);
             if (bounds.hasBox)
             {
+                // a mesh is outlined by the renderer (SelectionOutlinePass): its box only when asked for (Show > Bounds)
+                if (!ctx.showBounds) continue;
                 for (int i = 0; i < 8; ++i)                       // 12 edges: corners that differ in exactly one bit
                     for (int bit : { 1, 2, 4 })
                         if (!(i & bit))
                             line(bounds.corners[i], bounds.corners[i | bit], outline, 1.5f);
             }
-            else                                                   // no mesh: axes at the position (+ the aim of a light)
+            else if (const LightComponent* light = e.TryGet<LightComponent>())
+            {
+                // what the light reaches, as Unreal and Unity draw it (its icon says where it is)
+                const XMFLOAT4X4& w = e.Get<TransformComponent>().world;
+                const LightShape shape = LightShapes::Build(*light, w);
+                for (size_t i = 0; i + 1 < shape.solid.size(); i += 2) line(shape.solid[i], shape.solid[i + 1], outline, 1.5f);
+                const ImU32 faint = (outline & 0x00FFFFFFu) | (110u << 24);
+                for (size_t i = 0; i + 1 < shape.faint.size(); i += 2) line(shape.faint[i], shape.faint[i + 1], faint, 1.0f);
+            }
+            else if (!e.Has<CameraComponent>())                    // no mesh, no icon: axes at the position
             {
                 const XMFLOAT3 c = bounds.center;
                 const float len = bounds.radius;
                 line(c, { c.x + len, c.y, c.z }, IM_COL32(230, 60, 60, 255), 2.0f);
                 line(c, { c.x, c.y + len, c.z }, IM_COL32(60, 200, 60, 255), 2.0f);
                 line(c, { c.x, c.y, c.z + len }, IM_COL32(70, 110, 240, 255), 2.0f);
-                if (const LightComponent* light = e.TryGet<LightComponent>())
-                    if (light->type != LightType::Point)
-                    {
-                        const XMFLOAT3 f = e.Get<TransformComponent>().WorldForward();
-                        line(c, { c.x + f.x * 2.0f, c.y + f.y * 2.0f, c.z + f.z * 2.0f }, IM_COL32(255, 230, 80, 255), 2.0f);
-                    }
                 if (const ParticleEmitterComponent* emitter = e.TryGet<ParticleEmitterComponent>())
                 {
                     // the shape's axis: the way a cone launches, the way a box or a line is turned (orange: the particles' colour in the Hierarchy)

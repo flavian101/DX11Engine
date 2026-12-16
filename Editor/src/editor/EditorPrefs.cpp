@@ -52,6 +52,10 @@ namespace DXEngine
             if (key == "brush_strength" && v >= 0.0f && v <= 1.0f)   prefs.brushStrength = v;
             if (key == "brush_falloff"  && v >= 0.0f && v <= 1.0f)   prefs.brushFalloff = v;
             if (key == "play_from"      && (v == 0.0f || v == 1.0f)) prefs.playFromEditorView = v == 1.0f;
+            if (key == "show_bounds"    && (v == 0.0f || v == 1.0f)) prefs.showBounds = v == 1.0f;
+            if (key == "outline_width"  && v >= 1.0f && v <= 6.0f)   prefs.outlineWidth = v;
+            if (key == "show_icons"     && v >= 0.0f && v <= 7.0f)   prefs.showIcons = static_cast<int>(v);
+            if (key == "camera_preview" && (v == 0.0f || v == 1.0f)) prefs.cameraPreview = v == 1.0f;
         }
         return prefs;
     }
@@ -63,6 +67,9 @@ namespace DXEngine
                  prefs.uiScale, prefs.flySpeed, prefs.vsync ? 1 : 0, prefs.brushSize, prefs.brushStrength, prefs.brushFalloff);
         std::string text = buffer;
         text += prefs.playFromEditorView ? "play_from=1\n" : "play_from=0\n";
+        text += prefs.showBounds ? "show_bounds=1\n" : "show_bounds=0\n";
+        snprintf(buffer, sizeof(buffer), "outline_width=%.2f\nshow_icons=%d\ncamera_preview=%d\n", prefs.outlineWidth, prefs.showIcons, prefs.cameraPreview ? 1 : 0);
+        text += buffer;
         if (!prefs.lastScene.empty()) text += "last_scene=" + prefs.lastScene + "\n";
         if (!prefs.buildFolder.empty()) text += "build_folder=" + prefs.buildFolder + "\n";
         return text;

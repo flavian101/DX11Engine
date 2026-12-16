@@ -37,6 +37,12 @@ namespace DXEngine
         brush.strength = m_Prefs.brushStrength;
         brush.hardness = m_Prefs.brushFalloff;
         brush.Clamp();
+        m_Ctx.showBounds = m_Prefs.showBounds;                         // the viewport's Show menu, as it was left
+        m_Ctx.outline.width = m_Prefs.outlineWidth;
+        m_Ctx.icons.lights = (m_Prefs.showIcons & 1) != 0;
+        m_Ctx.icons.cameras = (m_Prefs.showIcons & 2) != 0;
+        m_Ctx.icons.particles = (m_Prefs.showIcons & 4) != 0;
+        m_Ctx.cameraPreview = m_Prefs.cameraPreview;
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
         m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }));
 
@@ -584,6 +590,16 @@ namespace DXEngine
             m_Prefs.brushSize = brush.radius;                       // remembered once a drag of the sliders has ended
             m_Prefs.brushStrength = brush.strength;
             m_Prefs.brushFalloff = brush.hardness;
+            SaveEditorPrefs(m_Prefs);
+        }
+        const int icons = (m_Ctx.icons.lights ? 1 : 0) | (m_Ctx.icons.cameras ? 2 : 0) | (m_Ctx.icons.particles ? 4 : 0);
+        if ((m_Ctx.showBounds != m_Prefs.showBounds || m_Ctx.outline.width != m_Prefs.outlineWidth || icons != m_Prefs.showIcons
+             || m_Ctx.cameraPreview != m_Prefs.cameraPreview) && !ImGui::IsAnyItemActive())
+        {
+            m_Prefs.showIcons = icons;
+            m_Prefs.cameraPreview = m_Ctx.cameraPreview;
+            m_Prefs.showBounds = m_Ctx.showBounds;                 // the viewport's Show menu, remembered once a drag has ended
+            m_Prefs.outlineWidth = m_Ctx.outline.width;
             SaveEditorPrefs(m_Prefs);
         }
         m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden

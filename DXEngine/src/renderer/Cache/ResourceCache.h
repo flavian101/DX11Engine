@@ -41,6 +41,7 @@ namespace DXEngine
         int32_t                depthBias  = 0;       // rasterizer depth bias (in depth-buffer units)
         float                  slopeBias  = 0.0f;    // rasterizer slope-scaled depth bias
         bool                   scissor    = false;   // scissor test on (shadow tiles share one atlas)
+        const void*            pixelShader = nullptr;   // a pixel shader other than the program's (the highlight mask)
 
         bool operator==(const PipelineKey& o) const
         {
@@ -49,7 +50,7 @@ namespace DXEngine
                    depthTest == o.depthTest && topology == o.topology &&
                    depthWrite == o.depthWrite && wireframe == o.wireframe &&
                    depthOnly == o.depthOnly && depthBias == o.depthBias &&
-                   slopeBias == o.slopeBias && scissor == o.scissor;
+                   slopeBias == o.slopeBias && scissor == o.scissor && pixelShader == o.pixelShader;
         }
     };
 
@@ -70,6 +71,7 @@ namespace DXEngine
             mix(static_cast<size_t>(k.depthBias));
             mix(std::hash<float>{}(k.slopeBias));
             mix(k.scissor ? 1u : 0u);
+            mix(std::hash<const void*>{}(k.pixelShader));
             return h;
         }
     };
@@ -119,7 +121,15 @@ namespace DXEngine
         // The pipeline of a fullscreen post-process pass: no vertex buffer or input layout (the vertex shader makes one big
         // triangle from SV_VertexID), no depth test, no depth write, no culling, opaque, never wireframe (a wireframe view must
         // still be tone mapped). 'program' comes from ShaderCache::GetPostProcessShader. Draw it with Draw(3).
-        std::shared_ptr<RHI::IPipeline> GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program);
+        // 'blend': Opaque (the default) replaces the target; AlphaBlend lays the pass over it (an outline over the finished picture).
+        std::shared_ptr<RHI::IPipeline> GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program, RHI::BlendMode blend = RHI::BlendMode::Opaque);
+
+        // The highlight mask (SelectionOutlinePass): the colour pass's vertex shader ('program', so a vertex lands on the same depth) with
+        // the pixel shader 'mask', which only writes a constant. Never writes depth. 'depthTested': LessEqual against the scene's depth (what
+        // is in front); otherwise no test (all of it, also behind other things). Culls like the material, never wireframe.
+        std::shared_ptr<RHI::IPipeline> GetHighlightMaskPipeline(const Material& material, const Mesh& mesh,
+                                                                 const std::shared_ptr<ShaderProgram>& program,
+                                                                 const std::shared_ptr<ShaderProgram>& mask, bool depthTested);
 
         // The pipeline that draws particle quads (ParticlePass): no vertex buffer or input layout, no culling (a quad faces the camera:
         // both sides, whatever the winding), the depth buffer is READ but never written (a puff or a glow must not hide what is drawn after

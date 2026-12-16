@@ -5,6 +5,7 @@
 #include "editor/EditorSelection.h"
 #include "editor/EntityBounds.h"
 #include "editor/SceneEditing.h"
+#include "editor/SelectionHighlights.h"
 #include "editor/ViewportMath.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
@@ -319,6 +320,62 @@ static void TestBoxSelect()
     CHECK(EntitiesInRect(scene, view, proj, W, H, 0, 0, 4, 4).empty());
 }
 
+// What the viewport outlines: a selected entity's whole subtree (an imported model's root outlines the whole model), the primary's
+// subtree Primary and the rest Selected; the hovered one's subtree Hover unless it is selected; the strongest style wins.
+static void TestSelectionHighlights()
+{
+    Scene scene;
+    Entity horse = scene.CreateEntity("Horse");
+    Entity body = scene.CreateEntity("Body");
+    Entity saddle = scene.CreateEntity("Saddle");
+    Entity strap = scene.CreateEntity("Strap");
+    Entity tree = scene.CreateEntity("Tree");
+    Entity lamp = scene.CreateEntity("Lamp");
+    scene.SetParent(body, horse);
+    scene.SetParent(saddle, horse);
+    scene.SetParent(strap, saddle);
+
+    auto styleOf = [](const std::vector<Highlight>& list, Entity e)
+    {
+        for (const Highlight& h : list)
+            if (h.entity == static_cast<uint32_t>(e.Id())) return h.style;
+        return HighlightStyle::None;
+    };
+
+    EditorSelection selection;
+    CHECK(SelectionHighlights::Build(scene, selection, Entity()).empty());
+
+    selection.Set(horse);
+    std::vector<Highlight> list = SelectionHighlights::Build(scene, selection, Entity());
+    CHECK(list.size() == 4);
+    for (Entity e : { horse, body, saddle, strap }) CHECK(styleOf(list, e) == HighlightStyle::Primary);
+    CHECK(styleOf(list, tree) == HighlightStyle::None);
+
+    // a part only: that part and what is below it
+    selection.Set(saddle);
+    list = SelectionHighlights::Build(scene, selection, Entity());
+    CHECK(list.size() == 2 && styleOf(list, strap) == HighlightStyle::Primary && styleOf(list, body) == HighlightStyle::None);
+
+    // two selected: the last is the primary; the horse's other parts are Selected, the saddle's subtree Primary (the stronger)
+    selection.SetMany({ horse, saddle });
+    list = SelectionHighlights::Build(scene, selection, tree);
+    CHECK(styleOf(list, body) == HighlightStyle::Selected && styleOf(list, horse) == HighlightStyle::Selected);
+    CHECK(styleOf(list, saddle) == HighlightStyle::Primary && styleOf(list, strap) == HighlightStyle::Primary);
+    CHECK(styleOf(list, tree) == HighlightStyle::Hover);
+    CHECK(list.size() == 5);                                       // each entity once
+
+    // hovering something selected changes nothing; a destroyed hover is ignored
+    list = SelectionHighlights::Build(scene, selection, saddle);
+    CHECK(styleOf(list, saddle) == HighlightStyle::Primary);
+    scene.DestroyEntity(lamp);
+    list = SelectionHighlights::Build(scene, selection, lamp);
+    CHECK(list.size() == 4);
+
+    // the limit
+    selection.Set(horse);
+    CHECK(SelectionHighlights::Build(scene, selection, Entity(), 2).size() == 2);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -331,6 +388,7 @@ int main()
         { "group move: rigid, under a rotated parent",      TestGroupMoveMovesEveryoneRigidly },
         { "bounds of a selection",                          TestSelectionBounds },
         { "box select",                                     TestBoxSelect },
+        { "outline: subtrees, primary, hover",              TestSelectionHighlights },
     };
     for (const Test& t : tests)
     {

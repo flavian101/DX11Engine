@@ -46,6 +46,9 @@ namespace DXEngine
         // rely on the depth buffer for that item.
         void BeginPrepass(FrameContext& ctx);
         bool DrawPrepass(FrameContext& ctx, const DrawItem& item);
+        // After BeginPrepass: draws 'item' with the colour pass's vertex shader and the pixel shader of 'mask' (SelectionOutlinePass), depth
+        // tested against the scene or not (ResourceCache::GetHighlightMaskPipeline). True when something was drawn.
+        bool DrawHighlightMask(FrameContext& ctx, const DrawItem& item, const std::shared_ptr<ShaderProgram>& mask, bool depthTested);
 
         // ---- shadow pass: depth-only drawing ----
         // BeginDepthPass binds only what the caster shader reads (b0, b1). depthBias / slopeBias are the rasterizer's.

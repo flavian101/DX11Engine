@@ -15,6 +15,29 @@ namespace DXEngine
     class Material;
 
     // ------------------------------------------------------------------
+    // Highlighting: an editor marks entities (its selection, what the cursor is over) and the renderer draws an outline around their
+    // meshes (SelectionOutlinePass). The stronger style wins where two meet: Primary over Selected over Hover.
+    // ------------------------------------------------------------------
+    enum class HighlightStyle : uint8_t { None = 0, Hover = 1, Selected = 2, Primary = 3 };
+
+    struct Highlight
+    {
+        uint32_t       entity = 0xFFFFFFFFu;        // the entt::entity, as an integer (the renderer reads a scene; it marks nothing in it)
+        HighlightStyle style  = HighlightStyle::Selected;
+    };
+
+    // How the outline looks. Colours are display colours (sRGB, 0..1), drawn over the finished picture.
+    struct OutlineSettings
+    {
+        float primary[3]  = { 1.0f, 0.62f, 0.10f };   // the entity the Inspector shows
+        float selected[3] = { 1.0f, 0.80f, 0.45f };   // the rest of the selection
+        float hover[3]    = { 0.85f, 0.90f, 1.0f };   // under the cursor
+        float width       = 2.0f;                      // pixels
+        float hiddenAlpha = 0.35f;                     // the outline where the mesh is behind something
+        float fillAlpha   = 0.07f;                     // a tint over the visible part of the mesh
+    };
+
+    // ------------------------------------------------------------------
     // DrawItem: ONE fully-resolved draw call, drawing `instanceCount` copies of the same mesh + material.
     // SceneExtraction builds these; passes only consume them.
     // Rule: a pass never touches a world matrix, never resolves a material override,
@@ -29,6 +52,7 @@ namespace DXEngine
         std::shared_ptr<Material> material;      // already resolved: override ?? model's material
         uint32_t                  submeshIndex = 0;
         uint32_t                  lod = 0;       // the mesh's level of detail to draw (MeshResource::GetIndexRange)
+        HighlightStyle            highlight = HighlightStyle::None;   // only in BatchQueue::highlighted
 
         uint32_t firstInstance = 0;              // index into BatchQueue::instances
         uint32_t instanceCount = 1;              // > 1 only for opaque, static (not skinned) draws that are identical in
@@ -53,10 +77,12 @@ namespace DXEngine
         std::vector<DrawItem> background;   // skyboxes: drawn first, no sorting, one instance each
         std::vector<DrawItem> opaque;       // sorted by state (material, mesh, submesh), near-to-far inside; identical draws merged
         std::vector<DrawItem> transparent;  // sorted far-to-near, one instance each (merging would break the order)
+        std::vector<DrawItem> highlighted;  // the meshes of highlighted entities, again (SelectionOutlinePass draws them into its mask),
+                                            // one instance each, weakest style first so the strongest is written last
         std::vector<InstanceGPU> instances; // uploaded as-is to the scene instance buffer (InstanceSystem)
 
         // clear() keeps vector capacity -> no per-frame heap allocation after warm-up
-        void Clear() { background.clear(); opaque.clear(); transparent.clear(); instances.clear(); }
+        void Clear() { background.clear(); opaque.clear(); transparent.clear(); highlighted.clear(); instances.clear(); }
 
         // Objects drawn by a list (a DrawItem is a draw, not an object).
         static uint32_t CountInstances(const std::vector<DrawItem>& list)

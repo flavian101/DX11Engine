@@ -204,6 +204,28 @@ namespace DXEngine {
     };
     static_assert(sizeof(ToneMapConstants) == 16, "ToneMapConstants must stay 16 bytes to match the HLSL cbuffer");
 
+    // Constant buffer b6 (CB_Post_Process) while SelectionOutlinePass draws its mask. MIRRORED by cbuffer MaskData in SelectionMask.ps.hlsl.
+    // The mask is RGBA8: r = this pixel of a highlighted mesh is in front (depth tested), g = it is covered at all, b = the style / 3.
+    struct HighlightMaskConstants
+    {
+        float visible;             // 1 for the depth tested draw, 0 for the one that sees through everything
+        float style;               // HighlightStyle / 3
+        float padding[2];
+    };
+    static_assert(sizeof(HighlightMaskConstants) == 16, "HighlightMaskConstants must match cbuffer MaskData");
+
+    // Constant buffer b6 (CB_Post_Process) while SelectionOutlinePass draws the outline. MIRRORED by cbuffer OutlineData in
+    // SelectionOutline.ps.hlsl. Colours are display colours, alpha = how strongly they are laid over the picture.
+    struct OutlineConstants
+    {
+        DirectX::XMFLOAT4 colours[4];   // by style: [0] unused, Hover, Selected, Primary
+        float width;                    // pixels
+        float hiddenAlpha;              // the outline of what is behind something
+        float fillAlpha;                // the tint over the visible part
+        float padding;
+    };
+    static_assert(sizeof(OutlineConstants) == 80, "OutlineConstants must match cbuffer OutlineData");
+
     // Constant buffer b8 (CB_Environment): the scene's image based lighting. MIRRORED by cbuffer EnvironmentData in common.hlsli.
     struct EnvironmentConstants
     {
@@ -277,5 +299,6 @@ namespace DXEngine {
         SRV_Instances      = 41,    // StructuredBuffer<InstanceData> Instances        world matrix per drawn object (vertex stage)
         SRV_ParticleInstances = 42, // StructuredBuffer<ParticleInstance> ParticleInstances  every particle of the frame, 48 bytes each (vertex stage)
         SRV_SceneDepth      = 43,   // Texture2D<float>           sceneDepth           a copy of the depth before the transparent pass (water)
+        SRV_HighlightMask   = 44,   // Texture2D<float4>          highlightMask        SelectionOutlinePass's mask (r visible, g covered, b style)
     };
 }

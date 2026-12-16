@@ -270,9 +270,36 @@ namespace DXEngine
                 if (lod > 0) ++stats.objectsCoarser;
             }
 
+            // ---- highlighted (an editor's selection): its meshes once more, exactly as they are drawn (the same level, matrix and bones,
+            // so the outline pass's depth test lands on the same depths). Never the sky: it is around everything.
+            HighlightStyle highlight = HighlightStyle::None;
+            if (m_Highlights && !isSky)
+                if (const auto found = m_Highlights->find(static_cast<uint32_t>(entity)); found != m_Highlights->end())
+                    highlight = found->second;
+
             const size_t submeshCount = renderer.mesh->GetDrawnSubmeshCount();
             for (size_t si = 0; si < submeshCount; ++si)
             {
+                if (highlight != HighlightStyle::None)
+                {
+                    const std::shared_ptr<Material>& own =
+                        (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si] : renderer.mesh->GetMaterial(si);
+                    if (own)
+                    {
+                        DrawItem item;
+                        item.mesh          = renderer.mesh;
+                        item.material      = own;
+                        item.submeshIndex  = static_cast<uint32_t>(si);
+                        item.lod           = lod;
+                        item.firstInstance = static_cast<uint32_t>(out.instances.size());
+                        item.instanceCount = 1;
+                        item.boneMatrices  = skin.bones;
+                        item.highlight     = highlight;
+                        out.instances.push_back(InstanceGPU{ world });
+                        out.highlighted.push_back(std::move(item));
+                    }
+                }
+
                 // one material per submesh: the renderer's own entry, else the mesh's
                 // (a reference into the component or the mesh: no reference count is touched until a DrawItem is made)
                 const std::shared_ptr<Material>& own =
@@ -383,6 +410,10 @@ namespace DXEngine
             out.transparent.push_back(makeItem(c, 1));
             out.instances.push_back(InstanceGPU{ c.world });
         }
+
+        // highlighted: the weakest style first, so where two overlap the stronger one is written last and wins
+        std::stable_sort(out.highlighted.begin(), out.highlighted.end(),
+                         [](const DrawItem& a, const DrawItem& b) { return a.highlight < b.highlight; });
 
         // ---- foliage: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each type one
         // instanced draw per part of its model (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles

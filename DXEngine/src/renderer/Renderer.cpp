@@ -14,6 +14,7 @@
 #include "Passes/ParticlePass.h"
 #include "Passes/ShadowPass.h"
 #include "Passes/TonemapPass.h"
+#include "Passes/SelectionOutlinePass.h"
 #include "Systems/EnvironmentSystem.h"
 #include "Systems/InstanceSystem.h"
 #include "Systems/LightSystem.h"
@@ -28,6 +29,7 @@
 #include "resources/material/Material.h"
 #include <cassert>
 #include <algorithm>
+#include <unordered_map>
 
 namespace DXEngine
 {
@@ -53,6 +55,7 @@ namespace DXEngine
         RenderGraph  graph;                              // GPU passes
 
         SceneExtraction extraction;                      // CPU systems, run by Render
+        std::unordered_map<uint32_t, HighlightStyle> highlightScratch;   // the view's highlights by entity, rebuilt per view
         ParticleExtraction particleExtraction;           // the living particles of every visible emitter, packed for ParticlePass
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         InstanceSystem  instances;                       // AFTER extraction + shadows: it uploads their matrices
@@ -150,6 +153,7 @@ namespace DXEngine
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
         g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
+        g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 
         if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
         {
@@ -257,6 +261,8 @@ namespace DXEngine
         f.environment = g.environment;
         f.scene.world = scene;
         std::copy(view.GetClearColor(), view.GetClearColor() + 4, f.clearColor);
+        f.highlights = &view.GetHighlights();
+        f.outline = view.GetOutline();
 
         // Ask EVERY frame: the device recreates the back buffer on resize and a view's textures change with its panel,
         // a cached pointer would dangle.
@@ -292,7 +298,16 @@ namespace DXEngine
             DirectX::XMStoreFloat4x4(&ec.projection, f.camera->GetProjectionMatrix());
             ec.position = f.camera->GetPositionFloat3();
             ec.viewportHeight = static_cast<float>(view.m_HdrSize.height);
+            // the view's highlights by entity, for the extraction to list their meshes again (SelectionOutlinePass)
+            g.highlightScratch.clear();
+            for (const Highlight& h : view.GetHighlights())
+            {
+                HighlightStyle& style = g.highlightScratch[h.entity];
+                style = std::max(style, h.style);
+            }
+            g.extraction.SetHighlights(g.highlightScratch.empty() ? nullptr : &g.highlightScratch);
             g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats);   // scene -> batches
+            g.extraction.SetHighlights(nullptr);
             g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats);   // emitters -> one array of particle quads
             g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
         }
@@ -311,6 +326,7 @@ namespace DXEngine
 
         view.m_Stats = f.stats;
         f.scene.Clear();             // drop the scene pointer now, not at the start of the next frame
+        f.highlights = nullptr;
         f.camera.reset();
 
         if (g.debugInfo && firstView) Log(GetDebugInfo().c_str());

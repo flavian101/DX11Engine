@@ -2192,6 +2192,61 @@ static void TestMeasureTool()
     CHECK(!MetreGrid::ClipToNear(c, d, view, 0.1f));
 }
 
+// Icons in the viewport: a click on a light's icon selects it (before any mesh behind it); a selected light draws its shape and a
+// selected sun its arrows, frame after frame; a selected camera is drawn through, inset in the corner, and the inset goes with it.
+static void TestViewportIconsSelectAndPreview()
+{
+    ViewportMultiRig r;
+    EditorSelection& sel = r.ctx.selection;
+
+    // the lamp's icon (no mesh: only the icon can be clicked)
+    r.Draw();
+    r.Click(r.Screen(r.lamp));
+    CHECK(sel.Count() == 1 && sel.Is(r.lamp));
+    for (int i = 0; i < 3; ++i) r.Draw();
+
+    // a sun in front of the middle cube: its icon wins over the mesh behind it
+    Entity sun = r.scene.CreateEntity("Sun");
+    sun.Add<LightComponent>().type = LightType::Directional;
+    TransformComponent& t = sun.Get<TransformComponent>();
+    t.position = { 0.0f, 0.0f, 2.0f };
+    t.rotation = { -0.17096943f, 0.82902044f, -0.37423414f, -0.3787392f };
+    TransformSystem::Update(r.scene);
+    r.Draw();
+    r.Click(r.Screen(sun));
+    CHECK(sel.Count() == 1 && sel.Is(sun));
+    for (int i = 0; i < 3; ++i) r.Draw();
+
+    // a spot, selected from the code
+    Entity spot = r.scene.CreateEntity("Spot");
+    LightComponent& s = spot.Add<LightComponent>();
+    s.type = LightType::Spot; s.range = 6.0f;
+    spot.Get<TransformComponent>().position = { 2.0f, 3.0f, 0.0f };
+    TransformSystem::Update(r.scene);
+    sel.Set(spot);
+    for (int i = 0; i < 3; ++i) r.Draw();
+
+    // a camera: drawn through once a frame while selected (the inset), not after
+    Entity camera = SceneFactory::CreateCamera(r.scene, "Shot");
+    camera.Get<TransformComponent>().position = { 0.0f, 1.0f, 6.0f };
+    TransformSystem::Update(r.scene);
+    r.ctx.cameraPreview = true;
+    sel.Set(camera);
+    g_renders = 0;
+    for (int i = 0; i < 3; ++i) r.Draw();
+    CHECK(g_renders == 3);
+    CHECK(g_renderCamera != r.ctx.camera->GetCamera().get());
+    sel.Clear();
+    g_renders = 0;
+    r.Draw();
+    CHECK(g_renders == 0);
+    // switched off: no inset
+    r.ctx.cameraPreview = false;
+    sel.Set(camera);
+    r.Draw();
+    CHECK(g_renders == 0);
+}
+
 static void TestViewportGizmoMovesTheWholeSelection()
 {
     ViewportMultiRig r(true);
@@ -2735,6 +2790,7 @@ int main()
         { "hierarchy: Ctrl / Shift click, range, right click", TestHierarchyMultiSelection },
         { "hierarchy: delete, duplicate, drag act on all",     TestHierarchyCommandsActOnTheWholeSelection },
         { "viewport: Ctrl / Shift click and a box",            TestViewportClickAndBoxMultiSelect },
+        { "viewport: icons select, light shapes, camera inset", TestViewportIconsSelectAndPreview },
         { "measure: points, snapping, keys, grid, size",     TestMeasureTool },
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },

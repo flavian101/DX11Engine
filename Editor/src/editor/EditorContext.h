@@ -1,4 +1,6 @@
 #pragma once
+#include "renderer/Core/RenderTypes.h"
+#include "ViewportIcons.h"
 #include "EditorSelection.h"
 #include "MeasureTool.h"
 #include "GizmoTypes.h"
@@ -35,6 +37,10 @@ namespace DXEngine
         GizmoSettings   gizmoSettings;
         MeasureTool     measure;             // the measuring tool (toolbar ruler, M): while on, it takes the left button in the viewport
         bool            metreGrid = false;   // the metre grid over the viewport (toolbar grid button, G)
+        bool            showBounds = false;  // the selection's bounding boxes as well as its outline (Show menu)
+        OutlineSettings outline;             // how the selection's outline looks (SelectionOutlinePass; colours, width)
+        ViewportIconSettings icons;          // the icons of lights, cameras and emitters in the viewport (Show menu)
+        bool            cameraPreview = true;    // a selected camera's view, inset in the viewport's corner (Show menu)
         std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
 
         // for creating GPU meshes (the Create menu). Set by the editor every frame; null in tests.

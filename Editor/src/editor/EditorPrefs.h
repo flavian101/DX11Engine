@@ -19,6 +19,10 @@ namespace DXEngine
         float brushFalloff = 0.3f;
         bool  playFromEditorView = false;  // Tools > Play from: false = the scene's primary camera, true = the editor's view
         std::string buildFolder;       // the folder File > Build Game built into last ("" = never)
+        bool  showBounds = false;      // viewport Show menu: the selection's bounding boxes besides its outline
+        float outlineWidth = 2.0f;     // viewport Show menu: the selection outline's width in pixels (1 .. 6)
+        int   showIcons = 7;           // viewport Show menu: icons of lights (1), cameras (2), particle emitters (4)
+        bool  cameraPreview = true;    // viewport Show menu: a selected camera's view in the corner
     };
 
     EditorPrefs ParseEditorPrefs(const std::string& text);

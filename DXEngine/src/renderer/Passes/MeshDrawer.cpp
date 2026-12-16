@@ -268,6 +268,26 @@ namespace DXEngine
         return true;
     }
 
+    bool MeshDrawer::DrawHighlightMask(FrameContext& ctx, const DrawItem& item, const std::shared_ptr<ShaderProgram>& mask, bool depthTested)
+    {
+        if (!item.mesh || !item.material || !m_Cmd) return false;
+        const uint32_t instanceCount = ClipInstanceCount(item.firstInstance, item.instanceCount, m_InstanceLimit);
+        if (instanceCount == 0) return false;
+
+        std::shared_ptr<ShaderProgram> program = ResolveProgram(ctx, *item.mesh, *item.material);
+        if (!program) return false;
+        std::shared_ptr<RHI::IPipeline> pipeline = ctx.services->resources->GetHighlightMaskPipeline(*item.material, *item.mesh, program, mask, depthTested);
+        if (!pipeline) return false;
+        if (pipeline.get() != m_LastPipeline)
+        {
+            m_Cmd->SetPipeline(pipeline.get());
+            m_LastPipeline = pipeline.get();               // the ResourceCache keeps it alive
+        }
+        UploadBonesFor(*item.mesh, item.boneMatrices);
+        IssueDraw(ctx, *item.mesh, item.submeshIndex, item.lod, item.firstInstance, instanceCount);
+        return true;
+    }
+
     // ------------------------------------------------------------------
     void MeshDrawer::Draw(FrameContext& ctx, const DrawItem& item)
     {

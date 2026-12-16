@@ -867,6 +867,45 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     `scene_serializer_tests` (camera and gameplay round trip and repairs), `play_mode_tests` (Play through the scene camera, undone by Stop).
   * Note: a Debug `Game.exe` on a 1000 x 1000 terrain draws only a few frames a second, and a frame is at most 0.1 s of game time, so a
     player dropped from high up takes a while to land there. Release is the build to judge feel by.
+  * Fix (after E): Build Game left out textures kept BESIDE the model's folder (an asset store's `horse/source/Horse.fbx` with
+    `horse/textures/`), so the built game showed the horse untextured. The importer's search is now one rule, `TextureSearch` (the name as
+    written, then by file name in the model's folder and the usual texture folders inside it and one level up), and `GameBuild` copies
+    from the same folders. Test: `game_build_tests` "textures beside the model's folder".
+
+### The editor, AAA style (its own series, phases F to J)
+
+Asked for after E: the selection shown on the mesh instead of a box, icons for lights and cameras, an editor camera and game cameras the
+way Unreal and Unity have them, and a better hierarchy and Inspector. Plan: F outline, G viewport icons, H editor camera, I scene and game
+cameras, J hierarchy and Inspector. One commit per phase.
+
+* **F. Selection outline** (done). What Unreal (custom depth + an outline post process) and Unity (a selection mask) do: the selected
+  meshes themselves are outlined, not a box around them.
+  * `RenderView::SetHighlights` names entities with a style (Primary, Selected, Hover). `SceneExtraction` lists their meshes a second time
+    in `BatchQueue::highlighted`, with exactly the level of detail, matrix and bones they are drawn with.
+  * `SelectionOutlinePass` (after the tone mapping): draws them into an RGBA8 mask with their own vertex shader and `SelectionMask.ps.hlsl`,
+    once without a depth test (covered) and once depth tested against the scene (in front); then `SelectionOutline.ps.hlsl` lays the
+    outline over the finished picture: solid where the mesh is in front, at 35 % where it is behind something, a light tint inside. Primary
+    orange, the rest light orange, Hover a thin white. A view without highlights costs nothing.
+  * The editor (`SelectionHighlights::Build`) outlines a selected entity's whole subtree (the horse's root outlines the whole horse, a
+    part only that part) and what a click would select under the cursor. The bounding box is now Show > Bounding boxes (off by default);
+    the toolbar's Show menu also sets the outline width. Both are remembered in `editor_prefs.ini`.
+  * Tests: `selection_outline_tests` (GPU: a real cube rendered and read back: the ring around it is the outline colour, nothing away from
+    it changes, the part behind a wall is fainter, Hover is another colour, no highlight = the plain picture), `multi_select_tests`
+    (subtrees, primary over selected over hover, each entity once).
+* **G. Viewport icons, light shapes, camera preview** (done). What Unreal's sprite components and Unity's gizmo icons do.
+  * `ViewportIcons` (a component of its own: reads a scene and a camera, knows no panel): lights (point, spot, sun, tinted by the light's
+    colour), cameras (blue when primary) and particle emitters get an icon where they are, a constant size on screen, faded towards 250 m,
+    drawn far to near, in the selection's colour when selected. A click on an icon selects its entity before any mesh behind it is
+    picked, and hovering one pre-highlights it.
+  * `LightShapes`: a selected light shows what it reaches: a point light's range as three circles, a spot's cone to its range (the inner
+    angle faint), a sun's direction as five arrows. An entity with neither mesh nor icon keeps the axes it had.
+  * A selected camera's view is drawn in a second `RenderView`, inset in the viewport's lower right corner with its name (as Unity's
+    Camera Preview), and freed when it is deselected.
+  * The toolbar's Show menu turns each kind of icon and the preview on and off (remembered in `editor_prefs.ini`).
+  * Tests: `viewport_icons_tests` (where an icon lands, which kinds, behind the camera and past the distance none, far to near, a click
+    picks the nearest, the selected colour; a point light's circles at its range, a spot's rim at range x tan(outer), a sun's arrows
+    along its direction), `editor_ui_tests` (a click on a lamp's or a sun's icon selects it, the spot's shape draws, a selected camera is
+    drawn through once a frame and not after, nor with the preview off).
 
 ## 5. Verification status
 

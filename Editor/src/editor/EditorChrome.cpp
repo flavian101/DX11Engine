@@ -105,6 +105,27 @@ namespace DXEngine
                 ImGui::SameLine();
                 if (EditorIcons::Button("##metregrid", Icon::Grid, ctx.metreGrid, "Metre grid  (G): a line every metre, every 10 m further out, at the foot of the selection"))
                     ctx.metreGrid = !ctx.metreGrid;
+                ImGui::SameLine();
+                // what the viewport draws over the scene (the outline, bounds, the grid; the icons come with them)
+                if (EditorIcons::Button("##show", Icon::Eye, false, "Show: what the viewport draws over the scene"))
+                    ImGui::OpenPopup("##viewportshow");
+                if (ImGui::BeginPopup("##viewportshow"))
+                {
+                    ImGui::TextDisabled("Selection");
+                    ImGui::SetNextItemWidth(120.0f * scale);
+                    ImGui::SliderFloat("Outline width", &ctx.outline.width, 1.0f, 6.0f, "%.1f px");
+                    ImGui::Checkbox("Bounding boxes", &ctx.showBounds);
+                    ImGui::Separator();
+                    ImGui::TextDisabled("Icons");
+                    ImGui::Checkbox("Lights", &ctx.icons.lights);
+                    ImGui::Checkbox("Cameras", &ctx.icons.cameras);
+                    ImGui::Checkbox("Particle emitters", &ctx.icons.particles);
+                    ImGui::Checkbox("Camera preview", &ctx.cameraPreview);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A selected camera's view, in the viewport's corner");
+                    ImGui::Separator();
+                    ImGui::Checkbox("Metre grid  (G)", &ctx.metreGrid);
+                    ImGui::EndPopup();
+                }
 
                 // ---- right side: display switches and play
                 const float buttons = ImGui::GetFrameHeight();

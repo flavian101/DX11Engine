@@ -339,7 +339,7 @@ namespace DXEngine
         return buffer;
     }
 
-    std::shared_ptr<RHI::IPipeline> ResourceCache::GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program)
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program, RHI::BlendMode blend)
     {
         if (!program || !program->IsValid())
             return nullptr;
@@ -348,7 +348,7 @@ namespace DXEngine
         key.program          = program.get();
         key.vertexLayoutHash = 0;                            // no vertex data at all
         key.cullMode         = RHI::CullMode::None;
-        key.blendMode        = RHI::BlendMode::Opaque;
+        key.blendMode        = blend;
         key.depthTest        = RHI::DepthTestMode::None;
         key.depthWrite       = false;
         key.wireframe        = false;
@@ -361,7 +361,7 @@ namespace DXEngine
         desc.rasterizer.cullMode  = RHI::CullMode::None;
         desc.depthTest            = RHI::DepthTestMode::None;
         desc.depthWrite           = false;
-        desc.blendMode            = RHI::BlendMode::Opaque;
+        desc.blendMode            = blend;
         desc.topology             = RHI::PrimitiveTopology::TriangleList;
         desc.debugName            = "Pipeline_Fullscreen";
 
@@ -371,6 +371,50 @@ namespace DXEngine
             OutputDebugStringA("ERROR: ResourceCache: the fullscreen pipeline could not be created\n");
             return nullptr;
         }
+        m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
+        return pipeline;
+    }
+
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetHighlightMaskPipeline(const Material& material, const Mesh& mesh,
+                                                                            const std::shared_ptr<ShaderProgram>& program,
+                                                                            const std::shared_ptr<ShaderProgram>& mask, bool depthTested)
+    {
+        const auto& resource = mesh.GetResource();
+        if (!program || !program->IsValid() || !mask || !mask->IsValid() || !resource || !resource->GetVertexData())
+            return nullptr;
+
+        const VertexLayout& layout = resource->GetVertexData()->GetLayout();
+        PipelineKey key;
+        key.program          = program.get();
+        key.vertexLayoutHash = HashLayout(layout);
+        key.cullMode         = material.GetRenderState().cull;
+        key.blendMode        = RHI::BlendMode::Opaque;
+        key.depthTest        = depthTested ? RHI::DepthTestMode::LessEqual : RHI::DepthTestMode::None;
+        key.topology         = resource->GetTopology();
+        key.depthWrite       = false;
+        key.pixelShader      = mask->GetPixelShader();
+        if (auto it = m_Pipelines.find(key); it != m_Pipelines.end())
+            return it->second.pipeline;
+
+        RHI::PipelineDesc desc;
+        desc.vertexShader         = program->GetVertexShader();   // the colour pass's own: the same depths
+        desc.pixelShader          = mask->GetPixelShader();       // reads only SV_POSITION, the first output of every vertex shader
+        desc.inputLayout          = layout.GetAttributes();
+        desc.rasterizer.cullMode  = key.cullMode;
+        desc.depthTest            = key.depthTest;
+        desc.depthWrite           = false;
+        desc.blendMode            = RHI::BlendMode::Opaque;
+        desc.topology             = key.topology;
+        desc.debugName            = "HighlightMask_" + material.GetName();
+
+        std::shared_ptr<RHI::IPipeline> pipeline;
+        try { pipeline = m_Device->CreatePipeline(desc); }
+        catch (const std::exception& e)
+        {
+            OutputDebugStringA((std::string("ERROR: ResourceCache: highlight mask pipeline for ") + material.GetName() + ": " + e.what() + "\n").c_str());
+            return nullptr;
+        }
+        if (!pipeline || !pipeline->IsValid()) return nullptr;
         m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
         return pipeline;
     }
