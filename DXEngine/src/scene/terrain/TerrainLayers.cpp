@@ -60,6 +60,7 @@ namespace DXEngine::TerrainLayers
             const auto unit = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback; };
             l.color = { unit(l.color.x, d.r), unit(l.color.y, d.g), unit(l.color.z, d.b) };
             l.tile = std::isfinite(l.tile) ? std::clamp(l.tile, kMinTile, 100000.0f) : 4.0f;
+            l.roughness = unit(l.roughness, 0.9f);
             l.rule.Sanitize();
         }
     }
@@ -76,12 +77,13 @@ namespace DXEngine::TerrainLayers
             if (shown.x != color.x || shown.y != color.y || shown.z != color.z) material.SetTerrainColor(i, color);
             (i < 4 ? (&tileA.x)[i] : (&tileB.x)[i - 4]) = layer ? layer->tile : 4.0f;
 
-            const auto image = [&](TextureSlot slot, const std::shared_ptr<RHI::ITexture>& texture)
-            {
-                if (material.GetTexture(slot) != texture) material.SetTexture(slot, texture);
-            };
-            image(TerrainAlbedoSlot(i), layer ? layer->albedo : nullptr);
-            image(TerrainNormalSlot(i), layer ? layer->normal : nullptr);
+            const float roughness = layer ? layer->roughness : 0.9f;
+            if (material.GetProperties().terrainColor[i].w != roughness) material.SetTerrainRoughness(i, roughness);
+
+            // The images reach the shader through the layer arrays (TerrainLayerArrays), not one slot each: a material that still has them
+            // bound (made before the arrays) lets them go.
+            for (const TextureSlot slot : { TerrainAlbedoSlot(i), TerrainNormalSlot(i) })
+                if (material.GetTexture(slot)) material.SetTexture(slot, nullptr);
         }
         const MaterialProperties& p = material.GetProperties();
         if (std::memcmp(&p.terrainTileA, &tileA, sizeof tileA) != 0 || std::memcmp(&p.terrainTileB, &tileB, sizeof tileB) != 0)

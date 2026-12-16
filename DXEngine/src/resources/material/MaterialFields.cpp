@@ -38,6 +38,7 @@ namespace DXEngine
                 DX_FIELD("terrainColor5",     terrainColor[5],   4),
                 DX_FIELD("terrainColor6",     terrainColor[6],   4),
                 DX_FIELD("terrainColor7",     terrainColor[7],   4),
+                DX_FIELD("terrainLayers",     terrainLayers,     4),
             };
 #undef DX_FIELD
 

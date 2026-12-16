@@ -28,12 +28,18 @@ namespace DXEngine
         float tile = 4.0f;                               // metres of ground per repeat of its images
         std::shared_ptr<RHI::ITexture> albedo;           // sRGB colour image (null = the flat colour)
         std::shared_ptr<RHI::ITexture> normal;           // tangent-space normal map (null = flat)
+        // The layer as a whole SURFACE, the way scanned ground materials come (Poly Haven, Quixel ...): grey maps, all optional.
+        std::shared_ptr<RHI::ITexture> roughnessMap;     // multiplied by 'roughness' (null = 'roughness' everywhere)
+        std::shared_ptr<RHI::ITexture> occlusionMap;     // ambient occlusion: the cracks between stones (null = none)
+        std::shared_ptr<RHI::ITexture> heightMap;        // what stands out (white) and what lies low: decides where layers give way to each other
+        float roughness = 0.9f;                          // 0 = a mirror, 1 = fully rough
         TerrainLayerRule rule;
 
         bool operator==(const TerrainLayer& o) const
         {
             return name == o.name && color.x == o.color.x && color.y == o.color.y && color.z == o.color.z && tile == o.tile
-                && albedo == o.albedo && normal == o.normal && rule == o.rule;
+                && albedo == o.albedo && normal == o.normal && roughnessMap == o.roughnessMap && occlusionMap == o.occlusionMap
+                && heightMap == o.heightMap && roughness == o.roughness && rule == o.rule;
         }
         bool operator!=(const TerrainLayer& o) const { return !(*this == o); }
     };
@@ -80,8 +86,9 @@ namespace DXEngine
         // Brings every value inside its limits (finite colour, tile size of kMinTile or more, the rule's own limits, at most kMaxLayers).
         void Sanitize(std::vector<TerrainLayer>& layers);
 
-        // Writes the layers into a Terrain-model material: colours, tile sizes and layer images; past the last layer, the defaults and no
-        // images. Nothing else of the material is touched (the paint weight images belong to the terrain's data).
+        // Writes the layers into a Terrain-model material: colours, roughness and tile sizes; past the last layer, the defaults. The layers'
+        // images are not bound here: they reach the shader as the layer arrays (TerrainLayerArrays::Bind, every frame from WorldSystems).
+        // Nothing else of the material is touched (the paint weight images belong to the terrain's data).
         void SyncMaterial(const std::vector<TerrainLayer>& layers, Material& material);
 
         // The layers an older scene described through its Terrain material, its rules and its biome preset's names (before layers were

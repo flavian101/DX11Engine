@@ -83,6 +83,10 @@ namespace DXEngine {
 		void SetTerrainTiling(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b);
 		// The flat colour (linear, 0..1) a terrain layer shows while it has no colour texture. A layer past the last is ignored.
 		void SetTerrainColor(uint32_t layer, const DirectX::XMFLOAT3& color);
+		// Terrain shading model: a layer's roughness (0..1; its roughness map, if any, is multiplied by it). A layer past the last is ignored.
+		void SetTerrainRoughness(uint32_t layer, float roughness);
+		// Terrain shading model: MaterialProperties::terrainLayers (height blending, the image masks, the slice count). TerrainLayerArrays::Bind.
+		void SetTerrainLayers(const DirectX::XMFLOAT4& info);
 		void SetTextureScale(const DirectX::XMFLOAT2& scale);
 		void SetTextureOffset(const DirectX::XMFLOAT2& offset);
 

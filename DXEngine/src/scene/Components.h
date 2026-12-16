@@ -33,6 +33,7 @@ namespace DXEngine
     class Heightfield;
     struct FoliageModels;
     struct FoliageModel;
+    struct TerrainLayerArraySet;
 
     struct NameComponent
     {
@@ -372,6 +373,13 @@ namespace DXEngine
         // The texture layers (TerrainLayers.h): name, flat colour, tile size, images and the rule by which the ground asks for each. The
         // material is derived from them (TerrainLayers::SyncMaterial). Empty = an ordinary material, no layers.
         std::vector<TerrainLayer> layers;
+        // How much the layers' height maps decide where one gives way to another (0 = the painted weights alone, 1 = crisp edges along the
+        // heights: stones standing out of sand). Only layers with a height map take part.
+        float heightBlend = 0.5f;
+        // Worked out, never saved: the layers' images as the shader reads them (TerrainLayerArrays, made by WorldSystems) and what they were
+        // made from. Terrains whose layers name the same files share one set.
+        std::shared_ptr<const TerrainLayerArraySet> layerArrays;
+        std::string layerArraysKey;
         // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
         bool paintFromRules = false;
         // The biome preset the layers last came from (TerrainBiomes), empty for none. Editing a layer does not change it.

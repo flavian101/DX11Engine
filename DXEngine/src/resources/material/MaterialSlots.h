@@ -58,6 +58,11 @@ namespace DXEngine
         TerrainAlbedo1, TerrainAlbedo2, TerrainAlbedo3, TerrainAlbedo4, TerrainAlbedo5, TerrainAlbedo6, TerrainAlbedo7,
         TerrainNormal0 = 22,    // layer i's tangent-space normal map: TerrainNormal0 + i
         TerrainNormal1, TerrainNormal2, TerrainNormal3, TerrainNormal4, TerrainNormal5, TerrainNormal6, TerrainNormal7,
+        // ---- the terrain layers as the shader reads them: two texture ARRAYS, one slice per layer (TerrainLayerArrays, made from the layers'
+        // images; never saved). The per-layer slots above are no longer bound: they name a layer image's colour space, and older scene
+        // files that kept layer images in the material.
+        TerrainLayerColor = 30,     // RGB the layer's colour (sRGB), A its height map (linear: alpha is never converted)
+        TerrainLayerSurface = 31,   // RG its normal map's x and y, B its roughness map, A its ambient occlusion (all linear)
 
         Count                   // number of slots; not a slot. (Shadow = 14, Irradiance = 12 and BRDF_LUT = 13 are gone: engine-wide resources.)
     };

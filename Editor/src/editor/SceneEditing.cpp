@@ -5,6 +5,7 @@
 #include "assets/AssetNames.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/SceneFactory.h"
+#include "scene/terrain/TerrainEditing.h"
 #include "TransformEditing.h"
 #include "scene/TransformSystem.h"
 #include "resources/mesh/Mesh.h"
@@ -315,15 +316,17 @@ namespace DXEngine
             hills.amplitude = 6.0f;
             Entity ground = CreateTerrain(scene, device, Entity(), hills, "Terrain");
             if (!ground.IsValid() || !device) return;
-            const std::shared_ptr<Material> material = ground.Get<MeshRendererComponent>().materials[0];
+            // the ground is layer 1: the engine's own grass (EngineRoot: every project has it), through the layers like any terrain's images
+            if (!TerrainEditing::UseLayers(scene, ground, device) && ground.Get<TerrainComponent>().layers.empty()) return;
+            TerrainLayer& grass = ground.Get<TerrainComponent>().layers.front();
             const auto texture = [&](TextureSlot slot, const char* name)
             {
                 const std::string path = AssetNames::FromStoredPath(name, std::filesystem::current_path().generic_string());
-                if (std::filesystem::exists(path))                       // the engine's own grass (EngineRoot): every project has it
-                    material->SetTexture(slot, ImageLoader::LoadForSlot(*device, path, slot));
+                return std::filesystem::exists(path) ? ImageLoader::LoadForSlot(*device, path, slot) : nullptr;
             };
-            texture(TerrainAlbedoSlot(0), "engine:content/terrain/grass.jpg");
-            texture(TerrainNormalSlot(0), "engine:content/terrain/grass_normal.jpg");
+            grass.albedo = texture(TerrainAlbedoSlot(0), "engine:content/terrain/grass.jpg");
+            grass.normal = texture(TerrainNormalSlot(0), "engine:content/terrain/grass_normal.jpg");
+            TerrainEditing::SyncLayers(scene, ground, device);
         }
 
         Entity CreateOcean(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)

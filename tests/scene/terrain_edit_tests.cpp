@@ -375,7 +375,8 @@ static void TestLayersAreDataAndTheMaterialFollows()
     TerrainLayers::SyncMaterial(layers, *shown);
     const MaterialProperties& p = shown->GetProperties();
     CHECK(p.terrainTileA.x == 9.0f && p.terrainTileA.y == 4.0f && p.terrainColor[1].z == 0.125f);
-    CHECK(shown->GetTexture(TerrainAlbedoSlot(1)) == image && shown->GetTexture(TerrainNormalSlot(2)) == image);
+    // (the images reach the shader as the layer arrays, TerrainLayerArrays: the material's old one-slot-per-image places stay empty)
+    CHECK(!shown->GetTexture(TerrainAlbedoSlot(1)) && !shown->GetTexture(TerrainNormalSlot(2)) && p.terrainColor[0].w == layers[0].roughness);
     CHECK(!shown->GetTexture(TerrainAlbedoSlot(6)) && p.terrainColor[6].x == TerrainLayers::Default(6).r);
 
     // values out of range are repaired; there are never more layers than the shader draws

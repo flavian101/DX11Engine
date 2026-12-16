@@ -29,5 +29,9 @@ namespace DXEngine
         // Halves the image (the same filter as the mips) until neither side is larger than maxSize: a 4096 texture capped at 1024 is
         // the 1024 mip of itself. 0 = no limit. Updates width / height, trims the buffer, and returns how many times it halved.
         uint32_t ShrinkToFit(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height, uint32_t maxSize, TextureColorSpace colorSpace);
+        // The image at exactly newWidth x newHeight: first halved (the mip filter) while it is at least twice as big, then sampled bilinearly,
+        // wrapping at the edges (it is a texture that tiles). Light is averaged as light for sRGB colour; data and alpha as plain numbers.
+        std::vector<uint8_t> Resize(std::vector<uint8_t> pixels, uint32_t width, uint32_t height, uint32_t newWidth, uint32_t newHeight,
+                                    TextureColorSpace colorSpace);
     }
 }

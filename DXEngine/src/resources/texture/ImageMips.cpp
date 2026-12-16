@@ -110,5 +110,45 @@ namespace DXEngine
             pixels.resize(static_cast<size_t>(width) * height * 4);
             return halvings;
         }
+
+        std::vector<uint8_t> Resize(std::vector<uint8_t> pixels, uint32_t width, uint32_t height, uint32_t newWidth, uint32_t newHeight,
+                                    TextureColorSpace colorSpace)
+        {
+            if (width == 0 || height == 0 || newWidth == 0 || newHeight == 0 || pixels.size() < static_cast<size_t>(width) * height * 4) return {};
+            const bool srgb = colorSpace == TextureColorSpace::SRGB;
+            while (width >= newWidth * 2 && height >= newHeight * 2)          // a big step down: the box filter first, so nothing aliases
+            {
+                HalveLevel(pixels.data(), width, height, pixels.data(), srgb);
+                width /= 2;
+                height /= 2;
+            }
+            if (width == newWidth && height == newHeight) { pixels.resize(static_cast<size_t>(width) * height * 4); return pixels; }
+
+            std::vector<uint8_t> out(static_cast<size_t>(newWidth) * newHeight * 4);
+            const auto at = [&](uint32_t x, uint32_t y, uint32_t c) { return pixels[(static_cast<size_t>(y % height) * width + x % width) * 4 + c]; };
+            for (uint32_t y = 0; y < newHeight; ++y)
+            {
+                const float sy = (y + 0.5f) * height / newHeight - 0.5f + height;        // (+ height: never negative before the wrap)
+                const uint32_t y0 = static_cast<uint32_t>(sy);
+                const float fy = sy - y0;
+                for (uint32_t x = 0; x < newWidth; ++x)
+                {
+                    const float sx = (x + 0.5f) * width / newWidth - 0.5f + width;
+                    const uint32_t x0 = static_cast<uint32_t>(sx);
+                    const float fx = sx - x0;
+                    for (uint32_t c = 0; c < 4; ++c)
+                    {
+                        const bool light = srgb && c < 3;
+                        const auto v = [&](uint32_t px, uint32_t py) { const uint8_t b = at(px, py, c); return light ? SrgbToLinear(b) : b / 255.0f; };
+                        const float top = v(x0, y0) * (1.0f - fx) + v(x0 + 1, y0) * fx;
+                        const float bottom = v(x0, y0 + 1) * (1.0f - fx) + v(x0 + 1, y0 + 1) * fx;
+                        const float value = top * (1.0f - fy) + bottom * fy;
+                        out[(static_cast<size_t>(y) * newWidth + x) * 4 + c] = light ? LinearToSrgb(value)
+                            : static_cast<uint8_t>(std::clamp(value * 255.0f + 0.5f, 0.0f, 255.0f));
+                    }
+                }
+            }
+            return out;
+        }
     }
 }

@@ -424,6 +424,10 @@ namespace DXEngine
         if (ImGui::InputText("##name", name, sizeof(name))) { layer.name = name; edited = true; }
         edited |= LayerTextureRow(ctx, layer.albedo, TerrainAlbedoSlot(i), "Colour");
         edited |= LayerTextureRow(ctx, layer.normal, TerrainNormalSlot(i), "Normal");
+        // the rest of the layer as a surface (a scanned ground material's maps): read as plain numbers, like a material's data maps
+        edited |= LayerTextureRow(ctx, layer.roughnessMap, TextureSlot::Roughness, "Roughness map");
+        edited |= LayerTextureRow(ctx, layer.occlusionMap, TextureSlot::AmbientOcclusion, "Occlusion");
+        edited |= LayerTextureRow(ctx, layer.heightMap, TextureSlot::Height, "Height");
         if (!layer.albedo)
         {
             float rgb[3] = { ToDisplay(layer.color.x), ToDisplay(layer.color.y), ToDisplay(layer.color.z) };
@@ -435,8 +439,15 @@ namespace DXEngine
         }
         edited |= PropertyGrid::Float("Tile size", layer.tile, 0.1f, TerrainLayers::kMinTile, 1000.0f, "%.1f m",
                                       "How many metres of ground one repeat of the texture covers.");
+        edited |= PropertyGrid::Slider("Roughness", layer.roughness, 0.0f, 1.0f, "%.2f");
+        // (the whole terrain's, shown with its layers because it is about how they meet)
+        float& blend = selected.Get<TerrainComponent>().heightBlend;
+        const bool blendChanged = PropertyGrid::Slider("Height blending", blend, 0.0f, 1.0f, "%.2f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("How much the layers' Height maps decide where one gives way to another:\n0 = the paint alone, 1 = crisp edges (stones standing out of sand).\nOnly layers with a Height map take part. For the whole terrain.");
         PropertyGrid::End();
-        if (!edited || !ctx.scene) return false;
+        if (blendChanged) ctx.MarkEdited();                 // (the material takes it from the terrain every frame: nothing to sync)
+        if (!edited || !ctx.scene) return blendChanged;
         TerrainEditing::SyncLayers(*ctx.scene, selected, ctx.device);       // the material is derived from the layers again
         ctx.MarkEdited();
         return true;

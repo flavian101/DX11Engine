@@ -1,16 +1,15 @@
-// Terrain.ps.hlsl: the surface shader of the Terrain shading model: up to 8 ground texture layers (a colour and a normal map each) blended by the
-// weights painted on the terrain, then lit exactly like Lit (the SAME ShadeSurface: lights, shadows, sky lighting).
+// Terrain.ps.hlsl: the surface shader of the Terrain shading model: up to 8 ground layers blended by the weights painted on the terrain, each a
+// whole surface (colour, normal, roughness, occlusion, height), then lit exactly like Lit (the SAME ShadeSurface: lights, shadows, sky lighting).
 //
 //   weights : two RGBA8 images (terrainSplat0 = layers 0..3, terrainSplat1 = layers 4..7), one texel per ground sample, written by the editor's
 //             paint tool (Splatmap / TerrainSplatGpu). No images bound (nothing painted yet) = layer 0 everywhere.
-//   layers  : layer i is a colour (terrainAlbedo<i>) and a tangent-space normal map (terrainNormal<i>), laid on the ground as a map seen from above: the
-//             texture coordinate is the WORLD x / z divided by the layer's size in metres (terrainTileA / terrainTileB), so a texture keeps its size
-//             whatever the size of the terrain, and neighbouring terrains line up. A layer with no colour texture shows the material's flat colour for it (terrainColor; by default TerrainLayers.h:
-//             grass, dirt, rock ...), so a terrain can be painted before any image exists; one with no normal map is flat.
-//   the rest: roughness and metallic are the material's own numbers (one value for the whole ground); the surface is opaque.
-//
-// Each HAS_TERRAIN_* define is on only when that texture is bound (the slot table makes them), so a terrain with three layers samples three.
-//
+//   layers  : two texture ARRAYS, one slice per layer (TerrainLayerArrays): terrainLayerColor (rgb colour, a height) and terrainLayerSurface
+//             (rg normal x / y, b roughness, a occlusion). A layer is laid on the ground as a map seen from above: the texture coordinate is the
+//             WORLD x / z divided by the layer's size in metres (terrainTileA / terrainTileB), so a texture keeps its size whatever the size of
+//             the terrain, and neighbouring terrains line up. A layer with no colour image shows its flat colour (terrainColor.rgb), mottled, so
+//             a terrain can be painted before any image exists; its roughness is terrainColor.a (times its roughness map).
+//   heights : with height blending (terrainLayers.x) the layers' height maps decide where one gives way to another, over a soft band.
+//   the rest: metallic is the material's own number; the surface is opaque.
 //
 // Cliffs (triplanar): seen only from above, a texture is smeared down a steep face. So a layer is also laid on the two upright planes (facing x
 // and facing z) and the three are blended by which way the ground faces. Ground up to about 30 degrees takes the view from above alone (and costs
@@ -51,192 +50,83 @@ float3 Mottled(float3 color, float2 p, float2 dx, float2 dy)
     return color * (1.0 + lerp(0.4, 0.06, saturate(brightness * 1.8)) * m);
 }
 
-float3 LayerColor0(float2 p, float2 dx, float2 dy)
+// What one plane's layers give: the colour, the tangent-space normal, the roughness and the occlusion, each blended by the layers' weights.
+struct LayerMix
 {
-#if HAS_TERRAIN_ALBEDO_0
-    return terrainAlbedo0.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[0].rgb, p, dx, dy);
-#endif
-}
+    float3 color;
+    float3 normal;
+    float  roughness;
+    float  occlusion;
+};
 
-float3 LayerNormal0(float2 p, float2 dx, float2 dy)
+// All layers, laid on one plane. 'p' is the position on the plane in metres ('dx', 'dy' its screen derivatives): each layer divides by its own
+// size. The painted weights say how much of each layer is here; with height blending (terrainLayers.x) the layers' height maps then decide
+// WHICH shows where the weights are mixed: the one that stands higher wins (stones out of sand), over a soft band so edges stay smooth.
+// A layer with no weight here is not sampled at all.
+LayerMix SampleLayers(float2 p, float2 dx, float2 dy, float4 wA, float4 wB)
 {
-#if HAS_TERRAIN_NORMAL_0
-    float3 n = terrainNormal0.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
+    const float weights[8] = { wA.x, wA.y, wA.z, wA.w, wB.x, wB.y, wB.z, wB.w };
+    const float tiles[8] = { terrainTileA.x, terrainTileA.y, terrainTileA.z, terrainTileA.w, terrainTileB.x, terrainTileB.y, terrainTileB.z, terrainTileB.w };
+    const uint colorMask = (uint)terrainLayers.y, surfaceMask = (uint)terrainLayers.z, slices = (uint)terrainLayers.w;
 
-float3 LayerColor1(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_1
-    return terrainAlbedo1.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[1].rgb, p, dx, dy);
+    float4 colorHeight[8];          // rgb the colour, a the height
+    float4 surface[8];              // rg the normal's x and y (0..1), b roughness, a occlusion
+    float  blended[8];
+    float  highest = -1.0;
+    [unroll] for (uint i = 0; i < 8; ++i)
+    {
+        colorHeight[i] = float4(0.0, 0.0, 0.0, 0.5);
+        surface[i] = float4(0.5, 0.5, 1.0, 1.0);
+        blended[i] = 0.0;
+        [branch] if (weights[i] > 0.001)
+        {
+            const float tile = max(tiles[i], 0.1);
+            const float2 uv = p / tile, gx = dx / tile, gy = dy / tile;
+            const bool inArrays = i < slices;
+#if HAS_TERRAIN_LAYER_ARRAYS
+            if (inArrays) colorHeight[i] = terrainLayerColor.SampleGrad(standardSampler, float3(uv, i), gx, gy);
 #endif
-}
-
-float3 LayerNormal1(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_1
-    float3 n = terrainNormal1.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
+            if (!inArrays || ((colorMask >> i) & 1u) == 0u)
+                colorHeight[i].rgb = Mottled(terrainColor[i].rgb, uv, gx, gy);     // no image: the flat colour, mottled
+#if HAS_TERRAIN_LAYER_SURFACE
+            if (inArrays && ((surfaceMask >> i) & 1u) != 0u) surface[i] = terrainLayerSurface.SampleGrad(standardSampler, float3(uv, i), gx, gy);
 #endif
-}
+            highest = max(highest, weights[i] + colorHeight[i].a);
+        }
+    }
 
-float3 LayerColor2(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_2
-    return terrainAlbedo2.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[2].rgb, p, dx, dy);
-#endif
-}
+    // Height blending: a layer counts by how close its weight + height comes to the highest one here, within a band 'depth' deep.
+    const float blend = saturate(terrainLayers.x);
+    const float depth = 0.25;
+    float sum = 0.0;
+    [unroll] for (uint j = 0; j < 8; ++j)
+    {
+        const float byHeight = weights[j] > 0.001 ? max(weights[j] + colorHeight[j].a - (highest - depth), 0.0) : 0.0;
+        blended[j] = byHeight;
+        sum += byHeight;
+    }
 
-float3 LayerNormal2(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_2
-    float3 n = terrainNormal2.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
-
-float3 LayerColor3(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_3
-    return terrainAlbedo3.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[3].rgb, p, dx, dy);
-#endif
-}
-
-float3 LayerNormal3(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_3
-    float3 n = terrainNormal3.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
-
-float3 LayerColor4(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_4
-    return terrainAlbedo4.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[4].rgb, p, dx, dy);
-#endif
-}
-
-float3 LayerNormal4(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_4
-    float3 n = terrainNormal4.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
-
-float3 LayerColor5(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_5
-    return terrainAlbedo5.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[5].rgb, p, dx, dy);
-#endif
-}
-
-float3 LayerNormal5(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_5
-    float3 n = terrainNormal5.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
-
-float3 LayerColor6(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_6
-    return terrainAlbedo6.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[6].rgb, p, dx, dy);
-#endif
-}
-
-float3 LayerNormal6(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_6
-    float3 n = terrainNormal6.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
-
-float3 LayerColor7(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_ALBEDO_7
-    return terrainAlbedo7.SampleGrad(standardSampler, p, dx, dy).rgb;
-#else
-    return Mottled(terrainColor[7].rgb, p, dx, dy);
-#endif
-}
-
-float3 LayerNormal7(float2 p, float2 dx, float2 dy)
-{
-#if HAS_TERRAIN_NORMAL_7
-    float3 n = terrainNormal7.SampleGrad(standardSampler, p, dx, dy).rgb * 2.0 - 1.0;
-    if (dataChannels.w > 0.5)
-        n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-    return n;
-#else
-    return float3(0.0, 0.0, 1.0);
-#endif
-}
-
-// All layers, laid on one plane and blended by their painted weights. 'p' is the position on the plane in metres ('dx', 'dy' its screen
-// derivatives): each layer divides by its own size.
-void SampleLayers(float2 p, float2 dx, float2 dy, float4 wA, float4 wB, out float3 color, out float3 normal)
-{
-    const float4 tileA = max(terrainTileA, float4(0.1, 0.1, 0.1, 0.1));
-    const float4 tileB = max(terrainTileB, float4(0.1, 0.1, 0.1, 0.1));
-    color =
-          LayerColor0(p / tileA.x, dx / tileA.x, dy / tileA.x) * wA.x + LayerColor1(p / tileA.y, dx / tileA.y, dy / tileA.y) * wA.y
-        + LayerColor2(p / tileA.z, dx / tileA.z, dy / tileA.z) * wA.z + LayerColor3(p / tileA.w, dx / tileA.w, dy / tileA.w) * wA.w
-        + LayerColor4(p / tileB.x, dx / tileB.x, dy / tileB.x) * wB.x + LayerColor5(p / tileB.y, dx / tileB.y, dy / tileB.y) * wB.y
-        + LayerColor6(p / tileB.z, dx / tileB.z, dy / tileB.z) * wB.z + LayerColor7(p / tileB.w, dx / tileB.w, dy / tileB.w) * wB.w;
-    normal =
-          LayerNormal0(p / tileA.x, dx / tileA.x, dy / tileA.x) * wA.x + LayerNormal1(p / tileA.y, dx / tileA.y, dy / tileA.y) * wA.y
-        + LayerNormal2(p / tileA.z, dx / tileA.z, dy / tileA.z) * wA.z + LayerNormal3(p / tileA.w, dx / tileA.w, dy / tileA.w) * wA.w
-        + LayerNormal4(p / tileB.x, dx / tileB.x, dy / tileB.x) * wB.x + LayerNormal5(p / tileB.y, dx / tileB.y, dy / tileB.y) * wB.y
-        + LayerNormal6(p / tileB.z, dx / tileB.z, dy / tileB.z) * wB.z + LayerNormal7(p / tileB.w, dx / tileB.w, dy / tileB.w) * wB.w;
-    normal.xy *= normalScale;
-    normal = normalize(normal);
+    LayerMix mix;
+    mix.color = float3(0.0, 0.0, 0.0);
+    mix.normal = float3(0.0, 0.0, 0.0);
+    mix.roughness = 0.0;
+    mix.occlusion = 0.0;
+    [unroll] for (uint k = 0; k < 8; ++k)
+    {
+        const float w = lerp(weights[k], sum > 0.0 ? blended[k] / sum : weights[k], blend);
+        if (w <= 0.0) continue;
+        float3 n = float3(surface[k].rg * 2.0 - 1.0, 0.0);
+        if (dataChannels.w > 0.5)
+            n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
+        n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
+        mix.color += colorHeight[k].rgb * w;
+        mix.normal += n * w;
+        mix.roughness += terrainColor[k].a * surface[k].b * w;
+        mix.occlusion += surface[k].a * w;
+    }
+    mix.normal.xy *= normalScale;
+    mix.normal = normalize(mix.normal);
+    return mix;
 }
 
 // How much each plane counts for ground facing 'n': x = the plane facing x, y = the view from above, z = the plane facing z.
@@ -312,40 +202,44 @@ float4 main(StandardVertexOutput input) : SV_Target
 
     float3 color = float3(0.0, 0.0, 0.0);
     float3 worldNormal = float3(0.0, 0.0, 0.0);
+    float  roughnessSum = 0.0, occlusionSum = 0.0;
 
     // the view from above: world x / z
     [branch] if (planes.y > 0.0)
     {
-        float3 planeColor, tangentNormal;
-        SampleLayers(p.xz, dpdx.xz, dpdy.xz, wA, wB, planeColor, tangentNormal);
+        const LayerMix mix = SampleLayers(p.xz, dpdx.xz, dpdy.xz, wA, wB);
         float3 n = N;
 #if HAS_NORMAL_ATTRIBUTE && HAS_TANGENT_ATTRIBUTE
         // the same tangent frame CalculateWorldNormal builds (common.hlsli)
         float3 T = normalize(input.tangent.xyz);
         T = normalize(T - dot(T, N) * N);
         const float3 B = normalize(cross(N, T) * input.tangent.w);
-        n = normalize(mul(tangentNormal, float3x3(T, B, N)));
+        n = normalize(mul(mix.normal, float3x3(T, B, N)));
 #endif
-        color += planeColor * planes.y;
+        color += mix.color * planes.y;
         worldNormal += n * planes.y;
+        roughnessSum += mix.roughness * planes.y;
+        occlusionSum += mix.occlusion * planes.y;
     }
 
     // the upright planes. An image's top is up the wall, and it reads left to right for someone facing the wall.
     [branch] if (planes.x > 0.0)
     {
         const float side = N.x < 0.0 ? -1.0 : 1.0;
-        float3 planeColor, tangentNormal;
-        SampleLayers(float2(p.z * side, -p.y), float2(dpdx.z * side, -dpdx.y), float2(dpdy.z * side, -dpdy.y), wA, wB, planeColor, tangentNormal);
-        color += planeColor * planes.x;
-        worldNormal += UprightNormal(N, float3(0.0, 0.0, side), tangentNormal) * planes.x;
+        const LayerMix mix = SampleLayers(float2(p.z * side, -p.y), float2(dpdx.z * side, -dpdx.y), float2(dpdy.z * side, -dpdy.y), wA, wB);
+        color += mix.color * planes.x;
+        worldNormal += UprightNormal(N, float3(0.0, 0.0, side), mix.normal) * planes.x;
+        roughnessSum += mix.roughness * planes.x;
+        occlusionSum += mix.occlusion * planes.x;
     }
     [branch] if (planes.z > 0.0)
     {
         const float side = N.z < 0.0 ? 1.0 : -1.0;
-        float3 planeColor, tangentNormal;
-        SampleLayers(float2(p.x * side, -p.y), float2(dpdx.x * side, -dpdx.y), float2(dpdy.x * side, -dpdy.y), wA, wB, planeColor, tangentNormal);
-        color += planeColor * planes.z;
-        worldNormal += UprightNormal(N, float3(side, 0.0, 0.0), tangentNormal) * planes.z;
+        const LayerMix mix = SampleLayers(float2(p.x * side, -p.y), float2(dpdx.x * side, -dpdx.y), float2(dpdy.x * side, -dpdy.y), wA, wB);
+        color += mix.color * planes.z;
+        worldNormal += UprightNormal(N, float3(side, 0.0, 0.0), mix.normal) * planes.z;
+        roughnessSum += mix.roughness * planes.z;
+        occlusionSum += mix.occlusion * planes.z;
     }
     N = normalize(worldNormal);
 
@@ -354,8 +248,8 @@ float4 main(StandardVertexOutput input) : SV_Target
     surface.alpha     = 1.0;
     surface.normal    = N;
     surface.metallic  = saturate(metallic);
-    surface.roughness = clamp(roughness, MIN_ROUGHNESS, 1.0);
-    surface.occlusion = 1.0;
+    surface.roughness = clamp(roughnessSum, MIN_ROUGHNESS, 1.0);       // each layer's own (its map times its number)
+    surface.occlusion = saturate(occlusionSum);
     surface.emissive  = emissiveColor.rgb * emissiveIntensity;
     surface.uv        = gridUV;
 

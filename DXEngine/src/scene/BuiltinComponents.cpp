@@ -173,6 +173,10 @@ namespace DXEngine
                 };
                 image("albedo", l.albedo, TerrainAlbedoSlot(static_cast<uint32_t>(i)));
                 image("normal", l.normal, TerrainNormalSlot(static_cast<uint32_t>(i)));
+                image("roughness", l.roughnessMap, TextureSlot::Roughness);           // (data maps: read as plain numbers, like a material's)
+                image("occlusion", l.occlusionMap, TextureSlot::AmbientOcclusion);
+                image("height", l.heightMap, TextureSlot::Height);
+                if (l.roughness != TerrainLayer{}.roughness) o.Set("roughness", l.roughness);
                 if (l.rule != TerrainLayerRule{}) o.Set("rule", RuleToJson(l.rule));
                 list.Push(std::move(o));
             }
@@ -253,6 +257,10 @@ namespace DXEngine
                 };
                 l.albedo = image("albedo", TerrainAlbedoSlot(index));
                 l.normal = image("normal", TerrainNormalSlot(index));
+                l.roughnessMap = image("roughness", TextureSlot::Roughness);
+                l.occlusionMap = image("occlusion", TextureSlot::AmbientOcclusion);
+                l.heightMap = image("height", TextureSlot::Height);
+                l.roughness = j["roughness"].AsFloat(l.roughness);
                 if (j["rule"].IsObject()) l.rule = RuleFromJson(j["rule"]);
                 layers.push_back(std::move(l));
             }
@@ -566,6 +574,7 @@ namespace DXEngine
             Value t = TerrainToJson(terrain.settings);
             if (!terrain.layers.empty()) t.Set("layers", TerrainLayersToJson(terrain.layers, ctx));
             if (terrain.paintFromRules) t.Set("paintFromRules", true);
+            if (terrain.heightBlend != TerrainComponent{}.heightBlend) t.Set("heightBlend", terrain.heightBlend);
             if (!terrain.biome.empty()) t.Set("biome", terrain.biome);
             o.Set("terrain", std::move(t));
         }
@@ -577,6 +586,7 @@ namespace DXEngine
             t.settings = TerrainFromJson(j["terrain"], ctx);
             if (j["terrain"]["layers"].IsArray()) t.layers = TerrainLayersFromJson(j["terrain"]["layers"], ctx);
             t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
+            t.heightBlend = std::clamp(j["terrain"]["heightBlend"].AsFloat(t.heightBlend), 0.0f, 1.0f);
             t.biome = j["terrain"]["biome"].AsString();
             const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
             if (!built.ok())

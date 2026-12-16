@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "scene/terrain/TerrainLayerArrays.h"
 #include "scene/WorldSystems.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
@@ -45,6 +46,7 @@ namespace DXEngine
         bool rebuilt = m_Seams.Update(scene, device, m_Shaping);       // the slope at a joined edge looks into the neighbour
         FoliageSystem::Update(scene, m_FoliageShapes, device);
         rebuilt |= m_Water.Update(scene, device, m_Shaping);
+        TerrainLayerArrays::Update(scene, device);                     // the layers' images as the shader reads them (when they changed)
         return rebuilt;
     }
 

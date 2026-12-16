@@ -101,7 +101,7 @@ static void TestTableNamesAreUniqueAndValid()
         CHECK(IsIdentifier(r.name) && IsIdentifier(r.hlslName) && IsIdentifier(r.define));
         CHECK(std::string(r.define).rfind("HAS_", 0) == 0);
         const std::string type = r.hlslType;
-        CHECK(type == "Texture2D" || type == "TextureCube");
+        CHECK(type == "Texture2D" || type == "TextureCube" || type == "Texture2DArray");     // (arrays: the terrain's layers)
         CHECK((type == "TextureCube") == r.isCube);
     }
     // the derived switches must not collide with a slot define
@@ -123,6 +123,7 @@ static void TestColourSpaceRule()
     std::set<TextureSlot> colour = { TextureSlot::Diffuse, TextureSlot::Emissive, TextureSlot::DetailDiffuse,
                                      TextureSlot::Environment };
     for (uint32_t layer = 0; layer < kTerrainLayers; ++layer) colour.insert(TerrainAlbedoSlot(layer));      // a terrain layer's colour (its normal map and the splat weights are data)
+    colour.insert(TextureSlot::TerrainLayerColor);                // the layers' colour array (its alpha, the height, is never converted; the surface array is data)
     for (const SlotInfo& r : MaterialSlots::All())
         CHECK((r.colorSpace == TextureColorSpace::SRGB) == (colour.count(r.slot) == 1));
 }
@@ -158,8 +159,8 @@ static void TestGeneratedDefines()
     CHECK(!Contains(MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Diffuse)), "PARALLAX"));
 
     // bits that belong to no slot are ignored, not turned into garbage
-    CHECK(MaterialSlots::GenerateTextureDefines(0xC0000000u).empty());                    // (30 slots: bits 30 and 31 belong to none)
-    CHECK(MaterialSlots::GenerateTextureDefines(0x80000000u | 1u) == "#define HAS_DIFFUSE_TEXTURE 1\n");
+    CHECK(kTextureSlotCount == 32);                                                        // (every bit is a slot now: nothing above to ignore)
+    CHECK(MaterialSlots::GenerateTextureDefines(1u) == "#define HAS_DIFFUSE_TEXTURE 1\n");
 
     // every slot's define appears exactly once when every slot is set
     const std::string all = MaterialSlots::GenerateTextureDefines(0xFFFFFFFFu);
@@ -193,7 +194,8 @@ static void TestTerrainSlots()
     CHECK(static_cast<uint32_t>(TextureSlot::TerrainSplat0) == 12 && static_cast<uint32_t>(TextureSlot::TerrainSplat1) == 13);
     CHECK(static_cast<uint32_t>(TerrainAlbedoSlot(0)) == 14 && static_cast<uint32_t>(TerrainAlbedoSlot(7)) == 21);
     CHECK(static_cast<uint32_t>(TerrainNormalSlot(0)) == 22 && static_cast<uint32_t>(TerrainNormalSlot(7)) == 29);
-    CHECK(kTextureSlotCount == 30 && kTerrainLayers == 8);
+    CHECK(kTextureSlotCount == 32 && kTerrainLayers == 8);
+    CHECK(static_cast<uint32_t>(TextureSlot::TerrainLayerColor) == 30 && static_cast<uint32_t>(TextureSlot::TerrainLayerSurface) == 31);
     for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
     {
         const std::string n = std::to_string(layer);
@@ -201,9 +203,10 @@ static void TestTerrainSlots()
         CHECK(std::string(MaterialSlots::Info(TerrainNormalSlot(layer)).define) == "HAS_TERRAIN_NORMAL_" + n);
         CHECK(std::string(MaterialSlots::Info(TerrainAlbedoSlot(layer)).hlslName) == "terrainAlbedo" + n);
     }
-    // only the paint weights are made by the engine; every other slot is a file of the project
+    // only the paint weights and the layer arrays are made by the engine; every other slot is a file of the project
     for (const SlotInfo& r : MaterialSlots::All())
-        CHECK(r.saved == (r.slot != TextureSlot::TerrainSplat0 && r.slot != TextureSlot::TerrainSplat1));
+        CHECK(r.saved == (r.slot != TextureSlot::TerrainSplat0 && r.slot != TextureSlot::TerrainSplat1      // the engine makes these: never named in a file
+                          && r.slot != TextureSlot::TerrainLayerColor && r.slot != TextureSlot::TerrainLayerSurface));
 
     const std::string text = MaterialSlots::GenerateHlslDeclarations();
     CHECK(Contains(text, "Texture2D terrainSplat0 : register(t12);") && Contains(text, "Texture2D terrainNormal7 : register(t29);"));
@@ -487,12 +490,11 @@ static void TestTerrainShaderMatchesTheLayerDefaults()
     text << in.rdbuf();
     const std::string source = text.str();
     CHECK(!source.empty());
-    for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
-    {
-        CHECK(CountOf(source, "return Mottled(terrainColor[" + std::to_string(layer) + "].rgb, p, dx, dy);") == 1);
-        CHECK(Contains(source, "HAS_" + std::string("TERRAIN_ALBEDO_") + std::to_string(layer)));
-        CHECK(Contains(source, "terrainNormal" + std::to_string(layer) + ".Sample"));
-    }
+    // the layers come from the two arrays (TerrainLayerArrays), one loop for all of them; a layer with no colour image shows its flat colour
+    CHECK(Contains(source, "terrainLayerColor.SampleGrad") && Contains(source, "terrainLayerSurface.SampleGrad"));
+    CHECK(Contains(source, "HAS_TERRAIN_LAYER_ARRAYS") && Contains(source, "HAS_TERRAIN_LAYER_SURFACE"));
+    CHECK(CountOf(source, "Mottled(terrainColor[i].rgb") == 1 && Contains(source, "terrainLayers.x"));
+    CHECK(!Contains(source, "terrainAlbedo0") && !Contains(source, "terrainNormal0"));          // the old one-slot-per-image textures are gone
     CHECK(Contains(source, "terrainSplat0") && Contains(source, "terrainTileA") && Contains(source, "ShadeSurface"));
 }
 

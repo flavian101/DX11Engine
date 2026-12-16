@@ -197,7 +197,21 @@ namespace DXEngine {
 		if (layer >= 8) return;
 		const DirectX::XMFLOAT4 usual = DefaultTerrainColor(layer);
 		const auto clean = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback; };
-		m_Properties.terrainColor[layer] = { clean(color.x, usual.x), clean(color.y, usual.y), clean(color.z, usual.z), 1.0f };
+		m_Properties.terrainColor[layer] = { clean(color.x, usual.x), clean(color.y, usual.y), clean(color.z, usual.z), m_Properties.terrainColor[layer].w };   // (w: the roughness)
+		m_Dirty = true;
+	}
+
+	void Material::SetTerrainRoughness(uint32_t layer, float roughness)
+	{
+		if (layer >= 8) return;
+		m_Properties.terrainColor[layer].w = std::isfinite(roughness) ? std::clamp(roughness, 0.0f, 1.0f) : 1.0f;
+		m_Dirty = true;
+	}
+
+	void Material::SetTerrainLayers(const DirectX::XMFLOAT4& info)
+	{
+		const float blend = std::isfinite(info.x) ? std::clamp(info.x, 0.0f, 1.0f) : 0.0f;
+		m_Properties.terrainLayers = { blend, info.y, info.z, info.w };
 		m_Dirty = true;
 	}
 

@@ -45,10 +45,12 @@ namespace DXEngine
                 { TextureSlot::TerrainNormal5,   "TerrainNormal5",   "Texture2D",   "terrainNormal5",       "HAS_TERRAIN_NORMAL_5",     TextureColorSpace::Linear,   false },
                 { TextureSlot::TerrainNormal6,   "TerrainNormal6",   "Texture2D",   "terrainNormal6",       "HAS_TERRAIN_NORMAL_6",     TextureColorSpace::Linear,   false },
                 { TextureSlot::TerrainNormal7,   "TerrainNormal7",   "Texture2D",   "terrainNormal7",       "HAS_TERRAIN_NORMAL_7",     TextureColorSpace::Linear,   false },
+                { TextureSlot::TerrainLayerColor,   "TerrainLayerColor",   "Texture2DArray", "terrainLayerColor",   "HAS_TERRAIN_LAYER_ARRAYS", TextureColorSpace::SRGB,   false, false },
+                { TextureSlot::TerrainLayerSurface, "TerrainLayerSurface", "Texture2DArray", "terrainLayerSurface", "HAS_TERRAIN_LAYER_SURFACE", TextureColorSpace::Linear, false, false },
                 };
                 return kTable;
             }
-            static_assert(static_cast<uint32_t>(TextureSlot::TerrainNormal7) + 1 == kTextureSlotCount, "the last row must be the last slot");
+            static_assert(static_cast<uint32_t>(TextureSlot::TerrainLayerSurface) + 1 == kTextureSlotCount, "the last row must be the last slot");
         }
 
         const std::vector<SlotInfo>& All() { return Table(); }
