@@ -6,6 +6,9 @@
 #include "editor/inspector/MaterialEditor.h"
 #include "assets/AssetNames.h"
 #include "assets/model/ModelAsset.h"
+#include "core/Log.h"
+#include "scene/SceneSerializer.h"
+#include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainStitch.h"
@@ -14,6 +17,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
 
 namespace DXEngine
 {
@@ -198,6 +202,11 @@ namespace DXEngine
                     else m_ModelProblem = nullptr;
                 }
             }
+            if (ImGui::MenuItem("From a foliage asset...", nullptr, false, ctx.makeBridge != nullptr))
+            {
+                const std::string picked = PlatformDialogs::OpenFoliageFile();
+                if (!picked.empty()) added = AddFromAsset(ctx, terrain, AssetNames::ToStoredPath(picked, ctx.projectRoot));
+            }
             ImGui::EndPopup();
         }
         if (added < 0) return false;
@@ -264,9 +273,11 @@ namespace DXEngine
         const TerrainComponent& t = terrain.Get<TerrainComponent>();
         if (chosen >= f.types.size()) return false;
         const uint32_t i = chosen;
+        bool typeEdited = false;                                    // the type's settings (not which types there are)
         if (PropertyGrid::Begin("foliagetype"))
         {
-            if (ModelRow(ctx, terrain, i)) changedScene = true;
+            if (AssetRow(ctx, terrain, i)) changedScene = true;
+            if (ModelRow(ctx, terrain, i)) changedScene = typeEdited = true;
             FoliageType& ft = f.types[i];
             FoliageRule& rule = ft.rule;
             bool edited = false;
@@ -303,10 +314,12 @@ namespace DXEngine
             }
             edited |= PropertyGrid::Float("Draw distance", rule.viewDistance, 1.0f, 5.0f, 10000.0f, "%.0f m", "Farther than this they are not drawn: what keeps a big meadow fast.");
             edited |= PropertyGrid::Checkbox("Shadows", rule.castsShadows);
-            if (edited) { FoliageTypes::Sanitize(f.types); ctx.MarkEdited(); changedScene = true; }
+            if (edited) { FoliageTypes::Sanitize(f.types); ctx.MarkEdited(); changedScene = typeEdited = true; }
             PropertyGrid::End();
         }
-        if (MaterialsOf(ctx, terrain, i)) changedScene = true;
+        if (MaterialsOf(ctx, terrain, i)) changedScene = typeEdited = true;
+        if (typeEdited && i < f.types.size() && !f.types[i].asset.empty())      // a linked type: its file, once the gesture is over
+            m_Pending = { ctx.scene ? ctx.scene->GetUuid(terrain) : Uuid(), i, f.types[i].asset };
         if (m_ModelProblem) PropertyGrid::Note("%s", m_ModelProblem);
         if (ImGui::Button("Remove this type", ImVec2(-FLT_MIN, 0)) && TerrainEditing::RemoveFoliageType(terrain, i))
         {
@@ -339,8 +352,130 @@ namespace DXEngine
         return true;
     }
 
+    // ---------------------------------------------------------------- foliage assets
+    // A type linked to the foliage asset 'stored', added to the terrain. One already in the scene is copied (with its materials and model:
+    // one asset, one set of objects); else the file is read. The index added, or -1 (m_ModelProblem says why).
+    int FoliageMode::AddFromAsset(EditorContext& ctx, Entity terrain, const std::string& stored)
+    {
+        if (ctx.scene)
+            for (auto [entity, other] : ctx.scene->Registry().view<FoliageComponent>().each())
+                for (size_t k = 0; k < other.types.size(); ++k)
+                    if (other.types[k].asset == stored)
+                    {
+                        const FoliageType type = other.types[k];
+                        const std::shared_ptr<const FoliageModel> model = k < other.runtime.models.size() ? other.runtime.models[k] : nullptr;
+                        const int added = TerrainEditing::AddFoliageType(terrain, type);
+                        if (added >= 0) terrain.Get<FoliageComponent>().runtime.models[static_cast<size_t>(added)] = model;
+                        return added;
+                    }
+
+        const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge();
+        std::string text;
+        if (!bridge->ReadProjectFile(stored, text)) { m_ModelProblem = "That file could not be read."; return -1; }
+        FoliageAsset::Read read = FoliageAsset::FromText(text, *bridge, stored);
+        for (const std::string& w : read.warnings) Log::Warning("Foliage", w);
+        if (!read.ok) { Log::Warning("Foliage", read.error); m_ModelProblem = "That is not a foliage asset (the Console says why)."; return -1; }
+        read.type.asset = stored;
+        const int added = TerrainEditing::AddFoliageType(terrain, read.type);
+        if (added < 0 || read.type.model.empty()) return added;
+        const std::shared_ptr<ModelAsset> asset = ctx.loadModel ? ctx.loadModel(read.type.model) : nullptr;
+        if (!asset || !TerrainEditing::SetFoliageModel(terrain, static_cast<uint32_t>(added), read.type.model, asset.get()))
+            m_ModelProblem = "The asset's model could not be used: its built-in shape stands in.";
+        terrain.Get<FoliageComponent>().types[static_cast<size_t>(added)].materials = read.type.materials;   // (SetFoliageModel clears them)
+        return added;
+    }
+
+    bool FoliageMode::WriteAsset(EditorContext& ctx, const FoliageType& type, const std::string& stored)
+    {
+        if (!ctx.makeBridge) return false;
+        const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge();
+        const FoliageAsset::Written written = FoliageAsset::ToText(type, *bridge);
+        for (const std::string& w : written.warnings) Log::Warning("Foliage", w);
+        const std::string path = AssetNames::FromStoredPath(stored, ctx.projectRoot);
+        const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << written.text;
+        if (!out)
+        {
+            Log::Error("Foliage", "the foliage asset '" + stored + "' could not be written");
+            return false;
+        }
+        Log::Trace("Foliage", "wrote the foliage asset '" + stored + "'");
+        return true;
+    }
+
+    bool FoliageMode::AssetRow(EditorContext& ctx, Entity terrain, uint32_t index)
+    {
+        FoliageType& type = terrain.Get<FoliageComponent>().types[index];
+        PropertyGrid::Label("Asset", "A foliage asset is a file of the project: the type set up once, used on any terrain and in any scene.");
+        if (type.asset.empty())
+        {
+            ImGui::TextDisabled("this terrain's own");
+            PropertyGrid::Label("");
+            if (ImGui::Button("Save as asset..."))
+            {
+                const std::filesystem::path folder = std::filesystem::path(ctx.projectRoot) / "assets" / "foliage";
+                std::error_code ec;
+                std::filesystem::create_directories(folder, ec);            // (so the dialog opens there)
+                const std::string picked = PlatformDialogs::SaveFoliageFile((folder / (type.name + FoliageAsset::kExtension)).generic_string());
+                if (picked.empty()) return false;
+                const std::string stored = AssetNames::ToStoredPath(picked, ctx.projectRoot);
+                if (!WriteAsset(ctx, type, stored)) return false;
+                type.asset = stored;
+                ctx.MarkEdited();
+                return true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Use this type on other terrains and in other scenes, and change it in one place.");
+            return false;
+        }
+        const size_t slash = type.asset.find_last_of('/');
+        ImGui::TextUnformatted(slash == std::string::npos ? type.asset.c_str() : type.asset.c_str() + slash + 1);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nEditing the type changes this file and every terrain that uses it.", type.asset.c_str());
+        PropertyGrid::Label("");
+        if (ImGui::Button("Make local"))
+        {
+            if (m_Pending.asset == type.asset) SaveLinked(ctx, true);     // what was edited reaches the file first
+            type.asset.clear();
+            ctx.MarkEdited();
+            return true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("This terrain keeps the type as it is, as its own: editing it no longer changes the file.");
+        return false;
+    }
+
+    void FoliageMode::SaveLinked(EditorContext& ctx, bool force)
+    {
+        if (m_Pending.asset.empty() || !ctx.scene) return;
+        if (!force && (ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) return;     // a drag still going on
+        const PendingAsset pending = std::move(m_Pending);
+        m_Pending = {};
+
+        Entity terrain = ctx.scene->FindByUuid(pending.terrain);
+        FoliageComponent* source = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
+        if (!source || pending.index >= source->types.size() || source->types[pending.index].asset != pending.asset) return;   // gone meanwhile
+        const FoliageType& type = source->types[pending.index];
+        if (!WriteAsset(ctx, type, pending.asset)) return;
+
+        // every other use of the file, in this scene, takes the change (the same material objects: one asset, one look)
+        const std::shared_ptr<const FoliageModel> model = pending.index < source->runtime.models.size() ? source->runtime.models[pending.index] : nullptr;
+        bool any = false;
+        for (auto [entity, other] : ctx.scene->Registry().view<FoliageComponent>().each())
+            for (size_t k = 0; k < other.types.size(); ++k)
+            {
+                if ((&other == source && k == pending.index) || other.types[k].asset != pending.asset || other.types[k] == type) continue;
+                other.types[k] = type;
+                other.runtime.models.resize(other.types.size());
+                other.runtime.models[k] = model;
+                any = true;
+            }
+        if (any) ctx.MarkEdited();
+    }
+
     bool FoliageMode::DrawPanel(EditorContext& ctx)
     {
+        SaveLinked(ctx);                                           // a linked type edited last frame: written once the drag is over
         Entity terrain = SelectedTerrain(ctx);
         Follow(terrain);
         if (!terrain.IsValid())

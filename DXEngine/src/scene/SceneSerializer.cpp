@@ -529,6 +529,23 @@ namespace DXEngine
         }
         }
 
+        Value MaterialTableToJson(ComponentSaveContext& ctx)
+        {
+            Value materials = Value::MakeArray();
+            for (size_t i = 0; i < ctx.inlineMaterials.size(); ++i)      // (the table can grow while earlier ones are written: textures only)
+                materials.Push(MaterialToJson(*ctx.inlineMaterials[i], ctx, "#" + std::to_string(i)));
+            return materials;
+        }
+
+        void MaterialTableFromJson(const Value& table, ComponentLoadContext& ctx)
+        {
+            for (size_t i = 0; i < table.Size(); ++i)
+            {
+                if (!table.At(i).IsObject()) { ctx.Warn("material #" + std::to_string(i) + " is not an object, replaced by a default one"); ctx.materials.push_back(std::make_shared<Material>()); continue; }
+                ctx.materials.push_back(MaterialFromJson(table.At(i), ctx, i));
+            }
+        }
+
         SaveResult Save(Scene& scene, IAssetBridge& bridge)
         {
             SaveResult result;
@@ -540,9 +557,7 @@ namespace DXEngine
             for (Entity root = scene.FirstRoot(); root.IsValid(); root = scene.NextRoot(root))
                 WriteEntity(scene, root, ctx, entities);
 
-            Value materials = Value::MakeArray();
-            for (size_t i = 0; i < ctx.inlineMaterials.size(); ++i)      // (the table can grow while earlier ones are written: textures only)
-                materials.Push(MaterialToJson(*ctx.inlineMaterials[i], ctx, "#" + std::to_string(i)));
+            const Value materials = MaterialTableToJson(ctx);
 
             Value doc = Value::MakeObject();
             doc.Set("format", kFormat).Set("version", kVersion);
@@ -569,12 +584,7 @@ namespace DXEngine
 
             LoadContext ctx(bridge, result.warnings);
 
-            const Value& materials = root["materials"];
-            for (size_t i = 0; i < materials.Size(); ++i)
-            {
-                if (!materials.At(i).IsObject()) { result.warnings.push_back("material #" + std::to_string(i) + " is not an object, replaced by a default one"); ctx.materials.push_back(std::make_shared<Material>()); continue; }
-                ctx.materials.push_back(MaterialFromJson(materials.At(i), ctx, i));
-            }
+            MaterialTableFromJson(root["materials"], ctx);
 
             Scene fresh;                                   // built on the side: a failure half way leaves the caller's scene alone
             const Value& entities = root["entities"];

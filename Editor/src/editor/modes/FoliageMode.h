@@ -23,7 +23,7 @@ namespace DXEngine
         EditorModeId Id() const override { return EditorModeId::Foliage; }
         const char* Name() const override { return "Foliage"; }
         const char* Tooltip() const override { return "Paint rocks, trees, bushes and grass on the selected terrain.  (Shift+3)"; }
-        void OnExit(EditorContext& ctx) override { m_Tool.End(ctx); }
+        void OnExit(EditorContext& ctx) override { m_Tool.End(ctx); SaveLinked(ctx, true); }
         bool DrawPanel(EditorContext& ctx) override;
         bool OnViewport(EditorContext& ctx, const ViewportInput& in) override;
         bool HandleKeys(EditorContext& ctx) override;
@@ -43,10 +43,20 @@ namespace DXEngine
         bool Details(EditorContext& ctx, Entity terrain);
         bool ModelRow(EditorContext& ctx, Entity terrain, uint32_t index);
         bool MaterialsOf(EditorContext& ctx, Entity terrain, uint32_t index);      // the chosen type's materials (MaterialEditor)
+        // Foliage assets (FoliageAsset): the chosen type saved as a file of the project, or made this terrain's own again. True when it changed.
+        bool AssetRow(EditorContext& ctx, Entity terrain, uint32_t index);
+        // Writes 'type' as the asset file 'stored' (a stored name). False when it could not be (the Console says why).
+        bool WriteAsset(EditorContext& ctx, const FoliageType& type, const std::string& stored);
+        // An edit of a LINKED type is an edit of its file: once the gesture is over (or now, 'force'), the file is written and every terrain
+        // of the scene that uses it gets the change.
+        void SaveLinked(EditorContext& ctx, bool force = false);
+        int AddFromAsset(EditorContext& ctx, Entity terrain, const std::string& stored);
 
         TerrainBrush& m_Brush;                      // EditorModes' (shared with Landscape mode)
         TerrainBrushTool m_Tool;
         entt::entity m_For = entt::null;            // the terrain 'painting' and 'chosen' belong to
         const char* m_ModelProblem = nullptr;       // why the last model chosen was not taken
+        struct PendingAsset { Uuid terrain; uint32_t index = 0; std::string asset; };
+        PendingAsset m_Pending;                     // a linked type edited and not written yet (asset "" = none)
     };
 }

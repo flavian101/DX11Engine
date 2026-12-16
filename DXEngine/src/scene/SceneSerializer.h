@@ -8,6 +8,9 @@
 namespace DXEngine
 {
     class Scene;
+    struct ComponentSaveContext;
+    struct ComponentLoadContext;
+    namespace Json { class Value; }
     class Mesh;
     class Material;
     class ModelAsset;
@@ -65,6 +68,10 @@ namespace DXEngine
             return none;
         }
 
+        // The bytes of a file of the project, by its stored name (a foliage asset, see FoliageAsset). False when there is no such file, or
+        // the bridge has no project to read from.
+        virtual bool ReadProjectFile(const std::string& name, std::string& bytes) { (void)name; (void)bytes; return false; }
+
         // Writes the heights of a SCULPTED terrain (TerrainSettings::Source::Data) to the project, where BuildTerrain reads them back in a
         // new session ("terrains/<id>.terrain"). The scene text only names them (id + revision), so a save must call this for every sculpted
         // terrain BEFORE it writes the scene: a scene file without its ground is a scene with a hole. True when the file is there (or the
@@ -115,5 +122,11 @@ namespace DXEngine
         // Replaces the contents of 'into'. On failure 'into' is untouched. Entity handles and ids of the old contents are
         // invalid afterwards (clear the selection). The loaded world matrices are NOT current: run TransformSystem::Update.
         LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge);
+
+        // A file's MATERIAL TABLE: the materials written by value (a material of the file's own, an override as "the model's material + what
+        // differs"), which its entries name by index ({ "material": i }). A scene has one, and so does any asset file that holds materials the
+        // same way (a foliage asset). To JSON: the materials ctx.InlineMaterial collected; from JSON: into ctx.materials, in file order.
+        Json::Value MaterialTableToJson(ComponentSaveContext& ctx);
+        void MaterialTableFromJson(const Json::Value& table, ComponentLoadContext& ctx);
     }
 }

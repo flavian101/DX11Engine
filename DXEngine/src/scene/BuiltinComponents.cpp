@@ -16,6 +16,7 @@
 #include "assets/model/ModelAsset.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
+#include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/TerrainRules.h"
 #include "scene/water/TerrainWater.h"
@@ -259,106 +260,24 @@ namespace DXEngine
             return layers;
         }
 
-        // ---------------------------------------------------------------- material lists
-        // A list of material choices, one per slot (a mesh's submeshes, a foliage model's materials): null = the asset's own; a material the
-        // bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the scene's own) by its index in the
-        // scene's material table ({ "material": i }), which writes an override as "the model's material + what differs".
-        Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list)
-        {
-            Value materials = Value::MakeArray();
-            for (const std::shared_ptr<Material>& m : list)
-            {
-                if (!m) { materials.Push(Value()); continue; }
-                const std::string ref = ctx.bridge.NameMaterial(*m);
-                Value entry = Value::MakeObject();
-                if (!ref.empty()) entry.Set("ref", ref);
-                else              entry.Set("material", ctx.InlineMaterial(m));
-                materials.Push(entry);
-            }
-            return materials;
-        }
-
-        // The other way. An entry that cannot be loaded is null (the asset's own is drawn) and said so: 'fallback' names what is used.
-        std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback)
-        {
-            std::vector<std::shared_ptr<Material>> list;
-            for (size_t i = 0; i < materials.Size(); ++i)
-            {
-                const Value& entry = materials.At(i);
-                std::shared_ptr<Material> m;
-                if (entry.IsObject() && entry.Has("ref"))
-                {
-                    const std::string ref = entry["ref"].AsString();
-                    m = ctx.ResolveMaterial(ref);
-                    if (!m) ctx.Warn(ctx.who + ": the material '" + ref + "' could not be loaded, " + fallback + " own is used");
-                }
-                else if (entry.IsObject() && entry.Has("material"))
-                {
-                    const int index = entry["material"].AsInt(-1);
-                    if (index >= 0 && static_cast<size_t>(index) < ctx.materials.size()) m = ctx.materials[static_cast<size_t>(index)];
-                    else ctx.Warn(ctx.who + ": material #" + std::to_string(index) + " is not in the file, " + fallback + " own is used");
-                }
-                list.push_back(m);
-            }
-            return list;
-        }
-
-        // A list whose every entry is null says nothing: such lists are not written, so a type nobody recoloured saves as it always did.
-        bool AnyMaterial(const std::vector<std::shared_ptr<Material>>& list)
-        {
-            return std::any_of(list.begin(), list.end(), [](const std::shared_ptr<Material>& m) { return m != nullptr; });
-        }
-
-        // A copy that may be edited apart from the original: an override gets an override of its own (one object, one override), any other
-        // material stays shared (as Duplicate always kept them).
-        std::vector<std::shared_ptr<Material>> OwnOverrides(std::vector<std::shared_ptr<Material>> list)
-        {
-            for (std::shared_ptr<Material>& material : list)
-                if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
-            return list;
-        }
-
         // ---------------------------------------------------------------- foliage
-        // A terrain's foliage: { "types": [ { "name": "Pine", "shape": "pine", "model": "...", "rule": { ... }, "materials": [ ... ] } ] }. The
-        // rocks and plants themselves are the terrain's data (its .terrain file). "materials" only when a type draws with materials of its own.
+        // A terrain's foliage: { "types": [ ... ] }, one entry per type in its order (the plants name their type by that index). A type of the
+        // terrain's own is written in full (FoliageAsset::TypeToJson: name, shape, model, rule, materials); a type that IS a foliage asset only
+        // names the file: { "asset": "assets/foliage/pine.dxfoliage", "name": "Pine" }. The rocks and plants themselves are the terrain's data
+        // (its .terrain file).
         Value FoliageToJson(ComponentSaveContext& ctx, const FoliageComponent& foliage)
         {
             Value types = Value::MakeArray();
             for (const FoliageType& t : foliage.types)
             {
-                const FoliageRule& r = t.rule;
-                Value rule = Value::MakeObject();
-                rule.Set("spacing", r.spacing).Set("minScale", r.minScale).Set("maxScale", r.maxScale).Set("maxSlope", r.maxSlope)
-                    .Set("lean", r.lean).Set("underWater", r.underWater);
-                if (r.useMinHeight) rule.Set("minHeight", r.minHeight);
-                if (r.useMaxHeight) rule.Set("maxHeight", r.maxHeight);
-                if (r.layer >= 0) rule.Set("layer", static_cast<double>(r.layer));
-                rule.Set("viewDistance", r.viewDistance).Set("castsShadows", r.castsShadows);
+                if (t.asset.empty()) { types.Push(FoliageAsset::TypeToJson(ctx, t)); continue; }
                 Value o = Value::MakeObject();
-                o.Set("name", t.name).Set("shape", t.shape);
-                if (!t.model.empty()) o.Set("model", t.model);
-                o.Set("rule", std::move(rule));
-                if (AnyMaterial(t.materials)) o.Set("materials", MaterialListToJson(ctx, t.materials));
+                o.Set("asset", t.asset).Set("name", t.name);      // (the name: what a stand-in is called when the file is gone)
                 types.Push(std::move(o));
             }
             Value o = Value::MakeObject();
             o.Set("types", std::move(types));
             return o;
-        }
-
-        // The rule values a file has, over 'r' (what a key that is missing keeps).
-        void ReadFoliageRule(const Value& j, FoliageRule& r)
-        {
-            r.spacing = j["spacing"].AsFloat(r.spacing);
-            r.minScale = j["minScale"].AsFloat(r.minScale);             r.maxScale = j["maxScale"].AsFloat(r.maxScale);
-            r.maxSlope = j["maxSlope"].AsFloat(r.maxSlope);             r.lean = j["lean"].AsFloat(r.lean);
-            r.underWater = j["underWater"].AsBool(r.underWater);
-            r.useMinHeight = j.Has("minHeight");                        r.minHeight = j["minHeight"].AsFloat(r.minHeight);
-            r.useMaxHeight = j.Has("maxHeight");                        r.maxHeight = j["maxHeight"].AsFloat(r.maxHeight);
-            r.layer = j["layer"].AsInt(r.layer);
-            r.viewDistance = j["viewDistance"].AsFloat(r.viewDistance);
-            r.castsShadows = j["castsShadows"].AsBool(r.castsShadows);
-            r.Sanitize();
         }
 
         std::vector<FoliageType> FoliageTypesFromJson(const Value& list, ComponentLoadContext& ctx)
@@ -368,14 +287,8 @@ namespace DXEngine
             {
                 if (types.size() == FoliageTypes::kMaxTypes) { ctx.Warn(ctx.who + ": more foliage types than a terrain can have, the rest were dropped"); break; }
                 const Value& j = list.At(i);
-                const std::string shape = j["shape"].AsString();
-                if (!shape.empty() && !FoliageTypes::IsShape(shape)) ctx.Warn(ctx.who + ": the foliage shape '" + shape + "' is not one, a bush is drawn");
-                FoliageType t = FoliageTypes::Builtin(shape);        // the shape's own rule is what a missing key keeps
-                if (j["name"].IsString()) t.name = j["name"].AsString();
-                t.model = j["model"].AsString();
-                ReadFoliageRule(j["rule"], t.rule);
-                t.materials = MaterialListFromJson(ctx, j["materials"], "the model's");
-                types.push_back(std::move(t));
+                types.push_back(j["asset"].IsString() ? FoliageAsset::Resolve(ctx, j["asset"].AsString(), j["name"].AsString())
+                                                      : FoliageAsset::TypeFromJson(ctx, j));
             }
             FoliageTypes::Sanitize(types);
             return types;
@@ -396,7 +309,7 @@ namespace DXEngine
                     continue;
                 }
                 FoliageType& t = types[static_cast<size_t>(kind)];
-                ReadFoliageRule(j, t.rule);
+                FoliageAsset::ReadRule(j, t.rule);
                 t.model = j["model"].AsString();
             }
             return types;
@@ -848,7 +761,8 @@ namespace DXEngine
         void CopyFoliage(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             FoliageComponent foliage = fromScene.Registry().get<FoliageComponent>(from);
-            for (FoliageType& type : foliage.types) type.materials = OwnOverrides(std::move(type.materials));
+            for (FoliageType& type : foliage.types)
+                if (type.asset.empty()) type.materials = OwnOverrides(std::move(type.materials));    // a linked type shares its asset's
             toScene.Registry().emplace_or_replace<FoliageComponent>(to, std::move(foliage));
         }
 

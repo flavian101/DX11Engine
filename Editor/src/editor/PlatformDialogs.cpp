@@ -75,17 +75,79 @@ namespace DXEngine::PlatformDialogs
 
     namespace
     {
-        std::wstring SceneFilter()
+        // A kind of file the dialogs offer: "Scene files (*.dxscene)", then "All files".
+        struct FileKind
         {
-            std::wstring filter = L"Scene files";
+            const wchar_t* description;     // "Scene files"
+            const wchar_t* extension;       // "dxscene" (no dot)
+            const wchar_t* openTitle;
+            const wchar_t* saveTitle;
+        };
+
+        constexpr FileKind kScene   { L"Scene files", L"dxscene", L"Open scene", L"Save scene" };
+        constexpr FileKind kFoliage { L"Foliage assets", L"dxfoliage", L"Use a foliage asset", L"Save the type as a foliage asset" };
+
+        std::wstring Filter(const FileKind& kind)
+        {
+            std::wstring filter = kind.description;
             filter.push_back(L'\0');
-            filter += L"*.dxscene";
+            filter += L"*.";
+            filter += kind.extension;
             filter.push_back(L'\0');
             filter += L"All files";
             filter.push_back(L'\0');
             filter += L"*.*";
             filter.push_back(L'\0');
             return filter;
+        }
+
+        std::string OpenFileOfKind(const FileKind& kind)
+        {
+            const std::wstring filter = Filter(kind);
+            std::vector<wchar_t> file(32768, L'\0');
+            OPENFILENAMEW ofn = {};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = GetActiveWindow();
+            ofn.lpstrFilter = filter.c_str();
+            ofn.lpstrFile = file.data();
+            ofn.nMaxFile = static_cast<DWORD>(file.size());
+            ofn.lpstrTitle = kind.openTitle;
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+            if (!GetOpenFileNameW(&ofn))
+                return {};
+            return Narrow(file.data());
+        }
+
+        // 'suggested' pre-fills the dialog (a name, or a path whose folder it opens in); a name without an extension gets the kind's.
+        std::string SaveFileOfKind(const FileKind& kind, const std::string& suggested)
+        {
+            const std::wstring filter = Filter(kind);
+            // The dialog takes the folder and the name apart, in Windows' own spelling: given a whole path with '/' (as stored paths are
+            // kept) it refuses the name and returns at once, without ever showing itself, so Save As did nothing.
+            const std::filesystem::path given = std::filesystem::path(Widen(suggested)).make_preferred();
+            const std::wstring folder = given.has_parent_path() ? given.parent_path().wstring() : std::wstring();
+            const std::wstring name = given.filename().wstring();
+            std::vector<wchar_t> file(32768, L'\0');
+            for (size_t i = 0; i < name.size() && i + 1 < file.size(); ++i) file[i] = name[i];
+            OPENFILENAMEW ofn = {};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = GetActiveWindow();
+            ofn.lpstrFilter = filter.c_str();
+            ofn.lpstrFile = file.data();
+            ofn.nMaxFile = static_cast<DWORD>(file.size());
+            ofn.lpstrInitialDir = folder.empty() ? nullptr : folder.c_str();
+            ofn.lpstrDefExt = kind.extension;
+            ofn.lpstrTitle = kind.saveTitle;
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+            if (GetSaveFileNameW(&ofn))
+                return Narrow(file.data());
+            if (CommDlgExtendedError() == 0)
+                return {};                                       // cancelled
+            std::fill(file.begin(), file.end(), L'\0');          // the name was still refused: ask again with none rather than not at all
+            ofn.lpstrInitialDir = nullptr;
+            if (!GetSaveFileNameW(&ofn))
+                return {};
+            return Narrow(file.data());
         }
     }
 
@@ -114,53 +176,10 @@ namespace DXEngine::PlatformDialogs
         return Narrow(file.data());
     }
 
-    std::string OpenSceneFile()
-    {
-        const std::wstring filter = SceneFilter();
-        std::vector<wchar_t> file(32768, L'\0');
-        OPENFILENAMEW ofn = {};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = GetActiveWindow();
-        ofn.lpstrFilter = filter.c_str();
-        ofn.lpstrFile = file.data();
-        ofn.nMaxFile = static_cast<DWORD>(file.size());
-        ofn.lpstrTitle = L"Open scene";
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        if (!GetOpenFileNameW(&ofn))
-            return {};
-        return Narrow(file.data());
-    }
-
-    std::string SaveSceneFile(const std::string& suggested)
-    {
-        const std::wstring filter = SceneFilter();
-        // The dialog takes the folder and the name apart, in Windows' own spelling: given a whole path with '/' (as scene paths are
-        // kept) it refuses the name and returns at once, without ever showing itself, so Save As did nothing.
-        const std::filesystem::path given = std::filesystem::path(Widen(suggested)).make_preferred();
-        const std::wstring folder = given.has_parent_path() ? given.parent_path().wstring() : std::wstring();
-        const std::wstring name = given.filename().wstring();
-        std::vector<wchar_t> file(32768, L'\0');
-        for (size_t i = 0; i < name.size() && i + 1 < file.size(); ++i) file[i] = name[i];
-        OPENFILENAMEW ofn = {};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = GetActiveWindow();
-        ofn.lpstrFilter = filter.c_str();
-        ofn.lpstrFile = file.data();
-        ofn.nMaxFile = static_cast<DWORD>(file.size());
-        ofn.lpstrInitialDir = folder.empty() ? nullptr : folder.c_str();
-        ofn.lpstrDefExt = L"dxscene";
-        ofn.lpstrTitle = L"Save scene";
-        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        if (GetSaveFileNameW(&ofn))
-            return Narrow(file.data());
-        if (CommDlgExtendedError() == 0)
-            return {};                                       // cancelled
-        std::fill(file.begin(), file.end(), L'\0');          // the name was still refused: ask again with none rather than not at all
-        ofn.lpstrInitialDir = nullptr;
-        if (!GetSaveFileNameW(&ofn))
-            return {};
-        return Narrow(file.data());
-    }
+    std::string OpenSceneFile() { return OpenFileOfKind(kScene); }
+    std::string SaveSceneFile(const std::string& suggested) { return SaveFileOfKind(kScene, suggested); }
+    std::string OpenFoliageFile() { return OpenFileOfKind(kFoliage); }
+    std::string SaveFoliageFile(const std::string& suggested) { return SaveFileOfKind(kFoliage, suggested); }
 
     std::string OpenHeightmapFile()
     {

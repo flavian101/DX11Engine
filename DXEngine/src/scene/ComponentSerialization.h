@@ -65,6 +65,8 @@ namespace DXEngine
         std::vector<std::string>& warnings;
         std::string who;                                              // the entity being read, for warnings
         std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
+        // Asset files already read in this load (a foliage asset ...), by stored name: everything that names one shares what it made.
+        std::unordered_map<std::string, std::shared_ptr<const void>> assets;
 
         ComponentLoadContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
 
@@ -169,6 +171,17 @@ namespace DXEngine
 
         // A float member with its file key and its range: each number written once, for saving and loading.
         template<class T> struct NumberField { const char* key; float T::* field; float lowest, highest; };
+
+        // ---- material lists: one material choice per slot (a mesh's submeshes, a foliage model's materials). Null = the asset's own; a
+        // material the bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the file's own) by its index
+        // in the file's material table ({ "material": i }, see SceneSerializer::MaterialTableToJson). Shared by every component and asset file.
+        Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list);
+        // The other way. An entry that cannot be loaded is null and said so: 'fallback' names what is drawn instead ("the model's").
+        std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback);
+        // A list whose every entry is null says nothing (it is not written).
+        bool AnyMaterial(const std::vector<std::shared_ptr<Material>>& list);
+        // A copy that may be edited apart from the original: an override gets an override of its own, any other material stays shared.
+        std::vector<std::shared_ptr<Material>> OwnOverrides(std::vector<std::shared_ptr<Material>> list);
 
         // ---- 64-bit ids (a double keeps 53 bits) and binary blobs
         inline std::string Hex(uint64_t v)

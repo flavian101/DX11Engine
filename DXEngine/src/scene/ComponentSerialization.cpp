@@ -1,0 +1,67 @@
+#include "dxpch.h"
+#include "ComponentSerialization.h"
+#include "resources/material/Material.h"
+#include <algorithm>
+
+// The material lists components and asset files share (see ComponentSerialization.h).
+namespace DXEngine::SceneJson
+{
+    // A list of material choices, one per slot (a mesh's submeshes, a foliage model's materials): null = the asset's own; a material the
+    // bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the scene's own) by its index in the
+    // scene's material table ({ "material": i }), which writes an override as "the model's material + what differs".
+    Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list)
+    {
+        Value materials = Value::MakeArray();
+        for (const std::shared_ptr<Material>& m : list)
+        {
+            if (!m) { materials.Push(Value()); continue; }
+            const std::string ref = ctx.bridge.NameMaterial(*m);
+            Value entry = Value::MakeObject();
+            if (!ref.empty()) entry.Set("ref", ref);
+            else              entry.Set("material", ctx.InlineMaterial(m));
+            materials.Push(entry);
+        }
+        return materials;
+    }
+
+    // The other way. An entry that cannot be loaded is null (the asset's own is drawn) and said so: 'fallback' names what is used.
+    std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback)
+    {
+        std::vector<std::shared_ptr<Material>> list;
+        for (size_t i = 0; i < materials.Size(); ++i)
+        {
+            const Value& entry = materials.At(i);
+            std::shared_ptr<Material> m;
+            if (entry.IsObject() && entry.Has("ref"))
+            {
+                const std::string ref = entry["ref"].AsString();
+                m = ctx.ResolveMaterial(ref);
+                if (!m) ctx.Warn(ctx.who + ": the material '" + ref + "' could not be loaded, " + fallback + " own is used");
+            }
+            else if (entry.IsObject() && entry.Has("material"))
+            {
+                const int index = entry["material"].AsInt(-1);
+                if (index >= 0 && static_cast<size_t>(index) < ctx.materials.size()) m = ctx.materials[static_cast<size_t>(index)];
+                else ctx.Warn(ctx.who + ": material #" + std::to_string(index) + " is not in the file, " + fallback + " own is used");
+            }
+            list.push_back(m);
+        }
+        return list;
+    }
+
+    // A list whose every entry is null says nothing: such lists are not written, so a type nobody recoloured saves as it always did.
+    bool AnyMaterial(const std::vector<std::shared_ptr<Material>>& list)
+    {
+        return std::any_of(list.begin(), list.end(), [](const std::shared_ptr<Material>& m) { return m != nullptr; });
+    }
+
+    // A copy that may be edited apart from the original: an override gets an override of its own (one object, one override), any other
+    // material stays shared (as Duplicate always kept them).
+    std::vector<std::shared_ptr<Material>> OwnOverrides(std::vector<std::shared_ptr<Material>> list)
+    {
+        for (std::shared_ptr<Material>& material : list)
+            if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
+        return list;
+    }
+
+}

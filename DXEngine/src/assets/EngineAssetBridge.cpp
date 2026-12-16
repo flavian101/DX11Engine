@@ -11,6 +11,8 @@
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 
 namespace DXEngine
 {
@@ -198,6 +200,18 @@ namespace DXEngine
         if (!texture) m_Log.Warning("scene: the texture '" + name + "' could not be loaded");
         else m_Textures.emplace(key, texture);
         return texture;
+    }
+
+    bool EngineAssetBridge::ReadProjectFile(const std::string& name, std::string& bytes)
+    {
+        if (name.empty()) return false;
+        const std::string path = AssetNames::FromStoredPath(name, m_Root);           // (UTF-8, as every stored name)
+        std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+        if (!in) return false;
+        std::ostringstream text;
+        text << in.rdbuf();
+        bytes = text.str();
+        return true;
     }
 
     TerrainBuild EngineAssetBridge::BuildTerrain(const TerrainSettings& settings)

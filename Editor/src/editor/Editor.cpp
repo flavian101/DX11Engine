@@ -648,6 +648,7 @@ namespace DXEngine
             m_Ctx.projectRoot = ProjectRoot();
             m_Ctx.buildTerrain = [this](const TerrainSettings& settings) { return MakeBridge()->BuildTerrain(settings); };
             m_Ctx.loadModel = [this](const std::string& path) { return MakeBridge()->ResolveModel(path); };
+            m_Ctx.makeBridge = [this] { return MakeBridge(); };
         }
 
         if (!m_HistoryStarted) StartHistory();              // first frame, or the scene was replaced by New / Open

@@ -70,6 +70,9 @@ namespace DXEngine
         // own. The model's materials are shared with everything else made from it, so an edit makes an override here (copy on write, as a
         // mesh renderer does). Changing the model or the shape clears them (they belong to the old model's materials).
         std::vector<std::shared_ptr<Material>> materials;
+        // The foliage asset this type is (FoliageAsset, a .dxfoliage file; its stored name), or "" for a type of this terrain's own. A linked
+        // type takes everything above from the file, and an edit of it is an edit of the file (and of every terrain that uses it).
+        std::string asset;
 
         bool operator==(const FoliageType&) const = default;
     };
