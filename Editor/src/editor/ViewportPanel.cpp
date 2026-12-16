@@ -129,7 +129,8 @@ namespace DXEngine
         {
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
 
-            if (mode.ShowsGizmo(ctx) && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>())
+            if (mode.ShowsGizmo(ctx) && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>()
+                && !(ctx.pilot.Active() && ctx.pilot.Target() == selected))          // piloted: the view itself is its gizmo
             {
                 GizmoView view;
                 view.view = ctx.camera->GetCamera()->GetViewMatrix4X4();
@@ -152,6 +153,7 @@ namespace DXEngine
         }
         DrawFlyHud(ctx, imageMin.x, imageMin.y, imageSize.x);
         DrawCameraPreview(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
+        DrawPilotBanner(ctx, imageMin.x, imageMin.y);
         if (!ctx.flying) ctx.Modes().DrawModeBar(ctx, input);
 
         // hovered = over the picture and not over a toolbar widget (those have an id, the picture has none)
@@ -333,11 +335,32 @@ namespace DXEngine
 
     // A selected camera's view, inset in the lower right corner (as Unity's Camera Preview and Unreal's camera preview do): what the game
     // will see through it, while it is being placed. Drawn through a view of its own, a quarter of the viewport's width.
+    void ViewportPanel::DrawPilotBanner(EditorContext& ctx, float imageX, float imageY)
+    {
+        if (!ctx.pilot.Active()) return;
+        Entity target = ctx.pilot.Target();
+        const float scale = EditorTheme::Scale();
+        char text[160];
+        snprintf(text, sizeof(text), "Piloting  %s", target.IsValid() && target.Has<NameComponent>() ? target.Get<NameComponent>().name.c_str() : "?");
+        const ImVec2 at(imageX + 10.0f * scale, imageY + 10.0f * scale);
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        const float button = ImGui::CalcTextSize("Eject").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float pad = 8.0f * scale, height = ImGui::GetFrameHeight() + pad;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(at, ImVec2(at.x + size.x + button + pad * 3.0f, at.y + height), IM_COL32(12, 14, 20, 215), 6.0f * scale);
+        dl->AddRect(at, ImVec2(at.x + size.x + button + pad * 3.0f, at.y + height), IM_COL32(255, 166, 26, 200), 6.0f * scale);
+        dl->AddText(ImVec2(at.x + pad, at.y + (height - size.y) * 0.5f), IM_COL32(255, 210, 150, 255), text);
+        ImGui::SetCursorScreenPos(ImVec2(at.x + size.x + pad * 2.0f, at.y + pad * 0.5f));
+        if (ImGui::Button("Eject##pilot")) ctx.pilot.End(ctx);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the editor's view  (Ctrl+Shift+P)");
+    }
+
     void ViewportPanel::DrawCameraPreview(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH)
     {
         Entity selected = ctx.selection.Get();
         const bool show = ctx.cameraPreview && !ctx.flying && ctx.scene && selected.IsValid() && selected.Has<CameraComponent>()
-                          && selected.Has<TransformComponent>() && Renderer::HasInstance() && imageW > 200.0f && imageH > 150.0f;
+                          && selected.Has<TransformComponent>() && Renderer::HasInstance() && imageW > 200.0f && imageH > 150.0f
+                          && !(ctx.pilot.Active() && ctx.pilot.Target() == selected);       // piloted: the viewport already looks through it
         if (!show)
         {
             m_Preview.reset();                     // its textures go with it: nothing is kept for a camera nobody looks through
@@ -574,6 +597,7 @@ namespace DXEngine
     {
         const bool hasSelection = ctx.selection.Has();
         if (ImGui::MenuItem("Frame selected", "F", false, hasSelection)) FrameSelection(ctx);
+        ViewAlignment::DrawMenuItems(ctx);
         if (ImGui::BeginMenu("Create"))
         {
             DrawCreateMenu(ctx, Entity());

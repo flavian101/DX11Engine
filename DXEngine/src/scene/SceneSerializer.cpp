@@ -116,6 +116,12 @@ namespace DXEngine
                 { "lookSensitivity", &CharacterControllerComponent::lookSensitivity, 0.0f, 5.0f },
                 { "maxPitch", &CharacterControllerComponent::maxPitch, 0.0f, 89.9f } };
 
+            const NumberField<SpringArmComponent> kSpringArmFields[] = {
+                { "length", &SpringArmComponent::length, 0.0f, 1000.0f }, { "lagSpeed", &SpringArmComponent::lagSpeed, 0.0f, 1000.0f },
+                { "maxLag", &SpringArmComponent::maxLag, 0.0f, 1000.0f }, { "probeMargin", &SpringArmComponent::probeMargin, 0.0f, 10.0f } };
+
+            const EnumName<CameraProjection> kCameraProjections[] = { { CameraProjection::Perspective, "perspective" }, { CameraProjection::Orthographic, "orthographic" } };
+
             constexpr const char* kBase64 ="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
             std::string ToBase64(const void* data, size_t bytes)
@@ -469,7 +475,19 @@ namespace DXEngine
                 {
                     Value cj = Value::MakeObject();
                     cj.Set("fov", c->fieldOfView).Set("near", c->nearPlane).Set("far", c->farPlane).Set("primary", c->primary);
+                    const CameraComponent defaults;               // the newer settings only when they are not the default: older files stay as they were
+                    if (c->priority != defaults.priority) cj.Set("priority", c->priority);
+                    if (c->projection != defaults.projection) cj.Set("projection", NameOf(kCameraProjections, c->projection));
+                    if (c->orthoSize != defaults.orthoSize) cj.Set("orthoSize", c->orthoSize);
+                    if (c->blendSeconds != defaults.blendSeconds) cj.Set("blend", c->blendSeconds);
                     o.Set("camera", std::move(cj));
+                }
+                if (const SpringArmComponent* a = e.TryGet<SpringArmComponent>())
+                {
+                    Value aj = Value::MakeObject();
+                    for (const auto& field : kSpringArmFields) aj.Set(field.key, a->*field.field);
+                    aj.Set("offset", Floats(&a->offset.x, 3)).Set("collide", a->collide);
+                    o.Set("springArm", std::move(aj));
                 }
                 if (const CharacterControllerComponent* c = e.TryGet<CharacterControllerComponent>())
                 {
@@ -957,7 +975,26 @@ namespace DXEngine
                         c.farPlane = c.nearPlane * 1000.0f;
                     }
                     c.primary = cj["primary"].AsBool(c.primary);
+                    if (cj.Has("priority"))
+                    {
+                        float p = 0.0f;
+                        if (ReadFloat(cj["priority"], p)) c.priority = static_cast<int>(std::clamp(p, -1000000.0f, 1000000.0f));
+                        else ctx.warnings.push_back(who + ": camera 'priority' is not a number, kept the default");
+                    }
+                    if (cj.Has("projection") && !ParseEnum(kCameraProjections, cj["projection"].AsString(), c.projection))
+                        ctx.warnings.push_back(who + ": unknown camera projection '" + cj["projection"].AsString() + "', used perspective");
+                    number(cj, "camera", "orthoSize", c.orthoSize, 0.01f, 1.0e6f);
+                    number(cj, "camera", "blend", c.blendSeconds, 0.0f, 60.0f);
                     e.Add<CameraComponent>(c);
+                }
+                if (j["springArm"].IsObject())
+                {
+                    const Value& aj = j["springArm"];
+                    SpringArmComponent a;
+                    for (const auto& field : kSpringArmFields) number(aj, "spring arm", field.key, a.*field.field, field.lowest, field.highest);
+                    if (aj.Has("offset") && !ReadFloats(aj["offset"], &a.offset.x, 3)) ctx.warnings.push_back(who + ": spring arm offset is not 3 numbers, kept the default");
+                    a.collide = aj["collide"].AsBool(a.collide);
+                    e.Add<SpringArmComponent>(a);
                 }
                 if (j["character"].IsObject())
                 {

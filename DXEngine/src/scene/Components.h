@@ -387,15 +387,50 @@ namespace DXEngine
 
     // ------------------------------------------------------------------
     // Camera: a view into the scene from the entity, looking along its +Z axis (SceneCamera.h turns it into a renderer Camera).
-    // The game looks through the PRIMARY camera (SceneCamera::FindPrimary); the editor's Play does too, unless it is told to play
-    // from the editor's own view. The aspect ratio is the window's, so it is not stored.
+    // Which camera the game looks through is decided every frame (CameraDirector): the highest priority wins, 'primary' counts as
+    // +1000 (scenes from before priorities), a tie goes to the camera created first. When the winner changes the view blends to
+    // the new one over ITS blendSeconds (0: a cut), as Unity's Cinemachine and Unreal's view targets do. The editor's Play does the
+    // same unless it is told to play from the editor's own view. The aspect ratio is the window's, so it is not stored.
     // ------------------------------------------------------------------
+    enum class CameraProjection : uint8_t { Perspective, Orthographic };
+
     struct CameraComponent
     {
-        float fieldOfView = 60.0f;         // vertical, degrees
+        float fieldOfView = 60.0f;         // vertical, degrees (perspective)
         float nearPlane = 0.1f;            // metres
         float farPlane = 2000.0f;
-        bool  primary = true;              // the one the game looks through
+        bool  primary = true;              // the one the game looks through (worth 1000 of priority)
+        int   priority = 0;                // higher wins
+        CameraProjection projection = CameraProjection::Perspective;
+        float orthoSize = 10.0f;           // orthographic: the height of the picture, metres
+        float blendSeconds = 0.5f;         // how long the view takes to move here when this camera takes over
+
+        int EffectivePriority() const { return priority + (primary ? 1000 : 0); }
+    };
+
+    // ------------------------------------------------------------------
+    // A spring arm (Unreal's USpringArmComponent): holds its first child with a camera 'length' metres behind it along its -Z,
+    // moved across and up by 'offset' (over the shoulder). While the game runs the arm pulls in where the ground is between it and
+    // the camera, and the camera may trail the arm ('lagSpeed'). On a child of a CharacterController at shoulder height the
+    // controller tilts the arm instead of a camera: a third-person view (SceneFactory::CreateThirdPersonPlayer).
+    // ------------------------------------------------------------------
+    struct SpringArmRuntime
+    {
+        bool  started = false;
+        DirectX::XMFLOAT3 origin{ 0.0f, 0.0f, 0.0f };   // where the camera's end of the lag is, world space
+        float length = 0.0f;               // the length in use (pulled in by a collision, eased back out)
+    };
+
+    struct SpringArmComponent
+    {
+        float length = 4.0f;               // metres behind the arm
+        DirectX::XMFLOAT3 offset{ 0.5f, 0.3f, 0.0f };   // across (x) and up (y) from the arm's line: over the right shoulder
+        float lagSpeed = 12.0f;            // how fast the camera catches up with the arm (1/s); 0 = it does not trail
+        float maxLag = 2.0f;               // the farthest it may trail, metres
+        bool  collide = true;              // pull in where the ground is between the arm and the camera
+        float probeMargin = 0.3f;          // how far the camera stays from what it hits, metres
+
+        SpringArmRuntime runtime;          // never saved
     };
 
     // ------------------------------------------------------------------

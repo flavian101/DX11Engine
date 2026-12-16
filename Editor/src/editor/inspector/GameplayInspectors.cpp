@@ -40,7 +40,7 @@ namespace DXEngine
                     PropertyGrid::Slider("Look up / down", c.maxPitch, 0.0f, 89.0f, "%.0f deg");
                     PropertyGrid::End();
                 }
-                if (ctx.scene && !GameSystems::CharacterCamera(*ctx.scene, e).IsValid())
+                if (ctx.scene && !GameSystems::LookPivot(*ctx.scene, e).IsValid())
                 {
                     PropertyGrid::Note("No camera child: the player cannot look through it.");
                     if (ImGui::SmallButton("Add eyes (a camera child)"))
@@ -52,6 +52,54 @@ namespace DXEngine
                 }
                 else
                     PropertyGrid::Note("Play: W A S D walk, Shift runs, Space jumps; click to look with the mouse, Esc lets it go.");
+            }
+        };
+
+        // A spring arm: in the editor it only places its camera; while the game runs it also pulls in and trails (GameSystems)
+        class SpringArmEditor final : public IComponentEditor
+        {
+        public:
+            const char* Name() const override { return "Spring Arm"; }
+            ComponentCategory Category() const override { return ComponentCategory::Gameplay; }
+            bool Has(Entity e) const override { return e.Has<SpringArmComponent>(); }
+            bool Removable(Entity) const override { return true; }
+            void Remove(EditorContext&, Entity e) override { e.Remove<SpringArmComponent>(); }
+            bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<SpringArmComponent>(); }
+            bool AddMenu(EditorContext& ctx, Entity e) override
+            {
+                if (!ImGui::MenuItem(Name())) return false;
+                e.Add<SpringArmComponent>();
+                if (ctx.scene) GameSystems::PlaceArmCamera(*ctx.scene, e);
+                return true;
+            }
+
+            void Draw(EditorContext& ctx, Entity e) override
+            {
+                SpringArmComponent& a = e.Get<SpringArmComponent>();
+                bool changed = false;
+                if (PropertyGrid::Begin("springarm"))
+                {
+                    changed |= PropertyGrid::Float("Length", a.length, 0.05f, 0.0f, 1000.0f, "%.2f m", "How far behind the arm the camera is");
+                    changed |= PropertyGrid::Vec3("Offset", a.offset, 0.02f, { 0.0f, 0.0f, 0.0f });
+                    PropertyGrid::Float("Lag", a.lagSpeed, 0.1f, 0.0f, 1000.0f, "%.1f /s", "How fast the camera catches up (0: it does not trail)");
+                    PropertyGrid::Float("Most lag", a.maxLag, 0.05f, 0.0f, 1000.0f, "%.2f m");
+                    PropertyGrid::Checkbox("Collide", a.collide, "Pull in where the ground is between the arm and the camera");
+                    PropertyGrid::Float("Margin", a.probeMargin, 0.01f, 0.0f, 10.0f, "%.2f m", "How far the camera keeps from the ground");
+                    PropertyGrid::End();
+                }
+                if (!ctx.scene) return;
+                if (!GameSystems::ArmCamera(*ctx.scene, e).IsValid())
+                {
+                    PropertyGrid::Note("No camera child: the arm holds nothing.");
+                    if (ImGui::SmallButton("Add a camera child"))
+                    {
+                        SceneFactory::CreateCamera(*ctx.scene, "Camera", e);
+                        GameSystems::PlaceArmCamera(*ctx.scene, e);
+                        ctx.MarkEdited();
+                    }
+                }
+                else if (changed)
+                    GameSystems::PlaceArmCamera(*ctx.scene, e);              // the camera follows the length and offset as they are edited
             }
         };
 
@@ -115,6 +163,7 @@ namespace DXEngine
     {
         std::vector<std::unique_ptr<IComponentEditor>> editors;
         editors.push_back(std::make_unique<CharacterControllerEditor>());
+        editors.push_back(std::make_unique<SpringArmEditor>());
         editors.push_back(std::make_unique<RotatorEditor>());
         editors.push_back(std::make_unique<MoverEditor>());
         return editors;

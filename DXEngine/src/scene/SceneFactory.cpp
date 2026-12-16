@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "SceneFactory.h"
+#include "game/GameSystems.h"
 #include "scene/terrain/Heightfield.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/mesh/Mesh.h"
@@ -111,6 +112,19 @@ namespace DXEngine
             player.Add<CharacterControllerComponent>();
             Entity eyes = CreateCamera(scene, "Eyes", player);
             eyes.Get<TransformComponent>().position = { 0.0f, eyeHeight, 0.0f };
+            return player;
+        }
+
+        Entity CreateThirdPersonPlayer(Scene& scene, const DirectX::XMFLOAT3& feet, const std::string& name, float shoulderHeight)
+        {
+            Entity player = scene.CreateEntity(name);
+            player.Get<TransformComponent>().position = feet;
+            player.Add<CharacterControllerComponent>();
+            Entity arm = scene.CreateEntity("Camera Arm", player);
+            arm.Get<TransformComponent>().position = { 0.0f, shoulderHeight, 0.0f };
+            arm.Add<SpringArmComponent>();
+            CreateCamera(scene, "Camera", arm);
+            GameSystems::PlaceArmCamera(scene, arm);                   // where the arm holds it: what the editor shows before Play
             return player;
         }
 

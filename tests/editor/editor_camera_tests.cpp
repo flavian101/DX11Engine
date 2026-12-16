@@ -5,6 +5,10 @@
 #include "camera/Camera.h"
 #include "camera/FlyCameraController.h"
 #include "editor/EditorCamera.h"
+#include "editor/CameraPilot.h"
+#include "editor/EditorContext.h"
+#include "scene/SceneFactory.h"
+#include "scene/TransformSystem.h"
 #include "editor/ViewportMath.h"
 #include "editor/ViewportNavigation.h"
 #include <cmath>
@@ -279,6 +283,68 @@ static void TestGameFlyCamera()
     CHECK(c.GetRotationFloat3().y > 0.0f && c.GetRotationFloat3().x > 0.0f);
 }
 
+static void TestPilotAndAlign()
+{
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    ctx.camera = std::make_shared<EditorCamera>();
+    Entity cam = SceneFactory::CreateCamera(scene, "Cam");
+    TransformComponent& t = cam.Get<TransformComponent>();
+    t.position = { 5.0f, 2.0f, 0.0f };
+    t.SetEulerDegrees(0.0f, 90.0f, 0.0f);                                   // looks along +X
+    t.scale = { 2.0f, 2.0f, 2.0f };
+    cam.Get<CameraComponent>().fieldOfView = 40.0f;
+    TransformSystem::Update(scene);
+    ctx.selection.Set(cam);
+    Camera& view = *ctx.camera->GetCamera();
+
+    // the view goes to the selection, looking along its +Z
+    CHECK(ViewAlignment::AlignViewToSelection(ctx));
+    CHECK(Distance(view.GetPositionFloat3(), { 5, 2, 0 }) < 1e-4f && view.GetForwardVector().x > 0.999f);
+
+    // the selection goes to the view (its scale kept)
+    ctx.camera->SetPose({ 1.0f, 3.0f, 7.0f }, { -0.3f, 0.4f, 0.0f });
+    CHECK(ViewAlignment::AlignSelectionToView(ctx));
+    TransformSystem::Update(scene);
+    const XMFLOAT4X4& w = t.world;
+    CHECK(Distance({ w._41, w._42, w._43 }, { 1, 3, 7 }) < 1e-4f);
+    const XMFLOAT3 f = view.GetForwardVector();
+    const float zLength = std::sqrt(w._31 * w._31 + w._32 * w._32 + w._33 * w._33);
+    CHECK(std::fabs(zLength - 2.0f) < 1e-3f);
+    CHECK(Distance({ w._31 / zLength, w._32 / zLength, w._33 / zLength }, f) < 1e-3f);
+    CHECK(ctx.editsPending);
+    ctx.editsPending = false;
+
+    // pilot: the view jumps into the camera with its lens; flying moves the camera; Eject puts the view back
+    ctx.camera->SetPose({ 0.0f, 20.0f, 30.0f }, { -0.5f, 0.0f, 0.0f });
+    const float fov = view.GetFieldOfView();
+    CHECK(ctx.pilot.Begin(ctx, cam) && ctx.pilot.Active() && ctx.pilot.Target() == cam);
+    CHECK(Distance(view.GetPositionFloat3(), { 1, 3, 7 }) < 1e-4f);
+    CHECK(std::fabs(view.GetFieldOfView() - XMConvertToRadians(40.0f)) < 1e-4f);
+    ctx.pilot.Update(ctx);
+    CHECK(!ctx.editsPending);                                                // the view did not move: nothing to write
+    EditorCamera::FlyKeys keys; keys.forward = 1.0f;
+    ctx.camera->SetMoveSpeed(10.0f);
+    ctx.camera->Fly(keys, 0.5f);
+    ctx.pilot.Update(ctx);
+    TransformSystem::Update(scene);
+    CHECK(ctx.editsPending);
+    CHECK(Distance({ w._41, w._42, w._43 }, { 1.0f + f.x * 5.0f, 3.0f + f.y * 5.0f, 7.0f + f.z * 5.0f }) < 1e-3f);   // 5 m along the view
+    ctx.pilot.End(ctx);
+    CHECK(!ctx.pilot.Active());
+    CHECK(Distance(view.GetPositionFloat3(), { 0, 20, 30 }) < 1e-4f && std::fabs(view.GetFieldOfView() - fov) < 1e-6f);
+
+    // the target destroyed while piloting: the pilot ends by itself
+    CHECK(ctx.pilot.Begin(ctx, cam));
+    ctx.selection.Clear();
+    scene.DestroyEntity(cam);
+    ctx.pilot.Update(ctx);
+    CHECK(!ctx.pilot.Active());
+    CHECK(Distance(view.GetPositionFloat3(), { 0, 20, 30 }) < 1e-4f);
+    CHECK(!ctx.pilot.Begin(ctx, Entity()));
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -292,6 +358,7 @@ int main()
         { "editor camera: fly, look, outside moves",              TestFlyAndLook },
         { "navigation: drags, clicks, collected movement",        TestNavigation },
         { "game: the fly camera reads PlayerInput",               TestGameFlyCamera },
+        { "pilot, eject, align selection / view",               TestPilotAndAlign },
     };
     for (const Test& t : tests)
     {

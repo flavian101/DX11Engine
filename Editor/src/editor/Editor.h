@@ -81,7 +81,7 @@ namespace DXEngine
         bool IsPlaying() const { return !m_Enabled; }
         // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
         // camera; otherwise the editor's. Call it after the game and the transforms have been updated.
-        std::shared_ptr<Camera> ViewCamera();
+        std::shared_ptr<Camera> ViewCamera(float deltaSeconds = 0.0f);
         // Playing, and looking through a camera of the scene (not the editor's): the game owns the mouse and keys.
         bool PlaysThroughSceneCamera() { return IsPlaying() && m_Play.ViewEntity(m_Ctx).IsValid(); }
 

@@ -56,7 +56,7 @@ namespace DXEngine
         hooks.makeBridge = [this] { return MakeBridge(); };
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
         hooks.pathChanged = [this](const std::string& path) { SwitchView(path); RememberScene(path); };
-        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; };
+        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
         hooks.quit = [this] { m_QuitApproved = true; Application::Get().GetWindow().RequestClose(); };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
@@ -103,7 +103,7 @@ namespace DXEngine
         SaveEditorPrefs(m_Prefs);
     }
 
-    std::shared_ptr<Camera> Editor::ViewCamera()
+    std::shared_ptr<Camera> Editor::ViewCamera(float deltaSeconds)
     {
         if (!IsPlaying()) return m_Ctx.camera ? m_Ctx.camera->GetCamera() : nullptr;
         float aspect = 0.0f;
@@ -112,7 +112,7 @@ namespace DXEngine
             const Window& w = Application::Get().GetWindow();
             if (w.GetWidth() > 0 && w.GetHeight() > 0) aspect = static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight());
         }
-        return m_Play.ViewCamera(m_Ctx, aspect);
+        return m_Play.ViewCamera(m_Ctx, aspect, deltaSeconds);
     }
 
     void Editor::BuildGame()
@@ -296,7 +296,9 @@ namespace DXEngine
         // A step is one finished gesture: nothing is being dragged or typed, no button is down, the gizmo is not in use.
         bool buttonDown = false;
         for (int b = 0; b < ImGuiMouseButton_COUNT; ++b) buttonDown = buttonDown || ImGui::IsMouseDown(b);
-        if (g.ActiveId == 0 && !buttonDown && !gizmoBusy) CommitEdits();
+        // (a camera drag holds the buttons outside ImGui: piloting moves an entity all through it, and that is one step too)
+        const bool cameraBusy = m_Ctx.navigation.Active() || (m_Ctx.camera && m_Ctx.camera->IsGliding());
+        if (g.ActiveId == 0 && !buttonDown && !gizmoBusy && !cameraBusy) CommitEdits();
     }
 
     void Editor::ApplyHistory(bool undo)
@@ -340,6 +342,7 @@ namespace DXEngine
     {
         if (IsPlaying()) return false;
         if (!m_Ctx.scene) { Notify("Nothing to play: there is no scene"); return false; }
+        m_Ctx.pilot.End(m_Ctx);                             // (the game has the scene now; the view goes back to the editor's)
         CommitEdits();                                      // the history is up to date: Stop puts back what the last step is
         m_Ctx.device = Renderer::Get().GetDevice();
 
@@ -493,6 +496,7 @@ namespace DXEngine
         if ((!m_Enabled || height < 1.0f) && Application::HasInstance()) height = static_cast<float>(Application::Get().GetWindow().GetHeight());
         m_Ctx.navigation.Apply(*m_Ctx.camera, keys, dt, height);
         m_Ctx.camera->Update(dt);                                       // a glide (F) in progress
+        if (!IsPlaying()) m_Ctx.pilot.Update(m_Ctx);                   // piloting: the entity goes where the view went
     }
 
     bool Editor::IsFlying() const
@@ -620,6 +624,8 @@ namespace DXEngine
                 else if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { if (io.KeyShift) RequestRedo(); else RequestUndo(); }
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) RequestRedo();
                 else if (ImGui::IsKeyPressed(ImGuiKey_A, false)) SelectAll();
+                else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F, false) && !IsPlaying()) ViewAlignment::AlignSelectionToView(m_Ctx);
+                else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false) && !IsPlaying()) ViewAlignment::TogglePilot(m_Ctx);
             }
         }
         m_SceneFile->OnImGui(m_Ctx);                       // the "unsaved changes" question, while one is pending
@@ -736,6 +742,7 @@ namespace DXEngine
             ImGui::Separator();
             if (ImGui::MenuItem("Frame selected", "F", false, hasSelection))
                 m_Viewport.FrameSelection(m_Ctx);
+            ViewAlignment::DrawMenuItems(m_Ctx);
             if (ImGui::MenuItem("Select all", "Ctrl+A", false, scene && scene->EntityCount() > 0))
                 SelectAll();
             if (ImGui::MenuItem("Select nothing", nullptr, false, hasSelection))
@@ -781,11 +788,11 @@ namespace DXEngine
             if (ImGui::BeginMenu("Play from"))
             {
                 const bool editorView = m_Play.GetView() == PlayMode::View::EditorView;
-                const bool hasCamera = scene && SceneCamera::FindPrimary(*scene).IsValid();
+                const bool hasCamera = scene && CameraDirector::Pick(*scene).IsValid();
                 if (ImGui::MenuItem("Scene camera", nullptr, !editorView)) SetPlayView(false);
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(hasCamera ? "Play looks through the scene's primary camera"
-                                                : "Play looks through the scene's primary camera (this scene has none: the editor's view is used)");
+                    ImGui::SetTooltip(hasCamera ? "Play looks through the scene's cameras (the highest priority; primary counts 1000)"
+                                                : "Play looks through the scene's cameras (this scene has none: the editor's view is used)");
                 if (ImGui::MenuItem("Editor view", nullptr, editorView)) SetPlayView(true);
                 ImGui::EndMenu();
             }
@@ -829,6 +836,8 @@ namespace DXEngine
                 { "Mouse wheel", "Zoom toward what is under the cursor" },
                 { "F", "Glide to the selection" },
                 { "Numpad 1  3  7  (Ctrl: the other side)", "Front / right / top view (orthographic);  Numpad 5: orthographic on / off" },
+                { "Ctrl + Shift + F", "Align the selection to the view (it goes where the view is, looking where it looks)" },
+                { "Ctrl + Shift + P", "Pilot the selection (moving the view moves it); again: Eject" },
                 { "Left click", "Select the object under the cursor" },
                 { "Ctrl / Shift + click", "Add to the selection (Ctrl: take out); in the hierarchy Shift selects a range" },
                 { "Left drag (viewport)", "Select everything inside the box" },

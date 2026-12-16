@@ -16,8 +16,8 @@ namespace DXEngine
     // ==================================================================
     namespace SceneCamera
     {
-        // The camera the game looks through: an entity with a CameraComponent marked primary (and a transform). When several are,
-        // the one created first; none = an invalid entity.
+        // An entity with a CameraComponent marked primary (and a transform); when several are, the one created first; none = an
+        // invalid entity. Which camera the GAME looks through is CameraDirector::Pick (priorities; primary is +1000 of it).
         Entity FindPrimary(Scene& scene);
 
         // The renderer Camera's rotation (pitch, yaw, roll = 0; radians) that looks along 'forward' (need not be unit length).

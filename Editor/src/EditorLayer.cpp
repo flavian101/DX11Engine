@@ -66,7 +66,7 @@ void EditorLayer::OnUpdate(float dt)
 	ParticleSystem::Update(m_Scene, dt);              // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
-	Renderer::Get().BeginScene(m_Editor.ViewCamera());   // the editor's camera, or while playing the scene's primary camera (Tools > Play from)
+	Renderer::Get().BeginScene(m_Editor.ViewCamera(dt)); // the editor's camera, or while playing the scene's cameras (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	Renderer::Get().EndScene();
 }

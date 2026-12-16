@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorContext.h"
+#include "game/CameraDirector.h"
 #include "scene/GameRuntime.h"
 #include "scene/SceneSnapshot.h"
 #include <DirectXMath.h>
@@ -41,16 +42,16 @@ namespace DXEngine
 
         bool IsPlaying() const { return m_Playing; }
 
-        // Where Play looks from. SceneCamera: through the scene's primary CameraComponent (SceneCamera::FindPrimary), and from the
-        // editor's view when the scene has none. EditorView: always the editor's camera, flown as in the editor.
+        // Where Play looks from. SceneCamera: through the scene's cameras as the game does (CameraDirector: the highest priority,
+        // blended when it changes), and from the editor's view when the scene has none. EditorView: always the editor's camera, flown as in the editor.
         enum class View : uint8_t { SceneCamera, EditorView };
         void SetView(View view) { m_View = view; }
         View GetView() const { return m_View; }
 
-        // The camera the game is drawn with this frame: while playing from the scene camera, a camera of PlayMode's own placed where
-        // the primary camera entity is now (world matrices current) with its lens and 'aspect'; otherwise the editor's. Null when
-        // there is neither.
-        std::shared_ptr<Camera> ViewCamera(EditorContext& ctx, float aspect);
+        // The camera the game is drawn with this frame: while playing from the scene camera, a camera of PlayMode's own placed by the
+        // CameraDirector (world matrices current; 'deltaSeconds' moves a blend on) with 'aspect'; otherwise the editor's. Null when
+        // there is neither. Call it once a frame.
+        std::shared_ptr<Camera> ViewCamera(EditorContext& ctx, float aspect, float deltaSeconds = 0.0f);
         // The entity the game is looked at through right now (invalid: the editor's camera).
         Entity ViewEntity(EditorContext& ctx) const;
 
@@ -62,7 +63,8 @@ namespace DXEngine
         size_t m_SelectedCount = 0;                   // how many entities were selected (they are pinned first, the primary last)
         bool m_Playing = false;
         View m_View = View::SceneCamera;
-        std::shared_ptr<Camera> m_SceneCamera;        // the primary camera entity's view, made on first use
+        std::shared_ptr<Camera> m_SceneCamera;        // the scene cameras' view, made on first use
+        CameraDirector m_Director;                    // which scene camera, and the blend between them (reset by Start)
 
         // the editor camera is not part of the scene: its pose is put back by hand
         bool m_HasCamera = false;

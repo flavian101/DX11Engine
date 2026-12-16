@@ -3,6 +3,7 @@
 #include "ForestScene.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
+#include "game/CameraDirector.h"
 #include "game/GameInput.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
@@ -65,13 +66,9 @@ public:
         if (m_SceneFromFile) m_Environment.Update(m_Scene, Renderer::Get());   // the scene's sky and light (the forest keeps the defaults)
 
         std::shared_ptr<Camera> camera;
-        const Entity primary = SceneCamera::FindPrimary(m_Scene);
-        if (primary.IsValid())
-        {
-            m_View->SetAspectRatio(WindowAspect());
-            SceneCamera::Apply(primary, *m_View);
+        m_View->SetAspectRatio(WindowAspect());
+        if (m_Director.Update(m_Scene, dt, *m_View))                // the scene's cameras: the highest priority, blended when it changes
             camera = m_View;
-        }
         else
         {
             m_Fly->GetCamera()->SetAspectRatio(WindowAspect());       // (the camera is a plain view: the window's shape is the host's to give)
@@ -207,7 +204,8 @@ private:
     Assets::ImportLog m_Log;
     std::shared_ptr<FlyCameraController> m_Fly;                     // when the scene has no primary camera
     PlayerInput m_FrameInput;                                       // this frame's input (GameInput::Read collects the mouse since the last read)
-    std::shared_ptr<Camera> m_View;                                 // the primary camera's view
+    std::shared_ptr<Camera> m_View;                                 // what the scene's cameras show (CameraDirector)
+    CameraDirector m_Director;                                      // which of them, and the blend from one to the next
 };
 
 class GameApp : public Application

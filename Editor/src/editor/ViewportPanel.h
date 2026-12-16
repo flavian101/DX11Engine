@@ -73,6 +73,7 @@ namespace DXEngine
         void DrawFlyHud(EditorContext& ctx, float imageX, float imageY, float imageW);
         void DrawCameraPreview(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH);
         void DrawContextMenu(EditorContext& ctx);
+        void DrawPilotBanner(EditorContext& ctx, float imageX, float imageY);
         // the ray through a screen point of the picture (false, and the camera's forward, when the point is not on it)
         bool CursorRay(EditorContext& ctx, ImVec2 mouse, DirectX::XMFLOAT3& direction, DirectX::XMFLOAT3* origin = nullptr) const;
         void FinishClickOrBox(EditorContext& ctx, const ImVec2& mouse, float imageX, float imageY, float imageW, float imageH);

@@ -85,6 +85,45 @@ namespace DXEngine
                 PlayerInputSource m_Input;
             };
 
+            class SpringArmSystem final : public IGameSystem
+            {
+            public:
+                void OnUpdate(Scene& scene, float dt) override
+                {
+                    std::vector<entt::entity> arms;
+                    for (const entt::entity id : scene.Registry().view<SpringArmComponent, TransformComponent>()) arms.push_back(id);
+                    for (const entt::entity id : arms) StepSpringArm(scene, scene.Wrap(id), dt);
+                }
+            };
+
+            // Puts the arm's camera at 'origin' + the arm's turn applied to the arm's offset and length, cut to 'fraction' of it, and
+            // returns where that is (world). The camera looks the way the arm looks.
+            XMFLOAT3 PlaceAt(Scene& scene, Entity arm, Entity camera, const XMFLOAT3& origin, const SpringArmComponent& a, float distance)
+            {
+                const XMMATRIX armWorld = WorldNow(scene, arm);
+                XMVECTOR scale, turn, position;
+                XMFLOAT3 at = origin;
+                if (!XMMatrixDecompose(&scale, &turn, &position, armWorld)) return at;
+                const XMVECTOR reach = XMVectorSet(a.offset.x, a.offset.y, -(std::max)(a.length, 0.0f), 0.0f);
+                const float full = XMVectorGetX(XMVector3Length(reach));
+                const float f = full > 1e-5f ? std::clamp(distance / full, 0.0f, 1.0f) : 0.0f;
+                XMStoreFloat3(&at, XMVectorAdd(XMLoadFloat3(&origin), XMVectorScale(XMVector3Rotate(reach, turn), f)));
+
+                XMVECTOR det;
+                const XMMATRIX toArm = XMMatrixInverse(&det, armWorld);
+                if (std::fabs(XMVectorGetX(det)) < 1e-12f) return at;           // a zero scale: the camera cannot be placed under it
+                TransformComponent& ct = camera.Get<TransformComponent>();
+                XMStoreFloat3(&ct.position, XMVector3TransformCoord(XMLoadFloat3(&at), toArm));
+                ct.rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
+                return at;
+            }
+
+            float ArmReach(const SpringArmComponent& a)
+            {
+                const float l = (std::max)(a.length, 0.0f);
+                return std::sqrt(a.offset.x * a.offset.x + a.offset.y * a.offset.y + l * l);
+            }
+
             // the yaw of a rotation: the angle about +Y of its +Z axis laid flat
             float YawOf(const XMFLOAT4& rotation)
             {
@@ -101,6 +140,101 @@ namespace DXEngine
             return Entity();
         }
 
+        Entity LookPivot(Scene& scene, Entity character)
+        {
+            for (Entity child = scene.FirstChild(character); child.IsValid(); child = scene.NextSibling(child))
+                if (child.Has<SpringArmComponent>() && child.Has<TransformComponent>()) return child;
+            return CharacterCamera(scene, character);
+        }
+
+        Entity ArmCamera(Scene& scene, Entity arm)
+        {
+            return CharacterCamera(scene, arm);            // the same rule: the first child with a camera
+        }
+
+        XMMATRIX WorldNow(Scene& scene, Entity entity)
+        {
+            XMMATRIX world = XMMatrixIdentity();
+            for (Entity e = entity; e.IsValid(); e = scene.GetParent(e))   // (row vectors: own, then the parent's, ...)
+                if (const TransformComponent* t = e.TryGet<TransformComponent>()) world = XMMatrixMultiply(world, t->Local());
+            return world;
+        }
+
+        bool PlaceArmCamera(Scene& scene, Entity arm)
+        {
+            const SpringArmComponent* a = arm.TryGet<SpringArmComponent>();
+            Entity camera = ArmCamera(scene, arm);
+            if (!a || !camera.IsValid() || !arm.Has<TransformComponent>()) return false;
+            XMFLOAT3 origin;
+            XMStoreFloat3(&origin, WorldNow(scene, arm).r[3]);
+            PlaceAt(scene, arm, camera, origin, *a, ArmReach(*a));
+            return true;
+        }
+
+        void StepSpringArm(Scene& scene, Entity arm, float dt)
+        {
+            SpringArmComponent* a = arm.TryGet<SpringArmComponent>();
+            Entity camera = ArmCamera(scene, arm);
+            if (!a || !camera.IsValid() || !arm.Has<TransformComponent>()) return;
+            dt = std::clamp(dt, 0.0f, 0.1f);
+            SpringArmRuntime& rt = a->runtime;
+            XMFLOAT3 pivot;
+            const XMMATRIX armWorld = WorldNow(scene, arm);
+            XMStoreFloat3(&pivot, armWorld.r[3]);
+            const float reach = ArmReach(*a);
+            if (!rt.started) { rt.started = true; rt.origin = pivot; rt.length = reach; }
+
+            // ---- lag: the camera's end of the arm follows the arm, a little late (and never more than maxLag behind)
+            if (a->lagSpeed > 0.0f)
+            {
+                const float k = 1.0f - std::exp(-a->lagSpeed * dt);
+                XMVECTOR o = XMVectorLerp(XMLoadFloat3(&rt.origin), XMLoadFloat3(&pivot), k);
+                const XMVECTOR behind = XMVectorSubtract(o, XMLoadFloat3(&pivot));
+                const float trail = XMVectorGetX(XMVector3Length(behind)), limit = (std::max)(a->maxLag, 0.0f);
+                if (trail > limit) o = XMVectorAdd(XMLoadFloat3(&pivot), XMVectorScale(behind, limit / trail));
+                XMStoreFloat3(&rt.origin, o);
+            }
+            else
+                rt.origin = pivot;
+
+            // ---- collision: the ground between the arm and where the camera would be pulls it in at once; it eases back out
+            float allowed = reach;
+            if (a->collide && reach > 1e-4f)
+            {
+                XMVECTOR scale, turn, position;
+                if (XMMatrixDecompose(&scale, &turn, &position, armWorld))
+                {
+                    const XMVECTOR end = XMVector3Rotate(XMVectorSet(a->offset.x, a->offset.y, -(std::max)(a->length, 0.0f), 0.0f), turn);
+                    XMFLOAT3 direction;
+                    XMStoreFloat3(&direction, XMVector3Normalize(end));
+                    TerrainHit hit;
+                    const float margin = (std::max)(a->probeMargin, 0.0f);
+                    if (TerrainQuery::Raycast(scene, rt.origin, direction, hit, reach + margin))
+                        allowed = std::clamp(hit.distance - margin, 0.0f, reach);
+                }
+            }
+            if (allowed < rt.length) rt.length = allowed;                                     // in: at once (never through the ground)
+            else rt.length += (allowed - rt.length) * (1.0f - std::exp(-6.0f * dt));         // out: eased
+
+            XMFLOAT3 at = PlaceAt(scene, arm, camera, rt.origin, *a, rt.length);
+            // ---- and never under the ground (a ray along the slope can miss it)
+            if (a->collide)
+            {
+                float ground = 0.0f;
+                const float margin = (std::max)(a->probeMargin, 0.0f);
+                if (TerrainQuery::HeightAt(scene, at.x, at.z, ground) && at.y < ground + margin)
+                {
+                    TransformComponent& ct = camera.Get<TransformComponent>();
+                    XMVECTOR det;
+                    const XMMATRIX toArm = XMMatrixInverse(&det, armWorld);
+                    at.y = ground + margin;
+                    if (std::fabs(XMVectorGetX(det)) > 1e-12f) XMStoreFloat3(&ct.position, XMVector3TransformCoord(XMLoadFloat3(&at), toArm));
+                }
+            }
+        }
+
+        std::unique_ptr<IGameSystem> MakeSpringArmSystem() { return std::make_unique<SpringArmSystem>(); }
+
         void StepCharacter(Scene& scene, Entity character, const PlayerInput& in, float dt)
         {
             CharacterControllerComponent* c = character.TryGet<CharacterControllerComponent>();
@@ -108,7 +242,7 @@ namespace DXEngine
             if (!c || !t) return;
             dt = std::clamp(dt, 0.0f, 0.1f);            // a long hitch (loading, a breakpoint) must not throw the character through the ground
             CharacterRuntime& rt = c->runtime;
-            Entity eyes = CharacterCamera(scene, character);
+            Entity eyes = LookPivot(scene, character);      // a camera (first person) or a spring arm holding one (third person)
 
             if (!rt.started)
             {
@@ -183,6 +317,7 @@ namespace DXEngine
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
             runtime.Add(MakeCharacterControllerSystem(std::move(input)));
+            runtime.Add(MakeSpringArmSystem());             // after the character: the arm follows where it went this frame
         }
     }
 }

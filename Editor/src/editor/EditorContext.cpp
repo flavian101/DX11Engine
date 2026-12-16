@@ -121,6 +121,25 @@ namespace DXEngine
             ctx.selection.Set(player);
             ctx.revealSelection = true;
         }
+        if (IconItem(Icon::Entity, pal.kindEmpty, "Player (third person)"))
+        {
+            // seen from behind: a body to look at, and a spring arm at the shoulder holding the camera (Unreal's third-person template)
+            DirectX::XMFLOAT3 at = ctx.SpawnPoint();
+            TerrainQuery::HeightAt(scene, at.x, at.z, at.y);
+            for (const auto [id, camera] : scene.Registry().view<CameraComponent>().each()) camera.primary = false;   // the arm's camera is the view
+            Entity player = SceneFactory::CreateThirdPersonPlayer(scene, at);
+            Entity body = SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Cube, player);
+            if (body.IsValid())
+            {
+                body.Get<NameComponent>().name = "Body";
+                TransformComponent& t = body.Get<TransformComponent>();
+                t.position = { 0.0f, 0.9f, 0.0f };                          // a 0.6 x 1.8 m stand-in: replace it with a model
+                t.scale = { 0.6f, 1.8f, 0.4f };
+            }
+            ctx.MarkEdited();
+            ctx.selection.Set(player);
+            ctx.revealSelection = true;
+        }
 
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));

@@ -928,6 +928,24 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * Tests: `editor_camera_tests` (the orbit keeps the pivot at its place on screen, the pan keeps the point under the mouse, dolly and
     wheel in and out exactly, the glide's ease and landing, axis views and ortho zoom, flying and outside moves, the click rule, the
     game's fly camera), `editor_ui_tests` (F glides, the wheel zooms straight in, Numpad 7 and 5, the right-click menu opens).
+* **I. Scene and game cameras** (done). Unreal's view targets, spring arm and Pilot; Unity's Cinemachine priorities and blends.
+  * `CameraComponent` gains a priority, a projection (perspective / orthographic, with a size in metres) and a blend time. Primary
+    counts as +1000, so older scenes choose the same camera; the new fields are written only when not the default.
+  * `CameraDirector` (engine): each frame the camera with the highest priority is the one looked through (a tie: the first made);
+    when that changes the view blends to the new one over its blend time (smoothstep; position, the short way round, field of
+    view; perspective / orthographic switch half way). Game.exe and the editor's Play both use it; Play starts with a cut.
+  * `SpringArmComponent` and its system (after the character controller): the arm holds its camera child `length` behind it and
+    `offset` across and up, pulled in at once where the ground is between them, eased back out, never under the ground, trailing
+    the arm by `lagSpeed` and at most `maxLag`. A character controller tilts its arm instead of a camera. Create > "Player (third
+    person)" makes a player, a stand-in body and an arm with the view camera; the Inspector has a Spring Arm section (editing it
+    moves the camera in the editor too) and the Camera section shows the new settings and which camera the game uses.
+  * Editor: Align selection to view (Ctrl+Shift+F), Align view to selection, and Pilot (Ctrl+Shift+P): the viewport looks through
+    the selection (a camera with its own field of view), moving the view moves it, and a banner's Eject (or the keys again) puts
+    the view back. A piloted drag is one undo step. In the Edit menu and the viewport's right-click menu.
+  * Tests: `camera_director_tests` (the pick, a blend half way and to the end, cuts, Reset, following, none left; an orthographic
+    lens and its box; the new fields and a spring arm saved and loaded, the defaults not written; the arm's rest place, the
+    ground pulling it in, the lag limit, a third-person player whose arm the mouse tilts), `editor_camera_tests` (align both ways,
+    pilot with the lens, flying moves the piloted camera, Eject, a destroyed target), `game_systems_tests` (four built-in systems).
 
 ## 5. Verification status
 

@@ -58,6 +58,7 @@ namespace DXEngine
             float fov = 0.0f, nearPlane = 0.0f, farPlane = 0.0f;
             SaneLens(lens, fov, nearPlane, farPlane);
             camera.SetProjectionParams(fov, camera.GetAspectRatio(), nearPlane, farPlane);
+            camera.SetOrthographic(lens.projection == CameraProjection::Orthographic, (std::max)(lens.orthoSize, 0.01f));
         }
 
         bool Apply(Entity entity, Camera& camera)
@@ -90,7 +91,8 @@ namespace DXEngine
             for (int plane = 0; plane < 2; ++plane)
             {
                 const float d = distances[plane];
-                const float halfH = d * tanHalf, halfW = halfH * aspect;
+                const float halfH = lens.projection == CameraProjection::Orthographic ? (std::max)(lens.orthoSize, 0.01f) * 0.5f : d * tanHalf;
+                const float halfW = halfH * aspect;
                 for (int i = 0; i < 4; ++i)
                 {
                     const float x = sx[i] * halfW, y = sy[i] * halfH;

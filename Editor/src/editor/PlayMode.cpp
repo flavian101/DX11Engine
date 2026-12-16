@@ -35,6 +35,7 @@ namespace DXEngine
         }
 
         m_Playing = true;
+        m_Director.Reset();                         // the game starts on its camera: a cut, not a blend from the last session
         if (game && !game->Start(*ctx.scene))
         {
             // a system failed to start: the game has stopped the ones that did, and whatever they changed is put back with the rest
@@ -53,17 +54,17 @@ namespace DXEngine
     Entity PlayMode::ViewEntity(EditorContext& ctx) const
     {
         if (!m_Playing || m_View != View::SceneCamera || !ctx.scene) return Entity();
-        return SceneCamera::FindPrimary(*ctx.scene);
+        return CameraDirector::Pick(*ctx.scene);
     }
 
-    std::shared_ptr<Camera> PlayMode::ViewCamera(EditorContext& ctx, float aspect)
+    std::shared_ptr<Camera> PlayMode::ViewCamera(EditorContext& ctx, float aspect, float deltaSeconds)
     {
         std::shared_ptr<Camera> editor = ctx.camera ? ctx.camera->GetCamera() : nullptr;
         const Entity through = ViewEntity(ctx);
         if (!through.IsValid()) return editor;
         if (!m_SceneCamera) m_SceneCamera = std::make_shared<Camera>();
         if (aspect > 0.0f && std::isfinite(aspect)) m_SceneCamera->SetAspectRatio(aspect);
-        SceneCamera::Apply(through, *m_SceneCamera);
+        if (!m_Director.Update(*ctx.scene, deltaSeconds, *m_SceneCamera)) return editor;
         return m_SceneCamera;
     }
 
