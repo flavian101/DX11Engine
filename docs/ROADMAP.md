@@ -946,6 +946,26 @@ cameras, J hierarchy and Inspector. One commit per phase.
     lens and its box; the new fields and a spring arm saved and loaded, the defaults not written; the arm's rest place, the
     ground pulling it in, the lag limit, a third-person player whose arm the mouse tilts), `editor_camera_tests` (align both ways,
     pilot with the lens, flying moves the piloted camera, Eject, a destroyed target), `game_systems_tests` (four built-in systems).
+* **J. Hierarchy and Inspector** (done). Unreal's Outliner and Details panel; Unity's Hierarchy and Inspector.
+  * The scene keeps an order: the roots are a linked list of their own (`Scene::FirstRoot / NextRoot`), and `MoveSibling`
+    reorders roots or a parent's children. The Hierarchy shows that order (it was sorted by entity id), the scene is saved in it,
+    and Duplicate puts the copy right after its original. Duplicate now also copies cameras (not as primary), spring arms,
+    character controllers, rotators and movers, which it used to drop.
+  * Hierarchy: a drop on a row's top or bottom edge puts the dragged entities before or after it (a line shows where); the middle
+    makes them children; `SceneEditing::MoveEntities` keeps a group's order and refuses a cycle. Collapsed rows count their
+    children; Alt+arrow opens a whole subtree. Right click: Select children, Expand / Collapse all, Hide, Lock, Align, Pilot.
+    The search box understands "t:light", "t:camera", "t:mesh", ... and a filter button lists them.
+  * Lock and hide in the editor (`EditorFlagsComponent`, saved, applies to the subtree, ignored by the game): the eye (now on
+    every kind, H) hides in the editor's view only: an editor view hands the renderer a hidden set (`RenderView::SetHidden`),
+    and extraction, shadows, lights and particles leave it out. A locked entity is drawn, but a click (and a box, and its icon)
+    goes through it and the gizmo does not move it. Both show in the Inspector's header as well.
+  * Inspector: each section header has a menu (its "..." button or a right click): Reset, Copy values, Paste values, Remove.
+    A plain-value component gets these from `ValueComponentEditor<T>`; a light keeps its kind on Reset and a camera keeps
+    "primary". Reset and Paste act on every selected entity that has the component. With several selected, Transform edits go
+    to all of them, the edited axis only (`TransformEditing::CopyChangedAxes`), and a row whose values differ says "mixed".
+  * Tests: `hierarchy_tests` (new: root and child order, MoveSibling, the order saved and loaded, MoveEntities, Duplicate,
+    editor flags, picking filters, an editor view leaving hidden meshes and lights out, copy / paste / reset, several selected),
+    `editor_ui_tests` (before / after / into drops, the eye and the lock on any row, type filters and inherited marks).
 
 ## 5. Verification status
 

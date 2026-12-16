@@ -101,6 +101,7 @@ namespace DXEngine
         float clearColor[4] = { 0.1f, 0.1f, 0.1f, 1.0f };         // the view's (Renderer::Render copies it in); ClearPass reads it
         const std::vector<Highlight>* highlights = nullptr;      // the view's (Renderer::Render); null or empty = no outline
         OutlineSettings outline;                                  // the view's; SelectionOutlinePass reads it
+        const HiddenSet* hidden = nullptr;                        // the view's left-out entities (Renderer::Render); null = none
 
         // ---- produced by SceneExtraction ----
         BatchQueue batches;

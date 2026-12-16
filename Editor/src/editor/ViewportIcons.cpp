@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ViewportIcons.h"
+#include "scene/EditorFlags.h"
 #include "EditorSelection.h"
 #include "EditorTheme.h"
 #include "ViewportMath.h"
@@ -34,6 +35,8 @@ namespace DXEngine::ViewportIcons
         {
             Entity e = scene.Wrap(id);
             ViewportIcon icon;
+            if (EditorFlags::IsHidden(scene, e)) continue;                    // the hierarchy's eye
+            icon.pickable = !EditorFlags::IsLocked(scene, e);
             ImVec4 colour;
             if (const LightComponent* light = e.TryGet<LightComponent>())
             {
@@ -82,6 +85,7 @@ namespace DXEngine::ViewportIcons
         for (size_t i = icons.size(); i-- > 0;)                 // near to far: the one drawn on top first
         {
             const ViewportIcon& icon = icons[i];
+            if (!icon.pickable) continue;                                    // locked: a click goes through
             const float half = icon.size * 0.5f;
             if (std::fabs(mouse.x - icon.centre.x) <= half && std::fabs(mouse.y - icon.centre.y) <= half) return icon.entity;
         }

@@ -99,6 +99,47 @@ namespace DXEngine
         // Uniform scale lock: the user edited ONE component of the scale ('before' -> 'after'); returns the scale where all three
         // moved by the same factor. When the edited component was 0 there is no factor, so all three take its new value.
         // ------------------------------------------------------------------
+        // Multi-object editing (the Inspector's Transform with several selected): the axes of one entity's position, rotation (as
+        // Euler degrees) and scale that an edit changed, from 'before' to 'after', are set to the same values on 'others'; their
+        // other axes stay their own. Nothing changed: nothing happens.
+        struct AxesEdit
+        {
+            DirectX::XMFLOAT3 positionBefore, positionAfter;
+            DirectX::XMFLOAT3 eulerBefore, eulerAfter;
+            DirectX::XMFLOAT3 scaleBefore, scaleAfter;
+        };
+        inline bool CopyChangedAxes(const AxesEdit& edit, TransformComponent* const* others, size_t count)
+        {
+            const float* p0 = &edit.positionBefore.x; const float* p1 = &edit.positionAfter.x;
+            const float* r0 = &edit.eulerBefore.x;    const float* r1 = &edit.eulerAfter.x;
+            const float* s0 = &edit.scaleBefore.x;    const float* s1 = &edit.scaleAfter.x;
+            bool position[3], rotation[3], scale[3], any = false;
+            for (int i = 0; i < 3; ++i)
+            {
+                position[i] = p0[i] != p1[i];
+                rotation[i] = r0[i] != r1[i];
+                scale[i] = s0[i] != s1[i];
+                any |= position[i] || rotation[i] || scale[i];
+            }
+            if (!any) return false;
+            for (size_t n = 0; n < count; ++n)
+            {
+                TransformComponent& t = *others[n];
+                float* op = &t.position.x; float* os = &t.scale.x;
+                DirectX::XMFLOAT3 euler = QuaternionToEulerDegrees(t.rotation);
+                float* oe = &euler.x;
+                bool turned = false;
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (position[i]) op[i] = p1[i];
+                    if (scale[i])    os[i] = s1[i];
+                    if (rotation[i]) { oe[i] = r1[i]; turned = true; }
+                }
+                if (turned) t.rotation = EulerDegreesToQuaternion(euler);
+            }
+            return true;
+        }
+
         inline DirectX::XMFLOAT3 ApplyUniformScaleEdit(const DirectX::XMFLOAT3& before, const DirectX::XMFLOAT3& after)
         {
             const float d[3] = { std::fabs(after.x - before.x), std::fabs(after.y - before.y), std::fabs(after.z - before.z) };

@@ -8,6 +8,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 namespace DXEngine
 {
@@ -19,6 +20,10 @@ namespace DXEngine
     // meshes (SelectionOutlinePass). The stronger style wins where two meet: Primary over Selected over Hover.
     // ------------------------------------------------------------------
     enum class HighlightStyle : uint8_t { None = 0, Hover = 1, Selected = 2, Primary = 3 };
+
+    // Entities a view leaves out: an editor's "hidden in the editor" (the hierarchy's eye), as entt::entity integers. They draw
+    // nothing in that view: no mesh, no shadow, no light, no particles. Other views (the game) still see them.
+    using HiddenSet = std::unordered_set<uint32_t>;
 
     struct Highlight
     {

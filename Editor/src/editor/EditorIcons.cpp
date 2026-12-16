@@ -330,6 +330,26 @@ namespace DXEngine
                 }
                 break;
             }
+            case Icon::Lock:         // a padlock, closed
+            case Icon::Unlock:       // ... and open: the shackle lifted off its right side
+            {
+                l->AddRectFilled(sp(-0.30f, -0.02f), sp(0.30f, 0.40f), col, size * 0.06f);
+                const float lift = icon == Icon::Unlock ? -0.14f : 0.0f;
+                const ImVec2 c = sp(0.0f, -0.10f + lift);
+                l->PathArcTo(c, size * 0.19f, 3.14159f, 6.28318f, 12);
+                l->PathStroke(col, ImDrawFlags_None, th * 1.2f);
+                l->AddLine(sp(-0.19f, -0.10f + lift), sp(-0.19f, -0.02f), col, th * 1.2f);
+                if (icon == Icon::Lock) l->AddLine(sp(0.19f, -0.10f), sp(0.19f, -0.02f), col, th * 1.2f);
+                break;
+            }
+            case Icon::Filter:       // a funnel
+                l->AddLine(sp(-0.40f, -0.32f), sp(0.40f, -0.32f), col, th);
+                l->AddLine(sp(-0.40f, -0.32f), sp(-0.08f, 0.04f), col, th);
+                l->AddLine(sp(0.40f, -0.32f), sp(0.08f, 0.04f), col, th);
+                l->AddLine(sp(-0.08f, 0.04f), sp(-0.08f, 0.40f), col, th);
+                l->AddLine(sp(0.08f, 0.04f), sp(0.08f, 0.32f), col, th);
+                l->AddLine(sp(-0.08f, 0.40f), sp(0.08f, 0.32f), col, th);
+                break;
             }
         }
 

@@ -23,7 +23,7 @@ namespace DXEngine
 
     uint32_t PackLights(Scene* scene, const RenderEnvironment& env, const DirectX::XMFLOAT3& cameraPosition,
                         SceneLightData& out, std::vector<LightGPU>& localLights, uint32_t maxLocalLights,
-                        const ShadowLightTable* shadows)
+                        const ShadowLightTable* shadows, const HiddenSet* hidden)
     {
         out = SceneLightData{};
         out.ambientColor     = env.ambientColor;
@@ -48,6 +48,7 @@ namespace DXEngine
         for (auto [entity, transform, light] : reg.view<TransformComponent, LightComponent>().each())
         {
             if (!(light.intensity > 0.0f)) continue;                  // switched off (also rejects NaN)
+            if (hidden && hidden->count(static_cast<uint32_t>(entity))) continue;   // left out of this view
 
             switch (light.type)
             {

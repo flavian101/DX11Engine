@@ -68,6 +68,10 @@ namespace DXEngine
         const std::vector<Highlight>& GetHighlights() const { return m_Highlights; }
         void SetOutline(const OutlineSettings& outline) { m_Outline = outline; }
         const OutlineSettings& GetOutline() const { return m_Outline; }
+        // Entities this view does not draw at all (see HiddenSet), by entity. A hidden parent does not hide its children: list them.
+        // Kept until set again; empty = nothing hidden, and it costs nothing.
+        void SetHidden(std::vector<uint32_t> hidden) { m_Hidden = std::move(hidden); }
+        const std::vector<uint32_t>& GetHidden() const { return m_Hidden; }
 
         // Of the last Render through this view (empty before the first one).
         const RenderStatistics& GetStats() const { return m_Stats; }
@@ -97,5 +101,6 @@ namespace DXEngine
         RenderStatistics m_Stats;
         std::vector<Highlight> m_Highlights;
         OutlineSettings m_Outline;
+        std::vector<uint32_t> m_Hidden;
     };
 }

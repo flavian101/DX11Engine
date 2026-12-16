@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "EntityBounds.h"
+#include "scene/EditorFlags.h"
 #include "resources/mesh/Mesh.h"
 #include "scene/terrain/Heightfield.h"
 #include "ViewportMath.h"
@@ -96,6 +97,7 @@ namespace DXEngine
         {
             Entity e = scene.Wrap(id);
             if (e.Has<SkyboxComponent>()) continue;
+            if (EditorFlags::IsHidden(scene, e) || EditorFlags::IsLocked(scene, e)) continue;   // not drawn, or not to be picked
             const EntityBounds b = ComputeEntityBounds(e);
             DirectX::XMFLOAT2 s;
             if (!ViewportMath::ProjectToViewport(b.center, view, projection, width, height, s)) continue;    // behind the camera

@@ -489,6 +489,13 @@ namespace DXEngine
                     aj.Set("offset", Floats(&a->offset.x, 3)).Set("collide", a->collide);
                     o.Set("springArm", std::move(aj));
                 }
+                if (const EditorFlagsComponent* flags = e.TryGet<EditorFlagsComponent>(); flags && (flags->locked || flags->hiddenInEditor))
+                {
+                    Value fj = Value::MakeObject();          // "editor": { "locked": true, "hidden": true }, only the ones that are on
+                    if (flags->locked) fj.Set("locked", true);
+                    if (flags->hiddenInEditor) fj.Set("hidden", true);
+                    o.Set("editor", std::move(fj));
+                }
                 if (const CharacterControllerComponent* c = e.TryGet<CharacterControllerComponent>())
                 {
                     Value cj = Value::MakeObject();
@@ -996,6 +1003,13 @@ namespace DXEngine
                     a.collide = aj["collide"].AsBool(a.collide);
                     e.Add<SpringArmComponent>(a);
                 }
+                if (j["editor"].IsObject())
+                {
+                    EditorFlagsComponent flags;
+                    flags.locked = j["editor"]["locked"].AsBool(false);
+                    flags.hiddenInEditor = j["editor"]["hidden"].AsBool(false);
+                    if (flags.locked || flags.hiddenInEditor) e.Add<EditorFlagsComponent>(flags);
+                }
                 if (j["character"].IsObject())
                 {
                     CharacterControllerComponent c;
@@ -1381,17 +1395,11 @@ namespace DXEngine
             SaveResult result;
             SaveContext ctx{ bridge, result.warnings, {}, {} };
 
-            // Roots in the order their ids were stored (creation order; a view would walk it newest first). Loading creates
-            // entities in file order, so a saved-then-loaded scene saves the same text again.
+            // The roots in their order (the hierarchy's), each followed by its subtree. Loading creates entities in file order and
+            // a new entity goes last, so a saved-then-loaded scene has the same order and saves the same text again.
             Value entities = Value::MakeArray();
-            const auto& ids = scene.Registry().storage<IdComponent>();
-            std::vector<entt::entity> order(ids.data(), ids.data() + ids.size());
-            for (entt::entity id : order)
-            {
-                Entity e = scene.Wrap(id);
-                if (!scene.GetParent(e).IsValid())               // each root is followed by its subtree
-                    WriteEntity(scene, e, ctx, entities);
-            }
+            for (Entity root = scene.FirstRoot(); root.IsValid(); root = scene.NextRoot(root))
+                WriteEntity(scene, root, ctx, entities);
 
             Value materials = Value::MakeArray();
             for (size_t i = 0; i < ctx.inlineMaterials.size(); ++i)      // (the table can grow while earlier ones are written: textures only)

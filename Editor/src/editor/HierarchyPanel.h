@@ -4,14 +4,17 @@
 
 namespace DXEngine
 {
-    // The "Hierarchy" window: the scene's entities as a tree.
+    // The "Hierarchy" window: the scene's entities as a tree, in the scene's own order (Unity's Hierarchy, Unreal's Outliner).
     //   click          select                      double click   expand / collapse
     //   Ctrl+click     add to / remove from the selection      Shift+click   select the rows from the last click to this one
-    //   (every command below acts on the whole selection: Delete, Ctrl+D, Unparent, and a drag of any selected row)
-    //   arrow          expand / collapse           F2 or slow second click   rename in place (Enter keeps, Esc cancels)
-    //   eye            show / hide a mesh          drag onto another entity   make it a child (it stays where it is)
-    //   drag to the empty area   unparent          right click   create child, rename, duplicate, unparent, delete
-    //   Delete, Ctrl+D (window focused)            search box: a flat list of the entities whose name matches
+    //   (every command below acts on the whole selection: Delete, Ctrl+D, H, Unparent, and a drag of any selected row)
+    //   arrow          expand / collapse (Alt: the whole subtree)  F2 or slow second click   rename in place (Enter keeps, Esc cancels)
+    //   drag onto a row's middle   make it a child (it stays where it is in the world)
+    //   drag onto a row's top / bottom edge   put it before / after that row (a line shows where)
+    //   drag to the empty area   to the end of the top level
+    //   eye            hide / show in the editor (H)     lock   the viewport does not pick or move it (both: the whole subtree, saved)
+    //   right click    create child, select children, expand / collapse all, hide, lock, align, pilot, rename, duplicate, delete
+    //   search box     the matching entities as a flat list; "t:light" (or the filter button) keeps one kind
     class HierarchyPanel
     {
     public:
@@ -26,6 +29,9 @@ namespace DXEngine
         void DrawRow(EditorContext& ctx, const HierarchyRow& row);
         void ApplyPending(EditorContext& ctx);
         void SelectByClick(EditorContext& ctx, Entity clicked);
+        void DrawFilterMenu();
+        void DrawRowMenu(EditorContext& ctx, const HierarchyRow& row);
+        void Move(std::vector<Entity> entities, Entity parent, Entity before);
 
         HierarchyModel m_Model;
         char m_Filter[96] = {};
@@ -40,9 +46,10 @@ namespace DXEngine
         // the loop would invalidate the rows being walked.
         bool   m_PendingDelete = false;                // delete / duplicate: the selection
         bool   m_PendingDuplicate = false;
-        std::vector<Entity> m_PendingReparentChildren; // what a drag carried (a selected row carries the whole selection) ...
-        Entity m_PendingReparentParent;                // ... and where it was dropped (invalid = the root level)
-        bool   m_HasPendingReparent = false;
+        std::vector<Entity> m_PendingMove;             // what a drag carried (a selected row carries the whole selection) ...
+        Entity m_PendingMoveParent;                    // ... under which parent it goes (invalid = the top level) ...
+        Entity m_PendingMoveBefore;                    // ... and before which of its children (invalid = last)
+        bool   m_HasPendingMove = false;
 
         Entity m_Anchor;                               // where a Shift+click range starts: the last entity selected without Shift
     };

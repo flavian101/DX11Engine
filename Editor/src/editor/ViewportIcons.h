@@ -35,6 +35,7 @@ namespace DXEngine
         float   size = 0.0f;
         float   distance = 0.0f;         // from the camera, metres
         bool    selected = false;
+        bool    pickable = true;         // false: locked (EditorFlags), drawn but not clicked
     };
 
     namespace ViewportIcons

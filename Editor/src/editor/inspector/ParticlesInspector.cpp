@@ -346,7 +346,7 @@ namespace DXEngine
 {
     namespace
     {
-        class ParticleEmitterEditor final : public IComponentEditor
+        class ParticleEmitterEditor final : public ValueComponentEditor<ParticleEmitterComponent>
         {
         public:
             const char* Name() const override { return "Particle emitter"; }

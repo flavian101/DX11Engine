@@ -65,6 +65,22 @@ namespace DXEngine
         entt::entity nextSibling = entt::null;
     };
 
+    // The editor's marks on an entity, saved with the scene (Unreal's "hidden in editor" and actor lock, Unity's scene visibility and
+    // pickability). Each applies to the entity's whole subtree. The game ignores them. See EditorFlags (scene/EditorFlags.h).
+    struct EditorFlagsComponent
+    {
+        bool locked = false;               // the viewport does not pick it or move it (the hierarchy and the inspector still can)
+        bool hiddenInEditor = false;       // the editor's viewport does not draw it (the game, and Play, do)
+    };
+
+    // Scene's own: the links of the top-level list, the roots in their order (Scene::FirstRoot / NextRoot / MoveSibling). Only
+    // roots have it, and only Scene writes it; it is never saved or copied (the order is the order entities are saved in).
+    struct RootLinkComponent
+    {
+        entt::entity prev = entt::null;
+        entt::entity next = entt::null;
+    };
+
     // The part of TransformComponent that TransformSystem keeps for itself: which local position / rotation / scale the
     // 'world' matrix was last computed from, and whether it must be computed again anyway (a new entity, a new parent).
     // It is never copied: whatever receives a copy of a transform (Duplicate, "a.Get<Transform>() = b.Get<Transform>()")

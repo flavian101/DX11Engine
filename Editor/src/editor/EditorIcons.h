@@ -18,7 +18,8 @@ namespace DXEngine
         Grid, List, Refresh, Download,                        // view and actions
         ChevronLeft, ChevronRight, ChevronDown,               // navigation
         Info, Warning, Error, Check, Cloud,                   // status (Cloud: a remote source, e.g. Poly Haven)
-        Ruler                                                 // the measuring tool
+        Ruler,                                                // the measuring tool
+        Lock, Unlock, Filter                                  // the hierarchy: locked / not, filter by type
     };
 
     namespace EditorIcons

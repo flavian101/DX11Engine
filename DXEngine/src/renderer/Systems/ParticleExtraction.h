@@ -23,7 +23,7 @@ namespace DXEngine
     {
     public:
         // 'out' is cleared first. stats.particleEmitters / particlesDrawn / particlesDropped are added to.
-        void Extract(Scene& scene, const ExtractionCamera& camera, ParticleBatch& out, RenderStatistics& stats);
+        void Extract(Scene& scene, const ExtractionCamera& camera, ParticleBatch& out, RenderStatistics& stats, const HiddenSet* hidden = nullptr);
 
         // The direction the camera looks along in the world (a unit vector), from a row-vector view matrix. Pure: tested.
         static Particles::Float3 CameraForward(const DirectX::XMFLOAT4X4& view);

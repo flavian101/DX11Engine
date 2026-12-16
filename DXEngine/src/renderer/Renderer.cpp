@@ -56,6 +56,7 @@ namespace DXEngine
 
         SceneExtraction extraction;                      // CPU systems, run by Render
         std::unordered_map<uint32_t, HighlightStyle> highlightScratch;   // the view's highlights by entity, rebuilt per view
+        HiddenSet hiddenScratch;                                         // the view's left-out entities, rebuilt per view
         ParticleExtraction particleExtraction;           // the living particles of every visible emitter, packed for ParticlePass
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         InstanceSystem  instances;                       // AFTER extraction + shadows: it uploads their matrices
@@ -263,6 +264,9 @@ namespace DXEngine
         std::copy(view.GetClearColor(), view.GetClearColor() + 4, f.clearColor);
         f.highlights = &view.GetHighlights();
         f.outline = view.GetOutline();
+        g.hiddenScratch.clear();
+        g.hiddenScratch.insert(view.GetHidden().begin(), view.GetHidden().end());
+        f.hidden = g.hiddenScratch.empty() ? nullptr : &g.hiddenScratch;
 
         // Ask EVERY frame: the device recreates the back buffer on resize and a view's textures change with its panel,
         // a cached pointer would dangle.
@@ -306,10 +310,12 @@ namespace DXEngine
                 style = std::max(style, h.style);
             }
             g.extraction.SetHighlights(g.highlightScratch.empty() ? nullptr : &g.highlightScratch);
+            g.extraction.SetHidden(f.hidden);
             g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats);   // scene -> batches
             g.extraction.SetHighlights(nullptr);
-            g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats);   // emitters -> one array of particle quads
+            g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats, f.hidden);   // emitters -> one array of particle quads
             g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
+            g.extraction.SetHidden(nullptr);
         }
         g.instances.Upload(f);                                              // world matrices of every draw -> instance buffers
         g.lights.Upload(f);                                                 // scene lights + environment -> lightBuffer
@@ -327,6 +333,7 @@ namespace DXEngine
         view.m_Stats = f.stats;
         f.scene.Clear();             // drop the scene pointer now, not at the start of the next frame
         f.highlights = nullptr;
+        f.hidden = nullptr;
         f.camera.reset();
 
         if (g.debugInfo && firstView) Log(GetDebugInfo().c_str());

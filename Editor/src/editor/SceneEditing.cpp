@@ -11,6 +11,9 @@
 #include "resources/texture/ImageLoader.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include <filesystem>
+#include <optional>
+#include <algorithm>
+#include <unordered_map>
 #include <random>
 
 namespace DXEngine
@@ -69,6 +72,14 @@ namespace DXEngine
                 const SeaComponent sea = hasSea ? source.Get<SeaComponent>() : SeaComponent{};
                 const LakeComponent lake = hasLake ? source.Get<LakeComponent>() : LakeComponent{};
                 if (hasWater) { renderer.mesh = nullptr; renderer.materials.clear(); }      // built for the copy (WaterBodies)
+                // Gameplay: the values are copied and the copy starts its own run (a fresh runtime). A copied camera is not primary:
+                // two primaries would leave which one the game looks through to creation order.
+                const CameraComponent* cameraSource = source.TryGet<CameraComponent>();
+                std::optional<CameraComponent> camera; if (cameraSource) { camera = *cameraSource; camera->primary = false; }
+                std::optional<SpringArmComponent> arm; if (const auto* a = source.TryGet<SpringArmComponent>()) { arm = *a; arm->runtime = {}; }
+                std::optional<CharacterControllerComponent> character; if (const auto* c = source.TryGet<CharacterControllerComponent>()) { character = *c; character->runtime = {}; }
+                std::optional<RotatorComponent> rotator; if (const auto* r = source.TryGet<RotatorComponent>()) rotator = *r;
+                std::optional<MoverComponent> mover; if (const auto* m = source.TryGet<MoverComponent>()) { mover = *m; mover->runtime = {}; }
                 const std::vector<Entity> children = scene.GetChildren(source);
 
                 Entity copy = scene.CreateEntity(name, parent);
@@ -84,6 +95,11 @@ namespace DXEngine
                 if (hasRiver)    copy.Add<RiverComponent>(river);
                 if (hasLake)     copy.Add<LakeComponent>(lake);
                 if (hasSea)      copy.Add<SeaComponent>(sea);
+                if (camera)      copy.Add<CameraComponent>(*camera);
+                if (arm)         copy.Add<SpringArmComponent>(*arm);
+                if (character)   copy.Add<CharacterControllerComponent>(*character);
+                if (rotator)     copy.Add<RotatorComponent>(*rotator);
+                if (mover)       copy.Add<MoverComponent>(*mover);
 
                 for (Entity child : children)
                     CloneSubtree(scene, child, copy, child.Get<NameComponent>().name);
@@ -101,7 +117,11 @@ namespace DXEngine
         Entity Duplicate(Scene& scene, Entity entity)
         {
             if (!CanDuplicate(scene, entity)) return Entity();
-            return CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name));
+            Entity copy = CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name));
+            // right after the original among its siblings (it was made last)
+            const Entity next = scene.GetParent(entity).IsValid() ? scene.NextSibling(entity) : scene.NextRoot(entity);
+            if (next != copy) scene.MoveSibling(copy, next);
+            return copy;
         }
 
         bool Reparent(Scene& scene, Entity child, Entity newParent)
@@ -187,6 +207,47 @@ namespace DXEngine
             size_t moved = 0;
             for (Entity e : Roots(scene, entities))
                 if (e != newParent && Reparent(scene, e, newParent)) ++moved;      // (a cycle is refused by Reparent)
+            return moved;
+        }
+
+        size_t MoveEntities(Scene& scene, const std::vector<Entity>& entities, Entity parent, Entity before)
+        {
+            if (parent.IsValid() && parent.GetScene() != &scene) return 0;
+            std::vector<Entity> moving;
+            for (Entity e : Roots(scene, entities))
+            {
+                bool cycle = false;                                     // the new parent is the entity or below it
+                for (Entity p = parent; p.IsValid() && !cycle; p = scene.GetParent(p)) cycle = p == e;
+                if (!cycle) moving.push_back(e);
+            }
+            if (moving.empty()) return 0;
+
+            // in the order of the tree (depth first), so a group dropped somewhere keeps its order
+            std::unordered_map<entt::entity, size_t> order;
+            std::vector<Entity> walk = scene.GetRoots();
+            std::reverse(walk.begin(), walk.end());
+            while (!walk.empty())
+            {
+                const Entity e = walk.back();
+                walk.pop_back();
+                order.emplace(e.Id(), order.size());
+                std::vector<Entity> children = scene.GetChildren(e);
+                walk.insert(walk.end(), children.rbegin(), children.rend());
+            }
+            std::sort(moving.begin(), moving.end(), [&](const Entity& a, const Entity& b) { return order[a.Id()] < order[b.Id()]; });
+
+            // 'before' must be a child of 'parent' that stays where it is: one that moves is skipped for the sibling after it
+            const auto contains = [&](const Entity& e) { return std::find(moving.begin(), moving.end(), e) != moving.end(); };
+            if (before.IsValid() && scene.GetParent(before) != parent) before = Entity();
+            while (before.IsValid() && contains(before))
+                before = parent.IsValid() ? scene.NextSibling(before) : scene.NextRoot(before);
+
+            size_t moved = 0;
+            for (Entity e : moving)
+            {
+                if (scene.GetParent(e) != parent && !Reparent(scene, e, parent)) continue;
+                if (scene.MoveSibling(e, before)) ++moved;
+            }
             return moved;
         }
 

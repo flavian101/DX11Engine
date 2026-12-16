@@ -11,10 +11,15 @@ namespace DXEngine
     namespace
     {
         // A scene camera: its lens, and whether the game looks through it. Making one primary makes the others not: a game has one view.
-        class CameraEditor final : public IComponentEditor
+        class CameraEditor final : public ValueComponentEditor<CameraComponent>
         {
         public:
             const char* Name() const override { return "Camera"; }
+        protected:
+            // which camera the game looks through is decided where it is set, never by pasting values
+            void KeepOnPaste(CameraComponent& pasted, const CameraComponent& current) const override { pasted.primary = current.primary; }
+            void KeepOnReset(CameraComponent& fresh, const CameraComponent& current) const override { fresh.primary = current.primary; }
+        public:
             ComponentCategory Category() const override { return ComponentCategory::Rendering; }
             bool Has(Entity e) const override { return e.Has<CameraComponent>(); }
             bool Removable(Entity) const override { return true; }

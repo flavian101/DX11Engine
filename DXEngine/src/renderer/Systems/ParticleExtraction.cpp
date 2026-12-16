@@ -17,7 +17,7 @@ namespace DXEngine
         return { x / length, y / length, z / length };
     }
 
-    void ParticleExtraction::Extract(Scene& scene, const ExtractionCamera& camera, ParticleBatch& out, RenderStatistics& stats)
+    void ParticleExtraction::Extract(Scene& scene, const ExtractionCamera& camera, ParticleBatch& out, RenderStatistics& stats, const HiddenSet* hidden)
     {
         using namespace DirectX;
         out.Clear();
@@ -29,6 +29,7 @@ namespace DXEngine
 
         for (auto [entity, emitterComponent] : scene.Registry().view<ParticleEmitterComponent>().each())
         {
+            if (hidden && hidden->count(static_cast<uint32_t>(entity))) continue;   // left out of this view
             const Particles::Emitter* emitter = emitterComponent.runtime.emitter.get();
             if (!emitter || emitter->Count() == 0) continue;
 

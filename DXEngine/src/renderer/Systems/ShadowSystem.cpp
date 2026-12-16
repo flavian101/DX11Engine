@@ -34,7 +34,7 @@ namespace DXEngine
         if (!m_Constants || !m_ViewBuffer) return;
         const ShadowSettings& settings = ctx.environment.shadows;
 
-        m_Planner.Plan(ctx.scene.world, camera, settings, extraction, ctx.shadows, ctx.stats);
+        m_Planner.Plan(ctx.scene.world, camera, settings, extraction, ctx.shadows, ctx.stats, ctx.hidden);
 
         // ---- the atlas + the view buffer: only when something was planned
         if (!ctx.shadows.views.empty())

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ScenePicking.h"
+#include "EditorFlags.h"
 #include "Ray.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainRaycast.h"
@@ -142,8 +143,13 @@ namespace DXEngine
 
     namespace ScenePicking
     {
-        PickResult Raycast(Scene& scene, const Ray& worldRay)
+        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter)
         {
+            const auto skip = [&](entt::entity e)
+            {
+                const Entity entity = scene.Wrap(e);
+                return EditorFlags::IsHidden(scene, entity) || (filter == PickFilter::Selectable && EditorFlags::IsLocked(scene, entity));
+            };
             PickResult best;
             entt::registry& reg = scene.Registry();
 
@@ -154,6 +160,7 @@ namespace DXEngine
             for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
             {
                 if (!renderer.visible || !renderer.mesh || !renderer.mesh->GetResource()) continue;
+                if (skip(entity)) continue;
                 if (reg.all_of<SkyboxComponent>(entity)) continue;
                 const MeshResource& resource = *renderer.mesh->GetResource();
                 if (!resource.IsValid()) continue;
@@ -239,6 +246,7 @@ namespace DXEngine
             for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
             {
                 if (!renderer.visible || renderer.mesh || !terrain.heightfield) continue;
+                if (skip(entity)) continue;
                 XMVECTOR determinant;
                 const XMMATRIX inverse = XMMatrixInverse(&determinant, transform.World());
                 if (std::fabs(XMVectorGetX(determinant)) < 1e-18f) continue;
@@ -254,9 +262,9 @@ namespace DXEngine
             return best;
         }
 
-        PickResult Pick(Scene& scene, const Camera& camera, float screenX, float screenY, int screenWidth, int screenHeight, float tolerancePixels)
+        PickResult Pick(Scene& scene, const Camera& camera, float screenX, float screenY, int screenWidth, int screenHeight, float tolerancePixels, PickFilter filter)
         {
-            PickResult hit = Raycast(scene, RayIntersection::ProjectRay(camera, screenX, screenY, screenWidth, screenHeight));
+            PickResult hit = Raycast(scene, RayIntersection::ProjectRay(camera, screenX, screenY, screenWidth, screenHeight), filter);
             if (hit || tolerancePixels <= 0.0f) return hit;
 
             // Nothing under the cursor itself: look on three rings around it, nearest ring first (16 rays on the outer one: a
@@ -271,7 +279,7 @@ namespace DXEngine
                 {
                     const float angle = 6.2831853f * (float(k) + 0.5f * float(r)) / float(samples[r]);
                     const PickResult hitOnRing = Raycast(scene, RayIntersection::ProjectRay(camera, screenX + radius * std::cos(angle),
-                                                                                           screenY + radius * std::sin(angle), screenWidth, screenHeight));
+                                                                                           screenY + radius * std::sin(angle), screenWidth, screenHeight), filter);
                     if (hitOnRing && (!ring || hitOnRing.distance < ring.distance)) ring = hitOnRing;
                 }
                 if (ring) return ring;

@@ -28,6 +28,7 @@
 #include "editor/MeasureTool.h"
 #include "editor/MetreGrid.h"
 #include "editor/HierarchyPanel.h"
+#include "scene/EditorFlags.h"
 #include "editor/InspectorPanel.h"
 #include "editor/inspector/ParticlesInspector.h"
 #include "editor/SceneEditing.h"
@@ -1423,6 +1424,21 @@ struct HierarchyRig
         }
         return -1.0f;
     }
+    // The middle of the row of 'e' (a drop there makes a child; the top and bottom edges put before / after).
+    float RowMiddle(Entity e)
+    {
+        const float top = RowY(e);
+        if (top < 0.0f) return -1.0f;
+        float bottom = top;
+        for (float y = top + 1.0f; y < kY + kH - 40.0f; y += 1.0f)
+        {
+            ctx.selection.Clear();
+            Click(kX + 120.0f, y);
+            if (!ctx.selection.Is(e)) break;
+            bottom = y;
+        }
+        return (top + bottom) * 0.5f;
+    }
 };
 
 static void TestHierarchyRowsOrderAndSelection()
@@ -1447,20 +1463,32 @@ static void TestHierarchyRowsOrderAndSelection()
 static void TestHierarchyEyeTogglesVisibility()
 {
     HierarchyRig r;
-    const float yA = r.RowY(r.alpha);
+    const float yA = r.RowMiddle(r.alpha);
     CHECK(yA > 0);
     MeshRendererComponent& mr = r.alpha.Get<MeshRendererComponent>();
-    CHECK(mr.visible);
     const float eyeX = HierarchyRig::kX + HierarchyRig::kW - 28.0f;       // the right end of the row
-    CHECK(!r.ctx.editsPending);                                           // looking at the rows is not an edit
+    r.ctx.editsPending = false;                                           // (finding the row clicked through rows: not edits)
     r.Click(eyeX, yA);
-    CHECK(!mr.visible && r.ctx.editsPending);                             // hidden: an edit
+    CHECK(EditorFlags::HiddenHere(r.alpha) && r.ctx.editsPending);        // hidden in the editor: an edit (saved, undone)
+    CHECK(mr.visible);                                                    // the game still draws it
+    CHECK(EditorFlags::HiddenEntities(r.scene) == std::vector<uint32_t>{ static_cast<uint32_t>(r.alpha.Id()) });
     r.Click(eyeX, yA);
-    CHECK(mr.visible);                                                    // shown again
-    // the eye is only on meshes: the same click on an entity without a mesh does nothing to it
-    const float yB = r.RowY(r.beta);
-    r.Click(eyeX, yB);
-    CHECK(!r.beta.Has<MeshRendererComponent>());
+    CHECK(!EditorFlags::HiddenHere(r.alpha) && !r.alpha.Has<EditorFlagsComponent>());   // shown again: no component left
+    // every kind has one: hiding a parent hides its subtree
+    const float yG = r.RowMiddle(r.gamma);
+    r.Click(eyeX, yG);
+    CHECK(EditorFlags::HiddenHere(r.gamma) && EditorFlags::IsHidden(r.scene, r.delta) && !EditorFlags::HiddenHere(r.delta));
+    CHECK(EditorFlags::HiddenEntities(r.scene).size() == 2);
+
+    // the lock, left of the eye: locked, and a click in the viewport goes through it (ScenePicking skips it)
+    r.Draw();
+    const float lockX = eyeX - ImGui::GetFrameHeight();
+    const float yB = r.RowMiddle(r.beta);
+    r.ctx.editsPending = false;
+    r.Click(lockX, yB);
+    CHECK(EditorFlags::LockedHere(r.beta) && r.ctx.editsPending);
+    r.Click(lockX, yB);
+    CHECK(!EditorFlags::LockedHere(r.beta));
 }
 
 static void TestHierarchyRename()
@@ -1523,10 +1551,64 @@ static void TestHierarchyDeleteDuplicate()
     CHECK(!r.ctx.selection.Has());
 }
 
+// Before / after drops (the row's top and bottom edges), the order kept by the scene and its file, and the type filter.
+static void TestHierarchyReorder()
+{
+    {
+        HierarchyRig r;
+        const float x = HierarchyRig::kX + 120.0f;
+        CHECK(r.scene.GetRoots() == std::vector<Entity>({ r.alpha, r.beta, r.gamma }));
+        const float topA = r.RowY(r.alpha), midG = r.RowMiddle(r.gamma), midB = r.RowMiddle(r.beta);
+        r.ctx.editsPending = false;
+        r.Drag(x, midG, x, topA + 1.0f);                                     // Gamma onto Alpha's top edge: before Alpha
+        CHECK(r.scene.GetRoots() == std::vector<Entity>({ r.gamma, r.alpha, r.beta }));
+        CHECK(!r.scene.GetParent(r.gamma).IsValid() && r.ctx.editsPending);
+        const float botB = r.RowMiddle(r.beta) + (r.RowMiddle(r.beta) - r.RowY(r.beta)) - 2.0f;
+        (void)midB;
+        r.Drag(x, r.RowMiddle(r.gamma), x, botB);                            // ... and onto Beta's bottom edge: after Beta, last
+        CHECK(r.scene.GetRoots() == std::vector<Entity>({ r.alpha, r.beta, r.gamma }));
+
+        // the middle makes a child; the top edge of a child row puts it among that parent's children, before that child
+        r.Drag(x, r.RowMiddle(r.beta), x, r.RowMiddle(r.gamma));              // Beta into Gamma: after Delta
+        CHECK(r.scene.GetChildren(r.gamma) == std::vector<Entity>({ r.delta, r.beta }));
+        const float topD = r.RowY(r.delta);
+        r.Drag(x, r.RowMiddle(r.alpha), x, topD + 1.0f);                     // Alpha before Delta, under Gamma
+        CHECK(r.scene.GetChildren(r.gamma) == std::vector<Entity>({ r.alpha, r.delta, r.beta }));
+        CHECK(r.scene.GetRoots() == std::vector<Entity>({ r.gamma }));
+    }
+    {   // the filter: "t:" keeps a kind, words match the name, in tree order
+        HierarchyModel model;
+        Scene scene;
+        Entity sun = scene.CreateEntity("Sun"); sun.Add<LightComponent>();
+        Entity rig = scene.CreateEntity("Rig");
+        Entity lamp = scene.CreateEntity("Lamp", rig); lamp.Add<LightComponent>();
+        Entity cam = scene.CreateEntity("Main camera", rig); cam.Add<CameraComponent>();
+        model.Rebuild(scene, "t:light");
+        CHECK(model.Rows().size() == 2 && model.Rows()[0].entity == sun && model.Rows()[1].entity == lamp);   // deep ones too
+        model.Rebuild(scene, "t:light lam");
+        CHECK(model.Rows().size() == 1 && model.Rows()[0].entity == lamp);
+        model.Rebuild(scene, "T:Camera t:light");
+        CHECK(model.Rows().size() == 3);
+        model.Rebuild(scene, "t:empty");
+        CHECK(model.Rows().size() == 1 && model.Rows()[0].entity == rig);
+        model.Rebuild(scene, "t:nonsense");
+        CHECK(model.Rows().empty());
+        // without a filter: the tree, a collapsed parent counts its children; a hidden or locked parent marks its subtree
+        EditorFlags::SetHidden(rig, true);
+        EditorFlags::SetLocked(rig, true);
+        model.Rebuild(scene);
+        CHECK(model.Rows().size() == 2 && model.Rows()[1].entity == rig && model.Rows()[1].children == 2 && model.Rows()[1].hidden);
+        model.SetSubtreeExpanded(scene, Entity(), true);
+        model.Rebuild(scene);
+        CHECK(model.Rows().size() == 4 && model.Rows()[2].entity == lamp && model.Rows()[2].hidden && model.Rows()[2].locked && model.Rows()[2].depth == 1);
+        CHECK(!model.Rows()[0].hidden);
+    }
+}
+
 static void TestHierarchyDragToReparent()
 {
     HierarchyRig r;
-    const float yA = r.RowY(r.alpha), yB = r.RowY(r.beta);
+    const float yA = r.RowY(r.alpha), yB = r.RowMiddle(r.beta);
     CHECK(yA > 0 && yB > 0);
 
     // Alpha is moved in the world before, to prove that parenting keeps it where it is
@@ -1559,7 +1641,7 @@ static void TestHierarchyDragToReparent()
     TransformSystem::Update(r.scene);
     const float yG = r.RowY(r.gamma);
     r.Click(HierarchyRig::kX + 22.0f, yG);                                // expand Gamma
-    const float yD = r.RowY(r.delta);
+    const float yD = r.RowMiddle(r.delta);
     if (yG > 0 && yD > 0) r.Drag(HierarchyRig::kX + 120.0f, yG, HierarchyRig::kX + 150.0f, yD);
     CHECK(!r.scene.GetParent(r.gamma).IsValid());                         // refused: it would be a cycle
 }
@@ -1940,7 +2022,7 @@ static void TestHierarchyCommandsActOnTheWholeSelection()
     {   // a drag of one selected row carries the whole selection
         HierarchyRig r;
         const float x = HierarchyRig::kX + 120.0f;
-        const float yA = r.RowY(r.alpha), yB = r.RowY(r.beta), yG = r.RowY(r.gamma);
+        const float yA = r.RowY(r.alpha), yB = r.RowY(r.beta), yG = r.RowMiddle(r.gamma);
         r.alpha.Get<TransformComponent>().position = { 5, 0, 0 };
         r.beta.Get<TransformComponent>().position = { 0, 6, 0 };
         r.gamma.Get<TransformComponent>().scale = { 2, 2, 2 };
@@ -1959,7 +2041,7 @@ static void TestHierarchyCommandsActOnTheWholeSelection()
     {   // dragging a row that is NOT selected carries only that row
         HierarchyRig r;
         const float x = HierarchyRig::kX + 120.0f;
-        const float yA = r.RowY(r.alpha), yB = r.RowY(r.beta), yG = r.RowY(r.gamma);
+        const float yA = r.RowY(r.alpha), yB = r.RowY(r.beta), yG = r.RowMiddle(r.gamma);
         r.Click(x, yB);
         r.Drag(x, yA, x, yG);
         CHECK(r.scene.GetParent(r.alpha) == r.gamma && !r.scene.GetParent(r.beta).IsValid());
@@ -2774,10 +2856,11 @@ int main()
         { "content browser: kinds, folders, search, actions", TestContentBrowser },
         { "renderer panel: looking changes nothing",        TestRendererPanel },
         { "hierarchy: row order, selection, expand",        TestHierarchyRowsOrderAndSelection },
-        { "hierarchy: the eye toggles visibility",          TestHierarchyEyeTogglesVisibility },
+        { "hierarchy: the eye hides in the editor, the lock", TestHierarchyEyeTogglesVisibility },
         { "hierarchy: rename (double click, F2, Esc)",      TestHierarchyRename },
         { "hierarchy: Ctrl+D and Delete",                   TestHierarchyDeleteDuplicate },
         { "hierarchy: drag to reparent, keeps position",    TestHierarchyDragToReparent },
+        { "hierarchy: before / after drops, filters, flags", TestHierarchyReorder },
         { "imgui: edits are reported to the editor",        TestImGuiReportsEdits },
         { "hierarchy: Ctrl / Shift click, range, right click", TestHierarchyMultiSelection },
         { "hierarchy: delete, duplicate, drag act on all",     TestHierarchyCommandsActOnTheWholeSelection },

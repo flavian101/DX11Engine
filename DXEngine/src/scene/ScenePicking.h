@@ -26,14 +26,18 @@ namespace DXEngine
     //      the inside of a closed box) is skipped, so what you can see through is also what you can click through.
     // Skinned meshes are the exception: their triangles are in the bind pose while the picture is the animated pose, so they are
     // picked by their box. Sky entities are ignored.
+    // What a ray may hit (see EditorFlags): Visible skips what the editor hides; Selectable also skips what is locked (a click
+    // goes through a locked object to what is behind it, as in Unity and Unreal). Without editor flags in the scene both are "all".
+    enum class PickFilter : uint8_t { Visible, Selectable };
+
     namespace ScenePicking
     {
-        PickResult Raycast(Scene& scene, const Ray& ray);
+        PickResult Raycast(Scene& scene, const Ray& ray, PickFilter filter = PickFilter::Visible);
 
         // 'tolerancePixels': a click that hits nothing exactly looks again on rings of this radius around the cursor and takes the
         // nearest object found, so thin and tiny objects (a wire, a distant lamp, a gltf detail a few pixels wide) can be selected
         // without pixel-perfect aim. 0 = exact only. Empty space further than that from everything still picks nothing.
         PickResult Pick(Scene& scene, const Camera& camera, float screenX, float screenY, int screenWidth, int screenHeight,
-                        float tolerancePixels = 4.0f);
+                        float tolerancePixels = 4.0f, PickFilter filter = PickFilter::Selectable);
     }
 }

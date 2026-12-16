@@ -62,6 +62,9 @@ namespace DXEngine
         // The entities whose meshes are also listed in BatchQueue::highlighted (entity id -> style), for the view being extracted;
         // null = none. The map belongs to the caller and must live until Extract returns.
         void SetHighlights(const std::unordered_map<uint32_t, HighlightStyle>* highlights) { m_Highlights = highlights; }
+        // Entities to leave out of Extract and ExtractShadowCasters (see HiddenSet); null = none. The caller's, as SetHighlights.
+        void SetHidden(const HiddenSet* hidden) { m_Hidden = hidden; }
+        template<typename Id> bool IsHidden(Id e) const { return m_Hidden && m_Hidden->count(static_cast<uint32_t>(e)) != 0; }   // (an entt::entity)
         const ExtractionConfig& GetConfig() const { return m_Config; }
 
         // out.opaque holds DRAWS: N identical objects are one DrawItem with instanceCount N. stats.objectsSubmitted /
@@ -115,6 +118,7 @@ namespace DXEngine
 
         ExtractionConfig m_Config;
         const std::unordered_map<uint32_t, HighlightStyle>* m_Highlights = nullptr;
+        const HiddenSet* m_Hidden = nullptr;
 
         // Scratch memory reused every call so extraction allocates nothing after warm-up. Not state: Extract and
         // ExtractShadowCasters fully rewrite them, which is why this class must not be called from two threads at once.

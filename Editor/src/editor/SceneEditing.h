@@ -41,6 +41,10 @@ namespace DXEngine
         // Reparents every root of the list under 'newParent' (invalid = roots) without moving it in the world. A root that would end
         // up below itself is left where it is. Returns how many were reparented.
         size_t ReparentEntities(Scene& scene, const std::vector<Entity>& entities, Entity newParent);
+        // A hierarchy drop: every root of the list goes under 'parent' (invalid = the top level), just before its child 'before'
+        // (invalid = last), without moving in the world. They keep the order they had in the tree. One that would end up below
+        // itself stays where it is. Returns how many moved.
+        size_t MoveEntities(Scene& scene, const std::vector<Entity>& entities, Entity parent, Entity before);
         // A gizmo moved one entity (the pivot) from the world matrix 'before' to 'after': every root of the list moves by the same
         // world-space change, as one rigid group around the pivot. (A pivot below a listed root moves with it.) With one entity this is
         // ApplyWorldMatrix. False when 'before' cannot be inverted: nothing is moved then.

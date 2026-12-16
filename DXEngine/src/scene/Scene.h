@@ -87,6 +87,18 @@ namespace DXEngine
         std::vector<Entity> GetChildren(Entity entity);
         Entity FirstChild(Entity entity);
         Entity NextSibling(Entity entity);
+        Entity PrevSibling(Entity entity);          // (among a parent's children, or among the roots)
+
+        // The top level in its order: a new entity, and one taken off its parent, goes last. O(1) a step, no scan.
+        //   for (Entity r = scene.FirstRoot(); r; r = scene.NextRoot(r)) { ... }
+        Entity FirstRoot();
+        Entity NextRoot(Entity root);
+        std::vector<Entity> GetRoots();
+
+        // Moves 'entity' among its siblings (its parent's children, or the roots) to just before 'before'; an invalid 'before'
+        // moves it to the end. False, and nothing changes, when 'before' is not one of its siblings. World matrices are not
+        // affected (the parent stays). This is the order the hierarchy shows and the order the scene is saved in.
+        bool MoveSibling(Entity entity, Entity before);
 
         Entity FindByName(const std::string& name);
 
@@ -112,10 +124,13 @@ namespace DXEngine
         void Detach(entt::entity child);                        // unlink from the parent's child list; the child becomes a root
         void Attach(entt::entity child, entt::entity parent);   // append to the parent's child list (the child must be a root)
         void DropIfEmpty(entt::entity entity);                  // remove the RelationshipComponent when it holds nothing
+        void LinkRoot(entt::entity entity, entt::entity before = entt::null);   // into the roots, before 'before' (null: last)
+        void UnlinkRoot(entt::entity entity);                   // take out of the roots (when it has no RootLinkComponent: nothing)
 
         entt::registry m_Registry;
         SceneEnvironment m_Environment;
         std::unordered_map<Uuid, entt::entity> m_ByUuid;       // IdComponent -> entity; kept by CreateEntity / DestroyEntity / Clear
+        entt::entity m_FirstRoot = entt::null, m_LastRoot = entt::null;
     };
 
     // ---------------- Entity templates ----------------

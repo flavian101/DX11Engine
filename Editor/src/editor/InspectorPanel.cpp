@@ -3,6 +3,7 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
+#include "scene/EditorFlags.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -13,8 +14,9 @@ namespace DXEngine
 {
     namespace
     {
-        // A collapsible section header. 'remove' (optional) adds a close button at the right: true when it was pressed.
-        bool Section(const char* label, bool* remove, bool defaultOpen = true)
+        // A collapsible section header with, at its right, a "..." button that opens 'menuId' (a right click on the header does too)
+        // and, when 'remove' is given, a close button: true in *remove when it was pressed.
+        bool Section(const char* label, bool* remove, bool defaultOpen, const char* menuId)
         {
             ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_SpanAvailWidth |
                                        ImGuiTreeNodeFlags_FramePadding;
@@ -22,10 +24,18 @@ namespace DXEngine
             // the right edge of the CONTENT (inside the scrollbar), read before the header moves the cursor
             const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
             const bool open = ImGui::TreeNodeEx(label, flags);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup(menuId);
+            const float h = ImGui::GetFrameHeight();
+            ImGui::SameLine(right - h * (remove ? 2.0f : 1.0f));
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##componentmenubutton", ImVec2(h, h))) ImGui::OpenPopup(menuId);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reset, copy and paste values");
+            const ImU32 dots = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+            for (int i = -1; i <= 1; ++i)                                     // a vertical "..." (a kebab menu)
+                ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + h * 0.5f, at.y + h * 0.5f + i * h * 0.2f), h * 0.07f, dots);
             if (remove)
             {
-                const float h = ImGui::GetFrameHeight();
-                ImGui::SameLine(right - h);
+                ImGui::SameLine(0.0f, 0.0f);
                 if (EditorIcons::Button("##removecomponent", Icon::Close, false, "Remove component", h))
                     *remove = true;
             }
@@ -84,7 +94,7 @@ namespace DXEngine
         {
             // the Inspector edits ONE entity: the primary. The gizmo, Delete, Duplicate and dragging in the hierarchy act on all.
             ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors().textDim);
-            ImGui::TextWrapped("%zu selected. The values below belong to this one (the last selected); Delete, Duplicate, the gizmo and dragging act on all of them.", ctx.selection.Count());
+            ImGui::TextWrapped("%zu selected. Transform edits apply to all of them (a value marked \"mixed\" differs between them); the other sections show this one, the last selected. Reset and Paste values act on all.", ctx.selection.Count());
             ImGui::PopStyleColor();
         }
         ImGui::Spacing();
@@ -97,7 +107,9 @@ namespace DXEngine
             ImGui::PushID(editor->Name());
             bool remove = false;
             const bool removable = editor->Removable(e);
-            if (Section(editor->Name(), removable ? &remove : nullptr, editor->DefaultOpen()))
+            const bool open = Section(editor->Name(), removable ? &remove : nullptr, editor->DefaultOpen(), "##componentmenu");
+            DrawComponentMenu(ctx, e, *editor);
+            if (open)
             {
                 editor->Draw(ctx, e);
                 ImGui::TreePop();
@@ -163,6 +175,65 @@ namespace DXEngine
         else
             ImGui::Text("Entity %u", static_cast<unsigned>(entt::to_integral(e.Id())));
         ImGui::PopStyleColor();
+
+        // ... and at its right the editor's marks (as in the Hierarchy): locked, hidden in the editor
+        if (ctx.scene)
+        {
+            const bool locked = EditorFlags::LockedHere(e), hidden = EditorFlags::HiddenHere(e);
+            const bool lockedAbove = !locked && EditorFlags::IsLocked(*ctx.scene, e), hiddenAbove = !hidden && EditorFlags::IsHidden(*ctx.scene, e);
+            ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - h * 2.0f);
+            if (EditorIcons::Button("##lock", locked || lockedAbove ? Icon::Lock : Icon::Unlock, locked,
+                                    locked ? "Locked: the viewport does not pick or move it. Click to unlock" : lockedAbove ? "Locked through a parent" : "Lock: the viewport does not pick or move it", h))
+            {
+                for (const Entity& s : ctx.selection.Is(e) ? ctx.selection.All() : std::vector<Entity>{ e }) EditorFlags::SetLocked(s, !locked);
+                ctx.MarkEdited();
+            }
+            ImGui::SameLine(0.0f, 0.0f);
+            if (EditorIcons::Button("##eye", hidden || hiddenAbove ? Icon::EyeOff : Icon::Eye, hidden,
+                                    hidden ? "Hidden in the editor (the game shows it). Click to show" : hiddenAbove ? "Hidden through a parent" : "Hide in the editor; the game still shows it", h))
+            {
+                for (const Entity& s : ctx.selection.Is(e) ? ctx.selection.All() : std::vector<Entity>{ e }) EditorFlags::SetHidden(s, !hidden);
+                ctx.MarkEdited();
+            }
+        }
+    }
+
+    // The section header's menu. Reset and Paste values act on every selected entity that has the component (as Unity's do).
+    void InspectorPanel::DrawComponentMenu(EditorContext& ctx, Entity e, IComponentEditor& editor)
+    {
+        if (!ImGui::BeginPopup("##componentmenu")) return;
+        std::vector<Entity> targets;
+        for (const Entity& s : ctx.selection.Count() > 1 && ctx.selection.Is(e) ? ctx.selection.All() : std::vector<Entity>{ e })
+            if (editor.Has(s)) targets.push_back(s);
+        const char* plain = "Its values hold assets (a mesh, a terrain, water): not copied or reset from here";
+
+        if (ImGui::MenuItem(targets.size() > 1 ? "Reset all selected" : "Reset", nullptr, false, editor.CanReset()))
+        {
+            for (const Entity& t : targets) editor.Reset(ctx, t);
+            ctx.MarkEdited();
+        }
+        if (!editor.CanReset() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", plain);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Copy values", nullptr, false, editor.CanCopy()))
+        {
+            m_Clipboard = editor.CopyValues(e);
+            m_ClipboardKind = m_Clipboard ? editor.Name() : "";
+        }
+        if (!editor.CanCopy() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", plain);
+        const bool canPaste = editor.CanCopy() && m_Clipboard && m_ClipboardKind == editor.Name();
+        if (ImGui::MenuItem(targets.size() > 1 ? "Paste values to all selected" : "Paste values", nullptr, false, canPaste))
+        {
+            for (const Entity& t : targets) editor.PasteValues(ctx, t, m_Clipboard.get());
+            ctx.MarkEdited();
+        }
+        if (editor.CanCopy() && !canPaste && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(m_Clipboard ? "The values copied are a %s's" : "Copy the values of a %s first", m_Clipboard ? m_ClipboardKind.c_str() : editor.Name());
+        if (editor.Removable(e))
+        {
+            ImGui::Separator();
+            if (ImGui::MenuItem("Remove component")) m_Remove = &editor;
+        }
+        ImGui::EndPopup();
     }
 
     // What this entity can have and does not yet: a search field, then the editors that may add, by category. True when one was added.

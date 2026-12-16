@@ -32,7 +32,7 @@ namespace DXEngine
     {
     public:
         void Plan(Scene* scene, const ExtractionCamera& camera, const ShadowSettings& settings,
-                  const SceneExtraction& extraction, ShadowFrame& out, RenderStatistics& stats);
+                  const SceneExtraction& extraction, ShadowFrame& out, RenderStatistics& stats, const HiddenSet* hidden = nullptr);
 
         // Fills ShadowFrame::instances and every view's `draws` from its `casters` lists (pure; public so tests can call it).
         static void BuildDraws(ShadowFrame& frame);

@@ -1,7 +1,9 @@
 #include "dxpch.h"
 #include "HierarchyModel.h"
+#include "scene/EditorFlags.h"
 #include <algorithm>
 #include <cctype>
+#include <sstream>
 
 namespace DXEngine
 {
@@ -14,11 +16,76 @@ namespace DXEngine
         return it != text.end();
     }
 
+    // ---------------------------------------------------------------- the search box
+    const std::vector<const char*>& HierarchyTypes()
+    {
+        static const std::vector<const char*> types = { "mesh", "light", "camera", "terrain", "water", "particles", "animator", "player", "empty", "sky" };
+        return types;
+    }
+
+    bool IsOfType(Entity e, const std::string& type)
+    {
+        const bool water = e.Has<WaterComponent>() || e.Has<RiverComponent>() || e.Has<LakeComponent>() || e.Has<SeaComponent>();
+        if (type == "light" || type == "lights")       return e.Has<LightComponent>();
+        if (type == "camera" || type == "cameras")     return e.Has<CameraComponent>();
+        if (type == "terrain")                         return e.Has<TerrainComponent>();
+        if (type == "water")                           return water;
+        if (type == "particles" || type == "emitter" || type == "fx") return e.Has<ParticleEmitterComponent>();
+        if (type == "animator" || type == "animated")  return e.Has<AnimatorComponent>();
+        if (type == "player" || type == "character")   return e.Has<CharacterControllerComponent>();
+        if (type == "sky")                             return e.Has<SkyboxComponent>();
+        if (type == "mesh" || type == "meshes" || type == "model")
+            return e.Has<MeshRendererComponent>() && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>();
+        if (type == "empty")
+            return !e.Has<MeshRendererComponent>() && !e.Has<LightComponent>() && !e.Has<CameraComponent>() && !e.Has<ParticleEmitterComponent>()
+                && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>();
+        return false;
+    }
+
+    HierarchyFilter HierarchyFilter::Parse(const std::string& text)
+    {
+        HierarchyFilter f;
+        std::istringstream words(text);
+        for (std::string w; words >> w;)
+        {
+            if (w.size() > 2 && (w[0] == 't' || w[0] == 'T') && w[1] == ':')
+            {
+                std::string type = w.substr(2);
+                std::transform(type.begin(), type.end(), type.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                f.types.push_back(type);
+            }
+            else
+                f.name += (f.name.empty() ? "" : " ") + w;
+        }
+        return f;
+    }
+
+    bool HierarchyFilter::Matches(Entity e) const
+    {
+        if (!types.empty() && std::none_of(types.begin(), types.end(), [&](const std::string& t) { return IsOfType(e, t); })) return false;
+        const NameComponent* n = e.TryGet<NameComponent>();
+        return ContainsNoCase(n ? n->name : std::string(), name);
+    }
+
+    // ---------------------------------------------------------------- the tree
     void HierarchyModel::SetExpanded(Entity e, bool expanded)
     {
         if (!e.IsValid()) return;
         if (expanded) m_Expanded.insert(e.Id());
         else          m_Expanded.erase(e.Id());
+    }
+
+    void HierarchyModel::SetSubtreeExpanded(Scene& scene, Entity e, bool expanded)
+    {
+        std::vector<Entity> todo = e.IsValid() ? std::vector<Entity>{ e } : scene.GetRoots();
+        while (!todo.empty())
+        {
+            const Entity at = todo.back();
+            todo.pop_back();
+            Entity child = scene.FirstChild(at);
+            if (child.IsValid()) SetExpanded(at, expanded);
+            for (; child.IsValid(); child = scene.NextSibling(child)) todo.push_back(child);
+        }
     }
 
     std::vector<Entity> HierarchyModel::ExpandedEntities(Scene& scene) const
@@ -36,65 +103,45 @@ namespace DXEngine
             m_Expanded.insert(parent.Id());
     }
 
-    void HierarchyModel::Rebuild(Scene& scene, const std::string& filter)
+    void HierarchyModel::Rebuild(Scene& scene, const std::string& filterText)
     {
         entt::registry& reg = scene.Registry();
         m_Rows.clear();
-        m_Filtering = !filter.empty();
+        const HierarchyFilter filter = HierarchyFilter::Parse(filterText);
+        m_Filtering = !filter.Empty();
 
         // forget the state of entities that no longer exist
         for (auto it = m_Expanded.begin(); it != m_Expanded.end();)
             it = reg.valid(*it) ? std::next(it) : m_Expanded.erase(it);
 
-        // every scene entity has a transform (Scene::CreateEntity adds it)
-        const auto byId = [](entt::entity a, entt::entity b) { return entt::to_integral(a) < entt::to_integral(b); };
-
-        if (m_Filtering)
-        {
-            m_Roots.clear();
-            for (auto [e, name] : reg.view<NameComponent>().each())
-                if (ContainsNoCase(name.name, filter))
-                    m_Roots.push_back(e);
-            std::sort(m_Roots.begin(), m_Roots.end(), byId);
-            for (entt::entity e : m_Roots)
-                m_Rows.push_back({ scene.Wrap(e), 0, false, false });
-            return;
-        }
-
-        for (auto& entry : m_Children) entry.second.clear();     // keep the vectors' capacity
-        m_Roots.clear();
-
-        for (auto [e, rel] : reg.view<RelationshipComponent>().each())
-            if (reg.valid(rel.parent)) m_Children[rel.parent].push_back(e);
-
-        for (auto [e, transform] : reg.view<TransformComponent>().each())
-        {
-            (void)transform;
-            const RelationshipComponent* up = reg.try_get<RelationshipComponent>(e);
-            if (!up || !reg.valid(up->parent))          // a root (or an orphan whose parent is gone)
-                m_Roots.push_back(e);
-        }
-
-        std::sort(m_Roots.begin(), m_Roots.end(), byId);
-        for (auto& entry : m_Children) std::sort(entry.second.begin(), entry.second.end(), byId);
-
-        // depth-first, children right after their parent. Roots are pushed in reverse so the first one is popped first.
+        // depth first in the scene's order: the roots (pushed in reverse, so the first is popped first), each followed by its subtree.
+        // Filtering walks every entity (a match can be deep in a collapsed subtree) and lists the matches flat.
         m_Stack.clear();
-        for (auto it = m_Roots.rbegin(); it != m_Roots.rend(); ++it) m_Stack.push_back({ *it, 0 });
+        m_Scratch.clear();
+        for (Entity r = scene.FirstRoot(); r.IsValid(); r = scene.NextRoot(r)) m_Scratch.push_back(r);
+        for (auto it = m_Scratch.rbegin(); it != m_Scratch.rend(); ++it) m_Stack.push_back({ *it, 0, false, false });
 
         while (!m_Stack.empty())
         {
-            const auto [e, depth] = m_Stack.back();
+            const Pending at = m_Stack.back();
             m_Stack.pop_back();
+            const Entity e = at.entity;
 
-            const auto kids = m_Children.find(e);
-            const bool hasChildren = kids != m_Children.end() && !kids->second.empty();
-            const bool expanded = hasChildren && m_Expanded.count(e) != 0;
-            m_Rows.push_back({ scene.Wrap(e), depth, hasChildren, expanded });
+            const bool hidden = at.hidden || EditorFlags::HiddenHere(e);
+            const bool locked = at.locked || EditorFlags::LockedHere(e);
+            m_Scratch.clear();
+            for (Entity c = scene.FirstChild(e); c.IsValid(); c = scene.NextSibling(c)) m_Scratch.push_back(c);
+            const bool hasChildren = !m_Scratch.empty();
+            const bool expanded = hasChildren && m_Expanded.count(e.Id()) != 0;
 
-            if (expanded)
-                for (auto it = kids->second.rbegin(); it != kids->second.rend(); ++it)
-                    m_Stack.push_back({ *it, depth + 1 });
+            if (!m_Filtering)
+                m_Rows.push_back({ e, at.depth, hasChildren, expanded, static_cast<int>(m_Scratch.size()), hidden, locked });
+            else if (filter.Matches(e))
+                m_Rows.push_back({ e, 0, false, false, 0, hidden, locked });
+
+            if (expanded || m_Filtering)
+                for (auto it = m_Scratch.rbegin(); it != m_Scratch.rend(); ++it)
+                    m_Stack.push_back({ *it, at.depth + 1, hidden, locked });
         }
     }
 }

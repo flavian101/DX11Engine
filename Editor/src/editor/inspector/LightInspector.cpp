@@ -10,10 +10,13 @@ namespace DXEngine
     namespace
     {
         // A point, spot or directional light. The sun and moon of a day-night sky are set by the time of day, so they are not edited here.
-        class LightEditor final : public IComponentEditor
+        class LightEditor final : public ValueComponentEditor<LightComponent>
         {
         public:
             const char* Name() const override { return "Light"; }
+        protected:
+            void KeepOnReset(LightComponent& fresh, const LightComponent& current) const override { fresh.type = current.type; }   // a sun stays a sun
+        public:
             ComponentCategory Category() const override { return ComponentCategory::Lighting; }
             bool Has(Entity e) const override { return e.Has<LightComponent>(); }
             bool Removable(Entity) const override { return true; }

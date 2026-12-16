@@ -684,6 +684,7 @@ namespace DXEngine
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(26.0f * scale, style.FramePadding.y));
         ImGui::SetNextItemWidth(searchW);
         const ImVec2 fieldMin = ImGui::GetCursorScreenPos();
+        ImGui::SetNextItemAllowOverlap();                    // the clear button sits inside the field and must get the click
         ImGui::InputTextWithHint("##search", searching ? "" : "Search this folder and below", m_Filter, sizeof(m_Filter));
         ImGui::PopStyleVar();
         EditorIcons::Draw(ImGui::GetWindowDrawList(), Icon::Search, ImVec2(fieldMin.x + 14.0f * scale, fieldMin.y + frame * 0.5f), 14.0f * scale, BrowserUi::Tint(c.textDim));

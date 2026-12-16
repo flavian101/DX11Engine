@@ -41,6 +41,55 @@ namespace DXEngine
         // Add Component popup). True when it added the component (followed by MarkEdited).
         virtual bool CanAdd(const EditorContext&, Entity) const { return false; }
         virtual bool AddMenu(EditorContext&, Entity) { return false; }
+
+        // The header's menu (Unity's and Unreal's): Reset, Copy values, Paste values. Values are held by the Inspector as an opaque
+        // copy and pasted only into a section of the same Name(). See ValueComponentEditor, which answers all of these for a
+        // component that is plain values. Paste and Reset are followed by MarkEdited.
+        virtual bool CanCopy() const { return false; }
+        virtual std::shared_ptr<const void> CopyValues(Entity) const { return nullptr; }
+        virtual bool PasteValues(EditorContext&, Entity, const void* /*values*/) { return false; }
+        virtual bool CanReset() const { return false; }
+        virtual void Reset(EditorContext&, Entity) {}
+    };
+
+    // A component that is plain values (copying it copies its settings; a runtime part starts again by itself): Copy values,
+    // Paste values and Reset come with it. KeepOnPaste / KeepOnReset hold on to what must not change that way (a light's kind
+    // when reset, a camera's "primary" flag). After either, OnSelect runs, so the editor's own UI state follows the new values.
+    template<typename T>
+    class ValueComponentEditor : public IComponentEditor
+    {
+    public:
+        bool Has(Entity e) const override { return e.Has<T>(); }
+        bool CanCopy() const override { return true; }
+        std::shared_ptr<const void> CopyValues(Entity e) const override
+        {
+            const T* c = e.TryGet<T>();
+            return c ? std::make_shared<const T>(*c) : nullptr;
+        }
+        bool PasteValues(EditorContext&, Entity e, const void* values) override
+        {
+            T* c = e.TryGet<T>();
+            if (!c || !values) return false;
+            T pasted = *static_cast<const T*>(values);
+            KeepOnPaste(pasted, *c);
+            *c = pasted;
+            OnSelect(e);
+            return true;
+        }
+        bool CanReset() const override { return true; }
+        void Reset(EditorContext&, Entity e) override
+        {
+            T* c = e.TryGet<T>();
+            if (!c) return;
+            T fresh{};
+            KeepOnReset(fresh, *c);
+            *c = fresh;
+            OnSelect(e);
+        }
+
+    protected:
+        virtual void KeepOnPaste(T& /*pasted*/, const T& /*current*/) const {}
+        virtual void KeepOnReset(T& /*fresh*/, const T& /*current*/) const {}
     };
 
     // Every editor, in the order the Inspector shows them.

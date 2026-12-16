@@ -37,7 +37,7 @@ namespace DXEngine
     }
 
     void ShadowPlanner::Plan(Scene* scene, const ExtractionCamera& camera, const ShadowSettings& settings,
-                             const SceneExtraction& extraction, ShadowFrame& out, RenderStatistics& stats)
+                             const SceneExtraction& extraction, ShadowFrame& out, RenderStatistics& stats, const HiddenSet* hidden)
     {
         out.Clear();
         m_Volumes.clear();
@@ -59,6 +59,7 @@ namespace DXEngine
         for (auto [entity, transform, light] : reg.view<TransformComponent, LightComponent>().each())
         {
             if (!light.castsShadows || !(light.intensity > 0.0f)) continue;   // (same "switched off" rule as PackLights)
+            if (hidden && hidden->count(static_cast<uint32_t>(entity))) continue;   // left out of this view
 
             if (light.type == LightType::Directional)
             {

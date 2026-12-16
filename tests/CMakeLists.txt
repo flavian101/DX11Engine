@@ -119,6 +119,7 @@ dx_add_test(core/job_system_tests)              # the worker pool: every index o
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select
 dx_add_test(editor/viewport_icons_tests EDITOR) # the icons of lights, cameras, emitters (where, which, clicks) and a selected light's shape
 dx_add_test(editor/editor_camera_tests EDITOR)  # the editor camera (fly, orbit, pan, zoom, F, axis views), the drags, the game's fly camera
+dx_add_test(editor/hierarchy_tests EDITOR)      # scene order (roots, MoveSibling, saved), drops, duplicate, lock / hidden in editor, inspector copy / paste / reset
 dx_add_test(editor/undo_history_tests EDITOR)   # undo / redo: scene states, selection by id, limits, refusing what cannot be written back
 dx_add_test(editor/play_mode_tests EDITOR)      # play mode: scene snapshot + restore, the game runtime, PlayMode (Start / Stop, selection, camera)
 dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, duplicate / reparent / gizmo write-back, picking, ...

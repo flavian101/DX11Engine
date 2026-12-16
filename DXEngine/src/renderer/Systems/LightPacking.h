@@ -34,7 +34,8 @@ namespace DXEngine
                         const DirectX::XMFLOAT3& cameraPosition,
                         SceneLightData& out, std::vector<LightGPU>& localLights,
                         uint32_t maxLocalLights = kMaxLocalLights,
-                        const ShadowLightTable* shadows = nullptr);
+                        const ShadowLightTable* shadows = nullptr,
+                        const HiddenSet* hidden = nullptr);         // lights to leave out (an editor view's, see HiddenSet)
 
     // How many LightGPU elements the GPU buffer should have for 'lightCount' lights: the next power of two,
     // never below kMinLocalLightCapacity, never above kMaxLocalLights. Growing in doubling steps keeps buffer

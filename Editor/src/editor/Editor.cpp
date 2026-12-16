@@ -366,6 +366,9 @@ namespace DXEngine
         m_Notice.clear();
         m_NoticeSeconds = 0.0f;
         SetUiEnabled(false);
+        // the viewport sets these every editor frame and is not drawn while playing: the game shows everything, outlined nothing
+        Renderer::Get().GetMainView().SetHighlights({});
+        Renderer::Get().GetMainView().SetHidden({});
         return true;
     }
 

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ViewportPanel.h"
+#include "scene/EditorFlags.h"
 #include "AssetsPanel.h"
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
@@ -130,7 +131,8 @@ namespace DXEngine
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
 
             if (mode.ShowsGizmo(ctx) && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>()
-                && !(ctx.pilot.Active() && ctx.pilot.Target() == selected))          // piloted: the view itself is its gizmo
+                && !(ctx.pilot.Active() && ctx.pilot.Target() == selected)          // piloted: the view itself is its gizmo
+                && !EditorFlags::IsLocked(*ctx.scene, selected))                    // locked: it does not move in the viewport
             {
                 GizmoView view;
                 view.view = ctx.camera->GetCamera()->GetViewMatrix4X4();
@@ -278,6 +280,7 @@ namespace DXEngine
         RenderView& mainView = Renderer::Get().GetMainView();
         mainView.SetOutline(ctx.outline);
         mainView.SetHighlights(ctx.scene ? SelectionHighlights::Build(*ctx.scene, ctx.selection, m_Hovered) : std::vector<Highlight>{});
+        mainView.SetHidden(ctx.scene ? EditorFlags::HiddenEntities(*ctx.scene) : std::vector<uint32_t>{});    // the hierarchy's eye
 
         // The viewport's keys work while it has the keyboard, and also while the mouse is over it: picking a tool in the Tools window
         // must not turn the brush and mode keys off. Not while the keyboard is in the Hierarchy, whose Delete / Ctrl+D are its own.

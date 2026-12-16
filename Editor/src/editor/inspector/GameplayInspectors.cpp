@@ -11,7 +11,7 @@ namespace DXEngine
     namespace
     {
         // The built-in gameplay (game/GameSystems.h). They act only while the game runs (Play, Game.exe); here they are settings.
-        class CharacterControllerEditor final : public IComponentEditor
+        class CharacterControllerEditor final : public ValueComponentEditor<CharacterControllerComponent>
         {
         public:
             const char* Name() const override { return "Character Controller"; }
@@ -56,10 +56,21 @@ namespace DXEngine
         };
 
         // A spring arm: in the editor it only places its camera; while the game runs it also pulls in and trails (GameSystems)
-        class SpringArmEditor final : public IComponentEditor
+        class SpringArmEditor final : public ValueComponentEditor<SpringArmComponent>
         {
         public:
             const char* Name() const override { return "Spring Arm"; }
+        protected:
+            void KeepOnPaste(SpringArmComponent& pasted, const SpringArmComponent&) const override { pasted.runtime = {}; }
+            void Placed(EditorContext& ctx, Entity e) const { if (ctx.scene) GameSystems::PlaceArmCamera(*ctx.scene, e); }
+        public:
+            bool PasteValues(EditorContext& ctx, Entity e, const void* values) override
+            {
+                const bool ok = ValueComponentEditor::PasteValues(ctx, e, values);
+                if (ok) Placed(ctx, e);                                // the camera goes where the new length and offset hold it
+                return ok;
+            }
+            void Reset(EditorContext& ctx, Entity e) override { ValueComponentEditor::Reset(ctx, e); Placed(ctx, e); }
             ComponentCategory Category() const override { return ComponentCategory::Gameplay; }
             bool Has(Entity e) const override { return e.Has<SpringArmComponent>(); }
             bool Removable(Entity) const override { return true; }
@@ -103,7 +114,7 @@ namespace DXEngine
             }
         };
 
-        class RotatorEditor final : public IComponentEditor
+        class RotatorEditor final : public ValueComponentEditor<RotatorComponent>
         {
         public:
             const char* Name() const override { return "Rotator"; }
@@ -130,7 +141,7 @@ namespace DXEngine
             }
         };
 
-        class MoverEditor final : public IComponentEditor
+        class MoverEditor final : public ValueComponentEditor<MoverComponent>
         {
         public:
             const char* Name() const override { return "Mover"; }

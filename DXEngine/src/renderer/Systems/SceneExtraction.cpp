@@ -217,7 +217,7 @@ namespace DXEngine
 
         for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
         {
-            if (!renderer.visible || !renderer.mesh || !renderer.mesh->IsValid())
+            if (!renderer.visible || !renderer.mesh || !renderer.mesh->IsValid() || IsHidden(entity))
                 continue;
 
             ++stats.objectsSubmitted;
@@ -347,7 +347,7 @@ namespace DXEngine
         // a terrain 2 km across is 256 chunks and the camera sees a handful.
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
-            if (!renderer.visible || renderer.mesh) continue;                  // a mesh set on purpose is drawn by the loop above
+            if (!renderer.visible || renderer.mesh || IsHidden(entity)) continue;                  // a mesh set on purpose is drawn by the loop above
             // A terrain made of texture layers reads its painted weights from two images of its own: hand them to the material (a pointer
             // compare when nothing changed, so a stroke, an undo or a scene that was just loaded all arrive here the same way)
             if (!renderer.materials.empty() && renderer.materials[0] && renderer.materials[0]->GetShadingModel() == ShadingModel::Terrain)
@@ -420,7 +420,7 @@ namespace DXEngine
         // go near to far, so the tiles of one level are one run of instances (a level never comes back further away).
         for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
-            if (!renderer.visible || renderer.mesh) continue;
+            if (!renderer.visible || renderer.mesh || IsHidden(entity)) continue;
             const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
@@ -525,7 +525,7 @@ namespace DXEngine
 
         for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
         {
-            if (!renderer.visible || !renderer.castsShadows || !renderer.mesh || !renderer.mesh->IsValid())
+            if (!renderer.visible || !renderer.castsShadows || !renderer.mesh || !renderer.mesh->IsValid() || IsHidden(entity))
                 continue;
             if (reg.all_of<SkyboxComponent>(entity))
                 continue;                                                    // the sky is not geometry in the world
@@ -575,7 +575,7 @@ namespace DXEngine
         // terrain: every chunk casts (the shadow pass culls against the light's volume with each chunk's own sphere)
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
-            if (!renderer.visible || !renderer.castsShadows || renderer.mesh) continue;
+            if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
             for (const TerrainChunkMesh& chunk : terrain.chunks)
             {
                 if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
@@ -602,7 +602,7 @@ namespace DXEngine
         // draws again, per shadow view), out to the distance it is drawn at
         for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
-            if (!renderer.visible || !renderer.castsShadows || renderer.mesh) continue;
+            if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
             const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);

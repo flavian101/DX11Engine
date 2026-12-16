@@ -3,6 +3,7 @@
 #include "EditorTheme.h"
 
 #include "imgui.h"
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -41,12 +42,20 @@ namespace DXEngine
             ImGui::PopID();
         }
 
+        // Where the shown part of a label ends: ImGui's convention, "Position (mixed)###Position" shows "Position (mixed)" and is
+        // identified by "###Position" only, so the text can change while a field is being dragged.
+        static const char* VisibleEnd(const char* label)
+        {
+            const char* hashes = std::strstr(label, "##");
+            return hashes ? hashes : label + std::strlen(label);
+        }
+
         void Label(const char* label, const char* tooltip)
         {
             CloseRow();
             if (g_stacked)
             {
-                if (label[0]) ImGui::TextUnformatted(label);
+                if (label[0]) ImGui::TextUnformatted(label, VisibleEnd(label));
                 if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
             }
             else
@@ -55,7 +64,7 @@ namespace DXEngine
                 ImGui::AlignTextToFramePadding();
                 // a long label wraps onto a second line: it is never cut off
                 ImGui::PushTextWrapPos(start + g_labelWidth - ImGui::GetStyle().ItemSpacing.x);
-                ImGui::TextUnformatted(label);
+                ImGui::TextUnformatted(label, VisibleEnd(label));
                 ImGui::PopTextWrapPos();
                 if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
                 ImGui::SameLine(0.0f, 0.0f);
@@ -105,7 +114,7 @@ namespace DXEngine
             if (!g_stacked && (beside - 3.0f * letterWidth - 2.0f * gap) / 3.0f < readable)
             {
                 CloseRow();
-                ImGui::TextUnformatted(label);
+                ImGui::TextUnformatted(label, VisibleEnd(label));
             }
             else
                 Label(label);

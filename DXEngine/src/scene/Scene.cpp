@@ -19,6 +19,7 @@ namespace DXEngine
         m_Registry.emplace<IdComponent>(id, IdComponent{ uuid });
         m_Registry.emplace<NameComponent>(id, NameComponent{ name });
         m_Registry.emplace<TransformComponent>(id);
+        LinkRoot(id);
         m_ByUuid.emplace(uuid, id);
         return Entity(id, this);
     }
@@ -39,6 +40,7 @@ namespace DXEngine
     {
         m_Registry.clear();
         m_ByUuid.clear();
+        m_FirstRoot = m_LastRoot = entt::null;
         m_Environment = SceneEnvironment();
     }
 
@@ -81,10 +83,12 @@ namespace DXEngine
 
         DropIfEmpty(child);
         DropIfEmpty(parent);
+        LinkRoot(child);                                     // a root now: the last one
     }
 
     void Scene::Attach(entt::entity child, entt::entity parent)
     {
+        UnlinkRoot(child);                                   // not a root any more
         // Add both components BEFORE taking references: adding one can move the others.
         m_Registry.get_or_emplace<RelationshipComponent>(parent);
         m_Registry.get_or_emplace<RelationshipComponent>(child);
@@ -107,6 +111,7 @@ namespace DXEngine
 
         // Cut the subtree out of the hierarchy first, so the parent never points at a destroyed entity.
         Detach(entity.Id());
+        UnlinkRoot(entity.Id());
 
         // The subtree, breadth first, by following the child links: its size is the cost, no other entity is looked at.
         std::vector<entt::entity> doomed{ entity.Id() };
@@ -154,6 +159,114 @@ namespace DXEngine
 
         Detach(child.Id());
         Attach(child.Id(), parent.Id());
+        return true;
+    }
+
+
+    // ---------------- the roots, in order ----------------
+    // Invariant (RootLinkComponent): every entity without a parent is in the list m_FirstRoot -> next -> ... -> m_LastRoot,
+    // and only those have the component.
+
+    void Scene::LinkRoot(entt::entity entity, entt::entity before)
+    {
+        if (m_Registry.all_of<RootLinkComponent>(entity)) return;
+        if (before != entt::null && !m_Registry.all_of<RootLinkComponent>(before)) before = entt::null;
+        RootLinkComponent& link = m_Registry.emplace<RootLinkComponent>(entity);
+        if (before == entt::null)
+        {
+            link.prev = m_LastRoot;
+            if (m_LastRoot != entt::null) m_Registry.get<RootLinkComponent>(m_LastRoot).next = entity;
+            else                          m_FirstRoot = entity;
+            m_LastRoot = entity;
+            return;
+        }
+        RootLinkComponent& b = m_Registry.get<RootLinkComponent>(before);
+        link.prev = b.prev;
+        link.next = before;
+        if (b.prev != entt::null) m_Registry.get<RootLinkComponent>(b.prev).next = entity;
+        else                      m_FirstRoot = entity;
+        b.prev = entity;
+    }
+
+    void Scene::UnlinkRoot(entt::entity entity)
+    {
+        const RootLinkComponent* link = m_Registry.valid(entity) ? m_Registry.try_get<RootLinkComponent>(entity) : nullptr;
+        if (!link) return;
+        const entt::entity prev = link->prev, next = link->next;
+        if (prev != entt::null) m_Registry.get<RootLinkComponent>(prev).next = next;
+        else                    m_FirstRoot = next;
+        if (next != entt::null) m_Registry.get<RootLinkComponent>(next).prev = prev;
+        else                    m_LastRoot = prev;
+        m_Registry.remove<RootLinkComponent>(entity);
+    }
+
+    Entity Scene::FirstRoot() { return m_FirstRoot != entt::null ? Wrap(m_FirstRoot) : Entity(); }
+
+    Entity Scene::NextRoot(Entity root)
+    {
+        const RootLinkComponent* link = root.GetScene() == this ? root.TryGet<RootLinkComponent>() : nullptr;
+        return link && link->next != entt::null ? Wrap(link->next) : Entity();
+    }
+
+    std::vector<Entity> Scene::GetRoots()
+    {
+        std::vector<Entity> roots;
+        for (Entity r = FirstRoot(); r; r = NextRoot(r)) roots.push_back(r);
+        return roots;
+    }
+
+    Entity Scene::PrevSibling(Entity entity)
+    {
+        if (entity.GetScene() != this) return Entity();
+        if (const RootLinkComponent* link = entity.TryGet<RootLinkComponent>())
+            return link->prev != entt::null ? Wrap(link->prev) : Entity();
+        if (const RelationshipComponent* r = entity.TryGet<RelationshipComponent>())
+            if (r->prevSibling != entt::null) return Wrap(r->prevSibling);
+        return Entity();
+    }
+
+    bool Scene::MoveSibling(Entity entity, Entity before)
+    {
+        if (!entity.IsValid() || entity.GetScene() != this) return false;
+        if (before.IsValid() && before.GetScene() != this) return false;
+        if (before == entity) return true;
+        const entt::entity e = entity.Id(), b = before.IsValid() ? before.Id() : entt::null;
+        const entt::entity parent = GetParent(entity).Id();
+        if (b != entt::null && GetParent(before).Id() != parent) return false;     // not a sibling
+
+        if (parent == entt::null)
+        {
+            UnlinkRoot(e);
+            LinkRoot(e, b);
+            return true;
+        }
+
+        RelationshipComponent& p = m_Registry.get<RelationshipComponent>(parent);
+        RelationshipComponent& c = m_Registry.get<RelationshipComponent>(e);
+        if (c.nextSibling == b) return true;                                         // already there
+        // out of the list (the parent stays) ...
+        if (c.prevSibling != entt::null) m_Registry.get<RelationshipComponent>(c.prevSibling).nextSibling = c.nextSibling;
+        else                             p.firstChild = c.nextSibling;
+        if (c.nextSibling != entt::null) m_Registry.get<RelationshipComponent>(c.nextSibling).prevSibling = c.prevSibling;
+        else                             p.lastChild = c.prevSibling;
+        // ... and back in before 'b'
+        if (b == entt::null)
+        {
+            c.prevSibling = p.lastChild;
+            c.nextSibling = entt::null;
+            if (p.lastChild != entt::null) m_Registry.get<RelationshipComponent>(p.lastChild).nextSibling = e;
+            else                           p.firstChild = e;
+            p.lastChild = e;
+        }
+        else
+        {
+            RelationshipComponent& bc = m_Registry.get<RelationshipComponent>(b);
+            c.prevSibling = bc.prevSibling;
+            c.nextSibling = b;
+            if (bc.prevSibling != entt::null) m_Registry.get<RelationshipComponent>(bc.prevSibling).nextSibling = e;
+            else                              p.firstChild = e;
+            bc.prevSibling = e;
+        }
         return true;
     }
 
