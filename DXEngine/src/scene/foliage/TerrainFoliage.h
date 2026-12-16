@@ -13,6 +13,8 @@
 
 namespace DXEngine
 {
+    class Material;
+
     class Heightfield;
     class Splatmap;
     struct TerrainBrush;
@@ -64,6 +66,10 @@ namespace DXEngine
                                         // other units (centimetres ...) is brought to
         std::string model;              // your own model file (as the project stores paths); empty = the shape
         FoliageRule rule;
+        // How THIS type draws its model: one entry per material of the model (FoliageModel::materials, in that order); null = the model's
+        // own. The model's materials are shared with everything else made from it, so an edit makes an override here (copy on write, as a
+        // mesh renderer does). Changing the model or the shape clears them (they belong to the old model's materials).
+        std::vector<std::shared_ptr<Material>> materials;
 
         bool operator==(const FoliageType&) const = default;
     };

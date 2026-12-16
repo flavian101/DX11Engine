@@ -1,0 +1,55 @@
+#pragma once
+// ============================================================================
+// MaterialEditor: the material panel, for anything that draws with materials. The Mesh renderer's Inspector section and the Foliage
+// tool's types use the same one.
+//
+// An asset's materials (a model's) are SHARED by everything made from it, so they are never written to: the first change of one gives
+// the owner an OVERRIDE (MaterialFactory::CreateOverride, copy on write) and edits that; Reset drops it again. The scene file saves an
+// override as "the model's material + what differs", so the edit survives a reload, an undo and Play.
+//
+//     MaterialEditor::Slots(overrides, count, [&](size_t i) { return mesh->GetMaterial(i); }, device, hasTangents);
+// ============================================================================
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace DXEngine
+{
+    class Material;
+    namespace RHI { class IGraphicsDevice; }
+
+    namespace MaterialEditor
+    {
+        // Where an edit of the material on screen goes. The panel SHOWS one material but may not WRITE to it: an asset's material is
+        // shared, so the first call makes the owner's override and returns that. Every write goes through it, never through the
+        // material that is drawn.
+        using Edit = std::function<Material&()>;
+
+        // Whose material the one on screen is, which decides what an edit does and what the panel tells the user.
+        enum class Origin
+        {
+            FromModel,      // the asset's own: shared. The first edit makes an override
+            Override,       // the owner's override of an asset's material
+            Own,            // set on the owner itself: edited in place (shared with whatever else uses the same object)
+        };
+
+        // One material's block (a tree node titled with its name and a colour swatch). 'index' keeps blocks apart (ImGui ids); 'meshHasTangents'
+        // decides whether a normal map gets a warning. 'resetRequested' is set when Reset was clicked: the caller drops the override AFTER
+        // the call (the block may still be using it).
+        void Draw(Material& shown, const Edit& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, Origin origin,
+                  bool& resetRequested, int index, bool meshHasTangents);
+
+        struct SlotsResult
+        {
+            bool   changed = false;       // something was edited, an override made or reset
+            size_t shown = 0;             // blocks drawn (a slot with no material at all draws none)
+        };
+        // A block per slot 0..count-1 (or per entry of 'overrides' when it has more). Slot i shows overrides[i] when set, else base(i). The
+        // first edit of a base material puts an override of it into overrides[i] (the list grows as needed; entries before it stay null);
+        // Reset makes overrides[i] null again.
+        SlotsResult Slots(std::vector<std::shared_ptr<Material>>& overrides, size_t count,
+                          const std::function<std::shared_ptr<Material>(size_t)>& base,
+                          const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase = 0);
+    }
+}

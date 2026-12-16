@@ -42,6 +42,7 @@ namespace DXEngine
         bool AddTypeMenu(EditorContext& ctx, Entity terrain);
         bool Details(EditorContext& ctx, Entity terrain);
         bool ModelRow(EditorContext& ctx, Entity terrain, uint32_t index);
+        bool MaterialsOf(EditorContext& ctx, Entity terrain, uint32_t index);      // the chosen type's materials (MaterialEditor)
 
         TerrainBrush& m_Brush;                      // EditorModes' (shared with Landscape mode)
         TerrainBrushTool m_Tool;

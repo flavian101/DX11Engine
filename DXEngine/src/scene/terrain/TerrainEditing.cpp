@@ -445,6 +445,7 @@ namespace DXEngine::TerrainEditing
             if (!model) return false;
         }
         foliage->types[index].model = path;
+        foliage->types[index].materials.clear();                // they were the old model's
         foliage->runtime.models.resize(foliage->types.size());
         foliage->runtime.models[index] = std::move(model);
         return true;

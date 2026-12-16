@@ -471,6 +471,7 @@ namespace DXEngine
 
                 for (const FoliagePart& part : parts)
                 {
+                    const std::shared_ptr<Material>& material = foliage.MaterialOf(type, part);    // the type's own, else the model's
                     uint32_t from = first;
                     if (part.moved)                              // a part off the model's middle: matrices of its own
                     {
@@ -500,14 +501,14 @@ namespace DXEngine
 
                         DrawItem item;
                         item.mesh             = part.mesh;
-                        item.material         = LodColour(m_Config, m_TileLods[t], part.material);
+                        item.material         = LodColour(m_Config, m_TileLods[t], material);
                         item.submeshIndex     = part.submesh;
                         item.lod              = m_TileLods[t];
                         item.firstInstance    = from + start;
                         item.instanceCount    = end - start;
                         item.distanceToCamera = t == 0 ? nearest : m_TileScratch[t].distance;
                         item.receivesShadows  = renderer.receivesShadows;
-                        (part.material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+                        (material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
                         t = u;
                     }
                 }
@@ -648,10 +649,10 @@ namespace DXEngine
                             if (part.moved) XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&part.local), XMLoadFloat4x4(&foot)));
                             else            c.caster.world = foot;
                             c.caster.mesh         = part.mesh.get();
-                            c.caster.material     = part.material.get();
+                            c.caster.material     = foliage.MaterialOf(type, part).get();
                             c.caster.submeshIndex = part.submesh;
                             c.caster.boneMatrices = nullptr;
-                            c.cull                = static_cast<int>(part.material->GetCullMode());
+                            c.cull                = static_cast<int>(c.caster.material->GetCullMode());
                             c.cutout              = c.caster.CutoutMaterial();
                             c.order               = static_cast<uint32_t>(m_CasterScratch.size());
                             m_CasterScratch.push_back(c);

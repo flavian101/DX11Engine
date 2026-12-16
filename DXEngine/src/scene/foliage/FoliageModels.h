@@ -24,6 +24,7 @@ namespace DXEngine
         uint32_t submesh = 0;
         DirectX::XMFLOAT4X4 local{ 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };    // the part within the model
         bool moved = false;              // 'local' is not the identity: the part needs matrices of its own
+        uint32_t slot = 0;               // which of the model's materials (FoliageModel::materials) 'material' is
     };
 
     // What one foliage type draws.
@@ -33,7 +34,13 @@ namespace DXEngine
         float radius = 0.0f;             // of a sphere around the foot that holds it, at scale 1
         float height = 0.0f;             // metres at scale 1, after 'fitted'
         float fitted = 1.0f;             // not 1: the file's units were far off for its shape (centimetres ...) and it was resized
+        // Its distinct materials, in the order the parts first use them: what a foliage type can override (FoliageType::materials).
+        // Filled by IndexMaterials, which every maker of a model calls last.
+        std::vector<std::shared_ptr<Material>> materials;
     };
+
+    // Fills model.materials and each part's slot from the parts' materials.
+    void IndexMaterials(FoliageModel& model);
 
     // The built-in models, by shape name ("rock" ...).
     struct FoliageModels

@@ -226,6 +226,7 @@ namespace DXEngine
         }
         for (const XMFLOAT3& p : corners)
             model->radius = std::max(model->radius, XMVectorGetX(XMVector3Length(XMVector3TransformCoord(XMLoadFloat3(&p), stand))));
+        IndexMaterials(*model);
         return model;
     }
 
@@ -263,8 +264,32 @@ namespace DXEngine
         add("grass", grass, Colour("Foliage grass", 0.18f, 0.33f, 0.055f, 0.9f));
 
         auto models = std::make_shared<FoliageModels>();
-        for (auto& [shape, model] : made) models->shapes.emplace(shape, std::move(model));
+        for (auto& [shape, model] : made)
+        {
+            IndexMaterials(*model);
+            models->shapes.emplace(shape, std::move(model));
+        }
         return models;
+    }
+}
+
+namespace DXEngine
+{
+    void IndexMaterials(FoliageModel& model)
+    {
+        model.materials.clear();
+        for (FoliagePart& part : model.parts)
+        {
+            const auto at = std::find(model.materials.begin(), model.materials.end(), part.material);
+            part.slot = static_cast<uint32_t>(at - model.materials.begin());
+            if (at == model.materials.end()) model.materials.push_back(part.material);
+        }
+    }
+
+    const std::shared_ptr<Material>& FoliageComponent::MaterialOf(size_t i, const FoliagePart& part) const
+    {
+        if (i < types.size() && part.slot < types[i].materials.size() && types[i].materials[part.slot]) return types[i].materials[part.slot];
+        return part.material;
     }
 }
 

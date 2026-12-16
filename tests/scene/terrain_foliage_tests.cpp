@@ -6,6 +6,7 @@
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelAsset.h"
 #include "renderer/Systems/SceneExtraction.h"
+#include "scene/ComponentRegistry.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "scene/foliage/FoliageModels.h"
@@ -449,6 +450,87 @@ static void TestYourOwnModelIsSavedWithTheScene()
     }
 }
 
+// A type draws its model with materials of its own: an override per material of the model, copy on write, drawn, saved, copied.
+static void TestATypeHasMaterialsOfItsOwn()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    const std::string root = std::filesystem::current_path().generic_string();
+    const std::string file = root + "/models/two_cubes.gltf";
+    models.Add(file, TwoCubes(1.0f), 0.0);
+
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    EngineAssetBridge bridge(nullptr, models, importer, log, root);
+    const std::shared_ptr<ModelAsset> asset = bridge.ResolveModel(file);
+    CHECK(asset && TerrainEditing::SetFoliageModel(ground, kRock, file, asset.get()));
+    FoliageComponent& f = ground.Get<FoliageComponent>();
+    const FoliageModel* model = f.ModelOf(kRock);
+    CHECK(model && model->materials.size() == 2 && model->parts.size() == 2);        // each cube has its own "leaf"
+    if (!model || model->materials.size() != 2) return;
+    CHECK(model->parts[0].slot == 0 && model->parts[1].slot == 1);
+
+    // the second material, recoloured for this type only: the model's stays as it was
+    const float before = model->materials[1]->GetProperties().diffuseColor.x;
+    f.types[kRock].materials = { nullptr, MaterialFactory::CreateOverride(model->materials[1]) };
+    f.types[kRock].materials[1]->SetDiffuseColor({ 0.9f, 0.1f, 0.1f, 1.0f });
+    CHECK(f.MaterialOf(kRock, model->parts[0]) == model->materials[0]);
+    CHECK(f.MaterialOf(kRock, model->parts[1]) == f.types[kRock].materials[1]);
+    CHECK(model->materials[1]->GetProperties().diffuseColor.x == before);
+
+    // drawn with it
+    TerrainEditing::ScatterStroke stroke(scene, ground, kRock, Brush(12.0f), false, nullptr);
+    for (int i = 0; i < 30; ++i) stroke.Move(0.0f, 0.0f, 0.05f);
+    CHECK(stroke.Finish());
+    ExtractionCamera above;
+    XMStoreFloat4x4(&above.view, XMMatrixLookAtLH(XMVectorSet(0, 60, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
+    XMStoreFloat4x4(&above.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
+    above.position = { 0, 60, 0 };
+    TransformSystem::Update(scene);
+    FoliageSystem::Update(scene);
+    SceneExtraction extraction;
+    BatchQueue batches;
+    RenderStatistics stats;
+    extraction.Extract(scene, above, batches, stats);
+    bool ownDrawn = false, modelsDrawn = false;
+    for (const DrawItem& d : batches.opaque)
+    {
+        ownDrawn |= d.material == f.types[kRock].materials[1];
+        modelsDrawn |= d.material == model->materials[0];
+        CHECK(d.material != model->materials[1]);                     // the model's own second material is not drawn any more
+    }
+    CHECK(ownDrawn && modelsDrawn);
+
+    // a copy (what Duplicate does) gets an override of its own: recolouring one does not recolour the other
+    Entity copy = scene.CreateEntity("copy");
+    ComponentRegistry::Get().CopyComponents(scene, ground.Id(), scene, copy.Id());
+    {
+        const auto& mine = f.types[kRock].materials;
+        const auto& theirs = copy.Get<FoliageComponent>().types[kRock].materials;
+        CHECK(theirs.size() == 2 && !theirs[0] && theirs[1] && theirs[1] != mine[1] && theirs[1]->GetParent() == mine[1]->GetParent());
+    }
+    scene.DestroyEntity(copy);
+
+    // saved with the scene and back
+    SceneSnapshot saved;
+    CHECK(saved.Take(scene, bridge).ok);
+    CHECK(saved.Text().find("\"materials\"") != std::string::npos);
+    CHECK(saved.Restore(scene, bridge).ok);
+    Entity back = scene.FindByName("ground");
+    CHECK(back.IsValid());
+    if (!back.IsValid()) return;
+    const FoliageComponent& again = back.Get<FoliageComponent>();
+    CHECK(again.types[kRock].materials.size() == 2 && !again.types[kRock].materials[0] && again.types[kRock].materials[1]);
+    if (again.types[kRock].materials.size() == 2 && again.types[kRock].materials[1])
+        CHECK(Near(again.types[kRock].materials[1]->GetProperties().diffuseColor.x, 0.9f));
+    CHECK(again.types[kBush].materials.empty());                       // a type nobody recoloured saves nothing
+
+    // another model: the old one's materials go
+    CHECK(TerrainEditing::SetFoliageModel(back, kRock, "", nullptr) && back.Get<FoliageComponent>().types[kRock].materials.empty());
+    TerrainDataStore::Instance().Forget(back.Get<TerrainComponent>().settings.dataId);
+}
+
 // A terrain has no foliage until it is given some: no brush stroke then. UseFoliage gives the four built-in types, and the list is open.
 static void TestTypesAreOpen()
 {
@@ -690,6 +772,7 @@ int main()
         { "foliage: water and clearing a type",                     TestPlantsStayOutOfTheWaterAndATypeCanBeCleared },
         { "foliage: your own model is scattered",                   TestYourOwnModelIsScattered },
         { "foliage: your own model is saved with the scene",        TestYourOwnModelIsSavedWithTheScene },
+        { "foliage: a type has materials of its own",              TestATypeHasMaterialsOfItsOwn },
         { "foliage: the list of types is open",                     TestTypesAreOpen },
         { "foliage: a rule says where it stands",                   TestARuleSaysWhereItStands },
         { "foliage: a fill follows the rule",                       TestFillFollowsTheRule },

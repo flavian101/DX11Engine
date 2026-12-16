@@ -259,10 +259,69 @@ namespace DXEngine
             return layers;
         }
 
+        // ---------------------------------------------------------------- material lists
+        // A list of material choices, one per slot (a mesh's submeshes, a foliage model's materials): null = the asset's own; a material the
+        // bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the scene's own) by its index in the
+        // scene's material table ({ "material": i }), which writes an override as "the model's material + what differs".
+        Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list)
+        {
+            Value materials = Value::MakeArray();
+            for (const std::shared_ptr<Material>& m : list)
+            {
+                if (!m) { materials.Push(Value()); continue; }
+                const std::string ref = ctx.bridge.NameMaterial(*m);
+                Value entry = Value::MakeObject();
+                if (!ref.empty()) entry.Set("ref", ref);
+                else              entry.Set("material", ctx.InlineMaterial(m));
+                materials.Push(entry);
+            }
+            return materials;
+        }
+
+        // The other way. An entry that cannot be loaded is null (the asset's own is drawn) and said so: 'fallback' names what is used.
+        std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback)
+        {
+            std::vector<std::shared_ptr<Material>> list;
+            for (size_t i = 0; i < materials.Size(); ++i)
+            {
+                const Value& entry = materials.At(i);
+                std::shared_ptr<Material> m;
+                if (entry.IsObject() && entry.Has("ref"))
+                {
+                    const std::string ref = entry["ref"].AsString();
+                    m = ctx.ResolveMaterial(ref);
+                    if (!m) ctx.Warn(ctx.who + ": the material '" + ref + "' could not be loaded, " + fallback + " own is used");
+                }
+                else if (entry.IsObject() && entry.Has("material"))
+                {
+                    const int index = entry["material"].AsInt(-1);
+                    if (index >= 0 && static_cast<size_t>(index) < ctx.materials.size()) m = ctx.materials[static_cast<size_t>(index)];
+                    else ctx.Warn(ctx.who + ": material #" + std::to_string(index) + " is not in the file, " + fallback + " own is used");
+                }
+                list.push_back(m);
+            }
+            return list;
+        }
+
+        // A list whose every entry is null says nothing: such lists are not written, so a type nobody recoloured saves as it always did.
+        bool AnyMaterial(const std::vector<std::shared_ptr<Material>>& list)
+        {
+            return std::any_of(list.begin(), list.end(), [](const std::shared_ptr<Material>& m) { return m != nullptr; });
+        }
+
+        // A copy that may be edited apart from the original: an override gets an override of its own (one object, one override), any other
+        // material stays shared (as Duplicate always kept them).
+        std::vector<std::shared_ptr<Material>> OwnOverrides(std::vector<std::shared_ptr<Material>> list)
+        {
+            for (std::shared_ptr<Material>& material : list)
+                if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
+            return list;
+        }
+
         // ---------------------------------------------------------------- foliage
-        // A terrain's foliage: { "types": [ { "name": "Pine", "shape": "pine", "model": "...", "rule": { ... } } ] }. The rocks and plants
-        // themselves are the terrain's data (its .terrain file).
-        Value FoliageToJson(const FoliageComponent& foliage)
+        // A terrain's foliage: { "types": [ { "name": "Pine", "shape": "pine", "model": "...", "rule": { ... }, "materials": [ ... ] } ] }. The
+        // rocks and plants themselves are the terrain's data (its .terrain file). "materials" only when a type draws with materials of its own.
+        Value FoliageToJson(ComponentSaveContext& ctx, const FoliageComponent& foliage)
         {
             Value types = Value::MakeArray();
             for (const FoliageType& t : foliage.types)
@@ -279,6 +338,7 @@ namespace DXEngine
                 o.Set("name", t.name).Set("shape", t.shape);
                 if (!t.model.empty()) o.Set("model", t.model);
                 o.Set("rule", std::move(rule));
+                if (AnyMaterial(t.materials)) o.Set("materials", MaterialListToJson(ctx, t.materials));
                 types.Push(std::move(o));
             }
             Value o = Value::MakeObject();
@@ -314,6 +374,7 @@ namespace DXEngine
                 if (j["name"].IsString()) t.name = j["name"].AsString();
                 t.model = j["model"].AsString();
                 ReadFoliageRule(j["rule"], t.rule);
+                t.materials = MaterialListFromJson(ctx, j["materials"], "the model's");
                 types.push_back(std::move(t));
             }
             FoliageTypes::Sanitize(types);
@@ -639,9 +700,9 @@ namespace DXEngine
         }
 
         // ---- foliage: on a terrain only; the rocks and plants came with the ground, the file holds the types
-        void SaveFoliage(ComponentSaveContext&, Entity e, Value& o)
+        void SaveFoliage(ComponentSaveContext& ctx, Entity e, Value& o)
         {
-            if (e.Has<TerrainComponent>()) o.Set("foliage", FoliageToJson(e.Get<FoliageComponent>()));
+            if (e.Has<TerrainComponent>()) o.Set("foliage", FoliageToJson(ctx, e.Get<FoliageComponent>()));
         }
 
         // A file from before types were open had the four built-in kinds on every terrain: one with plants, or with a kind's rule changed,
@@ -755,18 +816,7 @@ namespace DXEngine
             if (terrainMesh && !terrain->layers.empty() && !r.materials.empty() && r.materials[0]
                 && r.materials[0]->GetShadingModel() == ShadingModel::Terrain)
                 ctx.fromLayers.insert(r.materials[0].get());
-            Value materials = Value::MakeArray();
-            for (const auto& m : r.materials)
-            {
-                if (waterMesh) break;
-                if (!m) { materials.Push(Value()); continue; }          // "the mesh's own material"
-                const std::string ref = ctx.bridge.NameMaterial(*m);
-                Value entry = Value::MakeObject();
-                if (!ref.empty()) entry.Set("ref", ref);
-                else              entry.Set("material", ctx.InlineMaterial(m));
-                materials.Push(entry);
-            }
-            rj.Set("materials", materials);
+            rj.Set("materials", waterMesh ? Value::MakeArray() : MaterialListToJson(ctx, r.materials));
             rj.Set("visible", r.visible).Set("castsShadows", r.castsShadows).Set("receivesShadows", r.receivesShadows);
             if (r.lodBias != 0) rj.Set("lodBias", r.lodBias);          // only when set: files without it read the same
             o.Set("meshRenderer", rj);
@@ -786,30 +836,20 @@ namespace DXEngine
 
             MeshRendererComponent r;
             r.mesh = mesh;
-            const Value& materials = rj["materials"];
-            for (size_t i = 0; i < materials.Size(); ++i)
-            {
-                const Value& entry = materials.At(i);
-                std::shared_ptr<Material> m;
-                if (entry.IsObject() && entry.Has("ref"))
-                {
-                    const std::string ref = entry["ref"].AsString();
-                    m = ctx.ResolveMaterial(ref);
-                    if (!m) ctx.Warn(who + ": the material '" + ref + "' could not be loaded, the mesh's own is used");
-                }
-                else if (entry.IsObject() && entry.Has("material"))
-                {
-                    const int index = entry["material"].AsInt(-1);
-                    if (index >= 0 && static_cast<size_t>(index) < ctx.materials.size()) m = ctx.materials[static_cast<size_t>(index)];
-                    else ctx.Warn(who + ": material #" + std::to_string(index) + " is not in the file, the mesh's own is used");
-                }
-                r.materials.push_back(m);                         // null = the mesh's own material
-            }
+            r.materials = MaterialListFromJson(ctx, rj["materials"], "the mesh's");
             r.visible = rj["visible"].AsBool(true);
             r.castsShadows = rj["castsShadows"].AsBool(true);
             r.receivesShadows = rj["receivesShadows"].AsBool(true);
             r.lodBias = std::clamp(rj["lodBias"].AsInt(0), -8, 8);
             e.Add<MeshRendererComponent>(std::move(r));
+        }
+
+        // A duplicated terrain's foliage types get overrides of their own, as a mesh renderer's materials do (CopyMeshRenderer).
+        void CopyFoliage(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            FoliageComponent foliage = fromScene.Registry().get<FoliageComponent>(from);
+            for (FoliageType& type : foliage.types) type.materials = OwnOverrides(std::move(type.materials));
+            toScene.Registry().emplace_or_replace<FoliageComponent>(to, std::move(foliage));
         }
 
         // A material override belongs to ONE object (Material::GetParent): the copy gets an override of its own, or recolouring the copy
@@ -818,8 +858,7 @@ namespace DXEngine
         void CopyMeshRenderer(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             MeshRendererComponent r = fromScene.Registry().get<MeshRendererComponent>(from);
-            for (std::shared_ptr<Material>& material : r.materials)
-                if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
+            r.materials = OwnOverrides(std::move(r.materials));
             if (fromScene.Registry().all_of<WaterComponent>(from)) { r.mesh = nullptr; r.materials.clear(); }
             toScene.Registry().emplace_or_replace<MeshRendererComponent>(to, std::move(r));
         }
@@ -907,7 +946,7 @@ namespace DXEngine
         t->save = SaveTerrain; t->load = LoadTerrain; t->afterLoad = AfterLoadTerrain;
 
         t = &registry.Register<FoliageComponent>("Foliage", "foliage");
-        t->save = SaveFoliage; t->load = LoadFoliage;
+        t->save = SaveFoliage; t->load = LoadFoliage; t->copy = CopyFoliage;
 
         t = &registry.Register<WaterComponent>("Water", "water");
         t->save = SaveWater; t->load = LoadWater;

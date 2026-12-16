@@ -3,6 +3,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
+#include "editor/inspector/MaterialEditor.h"
 #include "assets/AssetNames.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/foliage/FoliageModels.h"
@@ -279,6 +280,7 @@ namespace DXEngine
             if (PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes))))
             {
                 ft.shape = FoliageTypes::kShapes[shape];
+                if (ft.model.empty()) ft.materials.clear();        // a built-in shape draws with its own materials: the old shape's edits go
                 edited = true;
             }
             edited |= PropertyGrid::Float("Spacing", rule.spacing, 0.05f, 0.25f, 100.0f, "%.2f m", "How close two of them may stand. Used by the strokes that follow.");
@@ -304,6 +306,7 @@ namespace DXEngine
             if (edited) { FoliageTypes::Sanitize(f.types); ctx.MarkEdited(); changedScene = true; }
             PropertyGrid::End();
         }
+        if (MaterialsOf(ctx, terrain, i)) changedScene = true;
         if (m_ModelProblem) PropertyGrid::Note("%s", m_ModelProblem);
         if (ImGui::Button("Remove this type", ImVec2(-FLT_MIN, 0)) && TerrainEditing::RemoveFoliageType(terrain, i))
         {
@@ -314,6 +317,26 @@ namespace DXEngine
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Takes the type and every one of it away. Ctrl+Z brings them back.");
         return changedScene;
+    }
+
+    // The chosen type's materials, in the same panel the Mesh renderer has (MaterialEditor). A model's materials are shared with everything
+    // made from it, so the first edit gives the TYPE an override; the terrains joined to this one that have the same type (by name at that
+    // place in their list) get the same choice, as they get the same model, so the ground reads as one. True when it changed.
+    bool FoliageMode::MaterialsOf(EditorContext& ctx, Entity terrain, uint32_t index)
+    {
+        FoliageComponent& f = terrain.Get<FoliageComponent>();
+        const FoliageModel* model = f.ModelOf(index);
+        if (!model || model->materials.empty()) return false;
+        ImGui::SeparatorText("Materials");
+        FoliageType& type = f.types[index];
+        const MaterialEditor::SlotsResult slots = MaterialEditor::Slots(type.materials, model->materials.size(),
+            [model](size_t s) { return model->materials[s]; }, ctx.device, true, 1000);
+        if (!slots.changed) return false;
+        for (Entity other : ctx.scene ? TerrainStitch::Connected(*ctx.scene, terrain) : std::vector<Entity>{})
+            if (FoliageComponent* of = other.TryGet<FoliageComponent>(); of && of != &f && index < of->types.size() && of->types[index].name == type.name)
+                of->types[index].materials = type.materials;
+        ctx.MarkEdited();
+        return true;
     }
 
     bool FoliageMode::DrawPanel(EditorContext& ctx)
