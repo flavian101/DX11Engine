@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "SecondViewPanel.h"
 #include "camera/Camera.h"
-#include "camera/CameraController.h"
+#include "EditorCamera.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 #include "scene/Scene.h"
@@ -22,7 +22,6 @@ namespace DXEngine
             m_Camera->SetPosition(source->GetPositionFloat3());
             m_Camera->SetRotation(source->GetRotationFloat3());
         }
-        m_Camera->GetViewMatrix4X4();              // refreshes the cached view matrix (the renderer reads the cache)
     }
 
     void SecondViewPanel::OnImGui(EditorContext& ctx, bool* open)

@@ -18,6 +18,8 @@
 #include "app/Application.h"
 #include "events/MouseEvent.h"
 #include "camera/Camera.h"
+#include "input/Input.h"
+#include <chrono>
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 
@@ -183,9 +185,7 @@ namespace DXEngine
         if (!replaced) { KeepView(); return; }                         // Save As: the same view, now for the new file too
         const EditorView* view = m_Views.Find(scene);
         if (!view || !m_Ctx.camera || !m_Ctx.camera->GetCamera()) return;
-        Camera& camera = *m_Ctx.camera->GetCamera();
-        camera.SetPosition(view->position);
-        camera.SetRotation(view->rotation);
+        m_Ctx.camera->SetPose(view->position, view->rotation);
         m_Ctx.camera->SetMoveSpeed(view->flySpeed);
     }
 
@@ -217,7 +217,6 @@ namespace DXEngine
     Editor::~Editor()
     {
         KeepView();                                                    // the camera of the scene that is open, for next time
-        if (m_Ctx.camera) m_Ctx.camera->SetInputGate(nullptr);        // the gate points at this editor
         if (m_ShaderWatchStarted)
             if (auto shaders = Renderer::Get().GetShaderCache()) shaders->SetErrorHandler(nullptr);     // the handler points at this editor
     }
@@ -243,18 +242,11 @@ namespace DXEngine
         m_Ctx.shaderErrors = shaders->ErrorCount();
     }
 
-    void Editor::SetCamera(std::shared_ptr<CameraController> camera)
+    void Editor::SetCamera(std::shared_ptr<EditorCamera> camera)
     {
-        if (m_Ctx.camera) m_Ctx.camera->SetInputGate(nullptr);
+        m_Ctx.navigation.Cancel();
         m_Ctx.camera = std::move(camera);
-        if (m_Ctx.camera)
-        {
-            // In the editor the camera listens only while it is flown (middle button held over the viewport): the keys
-            // that move it are the ones a text field needs. In play mode it always listens. Asked live, per event.
-            // While playing through a scene camera the editor's is not shown: the keys and the mouse are the game's.
-            m_Ctx.camera->SetInputGate([this] { return m_Enabled ? IsFlying() : !m_Play.ViewEntity(m_Ctx).IsValid(); });
-            m_Ctx.camera->SetMoveSpeed(m_Prefs.flySpeed);
-        }
+        if (m_Ctx.camera) m_Ctx.camera->SetMoveSpeed(m_Prefs.flySpeed);
         ApplyCameraMode();
     }
 
@@ -440,18 +432,72 @@ namespace DXEngine
     void Editor::ApplyCameraMode()
     {
         if (!m_Ctx.camera) return;
-        m_Ctx.camera->SetFollowWindowAspect(!m_Enabled);
-        if (!m_Enabled)
+        float aspect = 0.0f;
+        if (m_Enabled)
         {
-            Window& w = Application::Get().GetWindow();
-            if (w.GetWidth() > 0 && w.GetHeight() > 0)
-                m_Ctx.camera->GetCamera()->SetAspectRatio(static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight()));
+            const ViewportMath::Size size = m_Viewport.TargetSize();
+            if (size.width > 0 && size.height > 0) aspect = ViewportMath::AspectRatio(size.width, size.height);
         }
+        else if (Application::HasInstance())
+        {
+            const Window& w = Application::Get().GetWindow();
+            if (w.GetWidth() > 0 && w.GetHeight() > 0) aspect = static_cast<float>(w.GetWidth()) / static_cast<float>(w.GetHeight());
+        }
+        if (aspect > 0.0f) m_Ctx.camera->GetCamera()->SetAspectRatio(aspect);
+    }
+
+    // ---- the editor camera ------------------------------------------------------------------------------------------------------
+
+    bool Editor::BeginCameraDrag(int button, bool alt)
+    {
+        if (!m_Ctx.camera) return false;
+        if (IsPlaying() && m_Play.ViewEntity(m_Ctx).IsValid()) return false;        // the game's camera is shown: the mouse is the game's
+        const ViewportNavigation::Drag drag = ViewportNavigation::DragFor(button, alt);
+        if (drag == ViewportNavigation::Drag::None) return false;
+        if (!m_Enabled && drag != ViewportNavigation::Drag::Fly) return false;      // the full-window scene (playing): fly only
+        if (m_Enabled && !m_Ctx.viewportHovered) return false;
+        if (drag == ViewportNavigation::Drag::Orbit) m_Ctx.camera->SetPivot(m_Viewport.OrbitPivot(m_Ctx));
+        m_Ctx.navigation.Begin(drag, Seconds());
+        return true;
+    }
+
+    void Editor::EndCameraDrag()
+    {
+        if (m_Ctx.navigation.End(Seconds()) && m_Enabled) m_Ctx.openViewportMenu = true;   // a right click: the viewport's menu
+    }
+
+    double Editor::Seconds()
+    {
+        using namespace std::chrono;
+        return duration<double>(steady_clock::now().time_since_epoch()).count();
+    }
+
+    void Editor::UpdateCamera(float dt)
+    {
+        if (!m_Ctx.camera) return;
+        ApplyCameraMode();                                              // the picture's shape (the panel's, or the window's while playing)
+        // the window let the cursor go some other way (another window took the focus): the drag is over, no menu
+        if (m_Ctx.navigation.Active() && Application::HasInstance() && !Application::Get().GetWindow().IsCursorCaptured())
+            m_Ctx.navigation.Cancel();
+
+        EditorCamera::FlyKeys keys;
+        if (m_Ctx.navigation.Current() == ViewportNavigation::Drag::Fly && Input::HasInstance())
+        {
+            const auto down = [](int key) { return Input::IsKeyPressed(key) ? 1.0f : 0.0f; };
+            keys.forward = down('W') - down('S');
+            keys.right = down('D') - down('A');
+            keys.up = down('E') - down('Q');                            // Q down, E up (as Unreal and Unity)
+            keys.fast = Input::IsKeyPressed(VK_SHIFT);
+        }
+        float height = m_Viewport.ImageRect().height;
+        if ((!m_Enabled || height < 1.0f) && Application::HasInstance()) height = static_cast<float>(Application::Get().GetWindow().GetHeight());
+        m_Ctx.navigation.Apply(*m_Ctx.camera, keys, dt, height);
+        m_Ctx.camera->Update(dt);                                       // a glide (F) in progress
     }
 
     bool Editor::IsFlying() const
     {
-        return Application::HasInstance() && Application::Get().GetWindow().IsCursorCaptured();
+        return m_Ctx.navigation.Active();
     }
 
     bool Editor::AcceptsGameInput() const
@@ -462,8 +508,16 @@ namespace DXEngine
 
     bool Editor::OnEvent(Event& e)
     {
-        if (!m_Enabled || !m_Ctx.camera || !IsFlying()) return false;
-        if (e.GetEventType() != EventType::MouseScrolled) return false;
+        if (!m_Ctx.camera || !m_Ctx.navigation.Active()) return false;
+        if (e.GetEventType() == EventType::MouseMoved)
+        {
+            // the cursor is captured: the window sends how far the mouse moved (several times a frame, or not at all)
+            auto& moved = static_cast<MouseMovedEvent&>(e);
+            if (!moved.GetIsCaptured()) return false;
+            m_Ctx.navigation.AddMouse(static_cast<float>(moved.GetX()), static_cast<float>(moved.GetY()));
+            return false;                                               // (the game's input may read it too: playing from the editor's view)
+        }
+        if (e.GetEventType() != EventType::MouseScrolled || m_Ctx.navigation.Current() != ViewportNavigation::Drag::Fly) return false;
 
         const auto& scroll = static_cast<MouseScrolledEvent&>(e);
         const float speed = ViewportMath::AdjustFlySpeed(m_Ctx.camera->GetMoveSpeed(), scroll.GetYOffset());
@@ -549,8 +603,8 @@ namespace DXEngine
 
         if (m_NoticeSeconds > 0.0f) m_NoticeSeconds -= ImGui::GetIO().DeltaTime;
         const char* hint = m_NoticeSeconds > 0.0f ? m_Notice.c_str()
-                         : m_Ctx.flying          ? "Release the middle button to stop flying"
-                         : m_Ctx.viewportHovered ? "Middle button + W A S D  fly      Left click  select      F  frame      Q W E R  tools"
+                         : m_Ctx.flying          ? "W A S D  move      Q E  down / up      Shift  faster      wheel  speed"
+                         : m_Ctx.viewportHovered ? "Right drag + W A S D  fly      Alt + drag  orbit      Middle  pan      Wheel  zoom      F  frame"
                                                  : "";
         EditorChrome::DrawStatusBar(m_Ctx, hint);
         DrawDockspace();
@@ -766,8 +820,15 @@ namespace DXEngine
         if (ImGui::Begin("Keyboard shortcuts", &m_ShowShortcuts, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize))
         {
             static const struct { const char* keys; const char* what; } kRows[] = {
-                { "Middle button + W A S D", "Fly the camera;  Space: up,  Left Ctrl: down" },
+                { "Right drag + W A S D", "Fly the camera;  Q: down,  E: up,  Shift: faster" },
                 { "Mouse wheel while flying", "Change the fly speed" },
+                { "Right click (viewport)", "The viewport menu: create, frame, views" },
+                { "Alt + left drag", "Orbit around the selection (or what is under the cursor)" },
+                { "Middle drag", "Pan: the picture follows the mouse" },
+                { "Alt + right drag", "Dolly toward the pivot" },
+                { "Mouse wheel", "Zoom toward what is under the cursor" },
+                { "F", "Glide to the selection" },
+                { "Numpad 1  3  7  (Ctrl: the other side)", "Front / right / top view (orthographic);  Numpad 5: orthographic on / off" },
                 { "Left click", "Select the object under the cursor" },
                 { "Ctrl / Shift + click", "Add to the selection (Ctrl: take out); in the hierarchy Shift selects a range" },
                 { "Left drag (viewport)", "Select everything inside the box" },

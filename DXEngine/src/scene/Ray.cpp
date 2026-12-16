@@ -25,7 +25,9 @@ namespace DXEngine {
         const XMVECTOR farPoint  = XMVector3TransformCoord(XMVectorSet(x, y, 1.0f, 1.0f), invViewProj);
         const XMVECTOR direction = XMVector3Normalize(farPoint - nearPoint);
 
-        // The ray starts at the camera: anything between the eye and the near plane can still be hit.
+        // The ray starts at the camera: anything between the eye and the near plane can still be hit. An orthographic camera has no
+        // eye to start from (its rays are parallel): there it starts on the near plane, under the cursor.
+        if (camera.IsOrthographic()) return Ray(nearPoint, direction);
         const XMMATRIX invView = XMMatrixInverse(nullptr, view);
         const XMVECTOR origin = XMVectorSet(XMVectorGetX(invView.r[3]), XMVectorGetY(invView.r[3]), XMVectorGetZ(invView.r[3]), 1.0f);
 

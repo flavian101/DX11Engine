@@ -9,6 +9,7 @@
 #include "SelectionHighlights.h"
 #include "LightShapes.h"
 #include "ViewportIcons.h"
+#include "ViewAxisWidget.h"
 #include "modes/EditorModes.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
@@ -18,6 +19,8 @@
 #include "scene/SceneCamera.h"
 #include "scene/ScenePicking.h"
 #include "scene/TransformSystem.h"
+#include "scene/terrain/TerrainQuery.h"
+#include <cfloat>
 #include <array>
 
 #include "imgui.h"
@@ -57,7 +60,7 @@ namespace DXEngine
         if (target.width != m_Size.width || target.height != m_Size.height)
         {
             m_Size = target;
-            if (ctx.camera)       // the camera follows the PANEL, not the window (CameraController::SetFollowWindowAspect(false))
+            if (ctx.camera)       // the camera follows the PANEL, not the window
                 ctx.camera->GetCamera()->SetAspectRatio(ViewportMath::AspectRatio(m_Size.width, m_Size.height));
         }
         Renderer::Get().SetSceneTargetSize(m_Size.width, m_Size.height);
@@ -162,7 +165,8 @@ namespace DXEngine
 
         // ---- pick, or a box ----
         // A press in the picture starts it; the release decides: the mouse hardly moved = a click (pick), it moved = a box.
-        if (!modeOwnsMouse && ctx.viewportHovered && !gizmoBusy && !ctx.flying && ctx.camera && ctx.scene && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        if (!modeOwnsMouse && ctx.viewportHovered && !gizmoBusy && !ctx.flying && !ImGui::GetIO().KeyAlt && ctx.camera && ctx.scene
+            && ImGui::IsMouseClicked(ImGuiMouseButton_Left))                                           // (Alt + left: the camera orbits)
         {
             m_Pressing = true;
             m_Boxing = false;
@@ -214,6 +218,60 @@ namespace DXEngine
             }
         }
 
+        // ---- Alt over the picture (or during a camera drag) is the camera's modifier (Alt + drag orbits / dollies). Claimed, so that
+        // letting it go does not also move the keyboard to the menu bar, which is what ImGui does with an Alt pressed and released alone.
+        if ((ctx.viewportHovered || ctx.flying) && (ImGui::IsKeyDown(ImGuiKey_LeftAlt) || ImGui::IsKeyDown(ImGuiKey_RightAlt)))
+        {
+            const ImGuiID owner = ImGui::GetID("##cameraAlt");
+            ImGui::SetKeyOwner(ImGuiKey_LeftAlt, owner, ImGuiInputFlags_LockUntilRelease);
+            ImGui::SetKeyOwner(ImGuiKey_RightAlt, owner, ImGuiInputFlags_LockUntilRelease);
+        }
+
+        // ---- the wheel: zoom toward what is under the cursor (Ctrl + wheel is a brush's size; while flying the wheel is the speed)
+        const ImGuiIO& io = ImGui::GetIO();
+        if (ctx.viewportHovered && !ctx.flying && ctx.camera && io.MouseWheel != 0.0f && !io.KeyCtrl)
+        {
+            DirectX::XMFLOAT3 point;
+            if (!PointUnderCursor(ctx, io.MousePos, point))                // nothing there: as far ahead as the pivot
+            {
+                const EditorCamera& editorCamera = *ctx.camera;
+                const DirectX::XMFLOAT3 eye = editorCamera.GetCamera()->GetPositionFloat3();
+                DirectX::XMFLOAT3 direction;
+                CursorRay(ctx, io.MousePos, direction);
+                const float distance = std::max(editorCamera.DistanceToPivot(), 2.0f);
+                point = { eye.x + direction.x * distance, eye.y + direction.y * distance, eye.z + direction.z * distance };
+            }
+            ctx.camera->ZoomToward(point, io.MouseWheel);
+        }
+
+        // ---- the view axes (top right, under the mode bar): a click looks along an axis; the middle: perspective / orthographic
+        if (ctx.camera && !ctx.flying)
+        {
+            const float scale = EditorTheme::Scale();
+            const float radius = 34.0f * scale;
+            const ImVec2 centre(imageMin.x + imageSize.x - radius - 12.0f * scale, imageMin.y + radius + 46.0f * scale);
+            if (imageSize.x > radius * 6.0f && imageSize.y > radius * 5.0f)
+            {
+                const Camera& c = *ctx.camera->GetCamera();
+                const ViewAxisWidget::Result r = ViewAxisWidget::Draw("##viewaxes", centre, radius, c.GetScreenRight(), c.GetUpVector(),
+                                                                      c.GetForwardVector(), ViewAxisWidget::Name(ctx.camera->GetView(), c.IsOrthographic()));
+                if (r.click == ViewAxisWidget::Click::View) ctx.camera->SetView(r.view);
+                else if (r.click == ViewAxisWidget::Click::ToggleOrthographic) ctx.camera->SetOrthographic(!ctx.camera->IsOrthographic());
+            }
+        }
+
+        // ---- the context menu (a short right click: EditorApp captured the button, so ImGui never saw it as a click)
+        if (ctx.openViewportMenu)
+        {
+            ctx.openViewportMenu = false;
+            ImGui::OpenPopup("##viewportmenu");
+        }
+        if (ImGui::BeginPopup("##viewportmenu"))
+        {
+            DrawContextMenu(ctx);
+            ImGui::EndPopup();
+        }
+
         // ---- the outline (drawn by the renderer into the next picture): the selection's subtrees and the hovered one
         RenderView& mainView = Renderer::Get().GetMainView();
         mainView.SetOutline(ctx.outline);
@@ -225,6 +283,10 @@ namespace DXEngine
         const bool hierarchyKeys = keyboard && keyboard->RootWindow && std::strcmp(keyboard->RootWindow->Name, HierarchyPanel::kWindowTitle) == 0;
         if ((ctx.viewportFocused || (ctx.viewportHovered && !hierarchyKeys)) && !ctx.flying && !ImGui::GetIO().WantTextInput)
             HandleShortcuts(ctx);
+        // F frames the selection from the Hierarchy too (Unity's Hierarchy and Unreal's Outliner do): pick a row, press F, see it
+        else if (hierarchyKeys && !ctx.flying && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl
+                 && ImGui::IsKeyPressed(ImGuiKey_F, false))
+            FrameSelection(ctx);
 
         ImGui::End();
     }
@@ -295,8 +357,6 @@ namespace DXEngine
 
         m_PreviewCamera->SetAspectRatio(w / h);
         SceneCamera::Apply(selected, *m_PreviewCamera);
-        m_PreviewCamera->GetViewMatrix4X4();      // the renderer reads the cached matrices
-        m_PreviewCamera->GetProjection4X4();
         m_Preview->SetSize(static_cast<int>(w), static_cast<int>(h));
         const float* clear = renderer.GetMainView().GetClearColor();
         m_Preview->SetClearColor(clear[0], clear[1], clear[2], clear[3]);
@@ -435,6 +495,17 @@ namespace DXEngine
         if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) ctx.gizmoSettings.operation = GizmoOperation::None;
         if (ImGui::IsKeyPressed(ImGuiKey_F, false)) FrameSelection(ctx);
 
+        // the numpad's views (Blender's keys, which Unreal and Unity users know too): 1 front, 3 right, 7 top, Ctrl the other side, 5 ortho
+        if (ctx.camera)
+        {
+            using V = EditorCamera::View;
+            const bool other = ImGui::GetIO().KeyCtrl;
+            if (ImGui::IsKeyPressed(ImGuiKey_Keypad1, false)) ctx.camera->SetView(other ? V::Back : V::Front);
+            if (ImGui::IsKeyPressed(ImGuiKey_Keypad3, false)) ctx.camera->SetView(other ? V::Left : V::Right);
+            if (ImGui::IsKeyPressed(ImGuiKey_Keypad7, false)) ctx.camera->SetView(other ? V::Bottom : V::Top);
+            if (ImGui::IsKeyPressed(ImGuiKey_Keypad5, false)) ctx.camera->SetOrthographic(!ctx.camera->IsOrthographic());
+        }
+
         if (!ctx.selection.Has() || !ctx.scene) return;
         if (!modeOwnsDelete && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         {
@@ -453,25 +524,77 @@ namespace DXEngine
         }
     }
 
-    void ViewportPanel::FrameSelection(EditorContext& ctx)
+    void ViewportPanel::FrameSelection(EditorContext& ctx, float glideSeconds)
     {
-        using namespace DirectX;
         if (!ctx.camera || !ctx.selection.Has()) return;
+        // all of it, not just the primary; the camera keeps the way it looks and glides back until it fits (EditorCamera::Frame)
+        const EntityBounds b = ComputeSelectionBounds(ctx.selection.All());
+        ctx.camera->Frame(b.center, b.radius, glideSeconds);
+    }
 
-        const EntityBounds b = ComputeSelectionBounds(ctx.selection.All());     // all of it, not just the primary
-        Camera& camera = *ctx.camera->GetCamera();
-        // keep the way the camera looks and back off along it, but never past the far plane: something as big as a terrain would vanish.
-        // Then the camera looks down on it from above instead, close enough to work on.
-        float distance = std::max(b.radius * 3.0f, 2.0f);
-        const float reach = camera.GetFarPlane() * 0.45f;
-        if (distance > reach)
+    bool ViewportPanel::CursorRay(EditorContext& ctx, ImVec2 mouse, DirectX::XMFLOAT3& direction, DirectX::XMFLOAT3* origin) const
+    {
+        direction = ctx.camera ? ctx.camera->GetCamera()->GetForwardVector() : DirectX::XMFLOAT3{ 0.0f, 0.0f, -1.0f };
+        float x = 0, y = 0;
+        if (!ctx.camera || m_Size.width < 1 || m_Size.height < 1
+            || !ViewportMath::ScreenToTarget(mouse.x, mouse.y, m_ImageRect.x, m_ImageRect.y, m_ImageRect.width, m_ImageRect.height,
+                                             m_Size.width, m_Size.height, x, y))
+            return false;
+        const Ray ray = RayIntersection::ProjectRay(*ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height);
+        DirectX::XMStoreFloat3(&direction, ray.Direction);
+        if (origin) DirectX::XMStoreFloat3(origin, ray.Origin);
+        return true;
+    }
+
+    bool ViewportPanel::PointUnderCursor(EditorContext& ctx, ImVec2 mouse, DirectX::XMFLOAT3& point) const
+    {
+        if (!ctx.scene) return false;
+        DirectX::XMFLOAT3 origin, direction;
+        if (!CursorRay(ctx, mouse, direction, &origin)) return false;
+        float nearest = FLT_MAX;
+        const Ray ray(DirectX::XMLoadFloat3(&origin), DirectX::XMLoadFloat3(&direction));
+        if (const PickResult hit = ScenePicking::Raycast(*ctx.scene, ray)) nearest = hit.distance;      // meshes
+        TerrainHit ground;
+        if (TerrainQuery::Raycast(*ctx.scene, origin, direction, ground) && ground.distance < nearest) nearest = ground.distance;
+        if (nearest == FLT_MAX) return false;
+        point = { origin.x + direction.x * nearest, origin.y + direction.y * nearest, origin.z + direction.z * nearest };
+        return true;
+    }
+
+    DirectX::XMFLOAT3 ViewportPanel::OrbitPivot(EditorContext& ctx) const
+    {
+        // what is selected (Unity and Unreal orbit the selection), else what is under the cursor, else where the camera already turns
+        if (ctx.selection.Has()) return ComputeSelectionBounds(ctx.selection.All()).center;
+        DirectX::XMFLOAT3 point;
+        if (PointUnderCursor(ctx, ImGui::GetIO().MousePos, point)) return point;
+        return ctx.camera ? ctx.camera->GetPivot() : DirectX::XMFLOAT3{ 0.0f, 0.0f, 0.0f };
+    }
+
+    void ViewportPanel::DrawContextMenu(EditorContext& ctx)
+    {
+        const bool hasSelection = ctx.selection.Has();
+        if (ImGui::MenuItem("Frame selected", "F", false, hasSelection)) FrameSelection(ctx);
+        if (ImGui::BeginMenu("Create"))
         {
-            distance = reach;
-            XMFLOAT3 rotation = camera.GetRotationFloat3();         // pitch, yaw, roll
-            rotation.x = std::min(rotation.x, -0.6f);               // at least ~35 degrees down
-            camera.SetRotation(rotation);
+            DrawCreateMenu(ctx, Entity());
+            ImGui::EndMenu();
         }
-        const XMFLOAT3 forward = camera.GetForwardVector();
-        camera.SetPosition({ b.center.x - forward.x * distance, b.center.y - forward.y * distance, b.center.z - forward.z * distance });
+        ImGui::Separator();
+        if (ctx.camera && ImGui::BeginMenu("View"))
+        {
+            using V = EditorCamera::View;
+            const V now = ctx.camera->GetView();
+            const bool ortho = ctx.camera->IsOrthographic();
+            if (ImGui::MenuItem("Perspective", "Numpad 5", !ortho)) ctx.camera->SetView(V::Perspective);
+            if (ImGui::MenuItem("Orthographic", "Numpad 5", ortho && now == V::Perspective)) ctx.camera->SetOrthographic(true);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Top", "Numpad 7", now == V::Top)) ctx.camera->SetView(V::Top);
+            if (ImGui::MenuItem("Bottom", "Ctrl+Numpad 7", now == V::Bottom)) ctx.camera->SetView(V::Bottom);
+            if (ImGui::MenuItem("Front", "Numpad 1", now == V::Front)) ctx.camera->SetView(V::Front);
+            if (ImGui::MenuItem("Back", "Ctrl+Numpad 1", now == V::Back)) ctx.camera->SetView(V::Back);
+            if (ImGui::MenuItem("Right", "Numpad 3", now == V::Right)) ctx.camera->SetView(V::Right);
+            if (ImGui::MenuItem("Left", "Ctrl+Numpad 3", now == V::Left)) ctx.camera->SetView(V::Left);
+            ImGui::EndMenu();
+        }
     }
 }

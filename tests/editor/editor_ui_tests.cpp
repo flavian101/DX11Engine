@@ -36,7 +36,7 @@
 #include "editor/modes/WaterMode.h"
 #include "scene/water/TerrainWater.h"
 #include "camera/Camera.h"
-#include "camera/CameraController.h"
+#include "editor/EditorCamera.h"
 #include "input/Input.h"
 #include "input/UiInputBlocking.h"
 #include "events/MouseEvent.h"
@@ -375,8 +375,7 @@ static void TestSecondViewPanel()
     UiEnv env;
     EditorTheme::Apply(1.0f);
     Scene scene; EditorContext ctx; Populate(scene, ctx);
-    ctx.camera = std::make_shared<CameraController>();
-    ctx.camera->SetFollowWindowAspect(false);
+    ctx.camera = std::make_shared<EditorCamera>();
     ctx.camera->GetCamera()->SetPosition({ 4, 5, 6 });
     ctx.camera->GetCamera()->SetRotation({ -0.3f, 0.7f, 0.0f });
 
@@ -763,8 +762,7 @@ static void TestViewportWithCamera()
 
     UiEnv env;
     Scene scene; EditorContext ctx; ctx.scene = &scene;
-    ctx.camera = std::make_shared<CameraController>();
-    ctx.camera->SetFollowWindowAspect(false);
+    ctx.camera = std::make_shared<EditorCamera>();
 
     Entity cube = scene.CreateEntity("Cube");
     MeshRendererComponent mr; mr.mesh = MakeCube();
@@ -776,7 +774,6 @@ static void TestViewportWithCamera()
 
     Camera& camera = *ctx.camera->GetCamera();
     camera.SetPosition({ 0, 0, 10 });
-    camera.Update(0.0f);
     const DirectX::XMFLOAT3 forward = camera.GetForwardVector();
     CHECK(forward.z < -0.9f);                                  // the camera looks along -Z: the cube is dead ahead
 
@@ -816,7 +813,6 @@ static void TestViewportWithCamera()
     // a camera looking away from the cube must not pick it (the ray points the other way)
     ctx.selection.Clear();
     camera.SetPosition({ 0, 0, -10 });
-    camera.Update(0.0f);
     io.AddMousePosEvent(500.0f, 350.0f);
     Frame(draw);
     io.AddMouseButtonEvent(0, true);
@@ -825,7 +821,6 @@ static void TestViewportWithCamera()
     Frame(draw);
     CHECK(!ctx.selection.Has());
     camera.SetPosition({ 0, 0, 10 });
-    camera.Update(0.0f);
 
     // ... a click on empty space clears the selection
     ctx.revealSelection = false;
@@ -857,8 +852,58 @@ static void TestViewportWithCamera()
     Frame(draw);
     io.AddKeyEvent(ImGuiKey_F, false);
     Frame(draw);
+    CHECK(ctx.camera->IsGliding());                            // it glides there (the editor advances it every frame) ...
+    ctx.camera->Update(1.0f);
     const float after = Distance(camera.GetPositionFloat3(), cubeCenter);
-    CHECK(after < before * 0.2f && after > 1.0f);
+    CHECK(after < before * 0.2f && after > 1.0f);              // ... and lands framing the cube
+    CHECK(!ctx.camera->IsGliding());
+
+    // the wheel zooms toward what is under the cursor: a notch in = 15 % closer to the cube's face
+    io.AddMousePosEvent(500.0f, 350.0f);
+    Frame(draw);
+    const float wheelBefore = Distance(camera.GetPositionFloat3(), cubeCenter);
+    io.AddMouseWheelEvent(0.0f, 1.0f);
+    Frame(draw);
+    const float wheelAfter = Distance(camera.GetPositionFloat3(), cubeCenter);
+    CHECK(wheelAfter < wheelBefore * 0.95f && wheelAfter > wheelBefore * 0.7f);
+    CHECK(std::fabs(camera.GetPositionFloat3().x) < 0.05f && std::fabs(camera.GetPositionFloat3().y) < 0.05f);   // straight in
+
+    // the numpad: 7 is the top view (orthographic, looking down), 5 goes back to perspective
+    io.AddKeyEvent(ImGuiKey_Keypad7, true);
+    Frame(draw);
+    io.AddKeyEvent(ImGuiKey_Keypad7, false);
+    Frame(draw);
+    CHECK(ctx.camera->GetView() == EditorCamera::View::Top && camera.IsOrthographic());
+    CHECK(camera.GetForwardVector().y < -0.99f);
+    io.AddKeyEvent(ImGuiKey_Keypad5, true);
+    Frame(draw);
+    io.AddKeyEvent(ImGuiKey_Keypad5, false);
+    Frame(draw);
+    CHECK(!camera.IsOrthographic() && ctx.camera->GetView() == EditorCamera::View::Perspective);
+
+    // a right click (the editor sets openViewportMenu when a right press was a click): the viewport's menu opens
+    ctx.openViewportMenu = true;
+    bool menuOpen = false;
+    Frame([&] { draw(); menuOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); });
+    CHECK(menuOpen && !ctx.openViewportMenu);
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    Frame(draw);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    Frame(draw);
+
+    // Alt over the picture is the camera's: the viewport claims it, so letting it go does not send the keyboard to a menu bar
+    io.AddMousePosEvent(500.0f, 350.0f);
+    Frame(draw);
+    io.AddKeyEvent(ImGuiKey_LeftAlt, true);
+    io.AddKeyEvent(ImGuiMod_Alt, true);
+    Frame(draw);
+    Frame(draw);
+    bool claimed = false;
+    Frame([&] { draw(); claimed = !ImGui::TestKeyOwner(ImGuiKey_LeftAlt, ImGuiKeyOwner_NoOwner); });
+    CHECK(claimed);
+    io.AddKeyEvent(ImGuiKey_LeftAlt, false);
+    io.AddKeyEvent(ImGuiMod_Alt, false);
+    Frame(draw);
 }
 
 // Why the camera did not turn: ImGui keeps WantCaptureMouse true for as long as a button that went down over a window is
@@ -899,46 +944,6 @@ static void TestImGuiCapturesWhileAButtonIsHeld()
     CHECK(!io.WantCaptureMouse);                                // released: back to normal
 }
 
-// The camera listens only when its gate says so, asked per event and per frame.
-static void TestCameraInputGate()
-{
-    static NoInput noInput;
-    Input::Init(&noInput);
-
-    CameraController controller;
-    bool listening = false;
-    controller.SetInputGate([&] { return listening; });
-    Camera& camera = *controller.GetCamera();
-    camera.SetPosition({ 0, 0, 0 });
-    camera.Update(0.0f);
-    const DirectX::XMFLOAT3 start = camera.GetForwardVector();
-
-    auto look = [&](float dx)
-    {
-        MouseMovedEvent e(dx, 0.0f);
-        e.SetIsCaptured(true);
-        controller.OnEvent(e);
-        controller.Update(0.016f);
-    };
-
-    look(200.0f);
-    DirectX::XMFLOAT3 now = camera.GetForwardVector();
-    CHECK(Distance(start, now) < 1e-4f);                        // gate shut: the mouse does nothing
-
-    listening = true;                                           // flips with no frame in between: the very next event counts
-    look(200.0f);
-    now = camera.GetForwardVector();
-    CHECK(Distance(start, now) > 0.01f);                        // gate open: the view turns
-
-    // and the deltas that arrived while it was shut were not saved up for later (that would be a jump)
-    listening = false;
-    look(500.0f);
-    const DirectX::XMFLOAT3 held = camera.GetForwardVector();
-    listening = true;
-    controller.Update(0.016f);
-    CHECK(Distance(held, camera.GetForwardVector()) < 1e-4f);
-}
-
 // ---- the gizmo, driven like a user would with the ENGINE's camera (left-handed, +Z forward in view space)
 struct GizmoRig
 {
@@ -964,12 +969,10 @@ struct GizmoRig
         {
             camera.SetPosition({ 14.0f, 12.0f, 14.0f });
             camera.SetRotation({ -0.5f, 0.78f, 0.0f });
-            camera.Update(0.0f);
             const DirectX::XMFLOAT3 f = camera.GetForwardVector();            // yaw turns which way? make it face the origin
             if (f.x * 14.0f + f.z * 14.0f > 0.0f)
                 camera.SetRotation({ -0.5f, -0.78f, 0.0f });
         }
-        camera.Update(0.0f);
         DirectX::XMStoreFloat4x4(&world, DirectX::XMMatrixTranslation(0.0f, 1.4f, 0.0f));
         view.view = camera.GetViewMatrix4X4();
         view.projection = camera.GetProjection4X4();
@@ -1068,8 +1071,7 @@ static void TestViewportGizmoMovesAChildUnderATransformedParent()
     UiEnv env;
     Scene scene; EditorContext ctx; ctx.scene = &scene;
     ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
-    ctx.camera = std::make_shared<CameraController>();
-    ctx.camera->SetFollowWindowAspect(false);
+    ctx.camera = std::make_shared<EditorCamera>();
 
     Entity parent = scene.CreateEntity("parent");
     parent.Get<TransformComponent>().position = { 4, 0, -3 };
@@ -1085,10 +1087,8 @@ static void TestViewportGizmoMovesAChildUnderATransformedParent()
     Camera& camera = *ctx.camera->GetCamera();
     camera.SetPosition({ 14.0f, 12.0f, 14.0f });
     camera.SetRotation({ -0.5f, 0.78f, 0.0f });
-    camera.Update(0.0f);
     const DirectX::XMFLOAT3 f = camera.GetForwardVector();
     if (f.x * 14.0f + f.z * 14.0f > 0.0f) camera.SetRotation({ -0.5f, -0.78f, 0.0f });
-    camera.Update(0.0f);
 
     ViewportPanel panel;
     bool open = true;
@@ -1148,8 +1148,7 @@ static void TestViewportRiverCourse()
 
     UiEnv env;
     Scene scene; EditorContext ctx; ctx.scene = &scene;
-    ctx.camera = std::make_shared<CameraController>();
-    ctx.camera->SetFollowWindowAspect(false);
+    ctx.camera = std::make_shared<EditorCamera>();
     TerrainSettings settings = TerrainEditing::FlatSettings(129, 129, 1.0f);
     SceneFactory::CreateTerrain(scene, nullptr, "ground", settings, MaterialFactory::CreateLitMaterial("grass"));
     TransformSystem::Update(scene);
@@ -1160,7 +1159,6 @@ static void TestViewportRiverCourse()
     Camera& camera = *ctx.camera->GetCamera();
     camera.SetPosition({ 0.0f, 60.0f, 40.0f });
     camera.SetRotation({ -0.98f, 0.0f, 0.0f });
-    camera.Update(0.0f);
 
     ViewportPanel panel;
     bool open = true;
@@ -1983,8 +1981,7 @@ struct ViewportMultiRig
         Input::Init(&noInput);
         ctx.scene = &scene;
         if (withGizmo) ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
-        ctx.camera = std::make_shared<CameraController>();
-        ctx.camera->SetFollowWindowAspect(false);
+        ctx.camera = std::make_shared<EditorCamera>();
 
         auto cube = [&](const char* name, float x)
         {
@@ -2001,7 +1998,6 @@ struct ViewportMultiRig
 
         Camera& camera = *ctx.camera->GetCamera();
         camera.SetPosition({ 0, 0, 10 });
-        camera.Update(0.0f);
         for (int i = 0; i < 3; ++i) Draw();
     }
 
@@ -2331,8 +2327,7 @@ static void TestViewportModesAndAStroke()
 
     UiEnv env;
     Scene scene; EditorContext ctx; ctx.scene = &scene;
-    ctx.camera = std::make_shared<CameraController>();
-    ctx.camera->SetFollowWindowAspect(false);
+    ctx.camera = std::make_shared<EditorCamera>();
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(129, 129, 1.0f),
                                                 MaterialFactory::CreateLitMaterial("grass"));
     TransformSystem::Update(scene);
@@ -2340,7 +2335,6 @@ static void TestViewportModesAndAStroke()
     Camera& camera = *ctx.camera->GetCamera();
     camera.SetPosition({ 0.0f, 60.0f, 40.0f });
     camera.SetRotation({ -0.98f, 0.0f, 0.0f });
-    camera.Update(0.0f);
 
     ViewportPanel panel;
     bool open = true, tools = true;
@@ -2470,8 +2464,7 @@ static void TestModeBarOverAGizmo()
 
     UiEnv env;
     Scene scene; EditorContext ctx; ctx.scene = &scene;
-    ctx.camera = std::make_shared<CameraController>();
-    ctx.camera->SetFollowWindowAspect(false);
+    ctx.camera = std::make_shared<EditorCamera>();
     ctx.gizmo = std::make_unique<GreedyGizmo>();
     ctx.gizmoSettings.operation = GizmoOperation::Translate;
     Entity cube = SceneFactory::CreateCube(scene, nullptr, "cube", 2.0f, MaterialFactory::CreateLitMaterial("cube"));
@@ -2774,7 +2767,6 @@ int main()
         { "scene files: closing asks about unsaved changes", TestSceneFileQuit },
         { "scene files: the original of a damaged file is kept", TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems },
         { "imgui: captures while a button is held",         TestImGuiCapturesWhileAButtonIsHeld },
-        { "camera: input gate",                             TestCameraInputGate },
         { "theme: scale applies, never compounds",          TestThemeScaling },
         { "icons and property grid draw",                   TestIconsAndPropertyGrid },
         { "toolbar and status bar",                         TestChrome },

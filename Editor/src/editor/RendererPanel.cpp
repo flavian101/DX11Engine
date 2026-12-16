@@ -4,7 +4,8 @@
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
-#include "camera/CameraController.h"
+#include "EditorCamera.h"
+#include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
@@ -421,7 +422,7 @@ namespace DXEngine
 
         // Mesh levels of detail: how coarse far objects may get, and the tools to look at the choice (a level for everything, the choice
         // frozen where the camera is now, every object in the colour of its level). These last until the editor closes.
-        void DrawLevelsOfDetail(CameraController* controller)
+        void DrawLevelsOfDetail(EditorCamera* controller)
         {
             if (!PropertyGrid::Section("Levels of detail", false) || !PropertyGrid::Begin("lod")) return;
             Renderer::MeshLodOptions lod = Renderer::Get().GetMeshLodOptions();
@@ -450,7 +451,7 @@ namespace DXEngine
             if (set) Renderer::Get().SetMeshLodOptions(lod);
         }
 
-        bool DrawRendererSettings(RenderEnvironment& env, CameraController* controller)
+        bool DrawRendererSettings(RenderEnvironment& env, EditorCamera* controller)
         {
             bool changed = false;
             if (PropertyGrid::Section("Display") && PropertyGrid::Begin("display"))
@@ -669,7 +670,7 @@ namespace DXEngine
         return edited;
     }
 
-    bool RendererPanel::OnImGui(bool* open, CameraController* camera)
+    bool RendererPanel::OnImGui(bool* open, EditorCamera* camera)
     {
         if (open && !*open) return false;
         if (!ImGui::Begin("Renderer", open))

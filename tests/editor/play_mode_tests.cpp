@@ -298,7 +298,7 @@ static void TestPlayThenStopRestoresTheEditor()
     World w;
     EditorContext ctx;
     ctx.scene = &w.scene;
-    ctx.camera = std::make_shared<CameraController>();
+    ctx.camera = std::make_shared<EditorCamera>();
     Camera& cam = *ctx.camera->GetCamera();
     cam.SetPosition({ 1.0f, 2.0f, 3.0f }); cam.SetRotation({ -0.5f, 0.25f, 0.0f });
     ctx.selection.Set(w.arm);
@@ -456,7 +456,7 @@ static void TestPlayLooksThroughTheSceneCamera()
     World w;
     EditorContext ctx;
     ctx.scene = &w.scene;
-    ctx.camera = std::make_shared<CameraController>();
+    ctx.camera = std::make_shared<EditorCamera>();
     Camera& editorCamera = *ctx.camera->GetCamera();
     editorCamera.SetPosition({ 1.0f, 2.0f, 3.0f });
     Entity player = SceneFactory::CreatePlayer(w.scene, { 10.0f, 0.0f, 0.0f });
@@ -497,7 +497,7 @@ static void TestPlayLooksThroughTheSceneCamera()
     World plain;
     EditorContext ctx2;
     ctx2.scene = &plain.scene;
-    ctx2.camera = std::make_shared<CameraController>();
+    ctx2.camera = std::make_shared<EditorCamera>();
     PlayMode play2;
     CHECK(play2.Start(ctx2, nullptr, BridgeOf(plain)).ok);
     CHECK(play2.ViewCamera(ctx2, 1.5f) == ctx2.camera->GetCamera());

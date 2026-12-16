@@ -3,7 +3,7 @@
 #include "modes/EditorModes.h"
 #include "modes/WaterMode.h"
 #include "camera/Camera.h"
-#include "camera/CameraController.h"
+#include "EditorCamera.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"

@@ -2,6 +2,8 @@
 #include "EditorChrome.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
+#include "EditorCamera.h"
+#include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "renderer/Core/RenderTypes.h"
 #include <algorithm>
@@ -125,6 +127,36 @@ namespace DXEngine
                     ImGui::Separator();
                     ImGui::Checkbox("Metre grid  (G)", &ctx.metreGrid);
                     ImGui::EndPopup();
+                }
+                ImGui::SameLine();
+                // the editor camera: how fast it flies, how wide it sees, perspective or orthographic (Unity's camera button)
+                if (ctx.camera)
+                {
+                    if (EditorIcons::Button("##editorcamera", Icon::Camera, ctx.camera->IsOrthographic(),
+                                            "Editor camera: speed, field of view, orthographic"))
+                        ImGui::OpenPopup("##editorcamerapopup");
+                    if (ImGui::BeginPopup("##editorcamerapopup"))
+                    {
+                        EditorCamera& editorCamera = *ctx.camera;
+                        Camera& camera = *editorCamera.GetCamera();
+                        ImGui::TextDisabled("Editor camera");
+                        float speed = editorCamera.GetMoveSpeed();
+                        ImGui::SetNextItemWidth(160.0f * scale);
+                        if (ImGui::SliderFloat("Speed", &speed, 0.5f, 400.0f, "%.1f m/s", ImGuiSliderFlags_Logarithmic))
+                            editorCamera.SetMoveSpeed(speed);
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also the mouse wheel while flying (right button held)");
+                        float fov = camera.GetFieldOfView();
+                        ImGui::SetNextItemWidth(160.0f * scale);
+                        if (ImGui::SliderAngle("Field of view", &fov, 20.0f, 110.0f))
+                            camera.SetProjectionParams(fov, camera.GetAspectRatio(), camera.GetNearPlane(), camera.GetFarPlane());
+                        bool ortho = editorCamera.IsOrthographic();
+                        if (ImGui::Checkbox("Orthographic  (Numpad 5)", &ortho)) editorCamera.SetOrthographic(ortho);
+                        ImGui::Separator();
+                        ImGui::TextDisabled("Right drag + W A S D Q E: fly    Alt + left drag: orbit");
+                        ImGui::TextDisabled("Middle drag: pan    Alt + right drag / wheel: zoom");
+                        ImGui::TextDisabled("F: frame the selection    Numpad 1 / 3 / 7: front / right / top");
+                        ImGui::EndPopup();
+                    }
                 }
 
                 // ---- right side: display switches and play

@@ -157,7 +157,6 @@ static void TestClickToleranceFindsThinObjects()
     Camera camera;
     camera.SetProjectionParams(XM_PIDIV4, float(W) / float(H), 0.5f, 1000.0f);
     camera.SetPosition({ 0, 0, 10 });
-    camera.Update(0.0f);
 
     const XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
     const XMMATRIX viewProj = XMLoadFloat4x4(&view) * XMLoadFloat4x4(&proj);
@@ -188,7 +187,6 @@ static void TestPickFollowsTheCamera()
     Camera camera;
     camera.SetProjectionParams(XM_PIDIV4, float(W) / float(H), 0.5f, 1000.0f);
     camera.SetPosition({ 0, 0, 10 });
-    camera.Update(0.0f);
 
     auto pixelOf = [&](XMFLOAT3 p)
     {
@@ -205,7 +203,6 @@ static void TestPickFollowsTheCamera()
 
     camera.SetPosition({ 0, 0, 100 });
     camera.SetRotation({ 0, XM_PI, 0 });                                      // turned around
-    camera.Update(0.0f);
     CHECK(!ScenePicking::Pick(scene, camera, W / 2.0f, H / 2.0f, W, H));
 }
 

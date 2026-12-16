@@ -276,6 +276,11 @@ namespace DXEngine {
 			if (m_EventCallback) m_EventCallback(e);
 			return e.Handled ? 0 : DefWindowProc(hWnd, msg, wParam, lParam);
 		}
+		case WM_SYSCOMMAND:
+			// Alt pressed and let go alone would put the window in menu mode (the next key goes to a menu it does not have). Alt is a
+			// modifier here (the editor camera's Alt + drag): keep it one. Alt+F4 and the title bar's menu still work.
+			if ((wParam & 0xFFF0) == SC_KEYMENU && lParam == 0) return 0;
+			break;
 		case WM_CLOSE:                       // the X, Alt+F4, RequestClose: the app may say not yet
 		{
 			WindowCloseEvent e;

@@ -90,7 +90,6 @@ namespace DXEngine
         m_Camera->SetRotation({ Look::kPitch, Look::kYaw, 0.0f });
         const XMFLOAT3 forward = m_Camera->GetForwardVector();
         m_Camera->SetPosition({ bounds.center.x - forward.x * distance, bounds.center.y - forward.y * distance, bounds.center.z - forward.z * distance });
-        m_Camera->GetViewMatrix4X4();                    // refreshes the cached view matrix: the renderer reads the cache
 
         m_View->SetSize(size, size);
         m_View->SetClearColor(Look::kBackground[0], Look::kBackground[1], Look::kBackground[2], Look::kBackground[3]);

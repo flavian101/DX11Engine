@@ -5,7 +5,8 @@
 #include "MeasureTool.h"
 #include "GizmoTypes.h"
 #include "camera/Camera.h"
-#include "camera/CameraController.h"
+#include "EditorCamera.h"
+#include "ViewportNavigation.h"
 #include "scene/Scene.h"
 #include "ViewportMath.h"
 #include "assets/model/ModelLibrary.h"
@@ -28,7 +29,9 @@ namespace DXEngine
     struct EditorContext
     {
         Scene* scene = nullptr;
-        std::shared_ptr<CameraController> camera;
+        std::shared_ptr<EditorCamera> camera;    // the editor's view (fly, orbit, pan, frame, axis views)
+        ViewportNavigation navigation;           // the camera drag going on (the host captures the cursor for it)
+        bool openViewportMenu = false;           // a right click on the viewport: its context menu opens next frame
 
         // the models imported in this session (the Assets panel fills it; Add component > Mesh renderer reads it)
         ModelLibrary models;
@@ -89,7 +92,7 @@ namespace DXEngine
         // written by the viewport panel every frame, read by the host and the other panels
         bool viewportHovered = false;
         bool viewportFocused = false;
-        bool flying = false;                 // the camera owns the mouse (middle button held, cursor captured)
+        bool flying = false;                 // the camera owns the mouse (a camera drag: right / middle button, Alt + left; cursor captured)
     };
 
     // The "create" items (empty entity, lights) as menu entries; the new entity goes under 'parent' (invalid = a root) and

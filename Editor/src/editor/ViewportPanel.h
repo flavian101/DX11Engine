@@ -27,7 +27,9 @@ namespace DXEngine
     //   left drag         a box over empty space (or over anything: no gizmo handle under the mouse): selects every entity whose
     //                     center is inside it; Ctrl / Shift: adds them to the selection
     //   gizmo             moves the whole selection as one rigid group around the PRIMARY entity (the one selected last)
-    //   middle button     fly the camera (handled by Application: cursor capture); WASD move
+    //   camera            right drag + W A S D fly, Alt + left drag orbit, middle drag pan, Alt + right drag dolly (EditorApp captures
+    //                     the cursor, ViewportNavigation turns the movement into EditorCamera moves); the wheel zooms toward the
+    //                     cursor; a short right click opens the viewport menu; the axes in the corner (and the numpad) give axis views
     //   Q W E R           select / move / rotate / scale tool          (while the viewport has focus, not flying)
     //   F                 bring the selection into view
     //   modes             the mode bar (top right of the picture), Shift+1 .. Shift+4, T and Esc switch the editor mode (EditorModes); the
@@ -52,8 +54,14 @@ namespace DXEngine
         // the size of the scene texture last asked for (what picking maps the mouse to)
         ViewportMath::Size TargetSize() const { return m_Size; }
 
-        // Moves the camera back along its view direction until the selection is in view (the F key and Edit > Frame selected).
-        void FrameSelection(EditorContext& ctx);
+        // Glides the camera back along its view direction until the selection is in view (the F key, Edit > Frame selected, the
+        // viewport menu). glideSeconds 0: at once. (The glide goes on in EditorCamera::Update, which the editor calls every frame.)
+        void FrameSelection(EditorContext& ctx, float glideSeconds = 0.25f);
+
+        // What Alt + left drag orbits: the selection's centre, else the point under the cursor, else the camera's pivot.
+        DirectX::XMFLOAT3 OrbitPivot(EditorContext& ctx) const;
+        // The nearest mesh or ground under a screen point of the picture (false: nothing there).
+        bool PointUnderCursor(EditorContext& ctx, ImVec2 mouse, DirectX::XMFLOAT3& point) const;
 
         // where the picture was drawn last frame, in screen pixels (tests aim the mouse with it)
         struct Rect { float x = 0, y = 0, width = 0, height = 0; };
@@ -64,6 +72,9 @@ namespace DXEngine
         void HandleShortcuts(EditorContext& ctx);
         void DrawFlyHud(EditorContext& ctx, float imageX, float imageY, float imageW);
         void DrawCameraPreview(EditorContext& ctx, float imageX, float imageY, float imageW, float imageH);
+        void DrawContextMenu(EditorContext& ctx);
+        // the ray through a screen point of the picture (false, and the camera's forward, when the point is not on it)
+        bool CursorRay(EditorContext& ctx, ImVec2 mouse, DirectX::XMFLOAT3& direction, DirectX::XMFLOAT3* origin = nullptr) const;
         void FinishClickOrBox(EditorContext& ctx, const ImVec2& mouse, float imageX, float imageY, float imageW, float imageH);
 
         ViewportMath::Size m_Size;

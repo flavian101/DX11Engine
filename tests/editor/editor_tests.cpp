@@ -695,7 +695,6 @@ static void TestPickingFollowsTheCamera()
     Camera camera;
     camera.SetProjectionParams(XM_PIDIV4, float(W) / float(H), 0.5f, 1000.0f);
     camera.SetPosition({ 0, 0, 10 });
-    camera.Update(0.0f);
     CHECK(camera.GetForwardVector().z < -0.99f);
 
     XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
@@ -721,7 +720,6 @@ static void TestPickingFollowsTheCamera()
     // looking AWAY from everything picks nothing (the ray used to point backwards and find them)
     camera.SetPosition({ 0, 0, 100 });
     camera.SetRotation({ 0, XM_PI, 0 });                           // turned around: looks toward +Z
-    camera.Update(0.0f);
     CHECK(camera.GetForwardVector().z > 0.99f);
     CHECK(!ScenePicking::Pick(scene, camera, W / 2.0f, H / 2.0f, W, H));
 
@@ -729,7 +727,6 @@ static void TestPickingFollowsTheCamera()
     camera.SetRotation({ 0, 0, 0 });
     camera.SetPosition({ 0, 0, 10 });
     camera.SetAspectRatio(1.0f);                                   // a square panel
-    camera.Update(0.0f);
     view = camera.GetViewMatrix4X4(); proj = camera.GetProjection4X4();
     XMFLOAT2 px;
     CHECK(ViewportMath::ProjectToViewport({ 3, 0, 0 }, view, proj, 500.0f, 500.0f, px));

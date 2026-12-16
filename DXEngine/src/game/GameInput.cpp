@@ -30,6 +30,7 @@ namespace DXEngine
         if (down('A') || down(VK_LEFT))  in.moveX -= 1.0f;
         in.run = down(VK_SHIFT);
         in.jump = down(VK_SPACE);
+        in.crouch = down('C') || down(VK_LCONTROL);
         return in;
     }
 }

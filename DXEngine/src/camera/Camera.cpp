@@ -1,23 +1,15 @@
 #include "dxpch.h"
 #include "camera/Camera.h"
-#include "app/FrameTime.h"
-#include "CameraBehavior.h"
+#include <algorithm>
+#include <cmath>
 
-
-namespace DXEngine {
+namespace DXEngine
+{
+	using namespace DirectX;
 
 	Camera::Camera()
-		: m_Position(-10.0f, 8.0f, 0.0f)
-		, m_Rotation(0.0f, 0.0f, 0.0f)
-		, m_ViewMatrixDirty(true)
-		, m_FieldOfView(DirectX::XM_PIDIV4)//45 
-		, m_AspectRatio((float)16.0f / (float)9.0f)
-		, m_NearPlane(0.5f)
-		, m_FarPlane(1000.0f)
-		, m_PitchLimit(1.5f)
 	{
-		DirectX::XMStoreFloat4x4(&m_ViewMatrix, DirectX::XMMatrixIdentity());
-		DirectX::XMStoreFloat4x4(&m_ProjectionMatrix, DirectX::XMMatrixIdentity());
+		UpdateViewMatrix();
 		UpdateProjectionMatrix();
 	}
 
@@ -30,178 +22,44 @@ namespace DXEngine {
 		UpdateProjectionMatrix();
 	}
 
-	void Camera::Update(float deltatime)
-	{
-		std::vector<CameraContribution> contributions;
-
-		for (auto& behavior : m_Behaviors)
-		{
-			if (behavior->IsActive())
-			{
-				CameraContribution contribution = behavior->GetCameraContribution(*this, deltatime);
-				if (contribution.weight > 0.0f)
-				{
-					contributions.push_back(contribution);
-				}
-			}
-		}
-
-		CameraContribution finalChange = BlendRotationContribution(contributions);
-
-		m_Position.x += finalChange.positionChange.x; 
-		m_Position.y += finalChange.positionChange.y; 
-		m_Position.z += finalChange.positionChange.z; 
-
-		m_Rotation.x += finalChange.rotationChange.x;   // Pitch
-		m_Rotation.y += finalChange.rotationChange.y;   // Yaw
-		m_Rotation.z += finalChange.rotationChange.z;   // Roll
-
-		//clamp pith to prevent over-rotation(looking too far up/down)
-		m_Rotation.x = std::max(-m_PitchLimit, std::min(m_PitchLimit, m_Rotation.x));
-
-
-		// Mark view matrix as needing update
-		m_ViewMatrixDirty = true;
-
-
-		if (m_ViewMatrixDirty)
-		{
-			UpdateViewMatrix();
-			m_ViewMatrixDirty = false;
-		}
-	}
-
-	void Camera::UpdateViewMatrix()
-	{
-		using namespace DirectX;
-
-		DirectX::XMFLOAT3 f_forw= GetForwardVector();
-		DirectX::XMVECTOR forward = DirectX::XMLoadFloat3(&f_forw);
-		DirectX::XMFLOAT3 f_up = GetUpVector();
-		DirectX::XMVECTOR up = DirectX::XMLoadFloat3(&f_up);
-		DirectX::XMVECTOR position = DirectX::XMLoadFloat3(&m_Position);
-
-		//view matrix
-		DirectX::XMMATRIX view = DirectX::XMMatrixLookToLH(position, forward, up);
-		DirectX::XMStoreFloat4x4(&m_ViewMatrix, view);
-		
-	}
-
-	void Camera::UpdateProjectionMatrix()
-	{
-		DirectX::XMMATRIX projection = DirectX::XMMatrixPerspectiveFovLH(m_FieldOfView, m_AspectRatio, m_NearPlane, m_FarPlane);
-		DirectX::XMStoreFloat4x4(&m_ProjectionMatrix, projection);
-	}
-
 	void Camera::SetAspectRatio(float aspect)
 	{
+		if (!(aspect > 0.0f) || !std::isfinite(aspect)) return;      // a minimised window gives 0 / 0
 		m_AspectRatio = aspect;
 		UpdateProjectionMatrix();
 	}
 
-	void Camera::AddBehaviour(std::shared_ptr<CameraBehavior> behavior)
+	void Camera::SetOrthographic(bool orthographic, float height)
 	{
-		m_Behaviors.push_back(behavior);
+		m_Orthographic = orthographic;
+		if (height > 1e-4f && std::isfinite(height)) m_OrthoHeight = height;
+		UpdateProjectionMatrix();
 	}
 
-	void Camera::RemoveBehaviour(std::shared_ptr<CameraBehavior> behavior)
+	XMFLOAT3 Camera::Rotate(float x, float y, float z) const
 	{
-		m_Behaviors.erase(std::remove(m_Behaviors.begin(), m_Behaviors.end(), behavior), m_Behaviors.end());
+		const XMMATRIX r = XMMatrixRotationRollPitchYaw(m_Rotation.x, m_Rotation.y, m_Rotation.z);
+		XMFLOAT3 out;
+		XMStoreFloat3(&out, XMVector3TransformNormal(XMVectorSet(x, y, z, 0.0f), r));
+		return out;
 	}
 
-	const DirectX::XMFLOAT4X4 Camera::GetViewMatrix4X4()
+	XMFLOAT3 Camera::GetForwardVector() const { return Rotate(0.0f, 0.0f, -1.0f); }
+	XMFLOAT3 Camera::GetRightVector() const   { return Rotate(1.0f, 0.0f, 0.0f); }
+	XMFLOAT3 Camera::GetScreenRight() const   { return Rotate(-1.0f, 0.0f, 0.0f); }
+	XMFLOAT3 Camera::GetUpVector() const      { return Rotate(0.0f, 1.0f, 0.0f); }
+
+	void Camera::UpdateViewMatrix()
 	{
-		if (m_ViewMatrixDirty)
-		{
-			UpdateViewMatrix();
-			m_ViewMatrixDirty = false;
-		}
-		return m_ViewMatrix;
+		const XMFLOAT3 f = GetForwardVector(), u = GetUpVector();
+		XMStoreFloat4x4(&m_ViewMatrix, XMMatrixLookToLH(XMLoadFloat3(&m_Position), XMLoadFloat3(&f), XMLoadFloat3(&u)));
 	}
 
-	const DirectX::XMMATRIX Camera::GetViewMatrix() const noexcept
+	void Camera::UpdateProjectionMatrix()
 	{
-		return DirectX::XMLoadFloat4x4(&m_ViewMatrix);
+		const XMMATRIX projection = m_Orthographic
+			? XMMatrixOrthographicLH(m_OrthoHeight * m_AspectRatio, m_OrthoHeight, m_NearPlane, m_FarPlane)
+			: XMMatrixPerspectiveFovLH(m_FieldOfView, m_AspectRatio, m_NearPlane, m_FarPlane);
+		XMStoreFloat4x4(&m_ProjectionMatrix, projection);
 	}
-
-	const DirectX::XMMATRIX Camera::GetProjectionMatrix() const noexcept
-	{
-		return DirectX::XMLoadFloat4x4(&m_ProjectionMatrix);
-	}
-
-	const DirectX::XMVECTOR Camera::GetPositionVector() const noexcept
-	{
-		return DirectX::XMLoadFloat3(&m_Position);
-	}
-
-	DirectX::XMFLOAT3 Camera::GetForwardVector() const
-	{
-		DirectX::XMMATRIX rotationMatrix = DirectX::XMMatrixRotationRollPitchYaw(m_Rotation.x, m_Rotation.y, m_Rotation.z);//pitch, yaw roll
-		DirectX::XMVECTOR forward = DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(0.0f, 0.0f, -1.0f, 0.0f), rotationMatrix);
-		DirectX::XMFLOAT3 result;
-		DirectX::XMStoreFloat3(&result, forward);
-		return result;
-	}
-
-	DirectX::XMFLOAT3 Camera::GetRightVector() const
-	{
-		DirectX::XMMATRIX rotationMatrix = DirectX::XMMatrixRotationRollPitchYaw(m_Rotation.x, m_Rotation.y, m_Rotation.z);
-		DirectX::XMVECTOR right = DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), rotationMatrix);
-
-		DirectX::XMFLOAT3 result;
-		DirectX::XMStoreFloat3(&result, right);
-		return result;
-	}
-
-	DirectX::XMFLOAT3 Camera::GetUpVector() const
-	{
-		DirectX::XMMATRIX rotationMatrix = DirectX::XMMatrixRotationRollPitchYaw(m_Rotation.x, m_Rotation.y, m_Rotation.z);
-		DirectX::XMVECTOR right = DirectX::XMVector3TransformNormal(DirectX::XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), rotationMatrix);
-
-		DirectX::XMFLOAT3 result;
-		DirectX::XMStoreFloat3(&result, right);
-		return result;
-	}
-
-	CameraContribution Camera::BlendRotationContribution(const std::vector<CameraContribution>& contributions)
-	{
-		if (contributions.empty())
-			return CameraContribution();
-
-		CameraContribution blended;
-		float totalWeight = 0.0f;
-		
-		for (const auto& contribution : contributions)
-		{
-			//position
-			blended.positionChange.x += contribution.positionChange.x * contribution.weight;
-			blended.positionChange.y += contribution.positionChange.y * contribution.weight;
-			blended.positionChange.z += contribution.positionChange.z * contribution.weight;
-
-			//rotation
-			blended.rotationChange.x += contribution.rotationChange.x * contribution.weight;
-			blended.rotationChange.y += contribution.rotationChange.y * contribution.weight;
-			blended.rotationChange.z += contribution.rotationChange.z * contribution.weight;
-			totalWeight += contribution.weight;
-		}
-
-		//Normalize by total weight to get Weighted average 
-		if (totalWeight > 0.0f)
-		{
-			blended.positionChange.x /= totalWeight;
-			blended.positionChange.y /= totalWeight;
-			blended.positionChange.z /= totalWeight;
-
-			blended.rotationChange.x /= totalWeight;
-			blended.rotationChange.y /= totalWeight;
-			blended.rotationChange.z /= totalWeight;
-
-			//final blended result has full weight
-			blended.weight = 1.0f;
-
-		}
-
-		return blended;
-	}
-
 }

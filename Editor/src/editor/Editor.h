@@ -23,7 +23,7 @@ namespace DXEngine
     //
     //     Editor editor;                                   // a member of the game's layer
     //     editor.SetScene(&scene);                         // the host owns both; the editor edits them
-    //     editor.SetCamera(cameraController);              // also decides when the camera listens (while it is flown)
+    //     editor.SetCamera(editorCamera);                  // the view it moves (fly, orbit, pan, frame); the host calls UpdateCamera
     //     ...
     //     void MyLayer::OnUIRender() { editor.OnImGui(); }
     //     void MyLayer::OnEvent(Event& e) { if (!editor.OnEvent(e)) camera->OnEvent(e); }
@@ -50,7 +50,7 @@ namespace DXEngine
         // Makes the renderer show the scene's sky and lighting. Once per frame, before the scene is drawn: it is cheap when
         // nothing changed, and bakes only when the SKY changed (a file was opened, undo, play mode, the panel).
         void ApplyEnvironment();
-        void SetCamera(std::shared_ptr<CameraController> camera);
+        void SetCamera(std::shared_ptr<EditorCamera> camera);
         void SetGizmo(std::unique_ptr<IGizmo> gizmo);          // default: ImGuizmo (see GizmoTypes.h); null = no gizmo
 
         // The starting scene: the file last opened or saved (editor_prefs.ini remembers it). True when it was opened; false when there is
@@ -100,11 +100,18 @@ namespace DXEngine
         // Build all the windows for this frame. Call from a Layer's OnUIRender.
         void OnImGui();
 
-        // The mouse wheel changes the fly speed while the camera is being flown. Returns true when it took the event.
+        // The mouse movement of a camera drag, and the wheel while flying (the fly speed). Returns true when it took the event.
         bool OnEvent(Event& e);
 
-        // The camera owns the mouse (middle button held, cursor captured): the moment to let it move. Asked of the window
-        // itself, so it is right even in the frame the button went down.
+        // The host (EditorApp) asks whether a press of button (a VK_ code) starts a camera drag: right = fly (a short click: the
+        // viewport's menu), Alt+right = dolly, middle = pan, Alt+left = orbit (ViewportNavigation). True: the host captures the cursor
+        // until the button is released, then calls EndCameraDrag. The movement arrives through OnEvent.
+        bool BeginCameraDrag(int button, bool alt);
+        void EndCameraDrag();
+        // Once per frame from the host's OnUpdate: the drag's movement and the fly keys -> the camera; a glide (F) goes on.
+        void UpdateCamera(float deltaSeconds);
+
+        // The camera owns the mouse (a camera drag is on).
         bool IsFlying() const;
         // The cursor is over the scene picture / the viewport panel has focus.
         bool IsViewportHovered() const { return m_Ctx.viewportHovered; }
@@ -140,7 +147,8 @@ namespace DXEngine
         void KeepView();
         void LogLine(const std::string& line, bool warning);
         void Notify(const std::string& text);            // a message in the status bar for a few seconds
-        void ApplyCameraMode();
+        void ApplyCameraMode();                          // the camera's aspect: the viewport's, or the window's while playing full-window
+        static double Seconds();
         void SetUiScale(float scale);
         void DrawMainMenu();
         void DrawDockspace();

@@ -291,7 +291,6 @@ static void TestBoxSelect()
     Camera camera;
     camera.SetProjectionParams(XM_PIDIV4, W / H, 0.5f, 1000.0f);
     camera.SetPosition({ 0, 0, 10 });
-    camera.Update(0.0f);
     const XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
 
     auto where = [&](Entity e) { XMFLOAT2 s; ViewportMath::ProjectToViewport(ComputeEntityBounds(e).center, view, proj, W, H, s); return s; };

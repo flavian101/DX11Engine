@@ -35,11 +35,11 @@ public:
         Renderer::Get().SetEnvironment(RenderEnvironment());
         Renderer::Get().SetClearColor(0.0013f, 0.0025f, 0.0066f);
 
-        m_Fly = std::make_shared<CameraController>();
+        m_Fly = std::make_shared<FlyCameraController>();
         m_Fly->SetMoveSpeed(8.0f);
         m_View = std::make_shared<Camera>();
 
-        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Input.Read(); });
+        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
 
         if (!OpenGame())
         {
@@ -54,6 +54,7 @@ public:
 
     void OnUpdate(float dt) override
     {
+        m_FrameInput = m_Input.Read();
         if (!m_Game.Update(m_Scene, dt))                            // gameplay first: it writes components, the systems below derive the rest
             OutputDebugStringA(("Game: a gameplay system failed and the game stopped: " + m_Game.LastError() + "\n").c_str());
         AnimationSystem::Update(m_Scene, dt);
@@ -73,7 +74,8 @@ public:
         }
         else
         {
-            m_Fly->Update(dt);
+            m_Fly->GetCamera()->SetAspectRatio(WindowAspect());       // (the camera is a plain view: the window's shape is the host's to give)
+            m_Fly->Update(m_FrameInput, dt);
             KeepFlyCameraAboveGround();
             camera = m_Fly->GetCamera();
         }
@@ -101,7 +103,6 @@ public:
             return true;
         });
         m_Input.OnEvent(event);
-        if (!SceneCamera::FindPrimary(m_Scene).IsValid()) m_Fly->OnEvent(event);
     }
 
 private:
@@ -204,7 +205,8 @@ private:
     ModelLibrary m_Models;
     ModelImporter m_Importer;
     Assets::ImportLog m_Log;
-    std::shared_ptr<CameraController> m_Fly;                        // when the scene has no primary camera
+    std::shared_ptr<FlyCameraController> m_Fly;                     // when the scene has no primary camera
+    PlayerInput m_FrameInput;                                       // this frame's input (GameInput::Read collects the mouse since the last read)
     std::shared_ptr<Camera> m_View;                                 // the primary camera's view
 };
 

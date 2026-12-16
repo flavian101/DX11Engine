@@ -58,7 +58,6 @@ namespace DXEngine
             float fov = 0.0f, nearPlane = 0.0f, farPlane = 0.0f;
             SaneLens(lens, fov, nearPlane, farPlane);
             camera.SetProjectionParams(fov, camera.GetAspectRatio(), nearPlane, farPlane);
-            camera.UpdateViewMatrix();          // the renderer reads the cached matrix; nothing else updates this camera
         }
 
         bool Apply(Entity entity, Camera& camera)

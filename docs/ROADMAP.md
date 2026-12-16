@@ -906,6 +906,28 @@ cameras, J hierarchy and Inspector. One commit per phase.
     picks the nearest, the selected colour; a point light's circles at its range, a spot's rim at range x tan(outer), a sun's arrows
     along its direction), `editor_ui_tests` (a click on a lamp's or a sun's icon selects it, the spot's shape draws, a selected camera is
     drawn through once a frame and not after, nor with the preview off).
+* **H. Editor camera** (done). Unreal's and Unity's scene-view keys, and an engine camera with no input in it.
+  * `EditorCamera` (editor): the editor view's state and moves. Right drag + W A S D (Q / E down and up, Shift x3, the wheel the
+    speed) flies; Alt + left drag orbits a pivot (the selection's centre, else what is under the cursor); the middle drag pans (what
+    was under the mouse stays under it); Alt + right drag dollies; the wheel zooms 15 % a notch toward what is under the cursor.
+    F glides to frame the selection (0.25 s, ease out). Top / bottom / front / back / right / left are orthographic axis views, as big
+    on screen as the perspective view was; turning the view goes back to perspective, as in Unity. 60 degrees tall by default (the
+    old controller passed 45 as radians, about 58 degrees).
+  * `ViewportNavigation`: which drag a button starts, the mouse movement gathered between frames, and whether a right press was a
+    click (short, still, not flown), which opens the viewport's menu (Frame, Create, View).
+  * `ViewAxisWidget` (top right of the viewport): the world's axes as the camera sees them; a click on an end looks along that axis, a
+    click in the middle, or on the view's name under it, switches perspective and orthographic. Numpad 1 / 3 / 7 (Ctrl: the other
+    side) and 5 do the same. F also frames from the Hierarchy (as Unity's Hierarchy and Unreal's Outliner do).
+  * The toolbar's camera button: speed, field of view, orthographic, and the keys.
+  * `EditorApp` captures the cursor for any camera drag, not only the middle button. Alt alone no longer puts the window in menu mode,
+    and over the viewport the viewport claims Alt, so letting it go after an orbit does not send the keyboard to the menu bar.
+  * Engine: `Camera` is a plain view (position, rotation, perspective or orthographic projection, matrices current after every set).
+    The behaviour / contribution mixer (`CameraBehavior`, `FreeLookBehavior`, `MovementBehavior`, `CameraController`) is gone;
+    Game.exe's fallback fly camera is `FlyCameraController`, which reads `PlayerInput` (C / left Ctrl is down) instead of the keyboard.
+    `Ray` handles an orthographic camera (parallel rays).
+  * Tests: `editor_camera_tests` (the orbit keeps the pivot at its place on screen, the pan keeps the point under the mouse, dolly and
+    wheel in and out exactly, the glide's ease and landing, axis views and ortho zoom, flying and outside moves, the click rule, the
+    game's fly camera), `editor_ui_tests` (F glides, the wheel zooms straight in, Numpad 7 and 5, the right-click menu opens).
 
 ## 5. Verification status
 

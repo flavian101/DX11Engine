@@ -10,6 +10,7 @@ namespace DXEngine
         float moveZ = 0.0f;          // -1 back .. 1 forward
         bool  run = false;
         bool  jump = false;          // held: a character on the ground leaves it
+        bool  crouch = false;        // held (C / Left Ctrl): a fly camera goes down
         float lookX = 0.0f;          // mouse movement this frame, in pixels: right positive
         float lookY = 0.0f;          // down positive
     };

@@ -29,15 +29,18 @@ public:
 	void RequestQuit() { m_Editor.RequestQuit(); }               // asks about unsaved changes, then closes the window
 	bool MayClose() const { return m_Editor.MayClose(); }
 	bool IsPlaying() const { return m_Editor.IsPlaying(); }
+	// a press that moves the editor's camera (right / middle button, Alt + left): EditorApp captures the cursor while it lasts
+	bool BeginCameraDrag(int button, bool alt) { return m_Editor.BeginCameraDrag(button, alt); }
+	void EndCameraDrag() { m_Editor.EndCameraDrag(); }
 
 private:
 	void BuildDefaultScene();
 
-	std::shared_ptr<DXEngine::CameraController> m_CameraController;
+	std::shared_ptr<DXEngine::EditorCamera> m_Camera;
 	DXEngine::Scene  m_Scene;
 	DXEngine::GameInput m_Input;               // keys and mouse for the gameplay, while playing
 	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene (GameSystems::RegisterBuiltIn)
-	DXEngine::Editor m_Editor;                 // edits m_Scene through m_CameraController; runs m_Game while playing
+	DXEngine::Editor m_Editor;                 // edits m_Scene through m_Camera; runs m_Game while playing
 	DXEngine::WorldSystems m_World;            // seams, foliage and water derived from the terrains, once a frame
 	bool m_PlayToggleRequested = false;           // F1 was pressed (RequestPlayToggle): play or stop in the next OnUpdate
 };

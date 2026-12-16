@@ -6,7 +6,7 @@
 
 // The editor application: the engine's Application plus the things only an editor has.
 //   * the ImGui layer (top overlay) and the two Application hooks that put its frame around the panels
-//   * the editor's input policy: middle mouse button = the camera owns the mouse, F1 = play / stop, Escape = close the editor (in
+//   * the editor's input policy: a camera drag (right / middle button, Alt + left) = the camera owns the mouse, F1 = play / stop, Escape = close the editor (in
 //     Select mode with no menu open, and like the X it asks about unsaved changes first; in another mode
 //     Escape goes back to Select)
 // (They used to live in DXEngine::Application itself, which tied the engine library to ImGui; a game built on the
@@ -65,18 +65,23 @@ protected:
 				m_GameMouse = true;
 				return true;
 			}
-			if (m.GetMouseButton() != VK_MBUTTON) return false;
-			if (m_ImGui->WantsMouse())              // the click is on a panel, not on the scene
-				return false;
+			// a camera drag (right: fly, Alt+right: dolly, middle: pan, Alt+left: orbit), over the scene, not over a panel
+			const int button = m.GetMouseButton();
+			if (m_DragButton != 0 || m_GameMouse || m_ImGui->WantsMouse()) return false;
+			const bool alt = DXEngine::Input::HasInstance() && DXEngine::Input::IsKeyPressed(VK_MENU);
+			if (!m_Layer->BeginCameraDrag(button, alt)) return false;
+			m_DragButton = button;
 			GetWindow().CaptureCursor();
 			m_ImGui->SetMouseEnabled(false);        // the camera owns the mouse now: the pointer is re-centred every move,
 			return true;                            // panels must not react to it
 		});
 		dispatcher.Dispatch<DXEngine::MouseButtonReleasedEvent>([this](DXEngine::MouseButtonReleasedEvent& m)
 		{
-			if (m.GetMouseButton() != VK_MBUTTON || m_GameMouse) return false;     // (the game's capture lasts past the button)
+			if (m.GetMouseButton() != m_DragButton || m_DragButton == 0 || m_GameMouse) return false;   // (the game's capture lasts past the button)
+			m_DragButton = 0;
 			GetWindow().ReleaseCursor();
 			m_ImGui->SetMouseEnabled(true);
+			m_Layer->EndCameraDrag();               // a short right click opens the viewport's menu (after the pointer is back)
 			return true;
 		});
 	}
@@ -91,6 +96,7 @@ private:
 	}
 
 	bool m_GameMouse = false;                    // playing, and the game holds the mouse (a left click took it)
+	int  m_DragButton = 0;                       // the button of the camera drag going on (0: none)
 	DXEngine::ImGuiLayer* m_ImGui = nullptr;     // owned by the layer stack
 	EditorLayer* m_Layer = nullptr;              // owned by the layer stack
 };

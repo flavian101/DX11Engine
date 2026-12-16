@@ -6,7 +6,7 @@
 #include "assets/model/ModelLoader.h"
 #include "resources/mesh/Mesh.h"
 #include "camera/Camera.h"
-#include "camera/CameraController.h"
+#include "camera/FlyCameraController.h"
 #include "events/MouseEvent.h"
 #include "events/ApplicationEvent.h"
 #include "events/KeyEvent.h"

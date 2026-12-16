@@ -13,7 +13,7 @@ namespace DXEngine
     //     GameSystems::RegisterBuiltIn(game, [&input] { return input.Read(); });
     //     void OnEvent(Event& e) { input.OnEvent(e); ... }
     //
-    //   W A S D / arrows  move          Shift  run          Space  jump
+    //   W A S D / arrows  move          Shift  run          Space  jump          C / Left Ctrl  crouch
     //   mouse             look, while the cursor is captured (the window sends movement as deltas then)
     //
     // Read collects the mouse movement since the last Read. Keys are read from Input, so nothing is pressed before a window exists.

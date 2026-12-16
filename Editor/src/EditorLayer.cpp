@@ -19,13 +19,11 @@ void EditorLayer::OnAttach()
 {
 	Renderer::Get().SetEnvironment(RenderEnvironment());      // defaults: dim bluish ambient, ACES Filmic tone mapping at EV 0, gamma 2.2, clustered lights
 
-	m_CameraController = std::make_shared<CameraController>();
-	Camera& camera = *m_CameraController->GetCamera();
-	camera.SetPosition({ 0.0f, 14.0f, 45.0f });
-	camera.SetRotation({ -0.22f, 0.0f, 0.0f });          // looks a little down (negative pitch), toward -Z
+	m_Camera = std::make_shared<EditorCamera>();
+	m_Camera->SetPose({ 0.0f, 14.0f, 45.0f }, { -0.22f, 0.0f, 0.0f });   // looks a little down (negative pitch), toward -Z
 
 	m_Editor.SetScene(&m_Scene);
-	m_Editor.SetCamera(m_CameraController);
+	m_Editor.SetCamera(m_Camera);
 	// the engine's own gameplay (characters, rotators, movers): the same systems Game.exe runs
 	GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Input.Read(); });
 	m_Editor.SetGame(&m_Game);
@@ -58,7 +56,7 @@ void EditorLayer::OnUpdate(float dt)
 
 	if (m_Input.IsEnabled() != m_Editor.IsPlaying()) m_Input.SetEnabled(m_Editor.IsPlaying());   // nothing collected while editing
 	m_Editor.Update(dt);                              // gameplay, while playing: it writes components, the systems below derive the rest
-	m_CameraController->Update(dt);                   // (the editor decides when the camera listens: Editor::SetCamera)
+	m_Editor.UpdateCamera(dt);                        // the camera drag (fly, orbit, pan) and a glide
 	AnimationSystem::Update(m_Scene, dt);             // advance animations (before transforms are derived)
 	DXEngine::Environment::DriveCelestialLights(m_Scene);   // time of day -> the sun and moon lights
 	TransformSystem::Update(m_Scene);                 // derive world matrices (only what changed); the renderer does not do it
@@ -81,8 +79,7 @@ void EditorLayer::OnUIRender()
 void EditorLayer::OnEvent(DXEngine::Event& event)
 {
 	if (m_Editor.IsPlaying()) m_Input.OnEvent(event); // the game's mouse look (it only reads; the camera below may also listen)
-	if (!m_Editor.OnEvent(event))                     // the mouse wheel sets the fly speed while flying ...
-		m_CameraController->OnEvent(event);           // ... everything else is the camera's
+	m_Editor.OnEvent(event);                          // a camera drag's mouse movement; the wheel while flying sets the speed
 }
 
 bool EditorLayer::UsesEscape()
