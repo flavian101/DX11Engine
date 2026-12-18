@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "RendererPanel.h"
 #include "EditorTheme.h"
+#include "AssetPicker.h"
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
@@ -137,8 +138,20 @@ namespace DXEngine
                 break;
             case Sky::Image:
             {
-                const std::string path = PlatformDialogs::OpenEnvironmentFile();
-                if (path.empty()) return;
+                // the image it had, else the project's first sky picture, else one chosen on disk (copied into the project)
+                std::string path = next.imagePath;
+                if (path.empty())
+                    if (IAssetSource* assets = AssetPicker::Source())
+                        for (const Assets::AssetEntry& e : assets->Entries())
+                            if (e.kind == Assets::AssetKind::Skybox && !e.isCubeMap) { path = assets->FullPath(e); break; }
+                if (path.empty())
+                {
+                    const std::string picked = PlatformDialogs::OpenEnvironmentFile();
+                    if (picked.empty()) return;
+                    path = picked;
+                    if (IAssetSource* assets = AssetPicker::Source())
+                        if (const std::string copy = assets->CopyIntoProject(picked, "skies"); !copy.empty()) path = copy;
+                }
                 next.sky = Sky::Image;
                 // inside the project: stored relative, so the project folder can move
                 next.imagePath = Environment::StoredPath(path, std::filesystem::current_path().generic_string());
@@ -234,17 +247,24 @@ namespace DXEngine
 
             if (PropertyGrid::Begin("picture"))
             {
-                PropertyGrid::Text(next.sky == Sky::Image ? "Image" : "First face", "%s", file.c_str());
+                if (next.sky == Sky::Image)
+                {
+                    AssetPicker::Options options;
+                    options.kind = AssetPicker::Kind::Environment;
+                    options.importFolder = "skies";
+                    options.allowClear = false;
+                    options.tooltip = "An equirectangular picture of the sky: .hdr or .exr light the scene best.";
+                    std::string chosen = next.imagePath;
+                    if (AssetPicker::Row("Image", chosen, options))
+                        next.imagePath = Environment::StoredPath(chosen, std::filesystem::current_path().generic_string());
+                }
+                else
+                    PropertyGrid::Text("First face", "%s", file.c_str());
                 AngleRow("Rotation", next.skyRotation, -180.0f, 180.0f);
                 PropertyGrid::Color3("Tint", &next.skyTint.x);
                 if (!hdr)       // an HDR picture has its own range: the boost does nothing to it
                     SliderRow("Highlight boost", next.ldrHighlightBoost, 1.0f, 32.0f, "%.1f", "Raises near white, so an 8-bit picture can light like a sky.");
                 PropertyGrid::End();
-            }
-            if (next.sky == Sky::Image && ImGui::Button("Load another image...", ImVec2(-FLT_MIN, 0.0f)))
-            {
-                const std::string path = PlatformDialogs::OpenEnvironmentFile();
-                if (!path.empty()) next.imagePath = Environment::StoredPath(path, std::filesystem::current_path().generic_string());
             }
         }
 

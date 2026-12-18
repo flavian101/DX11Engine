@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/modes/LandscapeMode.h"
 #include "assets/AssetNames.h"
+#include "editor/AssetPicker.h"
 #include "editor/EditorTheme.h"
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
@@ -64,28 +65,23 @@ namespace DXEngine
             return ImageLoader::LoadForSlot(*device, path, slot);
         }
 
-        // Browse / Replace / Clear for one image of a layer. True when it changed something. The image is decoded FOR the shader slot it
-        // goes to (colours as sRGB, normal maps linear).
+        // One image of a layer, chosen from the project (AssetPicker: the list, a drop from the Content Browser, or a file copied in).
+        // True when it changed something. The image is decoded FOR the shader slot it goes to (colours as sRGB, normal maps linear).
         bool LayerTextureRow(const EditorContext& ctx, std::shared_ptr<RHI::ITexture>& image, TextureSlot slot, const char* label)
         {
-            bool changed = false;
-            PropertyGrid::Label(label);
-            ImGui::PushID(static_cast<int>(slot));
-            const bool bound = image != nullptr;
-            if (ImGui::Button(bound ? "Replace..." : "Browse..."))
-            {
-                const std::string path = PlatformDialogs::OpenImageFile();
-                if (!path.empty())
-                    if (const auto& device = ctx.device)
-                        if (auto texture = ImageLoader::LoadForSlot(*device, path, slot)) { image = std::move(texture); changed = true; }
-            }
-            if (bound)
-            {
-                PropertyGrid::SameLineIfFits("Clear");
-                if (ImGui::Button("Clear")) { image.reset(); changed = true; }
-            }
-            ImGui::PopID();
-            return changed;
+            std::string path = image ? image->GetDebugName() : std::string();
+            AssetPicker::Options options;
+            options.kind = AssetPicker::Kind::Texture;
+            options.importFolder = "textures/terrain";
+            options.preview = image && image->GetNativeHandle() ? static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(image->GetNativeHandle())) : 0;
+            if (!AssetPicker::Row(label, path, options)) return false;
+            if (path.empty()) { image.reset(); return true; }
+            if (!ctx.device) return false;
+            std::error_code ec;
+            auto texture = ImageLoader::LoadForSlot(*ctx.device, AssetNames::FromStoredPath(path, std::filesystem::current_path(ec).generic_string()), slot);
+            if (!texture) return false;                                  // (the loader logged why)
+            image = std::move(texture);
+            return true;
         }
 
         // The selected layer's rule: where the ground itself asks for this layer. True when something changed.

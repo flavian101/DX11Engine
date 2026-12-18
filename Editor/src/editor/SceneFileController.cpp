@@ -5,6 +5,7 @@
 #include "scene/TransformSystem.h"
 #include <set>
 #include "imgui.h"
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -78,11 +79,50 @@ namespace DXEngine
 
     bool SceneFileController::SaveAs(EditorContext& ctx)
     {
-        if (!ctx.scene || !m_Hooks.pickSavePath) return false;
-        const std::string suggested = m_Path.empty() ? std::string("scene") + SceneIO::kExtension : m_Path;
-        const std::string chosen = m_Hooks.pickSavePath(suggested);
-        if (chosen.empty()) return false;                   // cancelled: nothing happened
-        return WriteTo(ctx, SceneIO::WithSceneExtension(chosen));
+        if (!ctx.scene) return false;
+        if (m_Hooks.pickSavePath)
+        {
+            const std::string suggested = m_Path.empty() ? std::string("scene") + SceneIO::kExtension : m_Path;
+            const std::string chosen = m_Hooks.pickSavePath(suggested);
+            if (chosen.empty()) return false;               // cancelled: nothing happened
+            return WriteTo(ctx, SceneIO::WithSceneExtension(chosen));
+        }
+        if (!m_Hooks.askSavePath || m_AskingName) return false;
+        m_AskingName = true;
+        EditorContext* context = &ctx;                      // (the editor's: it outlives any dialog)
+        m_Hooks.askSavePath(m_Path, [this, context](const std::string& path) { FinishSaveAs(*context, path); });
+        return false;                                       // not saved yet: FinishSaveAs does it
+    }
+
+    void SceneFileController::FinishSaveAs(EditorContext& ctx, const std::string& path)
+    {
+        if (!m_AskingName) return;
+        m_AskingName = false;
+        const Action after = m_AfterSave;
+        m_AfterSave = Action::None;
+        if (!path.empty() && WriteTo(ctx, SceneIO::WithSceneExtension(path)))
+        {
+            if (after != Action::None) Proceed(ctx, after);  // the New / Open / Quit that asked for the save
+            return;
+        }
+        m_RequestedPath.clear();                            // cancelled or failed: stay where we are
+    }
+
+    void SceneFileController::FileMoved(const std::string& from, const std::string& to)
+    {
+        if (m_Path.empty() || from.empty() || to.empty()) return;
+        const auto same = [](const std::string& a, const std::string& b)
+        {
+            std::error_code ec;
+            const std::filesystem::path pa = std::filesystem::absolute(a, ec).lexically_normal(), pb = std::filesystem::absolute(b, ec).lexically_normal();
+            std::string sa = pa.generic_string(), sb = pb.generic_string();
+            for (char& c : sa) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            for (char& c : sb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return sa == sb;
+        };
+        if (!same(m_Path, from)) return;
+        m_Path = to;
+        PathChanged();
     }
 
     void SceneFileController::Proceed(EditorContext& ctx, Action action)
@@ -230,8 +270,17 @@ namespace DXEngine
         switch (choice)
         {
         case Choice::Save:
-            if (Save(ctx)) Proceed(ctx, action);
-            else m_Pending = Action::None;                 // cancelled or failed: stay where we are
+            m_Pending = Action::None;
+            if (!m_Path.empty() || m_Hooks.pickSavePath)
+            {
+                if (Save(ctx)) Proceed(ctx, action);
+            }
+            else
+            {
+                m_AfterSave = action;                        // the name is asked for first: go on once it is saved (FinishSaveAs)
+                SaveAs(ctx);
+                if (!m_AskingName && m_AfterSave == action) m_AfterSave = Action::None;    // it could not even ask
+            }
             break;
         case Choice::DontSave:
             Proceed(ctx, action);
@@ -240,6 +289,7 @@ namespace DXEngine
             m_Pending = Action::None;
             break;
         }
-        if (m_Pending == Action::None) m_RequestedPath.clear();     // an answer that did not go on: a requested file is forgotten
+        if (m_Pending == Action::None && m_AfterSave == Action::None)
+            m_RequestedPath.clear();                       // an answer that did not go on: a requested file is forgotten
     }
 }

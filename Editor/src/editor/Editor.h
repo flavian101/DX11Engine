@@ -9,6 +9,7 @@
 #include "ConsolePanel.h"
 #include "HierarchyPanel.h"
 #include "SceneFileController.h"
+#include "SceneBrowser.h"
 #include "InspectorPanel.h"
 #include "RendererPanel.h"
 #include "modes/EditorModes.h"
@@ -172,6 +173,7 @@ namespace DXEngine
         AssetsPanel    m_Assets;
         ConsolePanel   m_Console;
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)
+        SceneBrowser   m_SceneBrowser;                      // the project's scenes: the Scenes window, the Save Scene and Open Scene dialogs
         UndoHistory    m_History;
         bool           m_ShaderWatchStarted = false;
         bool           m_HistoryStarted = false;     // false = the next UI frame starts a new history (first frame, after New / Open)
@@ -202,6 +204,7 @@ namespace DXEngine
         int   m_FocusInspector = 0;          // frames until the Inspector is brought to the front of a new layout
         EnvironmentSync m_EnvironmentSync;
         bool  m_ShowAssets    = true;
+        bool  m_ShowScenes    = true;       // View > Scenes
         bool  m_ShowConsole   = true;       // the engine's Log, filtered (View > Console)
         bool  m_ShowShortcuts = false;
         bool  m_ResetLayout   = false;

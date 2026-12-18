@@ -269,6 +269,9 @@ namespace DXEngine
         {
             ctx.openViewportMenu = false;
             ImGui::OpenPopup("##viewportmenu");
+            // at the click: the cursor was captured for the camera, so ImGui's own idea of the mouse may be stale
+            if (ctx.viewportMenuAt.x >= 0.0f && ctx.viewportMenuAt.y >= 0.0f)
+                ImGui::SetNextWindowPos(ImVec2(ctx.viewportMenuAt.x, ctx.viewportMenuAt.y), ImGuiCond_Appearing);
         }
         if (ImGui::BeginPopup("##viewportmenu"))
         {

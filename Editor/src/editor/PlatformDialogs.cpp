@@ -259,6 +259,19 @@ namespace DXEngine::PlatformDialogs
         return Narrow(file.data());
     }
 
+    bool MoveToRecycleBin(const std::string& path)
+    {
+        if (path.empty()) return false;
+        std::wstring wide = std::filesystem::absolute(std::filesystem::path(Widen(path))).make_preferred().wstring();
+        if (GetFileAttributesW(wide.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+        wide.push_back(L'\0');                                  // SHFileOperation takes a list ending in two NULs
+        SHFILEOPSTRUCTW op{};
+        op.wFunc = FO_DELETE;
+        op.pFrom = wide.c_str();
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+        return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+    }
+
     void RevealInFileBrowser(const std::string& path)
     {
         if (path.empty()) return;

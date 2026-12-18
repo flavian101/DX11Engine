@@ -1,5 +1,6 @@
 #pragma once
 #include "ThumbnailCache.h"
+#include "AssetPicker.h"
 #include "ModelImportSettingsEditor.h"
 #include "assets/AssetCatalog.h"
 #include "assets/AssetIndex.h"
@@ -36,7 +37,7 @@ namespace DXEngine
     //   * Pictures: textures and skyboxes are decoded in the background and kept on disk (ThumbnailCache); a model's picture is drawn
     //     by the engine's renderer (ModelThumbnailRenderer) as soon as the model is imported, and kept on disk too. "Generate
     //     previews" imports the models that have none, one per frame, and unloads them again.
-    //   * Double click: a model is added to the scene (imported first if needed), a cube-map skybox becomes the scene's sky, a
+    //   * Double click: a model is added to the scene (imported first if needed), a skybox (six faces or one HDRI) becomes the scene's sky, a
     //     scene is opened, a texture shows its details. Drag a model onto the viewport to add it there.
     //   * The import log is no longer a section of the window: its last line sits in the status strip, a click opens the log.
     //
@@ -49,7 +50,7 @@ namespace DXEngine
     // Sources: everything shown comes from the LOCAL assets folder today. The left column already lists "Poly Haven" as a source that
     // is not available yet; a remote source will fill the same grid (ItemVisual) from its own listing.
     // ==================================================================
-    class AssetsPanel
+    class AssetsPanel : public IAssetSource
     {
     public:
         using FilePicker = std::function<std::string()>;
@@ -60,6 +61,8 @@ namespace DXEngine
         // Drag and drop: the payload is the model's path as a NUL-terminated string (at most kPayloadSize bytes). The viewport accepts it.
         static constexpr const char* kModelPayload = "DX_ASSET_MODEL";
         static constexpr size_t      kPayloadSize  = 520;
+        // Any other asset (a texture, a sky, a foliage asset ...), the same way: AssetPicker fields accept it.
+        static constexpr const char* kFilePayload  = "DX_ASSET_FILE";
 
         AssetsPanel();
         ~AssetsPanel();
@@ -87,7 +90,7 @@ namespace DXEngine
         void SetSearch(const std::string& text);
         void SelectPath(const std::string& path) { m_Selected = path; }            // an asset's path relative to the assets folder
         const std::string& SelectedPath() const { return m_Selected; }
-        // A double click: a model is imported and added to the scene, a cube-map skybox becomes the sky, a scene is opened.
+        // A double click: a model is imported and added to the scene, a skybox becomes the sky, a scene is opened.
         // False when there is no such asset.
         bool Activate(EditorContext& ctx, const std::string& path);
         // What the content area listed when it was last drawn.
@@ -97,6 +100,15 @@ namespace DXEngine
 
         void Update(EditorContext& ctx);
         void OnImGui(EditorContext& ctx, bool* open = nullptr);
+
+        // ---- IAssetSource: what the asset pickers list (see AssetPicker.h)
+        const std::vector<Assets::AssetEntry>& Entries() override;
+        std::string FullPath(const Assets::AssetEntry& entry) const override { return FullPath(entry.path); }
+        ThumbnailCache::Thumb Thumbnail(const Assets::AssetEntry& entry) override;
+        std::string CopyIntoProject(const std::string& source, const std::string& folder) override;
+        void Reveal(const std::string& fullPath) override;
+        // Reveal asked for the window: the editor shows it (true once per request).
+        bool TakeShowRequest() { const bool r = m_ShowRequested; m_ShowRequested = false; return r; }
 
     private:
         struct Request { std::string path; bool addToScene = false; bool reload = false; bool previewOnly = false; int framesWaited = 0; };
@@ -145,6 +157,9 @@ namespace DXEngine
         unsigned                       m_Generation = 0;        // counts rescans
         bool                           m_Scanned = false;
         bool                           m_RescanPending = false; // asked for while drawing: done at the start of the next OnImGui
+        bool                           m_ShowRequested = false; // Reveal: the editor makes the window visible
+        bool                           m_FocusRequested = false;// Reveal: the window comes to the front once
+        double                         m_LastScan = 0.0;        // ImGui time of the last scan (pickers rescan now and then)
 
         // ---- where the user is
         std::string                    m_Current;               // the folder shown ("" = the assets folder)

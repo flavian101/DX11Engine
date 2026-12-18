@@ -25,6 +25,9 @@ namespace DXEngine
         {
             std::function<std::string()> pickOpenPath;                          // "" = the user cancelled
             std::function<std::string(const std::string& suggested)> pickSavePath;
+            // Save As without blocking (the editor's own dialog, which saves inside the project): used when pickSavePath is not set.
+            // 'done' is called later with the chosen path, or with "" when the user cancelled. 'suggested' is the scene's file ("" = never saved).
+            std::function<void(const std::string& suggested, std::function<void(const std::string& path)> done)> askSavePath;
             std::function<std::unique_ptr<IAssetBridge>()> makeBridge;
             std::function<void(const std::string& line, bool warning)> log;     // the Assets panel's log
             // The scene's file changed: saved to a path, opened from one ("" = New: no file). The editor remembers it as the
@@ -52,8 +55,14 @@ namespace DXEngine
         void OpenPath(EditorContext& ctx, const std::string& path);
         // Closing the editor (Escape, the window's X, File > Exit): asks first when the scene has unsaved changes, then calls Hooks::quit.
         void Quit(EditorContext& ctx);
-        bool Save(EditorContext& ctx);       // no file yet: Save As. False when it did not save (cancelled, failed)
+        // No file yet: Save As. False when it did not save (cancelled, failed, or the name is being asked for: see IsAskingForName).
+        bool Save(EditorContext& ctx);
         bool SaveAs(EditorContext& ctx);
+        // Save As is waiting for askSavePath's answer (what was asked for before it, a New / Open / Quit, goes on once it is saved).
+        bool IsAskingForName() const { return m_AskingName; }
+
+        // The scene's file was renamed or moved on disk by the editor (the scene browser): the scene now lives at 'to'.
+        void FileMoved(const std::string& from, const std::string& to);
 
         // Draws the "unsaved changes" modal while one is pending. Call every frame, anywhere inside the editor's ImGui frame.
         void OnImGui(EditorContext& ctx);
@@ -77,6 +86,7 @@ namespace DXEngine
         void Replaced() const { if (m_Hooks.sceneReplaced) m_Hooks.sceneReplaced(); }
         void Report(const std::string& line, bool warning) const { if (m_Hooks.log) m_Hooks.log(line, warning); }
         std::string CurrentText(EditorContext& ctx);
+        void FinishSaveAs(EditorContext& ctx, const std::string& path);
 
         Hooks m_Hooks;
         std::string m_Path;
@@ -88,5 +98,7 @@ namespace DXEngine
         bool m_OpenedWithProblems = false;
         Action m_Pending = Action::None;
         bool m_OpenPopup = false;
+        bool m_AskingName = false;           // askSavePath was called and has not answered yet
+        Action m_AfterSave = Action::None;   // what goes on once that save is done
     };
 }

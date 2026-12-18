@@ -1,9 +1,11 @@
 #include "dxpch.h"
 #include "editor/modes/FoliageMode.h"
+#include "editor/AssetPicker.h"
 #include "editor/EditorTheme.h"
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
 #include "editor/inspector/MaterialEditor.h"
+#include "assets/AssetCatalog.h"
 #include "assets/AssetNames.h"
 #include "assets/model/ModelAsset.h"
 #include "core/Log.h"
@@ -16,6 +18,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -123,12 +126,6 @@ namespace DXEngine
         const FoliageComponent& f = selected.Get<FoliageComponent>();
         const FoliageType& type = f.types[index];
         const std::string current = type.model;
-        const std::string shown = current.empty() ? "Built in (" + type.shape + ")" : current.substr(current.find_last_of("/\\") + 1);
-        PropertyGrid::Label("Model");
-        ImGui::TextUnformatted(shown.c_str());
-        if (const FoliageModel* own = index < f.runtime.models.size() ? f.runtime.models[index].get() : nullptr)
-            ImGui::TextDisabled(own->fitted == 1.0f ? "%.2f m tall at 1 x" : "%.2f m tall at 1 x (resized to fit)", own->height);
-
         const std::string name = type.name;
         const auto use = [&](const std::string& path, const ModelAsset* asset)
         {
@@ -142,25 +139,31 @@ namespace DXEngine
             if (any) ctx.MarkEdited();
             return any;
         };
+
+        // the model: one of the project's (the list, or a drop from the Content Browser), or any file; empty = the built-in shape
         bool changed = false;
-        PropertyGrid::Label("");
-        if (ImGui::Button("Use my model...") && ctx.loadModel)
+        std::string path = current;
+        AssetPicker::Options options;
+        options.kind = AssetPicker::Kind::Model;
+        options.allowClear = !current.empty();
+        const std::string builtIn = "Built in (" + type.shape + ")";
+        options.emptyText = builtIn.c_str();
+        options.tooltip = "Any model the engine imports (glTF, FBX, OBJ ...). Set its size with Smallest and Biggest. Clear it for the built-in shape.";
+        if (AssetPicker::Row("Model", path, options) && ctx.loadModel)
         {
-            const std::string picked = PlatformDialogs::OpenModelFile();
-            if (!picked.empty())
+            if (path.empty()) { changed = use(std::string(), nullptr); m_ModelProblem = nullptr; }
+            else
             {
-                const std::string path = AssetNames::ToStoredPath(picked, ctx.projectRoot);
                 const std::shared_ptr<ModelAsset> asset = ctx.loadModel(path);
                 changed = asset && use(path, asset.get());
                 m_ModelProblem = changed ? nullptr : !asset ? "That file could not be imported (the Console says why)."
                                                             : "That model has nothing to scatter: it needs a mesh that is not animated.";
             }
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any model the engine imports (glTF, FBX, OBJ ...). Set its size with Smallest and Biggest.");
-        if (!current.empty())
+        if (const FoliageModel* own = index < f.runtime.models.size() ? f.runtime.models[index].get() : nullptr)
         {
-            PropertyGrid::SameLineIfFits("Built in");
-            if (ImGui::Button("Built in")) { changed |= use(std::string(), nullptr); m_ModelProblem = nullptr; }
+            PropertyGrid::Label("");
+            ImGui::TextDisabled(own->fitted == 1.0f ? "%.2f m tall at 1 x" : "%.2f m tall at 1 x (resized to fit)", own->height);
         }
         return changed;
     }
@@ -182,15 +185,16 @@ namespace DXEngine
                 if (ImGui::MenuItem(label.c_str())) added = TerrainEditing::AddFoliageType(terrain, FoliageTypes::Builtin(shape));
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("From a model...", nullptr, false, ctx.loadModel != nullptr))
+            if (ImGui::BeginMenu("From a model", ctx.loadModel != nullptr))
             {
-                const std::string picked = PlatformDialogs::OpenModelFile();
-                if (!picked.empty())
+                AssetPicker::Options options;
+                options.kind = AssetPicker::Kind::Model;
+                std::string path;
+                if (AssetPicker::MenuItems(options, path))
                 {
-                    const std::string path = AssetNames::ToStoredPath(picked, ctx.projectRoot);
                     const std::shared_ptr<ModelAsset> asset = ctx.loadModel(path);
                     FoliageType type = FoliageTypes::Builtin("bush");
-                    type.name = std::filesystem::path(picked).stem().string();
+                    type.name = Assets::FileStem(path);
                     added = asset ? TerrainEditing::AddFoliageType(terrain, type) : -1;
                     if (added >= 0 && !TerrainEditing::SetFoliageModel(terrain, static_cast<uint32_t>(added), path, asset.get()))
                     {
@@ -201,11 +205,16 @@ namespace DXEngine
                     else if (!asset) m_ModelProblem = "That file could not be imported (the Console says why).";
                     else m_ModelProblem = nullptr;
                 }
+                ImGui::EndMenu();
             }
-            if (ImGui::MenuItem("From a foliage asset...", nullptr, false, ctx.makeBridge != nullptr))
+            if (ImGui::BeginMenu("From a foliage asset", ctx.makeBridge != nullptr))
             {
-                const std::string picked = PlatformDialogs::OpenFoliageFile();
-                if (!picked.empty()) added = AddFromAsset(ctx, terrain, AssetNames::ToStoredPath(picked, ctx.projectRoot));
+                AssetPicker::Options options;
+                options.kind = AssetPicker::Kind::Foliage;
+                options.importFolder = "foliage";
+                std::string path;
+                if (AssetPicker::MenuItems(options, path)) added = AddFromAsset(ctx, terrain, path);
+                ImGui::EndMenu();
             }
             ImGui::EndPopup();
         }
@@ -416,18 +425,23 @@ namespace DXEngine
             PropertyGrid::Label("");
             if (ImGui::Button("Save as asset..."))
             {
+                // straight into the project's assets/foliage, named after the type (no file dialog: it is an asset of the project, as in
+                // Unreal's "Create asset"; the Content Browser renames and moves it)
                 const std::filesystem::path folder = std::filesystem::path(ctx.projectRoot) / "assets" / "foliage";
                 std::error_code ec;
-                std::filesystem::create_directories(folder, ec);            // (so the dialog opens there)
-                const std::string picked = PlatformDialogs::SaveFoliageFile((folder / (type.name + FoliageAsset::kExtension)).generic_string());
-                if (picked.empty()) return false;
-                const std::string stored = AssetNames::ToStoredPath(picked, ctx.projectRoot);
+                std::filesystem::create_directories(folder, ec);
+                std::string base = type.name.empty() ? std::string("Foliage") : type.name;
+                for (char& c : base) if (std::strchr("<>:\"/\\|?*", c) || static_cast<unsigned char>(c) < 32) c = '_';
+                std::filesystem::path file = folder / (base + FoliageAsset::kExtension);
+                for (int n = 2; std::filesystem::exists(file, ec) && n < 1000; ++n)
+                    file = folder / (base + " " + std::to_string(n) + FoliageAsset::kExtension);
+                const std::string stored = AssetNames::ToStoredPath(file.generic_string(), ctx.projectRoot);
                 if (!WriteAsset(ctx, type, stored)) return false;
                 type.asset = stored;
                 ctx.MarkEdited();
                 return true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Use this type on other terrains and in other scenes, and change it in one place.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Saves it to assets/foliage in the project: use this type on other terrains and in other scenes,\nand change it in one place.");
             return false;
         }
         const size_t slash = type.asset.find_last_of('/');

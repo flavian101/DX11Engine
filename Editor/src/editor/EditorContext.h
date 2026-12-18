@@ -34,6 +34,7 @@ namespace DXEngine
         std::shared_ptr<EditorCamera> camera;    // the editor's view (fly, orbit, pan, frame, axis views)
         ViewportNavigation navigation;           // the camera drag going on (the host captures the cursor for it)
         bool openViewportMenu = false;           // a right click on the viewport: its context menu opens next frame
+        DirectX::XMFLOAT2 viewportMenuAt{ -1.0f, -1.0f };   // where (window pixels; negative: wherever ImGui last saw the mouse)
         CameraPilot pilot;                       // the viewport looking through an entity that moves with the view (Pilot / Eject)
 
         // the models imported in this session (the Assets panel fills it; Add component > Mesh renderer reads it)

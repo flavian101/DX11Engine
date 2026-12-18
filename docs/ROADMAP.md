@@ -981,6 +981,25 @@ cameras, J hierarchy and Inspector. One commit per phase.
     editor flags, picking filters, an editor view leaving hidden meshes and lights out, copy / paste / reset, several selected),
     `editor_ui_tests` (before / after / into drops, the eye and the lock on any row, type filters and inherited marks).
 
+* **K. Scenes and assets belong to the project** (done; **tested without a screen, not yet tried by hand**). Unreal's levels and
+  Content Browser asset fields; Unity's scenes and object fields.
+  * Saving: Save As (and the first Save of a new scene) asks for a name and a folder INSIDE the project in the editor's own dialog
+    (`SceneBrowser`, assets/scenes by default; "Elsewhere..." keeps the system dialog). `SceneFileController::Hooks::askSavePath` is
+    the asynchronous form: whatever waited for the save (New, Open, Quit) goes on once it is saved. Ctrl+O and File > Open Scene show
+    the project's scenes in a dialog that filters as you type.
+  * The **Scenes** window (View > Scenes, under the Hierarchy): every scene of the project (`ProjectScenes`: assets/ and the project
+    folder itself), the open one marked; New / Save / Save As; Open, Rename (the open scene follows: `FileMoved`), Duplicate, Show in
+    the Content Browser or Explorer, Delete (to the Recycle Bin; not the open scene).
+  * Asset fields (`AssetPicker`): a texture of a material or a terrain layer, a foliage model, a heightmap and the sky's HDR image are
+    chosen from the project's assets (a list with pictures and a search box), dropped from the Content Browser, or imported from disk,
+    which copies the file into the project first, so a scene never names a file outside it. Models are read where they are. The
+    Content Browser is the `IAssetSource` (its scan and thumbnails). "Add type" lists the project's models and foliage assets;
+    "Save as asset" writes assets/foliage/<name>.dxfoliage without a dialog. A single HDRI in the Content Browser can be the sky now.
+  * The viewport's right-click menu opens where the click was: the cursor is parked in the window's centre during a camera drag,
+    and ImGui was told only after the next mouse move.
+  * Tests: `project_scenes_tests` (listing, folders, names, rename, duplicate), `editor_ui_tests` (the name asked in the editor
+    and what waits for it, the Save Scene and Open Scene dialogs in real frames, the asset field).
+
 ## 5. Verification status
 
 * GPU-free logic has tests (`tests`, build with `-DDXENGINE_BUILD_TESTS=ON`, run with `ctest`): scene, render

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/EditorTheme.h"
+#include "editor/AssetPicker.h"
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
 #include "editor/modes/EditorModes.h"
@@ -136,17 +137,14 @@ namespace DXEngine
                     }
                     else if (fromPicture)
                     {
-                        PropertyGrid::Label("File", "A 16-bit PNG or a raw .r16 / .raw (little endian, square). 8-bit pictures work but give 256 steps: visible terraces.");
-                        ImGui::PushID("heightmapfile");
-                        if (ImGui::Button("Choose...", ImVec2(-FLT_MIN, 0)))
-                        {
-                            const std::string picked = PlatformDialogs::OpenHeightmapFile();
-                            if (!picked.empty()) draft.heightmap = AssetNames::ToStoredPath(picked, ctx.projectRoot);
-                        }
-                        ImGui::PopID();
-                        PropertyGrid::Label("");
-                        if (draft.heightmap.empty()) ImGui::TextDisabled("no file chosen");
-                        else                         ImGui::TextWrapped("%s", draft.heightmap.c_str());
+                        AssetPicker::Options options;
+                        options.kind = AssetPicker::Kind::Heightmap;
+                        options.importFolder = "heightmaps";
+                        options.allowClear = false;
+                        options.emptyText = "no file chosen";
+                        options.tooltip = "A 16-bit PNG or a raw .r16 / .raw (little endian, square). 8-bit pictures work but give 256 steps: visible terraces.";
+                        std::string file = draft.heightmap;
+                        if (AssetPicker::Row("File", file, options)) draft.heightmap = file;
 
                         PropertyGrid::Float("Black is", draft.baseHeight, 0.1f, -10000.0f, 10000.0f, "%.1f m");
                         PropertyGrid::Float("White is", draft.heightScale, 0.1f, 0.0f, 10000.0f, "%.1f m above black");

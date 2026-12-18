@@ -16,6 +16,8 @@
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "editor/SceneFileController.h"
+#include "editor/SceneBrowser.h"
+#include "editor/AssetPicker.h"
 #include "editor/SceneIO.h"
 #include "assets/EngineAssetBridge.h"
 #include "editor/EditorTheme.h"
@@ -718,6 +720,172 @@ static void TestSceneFileQuit()
     files.Quit(ctx);
     files.AnswerPending(ctx, SceneFileController::Choice::Save);
     CHECK(env.quits == 3 && !files.HasPending());
+}
+
+// Save As without the system dialog: the editor asks for the name itself (SceneBrowser), later. Whatever was waiting for the save (New,
+// Open, Quit) goes on once it is saved, and nothing happens when the question is cancelled.
+static void TestSceneFileAsksForTheNameInTheEditor()
+{
+    UiEnv ui;
+    EditorTheme::Apply(1.0f);
+    FileEnv env;
+    std::function<void(const std::string&)> answer;      // the dialog's answer, given by the test when it likes
+    int asked = 0;
+    std::string suggested = "?";
+    {
+        SceneFileController::Hooks hooks;
+        hooks.pickOpenPath = [&env] { ++env.openDialogs; return env.openAnswer; };
+        hooks.askSavePath = [&](const std::string& current, std::function<void(const std::string&)> done) { ++asked; suggested = current; answer = std::move(done); };
+        hooks.makeBridge = [&env]() -> std::unique_ptr<IAssetBridge> { return std::make_unique<EngineAssetBridge>(nullptr, env.models, env.importer, env.bridgeLog, env.dir); };
+        hooks.log = [&env](const std::string& line, bool warning) { env.lines.push_back((warning ? "! " : "  ") + line); };
+        hooks.quit = [&env] { ++env.quits; };
+        env.controller = std::make_unique<SceneFileController>(std::move(hooks));
+    }
+    SceneFileController& files = *env.controller;
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    scene.CreateEntity("a");
+
+    // Save with no file: asks, saves nothing yet
+    CHECK(!files.Save(ctx) && asked == 1 && suggested.empty() && files.IsAskingForName() && files.Path().empty());
+    CHECK(!files.SaveAs(ctx) && asked == 1);                                 // one question at a time
+    answer(env.dir + "/assets/scenes/First");                                // the extension is added
+    CHECK(!files.IsAskingForName() && files.Path() == env.dir + "/assets/scenes/First.dxscene" && std::filesystem::is_regular_file(files.Path()));
+
+    // cancelled: nothing changes
+    CHECK(!files.SaveAs(ctx) && asked == 2 && suggested == env.dir + "/assets/scenes/First.dxscene");
+    answer(std::string());
+    CHECK(!files.IsAskingForName() && files.Path() == env.dir + "/assets/scenes/First.dxscene");
+
+    // a new scene, edited, then Quit -> Save: the name is asked, and the editor closes only once it is saved
+    files.New(ctx);
+    scene.CreateEntity("b");
+    files.Quit(ctx);
+    files.AnswerPending(ctx, SceneFileController::Choice::Save);
+    CHECK(asked == 3 && files.IsAskingForName() && env.quits == 0 && !files.HasPending());
+    answer(env.dir + "/assets/scenes/Second.dxscene");
+    CHECK(env.quits == 1 && files.Path() == env.dir + "/assets/scenes/Second.dxscene" && !files.IsModified(ctx));
+
+    // Open a chosen file -> Save -> cancelled name: still the edited scene, and the chosen file is forgotten
+    files.New(ctx);
+    scene.CreateEntity("c");
+    files.OpenPath(ctx, env.dir + "/assets/scenes/First.dxscene");
+    files.AnswerPending(ctx, SceneFileController::Choice::Save);
+    CHECK(asked == 4 && files.IsAskingForName());
+    answer(std::string());
+    CHECK(scene.EntityCount() == 1 && files.Path().empty() && env.openDialogs == 0);
+    // ... and again, named this time: saved, then the chosen file opens
+    files.OpenPath(ctx, env.dir + "/assets/scenes/First.dxscene");
+    files.AnswerPending(ctx, SceneFileController::Choice::Save);
+    answer(env.dir + "/assets/scenes/Third.dxscene");
+    CHECK(std::filesystem::is_regular_file(env.dir + "/assets/scenes/Third.dxscene") && files.Path() == env.dir + "/assets/scenes/First.dxscene" && env.openDialogs == 0);
+
+    // the open scene's file renamed by the scene browser: Save writes the new name
+    std::filesystem::rename(env.dir + "/assets/scenes/First.dxscene", env.dir + "/assets/scenes/Renamed.dxscene");
+    files.FileMoved(env.dir + "/assets/scenes/First.dxscene", env.dir + "/assets/scenes/Renamed.dxscene");
+    CHECK(files.Path() == env.dir + "/assets/scenes/Renamed.dxscene");
+    files.FileMoved(env.dir + "/assets/scenes/Other.dxscene", env.dir + "/x.dxscene");           // not this scene: nothing
+    CHECK(files.Path() == env.dir + "/assets/scenes/Renamed.dxscene");
+}
+
+// The Save Scene and Open Scene dialogs and the Scenes window, in real ImGui frames: a name typed into the dialog is saved inside the
+// project's assets/scenes; a scene chosen in Open is opened through the hook.
+static void TestSceneBrowserDialogs()
+{
+    UiEnv ui;
+    EditorTheme::Apply(1.0f);
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "dx_scene_browser_tests";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "assets" / "scenes");
+    std::filesystem::create_directories(root / "assets" / "levels");
+    { std::ofstream(root / "assets" / "levels" / "Forest.dxscene") << "{}"; }
+    { std::ofstream(root / "Old.dxscene") << "{}"; }
+
+    SceneBrowser browser;
+    std::string opened, current;
+    SceneBrowser::Hooks hooks;
+    hooks.currentPath = [&] { return current; };
+    hooks.open = [&](const std::string& path) { opened = path; };
+    browser.SetHooks(hooks);
+    browser.SetRoot(root.generic_string());
+
+    // Save: suggests a free "Untitled" in assets/scenes; Cancel answers ""
+    std::string saved = "?";
+    browser.AskSave(std::string(), [&](const std::string& path) { saved = path; });
+    CHECK(browser.IsDialogOpen());
+    Frame([&] { browser.DrawDialogs(); });
+    Frame([&] { browser.DrawDialogs(); });
+    CHECK(ImGui::IsPopupOpen("Save Scene", ImGuiPopupFlags_AnyPopupId) && saved == "?");
+    // Enter in the name field saves (the field has the keyboard when the dialog appears)
+    Frame([&] { ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true); browser.DrawDialogs(); });
+    Frame([&] { ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false); browser.DrawDialogs(); });
+    CHECK(!browser.IsDialogOpen());
+    CHECK(ProjectScenes::SamePath(saved, (root / "assets" / "scenes" / "Untitled.dxscene").generic_string()));
+    CHECK(std::filesystem::is_directory(root / "assets" / "scenes"));
+
+    // the Scenes window lists both scenes; Open Scene + Enter opens the first match of what was typed
+    bool open = true;
+    Frame([&] { browser.OnImGui(&open); browser.DrawDialogs(); });
+    browser.ShowOpenDialog();
+    Frame([&] { browser.DrawDialogs(); });
+    Frame([&] { ImGui::GetIO().AddInputCharactersUTF8("fore"); browser.DrawDialogs(); });
+    Frame([&] { ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true); browser.DrawDialogs(); });
+    Frame([&] { ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false); browser.DrawDialogs(); });
+    CHECK(ProjectScenes::SamePath(opened, (root / "assets" / "levels" / "Forest.dxscene").generic_string()));
+    CHECK(!browser.IsDialogOpen());
+
+    std::filesystem::remove_all(root);
+}
+
+// An asset field: the list of the project's assets of its kind (from a stand-in source), drawn in real frames; what it accepts.
+static void TestAssetPickerField()
+{
+    UiEnv ui;
+    EditorTheme::Apply(1.0f);
+    CHECK(AssetPicker::Accepts(AssetPicker::Kind::Texture, "assets/textures/grass.png"));
+    CHECK(!AssetPicker::Accepts(AssetPicker::Kind::Texture, "assets/models/tree.fbx"));
+    CHECK(AssetPicker::Accepts(AssetPicker::Kind::Model, "assets/models/tree.fbx"));
+    CHECK(AssetPicker::Accepts(AssetPicker::Kind::Heightmap, "maps/island.r16") && !AssetPicker::Accepts(AssetPicker::Kind::Heightmap, "a.jpg"));
+    CHECK(AssetPicker::Accepts(AssetPicker::Kind::Foliage, "assets/foliage/Pine.dxfoliage"));
+    CHECK(AssetPicker::Accepts(AssetPicker::Kind::Environment, "assets/skies/day.hdr"));
+
+    struct Source : IAssetSource
+    {
+        std::vector<Assets::AssetEntry> entries;
+        std::string revealed;
+        const std::vector<Assets::AssetEntry>& Entries() override { return entries; }
+        std::string FullPath(const Assets::AssetEntry& e) const override { return "assets/" + e.path; }
+        ThumbnailCache::Thumb Thumbnail(const Assets::AssetEntry&) override { return {}; }
+        std::string CopyIntoProject(const std::string&, const std::string&) override { return {}; }
+        void Reveal(const std::string& path) override { revealed = path; }
+    } source;
+    for (const char* name : { "textures/grass.png", "textures/rock.jpg", "models/tree.fbx" })
+    {
+        Assets::AssetEntry e;
+        e.path = name;
+        e.name = std::filesystem::path(name).filename().string();
+        e.folder = std::filesystem::path(name).parent_path().generic_string();
+        e.kind = Assets::ClassifyFile(e.name);
+        source.entries.push_back(e);
+    }
+    AssetPicker::SetSource(&source);
+    std::string path = "assets/textures/grass.png";
+    bool changed = false;
+    for (int i = 0; i < 3; ++i)
+        Frame([&]
+        {
+            ImGui::Begin("picker");
+            if (PropertyGrid::Begin("grid"))
+            {
+                AssetPicker::Options o;
+                changed |= AssetPicker::Row("Colour", path, o);
+                PropertyGrid::End();
+            }
+            ImGui::End();
+        });
+    CHECK(!changed && path == "assets/textures/grass.png");
+    AssetPicker::SetSource(nullptr);
 }
 
 // A file that opens with problems (here: a model that cannot be imported, so its attachments are dropped) must not be overwritten
@@ -2847,6 +3015,9 @@ int main()
         { "scene files: new, open, save, the question",     TestSceneFileController },
         { "scene files: open a chosen path",                TestSceneFileOpenPath },
         { "scene files: closing asks about unsaved changes", TestSceneFileQuit },
+        { "scene files: the name is asked in the editor",   TestSceneFileAsksForTheNameInTheEditor },
+        { "scene browser: save and open inside the project", TestSceneBrowserDialogs },
+        { "asset picker: kinds and the field",              TestAssetPickerField },
         { "scene files: the original of a damaged file is kept", TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems },
         { "imgui: captures while a button is held",         TestImGuiCapturesWhileAButtonIsHeld },
         { "theme: scale applies, never compounds",          TestThemeScaling },

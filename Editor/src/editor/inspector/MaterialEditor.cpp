@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "MaterialEditor.h"
-#include "editor/PlatformDialogs.h"
+#include "editor/AssetPicker.h"
+#include "assets/AssetNames.h"
 #include "editor/PropertyGrid.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageLoader.h"
@@ -8,6 +9,7 @@
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <string>
 
 // (moved here from the Mesh renderer's Inspector section, unchanged in what it shows: see MaterialEditor.h)
@@ -37,28 +39,27 @@ namespace DXEngine::MaterialEditor
         const char* const kDepthNames[]   = { "Off", "Less", "Less or equal", "Greater", "Greater or equal", "Equal", "Not equal", "Always" };
         const char* const kChannelNames[] = { "R", "G", "B", "A" };
 
-        // One row per texture slot: Browse / Replace and Clear. The image is decoded FOR THAT SLOT, so colour textures come
+        // One row per texture slot, chosen from the project (AssetPicker). The image is decoded FOR THAT SLOT, so colour textures come
         // in as sRGB and data textures (normal, roughness, ...) as linear without the user having to think about it.
         void TextureRow(Material& m, const EditMaterial& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, TextureSlot slot, const char* label, const char* tooltip = nullptr)
         {
-            PropertyGrid::Label(label, tooltip);
+            const std::shared_ptr<RHI::ITexture>& bound = m.GetTexture(slot);
+            std::string path = bound ? bound->GetDebugName() : std::string();
+            AssetPicker::Options options;
+            options.kind = AssetPicker::Kind::Texture;
+            options.importFolder = "textures";
+            options.tooltip = tooltip;
+            options.preview = bound && bound->GetNativeHandle() ? static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(bound->GetNativeHandle())) : 0;
             ImGui::PushID(static_cast<int>(slot));
-            const bool bound = m.GetTexture(slot) != nullptr;
-            if (ImGui::Button(bound ? "Replace..." : "Browse..."))
+            if (AssetPicker::Row(label, path, options))
             {
-                const std::string path = PlatformDialogs::OpenImageFile();
-                if (!path.empty())
+                if (path.empty()) edit().SetTexture(slot, nullptr);
+                else if (device)
                 {
-                    if (device)
-                        if (auto texture = ImageLoader::LoadForSlot(*device, path, slot))
-                            edit().SetTexture(slot, texture);
+                    std::error_code ec;
+                    if (auto texture = ImageLoader::LoadForSlot(*device, AssetNames::FromStoredPath(path, std::filesystem::current_path(ec).generic_string()), slot))
+                        edit().SetTexture(slot, texture);
                 }
-            }
-            if (bound)
-            {
-                PropertyGrid::SameLineIfFits("Clear");
-                if (ImGui::Button("Clear"))
-                    edit().SetTexture(slot, nullptr);
             }
             ImGui::PopID();
         }

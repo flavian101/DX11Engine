@@ -140,6 +140,7 @@ namespace DXEngine
 
     void AssetsPanel::Rescan()
     {
+        m_LastScan = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
         m_Entries = Assets::ScanAssets(m_Folder);
         m_TreeAll = Assets::BuildFolderTree(m_Entries, Assets::kMaskEverything);
         ++m_Generation;
@@ -223,19 +224,47 @@ namespace DXEngine
     {
         const std::string source = PlatformDialogs::OpenImageFile();
         if (source.empty()) return;
+        const std::string copy = CopyIntoProject(source, m_Current);
+        if (!copy.empty()) m_Selected = copy.substr(m_Folder.size() + 1);
+    }
 
+    // ============================================================================ IAssetSource
+    const std::vector<AssetEntry>& AssetsPanel::Entries()
+    {
+        // a picker may be open while files are added outside the editor: look again every few seconds
+        const double now = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
+        if (!m_Scanned || now - m_LastScan > 3.0) Rescan();
+        return m_Entries;
+    }
+
+    ThumbnailCache::Thumb AssetsPanel::Thumbnail(const AssetEntry& e)
+    {
+        switch (e.kind)
+        {
+        case AssetKind::Model:   return m_Thumbs.Model(FullPath(e.path));
+        case AssetKind::Texture: return m_Thumbs.Image(FullPath(e.path), ThumbnailCache::kTileSize);
+        case AssetKind::Skybox:  return m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : FullPath(e.path), ThumbnailCache::kTileSize);
+        default:                 return {};
+        }
+    }
+
+    std::string AssetsPanel::CopyIntoProject(const std::string& source, const std::string& folder)
+    {
         std::error_code ec;
-        const fs::path directory = ToPath(m_Folder) / ToPath(m_Current);
+        const fs::path directory = ToPath(m_Folder) / ToPath(folder);
         fs::create_directories(directory, ec);
         const fs::path name = ToPath(source).filename();
         const std::string nameText = Utf8(name);
         const fs::path target = directory / name;
-        const std::string relative = Assets::JoinFolder(m_Current, nameText);
+        const std::string relative = Assets::JoinFolder(folder, nameText);
 
         if (fs::exists(target, ec))
         {
-            m_Status = nameText + " is already in this folder";
-            m_Log.Warning(m_Status);
+            if (!fs::equivalent(ToPath(source), target, ec))
+            {
+                m_Status = nameText + " is already in " + (folder.empty() ? std::string("the assets folder") : folder) + ": that one is used";
+                m_Log.Warning(m_Status);
+            }
         }
         else
         {
@@ -244,13 +273,31 @@ namespace DXEngine
             {
                 m_Status = "Could not copy " + nameText + ": " + ec.message();
                 m_Log.Error(m_Status);
-                return;
+                return {};
             }
-            m_Status = "Added " + nameText + " to " + (m_Current.empty() ? std::string("the assets folder") : m_Current);
+            m_Status = "Added " + nameText + " to " + (folder.empty() ? std::string("the assets folder") : folder);
             m_Log.Info(m_Status);
         }
         Rescan();
-        m_Selected = relative;
+        return FullPath(relative);
+    }
+
+    void AssetsPanel::Reveal(const std::string& fullPath)
+    {
+        const std::string prefix = m_Folder + "/";
+        if (fullPath.rfind(prefix, 0) != 0) return;
+        const std::string relative = fullPath.substr(prefix.size());
+        if (!m_Scanned) Rescan();
+        for (const AssetEntry& e : m_Entries)
+            if (e.path == relative)
+            {
+                SetSearch("");
+                m_Chip = Chip::All;
+                NavigateTo(e.folder);
+                m_Selected = e.path;
+                m_ShowRequested = m_FocusRequested = true;
+                return;
+            }
     }
 
     // Put an imported model into the scene in front of the camera and select it.
@@ -276,7 +323,19 @@ namespace DXEngine
     // A cube-map folder becomes the scene's sky: the sky entity's material gets the new cube map (or a sky is made if there is none).
     void AssetsPanel::SetSky(EditorContext& ctx, const AssetEntry& entry)
     {
-        if (!entry.isCubeMap || !ctx.scene || !ctx.device) return;
+        if (!ctx.scene) return;
+        if (!entry.isCubeMap)                   // one picture (an HDRI): the Environment's "HDR image" sky, which lights the scene too
+        {
+            SceneEnvironment environment = ctx.scene->GetEnvironment();
+            environment.sky = SceneEnvironment::Sky::Image;
+            environment.imagePath = Environment::StoredPath(FullPath(entry.path), std::filesystem::current_path().generic_string());
+            ctx.scene->SetEnvironment(environment);
+            ctx.MarkEdited();
+            m_Status = "The sky is now " + entry.name + " (it lights the scene too; the Environment window has its settings)";
+            m_Log.Info(m_Status);
+            return;
+        }
+        if (!ctx.device) return;
 
         std::array<std::string, 6> faces;
         for (size_t i = 0; i < 6; ++i) faces[i] = FullPath(entry.faces[i]);
@@ -551,6 +610,7 @@ namespace DXEngine
         if (open && !*open) return;
         const float scale = EditorTheme::Scale();
         ImGui::SetNextWindowSize(ImVec2(1100.0f * scale, 340.0f * scale), ImGuiCond_FirstUseEver);
+        if (m_FocusRequested) { ImGui::SetNextWindowFocus(); m_FocusRequested = false; }
         if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return; }
 
         if (!m_Scanned || m_RescanPending) { Rescan(); m_RescanPending = false; }
@@ -978,7 +1038,7 @@ namespace DXEngine
         {
             char payload[kPayloadSize] = {};
             std::strncpy(payload, full.c_str(), sizeof(payload) - 1);
-            ImGui::SetDragDropPayload(e.kind == AssetKind::Model ? kModelPayload : "DX_ASSET_FILE", payload, sizeof(payload));
+            ImGui::SetDragDropPayload(e.kind == AssetKind::Model ? kModelPayload : kFilePayload, payload, sizeof(payload));
             ImGui::BeginTooltip();
             if (v.thumb != 0)
             {
@@ -989,7 +1049,8 @@ namespace DXEngine
                 ImGui::SameLine();
             }
             ImGui::TextUnformatted(v.title.c_str());
-            if (e.kind == AssetKind::Model) ImGui::TextColored(EditorTheme::Colors().textDim, "Drop on the viewport to add it");
+            ImGui::TextColored(EditorTheme::Colors().textDim, e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
+                                                                                       : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
             ImGui::EndTooltip();
             ImGui::EndDragDropSource();
         }
@@ -1033,7 +1094,7 @@ namespace DXEngine
             RequestImport(FullPath(e.path), true);
             break;
         case AssetKind::Skybox:
-            if (e.isCubeMap) SetSky(ctx, e); else m_ShowDetails = true;
+            SetSky(ctx, e);
             break;
         case AssetKind::Scene:
             if (m_OpenScene) m_OpenScene(ctx, FullPath(e.path));
@@ -1074,18 +1135,7 @@ namespace DXEngine
             break;
         }
         case AssetKind::Skybox:
-            if (e.isCubeMap)
-            {
-                if (ImGui::MenuItem("Set as scene sky")) SetSky(ctx, e);
-            }
-            else
-            {
-                ImGui::BeginDisabled();
-                ImGui::MenuItem("Set as scene sky");
-                ImGui::EndDisabled();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("A single HDRI needs image-based lighting, which the renderer does not have yet.\nA folder of six cube-map faces works now.");
-            }
+            if (ImGui::MenuItem("Set as scene sky")) SetSky(ctx, e);
             break;
         case AssetKind::Scene:
             if (ImGui::MenuItem("Open scene", nullptr, false, static_cast<bool>(m_OpenScene))) m_OpenScene(ctx, full);
@@ -1127,7 +1177,10 @@ namespace DXEngine
             const ThumbnailCache::Thumb t = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kTileSize);
             if (t.sourceWidth > 0) ImGui::TextColored(c.textDim, "%d x %d%s", t.sourceWidth, t.sourceHeight, t.hdr ? "  (HDR)" : "");
             if (t.state == ThumbnailCache::State::Failed) ImGui::TextColored(c.warning, "Cannot show a picture: %s", t.error.c_str());
-            if (e.isCubeMap) ImGui::TextColored(c.textDim, "Six faces. Double click to make it the scene's sky.");
+            if (e.kind == AssetKind::Skybox)
+                ImGui::TextColored(c.textDim, e.isCubeMap ? "Six faces. Double click to make it the scene's sky." : "Double click to make it the scene's sky (it lights the scene too).");
+            else
+                ImGui::TextColored(c.textDim, "Drag it onto a texture field (a material, a terrain layer) to use it.");
             break;
         }
         case AssetKind::Scene:
@@ -1259,14 +1312,9 @@ namespace DXEngine
             break;
         }
         case AssetKind::Skybox:
-            if (e.isCubeMap)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
-                if (ImGui::Button("Set as scene sky", wide)) SetSky(ctx, e);
-                ImGui::PopStyleColor();
-            }
-            else
-                ImGui::TextColored(c.textDim, "A single HDRI needs image-based lighting, which the renderer does not have yet. A folder of six cube-map faces can be the sky now.");
+            ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            if (ImGui::Button("Set as scene sky", wide)) SetSky(ctx, e);
+            ImGui::PopStyleColor();
             break;
         case AssetKind::Scene:
             ImGui::BeginDisabled(!m_OpenScene);

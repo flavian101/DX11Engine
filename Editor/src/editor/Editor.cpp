@@ -3,6 +3,7 @@
 #include "scene/WorldSystems.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "EditorChrome.h"
+#include "AssetPicker.h"
 #include "ImGuiLayer.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
@@ -55,11 +56,15 @@ namespace DXEngine
         // Scene files: the real dialogs, the engine's asset bridge (names are relative to the working directory, where the editor
         // finds its assets), and the Assets panel's log for what saving and loading have to say.
         SceneFileController::Hooks hooks;
+        // Scenes are assets of the project: Save As asks for a name and a folder inside it (SceneBrowser), not the system dialog.
         hooks.pickOpenPath = [] { return PlatformDialogs::OpenSceneFile(); };
-        hooks.pickSavePath = [](const std::string& suggested) { return PlatformDialogs::SaveSceneFile(suggested); };
+        hooks.askSavePath = [this](const std::string& suggested, std::function<void(const std::string&)> done)
+        {
+            m_SceneBrowser.AskSave(suggested, std::move(done));
+        };
         hooks.makeBridge = [this] { return MakeBridge(); };
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
-        hooks.pathChanged = [this](const std::string& path) { SwitchView(path); RememberScene(path); };
+        hooks.pathChanged = [this](const std::string& path) { SwitchView(path); RememberScene(path); m_SceneBrowser.Refresh(); };
         hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
         hooks.quit = [this]
@@ -79,6 +84,24 @@ namespace DXEngine
             Application::Get().GetWindow().RequestClose();
         };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
+        AssetPicker::SetSource(&m_Assets);                             // every asset field lists what the Content Browser has
+
+        SceneBrowser::Hooks scenes;
+        scenes.currentPath = [this] { return m_SceneFile->Path(); };
+        scenes.currentModified = [this] { return m_SceneFile->IsModified(m_Ctx); };
+        scenes.open = [this](const std::string& path) { m_SceneFile->OpenPath(m_Ctx, path); };
+        scenes.newScene = [this] { m_SceneFile->New(m_Ctx); };
+        scenes.save = [this] { m_SceneFile->Save(m_Ctx); };
+        scenes.saveAs = [this] { m_SceneFile->SaveAs(m_Ctx); };
+        scenes.moved = [this](const std::string& from, const std::string& to) { m_SceneFile->FileMoved(from, to); };
+        scenes.reveal = [this](const std::string& path) { m_Assets.Reveal(path); };
+        scenes.browseOpen = [] { return PlatformDialogs::OpenSceneFile(); };
+        scenes.browseSave = [](const std::string& suggested) { return PlatformDialogs::SaveSceneFile(suggested); };
+        scenes.recycle = [](const std::string& path) { return PlatformDialogs::MoveToRecycleBin(path); };
+        scenes.showInExplorer = [](const std::string& path) { PlatformDialogs::RevealInFileBrowser(path); };
+        scenes.log = [this](const std::string& line, bool warning) { LogLine(line, warning); };
+        m_SceneBrowser.SetHooks(std::move(scenes));
+        m_SceneBrowser.SetRoot(ProjectRoot());
         // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
     }
@@ -142,7 +165,7 @@ namespace DXEngine
         if (m_SceneFile->Path().empty() || m_SceneFile->IsModified(m_Ctx))
             if (!m_SceneFile->Save(m_Ctx) || m_SceneFile->Path().empty())
             {
-                Notify("Build Game: save the scene first");
+                Notify(m_SceneFile->IsAskingForName() ? "Build Game: name the scene, then build again" : "Build Game: save the scene first");
                 return;
             }
 
@@ -242,6 +265,7 @@ namespace DXEngine
 
     Editor::~Editor()
     {
+        if (AssetPicker::Source() == &m_Assets) AssetPicker::SetSource(nullptr);
         KeepView();                                                    // the camera of the scene that is open, for next time
         if (m_ShaderWatchStarted)
             if (auto shaders = Renderer::Get().GetShaderCache()) shaders->SetErrorHandler(nullptr);     // the handler points at this editor
@@ -522,7 +546,27 @@ namespace DXEngine
 
     void Editor::EndCameraDrag()
     {
-        if (m_Ctx.navigation.End(Seconds()) && m_Enabled) m_Ctx.openViewportMenu = true;   // a right click: the viewport's menu
+        // While the camera held the mouse the pointer was parked in the window's centre, and that is the last place ImGui saw it:
+        // the window has just put it back where the button went down. Tell ImGui at once, or the menu (and the hover) would open
+        // at the centre until the mouse moves.
+        float x = 0.0f, y = 0.0f;
+        bool known = false;
+        if (Application::HasInstance())
+        {
+            POINT p{};
+            if (GetCursorPos(&p) && ScreenToClient(Application::Get().GetWindow().GetHwnd(), &p))
+            {
+                x = static_cast<float>(p.x);
+                y = static_cast<float>(p.y);
+                known = true;
+                if (ImGui::GetCurrentContext()) ImGui::GetIO().AddMousePosEvent(x, y);
+            }
+        }
+        if (m_Ctx.navigation.End(Seconds()) && m_Enabled)                              // a right click: the viewport's menu, where it was clicked
+        {
+            m_Ctx.openViewportMenu = true;
+            m_Ctx.viewportMenuAt = known ? DirectX::XMFLOAT2(x, y) : DirectX::XMFLOAT2(-1.0f, -1.0f);
+        }
     }
 
     double Editor::Seconds()
@@ -676,7 +720,7 @@ namespace DXEngine
             if (io.KeyCtrl && !ui.WantsTextInput())
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_S, false)) { if (io.KeyShift) m_SceneFile->SaveAs(m_Ctx); else m_SceneFile->Save(m_Ctx); }
-                else if (ImGui::IsKeyPressed(ImGuiKey_O, false)) m_SceneFile->Open(m_Ctx);
+                else if (ImGui::IsKeyPressed(ImGuiKey_O, false)) m_SceneBrowser.ShowOpenDialog();
                 else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) m_SceneFile->New(m_Ctx);
                 else if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { if (io.KeyShift) RequestRedo(); else RequestUndo(); }
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) RequestRedo();
@@ -686,6 +730,7 @@ namespace DXEngine
             }
         }
         m_SceneFile->OnImGui(m_Ctx);                       // the "unsaved changes" question, while one is pending
+        m_SceneBrowser.DrawDialogs();                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
         m_Hierarchy.OnImGui(m_Ctx, &m_ShowHierarchy);
         m_Inspector.OnImGui(m_Ctx, &m_ShowInspector);
@@ -720,7 +765,15 @@ namespace DXEngine
             SaveEditorPrefs(m_Prefs);
         }
         m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden
+        if (m_Assets.TakeShowRequest()) m_ShowAssets = true;      // an asset field's "show in the Content Browser"
         m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
+        if (m_ShowScenes)
+        {
+            // a layout saved before the Scenes window existed: it joins the Hierarchy's tabs rather than floating
+            if (const ImGuiWindow* hierarchy = ImGui::FindWindowByName("Hierarchy"); hierarchy && hierarchy->DockId != 0)
+                ImGui::SetNextWindowDockID(hierarchy->DockId, ImGuiCond_FirstUseEver);
+            m_SceneBrowser.OnImGui(&m_ShowScenes);
+        }
         m_Console.Update();                                        // the Log since last frame, also while the window is closed
         if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
             ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);   // a layout saved before the Console existed: a tab beside the browser
@@ -782,7 +835,8 @@ namespace DXEngine
             if (ImGui::MenuItem("New Scene", "Ctrl+N", false, scene != nullptr))
                 m_SceneFile->New(m_Ctx);
             if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, scene != nullptr))
-                m_SceneFile->Open(m_Ctx);
+                m_SceneBrowser.ShowOpenDialog();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("The project's scenes; \"Elsewhere...\" in the dialog opens a file outside it");
             ImGui::Separator();
             if (ImGui::MenuItem("Save", "Ctrl+S", false, scene != nullptr))
                 m_SceneFile->Save(m_Ctx);
@@ -845,6 +899,7 @@ namespace DXEngine
             ImGui::MenuItem("Renderer",  nullptr, &m_ShowRenderer);
             ImGui::MenuItem("Statistics", nullptr, &m_ShowStatistics);
             ImGui::MenuItem(AssetsPanel::kWindowTitle, nullptr, &m_ShowAssets);
+            ImGui::MenuItem(SceneBrowser::kWindowTitle, nullptr, &m_ShowScenes);
             ImGui::MenuItem(ConsolePanel::kWindowTitle, nullptr, &m_ShowConsole);
             ImGui::Separator();
             if (ImGui::BeginMenu("UI scale"))
@@ -996,8 +1051,11 @@ namespace DXEngine
             bottom = ImGui::DockBuilderSplitNode(rest, ImGuiDir_Down, 0.30f, nullptr, &top);
             left   = ImGui::DockBuilderSplitNode(top, ImGuiDir_Left, leftShare / (1.0f - rightShare), nullptr, &middle);
             center = middle;
+            ImGuiID leftTop = 0;
+            const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.30f, nullptr, &leftTop);    // the scenes under the hierarchy
 
-            ImGui::DockBuilderDockWindow("Hierarchy", left);
+            ImGui::DockBuilderDockWindow("Hierarchy", leftTop);
+            ImGui::DockBuilderDockWindow(SceneBrowser::kWindowTitle, leftBottom);
             ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(ConsolePanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
