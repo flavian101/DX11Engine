@@ -38,6 +38,8 @@ namespace DXEngine::PlatformDialogs
     // The same for a foliage asset (*.dxfoliage, FoliageAsset).
     std::string OpenFoliageFile();
     std::string SaveFoliageFile(const std::string& suggested);
+    // A rock file (*.dxrock, RockAsset): one made in Rock mode.
+    std::string OpenRockFile();
 
     // The system "Select folder" dialog (File > Build Game). The chosen folder (UTF-8) or "" when cancelled; 'title' is the dialog's
     // caption. Same contract as the others.

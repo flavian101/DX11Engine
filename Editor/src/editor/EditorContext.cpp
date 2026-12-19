@@ -2,6 +2,7 @@
 #include "EditorContext.h"
 #include "modes/EditorModes.h"
 #include "modes/WaterMode.h"
+#include "modes/RockMode.h"
 #include "camera/Camera.h"
 #include "EditorCamera.h"
 #include "scene/SceneFactory.h"
@@ -58,6 +59,7 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "Sphere")) place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Sphere, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Plane"))  place(SceneEditing::CreatePrimitive(scene, ctx.device, SceneEditing::Primitive::Plane, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Terrain")) place(SceneEditing::CreateTerrain(scene, ctx.device, parent));
+        if (IconItem(Icon::Mesh, pal.kindMesh, "Rock")) ctx.Modes().Rock().CreateRock(ctx, "Boulder");      // on the ground, in Rock mode
         ImGui::EndDisabled();
 
         // water: each kind is its own entity, built from the ground (rivers and lakes are shaped in the viewport)

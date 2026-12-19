@@ -493,7 +493,8 @@ static void TestTerrainShaderMatchesTheLayerDefaults()
     // the layers come from the two arrays (TerrainLayerArrays), one loop for all of them; a layer with no colour image shows its flat colour
     CHECK(Contains(source, "terrainLayerColor.SampleGrad") && Contains(source, "terrainLayerSurface.SampleGrad"));
     CHECK(Contains(source, "HAS_TERRAIN_LAYER_ARRAYS") && Contains(source, "HAS_TERRAIN_LAYER_SURFACE"));
-    CHECK(CountOf(source, "Mottled(terrainColor[i].rgb") == 1 && Contains(source, "terrainLayers.x"));
+    // (the terrain's own layers take it from terrainColor; a blended biome's from the patch's PatchSetColor, TerrainBlend)
+    CHECK(Contains(source, "l.color = terrainColor[i];") && CountOf(source, "Mottled(l.color.rgb") == 1 && Contains(source, "terrainLayers.x"));
     CHECK(!Contains(source, "terrainAlbedo0") && !Contains(source, "terrainNormal0"));          // the old one-slot-per-image textures are gone
     CHECK(Contains(source, "terrainSplat0") && Contains(source, "terrainTileA") && Contains(source, "ShadeSurface"));
 }

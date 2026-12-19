@@ -60,6 +60,7 @@ namespace DXEngine
         TerrainBuild BuildTerrain(const TerrainSettings& settings) override;
         bool ReadProjectFile(const std::string& name, std::string& bytes) override;     // under the root, as a texture is found
         bool SaveTerrainData(const TerrainSettings& settings, std::string* error) override;
+        std::shared_ptr<RHI::IGraphicsDevice> Device() override { return m_Device; }
 
         // The textures of the scene's materials are remembered under the names saving would give them: loading the same names
         // afterwards returns those textures, and a file the scene already shows (the 8k moon) is not decoded again. (A scene

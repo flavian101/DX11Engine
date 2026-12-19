@@ -32,6 +32,7 @@ namespace DXEngine
         editors.Add(MakeTerrainEditor());
         editors.Add(MakeFoliageEditor());
         for (auto& water : MakeWaterEditors()) editors.Add(std::move(water));
+        editors.Add(MakeRockEditor());
         editors.Add(MakeCameraEditor());
         for (auto& gameplay : MakeGameplayEditors()) editors.Add(std::move(gameplay));
         return editors;

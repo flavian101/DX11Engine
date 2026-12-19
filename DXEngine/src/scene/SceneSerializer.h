@@ -15,7 +15,7 @@ namespace DXEngine
     class Material;
     class ModelAsset;
     class Skeleton;
-    namespace RHI { class ITexture; }
+    namespace RHI { class ITexture; class IGraphicsDevice; }
     enum class TextureSlot : uint32_t;
 
     // ==================================================================
@@ -72,6 +72,10 @@ namespace DXEngine
         // the bridge has no project to read from.
         virtual bool ReadProjectFile(const std::string& name, std::string& bytes) { (void)name; (void)bytes; return false; }
 
+        // The device meshes made while loading are drawn with (a rock file a foliage type scatters is made into a mesh then). Null: the
+        // meshes are made without one (tests, tools), with their triangles but nothing on a GPU.
+        virtual std::shared_ptr<RHI::IGraphicsDevice> Device() { return nullptr; }
+
         // Writes the heights of a SCULPTED terrain (TerrainSettings::Source::Data) to the project, where BuildTerrain reads them back in a
         // new session ("terrains/<id>.terrain"). The scene text only names them (id + revision), so a save must call this for every sculpted
         // terrain BEFORE it writes the scene: a scene file without its ground is a scene with a hole. True when the file is there (or the
@@ -121,7 +125,13 @@ namespace DXEngine
 
         // Replaces the contents of 'into'. On failure 'into' is untouched. Entity handles and ids of the old contents are
         // invalid afterwards (clear the selection). The loaded world matrices are NOT current: run TransformSystem::Update.
-        LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge);
+        struct LoadOptions
+        {
+            // The text is the editor's own copy of a scene it had a moment ago (undo, the end of a play session), not a file being opened:
+            // what an entity holds a copy of wins over the asset file it is linked to (a rock), since that copy is the state to go back to.
+            bool snapshot = false;
+        };
+        LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options = {});
 
         // A file's MATERIAL TABLE: the materials written by value (a material of the file's own, an override as "the model's material + what
         // differs"), which its entries name by index ({ "material": i }). A scene has one, and so does any asset file that holds materials the

@@ -19,6 +19,8 @@
 #include "resources/material/MaterialSlots.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/rock/RockJson.h"
+#include "scene/rock/RockAsset.h"
 #include "scene/terrain/TerrainRules.h"
 #include "scene/water/TerrainWater.h"
 #include <algorithm>
@@ -334,6 +336,13 @@ namespace DXEngine
             {
                 const std::string& path = foliage.types[i].model;
                 if (path.empty()) continue;
+                if (RockAsset::IsRockFile(path))                 // a rock made in Rock mode: one mesh for every terrain that scatters it
+                {
+                    std::string error;
+                    foliage.runtime.models[i] = RockAsset::ResolveFoliageModel(ctx, path, error);
+                    if (!foliage.runtime.models[i]) ctx.Warn(ctx.who + ": " + error + ", the built-in " + foliage.types[i].shape + " is used");
+                    continue;
+                }
                 if (const std::shared_ptr<ModelAsset> asset = ctx.bridge.ResolveModel(path))
                     foliage.runtime.models[i] = FoliageModelFrom(*asset, foliage.types[i].shape);
                 if (!foliage.runtime.models[i]) ctx.Warn(ctx.who + ": the model '" + path + "' could not be scattered, the built-in one is used");
@@ -768,15 +777,48 @@ namespace DXEngine
             if (j["sea"].IsObject()) e.Add<SeaComponent>(SeaComponent{ std::clamp(j["sea"]["reach"].AsFloat(), 0.0f, 100000.0f) });
         }
 
-        // ---- mesh renderer: a named mesh, or the mesh a terrain or a body of water above builds; one material per submesh
+        // ---- rock: its settings and sculpting; its mesh is built from them (RockSystem), its materials are the mesh renderer's
+        // ---- rock: its settings and sculpting (RockJson); a rock linked to a file also names it, and the file is what loads
+        void SaveRock(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const RockComponent& rock = e.Get<RockComponent>();
+            Value j = RockJson::ToJson(rock);
+            if (!rock.asset.empty()) j.Set("asset", rock.asset);     // (the copy above is what loads when the file is gone)
+            o.Set("rock", std::move(j));
+        }
+
+        void LoadRock(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["rock"].IsObject()) return;
+            std::string warning;
+            RockComponent rock = RockJson::FromJson(j["rock"], &warning);
+            if (!warning.empty()) ctx.Warn(ctx.who + ": " + warning);
+            rock.asset = j["rock"]["asset"].AsString();
+            if (!rock.asset.empty() && !ctx.snapshot)       // (an undo step puts back the rock as it was, not as the file is now)
+            {
+                std::string error;
+                if (const std::shared_ptr<const RockComponent> file = RockAsset::Resolve(ctx, rock.asset, error))
+                {
+                    rock.shape = file->shape;
+                    rock.look = file->look;
+                    rock.sculpt = file->sculpt;
+                    rock.preset = file->preset;
+                }
+                else ctx.Warn(ctx.who + ": " + error + ", the copy in the scene is used");
+            }
+            e.Add<RockComponent>(std::move(rock));
+        }
+
+        // ---- mesh renderer: a named mesh, or the mesh a terrain, a body of water or a rock above builds; one material per submesh
         void SaveMeshRenderer(ComponentSaveContext& ctx, Entity e, Value& o)
         {
             const MeshRendererComponent& r = e.Get<MeshRendererComponent>();
             const TerrainComponent* terrain = e.TryGet<TerrainComponent>();
             const bool terrainMesh = terrain && !r.mesh;           // a terrain's renderer has no mesh: its chunks are drawn
             const bool waterMesh = e.Has<WaterComponent>();        // built from the "water"
-            const std::string meshName = r.mesh && !terrainMesh && !waterMesh ? ctx.bridge.NameMesh(*r.mesh) : std::string();
-            if (meshName.empty() && !terrainMesh && !waterMesh)
+            const bool rockMesh = e.Has<RockComponent>();          // built from the "rock"
+            const std::string meshName = r.mesh && !terrainMesh && !waterMesh && !rockMesh ? ctx.bridge.NameMesh(*r.mesh) : std::string();
+            if (meshName.empty() && !terrainMesh && !waterMesh && !rockMesh)
             {
                 ctx.Warn(std::string(r.mesh ? "the mesh of " : "the mesh renderer of ") + ctx.who + (r.mesh ? " has no name a file can use" : " has no mesh") + ": it was not saved");
                 return;
@@ -784,6 +826,7 @@ namespace DXEngine
             Value rj = Value::MakeObject();
             if (terrainMesh)    rj.Set("terrainMesh", true);     // the mesh the terrain builds, not one with a name
             else if (waterMesh) rj.Set("waterMesh", true);       // (and its materials are generated)
+            else if (rockMesh)  rj.Set("rockMesh", true);        // (its materials are its own, below)
             else                rj.Set("mesh", meshName);
             if (terrainMesh && !terrain->layers.empty() && !r.materials.empty() && r.materials[0]
                 && r.materials[0]->GetShadingModel() == ShadingModel::Terrain)
@@ -801,10 +844,11 @@ namespace DXEngine
             const Value& rj = j["meshRenderer"];
             const bool drawsTerrain = rj["terrainMesh"].AsBool();
             const bool drawsWater = rj["waterMesh"].AsBool() && j["water"].IsObject();
+            const bool drawsRock = rj["rockMesh"].AsBool() && e.Has<RockComponent>();
             const std::string meshName = rj["mesh"].AsString();
-            std::shared_ptr<Mesh> mesh = drawsTerrain || drawsWater ? nullptr : ctx.ResolveMesh(meshName);   // (water's is built by WaterBodies)
+            std::shared_ptr<Mesh> mesh = drawsTerrain || drawsWater || drawsRock ? nullptr : ctx.ResolveMesh(meshName);   // (water's is built by WaterBodies, a rock's by RockSystem)
             if (drawsTerrain && !e.Has<TerrainComponent>()) { ctx.Warn(who + ": the terrain it draws is not there, it has no mesh renderer"); return; }
-            if (!drawsTerrain && !drawsWater && !mesh) { ctx.Warn(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer"); return; }
+            if (!drawsTerrain && !drawsWater && !drawsRock && !mesh) { ctx.Warn(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer"); return; }
 
             MeshRendererComponent r;
             r.mesh = mesh;
@@ -932,6 +976,9 @@ namespace DXEngine
 
         t = &registry.Register<SeaComponent>("Sea", "sea");
         t->save = SaveSea; t->load = LoadSea;
+
+        t = &registry.Register<RockComponent>("Rock", "rock");
+        t->save = SaveRock; t->load = LoadRock;
 
         t = &registry.Register<MeshRendererComponent>("Mesh renderer", "meshRenderer");
         t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer;

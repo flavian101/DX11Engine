@@ -493,11 +493,35 @@ namespace DXEngine::TerrainEditing
             if (asset) model = FoliageModelFrom(*asset, foliage->types[index].shape);
             if (!model) return false;
         }
+        return SetFoliageModel(entity, index, path, std::move(model));
+    }
+
+    bool SetFoliageModel(Entity entity, uint32_t index, const std::string& path, std::shared_ptr<const FoliageModel> model)
+    {
+        FoliageComponent* foliage = entity.IsValid() ? entity.TryGet<FoliageComponent>() : nullptr;
+        if (!foliage || index >= foliage->types.size() || path.empty() != !model) return false;
         foliage->types[index].model = path;
         foliage->types[index].materials.clear();                // they were the old model's
         foliage->runtime.models.resize(foliage->types.size());
         foliage->runtime.models[index] = std::move(model);
         return true;
+    }
+
+    size_t ReplaceFoliageModel(Scene& scene, const std::string& path, const std::shared_ptr<const FoliageModel>& model)
+    {
+        if (path.empty() || !model) return 0;
+        size_t changed = 0;
+        for (auto [id, foliage] : scene.Registry().view<FoliageComponent>().each())
+        {
+            foliage.runtime.models.resize(foliage.types.size());
+            for (size_t i = 0; i < foliage.types.size(); ++i)
+                if (foliage.types[i].model == path)
+                {
+                    foliage.runtime.models[i] = model;   // (the type's own materials stay: the file's rock keeps its one slot)
+                    ++changed;
+                }
+        }
+        return changed;
     }
 
     bool ApplyBiome(Scene& scene, Entity entity, const TerrainBiome& biome, bool replaceHandPaint,

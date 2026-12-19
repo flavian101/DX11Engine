@@ -5,6 +5,7 @@
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/rock/RockComponent.h"
 
 namespace DXEngine
 {
@@ -49,6 +50,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Foliage"); FoliageSystem::Update(scene, m_FoliageShapes, device); }
         { DX_CPU_SCOPE("Water"); rebuilt |= m_Water.Update(scene, device, m_Shaping); }
         { DX_CPU_SCOPE("Terrain layer arrays"); TerrainLayerArrays::Update(scene, device); }                    // the layers' images as the shader reads them (when they changed)
+        { DX_CPU_SCOPE("Rocks"); rebuilt |= RockSystem::Update(scene, device); }                                // a rock whose shape, sculpt or look changed
         return rebuilt;
     }
 

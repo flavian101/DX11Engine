@@ -751,6 +751,38 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Limits.* The paint, foliage and hole brushes stay on the selected terrain. Paint, rocks and holes are not matched across a join. Dragging a
     terrain by hand does not snap it to the grid (the button lines it up afterwards). A step too large for the terrain's size is still steep. The new terrain's material is a copy: a later change to one's layers does not change the other's.
     A join opened by moving a terrain, or by rebuilding it from new numbers, stays open until joined again.
+  **Rule paint across a join** (done; **tested without a screen**). The layer rules give two joined terrains the paint they would give one terrain
+  over both: the ragged rule edges are noise laid out in the world, the slope at an edge looks into the neighbour, and the rule paint along an
+  edge is filled again when the join changes (`TerrainEditing::RulesFollowJoin`, no new revision). Hand paint is left alone. Tests:
+  `terrain_stitch_tests`.
+  **Biome blending** (done; **tested without a screen, not yet tried by hand in the editor**). A terrain draws up to three more biomes besides
+  its own (`scene/terrain/TerrainBlend.h`): each is a set of layers in the same roles, and a biome mix (an RGBA8 image, t52) says how much of
+  each covers each sample. The terrain shader and the displacement draw each set with a share and mix them; the rules fill the paint with every
+  biome's rules by share. Joined terrains of different biomes blend into each other over a band each way (32 m by default, its edge broken by
+  world noise), both writing the same band so they agree where they meet (`TerrainEditing::BlendJoins`, on *Join* and when a preset is put on a
+  terrain). The Paint tab's *Biome blend* brush paints where another biome's layers fill the ground. The mix is kept with each revision and in
+  the `.terrain` file (version 5, only when a terrain blends). Tests: `terrain_blend_tests`.
+  * *Limits.* Four biomes on one terrain at most (its own and three). Foliage does not follow the blend yet. Joined terrains on different
+    grids do not blend.
+  **Rocks** (started; **tested without a screen, not yet tried by hand in the editor**). A *Rock* component (`scene/rock/RockComponent.h`) makes
+  a stone from settings (`scene/rock/Rock.h`): a ball of triangles pushed into shape by lumps, flat broken faces, cracks, layered ledges, a taper,
+  weathering and a flat base, then sculpted, its colours baked into the mesh (the stone's colour with patches, dark cracks and hollows, worn
+  edges, moss, snow or sand on what faces up). The mesh is built by `RockSystem` (in `WorldSystems`) and never saved; the settings and the
+  sculpting are (the moved points only, in base64). *Rock mode* (Shift+5, `modes/RockMode.h`): Shape (presets: Boulder, Slab, Spire, Pebble,
+  Broken chunk, Layered ledge, Mossy boulder; seed, size, the settings), Sculpt (Grab, Inflate, Smooth, Flatten, Chisel, Roughen, mirror; a
+  stroke is one undo step) and Look. *Create > Rock* makes one on the ground. Tests: `rock_tests`.
+  * *Rock files* (`.dxrock`, `scene/rock/RockAsset.h`). *Save as rock file* (Rock mode) writes the stone (settings, sculpting, colours: no
+    material) to `assets/rocks`; the rock is then linked: each edit is written to the file when it ends, and the other rocks linked to it and
+    every foliage type that scatters it change with it. Rock mode with nothing selected places a rock file again; *Make local* unlinks. A foliage
+    type scatters a rock file in place of a model (Foliage mode: the type's *Rock* row, or *Add type > From a rock file*): one mesh per file for
+    every terrain, sunk a tenth of its height, with levels of detail. A scene stores the link and a copy: opening it loads the file (the copy
+    when the file is gone, said in the warnings), while an undo step or the end of a play session puts back the copy
+    (`SceneSerializer::LoadOptions::snapshot`). Tests: `rock_asset_tests`.
+  * *Limits.* A foliage type scatters one rock: no variants yet (the instances differ only in turn, size and lean), so for variety add a
+    type per file. Writing a file is not undone (as with foliage assets); an undo step on a linked rock writes the file again. A texture
+    on the material is box mapped (a seam where the side it is laid from changes). In a Debug build a rock of detail 5 takes about 0.3 s to
+    build, so dragging a Shape slider stutters there (about 15 ms in Release), and a linked rock scattered by foliage is built again at the
+    end of each edit.
 
 ### Models, loading, cameras and the game runtime (its own series, phases A to E)
 

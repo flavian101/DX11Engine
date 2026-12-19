@@ -80,6 +80,8 @@ dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and hei
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene
 dx_add_test(scene/terrain_blend_tests)          # biome blending: the mix, the rules mixed, joined biomes blending and agreeing, the brush, saved
+dx_add_test(scene/rock_tests)                   # rocks from settings: the ball, the shape, sculpting, the mesh and colours, the component, saved
+dx_add_test(scene/rock_asset_tests)             # rock files (.dxrock): the file, as a foliage model, terrains scattering one, a missing one, a linked rock
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 

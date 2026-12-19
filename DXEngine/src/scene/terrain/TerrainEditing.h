@@ -11,6 +11,7 @@
 namespace DXEngine
 {
     class ModelAsset;
+    struct FoliageModel;
     class Material;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
@@ -133,6 +134,11 @@ namespace DXEngine
         // Scatter 'asset' (imported from 'path') as type 'index' from now on, what is there already included; an empty path goes back to
         // its built-in shape. False, and nothing changed, when the model has nothing that can be scattered (or there is no such type).
         bool SetFoliageModel(Entity terrain, uint32_t index, const std::string& path, const ModelAsset* asset);
+        // The same with the model made already (a rock file's, RockAsset::FoliageModelOf): 'model' null with an empty path, else not null.
+        bool SetFoliageModel(Entity terrain, uint32_t index, const std::string& path, std::shared_ptr<const FoliageModel> model);
+        // Every type on every terrain of the scene that scatters the file 'path' draws 'model' from now on (a rock file was written again).
+        // How many types changed.
+        size_t ReplaceFoliageModel(Scene& scene, const std::string& path, const std::shared_ptr<const FoliageModel>& model);
 
         // Takes every rock or plant of one type off the terrain, as one new revision. False when there was none.
         bool ClearFoliage(Entity terrain, uint32_t index);

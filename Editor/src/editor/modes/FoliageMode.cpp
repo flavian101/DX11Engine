@@ -12,6 +12,7 @@
 #include "scene/SceneSerializer.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/rock/RockAsset.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainStitch.h"
 
@@ -35,6 +36,21 @@ namespace DXEngine
         bool Ticked(const std::vector<uint16_t>& painting, uint32_t i)
         {
             return std::find(painting.begin(), painting.end(), static_cast<uint16_t>(i)) != painting.end();
+        }
+
+        // The rock of the file 'stored' (made in Rock mode) as a foliage model: the one a terrain of the scene scatters already, else read
+        // now. Null when the file could not be read (the Console says why).
+        std::shared_ptr<const FoliageModel> RockModel(const EditorContext& ctx, const std::string& stored)
+        {
+            if (ctx.scene)
+                for (auto [entity, other] : ctx.scene->Registry().view<FoliageComponent>().each())
+                    for (size_t k = 0; k < other.types.size() && k < other.runtime.models.size(); ++k)
+                        if (other.types[k].model == stored && other.runtime.models[k]) return other.runtime.models[k];
+            if (!ctx.makeBridge) return nullptr;
+            const RockAsset::Read read = RockAsset::Load(*ctx.makeBridge(), stored);
+            for (const std::string& w : read.warnings) Log::Warning("Foliage", w);
+            if (!read.ok) { Log::Warning("Foliage", read.error); return nullptr; }
+            return RockAsset::FoliageModelOf(read.rock, ctx.device);
         }
     }
 
@@ -127,26 +143,28 @@ namespace DXEngine
         const FoliageType& type = f.types[index];
         const std::string current = type.model;
         const std::string name = type.name;
-        const auto use = [&](const std::string& path, const ModelAsset* asset)
+        // (a model file is made into a model for each terrain; a rock file's is made once, 'rock')
+        const auto use = [&](const std::string& path, const ModelAsset* asset, const std::shared_ptr<const FoliageModel>& rock = nullptr)
         {
             bool any = false;
             for (const Entity terrain : ctx.scene ? TerrainStitch::Connected(*ctx.scene, selected) : std::vector<Entity>{ selected })
             {
                 const FoliageComponent* other = terrain.TryGet<FoliageComponent>();
                 if (other && index < other->types.size() && other->types[index].name == name)
-                    any |= TerrainEditing::SetFoliageModel(terrain, index, path, asset);
+                    any |= rock ? TerrainEditing::SetFoliageModel(terrain, index, path, rock) : TerrainEditing::SetFoliageModel(terrain, index, path, asset);
             }
             if (any) ctx.MarkEdited();
             return any;
         };
+        const bool isRock = RockAsset::IsRockFile(current);
 
         // the model: one of the project's (the list, or a drop from the Content Browser), or any file; empty = the built-in shape
         bool changed = false;
-        std::string path = current;
+        std::string path = isRock ? std::string() : current;
         AssetPicker::Options options;
         options.kind = AssetPicker::Kind::Model;
-        options.allowClear = !current.empty();
-        const std::string builtIn = "Built in (" + type.shape + ")";
+        options.allowClear = !path.empty();
+        const std::string builtIn = isRock ? std::string("None: the rock file below") : "Built in (" + type.shape + ")";
         options.emptyText = builtIn.c_str();
         options.tooltip = "Any model the engine imports (glTF, FBX, OBJ ...). Set its size with Smallest and Biggest. Clear it for the built-in shape.";
         if (AssetPicker::Row("Model", path, options) && ctx.loadModel)
@@ -158,6 +176,25 @@ namespace DXEngine
                 changed = asset && use(path, asset.get());
                 m_ModelProblem = changed ? nullptr : !asset ? "That file could not be imported (the Console says why)."
                                                             : "That model has nothing to scatter: it needs a mesh that is not animated.";
+            }
+        }
+
+        // or a rock made in Rock mode (Save as rock file): edited there, every terrain that scatters it changes with it
+        std::string rockPath = isRock ? current : std::string();
+        AssetPicker::Options rockOptions;
+        rockOptions.kind = AssetPicker::Kind::Rock;
+        rockOptions.importFolder = "rocks";
+        rockOptions.allowClear = isRock;
+        rockOptions.emptyText = "None";
+        rockOptions.tooltip = "A rock made in Rock mode and saved as a rock file. Editing that rock changes what this type scatters.";
+        if (AssetPicker::Row("Rock", rockPath, rockOptions))
+        {
+            if (rockPath.empty()) { changed = use(std::string(), nullptr); m_ModelProblem = nullptr; }
+            else
+            {
+                const std::shared_ptr<const FoliageModel> model = RockModel(ctx, rockPath);
+                changed = model && use(rockPath, nullptr, model);
+                m_ModelProblem = changed ? nullptr : "That rock file could not be used (the Console says why).";
             }
         }
         if (const FoliageModel* own = index < f.runtime.models.size() ? f.runtime.models[index].get() : nullptr)
@@ -204,6 +241,23 @@ namespace DXEngine
                     }
                     else if (!asset) m_ModelProblem = "That file could not be imported (the Console says why).";
                     else m_ModelProblem = nullptr;
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("From a rock file", ctx.makeBridge != nullptr))
+            {
+                AssetPicker::Options options;
+                options.kind = AssetPicker::Kind::Rock;
+                options.importFolder = "rocks";
+                std::string path;
+                if (AssetPicker::MenuItems(options, path))
+                {
+                    const std::shared_ptr<const FoliageModel> model = RockModel(ctx, path);
+                    FoliageType type = FoliageTypes::Builtin("rock");
+                    type.name = Assets::FileStem(path);
+                    added = model ? TerrainEditing::AddFoliageType(terrain, type) : -1;
+                    if (added >= 0) TerrainEditing::SetFoliageModel(terrain, static_cast<uint32_t>(added), path, model);
+                    m_ModelProblem = model ? nullptr : "That rock file could not be used (the Console says why).";
                 }
                 ImGui::EndMenu();
             }
@@ -387,9 +441,18 @@ namespace DXEngine
         read.type.asset = stored;
         const int added = TerrainEditing::AddFoliageType(terrain, read.type);
         if (added < 0 || read.type.model.empty()) return added;
-        const std::shared_ptr<ModelAsset> asset = ctx.loadModel ? ctx.loadModel(read.type.model) : nullptr;
-        if (!asset || !TerrainEditing::SetFoliageModel(terrain, static_cast<uint32_t>(added), read.type.model, asset.get()))
-            m_ModelProblem = "The asset's model could not be used: its built-in shape stands in.";
+        if (RockAsset::IsRockFile(read.type.model))
+        {
+            const std::shared_ptr<const FoliageModel> rock = RockModel(ctx, read.type.model);
+            if (!rock || !TerrainEditing::SetFoliageModel(terrain, static_cast<uint32_t>(added), read.type.model, rock))
+                m_ModelProblem = "The asset's rock file could not be used: its built-in shape stands in.";
+        }
+        else
+        {
+            const std::shared_ptr<ModelAsset> asset = ctx.loadModel ? ctx.loadModel(read.type.model) : nullptr;
+            if (!asset || !TerrainEditing::SetFoliageModel(terrain, static_cast<uint32_t>(added), read.type.model, asset.get()))
+                m_ModelProblem = "The asset's model could not be used: its built-in shape stands in.";
+        }
         terrain.Get<FoliageComponent>().types[static_cast<size_t>(added)].materials = read.type.materials;   // (SetFoliageModel clears them)
         return added;
     }

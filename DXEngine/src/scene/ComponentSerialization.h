@@ -67,6 +67,9 @@ namespace DXEngine
         std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
         // Asset files already read in this load (a foliage asset ...), by stored name: everything that names one shares what it made.
         std::unordered_map<std::string, std::shared_ptr<const void>> assets;
+        // An undo step or the end of a play session is loading (SceneSerializer::LoadOptions::snapshot): an entity's own copy of a linked
+        // asset is what it was, and the file is not read for it.
+        bool snapshot = false;
 
         ComponentLoadContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
 

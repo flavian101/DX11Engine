@@ -33,7 +33,7 @@ namespace DXEngine
         // bridge can hand out what that scene holds instead of reading the same files again.
         bridge.Reuse(scene);
 
-        SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
+        SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge, { .snapshot = true });     // a linked rock is put back as it was
         if (!loaded.ok) { result.error = std::move(loaded.error); return result; }       // the scene is untouched
 
         TransformSystem::Update(scene);                     // world matrices are not saved

@@ -630,7 +630,7 @@ namespace DXEngine
             return result;
         }
 
-        LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge)
+        LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options)
         {
             LoadResult result;
             const Json::ParseResult parsed = Json::Parse(text);
@@ -644,6 +644,7 @@ namespace DXEngine
             if (!root["entities"].IsArray()) { result.error = "the scene file has no 'entities' list"; return result; }
 
             LoadContext ctx(bridge, result.warnings);
+            ctx.snapshot = options.snapshot;
 
             MaterialTableFromJson(root["materials"], ctx);
 
