@@ -103,7 +103,9 @@ namespace DXEngine {
     // buffer with every other shadow view (ShadowViewGPU), so a directional light only says WHERE its cascades start.
     //   shadowViewIndex  index of cascade 0 in that buffer; the cascades follow each other. -1 = no shadow.
     //   cascadeSplits    view-space depth at the FAR edge of cascade 0..3 (unused entries repeat the last one)
-    //   shadowParams     x = cascade count, y = depth where the fade-out of the last cascade starts
+    //   shadowParams     x = cascade count, y = depth where the fade-out of the last cascade starts,
+    //                    z = shadow strength (0..1: how much of the light a shadow blocks)
+    //   look             x = the source's size as the GGX roughness it adds (sin of its angular radius), y = specular scale
     struct DirectionalLightGPU
     {
         DirectX::XMFLOAT3 direction;
@@ -112,10 +114,12 @@ namespace DXEngine {
         int32_t shadowViewIndex;
         DirectX::XMFLOAT4 cascadeSplits;
         DirectX::XMFLOAT4 shadowParams;
+        DirectX::XMFLOAT4 look;
     };
-    static_assert(sizeof(DirectionalLightGPU) == 64, "DirectionalLightGPU must stay 64 bytes to match the HLSL struct");
+    static_assert(sizeof(DirectionalLightGPU) == 80, "DirectionalLightGPU must stay 80 bytes to match the HLSL struct");
     static_assert(offsetof(DirectionalLightGPU, shadowViewIndex) == 28 && offsetof(DirectionalLightGPU, cascadeSplits) == 32 &&
-                  offsetof(DirectionalLightGPU, shadowParams) == 48, "DirectionalLightGPU offsets no longer match the HLSL struct");
+                  offsetof(DirectionalLightGPU, shadowParams) == 48 && offsetof(DirectionalLightGPU, look) == 64,
+                  "DirectionalLightGPU offsets no longer match the HLSL struct");
 
     // ------------------------------------------------------------------
     // SHADOWS. Every shadow view (a directional cascade, a spot light's view, one face of a point light) is ONE element
@@ -150,7 +154,7 @@ namespace DXEngine {
     // ------------------------------------------------------------------
     // LOCAL lights (point + spot): one element of the structured buffer `localLights` (SRV_Lights).
     //
-    // 64 bytes, laid out in four 16-byte rows. THE HLSL STRUCT IN DXEngine/assets/shaders/common.hlsli MUST MATCH
+    // 80 bytes, laid out in five 16-byte rows. THE HLSL STRUCT IN DXEngine/assets/shaders/common.hlsli MUST MATCH
     // FIELD FOR FIELD (structured buffers use plain C packing, so a float3 + float pair fills one row).
     // The size and every offset are checked below: change a field here and the build tells you.
     //
@@ -161,6 +165,8 @@ namespace DXEngine {
     //                1 at the inner cone, no division in the shader and no NaN when inner == outer
     //   shadowIndex  -1 = casts no shadow.  Spot: index of its one view in the shadow view buffer.  Point: index of its
     //                FIRST of six faces (+X -X +Y -Y +Z -Z, in this order: the shader picks the face from the direction).
+    //   sourceRadius metres: the bulb's radius, widens the highlight on smooth surfaces (LightComponent::sourceRadius)
+    //   specularScale / shadowStrength / falloff   LightComponent's, falloff = LightFalloff's value
     // ------------------------------------------------------------------
     enum GpuLightType : uint32_t
     {
@@ -182,14 +188,21 @@ namespace DXEngine {
 
         float             spotScale;
         float             spotOffset;
-        float             padding0;       // explicit: keeps the element at 64 bytes (room for flags later)
+        float             sourceRadius;
+        float             specularScale;
+
+        float             shadowStrength;
+        uint32_t          falloff;
+        float             padding0;       // explicit: keeps the element at 80 bytes
         float             padding1;
     };
-    static_assert(sizeof(LightGPU) == 64, "LightGPU must stay 64 bytes (4 x float4) to match the HLSL struct");
+    static_assert(sizeof(LightGPU) == 80, "LightGPU must stay 80 bytes (5 x float4) to match the HLSL struct");
     static_assert(offsetof(LightGPU, position)    == 0  && offsetof(LightGPU, range)       == 12 &&
                   offsetof(LightGPU, color)       == 16 && offsetof(LightGPU, type)        == 28 &&
                   offsetof(LightGPU, direction)   == 32 && offsetof(LightGPU, shadowIndex) == 44 &&
-                  offsetof(LightGPU, spotScale)   == 48 && offsetof(LightGPU, spotOffset)  == 52,
+                  offsetof(LightGPU, spotScale)   == 48 && offsetof(LightGPU, spotOffset)  == 52 &&
+                  offsetof(LightGPU, sourceRadius) == 56 && offsetof(LightGPU, specularScale) == 60 &&
+                  offsetof(LightGPU, shadowStrength) == 64 && offsetof(LightGPU, falloff) == 68,
                   "LightGPU field offsets no longer match the HLSL struct");
 
     // Constant buffer b3: the environment, the DIRECTIONAL lights, and how many local lights the structured buffer holds.
@@ -214,21 +227,56 @@ namespace DXEngine {
         float skyIntensity;           // the sky dome's brightness (not a lighting term)
         float padding2;
 
+        // Shading quality (ShadingSettings, the Renderer panel)
+        float    specularAAVariance;  // geometric specular anti-aliasing: how much the normal's change across a pixel widens the highlight (0 = off)
+        float    specularAAThreshold; // the most roughness (squared, alpha^2) it may add
+        uint32_t diffuseModel;        // DiffuseModel: 0 Lambert, 1 Burley
+        float    padding3;
+
         // Light arrays
         std::array<DirectionalLightGPU, MAX_DIRECTIONAL_LIGHTS> directionalLights;
     };
 
-    static_assert(sizeof(SceneLightData) == 3 * 16 + SceneLightData::MAX_DIRECTIONAL_LIGHTS * 64, "SceneLightData must match cbuffer SceneLightData in common.hlsli");
+    static_assert(sizeof(SceneLightData) == 4 * 16 + SceneLightData::MAX_DIRECTIONAL_LIGHTS * 80, "SceneLightData must match cbuffer SceneLightData in common.hlsli");
 
     // Constant buffer b6 (CB_Post_Process): what the tone-mapping pass needs. MIRRORED by cbuffer ToneMapData in Tonemap.ps.hlsl.
+    // Every default (white balance 1, contrast 1, saturation 1, no vignette, no grain, no bloom) leaves the picture as it was.
     struct ToneMapConstants
     {
-        float    exposureScale;    // 2^EV
-        uint32_t toneMapper;       // ToneMapper
-        float    gamma;            // 2.2 = neutral
-        float    padding;
+        float    exposureScale = 1.0f;      // 2^EV
+        uint32_t toneMapper = 0;            // ToneMapper
+        float    gamma = 2.2f;              // 2.2 = neutral
+        float    time = 0.0f;               // seconds, moves the grain and the dither
+
+        DirectX::XMFLOAT3 colorGain{ 1.0f, 1.0f, 1.0f };   // white balance x colour filter, per channel
+        float    contrast = 1.0f;           // around middle grey, in log space
+
+        float    saturation = 1.0f;
+        float    vignette = 0.0f;           // 0..1
+        float    vignetteSmoothness = 0.5f;
+        float    grain = 0.0f;              // 0..1
+
+        DirectX::XMFLOAT3 bloomTint{ 1.0f, 1.0f, 1.0f };
+        float    bloomIntensity = 0.0f;     // 0 = no bloom (nothing is bound then)
+
+        float    bloomAdditive = 0.0f;      // 1: the glow is added (a threshold is set); 0: mixed in, energy conserving
+        float    aspect = 1.0f;             // output width / height (a round vignette)
+        float    dither = 1.0f;             // 1: break up banding in the 8-bit output
+        float    padding = 0.0f;
     };
-    static_assert(sizeof(ToneMapConstants) == 16, "ToneMapConstants must stay 16 bytes to match the HLSL cbuffer");
+    static_assert(sizeof(ToneMapConstants) == 80, "ToneMapConstants must stay 80 bytes to match the HLSL cbuffer");
+
+    // Constant buffer b6 (CB_Post_Process) while BloomPass runs. MIRRORED by cbuffer BloomData in BloomDownsample.ps.hlsl / BloomUpsample.ps.hlsl.
+    struct BloomConstants
+    {
+        DirectX::XMFLOAT2 sourceTexel;      // 1 / the size of the texture read
+        DirectX::XMFLOAT2 targetTexel;      // 1 / the size of the texture written
+        float threshold;                    // scene light (before exposure) below which nothing glows; 0 = none
+        float knee;                         // the soft part of the threshold
+        float scatter;                      // upsampling: how much the wider level counts against this one
+        float prefilter;                    // 1 = the first downsample: threshold + firefly suppression
+    };
+    static_assert(sizeof(BloomConstants) == 32, "BloomConstants must stay 32 bytes to match the HLSL cbuffer");
 
     // Constant buffer b6 (CB_Post_Process) while SelectionOutlinePass draws its mask. MIRRORED by cbuffer MaskData in SelectionMask.ps.hlsl.
     // The mask is RGBA8: r = this pixel of a highlighted mesh is in front (depth tested), g = it is covered at all, b = the style / 3.
@@ -331,5 +379,7 @@ namespace DXEngine {
         SRV_DisplaceSplat0  = 47,   // Texture2D<float4>          displaceSplat0       the terrain's paint weights, layers 0..3 (vertex stage: displacement)
         SRV_DisplaceSplat1  = 48,   // Texture2D<float4>          displaceSplat1       layers 4..7
         SRV_DisplaceLayers  = 49,   // Texture2DArray<float4>     displaceLayers       the layer colour array, a = height (vertex stage)
+        SRV_Bloom           = 50,   // Texture2D<float4>          bloom                BloomPass: the level read (and the finished glow, for TonemapPass)
+        SRV_BloomDetail     = 51,   // Texture2D<float4>          bloomDetail          BloomPass, upsampling: the finer level the wider glow is mixed into
     };
 }

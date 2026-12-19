@@ -4,6 +4,7 @@
 #include "ComponentSerialization.h"
 #include "Scene.h"
 #include "serialization/Json.h"
+#include "renderer/Core/ColorTemperature.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialFields.h"
@@ -402,6 +403,22 @@ namespace DXEngine
                    .Set("skyColor", e.fog.skyColor).Set("color", Floats(&e.fog.color.x, 3));
                 j.Set("fog", std::move(fog));
             }
+            if (e.bloom != d.bloom)
+            {
+                Value bloom = Value::MakeObject();
+                bloom.Set("enabled", e.bloom.enabled).Set("intensity", e.bloom.intensity).Set("threshold", e.bloom.threshold)
+                     .Set("scatter", e.bloom.scatter).Set("tint", Floats(&e.bloom.tint.x, 3));
+                j.Set("bloom", std::move(bloom));
+            }
+            if (e.grading != d.grading)
+            {
+                const SceneColorGrading& g = e.grading;
+                Value grading = Value::MakeObject();
+                grading.Set("temperature", g.temperature).Set("tint", g.tint).Set("contrast", g.contrast).Set("saturation", g.saturation)
+                       .Set("filter", Floats(&g.filter.x, 3)).Set("vignette", g.vignette).Set("vignetteSmoothness", g.vignetteSmoothness)
+                       .Set("grain", g.grain);
+                j.Set("grading", std::move(grading));
+            }
             return j;
         }
 
@@ -475,6 +492,50 @@ namespace DXEngine
                     fogNumber("sunGlow", e.fog.sunGlow, 0.0f, 10.0f);
                     float c[3] = { e.fog.color.x, e.fog.color.y, e.fog.color.z };
                     if (f.Has("color") && ReadFloats(f["color"], c, 3)) e.fog.color = { c[0], c[1], c[2] };
+                }
+            }
+
+            // a number inside one of the nested objects below, kept in range; anything else keeps the default
+            auto nested = [](const Value& o, const char* key, float& out, float lo, float hi)
+            {
+                if (!o.Has(key) || !o[key].IsNumber()) return;
+                const float v = o[key].AsFloat();
+                if (v == v) out = std::min(std::max(v, lo), hi);
+            };
+            auto nestedColor = [](const Value& o, const char* key, DirectX::XMFLOAT3& out, float hi)
+            {
+                float c[3] = { out.x, out.y, out.z };
+                if (!o.Has(key) || !ReadFloats(o[key], c, 3)) return;
+                for (float& v : c) v = (v == v) ? std::min(std::max(v, 0.0f), hi) : 1.0f;
+                out = { c[0], c[1], c[2] };
+            };
+            if (j.Has("bloom"))
+            {
+                const Value& b = j["bloom"];
+                if (!b.IsObject()) warnings.push_back("environment.bloom is not an object, kept the default");
+                else
+                {
+                    e.bloom.enabled = b["enabled"].AsBool(e.bloom.enabled);
+                    nested(b, "intensity", e.bloom.intensity, 0.0f, 1.0f);
+                    nested(b, "threshold", e.bloom.threshold, 0.0f, 100.0f);
+                    nested(b, "scatter", e.bloom.scatter, 0.0f, 1.0f);
+                    nestedColor(b, "tint", e.bloom.tint, 10.0f);
+                }
+            }
+            if (j.Has("grading"))
+            {
+                const Value& g = j["grading"];
+                if (!g.IsObject()) warnings.push_back("environment.grading is not an object, kept the default");
+                else
+                {
+                    nested(g, "temperature", e.grading.temperature, kMinTemperature, kMaxTemperature);
+                    nested(g, "tint", e.grading.tint, -1.0f, 1.0f);
+                    nested(g, "contrast", e.grading.contrast, 0.0f, 3.0f);
+                    nested(g, "saturation", e.grading.saturation, 0.0f, 3.0f);
+                    nestedColor(g, "filter", e.grading.filter, 10.0f);
+                    nested(g, "vignette", e.grading.vignette, 0.0f, 1.0f);
+                    nested(g, "vignetteSmoothness", e.grading.vignetteSmoothness, 0.0f, 1.0f);
+                    nested(g, "grain", e.grading.grain, 0.0f, 1.0f);
                 }
             }
 

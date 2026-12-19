@@ -1,32 +1,116 @@
-// Tonemap.ps.hlsl: the last pass of every picture. Reads the HDR scene target, applies the exposure (in stops) and the tone
-// mapping curve, encodes for the display and writes the result into the view's output (the window's back buffer, or the
-// texture an editor panel shows). See tonemap.hlsli for the curves.
+// Tonemap.ps.hlsl: the last pass of every picture. Reads the HDR scene target, mixes in the bloom, applies the exposure (in stops),
+// the colour grading and the tone mapping curve, encodes for the display and writes the result into the view's output (the window's
+// back buffer, or the texture an editor panel shows). See tonemap.hlsli for the curves.
+//
+// The order, and why:
+//   1. bloom          scene light, before exposure: the glow is light like any other
+//   2. exposure       2^EV
+//   3. white balance and colour filter, contrast, saturation, vignette: on linear HDR light, before the curve, so the curve still
+//                     rolls the result off smoothly (grading after a tone curve clips)
+//   4. the tone curve, the display encoding
+//   5. grain and dither: on what the display gets, where banding and grain live
 
 #include "tonemap.hlsli"
 
 // Not a material slot (t0..t31 belong to materials and are declared by ShaderCache in every shader): the engine-wide
-// post-process input lives with the other engine-wide resources, see SRV_PostSource in ConstantBufferTypes.h.
+// post-process input lives with the other engine-wide resources, see SRV_PostSource / SRV_Bloom in ConstantBufferTypes.h.
 Texture2D<float4> sceneColor : register(t40);
+Texture2D<float4> bloomTexture : register(t50);     // half size or smaller: sampled with filtering
+SamplerState      linearClamp : register(s2);
 
 // Mirrors ToneMapConstants in renderer/ConstantBufferTypes.h (b6 = CB_Post_Process).
 cbuffer ToneMapData : register(b6)
 {
-    float exposureScale;      // 2^EV
-    uint  toneMapper;         // TONEMAP_*
-    float gamma;              // 2.2 = neutral
-    float tonePadding;
+    float  exposureScale;      // 2^EV
+    uint   toneMapper;         // TONEMAP_*
+    float  gamma;              // 2.2 = neutral
+    float  time;
+
+    float3 colorGain;          // white balance x colour filter
+    float  contrast;
+
+    float  saturation;
+    float  vignette;
+    float  vignetteSmoothness;
+    float  grain;
+
+    float3 bloomTint;
+    float  bloomIntensity;     // 0 = no bloom
+
+    float  bloomAdditive;
+    float  aspect;
+    float  dither;
+    float  tonePadding;
 };
+
+static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+static const float  kMiddleGrey = 0.18;
+
+// A cheap hash: a number in [0, 1) for a pixel and a seed. No texture, no pattern visible at this scale.
+float Hash(float2 p, float seed)
+{
+    p = frac(p * float2(0.1031, 0.1030) + seed * 0.0137);
+    p += dot(p, p.yx + 33.33);
+    return frac((p.x + p.y) * p.x);
+}
 
 float4 main(float4 position : SV_POSITION) : SV_Target
 {
     // One texel per pixel: no sampler, no filtering, nothing to get wrong at the edges.
     float3 hdr = sceneColor.Load(int3(int2(position.xy), 0)).rgb;
+    uint width, height;
+    sceneColor.GetDimensions(width, height);
+    const float2 uv = position.xy / float2(width, height);
 
-    // A NaN or an Inf from some shader would smear into a black or white square (and into bloom, later): drop it here.
+    // A NaN or an Inf from some shader would smear into a black or white square (and into the bloom): drop it here.
     if (any(isnan(hdr)) || any(isinf(hdr)))
         hdr = float3(0.0, 0.0, 0.0);
     hdr = clamp(hdr, 0.0, 60000.0);                                  // the top of a half float is 65504
 
-    const float3 mapped = ToneMap(toneMapper, hdr * exposureScale);
-    return float4(ApplyGamma(mapped, gamma), 1.0);
+    // 1. bloom. Without a threshold it is a MIX: the part of the light that a lens scatters leaves its pixel and lands around it, so the
+    //    picture as a whole is no brighter. With one, the glow of what is brighter than it is added on top.
+    if (bloomIntensity > 0.0)
+    {
+        const float3 glow = bloomTexture.SampleLevel(linearClamp, uv, 0).rgb * bloomTint;
+        hdr = bloomAdditive > 0.5 ? hdr + glow * bloomIntensity : lerp(hdr, glow, bloomIntensity);
+    }
+
+    // 2. exposure
+    float3 c = hdr * exposureScale;
+
+    // 3. grading
+    c *= colorGain;
+    if (contrast != 1.0)                                             // in stops around middle grey: grey stays grey, black stays black
+        c = kMiddleGrey * pow(max(c / kMiddleGrey, 0.0), contrast);
+    if (saturation != 1.0)
+    {
+        const float luma = dot(c, kLuma);
+        c = max(lerp(luma.xxx, c, saturation), 0.0);
+    }
+    if (vignette > 0.0)
+    {
+        float2 d = (uv - 0.5) * float2(aspect, 1.0);
+        const float r = length(d) / length(float2(aspect, 1.0) * 0.5);   // 0 in the middle, 1 in a corner
+        const float inner = lerp(0.9, 0.0, saturate(vignetteSmoothness));
+        c *= 1.0 - vignette * smoothstep(inner, 1.0, r);
+    }
+
+    // 4. the curve and the display encoding
+    const float3 mapped = ToneMap(toneMapper, c);
+    float3 display = ApplyGamma(mapped, gamma);
+
+    // 5. grain (mostly in the darks, as film), then a dither of less than one step of the 8-bit output: smooth skies and fog show
+    //    bands without it, because a gentle gradient spans only a few of the 256 values.
+    if (grain > 0.0)
+    {
+        const float n = Hash(position.xy, floor(time * 24.0)) - 0.5;
+        const float weight = 1.0 - saturate(dot(display, kLuma));
+        display += n * grain * 0.25 * (0.25 + 0.75 * weight);
+    }
+    if (dither > 0.0)
+    {
+        const float n = Hash(position.xy, 7.0 + frac(time) * 61.0) + Hash(position.yx + 17.0, 3.0) - 1.0;   // triangular, -1..1
+        display += n / 255.0;
+    }
+    return float4(saturate(display), 1.0);
 }

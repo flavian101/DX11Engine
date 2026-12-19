@@ -401,6 +401,11 @@ namespace DXEngine
     // ------------------------------------------------------------------
     enum class LightType : uint8_t { Directional, Point, Spot };
 
+    // How a point or spot light fades with distance. Both reach exactly zero at the light's range.
+    //   Smooth         1 / (1 + d^2): gentle, never brighter than the intensity near the light (the engine's original curve)
+    //   InverseSquare  1 / d^2: how real light fades. Bright close to the light (clamped at 1 cm), so it wants a higher intensity
+    enum class LightFalloff : uint8_t { Smooth, InverseSquare };
+
     struct LightComponent
     {
         LightType type = LightType::Point;
@@ -410,6 +415,19 @@ namespace DXEngine
         float innerConeDegrees = 20.0f;    // spot only
         float outerConeDegrees = 30.0f;    // spot only
         bool  castsShadows = false;
+
+        // ---- the look of the light (renderer/Systems/LightPacking.cpp turns these into the GPU's numbers) ----
+        // Colour temperature: when on, the colour is multiplied by the colour of a black body at temperatureK (6500 K = white,
+        // 2700 K = a warm bulb, 10000 K = blue sky), keeping the brightness. ColorTemperature.h.
+        bool  useTemperature = false;
+        float temperatureK = 6500.0f;
+        // The size of what gives the light. A bigger source makes highlights on smooth surfaces wider and softer (a bulb is not a point).
+        // Point / spot: the radius of the bulb, metres. Directional: the angle the source covers in the sky, degrees (the sun: 0.53).
+        float sourceRadius = 0.0f;
+        float sourceAngleDegrees = 0.53f;
+        float specularScale = 1.0f;        // how much of the light the shiny (specular) part reflects: 0 = diffuse only, 1 = physical
+        float shadowStrength = 1.0f;       // 0..1: how dark its shadows are (1 = the light is fully blocked)
+        LightFalloff falloff = LightFalloff::Smooth;
     };
 
     // ------------------------------------------------------------------

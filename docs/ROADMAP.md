@@ -67,7 +67,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
-| b6 | `ToneMapData`: exposure scale, tone mapper, gamma (`ToneMapConstants`) | `TonemapPass` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix (`ToneMapConstants`); `BloomData` while BloomPass runs (`BloomConstants`) | `TonemapPass`, `BloomPass` |
 | b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
@@ -81,6 +81,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
 | t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by the water shader. Bound only while the transparent list holds water | `ForwardPass` (copy), `MeshDrawer` (bind) |
+| t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are

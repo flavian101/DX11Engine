@@ -107,6 +107,7 @@ dx_add_test(renderer/instance_tests)            # GPU instancing: struct layouts
 dx_add_test(renderer/shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows
 dx_add_test(renderer/gpu_timings_tests)         # the GPU profiler's bookkeeping (header only)
 dx_add_test(renderer/environment_bake_tests)  # image based lighting maths: cube faces, equirect, SH9 diffuse, GGX prefilter, BRDF table, white furnace
+dx_add_test(renderer/color_temperature_tests)   # a light's colour temperature and the picture's white balance: 6500 K white, brightness kept
 dx_add_test(renderer/tonemap_tests)             # tone mapping curves (C++ copy of the shader's), exposure in stops, the HLSL names the same enumerators
 
 dx_add_test(particles/particle_sim_tests)       # the emitter: fixed step, seeded random numbers, bursts, limits (pure: no scene, no GPU)

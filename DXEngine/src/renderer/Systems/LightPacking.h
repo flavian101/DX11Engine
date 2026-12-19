@@ -9,8 +9,9 @@
 namespace DXEngine
 {
     class Scene;
+    struct LightComponent;
 
-    // Hard limit of local (point + spot) lights per frame: 8192 x 64 bytes = 512 KB of GPU memory.
+    // Hard limit of local (point + spot) lights per frame: 8192 x 80 bytes = 640 KB of GPU memory.
     // Above it the lights nearest to the camera win. (The old constant-buffer design stopped at 64 + 32.)
     constexpr uint32_t kMaxLocalLights = 8192;
 
@@ -41,4 +42,10 @@ namespace DXEngine
     // never below kMinLocalLightCapacity, never above kMaxLocalLights. Growing in doubling steps keeps buffer
     // re-creation rare while a scene fills up.
     uint32_t LightBufferCapacityFor(uint32_t lightCount);
+
+    // The colour a light shines with, before its intensity: its colour, times its temperature's colour when that is on.
+    DirectX::XMFLOAT3 LightColor(const LightComponent& light);
+
+    // A directional light's size in the sky as the GGX roughness (alpha) it adds to highlights: the sine of its angular radius.
+    float SourceWidth(const LightComponent& light);
 }

@@ -40,6 +40,35 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
 5. **`skyIntensity` is the dome's brightness and nothing else**: lowering the lighting does not turn the sky black.
 6. Material roughness is perceptual roughness everywhere; the maths squares it where it wants alpha.
 
+## Per-light controls (LightComponent, Inspector > Light > Source and shadow)
+
+| Control | What it does in the shader | Where |
+|---|---|---|
+| Temperature (K) | the colour times the colour of a black body at that temperature, luminance kept (6500 K = white) | `ColorTemperature.h`, packed into the light's colour by `LightPacking` |
+| Source radius (m) / Source angle (deg) | the light's size, as GGX alpha added to the surface's for that light: `alpha' = saturate(alpha + width)`, width = r / 2d for a bulb, sin(angle / 2) for the sun. Same energy, wider highlight | `EvaluateDirectLight` |
+| Specular | multiplies the light's specular lobe only (0 = no shine, 1 = physical) | `EvaluateDirectLight` |
+| Shadow strength | `lerp(1, shadow, strength)` | `CalculateDirectionalLight`, `CalculateLocalLight` |
+| Falloff | Smooth `1 / (1 + d^2)` or Inverse square `1 / max(d^2, 1 cm^2)`, both windowed to 0 at the range | `LightDistanceAttenuation` |
+
+## Shading quality (Renderer panel > Shading; `ShadingSettings`, not saved with the scene)
+
+* **Specular anti-aliasing** (Tokuyoshi-Kaplanyan / Filament): the screen-space change of the shading normal widens roughness, so normal-mapped
+  ground stops sparkling in the distance. `SpecularAntiAliasing` in `common.hlsli`, applied in `ShadeSurface` (meshes, terrain). Not on water: its waves already fade with
+  distance (`WaveSlope`), and roughening them again washed it out.
+* **Diffuse model**: Lambert, or Burley (Disney) for the direct lights. The environment's diffuse stays Lambert (SH).
+
+## The picture (Environment window; `SceneBloom`, `SceneColorGrading`, saved with the scene)
+
+The order in `Tonemap.ps.hlsl`: bloom (scene light) -> exposure -> white balance x colour filter -> contrast (log space around 0.18) ->
+saturation -> vignette -> tone curve -> display encoding -> grain -> dither (always, less than one 8-bit step: smooth skies do not band).
+
+* **Bloom** (`BloomPass`): 13-tap downsamples (the first with a soft threshold and Karis' average against fireflies) to a few pixels, then
+  tent upsamples, each `lerp(this level, wider glow, scatter)`. The finished glow holds as much light as the scene, so with threshold 0 the
+  tone-mapping pass MIXES it in (`lerp(hdr, glow, intensity)`): the picture as a whole gets no brighter. With a threshold, only the light
+  above it glows and the glow is ADDED. The threshold is in exposed light (1 = white on screen).
+* **Tone curves**: Linear, Reinhard, ACES Filmic (default), ACES Fitted, Uncharted 2, **AgX** (bright colours go to white without a hue
+  shift), **Khronos PBR Neutral** (colours exactly as authored below the highlights). C++ copies in `ToneMapping.h`, tested.
+
 ## What a matte-looking scene needs (the checklist)
 
 * sun intensity about pi to 2 pi, sky number about 0.15-0.25 at 45 degrees, `iblIntensity` about 1;
@@ -56,3 +85,5 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an
   HDR image that contains a sun double-counts it. Remove the sun from the image or lower `iblIntensity`.
 * **Auto exposure.** Exposure is a fixed EV; the sky number above is how to choose the lights for it.
+* **Area lights with the representative point.** A light's size only widens its highlight (the lobe stays centred on the light's centre);
+  the shape of a long tube or a panel is not drawn.

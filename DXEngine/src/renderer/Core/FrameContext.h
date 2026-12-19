@@ -138,6 +138,7 @@ namespace DXEngine
         ParticleBatch particles;                    // the living, visible particles of every emitter, drawn by ParticlePass
 
         // ---- produced by passes ----
+        RHI::ITexture* bloom = nullptr;             // BloomPass: the finished glow (half size), read by TonemapPass; null = no bloom
         RenderStatistics stats;
 
         void BeginFrame(float dt, float total)
@@ -157,6 +158,7 @@ namespace DXEngine
             clusterRangeBuffer = nullptr;
             lightIndexBuffer = nullptr;
             ibl = {};
+            bloom = nullptr;
             stats.Reset();
         }
     };

@@ -132,6 +132,7 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
 float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
 {
     const float3 N = s.normal;
+    s.roughness = SpecularAntiAliasing(s.roughness, N);       // a bumpy normal far away shades as its average, without sparkle
 
     // dielectrics reflect ~4% at normal incidence, metals reflect their colour; metals have no diffuse (energy conservation)
     const float3 F0     = lerp(float3(0.04, 0.04, 0.04), s.baseColor, s.metallic);

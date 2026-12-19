@@ -5,9 +5,43 @@
 #include "../ShaderCache.h"
 #include "RHI/GraphicsDevice.h"
 #include "renderer/ConstantBufferTypes.h"
+#include "renderer/Core/ColorTemperature.h"
+#include <algorithm>
+#include <cmath>
 
 namespace DXEngine
 {
+    ToneMapConstants MakeToneMapConstants(const RenderEnvironment& env, bool hasBloom, uint32_t width, uint32_t height, float time)
+    {
+        const auto clamp = [](float v, float lo, float hi, float fallback) { return (v == v) ? std::min(std::max(v, lo), hi) : fallback; };
+        ToneMapConstants c{};
+        c.exposureScale = ExposureScale(clamp(env.exposureEV, -20.0f, 20.0f, 0.0f));
+        c.toneMapper    = IsValid(env.toneMapper) ? static_cast<uint32_t>(env.toneMapper) : static_cast<uint32_t>(ToneMapper::Linear);
+        c.gamma         = clamp(env.gamma, 0.5f, 5.0f, 2.2f);
+        c.time          = std::fmod(time, 1000.0f);         // the grain only needs it to move; small numbers keep the hash exact
+
+        const SceneColorGrading& g = env.grading;
+        const LinearRgb balance = WhiteBalanceGain(g.temperature, g.tint);
+        c.colorGain = { balance.r * clamp(g.filter.x, 0.0f, 10.0f, 1.0f), balance.g * clamp(g.filter.y, 0.0f, 10.0f, 1.0f),
+                        balance.b * clamp(g.filter.z, 0.0f, 10.0f, 1.0f) };
+        c.contrast           = clamp(g.contrast, 0.0f, 3.0f, 1.0f);
+        c.saturation         = clamp(g.saturation, 0.0f, 3.0f, 1.0f);
+        c.vignette           = clamp(g.vignette, 0.0f, 1.0f, 0.0f);
+        c.vignetteSmoothness = clamp(g.vignetteSmoothness, 0.0f, 1.0f, 0.5f);
+        c.grain              = clamp(g.grain, 0.0f, 1.0f, 0.0f);
+
+        const SceneBloom& b = env.bloom;
+        if (hasBloom && b.enabled)
+        {
+            c.bloomIntensity = clamp(b.intensity, 0.0f, 1.0f, 0.0f);
+            c.bloomTint      = { clamp(b.tint.x, 0.0f, 10.0f, 1.0f), clamp(b.tint.y, 0.0f, 10.0f, 1.0f), clamp(b.tint.z, 0.0f, 10.0f, 1.0f) };
+            c.bloomAdditive  = b.threshold > 0.0f ? 1.0f : 0.0f;
+        }
+        c.aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+        c.dither = 1.0f;
+        return c;
+    }
+
     bool TonemapPass::Initialize(FrameContext& ctx)
     {
         m_Constants = ctx.services->resources->GetOrCreateConstantBuffer("Post.ToneMap", sizeof(ToneMapConstants));
@@ -40,10 +74,8 @@ namespace DXEngine
         }
 
         const RenderEnvironment& env = ctx.environment;
-        ToneMapConstants constants{};
-        constants.exposureScale = ExposureScale(env.exposureEV);
-        constants.toneMapper    = IsValid(env.toneMapper) ? static_cast<uint32_t>(env.toneMapper) : static_cast<uint32_t>(ToneMapper::Linear);
-        constants.gamma         = env.gamma;
+        const ToneMapConstants constants = MakeToneMapConstants(env, ctx.bloom != nullptr, ctx.targets.output->GetWidth(),
+                                                                ctx.targets.output->GetHeight(), static_cast<float>(ctx.totalTime));
         m_Constants->Update(&constants, sizeof(constants), 0);
 
         // The output first: that unbinds the HDR target as a render target, so it can be read as a texture right after.
@@ -59,9 +91,13 @@ namespace DXEngine
         cmd->SetPipeline(pipeline.get());
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
         cmd->SetTexture(ctx.targets.color, SRV_PostSource, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(ctx.bloom, SRV_Bloom, RHI::ShaderStage::Pixel);      // null unbinds: the constants then say "no bloom"
+        if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
+            cmd->SetSampler(clamp, 2, RHI::ShaderStage::Pixel);
         cmd->Draw(3);
 
         // The next picture draws into the HDR target again: leave nothing bound to it as a texture.
         cmd->SetTexture(nullptr, SRV_PostSource, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(nullptr, SRV_Bloom, RHI::ShaderStage::Pixel);
     }
 }

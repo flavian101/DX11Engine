@@ -2,13 +2,34 @@
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/PropertyGrid.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
+#include "renderer/Core/ColorTemperature.h"
 
 #include "imgui.h"
+#include <algorithm>
+#include <cmath>
 
 namespace DXEngine
 {
     namespace
     {
+        // The temperature slider with a swatch of the colour it gives, shown as the screen would show it.
+        bool TemperatureRow(float& kelvin)
+        {
+            PropertyGrid::Label("Temperature", "6500 K is white. A candle is about 1900 K, a household bulb 2700 K, daylight 5500-6500 K, "
+                                               "an overcast sky 7000 K, blue sky 10000 K and above.");
+            ImGui::PushID("temperature");
+            const float swatch = ImGui::GetFrameHeight();
+            ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - swatch - ImGui::GetStyle().ItemSpacing.x, 40.0f));
+            const bool changed = ImGui::SliderFloat("##v", &kelvin, kMinTemperature, kMaxTemperature, "%.0f K", ImGuiSliderFlags_Logarithmic);
+            const LinearRgb c = TemperatureToRgb(kelvin);
+            const float top = std::max({ c.r, c.g, c.b, 1e-4f });
+            ImGui::SameLine();
+            ImGui::ColorButton("##swatch", ImVec4(std::pow(c.r / top, 1.0f / 2.2f), std::pow(c.g / top, 1.0f / 2.2f), std::pow(c.b / top, 1.0f / 2.2f), 1.0f),
+                               ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(swatch, swatch));
+            ImGui::PopID();
+            return changed;
+        }
+
         // A point, spot or directional light. The sun and moon of a day-night sky are set by the time of day, so they are not edited here.
         class LightEditor final : public ValueComponentEditor<LightComponent>
         {
@@ -66,7 +87,35 @@ namespace DXEngine
                         PropertyGrid::Slider("Outer cone", l.outerConeDegrees, 1.0f, 89.0f, "%.0f deg");
                         PropertyGrid::Slider("Inner cone", l.innerConeDegrees, 0.0f, l.outerConeDegrees, "%.0f deg");
                     }
+                    if (l.type != LightType::Directional)
+                    {
+                        static const char* kFalloffs[] = { "Smooth", "Inverse square (physical)" };
+                        int falloff = l.falloff == LightFalloff::InverseSquare ? 1 : 0;
+                        if (PropertyGrid::Combo("Falloff", falloff, kFalloffs, 2))
+                            l.falloff = falloff == 1 ? LightFalloff::InverseSquare : LightFalloff::Smooth;
+                    }
                     PropertyGrid::Checkbox("Casts shadows", l.castsShadows);
+                    PropertyGrid::End();
+                }
+                if (!driven && l.type != LightType::Directional && l.falloff == LightFalloff::InverseSquare)
+                    PropertyGrid::Note("Inverse square is how real light fades: bright near the light, dim further out. It usually wants a higher intensity than Smooth.");
+
+                // how the light looks besides its strength: colour temperature, the size of its source, its share of the highlights, how
+                // dark its shadows are. The time of day leaves these alone, so they are offered for the sun and moon too.
+                if (PropertyGrid::Section("Source and shadow", false) && PropertyGrid::Begin("source"))
+                {
+                    PropertyGrid::Checkbox("Use temperature", l.useTemperature, "Tint the colour by the colour of a black body at a temperature, keeping the brightness.");
+                    if (l.useTemperature)
+                        TemperatureRow(l.temperatureK);
+                    if (l.type == LightType::Directional)
+                        PropertyGrid::Float("Source angle", l.sourceAngleDegrees, 0.02f, 0.0f, 45.0f, "%.2f deg",
+                                            "How big the source looks in the sky. The sun and the moon: about 0.5. Larger makes highlights on smooth surfaces softer.");
+                    else
+                        PropertyGrid::Float("Source radius", l.sourceRadius, 0.005f, 0.0f, 100.0f, "%.3f m",
+                                            "The size of the bulb. Larger makes highlights on smooth surfaces wider and softer, as a real lamp's are.");
+                    PropertyGrid::Float("Specular", l.specularScale, 0.01f, 0.0f, 10.0f, "%.2f",
+                                        "How much the light shows in reflections and highlights. 1 = physical, 0 = it lights surfaces without any shine.");
+                    PropertyGrid::Slider("Shadow strength", l.shadowStrength, 0.0f, 1.0f);
                     PropertyGrid::End();
                 }
             }

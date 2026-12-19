@@ -14,6 +14,7 @@
 #include "ParticleSerialization.h"
 #include "Scene.h"
 #include "assets/model/ModelAsset.h"
+#include "renderer/Core/ColorTemperature.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
 #include "scene/foliage/FoliageAsset.h"
@@ -34,6 +35,7 @@ namespace DXEngine
     {
         // ---------------------------------------------------------------- names and ranges, each written once
         const EnumName<LightType> kLightTypes[] = { { LightType::Directional, "directional" }, { LightType::Point, "point" }, { LightType::Spot, "spot" } };
+        const EnumName<LightFalloff> kLightFalloffs[] = { { LightFalloff::Smooth, "smooth" }, { LightFalloff::InverseSquare, "inverseSquare" } };
         const EnumName<TerrainSettings::Source> kTerrainSources[] = { { TerrainSettings::Source::Noise, "noise" }, { TerrainSettings::Source::Heightmap, "heightmap" }, { TerrainSettings::Source::Data, "data" } };
         const EnumName<PlaybackMode> kModes[] = { { PlaybackMode::Once, "once" }, { PlaybackMode::Loop, "loop" }, { PlaybackMode::PingPong, "pingpong" } };
         const EnumName<CameraProjection> kCameraProjections[] = { { CameraProjection::Perspective, "perspective" }, { CameraProjection::Orthographic, "orthographic" } };
@@ -377,6 +379,15 @@ namespace DXEngine
             Value lj = Value::MakeObject();
             lj.Set("type", NameOf(kLightTypes, l.type)).Set("color", Floats(&l.color.x, 3)).Set("intensity", l.intensity).Set("range", l.range)
               .Set("innerCone", l.innerConeDegrees).Set("outerCone", l.outerConeDegrees).Set("castsShadows", l.castsShadows);
+            // the look: only what differs from the defaults, so a scene saved before these existed reads the same
+            const LightComponent d;
+            if (l.useTemperature)                           lj.Set("useTemperature", true);
+            if (l.temperatureK != d.temperatureK)           lj.Set("temperature", l.temperatureK);
+            if (l.sourceRadius != d.sourceRadius)           lj.Set("sourceRadius", l.sourceRadius);
+            if (l.sourceAngleDegrees != d.sourceAngleDegrees) lj.Set("sourceAngle", l.sourceAngleDegrees);
+            if (l.specularScale != d.specularScale)         lj.Set("specular", l.specularScale);
+            if (l.shadowStrength != d.shadowStrength)       lj.Set("shadowStrength", l.shadowStrength);
+            if (l.falloff != d.falloff)                     lj.Set("falloff", NameOf(kLightFalloffs, l.falloff));
             o.Set("light", lj);
         }
 
@@ -391,6 +402,18 @@ namespace DXEngine
             const auto num = [&](const char* key, float& dst) { if (lj.Has(key) && !ReadFloat(lj[key], dst)) ctx.Warn(who + ": light '" + key + "' is not a number, kept the default"); };
             num("intensity", l.intensity); num("range", l.range); num("innerCone", l.innerConeDegrees); num("outerCone", l.outerConeDegrees);
             l.castsShadows = lj["castsShadows"].AsBool(l.castsShadows);
+            l.useTemperature = lj["useTemperature"].AsBool(l.useTemperature);
+            num("temperature", l.temperatureK); num("sourceRadius", l.sourceRadius); num("sourceAngle", l.sourceAngleDegrees);
+            num("specular", l.specularScale); num("shadowStrength", l.shadowStrength);
+            if (lj.Has("falloff") && !ParseEnum(kLightFalloffs, lj["falloff"].AsString(), l.falloff))
+                ctx.Warn(who + ": unknown light falloff '" + lj["falloff"].AsString() + "', used smooth");
+            // a hand-edited file must not be able to break the shading
+            const auto clampTo = [](float& v, float lo, float hi, float fallback) { v = (v == v) ? std::min(std::max(v, lo), hi) : fallback; };
+            clampTo(l.temperatureK, kMinTemperature, kMaxTemperature, 6500.0f);
+            clampTo(l.sourceRadius, 0.0f, 100.0f, 0.0f);
+            clampTo(l.sourceAngleDegrees, 0.0f, 45.0f, 0.53f);
+            clampTo(l.specularScale, 0.0f, 10.0f, 1.0f);
+            clampTo(l.shadowStrength, 0.0f, 1.0f, 1.0f);
             e.Add<LightComponent>(l);
         }
 

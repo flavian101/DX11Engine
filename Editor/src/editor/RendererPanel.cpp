@@ -342,15 +342,65 @@ namespace DXEngine
 
         void ExposureSettings(SceneEnvironment& next)
         {
-            if (!PropertyGrid::Section("Exposure and colour")) return;
+            if (!PropertyGrid::Section("Exposure and tone")) return;
             if (!PropertyGrid::Begin("exposure")) return;
             const char* names[kToneMapperCount];
             for (uint32_t i = 0; i < kToneMapperCount; ++i) names[i] = ToneMapperName(static_cast<ToneMapper>(i));
             int mapper = static_cast<int>(Environment::ParseToneMapper(next.toneMapper));
             if (PropertyGrid::Combo("Tone mapper", mapper, names, static_cast<int>(kToneMapperCount)))
                 next.toneMapper = Environment::ToneMapperId(static_cast<ToneMapper>(mapper));
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("ACES Filmic: contrasty, the usual game look.\nAgX: soft, bright colours go to white without changing hue.\n"
+                                  "Khronos PBR Neutral: colours exactly as authored until the highlights.");
             SliderRow("Exposure", next.exposureEV, -6.0f, 6.0f, "%+.1f EV");
             PropertyGrid::End();
+        }
+
+        // The glow around bright light. Free to change: the next frame shows it.
+        void BloomSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Bloom", false)) return;
+            SceneBloom& bloom = next.bloom;
+            if (PropertyGrid::Begin("bloom"))
+            {
+                PropertyGrid::Checkbox("Bloom", bloom.enabled, "The glow around bright light, as a lens scatters it.");
+                if (bloom.enabled)
+                {
+                    SliderRow("Intensity", bloom.intensity, 0.0f, 0.3f, "%.3f",
+                              "How much of the light is spread into the glow. 0.02-0.08 looks like a camera lens.");
+                    SliderRow("Threshold", bloom.threshold, 0.0f, 4.0f, "%.2f",
+                              "0 = everything glows a little and the picture keeps its brightness (physical).\n"
+                              "Above 0: only light brighter than this (1 = white on screen) glows, and the glow is added on top.");
+                    SliderRow("Scatter", bloom.scatter, 0.0f, 1.0f, "%.2f", "How far the glow reaches.");
+                    PropertyGrid::Color3("Tint", &bloom.tint.x);
+                }
+                PropertyGrid::End();
+            }
+            if (bloom.enabled && ImGui::Button("Reset bloom", ImVec2(-FLT_MIN, 0.0f))) bloom = SceneBloom{};
+        }
+
+        // White balance, contrast, saturation, vignette, grain. Free to change: the next frame shows it.
+        void GradingSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Colour grading", false)) return;
+            SceneColorGrading& g = next.grading;
+            if (PropertyGrid::Begin("grading"))
+            {
+                PropertyGrid::Label("White balance", "The light the picture is balanced for. Higher = warmer picture, lower = cooler. 6500 K = neutral.");
+                ImGui::PushID("wb");
+                ImGui::SliderFloat("##v", &g.temperature, 2500.0f, 12000.0f, "%.0f K", ImGuiSliderFlags_Logarithmic);
+                ImGui::PopID();
+                SliderRow("Tint", g.tint, -1.0f, 1.0f, "%+.2f", "Toward green (-) or magenta (+).");
+                SliderRow("Contrast", g.contrast, 0.5f, 2.0f, "%.2f", "Around middle grey: blacks and whites move apart (> 1) or together (< 1).");
+                SliderRow("Saturation", g.saturation, 0.0f, 2.0f, "%.2f", "0 = black and white.");
+                PropertyGrid::Color3("Colour filter", &g.filter.x);
+                SliderRow("Vignette", g.vignette, 0.0f, 1.0f, "%.2f", "How dark the corners get.");
+                if (g.vignette > 0.0f)
+                    SliderRow("Vignette reach", g.vignetteSmoothness, 0.0f, 1.0f, "%.2f", "How far into the picture it darkens.");
+                SliderRow("Film grain", g.grain, 0.0f, 1.0f, "%.2f");
+                PropertyGrid::End();
+            }
+            if (g != SceneColorGrading{} && ImGui::Button("Reset grading", ImVec2(-FLT_MIN, 0.0f))) g = SceneColorGrading{};
         }
 
         // ---------------------------------------------------------------- Renderer: quality and the viewport
@@ -483,6 +533,24 @@ namespace DXEngine
                 bool wireframe = Renderer::Get().IsWireframeEnabled();
                 if (PropertyGrid::Checkbox("Wireframe", wireframe)) Renderer::Get().EnableWireframe(wireframe);
                 changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
+                PropertyGrid::End();
+            }
+            if (PropertyGrid::Section("Shading") && PropertyGrid::Begin("shading"))
+            {
+                ShadingSettings& sh = env.shading;
+                changed |= PropertyGrid::Checkbox("Specular anti-aliasing", sh.specularAntiAliasing,
+                                                  "Widens highlights where the surface's normal changes within a pixel (bumpy ground far away, thin edges), "
+                                                  "so they stop sparkling and crawling as the camera moves.");
+                if (sh.specularAntiAliasing)
+                {
+                    changed |= SliderRow("Strength", sh.specularAAVariance, 0.0f, 1.0f, "%.2f", "How much the highlight widens. 0.15 is a good start.");
+                    changed |= SliderRow("Limit", sh.specularAAThreshold, 0.0f, 1.0f, "%.2f", "The most it may roughen a surface.");
+                }
+                static const char* kDiffuse[] = { "Lambert", "Burley (Disney)" };
+                int diffuse = static_cast<int>(sh.diffuse);
+                if (PropertyGrid::Combo("Diffuse model", diffuse, kDiffuse, 2)) { sh.diffuse = static_cast<DiffuseModel>(diffuse); changed = true; }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Lambert: the same from every angle.\nBurley: rough surfaces brighten a little at grazing angles, smooth ones darken at the rim.");
                 PropertyGrid::End();
             }
             if (PropertyGrid::Section("Shadows"))
@@ -736,6 +804,8 @@ namespace DXEngine
             FogSettings(next);
             WindSettings(next);
             ExposureSettings(next);
+            BloomSettings(next);
+            GradingSettings(next);
 
             if (next != current)
             {

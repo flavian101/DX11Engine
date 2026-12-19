@@ -4,6 +4,8 @@
 // (EvaluateDirectLight in common.hlsli) and the environment (ibl.hlsli) both build on exactly these, so there is ONE BRDF in the engine:
 //
 //   D  DistributionGGX          the shape of the highlight (Trowbridge-Reitz; alpha = perceptual roughness squared)
+//      DistributionGGXAlpha     the same from alpha, which a light's size widens
+//   DiffuseBurleyFactor         Disney's diffuse, the other choice besides Lambert
 //   G  GeometrySmith            shadowing / masking between microfacets (Schlick-GGX, the DIRECT-light remapping of k)
 //   F  FresnelSchlick           reflectance rising toward grazing angles, from F0
 //   EnvBrdf, EnergyCompensation the split-sum table the environment uses, and the multiple-scattering term shared by both
@@ -16,19 +18,30 @@
 #ifndef BRDF_HLSLI
 #define BRDF_HLSLI
 
+// GGX (Trowbridge-Reitz) from alpha itself (= perceptual roughness squared). Integrates to 1 over the projected hemisphere for any alpha,
+// so a WIDER alpha spreads the same energy over a bigger, dimmer highlight: that is how a light's size is shown (EvaluateDirectLight).
+float DistributionGGXAlpha(float NdotH, float a)
+{
+    const float a2 = a * a;
+    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    denom = PI * denom * denom;
+    return a2 / max(denom, EPSILON);
+}
+
 //Improved GGX Distribution (Trowbridge-Reitz)
 float DistributionGGX(float3 N, float3 H, float roughness)
 {
-    float a = roughness * roughness;
-    float a2 = a * a;
-    float NdotH = max(dot(N, H), 0.0);
-    float NdotH2 = NdotH * NdotH;
-    
-    float num = a2;
-    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
-    denom = PI * denom * denom;
-    
-    return num / max(denom, EPSILON);
+    return DistributionGGXAlpha(max(dot(N, H), 0.0), roughness * roughness);
+}
+
+// Burley's diffuse (Disney 2012), as the factor that multiplies Lambert's albedo / pi: 1 for a smooth surface seen and lit head on;
+// a rough surface brightens toward grazing angles (retro-reflection), a smooth one darkens there. Perceptual roughness.
+float DiffuseBurleyFactor(float NdotL, float NdotV, float LdotH, float roughness)
+{
+    const float fd90 = 0.5 + 2.0 * LdotH * LdotH * roughness;
+    const float l = pow(saturate(1.0 - NdotL), 5.0);
+    const float v = pow(saturate(1.0 - NdotV), 5.0);
+    return (1.0 + (fd90 - 1.0) * l) * (1.0 + (fd90 - 1.0) * v);
 }
 
 

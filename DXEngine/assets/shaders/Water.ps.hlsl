@@ -152,6 +152,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     // ---------------- light ----------------
     const float3 F0 = float3(0.02, 0.02, 0.02);
     const float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+    // (no SpecularAntiAliasing here: WaveSlope already fades the ripples with distance, and roughening them again washed the water out)
     const float rough = clamp(roughness, MIN_ROUGHNESS, 1.0);
     float3 R = reflect(-V, N);
     R.y = abs(R.y);                               // a ripple that would mirror the lake bed mirrors the sky instead

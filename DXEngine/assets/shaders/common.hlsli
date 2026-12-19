@@ -244,8 +244,14 @@ cbuffer SceneLightData : register(b3)
     float reflectionIntensity;
     float skyIntensity;
     float globalPadding;
+
+    // Shading quality (ShadingSettings)
+    float specularAAVariance;      // 0 = no specular anti-aliasing
+    float specularAAThreshold;
+    uint  diffuseModel;            // DIFFUSE_LAMBERT / DIFFUSE_BURLEY
+    float shadingPadding;
     
-    // Directional lights (max 4). 64 bytes each; mirrors DirectionalLightGPU in utils/ConstantBufferTypes.h.
+    // Directional lights (max 4). 80 bytes each; mirrors DirectionalLightGPU in renderer/ConstantBufferTypes.h.
     // The cascade matrices are NOT here: every shadow view lives in the shadowViews buffer (t36), and a directional
     // light only says where its cascades start.
     struct DirectionalLightGPU
@@ -255,15 +261,22 @@ cbuffer SceneLightData : register(b3)
         float3 color;
         int shadowViewIndex;       // index of cascade 0 in shadowViews; the cascades follow it. -1 = no shadow
         float4 cascadeSplits;      // view-space depth at the FAR edge of cascade 0..3
-        float4 shadowParams;       // x = cascade count, y = depth where the last cascade starts to fade out
+        float4 shadowParams;       // x = cascade count, y = depth where the last cascade starts to fade out, z = shadow strength
+        float4 look;               // x = the source's size as added GGX alpha (sin of its angular radius), y = specular scale
     } directionalLights[4];
 };
 
+#define DIFFUSE_LAMBERT 0
+#define DIFFUSE_BURLEY  1
+
 // LOCAL lights (point + spot): a structured buffer, so a scene is not limited to a few dozen.
-// Mirrors LightGPU in utils/ConstantBufferTypes.h FIELD FOR FIELD (64 bytes; that header static_asserts the
+// Mirrors LightGPU in renderer/ConstantBufferTypes.h FIELD FOR FIELD (80 bytes; that header static_asserts the
 // size and offsets). t32 = SRV_Lights; t0..t31 are the material textures.
 #define LIGHT_TYPE_POINT 1
 #define LIGHT_TYPE_SPOT  2
+
+#define LIGHT_FALLOFF_SMOOTH         0      // = LightFalloff
+#define LIGHT_FALLOFF_INVERSE_SQUARE 1
 
 struct LightGPU
 {
@@ -278,6 +291,11 @@ struct LightGPU
 
     float  spotScale;      // cone = saturate(dot(-L, direction) * spotScale + spotOffset)
     float  spotOffset;
+    float  sourceRadius;   // metres: the bulb, widens highlights on smooth surfaces
+    float  specularScale;  // 0 = diffuse only
+
+    float  shadowStrength; // 0..1
+    uint   falloff;        // LIGHT_FALLOFF_*
     float2 lightPadding2;
 };
 
@@ -875,11 +893,33 @@ float LocalShadow(LightGPU light, float3 worldPos, float3 N, float NdotL)
 
 //lighting calculation
 
-// Cook-Torrance (GGX) + Lambert for ONE light direction. 'L' points from the surface TO the light and
+// Geometric specular anti-aliasing (Tokuyoshi & Kaplanyan 2019; Filament's version). Where the shading normal changes a lot across a
+// pixel (normal-mapped ground in the distance, the rim of a curved shape) a narrow highlight lands on some pixels and misses their
+// neighbours, and it crawls and sparkles as the camera moves. The normal's change over the pixel is a variance; adding it to the
+// roughness widens the highlight just enough to be the AVERAGE of what the pixel covers. Returns the perceptual roughness to shade with.
+// Pixel shaders only (it uses screen-space derivatives).
+float SpecularAntiAliasing(float perceptualRoughness, float3 N)
+{
+    if (specularAAVariance <= 0.0)
+        return perceptualRoughness;
+    const float3 du = ddx(N);
+    const float3 dv = ddy(N);
+    const float variance = specularAAVariance * (dot(du, du) + dot(dv, dv));
+    const float a = perceptualRoughness * perceptualRoughness;
+    const float kernel = min(2.0 * variance, specularAAThreshold);
+    const float a2 = saturate(a * a + kernel);
+    return sqrt(sqrt(a2));
+}
+
+// Cook-Torrance (GGX) + Lambert (or Burley) for ONE light direction. 'L' points from the surface TO the light and
 // 'radiance' is what arrives at the surface (colour * intensity * attenuation). Every light type ends here,
 // so the BRDF exists exactly once.
+//   sourceWidth     how big the light looks from here, as GGX alpha added to the surface's (0 = a point): a lamp's highlight on a
+//                   mirror-smooth surface is a disc, not a pin prick (Karis 2013, the roughness widening of a sphere light)
+//   specularScale   the light's own specular multiplier (LightComponent::specularScale)
 float3 EvaluateDirectLight(float3 N, float3 V, float3 L, float3 radiance,
-                           float3 albedo, float metallicValue, float roughnessValue, float3 F0)
+                           float3 albedo, float metallicValue, float roughnessValue, float3 F0,
+                           float sourceWidth, float specularScale)
 {
     float NdotL = max(dot(N, L), 0.0);
     if (NdotL <= 0.0)
@@ -891,9 +931,11 @@ float3 EvaluateDirectLight(float3 N, float3 V, float3 L, float3 radiance,
     
     float3 H = normalize(V + L);
     
-    float NDF = DistributionGGX(N, H, roughnessValue);
+    const float alpha = roughnessValue * roughnessValue;
+    float NDF = DistributionGGXAlpha(max(dot(N, H), 0.0), saturate(alpha + sourceWidth));
     float G = GeometrySmith(N, V, L, roughnessValue);
-    float3 F = FresnelSchlick(max(dot(H, V), 0.0), F0);
+    const float LdotH = saturate(dot(L, H));
+    float3 F = FresnelSchlick(LdotH, F0);
     
     float3 kS = F;
     float3 kD = float3(1.0, 1.0, 1.0) - kS;
@@ -902,10 +944,12 @@ float3 EvaluateDirectLight(float3 N, float3 V, float3 L, float3 radiance,
     float3 numerator = NDF * G * F;
     float denominator = 4.0 * NdotV * NdotL + EPSILON;
     // the same energy compensation as the ambient reflection: ONE BRDF for every light and for the environment
-    float3 specular = (numerator / denominator) * EnergyCompensation(F0, EnvBrdf(NdotV, roughnessValue));
+    float3 specular = (numerator / denominator) * EnergyCompensation(F0, EnvBrdf(NdotV, roughnessValue)) * specularScale;
     
-    //Lambert diffuse (divided by PI for energy conservation)
+    // Lambert diffuse (divided by PI for energy conservation), or Burley's
     float3 diffuse = kD * albedo / PI;
+    if (diffuseModel == DIFFUSE_BURLEY)
+        diffuse *= DiffuseBurleyFactor(NdotL, NdotV, LdotH, roughnessValue);
     
     return (diffuse + specular) * radiance * NdotL;
 }
@@ -923,21 +967,24 @@ float3 CalculateDirectionalLight(DirectionalLightGPU light, float3 N, float3 V, 
     
     float shadow = 1.0;
 #if ENABLE_SHADOWS
-    shadow = DirectionalShadow(light, worldPos.xyz, N, dot(N, L));
+    shadow = lerp(1.0, DirectionalShadow(light, worldPos.xyz, N, dot(N, L)), light.shadowParams.z);
 #endif
     
     float3 radiance = light.color * light.intensity;
-    return EvaluateDirectLight(N, V, L, radiance, albedo, metallicValue, roughnessValue, F0) * shadow;
+    return EvaluateDirectLight(N, V, L, radiance, albedo, metallicValue, roughnessValue, F0, light.look.x, light.look.y) * shadow;
 }
 
-// Distance falloff of a local light: 1 / (1 + d^2), windowed to exactly zero at 'range'.
-// (The curve the old attenuation vector {1, 0, 1} produced. Changing the falloff model is a change to this
-// one function.)
-float LightDistanceAttenuation(float distance, float range)
+// Distance falloff of a local light, windowed to exactly zero at 'range' (Karis 2013: (1 - (d / range)^4)^2).
+//   LIGHT_FALLOFF_SMOOTH          1 / (1 + d^2): the curve the old attenuation vector {1, 0, 1} produced; never above 1 near the light
+//   LIGHT_FALLOFF_INVERSE_SQUARE  1 / d^2, how light really fades; clamped at 1 cm so a surface touching the bulb stays finite
+// Changing the falloff model is a change to this one function.
+float LightDistanceAttenuation(float distance, float range, uint falloff)
 {
     float ratio2 = (distance * distance) / (range * range);
     float window = saturate(1.0 - ratio2 * ratio2);      // 1 - (d / range)^4
-    return (window * window) / (1.0 + distance * distance);
+    const float d2 = distance * distance;
+    const float curve = falloff == LIGHT_FALLOFF_INVERSE_SQUARE ? 1.0 / max(d2, 0.0001) : 1.0 / (1.0 + d2);
+    return (window * window) * curve;
 }
 
 // One point or spot light (an element of localLights).
@@ -951,7 +998,7 @@ float3 CalculateLocalLight(LightGPU light, float3 worldPos, float3 N, float3 V,
         return float3(0, 0, 0);
     
     float3 L = toLight / distance;
-    float attenuation = LightDistanceAttenuation(distance, light.range);
+    float attenuation = LightDistanceAttenuation(distance, light.range, light.falloff);
     
     if (light.type == LIGHT_TYPE_SPOT)
         attenuation *= saturate(dot(-L, light.direction) * light.spotScale + light.spotOffset);
@@ -959,12 +1006,15 @@ float3 CalculateLocalLight(LightGPU light, float3 worldPos, float3 N, float3 V,
     if (attenuation <= 0.0)
         return float3(0, 0, 0);
     
-    float3 lit = EvaluateDirectLight(N, V, L, light.color * attenuation, albedo, metallicValue, roughnessValue, F0);
+    // a bulb of radius r seen from 'distance' away: half its angular size as added alpha (Karis' sphere light widening)
+    const float sourceWidth = saturate(light.sourceRadius / (2.0 * distance));
+    float3 lit = EvaluateDirectLight(N, V, L, light.color * attenuation, albedo, metallicValue, roughnessValue, F0,
+                                     sourceWidth, light.specularScale);
 
 #if ENABLE_SHADOWS
     // the lookup is the expensive part: only for a light that actually reaches this pixel
-    if (light.shadowIndex >= 0 && any(lit > 0.0))
-        lit *= LocalShadow(light, worldPos, N, dot(N, L));
+    if (light.shadowIndex >= 0 && light.shadowStrength > 0.0 && any(lit > 0.0))
+        lit *= lerp(1.0, LocalShadow(light, worldPos, N, dot(N, L)), light.shadowStrength);
 #endif
     return lit;
 }

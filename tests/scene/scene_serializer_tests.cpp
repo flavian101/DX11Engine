@@ -4,6 +4,7 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
+#include "renderer/Core/ColorTemperature.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
@@ -245,6 +246,8 @@ static void TestComponents()
     Entity sun = scene.CreateEntity("sun");
     LightComponent light; light.type = LightType::Spot; light.color = { 0.9f, 0.8f, 0.7f }; light.intensity = 4.5f; light.range = 33.0f;
     light.innerConeDegrees = 12.0f; light.outerConeDegrees = 27.5f; light.castsShadows = true;
+    light.useTemperature = true; light.temperatureK = 3200.0f; light.sourceRadius = 0.25f; light.specularScale = 0.5f;
+    light.shadowStrength = 0.75f; light.falloff = LightFalloff::InverseSquare;
     sun.Add<LightComponent>(light);
     Entity sky = scene.CreateEntity("sky"); sky.Add<SkyboxComponent>();
     Entity skinned = scene.CreateEntity("skinned"); skinned.Add<SkinnedMeshComponent>();
@@ -281,6 +284,8 @@ static void TestComponents()
     const LightComponent* l = lsun.TryGet<LightComponent>();
     CHECK(l && l->type == LightType::Spot && l->color.x == 0.9f && l->color.y == 0.8f && l->color.z == 0.7f && l->intensity == 4.5f && l->range == 33.0f);
     CHECK(l && l->innerConeDegrees == 12.0f && l->outerConeDegrees == 27.5f && l->castsShadows);
+    CHECK(l && l->useTemperature && l->temperatureK == 3200.0f && l->sourceRadius == 0.25f && l->specularScale == 0.5f &&
+          l->shadowStrength == 0.75f && l->falloff == LightFalloff::InverseSquare && l->sourceAngleDegrees == LightComponent{}.sourceAngleDegrees);
     CHECK(loaded.FindByUuid(scene.GetUuid(sky)).Has<SkyboxComponent>() && !loaded.FindByUuid(scene.GetUuid(sky)).Has<LightComponent>());
     CHECK(loaded.FindByUuid(scene.GetUuid(skinned)).Has<SkinnedMeshComponent>());
 
@@ -656,6 +661,37 @@ static void TestFogIsSavedWithTheEnvironment()
     const auto r = SceneSerializer::Load(saved.text, loaded, bridge);
     CHECK(r.ok && r.warnings.empty());
     CHECK(loaded.GetEnvironment() == misty);
+}
+
+static void TestBloomAndGradingAreSavedWithTheEnvironment()
+{
+    FakeBridge bridge;
+    Scene scene;
+    scene.CreateEntity("a");
+    const std::string plain = SceneSerializer::Save(scene, bridge).text;
+    CHECK(plain.find("bloom") == std::string::npos && plain.find("grading") == std::string::npos);   // the defaults save nothing
+
+    SceneEnvironment look;
+    look.bloom.enabled = false; look.bloom.intensity = 0.1f; look.bloom.threshold = 1.5f; look.bloom.scatter = 0.4f; look.bloom.tint = { 1.0f, 0.9f, 0.8f };
+    look.grading.temperature = 5000.0f; look.grading.tint = -0.25f; look.grading.contrast = 1.2f; look.grading.saturation = 0.8f;
+    look.grading.filter = { 0.9f, 1.0f, 1.1f }; look.grading.vignette = 0.3f; look.grading.vignetteSmoothness = 0.7f; look.grading.grain = 0.2f;
+    look.toneMapper = "AGX";
+    scene.SetEnvironment(look);
+    const auto saved = SceneSerializer::Save(scene, bridge);
+
+    Scene loaded;
+    const auto r = SceneSerializer::Load(saved.text, loaded, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    CHECK(loaded.GetEnvironment() == look);
+
+    // a hand-edited file is kept in range
+    Scene empty;
+    std::string text = SceneSerializer::Save(empty, bridge).text;
+    text.insert(text.rfind('}'), ", \"environment\": { \"bloom\": { \"intensity\": 9, \"scatter\": -1 }, \"grading\": { \"temperature\": 1, \"contrast\": 99 } }\n");
+    Scene repaired;
+    CHECK(SceneSerializer::Load(text, repaired, bridge).ok);
+    const SceneEnvironment& e = repaired.GetEnvironment();
+    CHECK(e.bloom.intensity == 1.0f && e.bloom.scatter == 0.0f && e.grading.temperature == kMinTemperature && e.grading.contrast == 3.0f);
 }
 
 static void TestWindLoadRepairs()
@@ -1614,6 +1650,7 @@ int main()
         { "environment: saved and loaded back",          TestEnvironmentRoundTrip },
         { "environment: the default writes nothing",     TestDefaultEnvironmentWritesNothing },
         { "environment: fog is saved",                   TestFogIsSavedWithTheEnvironment },
+        { "environment: bloom and grading are saved",    TestBloomAndGradingAreSavedWithTheEnvironment },
         { "environment: wind is saved",                  TestWindIsSavedWithTheEnvironment },
         { "environment: wind is repaired on load",       TestWindLoadRepairs },
         { "environment: a cube map sky",                 TestCubeEnvironmentRoundTrip },

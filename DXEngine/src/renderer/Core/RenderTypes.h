@@ -197,6 +197,24 @@ namespace DXEngine
         bool     snapToTexels = true;      // round cascade positions to whole texels: no shimmering when the camera moves
     };
 
+    // How surfaces are lit, beyond the lights themselves (the Renderer panel's "Shading"). Not saved with a scene: like the shadow
+    // settings it is the renderer's quality, not the scene's look.
+    enum class DiffuseModel : uint32_t
+    {
+        Lambert = 0,   // the same everywhere, whatever the angle: cheap and the usual choice
+        Burley  = 1,   // Disney's: rough surfaces light up a little at grazing angles, smooth ones darken at the rim
+    };
+
+    struct ShadingSettings
+    {
+        // Geometric specular anti-aliasing (Tokuyoshi & Kaplanyan 2019, as Filament does it): where the normal changes a lot inside one
+        // pixel (a bumpy normal map far away, a thin edge) the highlight is widened instead of sparkling from frame to frame.
+        bool  specularAntiAliasing = true;
+        float specularAAVariance  = 0.15f;  // how strongly; 0.1-0.3
+        float specularAAThreshold = 0.2f;   // the most roughness it may add (as alpha^2)
+        DiffuseModel diffuse = DiffuseModel::Lambert;
+    };
+
     struct RenderEnvironment
     {
         DirectX::XMFLOAT3 ambientColor{ 0.2f, 0.25f, 0.3f };
@@ -210,6 +228,9 @@ namespace DXEngine
         float exposureEV       = 0.0f;       // in stops: +1 doubles the light
         float gamma            = 2.2f;
         SceneFog fog;                        // distance / height fog; off by default
+        SceneBloom bloom;                    // the glow around bright light (BloomPass + TonemapPass)
+        SceneColorGrading grading;           // white balance, contrast, saturation, vignette, grain (TonemapPass)
+        ShadingSettings shading;             // specular anti-aliasing, the diffuse model
         LightCullingMode lightCulling = LightCullingMode::Clustered;
         // Draw the opaque geometry once, depth only, before shading it: the expensive lit pixel shader then runs once per
         // visible pixel instead of once per covering triangle. Costs a second vertex pass, so it pays off in scenes with

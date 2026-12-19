@@ -15,6 +15,7 @@
 #include "Passes/ForwardPass.h"
 #include "Passes/ParticlePass.h"
 #include "Passes/ShadowPass.h"
+#include "Passes/BloomPass.h"
 #include "Passes/TonemapPass.h"
 #include "Passes/SelectionOutlinePass.h"
 #include "Systems/EnvironmentSystem.h"
@@ -162,6 +163,7 @@ namespace DXEngine
         g.graph.AddPass<ForwardPass>("opaque",      ForwardPass::Queue::Opaque);
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
         g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
+        g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
         g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 

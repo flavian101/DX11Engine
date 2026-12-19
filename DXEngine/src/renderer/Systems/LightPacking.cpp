@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "LightPacking.h"
 #include "scene/Scene.h"
+#include "renderer/Core/ColorTemperature.h"
 #include <algorithm>
 #include <cmath>
 
@@ -19,6 +20,26 @@ namespace DXEngine
             const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
             return dx * dx + dy * dy + dz * dz;
         }
+
+        float Clamp(float v, float lo, float hi, float fallback) { return (v == v) ? std::min(std::max(v, lo), hi) : fallback; }
+    }
+
+    DirectX::XMFLOAT3 LightColor(const LightComponent& light)
+    {
+        DirectX::XMFLOAT3 c = light.color;
+        if (light.useTemperature)
+        {
+            const LinearRgb t = TemperatureToRgb(light.temperatureK);
+            c.x *= t.r; c.y *= t.g; c.z *= t.b;
+        }
+        return c;
+    }
+
+    float SourceWidth(const LightComponent& light)
+    {
+        // the sun covers 0.53 degrees: a radius of 0.27 degrees, sin = 0.0046 of extra GGX roughness
+        const float halfAngle = DirectX::XMConvertToRadians(Clamp(light.sourceAngleDegrees, 0.0f, 45.0f, 0.0f) * 0.5f);
+        return std::sin(halfAngle);
     }
 
     uint32_t PackLights(Scene* scene, const RenderEnvironment& env, const DirectX::XMFLOAT3& cameraPosition,
@@ -31,6 +52,12 @@ namespace DXEngine
         out.iblIntensity     = env.iblIntensity;
         out.reflectionIntensity = std::min(std::max(env.reflectionIntensity, 0.0f), 1.0f);   // a reflection can only be dimmed
         out.skyIntensity     = env.skyIntensity;
+
+        const ShadingSettings& shading = env.shading;
+        out.specularAAVariance  = shading.specularAntiAliasing ? Clamp(shading.specularAAVariance, 0.0f, 2.0f, 0.0f) : 0.0f;
+        out.specularAAThreshold = Clamp(shading.specularAAThreshold, 0.0f, 1.0f, 0.0f);
+        out.diffuseModel        = static_cast<uint32_t>(shading.diffuse) <= static_cast<uint32_t>(DiffuseModel::Burley)
+                                ? static_cast<uint32_t>(shading.diffuse) : 0u;
 
         localLights.clear();                                          // keeps the capacity
         if (!scene) return 0;
@@ -58,15 +85,17 @@ namespace DXEngine
                 DirectionalLightGPU& g = out.directionalLights[out.directionalLightCount++];
                 g.direction       = transform.WorldForward();         // the way the light travels
                 g.intensity       = light.intensity;
-                g.color           = light.color;
+                g.color           = LightColor(light);
                 g.shadowViewIndex = -1;                               // no shadow unless the planner gave this light cascades
                 g.cascadeSplits   = { 0, 0, 0, 0 };
-                g.shadowParams    = { 0, 0, 0, 0 };
+                const float shadowStrength = Clamp(light.shadowStrength, 0.0f, 1.0f, 1.0f);
+                g.shadowParams    = { 0, 0, shadowStrength, 0 };
+                g.look            = { SourceWidth(light), Clamp(light.specularScale, 0.0f, 10.0f, 1.0f), 0.0f, 0.0f };
                 if (const ShadowLightAssignment* a = shadowOf(entity); a && a->firstView >= 0 && a->viewCount > 0)
                 {
                     g.shadowViewIndex = a->firstView;
                     g.cascadeSplits   = a->cascadeSplits;
-                    g.shadowParams    = { static_cast<float>(a->viewCount), a->fadeStart, 0.0f, 0.0f };
+                    g.shadowParams    = { static_cast<float>(a->viewCount), a->fadeStart, shadowStrength, 0.0f };
                 }
                 break;
             }
@@ -78,8 +107,13 @@ namespace DXEngine
                 LightGPU g{};
                 g.position    = transform.WorldPosition();
                 g.range       = light.range;
-                g.color       = { light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity };
+                const DirectX::XMFLOAT3 color = LightColor(light);
+                g.color       = { color.x * light.intensity, color.y * light.intensity, color.z * light.intensity };
                 g.type        = static_cast<uint32_t>(light.type);
+                g.sourceRadius   = Clamp(light.sourceRadius, 0.0f, 100.0f, 0.0f);
+                g.specularScale  = Clamp(light.specularScale, 0.0f, 10.0f, 1.0f);
+                g.shadowStrength = Clamp(light.shadowStrength, 0.0f, 1.0f, 1.0f);
+                g.falloff        = light.falloff == LightFalloff::InverseSquare ? 1u : 0u;
                 g.shadowIndex = -1;                                   // -1 = no shadow
                 if (const ShadowLightAssignment* a = shadowOf(entity); a && a->firstView >= 0 && a->viewCount > 0)
                     g.shadowIndex = a->firstView;                     // spot: its view. point: the first of its 6 faces

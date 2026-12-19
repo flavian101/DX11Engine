@@ -23,8 +23,12 @@ namespace DXEngine
         ACESFilmic = 2,   // Narkowicz's fit of the ACES curve: the "filmic" look (contrast, a toe, a gentle shoulder). The default.
         ACESFitted = 3,   // Stephen Hill's fit of the real ACES RRT + ODT: also mixes the channels, so very bright colours roll off to white.
         Uncharted2 = 4,   // John Hable's filmic curve from Uncharted 2: strong toe, long shoulder.
+        AgX        = 5,   // Troy Sobotka's AgX (Blender 4's default): bright colours drift gently to white instead of skewing hue (no
+                          // orange fire turning yellow, no blue sky turning cyan). Soft, natural, a little less contrast than ACES.
+        PbrNeutral = 6,   // Khronos PBR Neutral: leaves colours as they are up to bright highlights, then compresses. For product shots
+                          // and when a material's colour must read exactly as authored.
     };
-    constexpr uint32_t kToneMapperCount = 5;
+    constexpr uint32_t kToneMapperCount = 7;
 
     inline bool IsValid(ToneMapper mapper) { return static_cast<uint32_t>(mapper) < kToneMapperCount; }
 
@@ -38,6 +42,8 @@ namespace DXEngine
         case ToneMapper::ACESFilmic: return "ACES Filmic";
         case ToneMapper::ACESFitted: return "ACES Fitted (RRT + ODT)";
         case ToneMapper::Uncharted2: return "Uncharted 2 (Hable)";
+        case ToneMapper::AgX:        return "AgX";
+        case ToneMapper::PbrNeutral: return "Khronos PBR Neutral";
         }
         return "?";
     }
@@ -52,6 +58,8 @@ namespace DXEngine
         case ToneMapper::ACESFilmic: return "ACES_FILMIC";
         case ToneMapper::ACESFitted: return "ACES_FITTED";
         case ToneMapper::Uncharted2: return "UNCHARTED2";
+        case ToneMapper::AgX:        return "AGX";
+        case ToneMapper::PbrNeutral: return "PBR_NEUTRAL";
         }
         return "";
     }
@@ -87,6 +95,38 @@ namespace DXEngine
             const float a = v * (v + 0.0245786f) - 0.000090537f;
             const float b = v * (0.983729f * v + 0.4329510f) + 0.238081f;
             return a / b;
+        }
+
+        // AgX (Sobotka), with Benjamin Wrensch's polynomial fit of its curve. 3x3 matrices as rows: out_i = sum_j m[i][j] * c_j.
+        constexpr float kAgxInset[3][3] = {
+            { 0.842479062253094f,  0.0784335999999992f, 0.0792237451477643f },
+            { 0.0423282422610123f, 0.878468636469772f,  0.0791661274605434f },
+            { 0.0423756549057051f, 0.0784336f,          0.879142973793104f  } };
+        constexpr float kAgxOutset[3][3] = {
+            {  1.19687900512017f,   -0.0980208811401368f, -0.0990297440797205f },
+            { -0.0528968517574562f,  1.15190312990417f,   -0.0989611768448433f },
+            { -0.0529716355144438f, -0.0980434501171241f,  1.15107367264116f   } };
+        constexpr float kAgxMinEv = -12.47393f, kAgxMaxEv = 4.026069f;
+
+        inline ToneRgb Mul(const float m[3][3], ToneRgb c)
+        {
+            return { m[0][0] * c.r + m[0][1] * c.g + m[0][2] * c.b,
+                     m[1][0] * c.r + m[1][1] * c.g + m[1][2] * c.b,
+                     m[2][0] * c.r + m[2][1] * c.g + m[2][2] * c.b };
+        }
+
+        // the curve, on log2 light normalised to [0, 1]; its result is display-encoded (about gamma 2.2)
+        inline float AgxCurve(float x)
+        {
+            const float x2 = x * x, x4 = x2 * x2;
+            return 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x - 0.00232f;
+        }
+
+        inline float AgxChannel(float v)
+        {
+            const float ev = std::log2(std::max(v, 1e-10f));
+            const float x = Saturate((ev - kAgxMinEv) / (kAgxMaxEv - kAgxMinEv));
+            return AgxCurve(x);
         }
     }
 
@@ -126,6 +166,32 @@ namespace DXEngine
             return { Saturate(HablePartial(c.r * bias) * whiteScale),
                      Saturate(HablePartial(c.g * bias) * whiteScale),
                      Saturate(HablePartial(c.b * bias) * whiteScale) };
+        }
+
+        case ToneMapper::AgX:
+        {
+            const ToneRgb in = Mul(kAgxInset, c);
+            ToneRgb e{ AgxChannel(in.r), AgxChannel(in.g), AgxChannel(in.b) };
+            e = Mul(kAgxOutset, e);
+            // the curve's result is display encoded: back to linear light, which the display encoding then re-applies
+            return { std::pow(Saturate(e.r), 2.2f), std::pow(Saturate(e.g), 2.2f), std::pow(Saturate(e.b), 2.2f) };
+        }
+
+        case ToneMapper::PbrNeutral:
+        {
+            // Khronos PBR Neutral (2024), as published with the glTF sample viewer
+            const float startCompression = 0.8f - 0.04f, desaturation = 0.15f;
+            const float x = std::min(c.r, std::min(c.g, c.b));
+            const float offset = x < 0.08f ? x - 6.25f * x * x : 0.04f;
+            c.r -= offset; c.g -= offset; c.b -= offset;
+            const float peak = std::max(c.r, std::max(c.g, c.b));
+            if (peak < startCompression) return { Saturate(c.r), Saturate(c.g), Saturate(c.b) };
+            const float d = 1.0f - startCompression;
+            const float newPeak = 1.0f - d * d / (peak + d - startCompression);
+            const float scale = newPeak / peak;
+            c.r *= scale; c.g *= scale; c.b *= scale;
+            const float g = 1.0f - 1.0f / (desaturation * (peak - newPeak) + 1.0f);
+            return { Saturate(c.r + (newPeak - c.r) * g), Saturate(c.g + (newPeak - c.g) * g), Saturate(c.b + (newPeak - c.b) * g) };
         }
         }
         return { Saturate(c.r), Saturate(c.g), Saturate(c.b) };

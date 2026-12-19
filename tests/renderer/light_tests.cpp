@@ -204,6 +204,72 @@ static void TestBufferCapacityGrowsInDoublingSteps()
         CHECK(LightBufferCapacityFor(n) >= n);                                  // always big enough (below the limit)
 }
 
+// ------------------------------------------------------------ the look of a light: temperature, source size, specular, shadow, falloff
+static void TestLookReachesTheGpu()
+{
+    Scene scene;
+    Entity sun = scene.CreateEntity("sun");
+    sun.Get<TransformComponent>().SetForward({ 0, -1, 0 });
+    auto& s = sun.Add<LightComponent>();
+    s.type = LightType::Directional; s.intensity = 3.0f; s.color = { 1, 1, 1 };
+    s.useTemperature = true; s.temperatureK = 2700.0f; s.sourceAngleDegrees = 0.53f; s.specularScale = 0.5f; s.shadowStrength = 0.25f;
+
+    Entity bulb = AddPoint(scene, { 1, 2, 3 }, 8.0f, 2.0f);
+    auto& b = bulb.Get<LightComponent>();
+    b.sourceRadius = 0.1f; b.specularScale = 0.0f; b.shadowStrength = 0.6f; b.falloff = LightFalloff::InverseSquare;
+    TransformSystem::Update(scene);
+
+    SceneLightData data; std::vector<LightGPU> local;
+    PackLights(&scene, RenderEnvironment(), { 0, 0, 0 }, data, local);
+    CHECK(data.directionalLightCount == 1 && local.size() == 1);
+    const DirectionalLightGPU& d = data.directionalLights[0];
+    CHECK(d.color.x > d.color.y && d.color.y > d.color.z);                    // 2700 K is warm
+    CHECK(Near(0.2126f * d.color.x + 0.7152f * d.color.y + 0.0722f * d.color.z, 1.0f));   // ... at the same brightness
+    CHECK(Near(d.look.x, std::sin(XMConvertToRadians(0.53f * 0.5f)), 1e-5f));   // the sun's half angle as added roughness
+    CHECK(Near(d.look.y, 0.5f) && Near(d.shadowParams.z, 0.25f));
+
+    const LightGPU& p = local[0];
+    CHECK(Near(p.sourceRadius, 0.1f) && Near(p.specularScale, 0.0f) && Near(p.shadowStrength, 0.6f));
+    CHECK(p.falloff == 1u);
+    CHECK(Near(p.color.x, 2.0f) && Near(p.color.z, 2.0f));                     // temperature off: the colour as it is
+
+    // the defaults change nothing: white stays white, the specular is physical, shadows are full
+    Scene plain;
+    AddPoint(plain, { 0, 0, 0 });
+    TransformSystem::Update(plain);
+    PackLights(&plain, RenderEnvironment(), { 0, 0, 0 }, data, local);
+    CHECK(local.size() == 1 && Near(local[0].specularScale, 1.0f) && Near(local[0].shadowStrength, 1.0f) && local[0].falloff == 0u &&
+          Near(local[0].sourceRadius, 0.0f));
+}
+
+static void TestLookIsKeptInRange()
+{
+    Scene scene;
+    Entity e = AddPoint(scene, { 0, 0, 0 });
+    auto& l = e.Get<LightComponent>();
+    l.specularScale = -4.0f; l.shadowStrength = 7.0f; l.sourceRadius = std::nanf("");
+    TransformSystem::Update(scene);
+    SceneLightData data; std::vector<LightGPU> local;
+    PackLights(&scene, RenderEnvironment(), { 0, 0, 0 }, data, local);
+    CHECK(local.size() == 1);
+    CHECK(Near(local[0].specularScale, 0.0f) && Near(local[0].shadowStrength, 1.0f) && Near(local[0].sourceRadius, 0.0f));
+}
+
+static void TestShadingSettingsReachTheGpu()
+{
+    RenderEnvironment env;
+    SceneLightData data; std::vector<LightGPU> local;
+    PackLights(nullptr, env, { 0, 0, 0 }, data, local);
+    CHECK(data.specularAAVariance > 0.0f && data.diffuseModel == 0u);           // on by default, Lambert
+    env.shading.specularAntiAliasing = false;
+    env.shading.diffuse = DiffuseModel::Burley;
+    PackLights(nullptr, env, { 0, 0, 0 }, data, local);
+    CHECK(data.specularAAVariance == 0.0f && data.diffuseModel == 1u);          // 0 = off in the shader
+    env.shading.diffuse = static_cast<DiffuseModel>(42);
+    PackLights(nullptr, env, { 0, 0, 0 }, data, local);
+    CHECK(data.diffuseModel == 0u);                                              // an unknown model is Lambert
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -217,6 +283,9 @@ int main()
         { "lights: over the limit keeps the nearest",              TestOverTheLimitKeepsTheNearest },
         { "lights: output buffers reused across frames",           TestBuffersAreReusedAcrossFrames },
         { "lights: GPU buffer capacity doubles up to the limit",   TestBufferCapacityGrowsInDoublingSteps },
+        { "lights: temperature, source, specular, shadow, falloff", TestLookReachesTheGpu },
+        { "lights: the look is kept in range",                     TestLookIsKeptInRange },
+        { "lights: shading settings reach the shader",             TestShadingSettingsReachTheGpu },
     };
     for (auto& t : tests)
     {

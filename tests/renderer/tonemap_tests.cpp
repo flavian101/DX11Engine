@@ -2,6 +2,7 @@
 // tested: the properties every tone mapper must have, the numbers of the well known curves, and that the HLSL file names the
 // same enumerators with the same values (the two lists are the shader interface and must not drift apart).
 #include "renderer/Core/ToneMapping.h"
+#include "renderer/Passes/TonemapPass.h"
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -139,6 +140,48 @@ static void TestShaderUsesTheSameNumbers()
         CHECK(source.find(std::string("case TONEMAP_") + ToneMapperShaderName(Mapper(m)) + ":") != std::string::npos);
 }
 
+// ---- the new curves: AgX keeps middle grey near the display's middle, PBR Neutral leaves the darks and mids exactly as they are
+static void TestAgxAndNeutral()
+{
+    const ToneRgb agxGrey = ApplyToneMapper(ToneMapper::AgX, { 0.18f, 0.18f, 0.18f });
+    CHECK(agxGrey.g > 0.1f && agxGrey.g < 0.3f);
+    CHECK(ApplyToneMapper(ToneMapper::AgX, { 100, 100, 100 }).g > 0.9f);
+
+    for (float x : { 0.1f, 0.3f, 0.6f })                                   // above the toe and below the shoulder: x - 0.04
+        CHECK(Near(ApplyToneMapper(ToneMapper::PbrNeutral, { x, x, x }).g, x - 0.04f, 1e-4f));
+    const ToneRgb red = ApplyToneMapper(ToneMapper::PbrNeutral, { 0.5f, 0.2f, 0.1f });
+    CHECK(Near(red.r - red.g, 0.3f, 1e-4f) && Near(red.g - red.b, 0.1f, 1e-4f));   // the hue of an ordinary colour is untouched
+}
+
+// ---- what the shader gets: the defaults change nothing, nonsense is made safe
+static void TestToneMapConstants()
+{
+    const RenderEnvironment env;
+    const ToneMapConstants c = MakeToneMapConstants(env, false, 1920, 1080, 12.5f);
+    CHECK(Near(c.exposureScale, 1.0f) && c.toneMapper == static_cast<uint32_t>(ToneMapper::ACESFilmic) && Near(c.gamma, 2.2f));
+    CHECK(Near(c.colorGain.x, 1.0f) && Near(c.colorGain.y, 1.0f) && Near(c.colorGain.z, 1.0f));
+    CHECK(Near(c.contrast, 1.0f) && Near(c.saturation, 1.0f) && c.vignette == 0.0f && c.grain == 0.0f);
+    CHECK(c.bloomIntensity == 0.0f);                                        // no glow was made this frame: nothing is mixed in
+    CHECK(Near(c.aspect, 1920.0f / 1080.0f));
+
+    CHECK(MakeToneMapConstants(env, true, 64, 64, 0.0f).bloomIntensity > 0.0f);   // on by default, when BloomPass made one
+    RenderEnvironment off = env; off.bloom.enabled = false;
+    CHECK(MakeToneMapConstants(off, true, 64, 64, 0.0f).bloomIntensity == 0.0f);
+    RenderEnvironment additive = env; additive.bloom.threshold = 1.0f;
+    CHECK(MakeToneMapConstants(additive, true, 64, 64, 0.0f).bloomAdditive == 1.0f);
+
+    RenderEnvironment bad = env;
+    bad.exposureEV = std::nanf(""); bad.grading.contrast = -5.0f; bad.grading.saturation = 50.0f; bad.grading.vignette = std::nanf("");
+    bad.toneMapper = static_cast<ToneMapper>(99);
+    const ToneMapConstants b = MakeToneMapConstants(bad, false, 0, 0, 0.0f);
+    CHECK(Near(b.exposureScale, 1.0f) && b.contrast == 0.0f && b.saturation == 3.0f && b.vignette == 0.0f);
+    CHECK(b.toneMapper == static_cast<uint32_t>(ToneMapper::Linear) && Near(b.aspect, 1.0f));
+
+    RenderEnvironment warm = env; warm.grading.temperature = 9000.0f;
+    const ToneMapConstants w = MakeToneMapConstants(warm, false, 64, 64, 0.0f);
+    CHECK(w.colorGain.x > w.colorGain.z);                                   // a higher white balance warms the picture
+}
+
 int main()
 {
     TestEveryCurveIsATrueToneMapper();
@@ -148,6 +191,8 @@ int main()
     TestExposure();
     TestNames();
     TestShaderUsesTheSameNumbers();
+    TestAgxAndNeutral();
+    TestToneMapConstants();
 
     if (g_failed) { std::printf("tonemap_tests: %d check(s) FAILED\n", g_failed); return 1; }
     std::printf("tonemap_tests: all checks passed\n");

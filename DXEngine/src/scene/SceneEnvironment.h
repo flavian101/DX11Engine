@@ -38,6 +38,47 @@ namespace DXEngine
         bool operator!=(const SceneFog& o) const { return !(*this == o); }
     };
 
+    // Bloom: the glow around bright light (a lamp, the sun on water, an emissive sign), as a lens and an eye scatter it. Built from the
+    // HDR picture before exposure (BloomPass), mixed back in by the tone-mapping pass. It is energy conserving: 'intensity' is the
+    // part of every pixel's light that is spread out, so it never makes the picture brighter as a whole.
+    struct SceneBloom
+    {
+        bool  enabled = true;
+        float intensity = 0.04f;          // 0..1: how much of the light is spread. 0.02-0.08 looks like a lens; more is a dream sequence
+        float threshold = 0.0f;           // light below this (after exposure, 1 = white) does not glow; 0 = everything glows a little (physical)
+        float scatter = 0.7f;             // 0..1: how far the glow reaches (how much the wide levels count)
+        DirectX::XMFLOAT3 tint{ 1.0f, 1.0f, 1.0f };
+
+        bool operator==(const SceneBloom& o) const
+        {
+            return enabled == o.enabled && intensity == o.intensity && threshold == o.threshold && scatter == o.scatter &&
+                   tint.x == o.tint.x && tint.y == o.tint.y && tint.z == o.tint.z;
+        }
+        bool operator!=(const SceneBloom& o) const { return !(*this == o); }
+    };
+
+    // Colour grading: the look of the picture, applied by the tone-mapping pass to the HDR light (before the tone curve) except grain.
+    // Every default leaves the picture as it is.
+    struct SceneColorGrading
+    {
+        float temperature = 6500.0f;      // white balance, Kelvin: higher = warmer picture (it corrects for bluer light), 6500 = neutral
+        float tint = 0.0f;                // -1 green .. +1 magenta
+        float contrast = 1.0f;            // around middle grey: 1 = unchanged, 1.2 = punchier, 0.8 = flatter
+        float saturation = 1.0f;          // 0 = black and white, 1 = unchanged, 2 = twice as colourful
+        DirectX::XMFLOAT3 filter{ 1.0f, 1.0f, 1.0f };   // a colour the picture is multiplied by
+        float vignette = 0.0f;            // 0..1: how dark the corners get
+        float vignetteSmoothness = 0.5f;  // 0..1: how far into the picture it reaches
+        float grain = 0.0f;               // 0..1: film grain, mostly in the darks
+
+        bool operator==(const SceneColorGrading& o) const
+        {
+            return temperature == o.temperature && tint == o.tint && contrast == o.contrast && saturation == o.saturation &&
+                   filter.x == o.filter.x && filter.y == o.filter.y && filter.z == o.filter.z && vignette == o.vignette &&
+                   vignetteSmoothness == o.vignetteSmoothness && grain == o.grain;
+        }
+        bool operator!=(const SceneColorGrading& o) const { return !(*this == o); }
+    };
+
     struct SceneEnvironment
     {
         enum class Sky { None, Procedural, Image, Cube };
@@ -97,7 +138,7 @@ namespace DXEngine
         float reflectionIntensity = 1.0f;
         float skyIntensity        = 1.0f;
         float exposureEV       = 0.0f;          // in stops
-        // By the name the shader uses (tonemap.hlsli: LINEAR, REINHARD, ACES_FILMIC, ACES_FITTED, UNCHARTED2): a name in a file
+        // By the name the shader uses (tonemap.hlsli: LINEAR, REINHARD, ACES_FILMIC, ACES_FITTED, UNCHARTED2, AGX, PBR_NEUTRAL): a name in a file
         // survives a change in the order of the enumerators
         std::string toneMapper = "ACES_FILMIC";
 
@@ -110,6 +151,10 @@ namespace DXEngine
 
         // ---- fog ----
         SceneFog fog;                           // part of the picture, but never a bake
+
+        // ---- the camera's side: glow and colour (never a bake) ----
+        SceneBloom bloom;
+        SceneColorGrading grading;
 
         // The wind as a velocity in the world (m/s). Horizontal. A speed or heading that is not finite is taken as still air.
         DirectX::XMFLOAT3 WindVelocity() const
@@ -146,7 +191,8 @@ namespace DXEngine
                    sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
-                   exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog;
+                   exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog &&
+                   bloom == o.bloom && grading == o.grading;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }
     };

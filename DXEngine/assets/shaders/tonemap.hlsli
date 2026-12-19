@@ -20,6 +20,8 @@
 #define TONEMAP_ACES_FILMIC  2
 #define TONEMAP_ACES_FITTED  3
 #define TONEMAP_UNCHARTED2   4
+#define TONEMAP_AGX          5
+#define TONEMAP_PBR_NEUTRAL  6
 
 // ---------------------------------------------------------------- the curves (input: linear light after exposure)
 
@@ -80,6 +82,54 @@ float3 ToneMapUncharted2(float3 c)
     return saturate(HablePartial(c * exposureBias) * whiteScale);
 }
 
+// Troy Sobotka's AgX (Blender 4), Benjamin Wrensch's polynomial fit of the curve. HLSL matrices are written as rows and used as
+// mul(matrix, colour), so these are the transposes of the GLSL mat3 literals of the published code (which are columns).
+static const float3x3 AgxInsetMat =
+{
+    { 0.842479062253094,  0.0784335999999992, 0.0792237451477643 },
+    { 0.0423282422610123, 0.878468636469772,  0.0791661274605434 },
+    { 0.0423756549057051, 0.0784336,          0.879142973793104  }
+};
+static const float3x3 AgxOutsetMat =
+{
+    {  1.19687900512017,   -0.0980208811401368, -0.0990297440797205 },
+    { -0.0528968517574562,  1.15190312990417,   -0.0989611768448433 },
+    { -0.0529716355144438, -0.0980434501171241,  1.15107367264116   }
+};
+
+float3 AgxCurve(float3 x)
+{
+    const float3 x2 = x * x, x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+
+float3 ToneMapAgX(float3 c)
+{
+    const float minEv = -12.47393, maxEv = 4.026069;
+    c = mul(AgxInsetMat, c);
+    c = saturate((log2(max(c, 1e-10)) - minEv) / (maxEv - minEv));
+    c = mul(AgxOutsetMat, AgxCurve(c));
+    return pow(saturate(c), 2.2);         // the curve's result is display encoded: back to linear (ApplyGamma encodes it again)
+}
+
+// Khronos PBR Neutral (2024): colours stay as authored until the highlights, which compress toward white.
+float3 ToneMapPbrNeutral(float3 c)
+{
+    const float startCompression = 0.8 - 0.04;
+    const float desaturation = 0.15;
+    const float x = min(c.r, min(c.g, c.b));
+    const float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    c -= offset;
+    const float peak = max(c.r, max(c.g, c.b));
+    if (peak < startCompression)
+        return saturate(c);
+    const float d = 1.0 - startCompression;
+    const float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    c *= newPeak / peak;
+    const float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return saturate(lerp(c, newPeak.xxx, g));
+}
+
 // 'mapper' is a TONEMAP_* value (it comes from the constant buffer: switching the curve costs no shader recompile).
 float3 ToneMap(uint mapper, float3 c)
 {
@@ -89,6 +139,8 @@ float3 ToneMap(uint mapper, float3 c)
     case TONEMAP_ACES_FILMIC: return ToneMapACESFilmic(c);
     case TONEMAP_ACES_FITTED: return ToneMapACESFitted(c);
     case TONEMAP_UNCHARTED2:  return ToneMapUncharted2(c);
+    case TONEMAP_AGX:         return ToneMapAgX(c);
+    case TONEMAP_PBR_NEUTRAL: return ToneMapPbrNeutral(c);
     default:                  return saturate(c);          // TONEMAP_LINEAR
     }
 }
