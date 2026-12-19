@@ -53,6 +53,11 @@ namespace DXEngine
 		static VertexLayout CreateLit();            // Position + Normal + Tangent + TexCoord
 		static VertexLayout CreateSkinned();        // Position + Normal + Tangent + TexCoord + Blend data
 		static VertexLayout CreateParticle();       // Position + Color + Size (for point sprites)
+		// The GPU terrain's patch (TerrainGpu): Position (gx, 0, gz) + a marker the vertex shader never reads (a Custom attribute named
+		// kTerrainPatchSemantic). The marker is what tells the shader cache to draw it with TerrainPatch.vs.hlsl.
+		static VertexLayout CreateTerrainPatch();
+		static constexpr const char* kTerrainPatchSemantic = "TERRAINPATCH";
+		bool IsTerrainPatch() const;
 
 
 

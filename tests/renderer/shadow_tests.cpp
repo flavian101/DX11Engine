@@ -769,6 +769,59 @@ static void TestBuildDrawsMergesNeighboursPerView()
     CHECK(f.instances.size() == 11 && f.views[0].draws.size() == 2);
 }
 
+// A group caster (a tile of plants, ShadowCaster::instances) is one entry with many matrices: it merges with its neighbours like single
+// casters do, each of its matrices is [partLocal *] instance * world, and a group two views reach is written for both.
+static void TestGroupCastersExpandPerView()
+{
+    auto mesh = MakeCube();
+    auto back = MakeMaterial();
+    std::vector<XMFLOAT4X4> tileA(3), tileB(2);
+    for (size_t i = 0; i < tileA.size(); ++i) XMStoreFloat4x4(&tileA[i], XMMatrixTranslation(static_cast<float>(i), 0, 0));
+    for (size_t i = 0; i < tileB.size(); ++i) XMStoreFloat4x4(&tileB[i], XMMatrixTranslation(10.0f + static_cast<float>(i), 0, 0));
+
+    ShadowFrame f;
+    f.casters.push_back(MakeCaster(mesh, back, 0));                 // 0: a single caster at x = 0
+    ShadowCaster a = MakeCaster(mesh, back, 0);
+    XMStoreFloat4x4(&a.world, XMMatrixTranslation(0, 0, 100));      // the terrain's world: 100 m along z
+    a.instances = &tileA;
+    f.casters.push_back(a);                                         // 1: three plants
+    ShadowCaster b = a;
+    b.instances = &tileB;
+    b.partMoved = true;                                             // a part raised 2 m above the plant's foot
+    XMStoreFloat4x4(&b.partLocal, XMMatrixTranslation(0, 2, 0));
+    f.casters.push_back(b);                                         // 2: two plants
+    f.views.resize(2);
+    f.views[0].casters = { 0, 1, 2 };
+    f.views[1].casters = { 1 };
+
+    ShadowPlanner::BuildDraws(f);
+
+    CHECK(f.views[0].draws.size() == 1 && f.views[0].draws[0].instanceCount == 1 + 3 + 2);     // same mesh, cull, part: one draw
+    CHECK(f.views[1].draws.size() == 1 && f.views[1].draws[0].instanceCount == 3);
+    CHECK(f.instances.size() == 6 + 3);
+    const ShadowDraw& d0 = f.views[0].draws[0];
+    CHECK(Near(f.instances[d0.firstInstance + 2].world._41, 1.0f, 1e-4f) && Near(f.instances[d0.firstInstance + 2].world._43, 100.0f, 1e-4f));
+    CHECK(Near(f.instances[d0.firstInstance + 4].world._41, 10.0f, 1e-4f) && Near(f.instances[d0.firstInstance + 4].world._42, 2.0f, 1e-4f));
+    const ShadowDraw& d1 = f.views[1].draws[0];
+    for (uint32_t i = 0; i < 3; ++i)                                // the same matrices again for the second view
+        CHECK(Near(f.instances[d1.firstInstance + i].world._41, f.instances[d0.firstInstance + 1 + i].world._41, 1e-4f));
+
+    // a group on the edge of a view (partial) keeps only the instances the view reaches: here the ones with x < 1.5
+    f.views[1].partial = { 1 };
+    f.casters[1].instanceRadius = 0.25f;
+    ShadowPlanner::BuildDraws(f, [](size_t view, const DirectX::BoundingSphere& s) { return view == 0 || s.Center.x < 1.5f; });
+    CHECK(f.views[0].draws[0].instanceCount == 6);                  // view 0: not partial, all of them
+    CHECK(f.views[1].draws.size() == 1 && f.views[1].draws[0].instanceCount == 2);
+    CHECK(Near(f.instances[f.views[1].draws[0].firstInstance + 1].world._41, 1.0f, 1e-4f));
+    ShadowPlanner::BuildDraws(f, [](size_t view, const DirectX::BoundingSphere&) { return view == 0; });
+    CHECK(f.views[1].draws.empty());                                // none reaches: no draw at all
+    f.views[1].partial.clear();
+
+    tileA.clear();                                                  // an empty tile draws nothing
+    ShadowPlanner::BuildDraws(f);
+    CHECK(f.views[1].draws.empty() && f.views[0].draws[0].instanceCount == 3);
+}
+
 static void TestBuildDrawsKeepsWhatDiffersApart()
 {
     auto mesh = MakeCube(), other = MakeCube();
@@ -1040,6 +1093,7 @@ int main()
         { "casters: point faces are culled per face",               TestPointFaceCastersAreCulledPerFace },
         { "casters: neighbours merge into instanced draws per view", TestBuildDrawsMergesNeighboursPerView },
         { "casters: what differs stays in separate draws",           TestBuildDrawsKeepsWhatDiffersApart },
+        { "casters: a group (a tile of plants) expands per view",    TestGroupCastersExpandPerView },
         { "casters: cut-outs are separate draws per picture",        TestCutoutCastersAreSeparateDraws },
         { "casters: cut-outs are extracted and grouped",             TestCutoutCastersAreExtractedAndGrouped },
         { "casters: the planner instances shared casters",           TestPlannerTurnsSharedCastersIntoInstancedDraws },

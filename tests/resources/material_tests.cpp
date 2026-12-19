@@ -506,7 +506,8 @@ static void TestShaderFilesMatchTheTable()
 
     // the shaders that belong to no shading model: the shadow caster (its vertex shader, and the pixel shader that only a CUT-OUT
     // caster has), and the fullscreen post-process pair (tone mapping)
-    std::set<std::string> referenced = { "ShadowCaster.vs.hlsl", "ShadowCaster.ps.hlsl", "Fullscreen.vs.hlsl", "Tonemap.ps.hlsl" };
+    std::set<std::string> referenced = { "ShadowCaster.vs.hlsl", "ShadowCaster.ps.hlsl", "Fullscreen.vs.hlsl", "Tonemap.ps.hlsl",
+                                         "TerrainPatch.vs.hlsl" };      // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
     for (const auto& r : ShadingModels::All())
     {
         referenced.insert(r.vertexShader);

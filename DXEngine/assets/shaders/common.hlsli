@@ -147,6 +147,19 @@ float4x4 LoadWorldMatrix(uint instanceId)
     return float4x4(d.row0, d.row1, d.row2, d.row3);
 }
 
+#if TERRAIN_PATCH
+// b11: the GPU terrain (TerrainPatch.vs.hlsl), one per terrain draw. Mirrored by TerrainPatchConstants in ConstantBufferTypes.h.
+cbuffer TerrainPatchBuffer : register(b11)
+{
+    float3 PatchEye;           // the camera the level of detail is chosen for, in the terrain's own space
+    float  PatchFirstRange;    // metres the finest level reaches; level L reaches 2^L times as far
+    float  PatchSpacing;       // metres between samples
+    float  PatchMorphFraction; // the part of a level's range over which its vertices slide onto the coarser grid
+    float  PatchLevels;        // the quadtree's levels: the biggest never slides
+    float  PatchUvRepeat;      // the texture coordinate is (column, row) / (size - 1) * this
+};
+#endif
+
 cbuffer cb_BoneMatrices : register(b1)
 {
     float4x4 BoneMatrices[128];
@@ -335,6 +348,9 @@ struct StandardVertexOutput
 #endif
     float3 viewDir : VIEWDIR;
     float time : TIME;
+#if TERRAIN_PATCH
+    float2 terrainCell : TERRAINCELL;   // the GPU terrain: where this is on the ground grid, in samples (its cell is floor of it)
+#endif
 };
 
 //(Unlit, basic Lit,...)

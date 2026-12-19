@@ -25,6 +25,7 @@ namespace DXEngine
     //   b1 BoneMatrices      b2 Material      b3 SceneLights      b5 ShadowData      s0 sampler   s1 shadow sampler
     //   t0..t31 material textures (index == TextureSlot value)
     //   t32.. engine-wide: lights, clusters, shadow atlas (t35) + shadow views (t36)
+    //   b11 TerrainPatchBuffer, t45 terrain heights (vertex stage), t46 terrain holes: a GPU terrain draw only (DrawItem::terrainPatch)
     //   t37 Instances (vertex stage): the world matrix of every object drawn. Every draw is an INSTANCED draw
     //       (instanceCount >= 1): the vertex shader reads Instances[InstanceBase + SV_InstanceID].
     //
@@ -74,6 +75,8 @@ namespace DXEngine
         // the same bone vector: the submeshes of one character) is not uploaded again.
         void UploadBonesFor(const Mesh& mesh, const std::vector<DirectX::XMFLOAT4X4>* bones);
         void BindMaterial(FrameContext& ctx, Material& material);
+        // The GPU terrain: its images and b11 for a draw of its patch (nothing when 'patch' is the one bound already; null binds nothing).
+        void BindTerrainPatch(const TerrainPatchDraw* patch);
         // 'afterPrepass': the depth pre-pass already drew this surface (see GetPipeline's flag)
         void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
                       bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount);
@@ -85,6 +88,8 @@ namespace DXEngine
         std::shared_ptr<RHI::IBuffer> m_FrameCB;          // b0, per pass
         std::shared_ptr<RHI::IBuffer> m_DrawCB;           // b8, per draw
         std::shared_ptr<RHI::IBuffer> m_BoneCB;
+        std::shared_ptr<RHI::IBuffer> m_PatchCB;          // b11, per GPU terrain draw
+        const TerrainPatchDraw* m_BoundPatch = nullptr;   // whose images and constants are bound now (reset by every Begin*)
         bool m_BonesAreIdentity = false;                  // b1 currently holds identity matrices (skip re-uploading them)
         const std::vector<DirectX::XMFLOAT4X4>* m_LastBones = nullptr;   // b1 currently holds THIS pose (skip re-uploading it)
         uint32_t m_InstanceLimit = 0;                     // valid elements of the instance buffer bound at t37; draws are clipped to it

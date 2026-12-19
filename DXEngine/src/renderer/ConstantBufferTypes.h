@@ -33,6 +33,19 @@ namespace DXEngine {
     };
     static_assert(sizeof(DrawConstants) == 16, "DrawConstants must match cbuffer DrawBuffer in common.hlsli");
 
+    // b11, per terrain draw of the GPU terrain (TerrainPatch.vs.hlsl): what places the patches' vertices besides the node itself (which is
+    // in the instance's matrix). Mirrored by cbuffer TerrainPatchBuffer in common.hlsli.
+    struct TerrainPatchConstants
+    {
+        DirectX::XMFLOAT3 eye{ 0.0f, 0.0f, 0.0f };   // the camera the level of detail is chosen for, in the terrain's own space (metres)
+        float firstRange = 64.0f;                    // TerrainQuadtree::Settings, sanitized
+        float spacing = 1.0f;                        // metres between samples
+        float morphFraction = 0.3f;
+        float levels = 1.0f;                         // TerrainQuadtree::Levels(): the biggest level never slides
+        float uvRepeat = 1.0f;                       // TerrainSettings::uvRepeat: the texture coordinate is (column, row) / (size - 1) * this
+    };
+    static_assert(sizeof(TerrainPatchConstants) == 32, "TerrainPatchConstants must match cbuffer TerrainPatchBuffer in common.hlsli");
+
     // One element of the instance buffer (SRV_Instances): the world matrix of one drawn object. 64 bytes.
     // MIRRORED by InstanceData in common.hlsli, which reads it as four float4 ROWS, exactly like ShadowViewGPU: the matrix
     // is NOT transposed, so nothing depends on HLSL's matrix packing rule. A draw of N instances reads N consecutive elements.
@@ -280,7 +293,8 @@ namespace DXEngine {
         CB_Cluster_Data = 7,       // Light cluster grid (ClusterConstants)
         CB_Environment = 8,        // Image based lighting (EnvironmentConstants)
         CB_Draw = 9,               // DrawConstants: instance base + receiveShadows, the only per-draw upload
-        CB_Particle = 10           // ParticleDrawConstants (particles/ParticleRenderPack.h): how one emitter's quads are drawn
+        CB_Particle = 10,          // ParticleDrawConstants (particles/ParticleRenderPack.h): how one emitter's quads are drawn
+        CB_TerrainPatch = 11       // TerrainPatchConstants: the GPU terrain's camera and ranges, per terrain draw
     };
 
     // Shader-resource (t#) slots of ENGINE-WIDE buffers. t0..t31 belong to the material textures
@@ -300,5 +314,7 @@ namespace DXEngine {
         SRV_ParticleInstances = 42, // StructuredBuffer<ParticleInstance> ParticleInstances  every particle of the frame, 48 bytes each (vertex stage)
         SRV_SceneDepth      = 43,   // Texture2D<float>           sceneDepth           a copy of the depth before the transparent pass (water)
         SRV_HighlightMask   = 44,   // Texture2D<float4>          highlightMask        SelectionOutlinePass's mask (r visible, g covered, b style)
+        SRV_TerrainHeights  = 45,   // Texture2D<float>           terrainHeights       the GPU terrain's heights with their rim (vertex stage)
+        SRV_TerrainHoles    = 46,   // Texture2D<float>           terrainHoles         its cut-away cells, 1 = hole (pixel stage; unbound = none)
     };
 }

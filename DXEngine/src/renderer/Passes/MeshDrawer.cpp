@@ -26,7 +26,8 @@ namespace DXEngine
         m_FrameCB = cache.GetOrCreateConstantBuffer("Forward.Frame", sizeof(FrameConstants));
         m_DrawCB  = cache.GetOrCreateConstantBuffer("Forward.Draw",  sizeof(DrawConstants));
         m_BoneCB  = cache.GetOrCreateConstantBuffer("Forward.Bones", sizeof(BoneMatrixBuffer));
-        return m_FrameCB && m_DrawCB && m_BoneCB;
+        m_PatchCB = cache.GetOrCreateConstantBuffer("Forward.TerrainPatch", sizeof(TerrainPatchConstants));
+        return m_FrameCB && m_DrawCB && m_BoneCB && m_PatchCB;
     }
 
     void MeshDrawer::LoadCamera(FrameContext& ctx)
@@ -53,6 +54,7 @@ namespace DXEngine
         m_LastMesh     = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
+        m_BoundPatch   = nullptr;
         m_Time         = ctx.totalTime;
         m_Kind         = DrawKind::Scene;
         m_ReceiveShadows = 1.0f;
@@ -118,6 +120,7 @@ namespace DXEngine
         m_LastMesh     = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
+        m_BoundPatch   = nullptr;
         m_Kind         = DrawKind::ShadowCaster;
         m_DepthBias    = depthBias;
         m_SlopeBias    = slopeBias;
@@ -199,6 +202,7 @@ namespace DXEngine
         }
 
         UploadBonesFor(*caster.mesh, caster.boneMatrices);
+        BindTerrainPatch(caster.terrainPatch);
         IssueDraw(ctx, *caster.mesh, caster.submeshIndex, caster.lod, firstInstance, instanceCount);
         return true;
     }
@@ -214,6 +218,7 @@ namespace DXEngine
         m_LastMesh     = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
+        m_BoundPatch   = nullptr;
         m_Kind         = DrawKind::Prepass;
         m_Time         = ctx.totalTime;
         m_ReceiveShadows = 0.0f;
@@ -264,6 +269,7 @@ namespace DXEngine
         }
 
         UploadBonesFor(*item.mesh, item.boneMatrices);
+        BindTerrainPatch(item.terrainPatch);
         IssueDraw(ctx, *item.mesh, item.submeshIndex, item.lod, item.firstInstance, instanceCount);
         return true;
     }
@@ -284,6 +290,7 @@ namespace DXEngine
             m_LastPipeline = pipeline.get();               // the ResourceCache keeps it alive
         }
         UploadBonesFor(*item.mesh, item.boneMatrices);
+        BindTerrainPatch(item.terrainPatch);
         IssueDraw(ctx, *item.mesh, item.submeshIndex, item.lod, item.firstInstance, instanceCount);
         return true;
     }
@@ -300,6 +307,7 @@ namespace DXEngine
         m_ReceiveShadows = item.receivesShadows ? 1.0f : 0.0f;
 
         UploadBonesFor(*item.mesh, item.boneMatrices);
+        BindTerrainPatch(item.terrainPatch);
         DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.lod, item.depthPrepassed, item.firstInstance, instanceCount);
     }
 
@@ -433,6 +441,17 @@ namespace DXEngine
         for (uint32_t slot = 0; slot < textures.size(); ++slot)
             if (textures[slot])
                 m_Cmd->SetTexture(textures[slot].get(), slot, RHI::ShaderStage::Pixel);
+    }
+
+    void MeshDrawer::BindTerrainPatch(const TerrainPatchDraw* patch)
+    {
+        if (!patch || patch == m_BoundPatch || !m_Cmd) return;
+        m_PatchCB->Update(&patch->constants, sizeof(patch->constants), 0);
+        m_Cmd->SetConstantBuffer(m_PatchCB.get(), CB_TerrainPatch, RHI::ShaderStage::Vertex);
+        m_Cmd->SetConstantBuffer(m_PatchCB.get(), CB_TerrainPatch, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(patch->heights, SRV_TerrainHeights, RHI::ShaderStage::Vertex);
+        m_Cmd->SetTexture(patch->holes, SRV_TerrainHoles, RHI::ShaderStage::Pixel);       // null unbinds: no hole is read
+        m_BoundPatch = patch;
     }
 
     void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount)

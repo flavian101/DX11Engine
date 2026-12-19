@@ -34,6 +34,7 @@ namespace DXEngine
     struct FoliageModels;
     struct FoliageModel;
     struct TerrainLayerArraySet;
+    struct TerrainGpuGround;
 
     struct NameComponent
     {
@@ -387,6 +388,9 @@ namespace DXEngine
         // The rocks and plants scattered on it (null = none): the terrain's data, versioned with the ground (a FoliageComponent on the same
         // entity says what their types are and draws them). Shared with a duplicate and copied before the first stroke.
         std::shared_ptr<FoliageMap> foliage;
+        // The GPU terrain's view of the ground (TerrainGpu): the heights and holes as images, the level-of-detail quadtree, the patch every
+        // node draws. Made and kept current by WorldSystems; never saved. Shared with a duplicate while both have the same Heightfield.
+        std::shared_ptr<TerrainGpuGround> gpu;
         // Where the ground was reshaped since the world systems last looked (x0, z0, x1, z1 in its own space): what stands there is placed
         // again (FoliageSystem, which empties the list). Never saved.
         std::vector<DirectX::XMFLOAT4> reshaped;

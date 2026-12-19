@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/CpuProfiler.h"
 #include "core/Log.h"
 #include "RenderGraph.h"
 #include "GpuProfiler.h"
@@ -138,6 +139,7 @@ namespace DXEngine
 
             // every pass is one GPU timing scope, named like its node
             if (gpu) gpu->BeginScope(*ctx.cmd, m_Nodes[idx].name);
+            CpuProfiler::Scope cpu(CpuProfiler::Intern(m_Nodes[idx].name));
             pass.Prepare(ctx);
             pass.Execute(ctx);
             pass.Finalize(ctx);

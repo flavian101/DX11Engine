@@ -9,4 +9,15 @@ namespace DXEngine
     {
         return material && material->IsAlphaTest() ? material : nullptr;
     }
+
+    DirectX::XMFLOAT4X4 ShadowCaster::InstanceWorld(uint32_t i) const
+    {
+        if (!instances) return world;
+        using namespace DirectX;
+        XMMATRIX m = XMMatrixMultiply(XMLoadFloat4x4(&(*instances)[i]), XMLoadFloat4x4(&world));
+        if (partMoved) m = XMMatrixMultiply(XMLoadFloat4x4(&partLocal), m);
+        XMFLOAT4X4 out;
+        XMStoreFloat4x4(&out, m);
+        return out;
+    }
 }

@@ -62,6 +62,7 @@ namespace DXEngine::RHI
 
 	private:
 		bool CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height);
+		bool CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height, bool flipModel);
 		bool CreateBackBuffer();
 		void QueryCapabilities();
 	private:
@@ -78,7 +79,12 @@ namespace DXEngine::RHI
 		uint32_t m_Height = 0;
 		HWND m_WindowHandle = nullptr;
 		mutable MemoryStats m_MemoryStats;
-		bool m_VSync = false;                  // presentation interval: see IGraphicsDevice::SetVSync
+		bool m_VSync = false;
+		// The swap chain: the flip model (two buffers, no copy through the desktop compositor) where Windows has it, else the old blit
+		// model. 'm_Tearing': with V-Sync off a frame is shown as soon as it is done (DXGI_PRESENT_ALLOW_TEARING), not at the next refresh.
+		bool m_FlipModel = false;
+		bool m_Tearing = false;
+		UINT m_SwapChainFlags = 0;                  // presentation interval: see IGraphicsDevice::SetVSync
 	};
 }
 

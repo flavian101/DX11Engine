@@ -3,6 +3,7 @@
 #include "SceneExtraction.h"
 #include "ShadowMath.h"
 #include <DirectXCollision.h>
+#include <functional>
 #include <vector>
 
 namespace DXEngine
@@ -34,8 +35,10 @@ namespace DXEngine
         void Plan(Scene* scene, const ExtractionCamera& camera, const ShadowSettings& settings,
                   const SceneExtraction& extraction, ShadowFrame& out, RenderStatistics& stats, const HiddenSet* hidden = nullptr);
 
-        // Fills ShadowFrame::instances and every view's `draws` from its `casters` lists (pure; public so tests can call it).
-        static void BuildDraws(ShadowFrame& frame);
+        // Fills ShadowFrame::instances and every view's `draws` from its `casters` lists (pure; public so tests can call it). A group caster
+        // marked partial in a view keeps only the instances 'reaches(view, sphere)' accepts (all of them without it).
+        using ReachTest = std::function<bool(size_t view, const DirectX::BoundingSphere& sphere)>;
+        static void BuildDraws(ShadowFrame& frame, const ReachTest& reaches = {});
 
     private:
         struct CullVolume
@@ -46,6 +49,10 @@ namespace DXEngine
             bool Reaches(const DirectX::BoundingSphere& s) const
             {
                 return isBox ? box.Intersects(s) : frustum.Intersects(s);
+            }
+            DirectX::ContainmentType Contains(const DirectX::BoundingSphere& s) const
+            {
+                return isBox ? box.Contains(s) : frustum.Contains(s);
             }
         };
 

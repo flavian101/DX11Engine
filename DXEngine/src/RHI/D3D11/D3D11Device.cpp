@@ -214,7 +214,10 @@ namespace DXEngine::RHI
 
 	void D3D11Device::Present()
 	{
-		m_SwapChain->Present(m_VSync ? 1 : 0, 0);
+		// Without V-Sync and with tearing allowed a finished frame is shown at once; otherwise at the next refresh (V-Sync), or, without
+		// tearing, at the compositor's next one. (A flip-model swap chain in a window cannot tear unless it was created to.)
+		const UINT flags = (!m_VSync && m_Tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+		m_SwapChain->Present(m_VSync ? 1 : 0, flags);
 	}
 
 	void D3D11Device::WaitIdle()
@@ -239,7 +242,7 @@ namespace DXEngine::RHI
 		m_Context->ClearState();
 		m_Context->Flush();
 
-		const HRESULT hr = m_SwapChain->ResizeBuffers(1, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+		const HRESULT hr = m_SwapChain->ResizeBuffers(m_FlipModel ? 2 : 1, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, m_SwapChainFlags);
 		if (FAILED(hr))
 		{
 			Log::Error("RHI", "D3D11Device::Resize: ResizeBuffers failed");
@@ -356,8 +359,35 @@ namespace DXEngine::RHI
 		}
 	}
 
+	namespace
+	{
+		// Whether this Windows lets a flip-model swap chain in a window show a frame mid-refresh (Windows 10 1703 and later, with a
+		// driver that supports it).
+		bool TearingSupported()
+		{
+			ComPtr<IDXGIFactory5> factory;
+			if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+			BOOL allow = FALSE;
+			return SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))) && allow;
+		}
+	}
+
 	bool D3D11Device::CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height)
 	{
+		// The flip model first: the compositor shows our buffer instead of copying it (the old blit model costs a full-screen copy a frame
+		// and can hold Present back while the GPU is idle). Two buffers, the least the flip model takes. If Windows refuses it (before
+		// Windows 10), the blit model as before.
+		if (CreateDeviceAndSwapChain(windowHandle, width, height, true)) return true;
+		Log::Warning("RHI", "the flip-model swap chain could not be created: using the blit model");
+		return CreateDeviceAndSwapChain(windowHandle, width, height, false);
+	}
+
+	bool D3D11Device::CreateDeviceAndSwapChain(void* windowHandle, uint32_t width, uint32_t height, bool flipModel)
+	{
+		m_FlipModel = flipModel;
+		m_Tearing = flipModel && TearingSupported();
+		m_SwapChainFlags = m_Tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+
 		DXGI_SWAP_CHAIN_DESC swapChainDesc = {};
 		swapChainDesc.BufferDesc.Width = width;
 		swapChainDesc.BufferDesc.Height = height;
@@ -366,10 +396,11 @@ namespace DXEngine::RHI
 		swapChainDesc.BufferDesc.RefreshRate.Denominator = 1;
 		swapChainDesc.SampleDesc.Count = 1;
 		swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-		swapChainDesc.BufferCount = 1;
+		swapChainDesc.BufferCount = flipModel ? 2 : 1;
 		swapChainDesc.OutputWindow = static_cast<HWND>(windowHandle);
 		swapChainDesc.Windowed = TRUE;
-		swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+		swapChainDesc.SwapEffect = flipModel ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD;
+		swapChainDesc.Flags = m_SwapChainFlags;
 
 		D3D_FEATURE_LEVEL featureLevel;
 		UINT flags = 0;

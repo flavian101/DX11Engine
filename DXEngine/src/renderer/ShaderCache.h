@@ -32,6 +32,9 @@ namespace DXEngine {
         constexpr uint32_t Lighting = 1 << 7;
         constexpr uint32_t Shadows = 1 << 8;
         constexpr uint32_t Blended = 1 << 9;     // the surface is alpha blended: only pixels that would be invisible are discarded
+        // The GPU terrain's patch (VertexLayout::IsTerrainPatch): drawn with TerrainPatch.vs.hlsl, which makes the normal, tangent and texture
+        // coordinate from the height image, so the pixel shader gets them as if the mesh had them (HasNormals | HasTangents | HasTexCoords).
+        constexpr uint32_t TerrainPatch = 1 << 10;
     }
 
     // ========== SHADER VARIANT KEY ==========
@@ -155,6 +158,9 @@ namespace DXEngine {
         // 2 + skinned + 2 * pictures, pictures = 1 (diffuse texture) | 2 (opacity map), 0 when the mesh has no UV.
         static constexpr size_t kShadowCasterVariants = 10;
         static size_t ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint32_t textureMask);
+        // The GPU terrain's patch casts through TerrainPatch.vs.hlsl (depth only): one more program, kept after the ten.
+        static constexpr size_t kTerrainPatchCaster = kShadowCasterVariants;
+        static constexpr size_t kShadowCasterPrograms = kShadowCasterVariants + 1;
 
         // A fullscreen post-process program: Fullscreen.vs.hlsl (one triangle made from the vertex index, no vertex buffer) plus the
         // given pixel shader file (e.g. "Tonemap.ps.hlsl"). Built on the first request and kept; hot reload rebuilds it when either
@@ -256,6 +262,8 @@ namespace DXEngine {
 
         // Shader Path Resolution
         std::pair<std::string, std::string> GetShaderPaths(ShadingModel model);   // from the ShadingModels table
+        // The files of a variant: its model's, with TerrainPatch.vs.hlsl as the vertex shader for the GPU terrain's patch.
+        std::pair<std::string, std::string> GetShaderPaths(const ShaderVariantKey& key);
 
         // Define String Generation
         // "#define ..." lines: the texture ones come from the slot table (MaterialSlots::GenerateTextureDefines)
@@ -282,8 +290,8 @@ namespace DXEngine {
         std::unordered_map<std::string, ShaderEntry> m_BaseShaders;
         std::unordered_map<ShaderVariantKey, VariantEntry, ShaderVariantKeyHash> m_VariantCache;
         std::unordered_map<ShadingModel, std::shared_ptr<ShaderProgram>> m_FallbackShaders;
-        std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[kShadowCasterVariants];   // see ShadowCasterVariant
-        std::vector<std::string> m_ShadowCasterDependencies[kShadowCasterVariants];
+        std::shared_ptr<ShaderProgram> m_ShadowCasterPrograms[kShadowCasterPrograms];   // see ShadowCasterVariant (+ kTerrainPatchCaster)
+        std::vector<std::string> m_ShadowCasterDependencies[kShadowCasterPrograms];
         struct PostEntry { std::shared_ptr<ShaderProgram> program; std::vector<std::string> dependencies; };
         std::unordered_map<std::string, PostEntry> m_PostPrograms;   // by pixel shader file name
 

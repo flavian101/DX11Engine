@@ -33,6 +33,8 @@ namespace DXEngine
         DirectX::XMFLOAT4X4 viewProj;                       // world -> light clip, NOT transposed
         uint32_t            x = 0, y = 0, size = 0;         // the tile, in atlas pixels (square)
         std::vector<uint32_t> casters;                      // indices into ShadowFrame::casters
+        std::vector<uint8_t>  partial;                      // empty, or one per entry of 'casters': 1 = a GROUP caster only partly inside
+                                                            // this view, whose instances are tested one by one (BuildDraws)
         std::vector<ShadowDraw> draws;                      // the same casters, grouped into instanced draws (what ShadowPass draws)
     };
 

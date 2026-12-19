@@ -121,6 +121,14 @@ namespace DXEngine
         // Terrain level of detail: how many pixels off the full mesh a coarser chunk may be. 0 = always every sample.
         void SetTerrainLodPixels(float pixels);
         float GetTerrainLodPixels() const;
+        // Foliage in the depth pre-pass (ExtractionConfig::foliageDepthPrepass; off by default)
+        void SetFoliageDepthPrepass(bool enabled);
+        bool GetFoliageDepthPrepass() const;
+        // The GPU terrain (ExtractionConfig::gpuTerrain, gpuTerrainRange): terrains drawn as quadtree patches raised by their height image
+        // instead of their chunk meshes. 'range' is how far the finest level reaches, in patches of 32 samples.
+        void SetGpuTerrain(bool enabled, float range = 4.0f);
+        bool GetGpuTerrain() const;
+        float GetGpuTerrainRange() const;
         // Mesh levels of detail (see ExtractionConfig: meshLodPixels, lodBias, forcedLod, lodFrozen, minScreenSize). colourByLevel draws every
         // object in the colour of the level it is drawn at: white, green, yellow, orange, red, purple from level 0 on.
         struct MeshLodOptions

@@ -253,6 +253,17 @@ static void TestFeaturesOfALayout()
     CHECK(env.cache->AnalyzeVertexLayout(extra) == (ShaderFeature::HasNormals | ShaderFeature::HasTexCoords | ShaderFeature::HasSecondTexCoords | ShaderFeature::HasVertexColors));
     VertexLayout none; none.Position(); none.Finalize();
     CHECK(env.cache->AnalyzeVertexLayout(none) == 0);
+
+    // the GPU terrain's patch: its own vertex shader, and to the pixel shader it looks like a mesh with normals, tangents and UVs
+    const VertexLayout patch = VertexLayout::CreateTerrainPatch();
+    CHECK(patch.IsTerrainPatch() && !Lit().IsTerrainPatch() && !none.IsTerrainPatch());
+    CHECK(env.cache->AnalyzeVertexLayout(patch) == (ShaderFeature::TerrainPatch | ShaderFeature::HasNormals | ShaderFeature::HasTexCoords | ShaderFeature::HasTangents));
+    CHECK(patch.GetHash() != Lit().GetHash());                     // never the variant of a mesh that really has those attributes
+    VertexLayout custom;                                           // another Custom attribute is not a patch
+    custom.Position();
+    custom.AddAttribute(RHI::VertexAttribute(RHI::VertexAttributeType::Custom, RHI::DataFormat::Float, "SOMETHING"));
+    custom.Finalize();
+    CHECK(!custom.IsTerrainPatch() && env.cache->AnalyzeVertexLayout(custom) == 0);
 }
 
 static void TestVariantsAreCompiledOnceEach()

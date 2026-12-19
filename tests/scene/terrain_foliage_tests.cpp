@@ -293,10 +293,11 @@ static void TestTheRendererGetsInstancedDraws()
     std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
     FoliageSystem::Update(scene);
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
-    size_t trees = 0;
+    size_t trees = 0, groups = 0;                                 // a caster is a tile's worth of one part (ShadowCaster::instances)
     for (const ShadowCaster& c : casters)
-        if (c.mesh == pine[0].mesh.get() || c.mesh == pine[1].mesh.get()) ++trees;
+        if (c.mesh == pine[0].mesh.get() || c.mesh == pine[1].mesh.get()) { trees += c.InstanceCount(); ++groups; CHECK(c.instances != nullptr); }
     CHECK(trees == 2u * count);
+    CHECK(groups < trees);
 
     ground.Get<FoliageComponent>().types[kPine].rule.viewDistance = 50.0f;     // the camera is 120 m up
     CHECK(foliageDraws().empty());
@@ -412,7 +413,9 @@ static void TestYourOwnModelIsScattered()
     std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
     FoliageSystem::Update(scene);
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
-    CHECK(casters.size() == t.chunks.size() + 2u * count);
+    size_t instances = 0;
+    for (const ShadowCaster& c : casters) instances += c.InstanceCount();
+    CHECK(instances == t.chunks.size() + 2u * count);
 
     CHECK(TerrainEditing::SetFoliageModel(ground, kRock, "", nullptr));      // and back
     CHECK(!f.runtime.models[kRock] && f.types[kRock].model.empty());

@@ -1,4 +1,6 @@
 #pragma once
+#include "scene/terrain/TerrainQuadtree.h"
+#include <deque>
 #include "../Core/RenderTypes.h"
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
@@ -39,6 +41,14 @@ namespace DXEngine
         // An object whose bounding sphere covers less than this share of the screen's height is not drawn at all (0 = never). Its
         // shadow stays: a small rock far away still darkens the ground under it.
         float minScreenSize = 0.0f;
+        // Foliage in the depth pre-pass. Off: plants are drawn once, by the colour pass with the usual depth test, behind the ground the
+        // pre-pass laid down. (Thousands of small instances cost their vertices twice in the pre-pass and save little shading.)
+        bool foliageDepthPrepass = false;
+        // The GPU terrain (ROADMAP T5): a terrain whose ground is on the GPU (TerrainComponent::gpu, made by WorldSystems) is drawn as ONE
+        // instanced draw of its patch, one instance per quadtree node, instead of its chunk meshes. Off: the chunk meshes, as before.
+        bool gpuTerrain = false;
+        // How far the finest level reaches, in patches (32 samples each): 4 = 128 m on a 1 m grid. More = finer ground further out.
+        float gpuTerrainRange = 4.0f;
         // Debug: each level drawn with a material of its own colour, lodColours[level] (the last for deeper levels). Empty = off.
         std::vector<std::shared_ptr<Material>> lodColours;
     };
@@ -132,6 +142,10 @@ namespace DXEngine
             uint32_t start;                     // where its instances begin, counted from the type's first
         };
         mutable std::vector<FoliageTile>     m_TileScratch;
+        // The GPU terrain: what each of this view's terrain draws (and casters) points at. Cleared by Extract; a deque so a pointer stays
+        // put while more are added. And the nodes of one terrain, reused.
+        mutable std::deque<TerrainPatchDraw>        m_PatchDraws;
+        mutable std::vector<TerrainQuadtree::Node>  m_NodeScratch;
         mutable std::vector<uint32_t>        m_TileLods;
     };
 }

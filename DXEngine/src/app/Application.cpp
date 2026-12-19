@@ -1,10 +1,14 @@
 #include "dxpch.h"
 #include "Application.h"
+#include "core/CpuProfiler.h"
 #include "events/Event.h"
 #include "input/Input.h"
 #include "core/LoadProgress.h"
 #include "core/Log.h"
 #include "resources/texture/TextureCache.h"
+#include "renderer/Renderer.h"
+#include "renderer/Core/RenderTypes.h"
+#include <shellapi.h>
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
@@ -87,6 +91,34 @@ namespace DXEngine {
 		}
 	}
 
+	// "--profile-to <file>" on the command line: the CPU profile of the main thread is written to that file every two seconds (replacing
+	// it), so a run can be measured from outside, without looking at the Statistics window.
+	void Application::WriteProfileIfAsked()
+	{
+		static const std::wstring path = []
+		{
+			int count = 0;
+			std::wstring found;
+			if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count))
+			{
+				for (int i = 1; i + 1 < count; ++i)
+					if (std::wstring(argv[i]) == L"--profile-to") found = argv[i + 1];
+				LocalFree(argv);
+			}
+			return found;
+		}();
+		if (path.empty()) return;
+		static auto last = std::chrono::steady_clock::now();
+		const auto now = std::chrono::steady_clock::now();
+		if (now - last < std::chrono::seconds(2)) return;
+		last = now;
+		const RenderStatistics& st = m_Renderer->GetStats();
+		std::string text = CpuProfiler::Report();
+		text += "draw calls " + std::to_string(st.drawCalls) + ", triangles " + std::to_string(st.trianglesRendered) + ", objects " +
+		        std::to_string(st.objectsSubmitted) + " drawn / " + std::to_string(st.objectsCulled) + " culled\n";
+		if (FILE* f = _wfopen(path.c_str(), L"wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+	}
+
 	void Application::PushLayer(Layer* layer)
 	{
 		m_LayerStack.PushLayer(layer);
@@ -104,6 +136,8 @@ namespace DXEngine {
 		// ONE Mark() per frame; layers get plain seconds. (They used to receive the FrameTime object and every
 		// implicit conversion to float called Mark() again, so the value depended on how often it was read.)
 		const float deltaSeconds = m_Deltatime.Mark();
+		CpuProfiler::BeginFrame();      // the last frame's scopes are complete: the Statistics window shows them
+		WriteProfileIfAsked();
 
 		m_Renderer->SetTime(m_Deltatime.Duration());
 		if (m_Minimized)
@@ -111,21 +145,27 @@ namespace DXEngine {
 			Sleep(10);      // nothing to draw: do not spin a CPU core while the window is minimised
 			return;
 		}
-		for (Layer* layer : m_LayerStack)
 		{
-			layer->OnUpdate(deltaSeconds);
+			DX_CPU_SCOPE("Update and draw the scene");
+			for (Layer* layer : m_LayerStack)
+				layer->OnUpdate(deltaSeconds);
 		}
 
 		// The UI is built after the scene was drawn (layers draw it in OnUpdate) and goes on top of it.
-		OnUIFrameBegin();
-		for (Layer* layer : m_LayerStack)
 		{
-			layer->OnUIRender();
+			DX_CPU_SCOPE("Build the UI");
+			{ DX_CPU_SCOPE("New UI frame"); OnUIFrameBegin(); }
+			for (Layer* layer : m_LayerStack)
+				layer->OnUIRender();
 		}
-		OnUIFrameEnd();
+		{
+			DX_CPU_SCOPE("Draw the UI");
+			OnUIFrameEnd();
+		}
 
 		// Everything of this frame is drawn: show it. (Renderer::EndScene used to present, which left no way to draw
 		// on top of the finished scene; the UI layer needs exactly that.)
+		DX_CPU_SCOPE("Present (waits for the GPU or V-Sync)");
 		m_Renderer->Present();
 	}
 

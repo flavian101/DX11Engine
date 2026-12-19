@@ -72,6 +72,9 @@ namespace DXEngine
         void AnswerPending(EditorContext& ctx, Choice choice);
 
         bool IsModified(EditorContext& ctx);
+        // The same answer, worked out again only when 'sceneVersion' (UndoHistory::Version: it changes with every finished edit) or the
+        // saved state changed since the last call: cheap enough for every frame. (IsModified writes the whole scene to text.)
+        bool IsModified(EditorContext& ctx, uint64_t sceneVersion);
         const std::string& Path() const { return m_Path; }          // "" = never saved
         bool HasPending() const { return m_Pending != Action::None; }
 
@@ -91,6 +94,9 @@ namespace DXEngine
         Hooks m_Hooks;
         std::string m_Path;
         std::string m_RequestedPath;         // OpenPath: the file to open once the question about unsaved changes is answered
+        uint64_t m_BaselineVersion = 0;      // changes with m_Baseline
+        uint64_t m_CheckedScene = ~0ull, m_CheckedBaseline = ~0ull;      // what the cached answer was worked out for
+        bool m_CheckedModified = false;
         std::string m_Baseline;              // the text of the last save / load; empty = never
         bool m_HasBaseline = false;
         // The file was opened with problems (an attachment that could not be loaded is not in the scene, so the next save of that

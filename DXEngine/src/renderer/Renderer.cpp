@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/CpuProfiler.h"
 #include "core/Log.h"
 #include "Renderer.h"
 
@@ -318,24 +319,24 @@ namespace DXEngine
             }
             g.extraction.SetHighlights(g.highlightScratch.empty() ? nullptr : &g.highlightScratch);
             g.extraction.SetHidden(f.hidden);
-            g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats);   // scene -> batches
+            { DX_CPU_SCOPE("Scene extraction"); g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats); }   // scene -> batches
             g.extraction.SetHighlights(nullptr);
-            g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats, f.hidden);   // emitters -> one array of particle quads
-            g.shadows.Update(f, g.extraction, ec);                          // which lights cast, where their tiles are, which casters
+            { DX_CPU_SCOPE("Particle extraction"); g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats, f.hidden); }   // emitters -> one array of particle quads
+            { DX_CPU_SCOPE("Shadow planning"); g.shadows.Update(f, g.extraction, ec); }                          // which lights cast, where their tiles are, which casters
             g.extraction.SetHidden(nullptr);
         }
-        g.instances.Upload(f);                                              // world matrices of every draw -> instance buffers
-        g.lights.Upload(f);                                                 // scene lights + environment -> lightBuffer
+        { DX_CPU_SCOPE("Instance upload"); g.instances.Upload(f); }                                              // world matrices of every draw -> instance buffers
+        { DX_CPU_SCOPE("Lights and clusters"); g.lights.Upload(f); }                                                 // scene lights + environment -> lightBuffer
         g.ibl.Upload(f);                                                    // the environment map + BRDF table -> f.ibl
 
         // ---- GPU passes: read the blackboard
         GpuProfiler& gpu = *g.services.profiler;
         if (firstView) gpu.BeginFrame(*g.cmd);      // one timed picture per frame; scopes of the other views are no-ops
-        g.graph.Execute(f);
+        { DX_CPU_SCOPE("Record GPU passes"); g.graph.Execute(f); }
         if (firstView) gpu.EndFrame(*g.cmd);
 
         g.cmd->End();
-        g.services.device->Submit(g.cmd.get());
+        { DX_CPU_SCOPE("Submit"); g.services.device->Submit(g.cmd.get()); }
 
         view.m_Stats = f.stats;
         f.scene.Clear();             // drop the scene pointer now, not at the start of the next frame
@@ -442,6 +443,28 @@ namespace DXEngine
     }
 
     float Renderer::GetTerrainLodPixels() const { return m_Impl ? m_Impl->extraction.GetConfig().terrainLodPixels : 0.0f; }
+
+    bool Renderer::GetFoliageDepthPrepass() const { return m_Impl && m_Impl->extraction.GetConfig().foliageDepthPrepass; }
+
+    bool Renderer::GetGpuTerrain() const { return m_Impl && m_Impl->extraction.GetConfig().gpuTerrain; }
+    float Renderer::GetGpuTerrainRange() const { return m_Impl ? m_Impl->extraction.GetConfig().gpuTerrainRange : 4.0f; }
+
+    void Renderer::SetGpuTerrain(bool enabled, float range)
+    {
+        if (!m_Impl) return;
+        ExtractionConfig cfg = m_Impl->extraction.GetConfig();
+        cfg.gpuTerrain = enabled;
+        cfg.gpuTerrainRange = range;
+        m_Impl->extraction.SetConfig(cfg);
+    }
+
+    void Renderer::SetFoliageDepthPrepass(bool enabled)
+    {
+        if (!m_Impl) return;
+        ExtractionConfig cfg = m_Impl->extraction.GetConfig();
+        cfg.foliageDepthPrepass = enabled;
+        m_Impl->extraction.SetConfig(cfg);
+    }
 
     void Renderer::SetTerrainLodPixels(float pixels)
     {

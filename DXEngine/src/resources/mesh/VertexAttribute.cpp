@@ -178,6 +178,22 @@ namespace DXEngine
         return layout;
     }
 
+    VertexLayout VertexLayout::CreateTerrainPatch()
+    {
+        VertexLayout layout;
+        layout.Position();
+        layout.AddAttribute(RHI::VertexAttribute(RHI::VertexAttributeType::Custom, RHI::DataFormat::Float, kTerrainPatchSemantic));
+        layout.Finalize();
+        return layout;
+    }
+
+    bool VertexLayout::IsTerrainPatch() const
+    {
+        if (!((GetAttributeMask() >> static_cast<uint32_t>(RHI::VertexAttributeType::Custom)) & 1u)) return false;
+        const RHI::VertexAttribute* marker = FindAttribute(RHI::VertexAttributeType::Custom, 0);
+        return marker && marker->SemanticName == kTerrainPatchSemantic;
+    }
+
     VertexLayout VertexLayout::CreateLit()
     {
         VertexLayout layout;

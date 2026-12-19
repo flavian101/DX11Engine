@@ -14,6 +14,16 @@ namespace DXEngine
 {
     class Mesh;
     class Material;
+    namespace RHI { class ITexture; }
+
+    // What a draw of the GPU terrain needs besides its mesh (the patch) and material: the ground as images and the numbers that place the
+    // patches' vertices (TerrainPatch.vs.hlsl). The extraction makes one per terrain per view; non-owning, valid while the view is drawn.
+    struct TerrainPatchDraw
+    {
+        RHI::ITexture* heights = nullptr;       // bound to the vertex stage (SRV_TerrainHeights)
+        RHI::ITexture* holes = nullptr;         // bound to the pixel stage (SRV_TerrainHoles); null = no hole
+        TerrainPatchConstants constants;        // b11
+    };
 
     // ------------------------------------------------------------------
     // Highlighting: an editor marks entities (its selection, what the cursor is over) and the renderer draws an outline around their
@@ -70,6 +80,10 @@ namespace DXEngine
         bool  receivesShadows  = true;           // MeshRendererComponent::receivesShadows: skips the shadow lookup when false
         bool  depthPrepassed   = false;          // written by DepthPrepass when it drew this item: the forward pass then only
                                                  // shades the pixels that stayed visible (depth test LessEqual, no depth write)
+        bool  noDepthPrepass   = false;          // set by the extraction: the pre-pass leaves it out (foliage: many small instances cost
+                                                 // their vertices twice and hide little; drawn with the usual depth test instead)
+        // The GPU terrain: every instance is one quadtree node of the patch (its matrix carries the node), placed by this. Null for everything else.
+        const TerrainPatchDraw* terrainPatch = nullptr;
 
         bool IsSkinned()   const { return boneMatrices && !boneMatrices->empty(); }
     };
@@ -111,7 +125,20 @@ namespace DXEngine
         DirectX::XMFLOAT4X4       world;         // NOT transposed
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices = nullptr;   // non-owning, valid for the frame
 
+        // A GROUP of casters (foliage: one part of one type over one tile of ground): it stands for these matrices, in the space of
+        // 'world' (the terrain's), each drawn at [partLocal *] matrix * world ('partLocal' only when 'partMoved'). Non-owning, valid for
+        // the frame. Null: one caster, drawn at 'world'. A group is culled as a whole against each shadow view, by its tile's bounds,
+        // so a ground full of plants costs per tile, not per plant.
+        const std::vector<DirectX::XMFLOAT4X4>* instances = nullptr;
+        DirectX::XMFLOAT4X4       partLocal;
+        bool                      partMoved = false;
+        float                     instanceRadius = 0.0f;   // a group's: the world radius around each instance's position that holds it
+        const TerrainPatchDraw*   terrainPatch = nullptr; // the GPU terrain (one caster per quadtree node): see DrawItem::terrainPatch
+
         bool IsSkinned() const { return boneMatrices && !boneMatrices->empty(); }
+        uint32_t InstanceCount() const { return instances ? static_cast<uint32_t>(instances->size()) : 1u; }
+        // The world matrix of instance i (0 for a single caster)
+        DirectX::XMFLOAT4X4 InstanceWorld(uint32_t i) const;
 
         // The material when this caster is a CUT-OUT (RenderState::alphaTest), else null. A cut-out casts the shadow of its
         // picture, so two cut-outs are the same draw only when they share the material (the texture and the alpha are in it).
@@ -217,6 +244,7 @@ namespace DXEngine
         uint32_t particlesDropped    = 0;  // particles over kMaxParticleInstances that were not drawn (0 in a healthy scene)
         uint32_t objectsCoarser      = 0;  // objects drawn from a coarser level of detail than their own   (written by SceneExtraction)
         uint32_t objectsTooSmall     = 0;  // objects not drawn because they cover less of the screen than ExtractionConfig::minScreenSize
+        uint32_t terrainPatches      = 0;  // GPU terrain: quadtree nodes drawn (each a 32 x 32 patch)          (written by SceneExtraction)
 
         void Reset() { *this = RenderStatistics{}; }
 
@@ -233,6 +261,8 @@ namespace DXEngine
                 oss << "  " << instancesDropped << " instances DROPPED: over the instance limit\n";
             if (depthPrepassDraws)
                 oss << "  depth pre-pass: " << depthPrepassDraws << " draws\n";
+            if (terrainPatches)
+                oss << "  GPU terrain: " << terrainPatches << " patches\n";
             if (particleEmitters || particlesDropped)
             {
                 oss << "  particles: " << particlesDrawn << " in " << particleEmitters << " emitters";

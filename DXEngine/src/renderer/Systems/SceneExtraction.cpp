@@ -2,6 +2,7 @@
 #include "SceneExtraction.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainGpu.h"
 #include "scene/terrain/TerrainSplatGpu.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
@@ -61,6 +62,67 @@ namespace DXEngine
                                               AxisLength(world._21, world._22, world._23),
                                               AxisLength(world._31, world._32, world._33) });
             return DirectX::BoundingSphere(center, local.radius * maxScale);
+        }
+
+        // ---- the GPU terrain
+        // A quadtree node as an instance: the terrain's world matrix, with the node in the column the matrix does not use (row i's w):
+        // (column0, row0, level). TerrainPatch.vs.hlsl reads them back and puts (0, 0, 0, 1) in their place.
+        XMFLOAT4X4 NodeInstance(const XMFLOAT4X4& world, const TerrainQuadtree::Node& node)
+        {
+            XMFLOAT4X4 m = world;
+            m._14 = static_cast<float>(node.column0);
+            m._24 = static_cast<float>(node.row0);
+            m._34 = static_cast<float>(node.level);
+            m._44 = 1.0f;
+            return m;
+        }
+
+        // The terrain's ground on the GPU, ready to draw (null when it is not: no images yet, an empty tree).
+        const TerrainGpuGround* GpuGround(const TerrainComponent& terrain)
+        {
+            const TerrainGpuGround* g = terrain.gpu.get();
+            return g && g->heights && g->patch && g->patch->IsValid() && !g->tree.Empty() && terrain.heightfield
+                       && g->source == terrain.heightfield.get() ? g : nullptr;
+        }
+
+        // The quadtree settings for 'ground' (the finest range in patches -> metres) and the constants of its draw for a camera at 'eyeWorld'.
+        // 'toLocal' takes world space into the terrain's own.
+        TerrainQuadtree::Settings PatchSettings(const TerrainGpuGround& g, const ExtractionConfig& config)
+        {
+            TerrainQuadtree::Settings s;
+            s.firstRange = std::max(config.gpuTerrainRange, 0.0f) * static_cast<float>(TerrainQuadtree::kPatchCells) * g.uploaded->Spacing();
+            return g.tree.Sanitize(s);
+        }
+
+        TerrainPatchDraw MakePatchDraw(const TerrainGpuGround& g, const TerrainComponent& terrain, const TerrainQuadtree::Settings& s, const XMFLOAT3& eye)
+        {
+            TerrainPatchDraw d;
+            d.heights = g.heights.get();
+            d.holes = g.holes.get();
+            d.constants.eye = eye;
+            d.constants.firstRange = s.firstRange;
+            d.constants.spacing = g.uploaded->Spacing();
+            d.constants.morphFraction = s.morphFraction;
+            d.constants.levels = static_cast<float>(g.tree.Levels());
+            d.constants.uvRepeat = terrain.settings.uvRepeat;
+            return d;
+        }
+
+        XMFLOAT3 ToTerrainSpace(const XMFLOAT4X4& world, const XMFLOAT3& p)
+        {
+            const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&world));
+            XMFLOAT3 local;
+            XMStoreFloat3(&local, XMVector3TransformCoord(XMLoadFloat3(&p), inverse));
+            return local;
+        }
+
+        DirectX::BoundingSphere WorldSphereOf(const DirectX::BoundingBox& local, const XMFLOAT4X4& world)
+        {
+            DirectX::BoundingBox box;
+            local.Transform(box, XMLoadFloat4x4(&world));
+            DirectX::BoundingSphere sphere;
+            DirectX::BoundingSphere::CreateFromBoundingBox(sphere, box);
+            return sphere;
         }
 
         // How a skinned mesh is drawn: with the bones of the Animator above it, IN THAT ANIMATOR'S SPACE. The bone matrices
@@ -210,6 +272,7 @@ namespace DXEngine
     void SceneExtraction::Extract(Scene& scene, const ExtractionCamera& camera, BatchQueue& out, RenderStatistics& stats) const
     {
         out.Clear();                               // keeps capacity: no per-frame allocation after warm-up
+        m_PatchDraws.clear();
         m_OpaqueScratch.clear();
         m_TransparentScratch.clear();
         entt::registry& reg = scene.Registry();
@@ -352,6 +415,47 @@ namespace DXEngine
             // compare when nothing changed, so a stroke, an undo or a scene that was just loaded all arrive here the same way)
             if (!renderer.materials.empty() && renderer.materials[0] && renderer.materials[0]->GetShadingModel() == ShadingModel::Terrain)
                 TerrainSplatGpu::Bind(terrain, *renderer.materials[0]);
+
+            // the GPU terrain: one instanced draw of the patch, a quadtree node per instance, nearest first
+            if (const TerrainGpuGround* g = m_Config.gpuTerrain ? GpuGround(terrain) : nullptr)
+            {
+                const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0]
+                                                          : (!terrain.chunks.empty() && terrain.chunks[0].mesh ? &terrain.chunks[0].mesh->GetMaterial(0) : nullptr);
+                if (!material || !*material) continue;
+                const RenderQueue queue = (*material)->GetRenderQueue();
+                if (queue != RenderQueue::Transparent && queue != RenderQueue::Opaque) continue;
+                ++stats.objectsSubmitted;
+
+                const XMFLOAT3 eyeWorld = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera.position;
+                const XMFLOAT3 eye = ToTerrainSpace(transform.world, eyeWorld);
+                const TerrainQuadtree::Settings settings = PatchSettings(*g, m_Config);
+                BoundingFrustum local;
+                if (m_Config.frustumCulling)
+                    frustum.Transform(local, XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world)));
+                g->tree.Select(eye, settings, m_Config.frustumCulling ? &local : nullptr, m_NodeScratch);
+                if (m_NodeScratch.empty()) { ++stats.objectsCulled; continue; }
+                const auto nearer = [&](const TerrainQuadtree::Node& n)
+                {
+                    const float dx = n.box.Center.x - eye.x, dy = n.box.Center.y - eye.y, dz = n.box.Center.z - eye.z;
+                    return dx * dx + dy * dy + dz * dz;
+                };
+                std::sort(m_NodeScratch.begin(), m_NodeScratch.end(), [&](const auto& a, const auto& b) { return nearer(a) < nearer(b); });
+
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, settings, eye));
+                DrawItem item;
+                item.mesh = g->patch;
+                item.material = *material;
+                item.firstInstance = static_cast<uint32_t>(out.instances.size());
+                item.instanceCount = static_cast<uint32_t>(m_NodeScratch.size());
+                item.receivesShadows = renderer.receivesShadows;
+                item.noDepthPrepass = g->holes != nullptr;          // the pre-pass has no pixel shader to cut the holes with
+                item.terrainPatch = &m_PatchDraws.back();
+                for (const TerrainQuadtree::Node& node : m_NodeScratch) out.instances.push_back(InstanceGPU{ NodeInstance(transform.world, node) });
+                (queue == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+                stats.terrainPatches += static_cast<uint32_t>(m_NodeScratch.size());
+                continue;
+            }
+
             for (const TerrainChunkMesh& chunk : terrain.chunks)
             {
                 if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
@@ -508,6 +612,7 @@ namespace DXEngine
                         item.instanceCount    = end - start;
                         item.distanceToCamera = t == 0 ? nearest : m_TileScratch[t].distance;
                         item.receivesShadows  = renderer.receivesShadows;
+                        item.noDepthPrepass   = !m_Config.foliageDepthPrepass;
                         (material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
                         t = u;
                     }
@@ -577,6 +682,38 @@ namespace DXEngine
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
             if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
+
+            // the GPU terrain: one caster per quadtree node, the same nodes and slides as it is drawn with from 'camera' (only not cut to
+            // its frustum: ground behind the camera shadows what is in front). The planner merges a terrain's nodes into one draw per view.
+            if (const TerrainGpuGround* g = m_Config.gpuTerrain && camera ? GpuGround(terrain) : nullptr)
+            {
+                const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0]
+                                                          : (!terrain.chunks.empty() && terrain.chunks[0].mesh ? &terrain.chunks[0].mesh->GetMaterial(0) : nullptr);
+                if (!material || !*material || (*material)->GetRenderQueue() != RenderQueue::Opaque) continue;
+                const XMFLOAT3 eyeWorld = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera->position;
+                const XMFLOAT3 eye = ToTerrainSpace(transform.world, eyeWorld);
+                const TerrainQuadtree::Settings settings = PatchSettings(*g, m_Config);
+                g->tree.Select(eye, settings, nullptr, m_NodeScratch);
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, settings, eye));
+                for (const TerrainQuadtree::Node& node : m_NodeScratch)
+                {
+                    CasterCandidate c;
+                    c.caster.mesh         = g->patch.get();
+                    c.caster.material     = material->get();
+                    c.caster.submeshIndex = 0;
+                    c.caster.world        = NodeInstance(transform.world, node);
+                    c.caster.boneMatrices = nullptr;
+                    c.caster.terrainPatch = &m_PatchDraws.back();
+                    c.sphere              = WorldSphereOf(node.box, transform.world);
+                    c.sphere.Radius      *= m_Config.boundsMargin;
+                    c.cull                = static_cast<int>((*material)->GetCullMode());
+                    c.cutout              = nullptr;                 // the patch casts solid (TerrainPatch.vs.hlsl, depth only)
+                    c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                    m_CasterScratch.push_back(c);
+                }
+                continue;
+            }
+
             for (const TerrainChunkMesh& chunk : terrain.chunks)
             {
                 if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
@@ -599,14 +736,14 @@ namespace DXEngine
             }
         }
 
-        // foliage: each instance of a type that casts is a caster of its own (the planner merges neighbours in this list into instanced
-        // draws again, per shadow view), out to the distance it is drawn at
+        // foliage: one GROUP caster per tile, type and part (ShadowCaster::instances): the planner culls the tile as a whole against each
+        // shadow view and writes its matrices only for the views it reaches. (One caster per plant cost a sort and a test per view of
+        // every plant: tens of milliseconds for a ground full of them.) Out to the distance the type is drawn at.
         for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
             if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
             const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
-            const XMMATRIX world = XMLoadFloat4x4(&transform.world);
             const float entityScale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13),
                                                  AxisLength(transform.world._21, transform.world._22, transform.world._23),
                                                  AxisLength(transform.world._31, transform.world._32, transform.world._33) });
@@ -623,6 +760,8 @@ namespace DXEngine
                     if (type >= cell.matrices.size() || cell.matrices[type].empty()) continue;
                     const DirectX::BoundingBox box = FoliageBox(key, cell, radius * rule.maxScale, transform.world);
                     if (camera && DistanceTo(box, camera->position) > rule.viewDistance) continue;
+                    DirectX::BoundingSphere sphere;
+                    DirectX::BoundingSphere::CreateFromBoundingBox(sphere, box);
                     // each part's level in this tile: one coarser than the tile is drawn with (see Extract)
                     m_TileLods.assign(parts.size(), 0u);
                     if (camera)
@@ -635,28 +774,26 @@ namespace DXEngine
                                 m_TileLods[p] = std::min(SelectLod(resource, entityScale * rule.maxScale, lodDistance, *camera, m_Config) + 1, resource.GetLodCount() - 1);
                             }
                     }
-                    for (const XMFLOAT4X4& local : cell.matrices[type])
+                    for (size_t p = 0; p < parts.size(); ++p)
                     {
+                        const FoliagePart& part = parts[p];
                         CasterCandidate c;
-                        XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
-                        const XMFLOAT4X4& m = c.caster.world;
-                        c.sphere = DirectX::BoundingSphere(XMFLOAT3(m._41, m._42, m._43), radius * AxisLength(m._11, m._12, m._13) * m_Config.boundsMargin);
-                        const XMFLOAT4X4 foot = c.caster.world;
-                        for (size_t p = 0; p < parts.size(); ++p)
-                        {
-                            const FoliagePart& part = parts[p];
-                            c.caster.lod = m_TileLods[p];
-                            if (part.moved) XMStoreFloat4x4(&c.caster.world, XMMatrixMultiply(XMLoadFloat4x4(&part.local), XMLoadFloat4x4(&foot)));
-                            else            c.caster.world = foot;
-                            c.caster.mesh         = part.mesh.get();
-                            c.caster.material     = foliage.MaterialOf(type, part).get();
-                            c.caster.submeshIndex = part.submesh;
-                            c.caster.boneMatrices = nullptr;
-                            c.cull                = static_cast<int>(c.caster.material->GetCullMode());
-                            c.cutout              = c.caster.CutoutMaterial();
-                            c.order               = static_cast<uint32_t>(m_CasterScratch.size());
-                            m_CasterScratch.push_back(c);
-                        }
+                        c.caster.mesh         = part.mesh.get();
+                        c.caster.material     = foliage.MaterialOf(type, part).get();
+                        c.caster.submeshIndex = part.submesh;
+                        c.caster.lod          = m_TileLods[p];
+                        c.caster.world        = transform.world;
+                        c.caster.boneMatrices = nullptr;
+                        c.caster.instances    = &cell.matrices[type];
+                        c.caster.partLocal    = part.local;
+                        c.caster.partMoved    = part.moved;
+                        // around the instance's own position: the plant's foot, or for a moved part the part (then anywhere within twice the radius)
+                        c.caster.instanceRadius = radius * rule.maxScale * entityScale * m_Config.boundsMargin * (part.moved ? 2.0f : 1.0f);
+                        c.sphere              = sphere;
+                        c.cull                = static_cast<int>(c.caster.material->GetCullMode());
+                        c.cutout              = c.caster.CutoutMaterial();
+                        c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                        m_CasterScratch.push_back(c);
                     }
                 }
             }
@@ -671,6 +808,7 @@ namespace DXEngine
             if (a.caster.lod != b.caster.lod)                   return a.caster.lod < b.caster.lod;
             if (a.cull != b.cull)                               return a.cull < b.cull;
             if (a.cutout != b.cutout)                           return PtrLess(a.cutout, b.cutout);   // solid first (null), then one run per cut-out picture
+            if (a.caster.terrainPatch != b.caster.terrainPatch) return PtrLess(a.caster.terrainPatch, b.caster.terrainPatch);
             return a.order < b.order;
         });
         items.reserve(m_CasterScratch.size());

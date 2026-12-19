@@ -253,6 +253,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 | B8 | Assets and shaders are found through paths relative to the working directory (`assets/shaders/`, `assets/textures/...` hard-coded in `EditorLayer`), so the Editor only works when started from the folder holding its assets. | Fixed (P3, found, not configured): `ProjectRoot::Find` looks for the nearest folder with `assets/shaders`, from the executable's folder upwards, then from the working directory upwards; `Main.h` enters it before anything else, so the Editor and the Game start the same way from anywhere (`project_root_tests`). The root is still the build output's folder after a CMake build (the assets are copied there): a separate project folder with a project file is not decided yet |
 | B9 | A skinned model (the horse) was drawn at the scene origin while its gizmo sat at the entity, and moving the entity moved only the gizmo. Cause: the bone matrices map the mesh into the skeleton's root space and carry no scene transform, but both skinning vertex shaders treated the result as world space and skipped `Model`; culling still used the entity's position, so the model could also vanish where it was not drawn. | Fixed in code and tests (the shaders apply `Model`; a skinned draw uses the Animator entity's world matrix, also for culling and shadows; pose-less skinned meshes get identity bones). **Still to check on a GPU**: load the horse, move / rotate / scale it, look at its shadow |
 | B10 | Selecting with the mouse picked the nearest bounding box: a big object's box (or the world-space box of a rotated gltf node, which grows to cover its neighbours) hid the small object inside or behind it, and a click between the legs of a chair selected the chair. | Fixed in code and tests (GPU-free): `ScenePicking` uses the box only to choose who to test (in the mesh's own space, so it stays tight), then the nearest TRIANGLE wins, per submesh. Faces the renderer would cull cannot be picked (single-sided walls are clicked through, a mirrored room as well); skinned meshes still pick by box (bind pose != the picture); a click that hits nothing looks again within 4 px so thin objects can be selected. `picking_tests` |
+| B11 | Six tests already failed on the commit before L (`8335ed4`), run on Windows in Debug: `asset_names_tests` (POSIX-style paths such as `/proj` in `ToStoredPath`), `image_decode_tests` (one check), `material_tests` (the texture mask after an invalid slot; four shader files reported as orphaned), `scene_serializer_tests` (the 2 s budget for 10 000 entities in Debug; a replaced terrain mesh; terrain layer textures by slot), `terrain_paint_render_tests` (painting outside the brush, layer stripes and bumps up a wall), `scene_tests` (100 000 transforms under 5 ms, which depends on the load). | Open: found while checking L, not caused by it (each failed the same way with L set aside) |
 
 ### C. Does not scale
 | ID | Problem | Status |
@@ -752,6 +753,44 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
 
 ### Models, loading, cameras and the game runtime (its own series, phases A to E)
 
+* T5 (**drawing works, behind a setting**): **GPU terrain.** One grid patch, drawn once per quadtree node and raised by a height texture in the vertex shader,
+  instead of CPU-built chunk meshes with three fixed levels: what makes bigger worlds and streaming possible later.
+  * *Done: the level of detail* (`scene/terrain/TerrainQuadtree.h`, **tested without a screen**). CDLOD: a node is 32 x 32 cells at
+    every 2^L-th sample; each level reaches twice as far as the one below; selection splits a node while the camera is within the range of
+    the level below, so neighbours are never more than one level apart. Geomorphing *cascades*: a vertex that has slid onto the coarser
+    grid follows that grid's own slide, so where it ends up depends only on where it is, and both sides of a join compute the same
+    points (no cracks, no skirts, no pops). `VertexPosition` is the reference the shader will mirror. Test: `terrain_quadtree_tests`
+    (every cell drawn once, one level at most between neighbours, the join's vertices coincide on flat ground, hills and mountains; it
+    finds the cracks when the cascade is taken out).
+  * *Done: the ground on the GPU and the patch shader* (**tested on a GPU in rendered pictures, not yet tried by hand in the editor**;
+    off by default: Renderer > Performance > *GPU terrain*, `Renderer::SetGpuTerrain`, `ExtractionConfig::gpuTerrain`).
+    - `TerrainGpu` (`scene/terrain/TerrainGpu.h`, run by `WorldSystems` as "Terrain height images"): per terrain the heights as an R32F
+      image with a one-sample rim (`Heightfield::CopyWithRim`, so the slope at an edge and across a seam is the chunk meshes'), the holes
+      as an R8 image of cells (only when there are holes), the quadtree and the 33 x 33 patch. A stroke (or an undo) writes only the
+      64 x 64 tiles that differ from the copy the images were made from (`Heightfield::SharesTileWith`) and refits only the quadtree
+      nodes above them (`TerrainQuadtree::Refit`; a whole build of a 1025 x 1025 ground is 3 ms). Shared with a duplicate while both
+      have the same ground.
+    - `TerrainPatch.vs.hlsl`: the node rides in the column of the instance matrix a world matrix does not use; the vertex shader slides
+      the vertex down the levels exactly as `VertexPosition` does, reads the heights (bilinear), and makes the position, normal, tangent
+      and texture coordinate a chunk vertex had. The patch's vertex layout carries a marker (`VertexLayout::CreateTerrainPatch`), which
+      is how `ShaderCache` picks this vertex shader under any shading model (`ShaderFeature::TerrainPatch`, define `TERRAIN_PATCH`) and
+      a depth-only form of it for shadows (`kTerrainPatchCaster`). Per draw: b11 `TerrainPatchConstants` (the LOD camera in the
+      terrain's space, the ranges, spacing, uvRepeat), t45 heights, t46 holes (`DrawItem::terrainPatch`, `ShadowCaster::terrainPatch`).
+    - The extraction draws a terrain as ONE instanced draw (a node per instance, nearest first, cut to the frustum in the terrain's
+      space). Shadows: one caster per node of the same selection without the frustum, merged into one draw per terrain and view.
+      Holes: `Terrain.ps.hlsl` discards the cut cells; a terrain with holes skips the depth pre-pass (it has no pixel shader).
+    - Test `terrain_gpu_render_tests` (GPU): the same scene drawn both ways. Every patch at full detail: the *same picture* as the chunk
+      meshes (mean difference 0.00); the usual detail (4 patches): mean 0.22; the coarsest: mean 1.08; no background seen through the
+      ground at any detail (cracks); the same with sun shadows, after a sculpt stroke (only tiles uploaded) and with a hole cut.
+    - `frame_benchmark --gpu-terrain [range]`: the same frame time as the chunk meshes (14.2 / 14.9 ms; foliage and shadows are most of
+      that frame), and no meshes of the ground on the CPU or GPU (a 1025 x 1025 ground: 4 MB of heights instead of about 100 MB of meshes).
+  * *Still to do, in this order:*
+    1. Try it in the editor (sculpt, paint, holes, joined terrains, Play), then make it the default.
+    2. A hole's shadow: the chunk meshes leave hole cells out of their shadow, the patch still casts over them (its shadow shader has no
+       pixel shader to discard with). And the selection outline of a terrain (neither path draws one yet).
+    3. The height images are made even while the setting is off (4 MB a terrain): make them only when it is on, or once it is the default.
+    4. Then the chunk meshes go (T4's levels, `TerrainBuilder`'s meshing, the dirty-chunk rebuilds), and the tests that count them change.
+
 Asked for after the terrain series: faster model loading, mesh LOD, good model code, a measuring tool and import scale, the camera kept per
 scene, a camera component, and a game that plays editor scenes. One commit per phase.
 
@@ -999,6 +1038,25 @@ cameras, J hierarchy and Inspector. One commit per phase.
     and ImGui was told only after the next mouse move.
   * Tests: `project_scenes_tests` (listing, folders, names, rename, duplicate), `editor_ui_tests` (the name asked in the editor
     and what waits for it, the Save Scene and Open Scene dialogs in real frames, the asset field).
+* **L. Where a frame's time goes, and the slow parts fixed** (done; **measured on one machine in Release, not yet judged by hand**).
+  * `CpuProfiler` (`core/CpuProfiler.h`): `DX_CPU_SCOPE("name")` times the main thread, nested; every render-graph pass is a scope.
+    Statistics > *CPU time* shows the tree (the heavy lines in orange, *Copy* puts it on the clipboard) and says whether the frame waits
+    for the GPU (Present) or the CPU is the limit. `--profile-to <file>` writes the same table to a file every two seconds.
+  * `frame_benchmark` (GPU test, not pass/fail): a 1025 x 1025 terrain with the four foliage kinds filled over it (200 000), 2000 boxes,
+    64 lamps and a sun with shadows, at 1280 x 720; prints the CPU and GPU tables. `--save <folder>` writes the scene as a project so the
+    editor can be measured on it (`--project <folder> --profile-to <file>`).
+  * Fixed (benchmark 51 -> 71 fps; the editor on the same scene 43.7 -> 8.8 ms of CPU a frame):
+    - shadow planning 14.8 -> 2.7 ms: a foliage caster is a tile x type x part (`ShadowCaster::instances`), culled per cascade as a whole;
+      a tile on a cascade's edge has its plants tested one by one (`ShadowView::partial`); matrices are made once per frame and copied.
+    - the Scenes window serialized the whole scene to tell whether it had unsaved changes (27 ms in that scene); it now asks again only when
+      the undo history moved (`UndoHistory::Version`) or the scene was saved, and walks the assets folder only while the window is in use.
+    - plants are left out of the depth pre-pass (`ExtractionConfig::foliageDepthPrepass`, off): the pre-pass went 4.7 -> 0.2 ms GPU, the
+      colour pass took 0.5 ms more.
+    - the swap chain is the flip model (two buffers, `DXGI_SWAP_EFFECT_FLIP_DISCARD`; tearing allowed with V-Sync off where Windows has
+      it; the blit model as a fallback): 65 -> 72 fps in the benchmark before the other fixes.
+    - the GPU profiler keeps six frames of queries (was three), so a heavy scene is still measured.
+  * Still to look at: shadow planning (copying matrices, 2.7 ms), the shadow pass on the GPU (7 ms in the benchmark: every plant in
+    reach of a cascade is drawn into it), scene extraction (2 ms).
 
 ## 5. Verification status
 

@@ -21,7 +21,7 @@ namespace DXEngine
         std::vector<DrawItem>& items = ctx.batches.opaque;
         const bool any = std::any_of(items.begin(), items.end(), [](const DrawItem& item)
         {
-            return item.mesh && item.material && UsesDepthPrepass(item.material->GetRenderState());
+            return item.mesh && item.material && !item.noDepthPrepass && UsesDepthPrepass(item.material->GetRenderState());
         });
         if (!any)
             return;
@@ -38,7 +38,7 @@ namespace DXEngine
         m_Drawer.BeginPrepass(ctx);
         for (DrawItem& item : items)
         {
-            if (!item.material || !UsesDepthPrepass(item.material->GetRenderState()))
+            if (!item.material || item.noDepthPrepass || !UsesDepthPrepass(item.material->GetRenderState()))
                 continue;
             item.depthPrepassed = m_Drawer.DrawPrepass(ctx, item);
         }

@@ -47,6 +47,7 @@ namespace DXEngine
         m_States.push_back(std::move(saved.text));
         m_Index = m_States.size() - 1;
         Trim();
+        ++m_Version;
         out.changed = true;
         return out;
     }
@@ -84,6 +85,7 @@ namespace DXEngine
         }
 
         m_Index = target;
+        ++m_Version;
         std::vector<Entity> stillThere;                                  // the selected entities that exist in that state; the primary is the same one if it does
         for (size_t i = 0; i < selected.size(); ++i)
         {

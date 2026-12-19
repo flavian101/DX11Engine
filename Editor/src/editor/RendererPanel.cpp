@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "RendererPanel.h"
+#include "core/CpuProfiler.h"
 #include "EditorTheme.h"
 #include "AssetPicker.h"
 #include "PlatformDialogs.h"
@@ -13,6 +14,7 @@
 #include "renderer/Environment/EnvironmentMap.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "scene/Scene.h"
+#include <cstring>
 #include <filesystem>
 #include "resources/texture/ImageDecode.h"
 #include "resources/texture/TextureCache.h"
@@ -491,6 +493,12 @@ namespace DXEngine
                 if (PropertyGrid::Checkbox("Frustum culling", culling)) Renderer::Get().EnableFrustumCulling(culling);
                 float lod = Renderer::Get().GetTerrainLodPixels();       // screen error far terrain may have; 0 = full detail
                 if (PropertyGrid::Slider("Terrain detail error", lod, 0.0f, 8.0f, "%.1f px")) Renderer::Get().SetTerrainLodPixels(lod);
+                // the GPU terrain (ROADMAP T5): quadtree patches raised by the height image instead of the chunk meshes
+                bool gpuTerrain = Renderer::Get().GetGpuTerrain();
+                float gpuRange = Renderer::Get().GetGpuTerrainRange();
+                bool gpuChanged = PropertyGrid::Checkbox("GPU terrain", gpuTerrain);
+                if (gpuTerrain) gpuChanged |= PropertyGrid::Slider("GPU terrain detail", gpuRange, 2.0f, 16.0f, "%.1f patches");
+                if (gpuChanged) Renderer::Get().SetGpuTerrain(gpuTerrain, gpuRange);
                 static const char* kModes[] = { "Off (loop all lights)", "Clustered", "Cluster heat map" };
                 int mode = static_cast<int>(env.lightCulling);
                 if (PropertyGrid::Combo("Light culling", mode, kModes, 3))
@@ -555,6 +563,59 @@ namespace DXEngine
             if (t.droppedScopes)
                 Warn("Scopes not timed", t.droppedScopes);
             PropertyGrid::End();
+        }
+    }
+
+    // The main thread's milliseconds per scope (CpuProfiler), nested like the frame. Read with the GPU time below: a frame that is slow while
+    // the GPU waits is spent here, and the widest line says where.
+    static void DrawCpuTimings()
+    {
+        bool enabled = CpuProfiler::IsEnabled();
+        if (ImGui::Checkbox("Measure CPU time", &enabled)) CpuProfiler::SetEnabled(enabled);
+        if (!enabled) return;
+
+        const std::vector<CpuProfiler::Entry>& frame = CpuProfiler::Frame();
+        const double total = CpuProfiler::SmoothedFrameMs();
+        double present = 0.0;
+        for (const CpuProfiler::Entry& e : frame)
+            if (e.depth == 0 && std::strncmp(e.name, "Present", 7) == 0) present = e.smoothedMs;
+
+        ImGui::Text("Frame %.2f ms on the CPU", total);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(CpuProfiler::Report().c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies this table as text");
+        if (total > 0.0)
+        {
+            const EditorTheme::Palette& pal = EditorTheme::Colors();
+            // Present blocks while the GPU is still busy (or for V-Sync): most of the frame there means the GPU (or V-Sync) is the limit.
+            if (present > total * 0.4)
+                ImGui::TextColored(pal.textDim, "Waiting for the GPU or V-Sync %.0f%% of the frame: the GPU side is the limit.", 100.0 * present / total);
+            else
+                ImGui::TextColored(pal.textDim, "The main thread is busy %.0f%% of the frame: the CPU side is the limit.", 100.0 * (total - present) / total);
+        }
+
+        const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
+        if (ImGui::BeginTable("cputime", 3, flags))
+        {
+            ImGui::TableSetupColumn("Scope", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+            ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("calls", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+            ImGui::TableHeadersRow();
+            for (const CpuProfiler::Entry& e : frame)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Indent(static_cast<float>(e.depth) * 12.0f * EditorTheme::Scale() + 0.001f);
+                ImGui::TextUnformatted(e.name);
+                ImGui::Unindent(static_cast<float>(e.depth) * 12.0f * EditorTheme::Scale() + 0.001f);
+                ImGui::TableNextColumn();
+                const bool heavy = total > 0.0 && e.smoothedMs > total * 0.15;
+                if (heavy) ImGui::TextColored(EditorTheme::Colors().warning, "%.2f", e.smoothedMs);
+                else       ImGui::Text("%.2f", e.smoothedMs);
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", e.calls);
+            }
+            ImGui::EndTable();
         }
     }
 
@@ -636,6 +697,8 @@ namespace DXEngine
                 PropertyGrid::Text("Cache folder", "%s", folder.empty() ? "(off)" : folder.c_str());
                 PropertyGrid::End();
             }
+            if (PropertyGrid::Section("CPU time", false))
+                DrawCpuTimings();
             if (PropertyGrid::Section("GPU time", false))
                 DrawGpuTimings();
             DrawShaders();

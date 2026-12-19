@@ -68,7 +68,10 @@ namespace DXEngine
         size_t Steps() const { return m_States.size(); }
         size_t Position() const { return m_Index; }          // 0 = the oldest state kept
         size_t Bytes() const { return m_Bytes; }
-        void Clear() { m_States.clear(); m_Index = 0; m_Bytes = 0; }
+        // Changes whenever the scene's recorded state does (a new step, undo, redo, reset, clear): what was worked out from the scene's
+        // text (does it differ from the saved file?) holds until it changes.
+        uint64_t Version() const { return m_Version; }
+        void Clear() { m_States.clear(); m_Index = 0; m_Bytes = 0; ++m_Version; }
 
     private:
         Outcome Step(EditorContext& ctx, IAssetBridge& bridge, const std::vector<Entity>& keep, size_t target);
@@ -78,5 +81,6 @@ namespace DXEngine
         std::vector<std::string> m_States;
         size_t m_Index = 0;
         size_t m_Bytes = 0;
+        uint64_t m_Version = 0;
     };
 }

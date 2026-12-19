@@ -83,7 +83,7 @@ namespace DXEngine
         m_Scenes = ProjectScenes::List(m_Root);
         m_Folders = ProjectScenes::Folders(m_Root);
         const std::string current = m_Hooks.currentPath ? m_Hooks.currentPath() : std::string();
-        m_CurrentRelative = ProjectScenes::Relative(current, m_Root);
+        if (current != m_CurrentAbsolute) { m_CurrentAbsolute = current; m_CurrentRelative = ProjectScenes::Relative(current, m_Root); }
         m_Modified = m_Hooks.currentModified ? m_Hooks.currentModified() : false;
         m_LastScan = ImGui::GetTime();
         m_Stale = false;
@@ -91,7 +91,14 @@ namespace DXEngine
 
     void SceneBrowser::RescanIfDue()
     {
-        if (m_Stale || m_LastScan < 0.0 || ImGui::GetTime() - m_LastScan > 2.0) Rescan();
+        // The folder is walked again every few seconds only while the window is in use (hovered or focused): a big project's assets folder
+        // is not walked twice a second for a window nobody looks at. Its own changes (save, rename ...) and showing it rescan at once.
+        const bool inUse = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+        if (m_Stale || m_LastScan < 0.0 || (inUse && ImGui::GetTime() - m_LastScan > 2.0)) { Rescan(); return; }
+        // which scene is open and whether it has changes: every frame (cheap), the files only as above
+        const std::string current = m_Hooks.currentPath ? m_Hooks.currentPath() : std::string();
+        if (current != m_CurrentAbsolute) { m_CurrentAbsolute = current; m_CurrentRelative = ProjectScenes::Relative(current, m_Root); }
+        m_Modified = m_Hooks.currentModified ? m_Hooks.currentModified() : false;
     }
 
     // The scenes as rows: name, folder, when it was saved. 'dialog': the Open Scene dialog's list (a click selects, a double click

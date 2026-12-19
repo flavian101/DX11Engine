@@ -23,6 +23,7 @@ namespace DXEngine
     {
         m_Baseline = CurrentText(ctx);
         m_HasBaseline = true;
+        ++m_BaselineVersion;
     }
 
     bool SceneFileController::IsModified(EditorContext& ctx)
@@ -30,6 +31,18 @@ namespace DXEngine
         if (!ctx.scene) return false;
         if (!m_HasBaseline) return true;                    // never saved, never loaded: built in code
         return CurrentText(ctx) != m_Baseline;
+    }
+
+    bool SceneFileController::IsModified(EditorContext& ctx, uint64_t sceneVersion)
+    {
+        if (!ctx.scene) return false;
+        if (sceneVersion != m_CheckedScene || m_BaselineVersion != m_CheckedBaseline)
+        {
+            m_CheckedModified = IsModified(ctx);
+            m_CheckedScene = sceneVersion;
+            m_CheckedBaseline = m_BaselineVersion;
+        }
+        return m_CheckedModified;
     }
 
     // ---------------------------------------------------------------- commands
@@ -194,6 +207,7 @@ namespace DXEngine
         m_Path = path;
         m_Baseline = saved.text;
         m_HasBaseline = true;
+        ++m_BaselineVersion;
         PathChanged();
         Report("saved " + std::to_string(ctx.scene->EntityCount()) + " entities to '" + path + "'" +
                (saved.warnings.empty() ? std::string() : " (" + std::to_string(saved.warnings.size()) + " warning" + (saved.warnings.size() == 1 ? "" : "s") + ")"), false);

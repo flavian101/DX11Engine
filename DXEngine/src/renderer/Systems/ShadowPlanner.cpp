@@ -116,13 +116,29 @@ namespace DXEngine
         if (out.views.empty()) return;
 
         // ---- 4. casters: extracted once, then assigned to every view they can reach
+        // A group (a tile of plants) wholly inside a view is taken whole; one on the view's edge has its plants tested one by one.
         extraction.ExtractShadowCasters(*scene, out.casters, m_CasterBounds, &camera);
         for (size_t v = 0; v < out.views.size(); ++v)
+        {
+            ShadowView& view = out.views[v];
             for (uint32_t c = 0; c < m_CasterBounds.size(); ++c)
-                if (m_Volumes[v].Reaches(m_CasterBounds[c]))
-                    out.views[v].casters.push_back(c);
+            {
+                if (!out.casters[c].instances)
+                {
+                    if (!m_Volumes[v].Reaches(m_CasterBounds[c])) continue;
+                    view.casters.push_back(c);
+                    if (!view.partial.empty()) view.partial.push_back(0);
+                    continue;
+                }
+                const ContainmentType inside = m_Volumes[v].Contains(m_CasterBounds[c]);
+                if (inside == DISJOINT) continue;
+                if (inside == INTERSECTS && view.partial.empty()) view.partial.assign(view.casters.size(), 0);
+                view.casters.push_back(c);
+                if (!view.partial.empty()) view.partial.push_back(inside == INTERSECTS ? 1 : 0);
+            }
+        }
 
-        BuildDraws(out);
+        BuildDraws(out, [this](size_t v, const BoundingSphere& s) { return m_Volumes[v].Reaches(s); });
     }
 
     namespace
@@ -134,27 +150,69 @@ namespace DXEngine
         {
             return !a.IsSkinned() && !b.IsSkinned()
                 && a.mesh == b.mesh && a.submeshIndex == b.submeshIndex && a.lod == b.lod && CasterCull(a) == CasterCull(b)
-                && a.CutoutMaterial() == b.CutoutMaterial();       // solid casters (null) merge as before; cut-outs only with the same picture
+                && a.CutoutMaterial() == b.CutoutMaterial()        // solid casters (null) merge as before; cut-outs only with the same picture
+                && a.terrainPatch == b.terrainPatch;               // GPU terrain nodes: only those of one terrain (its images, its camera)
         }
     }
 
-    void ShadowPlanner::BuildDraws(ShadowFrame& frame)
+    void ShadowPlanner::BuildDraws(ShadowFrame& frame, const ReachTest& reaches)
     {
         frame.instances.clear();
-        for (ShadowView& view : frame.views)
+        // a group's matrices are worked out once, by the first view that reaches it, and copied for the others (cascades overlap)
+        std::vector<uint32_t> groupAt(frame.casters.size(), UINT32_MAX);
+        std::vector<InstanceGPU> groups;
+        for (size_t v = 0; v < frame.views.size(); ++v)
         {
+            ShadowView& view = frame.views[v];
             view.draws.clear();
-            for (uint32_t index : view.casters)
+            for (size_t k = 0; k < view.casters.size(); ++k)
             {
+                const uint32_t index = view.casters[k];
                 const ShadowCaster& caster = frame.casters[index];
+                uint32_t count = caster.InstanceCount();
+                if (count == 0) continue;
+                const bool partial = reaches && caster.instances && k < view.partial.size() && view.partial[k];
+                if (partial)
+                {
+                    // only the instances of this group that reach the view, appended first, then counted
+                    if (groupAt[index] == UINT32_MAX)
+                    {
+                        groupAt[index] = static_cast<uint32_t>(groups.size());
+                        for (uint32_t i = 0; i < count; ++i) groups.push_back(InstanceGPU{ caster.InstanceWorld(i) });
+                    }
+                    const uint32_t first = static_cast<uint32_t>(frame.instances.size());
+                    for (uint32_t i = 0; i < count; ++i)
+                    {
+                        const XMFLOAT4X4& m = groups[groupAt[index] + i].world;
+                        if (reaches(v, BoundingSphere(XMFLOAT3(m._41, m._42, m._43), caster.instanceRadius)))
+                            frame.instances.push_back(groups[groupAt[index] + i]);
+                    }
+                    count = static_cast<uint32_t>(frame.instances.size()) - first;
+                    if (count == 0) continue;
+                    if (!view.draws.empty() && SameShadowDraw(frame.casters[view.draws.back().caster], caster))
+                        view.draws.back().instanceCount += count;
+                    else
+                        view.draws.push_back(ShadowDraw{ index, first, count });
+                    continue;
+                }
                 // The casters are sorted so that identical ones are neighbours; culling may have removed some of them from
                 // THIS view, so only casters that are consecutive in the view's own list can share a draw. Each view's
                 // instances are appended in that order, which keeps every draw's instances contiguous.
                 if (!view.draws.empty() && SameShadowDraw(frame.casters[view.draws.back().caster], caster))
-                    ++view.draws.back().instanceCount;
+                    view.draws.back().instanceCount += count;
                 else
-                    view.draws.push_back(ShadowDraw{ index, static_cast<uint32_t>(frame.instances.size()), 1 });
-                frame.instances.push_back(InstanceGPU{ caster.world });
+                    view.draws.push_back(ShadowDraw{ index, static_cast<uint32_t>(frame.instances.size()), count });
+                if (!caster.instances)
+                {
+                    frame.instances.push_back(InstanceGPU{ caster.world });
+                    continue;
+                }
+                if (groupAt[index] == UINT32_MAX)
+                {
+                    groupAt[index] = static_cast<uint32_t>(groups.size());
+                    for (uint32_t i = 0; i < count; ++i) groups.push_back(InstanceGPU{ caster.InstanceWorld(i) });
+                }
+                frame.instances.insert(frame.instances.end(), groups.begin() + groupAt[index], groups.begin() + groupAt[index] + count);
             }
         }
     }

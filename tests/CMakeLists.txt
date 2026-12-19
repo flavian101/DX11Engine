@@ -72,6 +72,7 @@ dx_add_test(scene/terrain_splat_tests)          # texture layers: tiled paint we
 dx_add_test(scene/terrain_hole_tests)           # cells cut out of the ground: meshes, picking, plants, undo versions, the .terrain file
 dx_add_test(scene/terrain_query_tests)          # the ground of the whole scene: rays and heights over every terrain, any transform, holes
 dx_add_test(scene/terrain_stitch_tests)        # terrains side by side: neighbours, closing the joins, the slope across them, sculpting over two
+dx_add_test(scene/terrain_quadtree_tests)       # the GPU terrain's level of detail (CDLOD): every cell once, neighbours one level apart, no cracks
 dx_add_test(scene/terrain_foliage_tests)        # foliage types, the brush and the fill: spacing, rules, undo versions, the .terrain file, instanced draws
 dx_add_test(scene/foliage_asset_tests)          # foliage types as files of the project (.dxfoliage): the file, terrains that share one, a missing one
 dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two texture arrays: the slices, the masks, the key, resizing
@@ -138,7 +139,9 @@ dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real
 # ---- need a real D3D11 device (run by hand after touching src/RHI, the profiler or the importer) ------------------------
 dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the GPU profiler end to end
 dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows in the rendered picture
+dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
+dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
 
 # 'dx_tests' builds every test:  cmake --build build --target dx_tests

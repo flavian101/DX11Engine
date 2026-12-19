@@ -75,6 +75,7 @@ namespace DXEngine
         bool m_Stale = true;
         double m_LastScan = -1.0;
         bool m_Modified = false;                 // the open scene has unsaved changes (as of the last scan)
+        std::string m_CurrentAbsolute;            // what currentPath() said when m_CurrentRelative was worked out
         std::string m_CurrentRelative;           // the open scene, relative to the project ("" = none, or outside it)
         std::string m_Selected;                  // the row last clicked
         char m_Filter[96] = {};

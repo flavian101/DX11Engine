@@ -19,7 +19,7 @@ namespace DXEngine
     class GpuProfiler
     {
     public:
-        static constexpr uint32_t kFramesInFlight = 3;
+        static constexpr uint32_t kFramesInFlight = 6;      // more than the frames a busy GPU runs behind, so a heavy scene is still measured
 
         // False when the device cannot create the queries: the profiler then stays unavailable and does nothing.
         bool Initialize(const std::shared_ptr<RHI::IGraphicsDevice>& device);

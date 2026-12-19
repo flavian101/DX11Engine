@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "core/CpuProfiler.h"
 #include "Editor.h"
 #include "scene/WorldSystems.h"
 #include "assets/model/ModelLoaderAdapter.h"
@@ -88,7 +89,7 @@ namespace DXEngine
 
         SceneBrowser::Hooks scenes;
         scenes.currentPath = [this] { return m_SceneFile->Path(); };
-        scenes.currentModified = [this] { return m_SceneFile->IsModified(m_Ctx); };
+        scenes.currentModified = [this] { return m_SceneFile->IsModified(m_Ctx, m_History.Version()); };   // written out once per edit, not per frame
         scenes.open = [this](const std::string& path) { m_SceneFile->OpenPath(m_Ctx, path); };
         scenes.newScene = [this] { m_SceneFile->New(m_Ctx); };
         scenes.save = [this] { m_SceneFile->Save(m_Ctx); };
@@ -663,7 +664,7 @@ namespace DXEngine
             EditorTheme::Apply(m_Prefs.uiScale);
         }
 
-        WatchShaders();
+        { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
 
         // V-Sync is a renderer setting the panel changes directly: the saved choice is applied once, then the renderer
         // leads and a change is saved (also while playing, where the panel is hidden but a key may change it)
@@ -695,12 +696,14 @@ namespace DXEngine
             m_Ctx.makeBridge = [this] { return MakeBridge(); };
         }
 
-        if (!m_HistoryStarted) StartHistory();              // first frame, or the scene was replaced by New / Open
-        ApplyHistoryRequests();                             // before anything is drawn: undo replaces the scene's contents
+        if (!m_HistoryStarted) { DX_CPU_SCOPE("Start history"); StartHistory(); }              // first frame, or the scene was replaced by New / Open
+        { DX_CPU_SCOPE("Undo requests"); ApplyHistoryRequests(); }                             // before anything is drawn: undo replaces the scene's contents
 
         // The order matters: the bars first (each one shrinks the area left), then the dock space inside what is left.
-        DrawMainMenu();
-        if (EditorChrome::DrawToolbar(m_Ctx).playPressed && Play())
+        { DX_CPU_SCOPE("Main menu"); DrawMainMenu(); }
+        bool playPressed = false;
+        { DX_CPU_SCOPE("Toolbar"); playPressed = EditorChrome::DrawToolbar(m_Ctx).playPressed; }
+        if (playPressed && Play())
         {
             DrawPlayHint();                              // the scene fills the window from here: no panels this frame
             return;
@@ -711,8 +714,8 @@ namespace DXEngine
                          : m_Ctx.flying          ? "W A S D  move      Q E  down / up      Shift  faster      wheel  speed"
                          : m_Ctx.viewportHovered ? "Right drag + W A S D  fly      Alt + drag  orbit      Middle  pan      Wheel  zoom      F  frame"
                                                  : "";
-        EditorChrome::DrawStatusBar(m_Ctx, hint);
-        DrawDockspace();
+        { DX_CPU_SCOPE("Status bar"); EditorChrome::DrawStatusBar(m_Ctx, hint); }
+        { DX_CPU_SCOPE("Dock space"); DrawDockspace(); }
 
         // file shortcuts work anywhere in the editor except while a text field is being edited
         {
@@ -729,17 +732,17 @@ namespace DXEngine
                 else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false) && !IsPlaying()) ViewAlignment::TogglePilot(m_Ctx);
             }
         }
-        m_SceneFile->OnImGui(m_Ctx);                       // the "unsaved changes" question, while one is pending
-        m_SceneBrowser.DrawDialogs();                      // Save Scene / Open Scene / Rename / Delete, while one is open
+        { DX_CPU_SCOPE("Scene file"); m_SceneFile->OnImGui(m_Ctx); }                       // the "unsaved changes" question, while one is pending
+        { DX_CPU_SCOPE("Scene dialogs"); m_SceneBrowser.DrawDialogs(); }                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
-        m_Hierarchy.OnImGui(m_Ctx, &m_ShowHierarchy);
-        m_Inspector.OnImGui(m_Ctx, &m_ShowInspector);
-        m_Viewport.OnImGui(m_Ctx, &m_ShowViewport);
-        m_SecondView.OnImGui(m_Ctx, &m_ShowSecondView);
-        if (RendererPanel::DrawEnvironment(m_Ctx.scene, &m_EnvironmentSync, &m_ShowEnvironment)) m_Ctx.MarkEdited();
-        m_Ctx.Modes().DrawWindow(m_Ctx, &m_ShowTools);                 // the active mode's tools (they mark their edits themselves)
-        RendererPanel::OnImGui(&m_ShowRenderer, m_Ctx.camera.get());
-        RendererPanel::Statistics(&m_ShowStatistics);
+        { DX_CPU_SCOPE("Hierarchy"); m_Hierarchy.OnImGui(m_Ctx, &m_ShowHierarchy); }
+        { DX_CPU_SCOPE("Inspector"); m_Inspector.OnImGui(m_Ctx, &m_ShowInspector); }
+        { DX_CPU_SCOPE("Viewport (gizmos, picking, camera preview)"); m_Viewport.OnImGui(m_Ctx, &m_ShowViewport); }
+        { DX_CPU_SCOPE("Second view"); m_SecondView.OnImGui(m_Ctx, &m_ShowSecondView); }
+        { DX_CPU_SCOPE("Environment"); if (RendererPanel::DrawEnvironment(m_Ctx.scene, &m_EnvironmentSync, &m_ShowEnvironment)) m_Ctx.MarkEdited(); }
+        { DX_CPU_SCOPE("Tools (active mode)"); m_Ctx.Modes().DrawWindow(m_Ctx, &m_ShowTools); }                 // the active mode's tools (they mark their edits themselves)
+        { DX_CPU_SCOPE("Renderer panel"); RendererPanel::OnImGui(&m_ShowRenderer, m_Ctx.camera.get()); }
+        { DX_CPU_SCOPE("Statistics"); RendererPanel::Statistics(&m_ShowStatistics); }
         if (m_Ctx.camera && m_Ctx.camera->GetMoveSpeed() != m_Prefs.flySpeed && !ImGui::IsAnyItemActive())
         {
             m_Prefs.flySpeed = m_Ctx.camera->GetMoveSpeed();       // set from the panel: remembered like the wheel's
@@ -764,20 +767,24 @@ namespace DXEngine
             m_Prefs.outlineWidth = m_Ctx.outline.width;
             SaveEditorPrefs(m_Prefs);
         }
-        m_Assets.Update(m_Ctx);                                    // carries out a held import, also while the window is hidden
-        if (m_Assets.TakeShowRequest()) m_ShowAssets = true;      // an asset field's "show in the Content Browser"
-        m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
+        {
+            DX_CPU_SCOPE("Content Browser");
+            m_Assets.Update(m_Ctx);                                // carries out a held import, also while the window is hidden
+            if (m_Assets.TakeShowRequest()) m_ShowAssets = true;  // an asset field's "show in the Content Browser"
+            m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
+        }
         if (m_ShowScenes)
         {
             // a layout saved before the Scenes window existed: it joins the Hierarchy's tabs rather than floating
             if (const ImGuiWindow* hierarchy = ImGui::FindWindowByName("Hierarchy"); hierarchy && hierarchy->DockId != 0)
                 ImGui::SetNextWindowDockID(hierarchy->DockId, ImGuiCond_FirstUseEver);
+            DX_CPU_SCOPE("Scenes");
             m_SceneBrowser.OnImGui(&m_ShowScenes);
         }
-        m_Console.Update();                                        // the Log since last frame, also while the window is closed
+        { DX_CPU_SCOPE("Console"); m_Console.Update(); }                                        // the Log since last frame, also while the window is closed
         if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
             ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);   // a layout saved before the Console existed: a tab beside the browser
-        m_Console.OnImGui(&m_ShowConsole);
+        { DX_CPU_SCOPE("Console"); m_Console.OnImGui(&m_ShowConsole); }
         DrawShortcutsWindow();
 
         // Over the scene picture the mouse belongs to the scene (picking, cursor capture); everywhere else to the panels.
@@ -785,7 +792,7 @@ namespace DXEngine
 
         if (m_FocusInspector > 0 && --m_FocusInspector == 0) { ImGui::SetWindowFocus(AssetsPanel::kWindowTitle); ImGui::SetWindowFocus("Inspector"); }
 
-        TrackEdits();                                      // last: every panel has had its say about this frame's edits
+        { DX_CPU_SCOPE("Undo tracking"); TrackEdits(); }                                      // last: every panel has had its say about this frame's edits
     }
 
     void Editor::DrawPlayHint()

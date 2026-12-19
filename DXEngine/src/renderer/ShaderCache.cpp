@@ -153,7 +153,8 @@ namespace DXEngine
 	{
 		const bool skinned = layout.HasAttribute(RHI::VertexAttributeType::BlendWeights);
 		const bool hasUV   = layout.HasAttribute(RHI::VertexAttributeType::TexCoord0);
-		const size_t index = ShadowCasterVariant(skinned, cutout != nullptr, hasUV, cutout ? cutout->GetTextureMask() : 0);
+		const size_t index = layout.IsTerrainPatch() ? kTerrainPatchCaster
+		                                             : ShadowCasterVariant(skinned, cutout != nullptr, hasUV, cutout ? cutout->GetTextureMask() : 0);
 
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 		if (m_ShadowCasterPrograms[index])
@@ -169,6 +170,23 @@ namespace DXEngine
 
 	std::shared_ptr<ShaderProgram> ShaderCache::BuildShadowCaster(size_t index, std::vector<std::string>* dependencies)
 	{
+		if (index == kTerrainPatchCaster)
+		{
+			// the GPU terrain: its own vertex shader, the position alone (the patch is never a cut-out: holes still cast)
+			std::shared_ptr<RHI::IShader> vs;
+			try
+			{
+				vs = CompileShaderFromFile(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl", RHI::ShaderStage::Vertex,
+				                           "#define TERRAIN_PATCH 1\n#define TERRAIN_PATCH_DEPTH_ONLY 1\n", dependencies);
+			}
+			catch (const std::exception& e) { LogError("Terrain patch shadow shader failed to compile: " + std::string(e.what())); }
+			if (!vs) return nullptr;
+			auto program = ShaderProgram::CreateDepthOnly(vs, nullptr);
+			if (!program || !program->IsValid()) return nullptr;
+			if (dependencies) WatchFiles(*dependencies);
+			return program;
+		}
+
 		// the variant number says everything (ShadowCasterVariant): solid 0 / 1, cut-out 2 + skinned + 2 * pictures
 		const bool cutout  = index >= 2;
 		const bool skinned = cutout ? ((index - 2) & 1) != 0 : index == 1;
@@ -286,7 +304,7 @@ namespace DXEngine
 			entry.layout = layout;                         // (only on a miss: this copy is not made per draw)
 			entry.dependencies = std::move(dependencies);
 
-			auto [vsPath, psPath] = GetShaderPaths(key.model);
+			auto [vsPath, psPath] = GetShaderPaths(key);
 
 			entry.vsPath = vsPath;
 			entry.psPath = psPath;
@@ -299,7 +317,7 @@ namespace DXEngine
 			m_Stats.compilationFailures++;
 			LogError("Failed to create shader variant: " + key.ToString());
 			VariantEntry failed;                            // remembered, with what a reload needs to try it again
-			auto [failedVs, failedPs] = GetShaderPaths(key.model);
+			auto [failedVs, failedPs] = GetShaderPaths(key);
 			failed.vsPath = failedVs;
 			failed.psPath = failedPs;
 			failed.layout = layout;
@@ -404,7 +422,7 @@ namespace DXEngine
 
 	std::shared_ptr<ShaderProgram> ShaderCache::CreateShaderVariant(const ShaderVariantKey& key, const VertexLayout& layout, std::vector<std::string>* dependencies)
 	{
-		auto [vsPath, psPath] = GetShaderPaths(key.model);
+		auto [vsPath, psPath] = GetShaderPaths(key);
 
 		// Check if shader files exist (one that does not is an error the user can see; creating it later rebuilds this variant)
 		const bool vsExists = std::filesystem::exists(vsPath), psExists = std::filesystem::exists(psPath);
@@ -521,6 +539,8 @@ namespace DXEngine
 		if (has(RHI::VertexAttributeType::Color0))       features |= ShaderFeature::HasVertexColors;
 		if (has(RHI::VertexAttributeType::BlendWeights)) features |= ShaderFeature::HasSkinning;
 		if (has(RHI::VertexAttributeType::TexCoord1))    features |= ShaderFeature::HasSecondTexCoords;
+		if (has(RHI::VertexAttributeType::Custom) && layout.IsTerrainPatch())
+			features |= ShaderFeature::TerrainPatch | ShaderFeature::HasNormals | ShaderFeature::HasTangents | ShaderFeature::HasTexCoords;
 		return features;
 	}
 
@@ -567,6 +587,8 @@ namespace DXEngine
 			defines << "#define HAS_SECOND_UV_ATTRIBUTE 1\n";
 		if (features & ShaderFeature::HasSkinning)
 			defines << "#define HAS_SKINNING_ATTRIBUTES 1\n";
+		if (features & ShaderFeature::TerrainPatch)
+			defines << "#define TERRAIN_PATCH 1\n";
 
 		// Rendering features
 		if (features & ShaderFeature::Shadows)
@@ -705,9 +727,10 @@ namespace DXEngine
 				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
 			for (const auto& [key, entry] : m_FailedVariants)
 				if (dependsOn(entry.dependencies)) { rebuilding.insert(NormalizePath(entry.vsPath)); rebuilding.insert(NormalizePath(entry.psPath)); }
-			for (size_t i = 0; i < kShadowCasterVariants; ++i)
+			for (size_t i = 0; i < kShadowCasterPrograms; ++i)
 				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i]))
 				{
+					if (i == kTerrainPatchCaster) { rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl")); continue; }
 					rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.vs.hlsl"));
 					if (i >= 2) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));
 				}
@@ -735,7 +758,7 @@ namespace DXEngine
 				entry.dependencies = std::move(dependencies);      // (the files it was being made from are the ones to watch)
 			}
 		}
-		for (size_t i = 0; i < kShadowCasterVariants; ++i) {
+		for (size_t i = 0; i < kShadowCasterPrograms; ++i) {
 			if (!m_ShadowCasterPrograms[i] || !dependsOn(m_ShadowCasterDependencies[i])) continue;
 			std::vector<std::string> dependencies;
 			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
@@ -768,7 +791,7 @@ namespace DXEngine
 			else ++failed;
 			entry.dependencies = std::move(dependencies);
 		}
-		for (size_t i = 0; i < kShadowCasterVariants; ++i) {
+		for (size_t i = 0; i < kShadowCasterPrograms; ++i) {
 			if (!m_ShadowCasterPrograms[i]) continue;
 			std::vector<std::string> dependencies;
 			if (auto program = BuildShadowCaster(i, &dependencies)) { m_ShadowCasterPrograms[i] = std::move(program); ++rebuilt; m_Stats.hotReloads++; }
@@ -835,6 +858,12 @@ namespace DXEngine
 			return false;
 		}
 	}
+	std::pair<std::string, std::string> ShaderCache::GetShaderPaths(const ShaderVariantKey& key) {
+		auto paths = GetShaderPaths(key.model);
+		if (key.featureFlags & ShaderFeature::TerrainPatch) paths.first = m_Config.shaderDirectory + "TerrainPatch.vs.hlsl";
+		return paths;
+	}
+
 	std::pair<std::string, std::string> ShaderCache::GetShaderPaths(ShadingModel model) {
 		// the file names live in ONE table (ShadingModels in MaterialTypes.cpp)
 		const ShadingModelInfo& info = ShadingModels::Info(model);
@@ -885,7 +914,7 @@ namespace DXEngine
 			entry.lastUsedFrame = m_CurrentFrame;
 			entry.layout = std::move(it->second.layout);
 			entry.dependencies = std::move(dependencies);
-			auto [vsPath, psPath] = GetShaderPaths(it->first.model);
+			auto [vsPath, psPath] = GetShaderPaths(it->first);
 			entry.vsPath = vsPath;
 			entry.psPath = psPath;
 			m_VariantCache[it->first] = std::move(entry);
@@ -1065,6 +1094,7 @@ namespace DXEngine
 			if (HasFeature(flags, ShaderFeature::Shadows)) featureNames.push_back("Shadows");
 			if (HasFeature(flags, ShaderFeature::AlphaTest)) featureNames.push_back("AlphaTest");
 			if (HasFeature(flags, ShaderFeature::Blended)) featureNames.push_back("Blended");
+			if (HasFeature(flags, ShaderFeature::TerrainPatch)) featureNames.push_back("TerrainPatch");
 
 			if (featureNames.empty()) {
 				return "None";
