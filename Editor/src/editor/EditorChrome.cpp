@@ -95,6 +95,19 @@ namespace DXEngine
                     default:                     ImGui::DragFloat("##step", &g.translateSnap, 0.05f, 0.01f, 100.0f, "%.2f m"); break;
                     }
                 }
+                ImGui::SameLine();
+                ImGui::Checkbox("Surface", &g.surface);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Move on surfaces: while moving, what is selected rests on whatever is under the mouse\n"
+                                      "(the ground, a rock, a step) instead of following the handle.\n"
+                                      "Off: hold Shift while moving to do it once.\n"
+                                      "Hold V while moving: its nearest corner goes onto the corner under the mouse.\n"
+                                      "End: drop what is selected onto what is under it.");
+                ImGui::SameLine();
+                ImGui::Checkbox("Align", &g.alignToSurface);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Align to surface: moving on surfaces and dropping to the ground (End)\n"
+                                      "also turn it so it stands square to the surface (a rock on a slope)");
                 ImGui::EndDisabled();
                 if (!gizmo)
                 {

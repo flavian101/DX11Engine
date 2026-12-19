@@ -100,7 +100,8 @@ namespace DXEngine
         }
 
         // The nearest triangle of one index range [first, first + count), or a negative number.
-        float NearestTriangle(const MeshResource& mesh, uint32_t first, uint32_t count, const LocalRay& ray, Facing facing, bool mirrored)
+        float NearestTriangle(const MeshResource& mesh, uint32_t first, uint32_t count, const LocalRay& ray, Facing facing, bool mirrored,
+                              XMVECTOR* normal = nullptr)
         {
             const VertexData* vertices = mesh.GetVertexData();
             const IndexData* indices = mesh.GetIndexData();
@@ -115,8 +116,13 @@ namespace DXEngine
             auto consider = [&](size_t i0, size_t i1, size_t i2)
             {
                 if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount) return;
-                const float t = HitTriangle(ray, position(i0), position(i1), position(i2), facing, mirrored);
-                if (t >= 0.0f && (best < 0.0f || t < best)) best = t;
+                const XMVECTOR p0 = position(i0), p1 = position(i1), p2 = position(i2);
+                const float t = HitTriangle(ray, p0, p1, p2, facing, mirrored);
+                if (t >= 0.0f && (best < 0.0f || t < best))
+                {
+                    best = t;
+                    if (normal) *normal = XMVector3Cross(p1 - p0, p2 - p0);          // (its own space; made a unit and turned later)
+                }
             };
 
             if (indices && indices->GetIndexCount() > 0)
@@ -143,13 +149,22 @@ namespace DXEngine
 
     namespace ScenePicking
     {
-        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter)
+        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter, const std::function<bool(entt::entity)>& accept)
         {
             const auto skip = [&](entt::entity e)
             {
+                if (accept && !accept(e)) return true;
                 const Entity entity = scene.Wrap(e);
                 return EditorFlags::IsHidden(scene, entity) || (filter == PickFilter::Selectable && EditorFlags::IsLocked(scene, entity));
             };
+            // the hit's normal in the world: a direction of the object's own space through the inverse transpose, made a unit, facing the ray
+            const auto worldNormal = [](FXMVECTOR local, CXMMATRIX inverse, FXMVECTOR rayDirection)
+            {
+                XMVECTOR n = XMVector3Normalize(XMVector3TransformNormal(local, XMMatrixTranspose(inverse)));
+                if (XMVectorGetX(XMVector3Dot(n, rayDirection)) > 0.0f) n = XMVectorNegate(n);
+                return n;
+            };
+            XMVECTOR bestNormal = XMVectorNegate(XMVector3Normalize(worldRay.Direction));
             PickResult best;
             entt::registry& reg = scene.Registry();
 
@@ -187,6 +202,7 @@ namespace DXEngine
                 const MeshResource& resource = *renderer.mesh->GetResource();
 
                 float hit = -1.0f;
+                XMVECTOR hitNormal = XMVectorNegate(direction);                          // (a box hit: against the ray)
                 const bool exact = !reg.all_of<SkinnedMeshComponent>(c.entity)           // bind pose != the animated picture
                                 && resource.GetVertexData() && resource.GetVertexData()->GetVertexCount() > 0
                                 && resource.GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::Position);
@@ -216,7 +232,9 @@ namespace DXEngine
                         const IndexData* indices = resource.GetIndexData();
                         const uint32_t count = indices && indices->GetIndexCount() > 0 ? uint32_t(resource.GetBaseIndexCount())
                                                                                         : uint32_t(resource.GetVertexData()->GetVertexCount());
-                        hit = NearestTriangle(resource, 0, count, local, cullOf(0), mirrored);
+                        XMVECTOR n;
+                        hit = NearestTriangle(resource, 0, count, local, cullOf(0), mirrored, &n);
+                        if (hit >= 0.0f) hitNormal = worldNormal(n, inverse, direction);
                     }
                     else
                     {
@@ -228,8 +246,9 @@ namespace DXEngine
                             const bool boundsKnown = sm.bounds.min.x <= sm.bounds.max.x;
                             if (boundsKnown && (entry < 0.0f || (hit >= 0.0f && entry >= hit))) continue;
 
-                            const float t = NearestTriangle(resource, sm.indexStart, sm.indexCount, local, cullOf(si), mirrored);
-                            if (t >= 0.0f && (hit < 0.0f || t < hit)) hit = t;
+                            XMVECTOR n;
+                            const float t = NearestTriangle(resource, sm.indexStart, sm.indexCount, local, cullOf(si), mirrored, &n);
+                            if (t >= 0.0f && (hit < 0.0f || t < hit)) { hit = t; hitNormal = worldNormal(n, inverse, direction); }
                         }
                     }
                 }
@@ -238,6 +257,7 @@ namespace DXEngine
                 {
                     best.entity = scene.Wrap(c.entity);
                     best.distance = hit;
+                    bestNormal = hitNormal;
                 }
             }
 
@@ -257,7 +277,16 @@ namespace DXEngine
                 {
                     best.entity = scene.Wrap(entity);
                     best.distance = t;
+                    const XMVECTOR at = o + d * t;                                      // (the cast's t is along d as given: the world ray's)
+                    float nx, ny, nz;
+                    terrain.heightfield->NormalAt(XMVectorGetX(at), XMVectorGetZ(at), nx, ny, nz);
+                    bestNormal = worldNormal(XMVectorSet(nx, ny, nz, 0.0f), inverse, direction);
                 }
+            }
+            if (best)
+            {
+                XMStoreFloat3(&best.point, worldRay.Origin + direction * best.distance);
+                XMStoreFloat3(&best.normal, bestNormal);
             }
             return best;
         }

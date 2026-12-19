@@ -900,7 +900,23 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     length of a path. Backspace takes a point back, Esc clears, a second Esc puts it away. While it is on, clicks measure instead of select.
   * *Metre grid* (`MetreGrid`, toolbar grid or G): a line every metre near the selection and every 10 m further out, at the selection's
     foot (height 0 with nothing selected), with the world's X and Z axes.
-  * Tests: `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
+  * *Putting things down on things* (`ScenePlacement`; toolbar Surface / Align, Edit > Drop to ground):
+    * **End drops** the selection straight down until it rests on what is under it: the ground, a rock, another selected object.
+      The lowest one falls first, so a pile settles. Water is passed through.
+    * **Surface** (or Shift held while moving): the move tool puts the selection on whatever is under the mouse instead of moving
+      it along the handle. It stands on a floor, rests by its side against a wall, and hangs from a ceiling. Over empty sky it
+      follows the handle.
+    * **Align** turns it square to the surface, for both moving and dropping.
+    * **V held** while moving puts the selection's nearest corner exactly on the corner under the mouse, for modular pieces.
+    * *How it rests.* It touches by its own lowest points (the lowest vertex in each cell of a 12 x 12 grid across it), not by its
+      box. A round stone touches with its belly, and a tilted stone rests on the block under its raised corner.
+    * *Limit:* only vertices are tested against the surfaces below. An edge of the surface poking into a flat face of the moved
+      object between its vertices is not seen, so a low-poly box can sink a little onto a sharp edge. Dense meshes such as rocks are
+      not affected.
+    * Picking now reports where it hit and the surface's normal (`PickResult::point`, `normal`). A filter lets the ray pass
+      through the objects being placed.
+  * Tests: `placement_tests`, `picking_tests` "a hit's point and normal", `editor_ui_tests` "drop to ground and moving on surfaces",
+    `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
     on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),
     `editor_ui_tests` "measure: points, snapping, keys, grid, size".
 * **C. Fast loading** (done). Measured before: `ship.dxscene` took about 80 s to open (Debug) and 2.4 GB, almost all of it the 4K

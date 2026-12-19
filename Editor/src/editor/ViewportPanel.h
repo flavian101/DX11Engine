@@ -57,6 +57,9 @@ namespace DXEngine
         // Glides the camera back along its view direction until the selection is in view (the F key, Edit > Frame selected, the
         // viewport menu). glideSeconds 0: at once. (The glide goes on in EditorCamera::Update, which the editor calls every frame.)
         void FrameSelection(EditorContext& ctx, float glideSeconds = 0.25f);
+        // End: what is selected falls onto what is under it (ScenePlacement::Drop; turned to the ground with "Align to surface").
+        // False when nothing moved.
+        static bool DropToGround(EditorContext& ctx);
 
         // What Alt + left drag orbits: the selection's centre, else the point under the cursor, else the camera's pivot.
         DirectX::XMFLOAT3 OrbitPivot(EditorContext& ctx) const;
@@ -84,6 +87,7 @@ namespace DXEngine
         // a left press in the picture is a click (pick) or the start of a box; which one is known when the button is released
         bool   m_Pressing = false;
         bool   m_Boxing = false;                     // the mouse moved far enough from the press: it is a box
+        bool   m_PlacingDrag = false;                // this move drag put the selection on surfaces (Surface / Shift / V): see OnImGui
         ImVec2 m_PressPos;
         Entity m_Hovered;                        // what a click would select now (outlined as Hover)
         ImVec2 m_HoverAt{ -1.0f, -1.0f };        // where the cursor was when it was picked (picking again only when it moves)

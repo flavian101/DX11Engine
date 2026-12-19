@@ -2526,6 +2526,46 @@ static void TestViewportGizmoMovesTheWholeSelection()
     CHECK(r.ctx.editsPending);
 }
 
+// Putting things down on things: End drops the selection onto the floor; a move drag with Shift held puts the dragged object on the
+// surface under the mouse (here against the front of another cube) instead of moving it along the handle's axis.
+static void TestViewportDropAndMoveOnSurfaces()
+{
+    ViewportMultiRig r(true);
+    r.ctx.gizmoSettings.operation = GizmoOperation::Translate;
+    r.ctx.gizmoSettings.space = GizmoSpace::World;
+    Entity floor = r.scene.CreateEntity("Floor");
+    { MeshRendererComponent mr; mr.mesh = MakeCube(); floor.Add<MeshRendererComponent>(mr); }
+    floor.Get<TransformComponent>().position = { 0, -3, 0 };            // a 2 m cube made 40 x 2 x 40: its top at -2
+    floor.Get<TransformComponent>().scale = { 20, 1, 20 };
+    TransformSystem::Update(r.scene);
+
+    // End: the selected cube (2 m, at height 0) falls until it stands on the floor; the others stay
+    r.ctx.selection.Set(r.left);
+    r.IO().AddMousePosEvent(r.Screen({ -8.0f, 3.0f, 0.0f }).x, r.Screen({ -8.0f, 3.0f, 0.0f }).y);   // over the picture: it has the keys
+    r.Draw(); r.Draw();
+    r.ctx.editsPending = false;
+    r.IO().AddKeyEvent(ImGuiKey_End, true); r.Draw(); r.IO().AddKeyEvent(ImGuiKey_End, false); r.Draw();
+    CHECK(std::fabs(r.left.Get<TransformComponent>().WorldPosition().y - -1.0f) < 1e-3f);
+    CHECK(std::fabs(r.middle.Get<TransformComponent>().WorldPosition().y) < 1e-6f);
+    CHECK(r.ctx.editsPending);
+
+    // Shift + drag the x handle of Right onto the middle of Middle: it ends up against Middle's front face, not along x
+    r.ctx.selection.Set(r.right);
+    for (int i = 0; i < 3; ++i) r.Draw();
+    const DirectX::XMFLOAT3 p0 = r.right.Get<TransformComponent>().WorldPosition();
+    const ImVec2 o = r.Screen(p0), t = r.Screen({ p0.x + 1.0f, p0.y, p0.z });
+    ImVec2 d(t.x - o.x, t.y - o.y);
+    const float len = std::sqrt(d.x * d.x + d.y * d.y);
+    d.x /= len; d.y /= len;
+    r.Hold(ImGuiMod_Shift, true);
+    r.Box(ImVec2(o.x + d.x * 30.0f, o.y + d.y * 30.0f), r.Screen(r.middle));         // (on the way, over empty sky, it follows the handle)
+    r.Hold(ImGuiMod_Shift, false);
+    const DirectX::XMFLOAT3 p1 = r.right.Get<TransformComponent>().WorldPosition();
+    std::printf("    on the surface: (%.2f, %.2f, %.2f)\n", p1.x, p1.y, p1.z);
+    CHECK(std::fabs(p1.x) < 0.05f && std::fabs(p1.y) < 0.05f && std::fabs(p1.z - 2.0f) < 0.05f);   // its back against Middle's front (z = 1)
+    CHECK(r.ctx.selection.Is(r.right));
+}
+
 // Moves the mouse over 'window' until it is on the item with that label, then clicks it. An item inside a tab (or anything else that
 // pushes an id) names that id as its 'scope' (TabScope). An item below the window's bottom is found by scrolling the window down.
 template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label, ImGuiID scope = 0)
@@ -3059,6 +3099,7 @@ int main()
         { "viewport: icons select, light shapes, camera inset", TestViewportIconsSelectAndPreview },
         { "measure: points, snapping, keys, grid, size",     TestMeasureTool },
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
+        { "viewport: drop to ground and moving on surfaces", TestViewportDropAndMoveOnSurfaces },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },

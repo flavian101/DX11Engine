@@ -880,6 +880,11 @@ namespace DXEngine
                 SceneEditing::DestroyEntities(*scene, m_Ctx.selection.All(), m_Ctx.device);
                 m_Ctx.MarkEdited();
             }
+            if (ImGui::MenuItem("Drop to ground", "End", false, hasSelection && scene))
+                ViewportPanel::DropToGround(m_Ctx);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("What is selected falls straight down onto what is under it: the ground, a rock, another object.\n"
+                                  "The lowest falls first, so a pile settles. With Align (toolbar) it is also turned to the slope.");
             ImGui::Separator();
             if (ImGui::MenuItem("Frame selected", "F", false, hasSelection))
                 m_Viewport.FrameSelection(m_Ctx);

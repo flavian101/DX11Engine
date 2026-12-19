@@ -129,6 +129,7 @@ dx_add_test(resources/texture_cache_tests)      # cooked textures: decoded once,
 dx_add_test(core/job_system_tests)              # the worker pool: every index once, pools of any size, nested ParallelFor, Submit
 
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select
+dx_add_test(editor/placement_tests EDITOR)    # putting things down on things: drop to ground, moving on surfaces, onto a corner
 dx_add_test(editor/viewport_icons_tests EDITOR) # the icons of lights, cameras, emitters (where, which, clicks) and a selected light's shape
 dx_add_test(editor/editor_camera_tests EDITOR)  # the editor camera (fly, orbit, pan, zoom, F, axis views), the drags, the game's fly camera
 dx_add_test(editor/hierarchy_tests EDITOR)      # scene order (roots, MoveSibling, saved), drops, duplicate, lock / hidden in editor, inspector copy / paste / reset

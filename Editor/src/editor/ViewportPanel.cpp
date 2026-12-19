@@ -7,6 +7,7 @@
 #include "MetreGrid.h"
 #include "EditorTheme.h"
 #include "SceneEditing.h"
+#include "ScenePlacement.h"
 #include "SelectionHighlights.h"
 #include "LightShapes.h"
 #include "ViewportIcons.h"
@@ -36,6 +37,56 @@ namespace DXEngine
         constexpr ImU32 kOutline = IM_COL32(255, 166, 26, 255);          // the primary entity
         constexpr ImU32 kOutlineOthers = IM_COL32(255, 200, 110, 190);   // the rest of a multi-selection
 
+        // A move drag with surface snapping (or V held): the selection goes where the mouse points (onto the surface under it, or its
+        // nearest corner onto the corner under it) instead of following the handle. False when it does not decide (then the handle's
+        // own move applies: nothing under the mouse, or V with no corner near it). 'moved': it is somewhere else now.
+        bool PlaceUnderMouse(EditorContext& ctx, const ViewportInput& input, Entity pivot, bool toCorner, bool& moved)
+        {
+            moved = false;
+            using namespace DirectX;
+            XMFLOAT3 origin, direction;
+            if (!input.MouseRay(ctx, origin, direction)) return false;
+            Scene& scene = *ctx.scene;
+            const std::vector<Entity> group = ctx.selection.All();
+            const PickResult hit = ScenePlacement::Cast(scene, Ray(XMVectorSet(origin.x, origin.y, origin.z, 1.0f),
+                                                                   XMVector3Normalize(XMLoadFloat3(&direction))),
+                                                        ScenePlacement::Subtrees(scene, group));
+            if (!hit) return false;
+
+            Camera& camera = *ctx.camera->GetCamera();
+            const XMFLOAT4X4 view = camera.GetViewMatrix4X4(), projection = camera.GetProjection4X4();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            auto marker = [&](const XMFLOAT3& p, ImU32 colour)
+            {
+                XMFLOAT2 s;
+                if (!ViewportMath::ProjectToViewport(p, view, projection, input.imageW, input.imageH, s)) return;
+                const ImVec2 at(input.imageX + s.x, input.imageY + s.y);
+                dl->AddCircle(at, 7.0f, IM_COL32(0, 0, 0, 170), 16, 3.0f);
+                dl->AddCircle(at, 7.0f, colour, 16, 1.5f);
+            };
+
+            const XMFLOAT4X4 before = pivot.Get<TransformComponent>().world;
+            if (toCorner)
+            {
+                const ImVec2 mouse = ImGui::GetMousePos();
+                XMFLOAT3 corner;
+                if (!ScenePlacement::NearestVertexOnScreen(hit.entity, view, projection, input.imageX, input.imageY, input.imageW, input.imageH,
+                                                           mouse.x, mouse.y, 24.0f, corner))
+                    return false;
+                marker(corner, IM_COL32(120, 220, 255, 255));
+                ScenePlacement::SnapToVertex(scene, group, corner);
+            }
+            else
+            {
+                marker(hit.point, IM_COL32(120, 255, 160, 255));
+                ScenePlacement::PlaceOn(scene, group, pivot, hit, ctx.gizmoSettings.alignToSurface);
+            }
+            const XMFLOAT4X4& after = pivot.Get<TransformComponent>().world;
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                    if (std::fabs(before.m[r][c] - after.m[r][c]) > 1e-6f) moved = true;
+            return true;                                     // (it is where the mouse says: the handle's move must not apply either)
+        }
     }
 
     ViewportPanel::ViewportPanel() = default;
@@ -142,7 +193,19 @@ namespace DXEngine
 
                 const DirectX::XMFLOAT4X4 before = selected.Get<TransformComponent>().world;
                 DirectX::XMFLOAT4X4 world = before;
-                if (ctx.gizmo->Manipulate(view, ctx.gizmoSettings, world))
+                const bool changed = ctx.gizmo->Manipulate(view, ctx.gizmoSettings, world);
+                // moving on surfaces (the Surface switch, or Shift held) or onto a corner (V held): the mouse says where it goes
+                const bool moving = ctx.gizmoSettings.operation == GizmoOperation::Translate && ctx.gizmo->IsUsing();
+                const bool toCorner = moving && ImGui::IsKeyDown(ImGuiKey_V);
+                const bool onSurface = moving && (ctx.gizmoSettings.surface || ImGui::GetIO().KeyShift);
+                bool placed = false;
+                if ((toCorner || onSurface) && PlaceUnderMouse(ctx, input, selected, toCorner, placed))
+                {
+                    m_PlacingDrag = true;
+                    if (placed) ctx.MarkEdited();           // (the step is recorded when the drag ends)
+                }
+                // (the handle reports one last move of its own as the button comes up: after placing, it is not taken)
+                else if (changed && !(m_PlacingDrag && !ctx.gizmo->IsUsing()))
                 {
                     // the gizmo sits on the primary; everything selected moves with it, as one rigid group
                     const std::vector<Entity> group = ctx.selection.All();
@@ -150,6 +213,7 @@ namespace DXEngine
                         SceneEditing::ApplyWorldMatrix(*ctx.scene, selected, world);
                     ctx.MarkEdited();                       // (the step is recorded when the drag ends)
                 }
+                if (!ctx.gizmo->IsUsing()) m_PlacingDrag = false;
                 gizmoBusy = ctx.gizmo->IsUsing() || ctx.gizmo->IsOver();
             }
         }
@@ -536,6 +600,8 @@ namespace DXEngine
         }
 
         if (!ctx.selection.Has() || !ctx.scene) return;
+        if (ImGui::IsKeyPressed(ImGuiKey_End, false))
+            DropToGround(ctx);
         if (!modeOwnsDelete && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         {
             SceneEditing::DestroyEntities(*ctx.scene, ctx.selection.All(), ctx.device);
@@ -551,6 +617,16 @@ namespace DXEngine
                 ctx.revealSelection = true;
             }
         }
+    }
+
+    bool ViewportPanel::DropToGround(EditorContext& ctx)
+    {
+        if (!ctx.scene || !ctx.selection.Has()) return false;
+        ScenePlacement::DropOptions options;
+        options.align = ctx.gizmoSettings.alignToSurface;
+        if (ScenePlacement::Drop(*ctx.scene, ctx.selection.All(), options) == 0) return false;
+        ctx.MarkEdited();
+        return true;
     }
 
     void ViewportPanel::FrameSelection(EditorContext& ctx, float glideSeconds)

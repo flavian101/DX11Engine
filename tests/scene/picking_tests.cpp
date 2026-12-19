@@ -230,6 +230,37 @@ static void TestTerrainIsPickedByItsGround()
     CHECK(moved.entity == ground && Near(moved.distance, 26.0f));
 }
 
+// A hit says where and which way the surface faces there (what placing on a surface needs), and 'accept' passes things through.
+static void TestHitPointNormalAndAccept()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 129; s.rows = 129; s.spacing = 1.0f; s.amplitude = 0.0f;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, nullptr);
+    Entity cube = Add(scene, "cube", { 0, 1, 0 }, Cube(2.0f));
+    Entity turned = Add(scene, "turned", { 20, 1, 0 }, Cube(2.0f), { 1, 1, 1 }, { 0, 0, XM_PIDIV4 });   // 45 degrees about z
+    TransformSystem::Update(scene);
+
+    const PickResult top = ScenePicking::Raycast(scene, MakeRay({ 0.3f, 10, 0.2f }, { 0, -1, 0 }));
+    CHECK(top.entity == cube && Near(top.point.x, 0.3f) && Near(top.point.y, 2.0f) && Near(top.point.z, 0.2f));
+    CHECK(Near(top.normal.x, 0.0f) && Near(top.normal.y, 1.0f) && Near(top.normal.z, 0.0f));
+    const PickResult side = ScenePicking::Raycast(scene, MakeRay({ -10, 1, 0 }, { 1, 0, 0 }));
+    CHECK(side.entity == cube && Near(side.point.x, -1.0f) && Near(side.normal.x, -1.0f) && Near(side.normal.y, 0.0f));
+
+    // a turned object's normal is turned with it: the upper right face of a cube turned 45 degrees faces up and to the right
+    const PickResult slope = ScenePicking::Raycast(scene, MakeRay({ 20.5f, 10, 0 }, { 0, -1, 0 }));
+    CHECK(slope.entity == turned && Near(slope.normal.x, 0.7071f) && Near(slope.normal.y, 0.7071f));
+
+    // the ground: its point and its normal (flat here)
+    const PickResult onGround = ScenePicking::Raycast(scene, MakeRay({ -30, 10, 7 }, { 0, -1, 0 }));
+    CHECK(onGround.entity == ground && Near(onGround.point.y, 0.0f) && Near(onGround.point.x, -30.0f) && Near(onGround.normal.y, 1.0f));
+
+    // passed through: the cube is not accepted, so the ray goes on to the ground under it
+    const PickResult through = ScenePicking::Raycast(scene, MakeRay({ 0.3f, 10, 0.2f }, { 0, -1, 0 }), PickFilter::Visible,
+                                                     [&](entt::entity e) { return e != cube.Id(); });
+    CHECK(through.entity == ground && Near(through.point.y, 0.0f));
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -242,6 +273,7 @@ int main()
         { "picking: click tolerance finds thin objects",          TestClickToleranceFindsThinObjects },
         { "picking: a click picks what is drawn under it",        TestPickFollowsTheCamera },
         { "picking: a terrain is picked by its ground",           TestTerrainIsPickedByItsGround },
+        { "picking: a hit's point and normal, and passing through", TestHitPointNormalAndAccept },
     };
     for (auto& t : tests)
     {

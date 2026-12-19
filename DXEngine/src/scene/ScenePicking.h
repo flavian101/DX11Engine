@@ -1,6 +1,7 @@
 #pragma once
 #include "Scene.h"
 #include <cfloat>
+#include <functional>
 
 namespace DXEngine
 {
@@ -11,6 +12,8 @@ namespace DXEngine
     {
         Entity entity;                 // invalid when nothing was hit
         float distance = FLT_MAX;      // along the ray (world units, the ray's direction is normalised)
+        DirectX::XMFLOAT3 point{};     // where (world)
+        DirectX::XMFLOAT3 normal{ 0.0f, 1.0f, 0.0f };   // the surface there (world, unit, facing back along the ray; a box hit: against the ray)
         explicit operator bool() const { return entity.IsValid(); }
     };
 
@@ -32,7 +35,10 @@ namespace DXEngine
 
     namespace ScenePicking
     {
-        PickResult Raycast(Scene& scene, const Ray& ray, PickFilter filter = PickFilter::Visible);
+        // 'accept' (when given) says which entities the ray may hit at all: the rest are passed through (what is being placed, when it is
+        // put down on what is under it; or only one object, to find its own underside).
+        PickResult Raycast(Scene& scene, const Ray& ray, PickFilter filter = PickFilter::Visible,
+                           const std::function<bool(entt::entity)>& accept = {});
 
         // 'tolerancePixels': a click that hits nothing exactly looks again on rings of this radius around the cursor and takes the
         // nearest object found, so thin and tiny objects (a wire, a distant lamp, a gltf detail a few pixels wide) can be selected

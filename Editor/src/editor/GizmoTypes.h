@@ -27,6 +27,11 @@ namespace DXEngine
         float translateSnap = 0.5f;           // world units
         float rotateSnapDegrees = 15.0f;
         float scaleSnap = 0.1f;
+        // Moving on surfaces (ScenePlacement): while the move tool drags, what is selected rests on whatever is under the mouse (the
+        // ground, a rock, a step) instead of following the handle. On for every drag, or held with Shift for one. V held instead: the
+        // selection's nearest corner goes onto the corner under the mouse.
+        bool  surface = false;
+        bool  alignToSurface = false;         // and turned so its up is the surface's normal (also what Drop to ground does)
 
         // the step of the current tool (0 = no snapping)
         float SnapStep() const
