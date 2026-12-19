@@ -21,6 +21,11 @@ namespace DXEngine
     //     slide, so where a vertex ends up depends only on where it is, not on which node draws it. Both sides of a join between two levels
     //     therefore compute the very same points: no cracks, no skirts. (VertexPosition is the reference the vertex shader mirrors.)
     //
+    // FINER THAN THE SAMPLES: built with 'fine' > 0, the tree's grid (its VERTICES) is 2^fine times finer than the ground's samples, so the
+    // nodes nearest the camera have vertices between the samples (their heights read bilinear). That is what a layer's displacement needs:
+    // a 1.5 m ground with fine = 3 has a vertex every 0.19 m up close (TerrainGpu decides). Columns, rows, a node's corner and level and
+    // the spacing below are all of that grid; with fine = 0 it is the samples.
+    //
     // Everything here is in the terrain's own space (metres, the ground centred on the origin like the chunk meshes; the camera position
     // must be given in that space too). Pure: no GPU, no scene. Every node's bounding box holds every height of its samples, so culling
     // it against the camera's frustum never loses ground.
@@ -33,7 +38,7 @@ namespace DXEngine
 
         struct Node
         {
-            uint32_t column0 = 0, row0 = 0;     // the sample at its (-x, -z) corner
+            uint32_t column0 = 0, row0 = 0;     // the grid point at its (-x, -z) corner (a sample when fine = 0)
             uint32_t level = 0;                 // it takes every 2^level-th sample (its patch cell is 2^level grid cells)
             float morphStart = 0.0f;            // its vertices start sliding onto the coarser grid this far from the camera ...
             float morphEnd = 0.0f;              // ... and are on it from here (just short of its range)
@@ -47,14 +52,20 @@ namespace DXEngine
         {
             float firstRange = 64.0f;           // metres: how far level 0 reaches. At least kMinRangeFactor leaf widths (Sanitize)
             float morphFraction = 0.3f;         // the part of a level's range over which it morphs: (0, 0.5]
+            float displacement = 0.0f;          // metres the vertex shader may move the ground up or down (the layers' displacement):
+                                                // every box grows by it, so culling never loses displaced ground
         };
+        static constexpr uint32_t kMaxFine = 3;
         static constexpr float kMinRangeFactor = 2.0f;
 
-        // Builds the nodes' height ranges from 'ground'. Call again when the heights change (Version()).
-        void Build(const Heightfield& ground);
-        // Only samples [column0, column1] x [row0, row1] (inclusive) changed since: the leaves holding them and the nodes above, nothing else
+        // Builds the nodes' height ranges from 'ground', with a grid 2^fine times finer than its samples (fine <= kMaxFine). Call again
+        // when the heights change (Version()).
+        void Build(const Heightfield& ground, uint32_t fine = 0);
+        // Only SAMPLES [column0, column1] x [row0, row1] (inclusive) changed since: the leaves holding them and the nodes above, nothing else
         // (a brush stroke on the largest ground costs a few leaves instead of a million samples). A ground of another size is built whole.
         void Refit(const Heightfield& ground, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1);
+        uint32_t Fine() const { return m_Fine; }
+        float Spacing() const { return m_Spacing; }     // metres between grid points: the samples' spacing / 2^Fine()
         bool Empty() const { return m_Levels == 0; }
         uint32_t Levels() const { return m_Levels; }    // level count: the biggest node is level Levels() - 1
         uint64_t BuiltFrom() const { return m_Version; }
@@ -83,14 +94,18 @@ namespace DXEngine
     private:
         struct Range2 { float lo, hi; };
         Range2 HeightsOf(uint32_t level, uint32_t column0, uint32_t row0) const;
-        DirectX::BoundingBox BoxOf(uint32_t level, uint32_t column0, uint32_t row0) const;
+        DirectX::BoundingBox BoxOf(uint32_t level, uint32_t column0, uint32_t row0, float displacement) const;
         bool SelectNode(uint32_t level, uint32_t column0, uint32_t row0, const DirectX::XMFLOAT3& eye, const Settings& s,
                         const DirectX::BoundingFrustum* frustum, std::vector<Node>& out) const;
         void Emit(uint32_t level, uint32_t column0, uint32_t row0, const Settings& s, std::vector<Node>& out) const;
+        uint32_t LeafSamples() const { return kPatchCells >> m_Fine; }     // samples across a leaf
         Range2 LeafHeights(const Heightfield& ground, uint32_t i, uint32_t j) const;
 
-        uint32_t m_Columns = 0, m_Rows = 0;
-        float m_Spacing = 1.0f;
+        uint32_t m_Columns = 0, m_Rows = 0;             // grid points (the samples when m_Fine = 0)
+        float m_Spacing = 1.0f;                         // metres between grid points
+        uint32_t m_Fine = 0;
+        uint32_t m_SampleColumns = 0, m_SampleRows = 0;
+        float m_SampleSpacing = 1.0f;
         uint32_t m_Levels = 0;
         uint64_t m_Version = 0;
         // per level, per node (row-major, nodesX(level) across): the lowest and highest height of its samples

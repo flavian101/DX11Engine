@@ -3,6 +3,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainGpu.h"
+#include "scene/terrain/TerrainLayerArrays.h"
 #include "scene/terrain/TerrainSplatGpu.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
@@ -87,24 +88,56 @@ namespace DXEngine
 
         // The quadtree settings for 'ground' (the finest range in patches -> metres) and the constants of its draw for a camera at 'eyeWorld'.
         // 'toLocal' takes world space into the terrain's own.
-        TerrainQuadtree::Settings PatchSettings(const TerrainGpuGround& g, const ExtractionConfig& config)
+        // Does the terrain draw texture layers (the Terrain shading model)? Only then do they displace it.
+        bool DrawsLayers(const TerrainComponent& terrain, const Material& material)
+        {
+            return !terrain.layers.empty() && material.GetShadingModel() == ShadingModel::Terrain;
+        }
+
+        // The detail is in patches of the quadtree's grid (finer than the samples when the layers displace: the levels that are finer
+        // reach the first ranges, and the level of the samples reaches as far as it did without them).
+        TerrainQuadtree::Settings PatchSettings(const TerrainGpuGround& g, const TerrainComponent& terrain, bool layered, const ExtractionConfig& config)
         {
             TerrainQuadtree::Settings s;
-            s.firstRange = std::max(config.terrainDetail, 0.0f) * static_cast<float>(TerrainQuadtree::kPatchCells) * g.uploaded->Spacing();
+            s.firstRange = std::max(config.terrainDetail, 0.0f) * static_cast<float>(TerrainQuadtree::kPatchCells) * g.tree.Spacing();
+            s.displacement = layered ? TerrainGpu::MaxDisplacement(terrain) : 0.0f;
             return g.tree.Sanitize(s);
         }
 
-        TerrainPatchDraw MakePatchDraw(const TerrainGpuGround& g, const TerrainComponent& terrain, const TerrainQuadtree::Settings& s, const XMFLOAT3& eye)
+        TerrainPatchDraw MakePatchDraw(const TerrainGpuGround& g, const TerrainComponent& terrain, bool layered, const TerrainQuadtree::Settings& s,
+                                       const XMFLOAT3& eye)
         {
             TerrainPatchDraw d;
             d.heights = g.heights.get();
             d.holes = g.holes.get();
-            d.constants.eye = eye;
-            d.constants.firstRange = s.firstRange;
-            d.constants.spacing = g.uploaded->Spacing();
-            d.constants.morphFraction = s.morphFraction;
-            d.constants.levels = static_cast<float>(g.tree.Levels());
-            d.constants.uvRepeat = terrain.settings.uvRepeat;
+            TerrainPatchConstants& c = d.constants;
+            c.eye = eye;
+            c.firstRange = s.firstRange;
+            c.spacing = g.tree.Spacing();
+            c.morphFraction = s.morphFraction;
+            c.levels = static_cast<float>(g.tree.Levels());
+            c.uvRepeat = terrain.settings.uvRepeat;
+            c.perSample = static_cast<float>(1u << g.tree.Fine());
+
+            // the layers' displacement: their amounts and sizes, the paint and the layer array the vertex shader reads them from
+            if (!layered || s.displacement <= 0.0f) return d;
+            for (size_t i = 0; i < terrain.layers.size() && i < TerrainLayers::kMaxLayers; ++i)
+            {
+                const TerrainLayer& l = terrain.layers[i];
+                (i < 4 ? (&c.displaceA.x)[i] : (&c.displaceB.x)[i - 4]) = l.heightMap ? l.displacement : 0.0f;
+                (i < 4 ? (&c.tileA.x)[i] : (&c.tileB.x)[i - 4]) = l.tile;
+            }
+            c.heightBlend = terrain.heightBlend;
+            if (const TerrainLayerArraySet* set = terrain.layerArrays.get(); set && set->color)
+            {
+                d.layers = set->color.get();
+                c.heightMask = static_cast<float>(set->heightMask);
+                c.layerSlices = static_cast<float>(set->slices);
+                c.layerTexels = static_cast<float>(set->size);
+            }
+            d.splat0 = terrain.splatTextures[0].get();
+            d.splat1 = d.splat0 ? terrain.splatTextures[1].get() : nullptr;
+            c.splats = d.splat1 ? 2.0f : (d.splat0 ? 1.0f : 0.0f);
             return d;
         }
 
@@ -399,7 +432,8 @@ namespace DXEngine
 
                 const XMFLOAT3 eyeWorld = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera.position;
                 const XMFLOAT3 eye = ToTerrainSpace(transform.world, eyeWorld);
-                const TerrainQuadtree::Settings settings = PatchSettings(*g, m_Config);
+                const bool layered = DrawsLayers(terrain, **material);
+                const TerrainQuadtree::Settings settings = PatchSettings(*g, terrain, layered, m_Config);
                 BoundingFrustum local;
                 if (m_Config.frustumCulling)
                     frustum.Transform(local, XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world)));
@@ -412,7 +446,7 @@ namespace DXEngine
                 };
                 std::sort(m_NodeScratch.begin(), m_NodeScratch.end(), [&](const auto& a, const auto& b) { return nearer(a) < nearer(b); });
 
-                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, settings, eye));
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, layered, settings, eye));
                 DrawItem item;
                 item.mesh = g->patch;
                 item.material = *material;
@@ -638,9 +672,10 @@ namespace DXEngine
                 if (!material || (*material)->GetRenderQueue() != RenderQueue::Opaque) continue;
                 const XMFLOAT3 eyeWorld = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera->position;
                 const XMFLOAT3 eye = ToTerrainSpace(transform.world, eyeWorld);
-                const TerrainQuadtree::Settings settings = PatchSettings(*g, m_Config);
+                const bool layered = DrawsLayers(terrain, **material);
+                const TerrainQuadtree::Settings settings = PatchSettings(*g, terrain, layered, m_Config);
                 g->tree.Select(eye, settings, nullptr, m_NodeScratch);
-                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, settings, eye));
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, layered, settings, eye));
                 for (const TerrainQuadtree::Node& node : m_NodeScratch)
                 {
                     CasterCandidate c;

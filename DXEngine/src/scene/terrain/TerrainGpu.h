@@ -51,11 +51,21 @@ namespace DXEngine
         // The hole image's texels for cells [column0, ..) x [row0, ..): 255 where the cell is cut away.
         void HoleTexels(const Heightfield& ground, uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<uint8_t>& out);
 
+        // DISPLACEMENT (TerrainLayer::displacement): a layer with a height map and a displacement moves the ground up and down in the
+        // vertex shader, by its height map blended with the paint. Detail smaller than the samples needs vertices between them: the quadtree
+        // is then built 2^FineLevels finer (TerrainQuadtree), for a vertex about every kDisplacedVertexSpacing metres up close.
+        constexpr float kDisplacedVertexSpacing = 0.25f;
+        // 0 when no layer displaces; else enough levels for kDisplacedVertexSpacing (at most TerrainQuadtree::kMaxFine).
+        uint32_t FineLevels(const TerrainComponent& terrain);
+        // The most the ground moves up or down (half the largest displacement): what the nodes' boxes grow by.
+        float MaxDisplacement(const TerrainComponent& terrain);
+
         // The patch every node draws (TerrainGpuGround::patch). 'device' may be null (no GPU buffers: tests).
         std::shared_ptr<Mesh> MakePatch(const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // Brings 'terrain.gpu' up to date with its Heightfield: made the first time, written again where the heights changed. A terrain
-        // that shares its ground with a duplicate shares the images too; one whose ground went its own way gets its own. False (and the
+        // that shares its ground with a duplicate shares the images too; one whose ground went its own way (or whose layers want another
+        // FineLevels) gets its own. The quadtree is built FineLevels finer. False (and the
         // terrain keeps no images) when there is no device or no ground.
         bool Sync(TerrainComponent& terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 

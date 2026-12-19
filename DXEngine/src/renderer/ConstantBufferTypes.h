@@ -39,12 +39,25 @@ namespace DXEngine {
     {
         DirectX::XMFLOAT3 eye{ 0.0f, 0.0f, 0.0f };   // the camera the level of detail is chosen for, in the terrain's own space (metres)
         float firstRange = 64.0f;                    // TerrainQuadtree::Settings, sanitized
-        float spacing = 1.0f;                        // metres between samples
+        float spacing = 1.0f;                        // metres between the quadtree's GRID points (TerrainQuadtree::Spacing)
         float morphFraction = 0.3f;
         float levels = 1.0f;                         // TerrainQuadtree::Levels(): the biggest level never slides
         float uvRepeat = 1.0f;                       // TerrainSettings::uvRepeat: the texture coordinate is (column, row) / (size - 1) * this
+
+        // the layers' displacement (TerrainLayer::displacement): the vertex shader reads the paint weights and the layers' height maps
+        float perSample = 1.0f;                      // grid points per sample: 2^TerrainQuadtree::Fine()
+        float heightBlend = 0.0f;                    // TerrainComponent::heightBlend
+        float heightMask = 0.0f;                     // bit i: layer i's slice of the layer array has a height map
+        float layerSlices = 0.0f;                    // slices in the layer array (0 = none bound)
+        DirectX::XMFLOAT4 displaceA{ 0, 0, 0, 0 };   // metres black to white, layers 0..3 (all 0 = no displacement)
+        DirectX::XMFLOAT4 displaceB{ 0, 0, 0, 0 };   // layers 4..7
+        DirectX::XMFLOAT4 tileA{ 4, 4, 4, 4 };       // metres per repeat, layers 0..3
+        DirectX::XMFLOAT4 tileB{ 4, 4, 4, 4 };
+        float layerTexels = 0.0f;                    // pixels across a slice of the layer array
+        float splats = 0.0f;                         // paint weight images bound (0, 1 or 2)
+        float padding[2] = { 0.0f, 0.0f };
     };
-    static_assert(sizeof(TerrainPatchConstants) == 32, "TerrainPatchConstants must match cbuffer TerrainPatchBuffer in common.hlsli");
+    static_assert(sizeof(TerrainPatchConstants) == 128, "TerrainPatchConstants must match cbuffer TerrainPatchBuffer in common.hlsli");
 
     // One element of the instance buffer (SRV_Instances): the world matrix of one drawn object. 64 bytes.
     // MIRRORED by InstanceData in common.hlsli, which reads it as four float4 ROWS, exactly like ShadowViewGPU: the matrix
@@ -316,5 +329,8 @@ namespace DXEngine {
         SRV_HighlightMask   = 44,   // Texture2D<float4>          highlightMask        SelectionOutlinePass's mask (r visible, g covered, b style)
         SRV_TerrainHeights  = 45,   // Texture2D<float>           terrainHeights       the GPU terrain's heights with their rim (vertex stage)
         SRV_TerrainHoles    = 46,   // Texture2D<float>           terrainHoles         its cut-away cells, 1 = hole (pixel stage; unbound = none)
+        SRV_DisplaceSplat0  = 47,   // Texture2D<float4>          displaceSplat0       the terrain's paint weights, layers 0..3 (vertex stage: displacement)
+        SRV_DisplaceSplat1  = 48,   // Texture2D<float4>          displaceSplat1       layers 4..7
+        SRV_DisplaceLayers  = 49,   // Texture2DArray<float4>     displaceLayers       the layer colour array, a = height (vertex stage)
     };
 }

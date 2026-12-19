@@ -7,6 +7,7 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace DXEngine
@@ -99,6 +100,23 @@ namespace DXEngine
             return std::make_shared<Mesh>(std::move(resource), device);
         }
 
+        float MaxDisplacement(const TerrainComponent& terrain)
+        {
+            float most = 0.0f;
+            for (size_t i = 0; i < terrain.layers.size() && i < TerrainLayers::kMaxLayers; ++i)
+                if (terrain.layers[i].heightMap && terrain.layers[i].displacement > 0.0f)
+                    most = std::max(most, 0.5f * std::min(terrain.layers[i].displacement, TerrainLayers::kMaxDisplacement));
+            return most;
+        }
+
+        uint32_t FineLevels(const TerrainComponent& terrain)
+        {
+            if (!terrain.heightfield || MaxDisplacement(terrain) <= 0.0f) return 0;
+            const float ratio = terrain.heightfield->Spacing() / kDisplacedVertexSpacing;
+            if (!(ratio > 1.0f)) return 0;
+            return std::min(static_cast<uint32_t>(std::ceil(std::log2(ratio) - 1e-4f)), TerrainQuadtree::kMaxFine);
+        }
+
         void HeightTexels(const Heightfield& ground, uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<float>& out)
         {
             ground.CopyWithRim(column0, row0, columns, rows, out);
@@ -118,14 +136,20 @@ namespace DXEngine
             const Heightfield* ground = terrain.heightfield.get();
             if (!device || !ground || ground->Columns() < 2 || ground->Rows() < 2) { terrain.gpu.reset(); return false; }
 
-            // a duplicate whose ground went its own way stops sharing the images of its original
-            if (!terrain.gpu || (terrain.gpu->source != ground && terrain.gpu.use_count() > 1))
+            // a duplicate whose ground went its own way stops sharing the images of its original; so does one whose layers displace
+            // differently (another grid)
+            const uint32_t fine = FineLevels(terrain);
+            if (!terrain.gpu || (terrain.gpu.use_count() > 1 && (terrain.gpu->source != ground || (!terrain.gpu->tree.Empty() && terrain.gpu->tree.Fine() != fine))))
                 terrain.gpu = std::make_shared<TerrainGpuGround>();
             TerrainGpuGround& g = *terrain.gpu;
             if (!g.patch) g.patch = TerrainGpu::MakePatch(device);
 
             const TerrainApron* apron = ground->Apron().get();
-            if (g.heights && g.source == ground && g.version == ground->Version() && g.apron == apron) return true;     // nothing changed
+            if (g.heights && g.source == ground && g.version == ground->Version() && g.apron == apron)          // the heights did not change
+            {
+                if (g.tree.Empty() || g.tree.Fine() != fine) g.tree.Build(*ground, fine);
+                return true;
+            }
 
             // the same ground, written in places since: only the tiles that differ from the copy the images were made from
             bool done = false;
@@ -157,15 +181,15 @@ namespace DXEngine
 
             // the tree was made from what the images held, and the tiles just compared are what differs from that (an undo too: the ground
             // it brings back shares most tiles with the one before)
-            const bool treeWasCurrent = !g.tree.Empty() && g.tree.BuiltFrom() == g.version;
+            const bool treeWasCurrent = !g.tree.Empty() && g.tree.BuiltFrom() == g.version && g.tree.Fine() == fine;
             g.uploaded = std::make_unique<Heightfield>(*ground);       // shares every tile: costs pointers, not heights
             g.source = ground;
             g.version = ground->Version();
             g.apron = apron;
             if (done && treeWasCurrent)
                 g.tree.Refit(*ground, changed0, changedRow0, changed1, changedRow1);       // only where the tiles changed
-            else if (g.tree.BuiltFrom() != ground->Version() || g.tree.Empty())
-                g.tree.Build(*ground);
+            else if (g.tree.BuiltFrom() != ground->Version() || g.tree.Empty() || g.tree.Fine() != fine)
+                g.tree.Build(*ground, fine);
             return true;
         }
 

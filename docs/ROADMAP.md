@@ -794,7 +794,22 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     paint) instead of read at its one point, so a brush only a few samples wide moves the same ground wherever it lands between them,
     and always some (on a 1.5 m grid a 1 m brush moved nothing to 0.9 m3 a stamp depending on where it landed; now 0.72 m3 everywhere).
     Test: `terrain_sculpt_tests`.
-  * *Still to do:* try it by hand in the editor (sculpt, paint, holes, joined terrains, Play); the selection outline of a terrain.
+  * *Done: per-layer displacement* (**tested in rendered pictures, not yet tried by hand**). A layer with a height map has a
+    *Displacement* (Landscape > layer, metres from the map's black to its white, 0 to 4 m, saved as the layer's `displacement`; mid-grey
+    stays put, so picking, foliage and water still see the ground's own height on average). `TerrainPatch.vs.hlsl` moves each vertex along
+    the ground's normal by the layers' height maps, blended by the paint and the height blending as `Terrain.ps.hlsl` blends their colours,
+    read at the mip that matches the vertex's spacing (its level and slide), so coarse vertices see smooth heights and far ground averages
+    out; it fades on cliffs (the upright planes). The shading normal stays the ground's: the layers' normal maps shade the detail, as in
+    other engines' displacement. Inputs travel with the patch draw to every pass (`TerrainPatchDraw`: paint at t47 / t48, the layer
+    array at t49, amounts and tile sizes in b11), so the shadow and the depth pre-pass are displaced alike.
+    - *A grid finer than the samples* (`TerrainQuadtree::Build(ground, fine)`, `TerrainGpu::FineLevels`): while a layer displaces, the
+      quadtree's grid is 2^fine finer than the samples (fine up to 3, for a vertex about every 0.25 m: a 1.5 m ground gets 0.19 m). The
+      detail setting counts patches of that grid, so only the levels finer than the samples are added near the camera (37 patches instead
+      of 28 in the test scene). Boxes grow by half the largest displacement (`Settings::displacement`), so culling never loses ground.
+    - Tests: `terrain_quadtree_tests` (every guarantee on the fine grid: every cell once, one level between neighbours, no cracks, boxes;
+      a refit is a build; the build stays 3.5 ms by shifting), `terrain_gpu_render_tests` (the grid goes finer, the bumps show close up,
+      no background through the ground at any detail, it casts, back at 0 the same picture), `scene_serializer_tests`, `terrain_edit_tests`.
+  * *Still to do:* try it by hand in the editor (sculpt, paint, holes, joined terrains, displacement, Play); the selection outline of a terrain.
 
 Asked for after the terrain series: faster model loading, mesh LOD, good model code, a measuring tool and import scale, the camera kept per
 scene, a camera component, and a game that plays editor scenes. One commit per phase.

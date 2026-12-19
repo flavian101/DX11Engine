@@ -176,6 +176,7 @@ namespace DXEngine
                 image("occlusion", l.occlusionMap, TextureSlot::AmbientOcclusion);
                 image("height", l.heightMap, TextureSlot::Height);
                 if (l.roughness != TerrainLayer{}.roughness) o.Set("roughness", l.roughness);
+                if (l.displacement != TerrainLayer{}.displacement) o.Set("displacement", l.displacement);
                 if (l.rule != TerrainLayerRule{}) o.Set("rule", RuleToJson(l.rule));
                 list.Push(std::move(o));
             }
@@ -260,6 +261,7 @@ namespace DXEngine
                 l.occlusionMap = image("occlusion", TextureSlot::AmbientOcclusion);
                 l.heightMap = image("height", TextureSlot::Height);
                 l.roughness = j["roughness"].AsFloat(l.roughness);
+                l.displacement = j["displacement"].AsFloat(l.displacement);
                 if (j["rule"].IsObject()) l.rule = RuleFromJson(j["rule"]);
                 layers.push_back(std::move(l));
             }

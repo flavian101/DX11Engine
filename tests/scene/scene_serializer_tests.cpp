@@ -1349,6 +1349,7 @@ static void TestPaintedTerrainRoundTrips()
     material->SetTexture(TextureSlot::TerrainSplat1, std::make_shared<FakeTexture>("made by the engine"));
     e.Get<MeshRendererComponent>().materials = { material };
     CHECK(TerrainEditing::UseLayers(f.scene, e) && e.Get<TerrainComponent>().layers.size() == 7);   // what the material shows becomes the layers
+    if (e.Get<TerrainComponent>().layers.size() == 7) e.Get<TerrainComponent>().layers[3].displacement = 0.6f;   // (written only when not 0)
 
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
     CHECK(saved.warnings.empty());                                                       // the weight images have no file and say nothing
@@ -1356,6 +1357,7 @@ static void TestPaintedTerrainRoundTrips()
     CHECK(CountOf(saved.text, "TerrainSplat") == 0 && CountOf(saved.text, "textures/rock.png") == 1 && CountOf(saved.text, "textures/rock_n.png") == 1);
     // the layers are written once, on the terrain; the material derived from them does not repeat them
     CHECK(CountOf(saved.text, "\"layers\"") == 1 && CountOf(saved.text, "\"tile\"") == 7);
+    CHECK(CountOf(saved.text, "\"displacement\"") == 1);
     CHECK(CountOf(saved.text, "terrainTile") == 0 && CountOf(saved.text, "TerrainAlbedo") == 0 && CountOf(saved.text, "terrainColor") == 0);
 
     Scene loaded;
@@ -1363,6 +1365,7 @@ static void TestPaintedTerrainRoundTrips()
     Entity back = loaded.FindByUuid(f.scene.GetUuid(e));
     const TerrainComponent* t = back.TryGet<TerrainComponent>();
     CHECK(t && t->splat && t->splat->At(16, 8) == splat.At(16, 8) && t->splat->Weight(16, 8, 3) > Splatmap::kOne / 3);
+    CHECK(t && t->layers.size() == 7 && t->layers[3].displacement == 0.6f && t->layers[2].displacement == 0.0f);
     const MeshRendererComponent* r = back.TryGet<MeshRendererComponent>();
     CHECK(r && r->materials.size() == 1 && r->materials[0] && r->materials[0]->GetShadingModel() == ShadingModel::Terrain);
     if (r && r->materials.size() == 1 && r->materials[0])

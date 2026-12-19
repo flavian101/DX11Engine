@@ -87,7 +87,12 @@ namespace DXEngine
         m_Cmd->SetBuffer(ctx.lightIndexBuffer,   SRV_LightIndices,  RHI::ShaderStage::Pixel);
 
         if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
+        {
             m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
+            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Vertex);       // the terrain's displacement reads the layer images
+        }
+        if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
+            m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Vertex);         // ... and its paint weights
 
         // The scene's image based lighting (diffuse SH in b8, prefiltered reflections, the sky, the BRDF table). Same rule as the
         // lights: bound unconditionally, a null texture UNBINDS, so a scene without an environment never reads a stale sky.
@@ -143,7 +148,12 @@ namespace DXEngine
 
         // a CUT-OUT caster's pixel shader samples the material's picture: the same sampler the colour pass reads it with
         if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
+        {
             m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
+            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Vertex);       // a displaced terrain casts its displaced shape
+        }
+        if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
+            m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Vertex);
     }
 
     void MeshDrawer::SetDepthViewProj(const XMFLOAT4X4& lightViewProj)
@@ -235,6 +245,10 @@ namespace DXEngine
         m_Cmd->SetConstantBuffer(m_DrawCB.get(),  CB_Draw,      RHI::ShaderStage::Vertex);
         m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
         m_Cmd->SetBuffer(ctx.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
+        if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
+            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Vertex);       // the terrain's displacement (the same depth as the colour pass)
+        if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
+            m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Vertex);
     }
 
     RHI::IPipeline* MeshDrawer::PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material)
@@ -451,6 +465,9 @@ namespace DXEngine
         m_Cmd->SetConstantBuffer(m_PatchCB.get(), CB_TerrainPatch, RHI::ShaderStage::Pixel);
         m_Cmd->SetTexture(patch->heights, SRV_TerrainHeights, RHI::ShaderStage::Vertex);
         m_Cmd->SetTexture(patch->holes, SRV_TerrainHoles, RHI::ShaderStage::Pixel);       // null unbinds: no hole is read
+        m_Cmd->SetTexture(patch->splat0, SRV_DisplaceSplat0, RHI::ShaderStage::Vertex);
+        m_Cmd->SetTexture(patch->splat1, SRV_DisplaceSplat1, RHI::ShaderStage::Vertex);
+        m_Cmd->SetTexture(patch->layers, SRV_DisplaceLayers, RHI::ShaderStage::Vertex);
         m_BoundPatch = patch;
     }
 

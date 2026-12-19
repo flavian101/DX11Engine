@@ -33,13 +33,17 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> occlusionMap;     // ambient occlusion: the cracks between stones (null = none)
         std::shared_ptr<RHI::ITexture> heightMap;        // what stands out (white) and what lies low: decides where layers give way to each other
         float roughness = 0.9f;                          // 0 = a mirror, 1 = fully rough
+        // Metres between the height map's black and its white when the ground is DISPLACED by it (0 = not displaced: the height map only
+        // decides where layers give way). Mid-grey stays where the ground is, so the ground's own height (picking, foliage, water) is its
+        // average. Only with a height map; the GPU terrain adds vertices finer than the samples up close for it (TerrainGpu).
+        float displacement = 0.0f;
         TerrainLayerRule rule;
 
         bool operator==(const TerrainLayer& o) const
         {
             return name == o.name && color.x == o.color.x && color.y == o.color.y && color.z == o.color.z && tile == o.tile
                 && albedo == o.albedo && normal == o.normal && roughnessMap == o.roughnessMap && occlusionMap == o.occlusionMap
-                && heightMap == o.heightMap && roughness == o.roughness && rule == o.rule;
+                && heightMap == o.heightMap && roughness == o.roughness && displacement == o.displacement && rule == o.rule;
         }
         bool operator!=(const TerrainLayer& o) const { return !(*this == o); }
     };
@@ -48,6 +52,7 @@ namespace DXEngine
     {
         constexpr uint32_t kMaxLayers = 8;               // the shader's (kTerrainLayers)
         constexpr float kMinTile = 0.1f;
+        constexpr float kMaxDisplacement = 4.0f;         // metres
 
         // What a layer looks like before anybody chose: layer 0 is grass, 1 dirt, 2 rock ...
         struct LayerDefault
@@ -83,7 +88,8 @@ namespace DXEngine
         // True when a rule that is read (layers 1 and up) is on.
         bool AnyRule(const std::vector<TerrainLayer>& layers);
 
-        // Brings every value inside its limits (finite colour, tile size of kMinTile or more, the rule's own limits, at most kMaxLayers).
+        // Brings every value inside its limits (finite colour, tile size of kMinTile or more, displacement 0 to kMaxDisplacement, the rule's
+        // own limits, at most kMaxLayers).
         void Sanitize(std::vector<TerrainLayer>& layers);
 
         // Writes the layers into a Terrain-model material: colours, roughness and tile sizes; past the last layer, the defaults. The layers'

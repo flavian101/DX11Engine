@@ -61,6 +61,7 @@ namespace DXEngine::TerrainLayers
             l.color = { unit(l.color.x, d.r), unit(l.color.y, d.g), unit(l.color.z, d.b) };
             l.tile = std::isfinite(l.tile) ? std::clamp(l.tile, kMinTile, 100000.0f) : 4.0f;
             l.roughness = unit(l.roughness, 0.9f);
+            l.displacement = std::isfinite(l.displacement) ? std::clamp(l.displacement, 0.0f, kMaxDisplacement) : 0.0f;
             l.rule.Sanitize();
         }
     }

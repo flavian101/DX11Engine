@@ -38,10 +38,9 @@ namespace
         return ground;
     }
 
-    // Which node draws each cell (index into 'nodes'), -1 for none, -2 for more than one.
-    std::vector<int> CellOwners(const Heightfield& ground, const std::vector<TerrainQuadtree::Node>& nodes)
+    // Which node draws each cell of the tree's grid (cx x cz cells; index into 'nodes'), -1 for none, -2 for more than one.
+    std::vector<int> CellOwners(uint32_t cx, uint32_t cz, const std::vector<TerrainQuadtree::Node>& nodes)
     {
-        const uint32_t cx = ground.Columns() - 1, cz = ground.Rows() - 1;
         std::vector<int> owner(static_cast<size_t>(cx) * cz, -1);
         for (size_t n = 0; n < nodes.size(); ++n)
         {
@@ -69,14 +68,21 @@ namespace
 
     struct Report { size_t nodes = 0, uncovered = 0, twice = 0, levelJumps = 0, cracks = 0, boxMisses = 0; uint32_t finest = 99, coarsest = 0; };
 
+    // (the tree's grid is 2^Fine() points per sample: its cells, and the ground's height at its points)
     Report Check(const Heightfield& ground, const TerrainQuadtree& tree, const XMFLOAT3& eye, const TerrainQuadtree::Settings& settings)
     {
         Report rep;
         std::vector<TerrainQuadtree::Node> nodes;
         tree.Select(eye, settings, nullptr, nodes);
         rep.nodes = nodes.size();
-        const uint32_t cx = ground.Columns() - 1, cz = ground.Rows() - 1;
-        const std::vector<int> owner = CellOwners(ground, nodes);
+        const uint32_t per = 1u << tree.Fine();
+        const uint32_t cx = (ground.Columns() - 1) * per, cz = (ground.Rows() - 1) * per;
+        const auto heightAt = [&](uint32_t c, uint32_t r)
+        {
+            return per == 1 ? ground.At(c, r) : ground.HeightAt(ground.SampleX(0) + static_cast<float>(c) * tree.Spacing(),
+                                                                ground.SampleZ(0) + static_cast<float>(r) * tree.Spacing());
+        };
+        const std::vector<int> owner = CellOwners(cx, cz, nodes);
         for (int o : owner) { rep.uncovered += o == -1; rep.twice += o == -2; }
 
         for (const auto& node : nodes)
@@ -86,7 +92,7 @@ namespace
             for (uint32_t r = node.row0; r <= std::min(node.row0 + node.Cells(), cz); ++r)
                 for (uint32_t c = node.column0; c <= std::min(node.column0 + node.Cells(), cx); ++c)
                 {
-                    const float h = ground.At(c, r);
+                    const float h = heightAt(c, r);
                     if (h < node.box.Center.y - node.box.Extents.y - 1e-3f || h > node.box.Center.y + node.box.Extents.y + 1e-3f) ++rep.boxMisses;
                 }
         }
@@ -262,6 +268,68 @@ static void TestRefitEqualsBuild()
     Expect("after a refit", Check(ground, refit, XMFLOAT3{ -40, 30, 10 }, s));
 }
 
+// A grid finer than the samples (for the layers' displacement): every guarantee holds on it, the finest nodes are that fine, a refit is a
+// build, and the boxes grow by the displacement
+static void TestFinerThanTheSamples()
+{
+    Heightfield ground = MakeGround(129, 97, 1.5f, 25.0f);
+    TerrainQuadtree coarse, fine;
+    coarse.Build(ground);
+    fine.Build(ground, 3);
+    CHECK(fine.Fine() == 3 && coarse.Fine() == 0);
+    CHECK(fine.Levels() == coarse.Levels() + 3);
+    CHECK(std::fabs(fine.Spacing() - 1.5f / 8.0f) < 1e-6f && coarse.Spacing() == 1.5f);
+    fine.Build(ground, 99);
+    CHECK(fine.Fine() == TerrainQuadtree::kMaxFine);
+
+    // the same reach in metres: 4 patches of the grid
+    TerrainQuadtree::Settings s;
+    s.firstRange = 4.0f * TerrainQuadtree::kPatchCells * fine.Spacing();
+    for (const XMFLOAT3 eye : { XMFLOAT3{ 0, 30, 0 }, XMFLOAT3{ -60, 10, 31 }, XMFLOAT3{ 3.3f, 26.0f, -40.1f }, XMFLOAT3{ 400, 50, 0 } })
+    {
+        char what[96];
+        std::snprintf(what, sizeof(what), "a grid 8 x finer, eye (%.0f, %.0f, %.0f)", eye.x, eye.y, eye.z);
+        Expect(what, Check(ground, fine, eye, s));
+    }
+    std::vector<TerrainQuadtree::Node> nodes;
+    fine.Select(XMFLOAT3{ 0, 30, 0 }, s, nullptr, nodes);
+    uint32_t finest = 99;
+    for (const auto& n : nodes) finest = std::min(finest, n.level);
+    CHECK(finest == 0);                                               // under the camera: a vertex every 0.19 m
+
+    // the boxes hold the displaced ground
+    TerrainQuadtree::Settings moved = s;
+    moved.displacement = 0.75f;
+    std::vector<TerrainQuadtree::Node> plain, grown;
+    fine.Select(XMFLOAT3{ 0, 30, 0 }, s, nullptr, plain);
+    fine.Select(XMFLOAT3{ 0, 30, 0 }, moved, nullptr, grown);
+    size_t same = 0;                                                  // (taller boxes may reach a range sooner: compare the nodes both chose)
+    for (const auto& g : grown)
+        for (const auto& p : plain)
+            if (g.column0 == p.column0 && g.row0 == p.row0 && g.level == p.level)
+            {
+                ++same;
+                CHECK(std::fabs(g.box.Extents.y - p.box.Extents.y - 0.75f) < 1e-4f && std::fabs(g.box.Center.y - p.box.Center.y) < 1e-4f);
+            }
+    CHECK(same > 0);
+    Expect("a fine grid, displaced", Check(ground, fine, XMFLOAT3{ 0, 30, 0 }, moved));
+
+    // a stroke: a refit of the fine tree is a build of it
+    TerrainQuadtree refit;
+    refit.Build(ground, 3);
+    for (uint32_t r = 30; r <= 45; ++r)
+        for (uint32_t c = 10; c <= 40; ++c) ground.At(c, r) += 30.0f;
+    refit.Refit(ground, 10, 30, 40, 45);
+    fine.Build(ground, 3);
+    std::vector<TerrainQuadtree::Node> a, b;
+    refit.Select(XMFLOAT3{ -70, 40, -20 }, s, nullptr, a);
+    fine.Select(XMFLOAT3{ -70, 40, -20 }, s, nullptr, b);
+    CHECK(a.size() == b.size());
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+        CHECK(a[i].level == b[i].level && a[i].box.Center.y == b[i].box.Center.y && a[i].box.Extents.y == b[i].box.Extents.y);
+    Expect("a fine grid after a refit", Check(ground, refit, XMFLOAT3{ -70, 40, -20 }, s));
+}
+
 // What a sculpt stroke costs every frame it moves on the largest terrain: the quadtree is built again (printed, not checked: Debug is slow)
 static void TestBuildTime()
 {
@@ -299,6 +367,7 @@ int main()
         { "detail falls off with distance", TestDetailFallsOffWithDistance },
         { "the frustum leaves out what is behind", TestFrustumLeavesOutWhatIsBehind },
         { "a refit is a build of what changed", TestRefitEqualsBuild },
+        { "a grid finer than the samples (displacement)", TestFinerThanTheSamples },
         { "build time", TestBuildTime },
     };
     for (const auto& t : tests)

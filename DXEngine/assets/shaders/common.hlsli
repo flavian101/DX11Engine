@@ -153,10 +153,22 @@ cbuffer TerrainPatchBuffer : register(b11)
 {
     float3 PatchEye;           // the camera the level of detail is chosen for, in the terrain's own space
     float  PatchFirstRange;    // metres the finest level reaches; level L reaches 2^L times as far
-    float  PatchSpacing;       // metres between samples
+    float  PatchSpacing;       // metres between the quadtree's GRID points (finer than the samples when the layers displace)
     float  PatchMorphFraction; // the part of a level's range over which its vertices slide onto the coarser grid
     float  PatchLevels;        // the quadtree's levels: the biggest never slides
     float  PatchUvRepeat;      // the texture coordinate is (column, row) / (size - 1) * this
+    // the layers' displacement
+    float  PatchPerSample;     // grid points per sample (1, 2, 4 or 8)
+    float  PatchHeightBlend;   // how much the height maps decide where a layer gives way (as Terrain.ps.hlsl)
+    float  PatchHeightMask;    // bit i: layer i has a height map
+    float  PatchLayerSlices;   // slices in the layer array (0 = none)
+    float4 PatchDisplaceA;     // metres from the height map's black to its white, layers 0..3
+    float4 PatchDisplaceB;     // layers 4..7
+    float4 PatchTileA;         // metres per repeat of each layer's images, layers 0..3
+    float4 PatchTileB;
+    float  PatchLayerTexels;   // pixels across a slice
+    float  PatchSplats;        // paint weight images bound: 0, 1 or 2
+    float2 PatchPadding;
 };
 // The cut-away cells (one texel per cell, 1 = a hole; nothing bound = no hole): the patch is drawn whole and the holes are cut by the pixel
 // shader (Terrain.ps.hlsl, and ShadowCaster.ps.hlsl for the shadow).

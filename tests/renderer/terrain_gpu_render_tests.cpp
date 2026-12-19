@@ -4,6 +4,8 @@
 //   * every patch at full detail: the same picture (the patch shader rebuilds each vertex exactly: position, normal, tangent, UV)
 //   * the usual level of detail: close, with differences only far away
 //   * with sun shadows, after a sculpt stroke (only the changed tiles are uploaded), and with a hole cut into the ground
+//   * a layer's DISPLACEMENT: the grid goes finer than the samples, the ground visibly moves, no crack opens at any detail, it casts, and
+//     back at 0 it is the picture it was
 // The shader files must compile (the cache keeps no error).
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand (ctest -L gpu).
@@ -14,6 +16,7 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
+#include "resources/texture/ImageLoader.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
@@ -30,6 +33,7 @@
 #include <cstdlib>
 #include <string>
 #include <filesystem>
+#include <fstream>
 #include <windows.h>
 
 using namespace DXEngine;
@@ -114,6 +118,25 @@ namespace
                 else std::printf("  (a pixel of the outline at %zu, %zu: not a crack)\n", (i / 4) % kSize, (i / 4) / kSize);
             }
         return n;
+    }
+
+    // A height map for a layer: round bumps, 4 across the image (an uncompressed 32-bit TGA, grey; the layer arrays read the file)
+    void WriteBumps(const std::filesystem::path& path, int size)
+    {
+        std::vector<uint8_t> file(18, 0);
+        file[2] = 2;
+        file[12] = uint8_t(size & 0xff); file[13] = uint8_t(size >> 8);
+        file[14] = uint8_t(size & 0xff); file[15] = uint8_t(size >> 8);
+        file[16] = 32;
+        file[17] = 0x28;
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+            {
+                const float u = float(x) / float(size) * 6.2831853f * 4.0f, v = float(y) / float(size) * 6.2831853f * 4.0f;
+                const uint8_t g = uint8_t(std::clamp(127.5f + 127.5f * std::sin(u) * std::sin(v), 0.0f, 255.0f));
+                file.insert(file.end(), { g, g, g, 255 });
+            }
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
     }
 
     // a picture with something in it (not one flat colour): the ground is really there
@@ -296,6 +319,77 @@ int main()
         const Compare lit = Diff(sa, sb);
         Print("with a hole and shadows, full detail", lit);
         CHECK(lit.mean < 1.0 && lit.badShare < 0.005);
+    }
+
+    // ---- a layer's displacement: a height map of bumps (one metre apart) on the first layer, up to 4 m between its black and white
+    {
+        TerrainComponent& tc = terrain.Get<TerrainComponent>();
+        CHECK(!tc.layers.empty());
+        const std::filesystem::path bumps = std::filesystem::temp_directory_path() / "dxengine_terrain_bumps.tga";
+        WriteBumps(bumps, 64);
+        std::shared_ptr<RHI::ITexture> height = ImageLoader::LoadTexture2D(*device, bumps.string(), TextureColorSpace::Linear);
+        CHECK(height != nullptr);
+        if (!tc.layers.empty() && height)
+        {
+            tc.layers[0].heightMap = height;
+            tc.layers[0].tile = 4.0f;
+            TerrainEditing::SyncLayers(scene, terrain, device);
+            const std::vector<uint8_t> flat = draw(true, 4.0f), flatCoarse = draw(true, 2.0f);
+            CHECK(t.gpu && t.gpu->tree.Fine() == 0);              // a height map alone moves nothing: no finer grid
+
+            auto close = std::make_shared<Camera>();             // near the ground, where the bumps are many pixels
+            close->SetProjectionParams(1.2f, 1.0f, 0.1f, 1000.0f);
+            close->SetRotation({ -0.5f, -2.356f, 0.0f });       // towards the middle, as the first camera
+            close->SetPosition({ -60.0f, tc.heightfield->HeightAt(-60.0f, -60.0f) + 6.0f, -60.0f });
+            close->GetViewMatrix4X4();
+            close->GetProjection4X4();
+            const auto drawClose = [&]()
+            {
+                world.Update(scene, device);
+                renderer.SetTerrainDetail(4.0f);
+                renderer.Render(*view, &scene, close);
+                std::vector<uint8_t> p = Picture(renderer, *view);
+                renderer.Present();
+                return p;
+            };
+            const std::vector<uint8_t> closeFlat = drawClose();
+
+            tc.layers[0].displacement = TerrainLayers::kMaxDisplacement;
+            const std::vector<uint8_t> moved = draw(true, 4.0f);
+            const RenderStatistics ms = view->GetStats();
+            CHECK(t.gpu && t.gpu->tree.Fine() == 2);              // a 1 m ground: a vertex every 0.25 m up close
+            std::printf("displaced: %u patches, triangles %u\n", ms.terrainPatches, ms.trianglesRendered);
+            Dump(flat, "displace_off"); Dump(moved, "displace_on");
+            const size_t cracks = SeeThrough(flat, moved);
+            std::printf("background seen through the displaced ground: %zu pixels\n", cracks);
+            CHECK(cracks == 0);
+            const std::vector<uint8_t> movedCoarse = draw(true, 2.0f);
+            const size_t coarseCracks = SeeThrough(flatCoarse, movedCoarse);
+            std::printf("... at the coarsest detail: %zu pixels\n", coarseCracks);
+            CHECK(coarseCracks == 0);
+
+            const std::vector<uint8_t> closeMoved = drawClose();
+            Dump(closeFlat, "displace_close_off"); Dump(closeMoved, "displace_close_on");
+            CHECK(HasGround(closeFlat));
+            const Compare bumped = Diff(closeFlat, closeMoved);
+            Print("close up, displaced vs not", bumped);
+            CHECK(bumped.badShare > 0.02);                        // the bumps show
+
+            sun.Get<LightComponent>().castsShadows = true;
+            const std::vector<uint8_t> lit = drawClose();
+            const RenderStatistics ls = view->GetStats();
+            sun.Get<LightComponent>().castsShadows = false;
+            CHECK(ls.shadowCasterDraws > 0 && HasGround(lit));
+
+            tc.layers[0].displacement = 0.0f;                    // off again: the grid of the samples, the picture it was
+            const std::vector<uint8_t> back = draw(true, 4.0f);
+            CHECK(t.gpu && t.gpu->tree.Fine() == 0);
+            const Compare same = Diff(flat, back);
+            Print("displacement off again vs before", same);
+            CHECK(same.mean < 0.01);
+        }
+        std::error_code ignored;
+        std::filesystem::remove(bumps, ignored);
     }
 
     // ---- no shader error anywhere

@@ -22,6 +22,10 @@ namespace DXEngine
     {
         RHI::ITexture* heights = nullptr;       // bound to the vertex stage (SRV_TerrainHeights)
         RHI::ITexture* holes = nullptr;         // bound to the pixel stage (SRV_TerrainHoles); null = no hole
+        // what the vertex stage displaces the ground with (only read when a layer displaces): the paint weights and the layer array
+        RHI::ITexture* splat0 = nullptr;        // SRV_DisplaceSplat0
+        RHI::ITexture* splat1 = nullptr;        // SRV_DisplaceSplat1
+        RHI::ITexture* layers = nullptr;        // SRV_DisplaceLayers
         TerrainPatchConstants constants;        // b11
     };
 

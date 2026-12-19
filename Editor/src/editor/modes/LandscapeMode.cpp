@@ -436,6 +436,14 @@ namespace DXEngine
         edited |= PropertyGrid::Float("Tile size", layer.tile, 0.1f, TerrainLayers::kMinTile, 1000.0f, "%.1f m",
                                       "How many metres of ground one repeat of the texture covers.");
         edited |= PropertyGrid::Slider("Roughness", layer.roughness, 0.0f, 1.0f, "%.2f");
+        // the height map moving the ground itself (the GPU terrain adds vertices between the samples up close for it)
+        ImGui::BeginDisabled(!layer.heightMap);
+        edited |= PropertyGrid::Float("Displacement", layer.displacement, 0.01f, 0.0f, TerrainLayers::kMaxDisplacement, "%.2f m",
+                                      layer.heightMap ? "Moves the ground up and down by the Height map: metres from its black to its white\n"
+                                                        "(mid-grey stays put). 0 = the Height map only decides where layers meet.\n"
+                                                        "Stones, ruts and roots stand out of the ground up close; the Normal map shades them."
+                                                      : "Needs a Height map.");
+        ImGui::EndDisabled();
         // (the whole terrain's, shown with its layers because it is about how they meet)
         float& blend = selected.Get<TerrainComponent>().heightBlend;
         const bool blendChanged = PropertyGrid::Slider("Height blending", blend, 0.0f, 1.0f, "%.2f");

@@ -350,10 +350,13 @@ static void TestLayersAreDataAndTheMaterialFollows()
     // values out of range are repaired; there are never more layers than the shader draws
     layers[1].color.x = std::nanf("");
     layers[0].tile = 0.0f;
+    layers[0].displacement = 100.0f;
+    layers[1].displacement = std::nanf("");
     TerrainLayers::Grow(layers, 20);
     layers.push_back(TerrainLayers::MakeDefault(8));
     TerrainLayers::Sanitize(layers);
     CHECK(layers.size() == TerrainLayers::kMaxLayers && layers[0].tile == TerrainLayers::kMinTile && layers[1].color.x == TerrainLayers::Default(1).r);
+    CHECK(layers[0].displacement == TerrainLayers::kMaxDisplacement && layers[1].displacement == 0.0f);
 
     // a rule on a layer the terrain does not have yet adds it
     std::vector<TerrainLayer> few(1);
