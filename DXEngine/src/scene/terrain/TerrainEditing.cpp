@@ -916,6 +916,144 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
+    // ---------------------------------------------------------------- hand edits of what stands there (FoliageEdit)
+    FoliageChange::FoliageChange(Scene& scene, Entity terrain)
+    {
+        if (!terrain.IsValid() || !terrain.Has<TerrainComponent>() || !MakeSculptable(scene, terrain)) return;
+        m_Terrain = terrain.TryGet<TerrainComponent>();
+        m_Before = m_Terrain->foliage;
+        m_Terrain->foliage = m_Before ? std::make_shared<FoliageMap>(*m_Before) : std::make_shared<FoliageMap>();
+    }
+
+    bool FoliageChange::Finish()
+    {
+        if (!m_Terrain) return false;
+        TerrainComponent& t = *m_Terrain;
+        m_Terrain = nullptr;
+        const bool same = m_Before ? t.foliage->SameAs(*m_Before) : t.foliage->Empty();
+        if (same) { t.foliage = std::move(m_Before); return false; }        // nothing done: no revision, the map shared as it was
+        m_Before.reset();
+        TerrainSettings& s = t.settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *t.heightfield, t.splat.get(), t.foliage.get(), t.mix.get());
+        return true;
+    }
+
+    std::vector<FoliageInstance> EditFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
+                                             const std::function<bool(size_t, FoliageInstance&)>& edit, bool* changed)
+    {
+        if (changed) *changed = false;
+        if (which.empty() || !terrain.IsValid() || !terrain.Has<TerrainComponent>() || !terrain.Get<TerrainComponent>().foliage) return {};
+        FoliageChange change(scene, terrain);
+        if (!change.valid()) return {};
+        std::vector<FoliageInstance> kept = change.Map().Change(which, edit);
+        const bool did = change.Finish();
+        if (changed) *changed = did;
+        return kept;
+    }
+
+    bool PlaceFoliage(Scene& scene, Entity terrain, uint16_t type, float x, float z, uint32_t seed, FoliageInstance* placed)
+    {
+        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
+        const TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
+        if (!foliage || !t || !t->heightfield || type >= foliage->types.size()) return false;
+        const Heightfield& ground = *t->heightfield;
+        if (std::fabs(x) > ground.Width() * 0.5f || std::fabs(z) > ground.Depth() * 0.5f || ground.HoleAt(x, z)) return false;
+        const FoliageRule& rule = foliage->types[type].rule;
+        if (t->foliage && t->foliage->HasNear(x, z, type, rule.spacing * 0.1f)) return false;
+
+        FoliageInstance one{ x, z, 0.0f, 1.0f, type };
+        one.yaw = FoliageEdit::Roll(one, seed, 2) * 6.2831853f;
+        one.scale = rule.minScale + (rule.maxScale - rule.minScale) * FoliageEdit::Roll(one, seed, 1);
+        FoliageChange change(scene, terrain);
+        if (!change.valid() || !change.Map().Add(one)) return false;
+        change.Finish();
+        if (placed) *placed = one;
+        return true;
+    }
+
+    std::vector<FoliageInstance> ReapplyFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
+                                                const FoliageEdit::Reapply& what, uint32_t seed, bool* changed)
+    {
+        if (changed) *changed = false;
+        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
+        const TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
+        if (!foliage || !t || !t->heightfield) return {};
+        const std::vector<FoliageType> types = foliage->types;
+        std::function<bool(float, float, float)> water;
+        if (what.ground && std::any_of(types.begin(), types.end(), [](const FoliageType& f) { return !f.rule.underWater; }))
+            water = UnderWater(scene, terrain);
+        return EditFoliage(scene, terrain, which, [&](size_t, FoliageInstance& i)
+        {
+            if (i.type >= types.size()) return true;
+            const TerrainComponent& now = terrain.Get<TerrainComponent>();
+            return FoliageEdit::ReapplyOne(i, types[i.type].rule, what, *now.heightfield, now.splat.get(), water, seed);
+        }, changed);
+    }
+
+    std::vector<FoliageInstance> ReplaceFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which, uint16_t to,
+                                                uint32_t seed, bool* changed)
+    {
+        if (changed) *changed = false;
+        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
+        if (!foliage || to >= foliage->types.size()) return {};
+        const FoliageRule rule = foliage->types[to].rule;
+        return EditFoliage(scene, terrain, which, [&](size_t, FoliageInstance& i)
+        {
+            if (i.type != to) FoliageEdit::ReplaceOne(i, to, rule, seed);
+            return true;
+        }, changed);
+    }
+
+    FoliageToolStroke::FoliageToolStroke(Scene& scene, Entity terrain, const Settings& settings, const TerrainBrush& brush)
+        : m_Settings(settings), m_Radius(brush.radius)
+    {
+        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
+        if (!foliage) return;
+        std::erase_if(m_Settings.types, [&](uint16_t t) { return t >= foliage->types.size() || (m_Settings.replace && t == m_Settings.to); });
+        if (m_Settings.types.empty() || (m_Settings.replace && m_Settings.to >= foliage->types.size())) return;
+        for (const FoliageType& t : foliage->types) m_Rules.push_back(t.rule);
+        if (!m_Settings.replace && m_Settings.reapply.ground
+            && std::any_of(m_Rules.begin(), m_Rules.end(), [](const FoliageRule& r) { return !r.underWater; }))
+            m_Water = UnderWater(scene, terrain);
+        m_Change = std::make_unique<FoliageChange>(scene, terrain);
+        if (!m_Change->valid()) m_Change.reset();
+    }
+
+    FoliageToolStroke::~FoliageToolStroke() = default;
+
+    bool FoliageToolStroke::Move(float x, float z, float dt)
+    {
+        (void)dt;
+        if (!valid()) return false;
+        std::vector<FoliageInstance> under = FoliageEdit::Within(m_Change->Map(), x, z, m_Radius, m_Settings.types);
+        std::erase_if(under, [&](const FoliageInstance& i) { return m_Done.count(i) > 0; });
+        if (under.empty()) return false;
+        const TerrainComponent& t = m_Change->Terrain();
+        bool any = false;
+        const std::vector<FoliageInstance> after = m_Change->Map().Change(under, [&](size_t k, FoliageInstance& i)
+        {
+            const bool keep = m_Settings.replace
+                ? (FoliageEdit::ReplaceOne(i, m_Settings.to, m_Rules[m_Settings.to], m_Settings.seed), true)
+                : FoliageEdit::ReapplyOne(i, m_Rules[i.type], m_Settings.reapply, *t.heightfield, t.splat.get(), m_Water, m_Settings.seed);
+            any |= !keep || !(i == under[k]);
+            return keep;
+        });
+        for (const FoliageInstance& i : after) m_Done.insert(i);
+        m_Changed |= any;
+        return any;
+    }
+
+    bool FoliageToolStroke::Finish()
+    {
+        if (!m_Change) return false;
+        const bool did = m_Change->Finish();
+        m_Change.reset();
+        m_Changed = false;
+        return did;
+    }
+
     // ---------------------------------------------------------------- biome blending (TerrainBlend)
     namespace
     {

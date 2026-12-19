@@ -119,6 +119,11 @@ namespace DXEngine
         size_t EraseType(uint16_t type);                    // every one of that type
         // A type was taken out of the list: its instances go, and those of the types after it move down one number.
         void RemoveType(uint16_t type);
+        // Changes the instances 'which' (found by value; each matches one instance) by 'edit', which is given the instance's place in
+        // 'which' and the instance to change; returning false takes it away. One that moves to another tile is moved there. The new values
+        // of those kept, in the order of 'which' ('found': how many of 'which' were there at all). Those not found are left out.
+        std::vector<FoliageInstance> Change(const std::vector<FoliageInstance>& which,
+                                            const std::function<bool(size_t, FoliageInstance&)>& edit, size_t* found = nullptr);
         bool SameAs(const FoliageMap& other) const;
 
     private:

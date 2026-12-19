@@ -23,6 +23,20 @@ namespace DXEngine
     bool TerrainBrushTool::Update(EditorContext& ctx, const ViewportInput& in, Entity terrain, TerrainBrush& brush,
                                   const TerrainEditing::BrushAction& action, const Look& look)
     {
+        return Update(ctx, in, terrain, brush, [&](float x, float z, const TerrainBrush& local)
+        {
+            bool materialChanged = false;
+            std::unique_ptr<TerrainEditing::ITerrainStroke> stroke =
+                TerrainEditing::BeginStroke(*ctx.scene, terrain, action, local, x, z, ctx.device, &materialChanged);
+            if (materialChanged) ctx.MarkEdited();
+            return stroke;
+        }, look);
+    }
+
+    bool TerrainBrushTool::Update(EditorContext& ctx, const ViewportInput& in, Entity terrain, TerrainBrush& brush, const MakeStroke& make,
+                                  const Look& look)
+    {
+        m_Hit = false;
         TerrainComponent* component = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
         const TransformComponent* transform = terrain.IsValid() ? terrain.TryGet<TransformComponent>() : nullptr;
         if (!component || !component->heightfield || !transform || !ctx.scene || !ctx.camera || ctx.flying)
@@ -73,11 +87,13 @@ namespace DXEngine
         TerrainBrush local = brush;
         local.radius /= scale;
 
+        m_Hit = hit;
+        m_HitX = localX;
+        m_HitZ = localZ;
         if (hit && over && !stroking && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            bool materialChanged = false;
-            m_Stroke = TerrainEditing::BeginStroke(*ctx.scene, terrain, action, local, localX, localZ, ctx.device, &materialChanged);
-            if (materialChanged) ctx.MarkEdited();
+            m_Stroke = make(localX, localZ, local);
+            if (m_Stroke && !m_Stroke->valid()) m_Stroke.reset();
         }
         if (down && hit && m_Stroke)
         {

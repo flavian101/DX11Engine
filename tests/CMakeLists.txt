@@ -75,6 +75,7 @@ dx_add_test(scene/terrain_stitch_tests)        # terrains side by side: neighbou
 dx_add_test(scene/terrain_quadtree_tests)       # the GPU terrain's level of detail (CDLOD): every cell once, neighbours one level apart, no cracks
 dx_add_test(scene/terrain_foliage_tests)        # foliage types, the brush and the fill: spacing, rules, undo versions, the .terrain file, instanced draws
 dx_add_test(scene/foliage_asset_tests)          # foliage types as files of the project (.dxfoliage): the file, terrains that share one, a missing one
+dx_add_test(scene/foliage_edit_tests)           # editing what stands there: changed by value, picking, one revision an edit, single, reapply, replace, the brushes
 dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two texture arrays: the slices, the masks, the key, resizing
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene

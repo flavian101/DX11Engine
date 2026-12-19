@@ -3,6 +3,7 @@
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainSculpt.h"
 #include "imgui.h"
+#include <functional>
 #include <memory>
 
 namespace DXEngine
@@ -29,6 +30,12 @@ namespace DXEngine
         // takes the mouse.
         bool Update(EditorContext& ctx, const ViewportInput& in, Entity terrain, TerrainBrush& brush,
                     const TerrainEditing::BrushAction& action, const Look& look);
+        // The same with a stroke of the mode's own making: 'make' is asked when the button goes down on the ground, with the point (the
+        // terrain's space) and the brush in the terrain's units. It may do something at once and give no stroke (a click that places one).
+        using MakeStroke = std::function<std::unique_ptr<TerrainEditing::ITerrainStroke>(float x, float z, const TerrainBrush& local)>;
+        bool Update(EditorContext& ctx, const ViewportInput& in, Entity terrain, TerrainBrush& brush, const MakeStroke& make, const Look& look);
+        // Where the mouse met the ground in the last Update (the terrain's space). False when it did not.
+        bool Hit(float& x, float& z) const { x = m_HitX; z = m_HitZ; return m_Hit; }
         // Finishes a stroke under way (leaving the mode, switching tools): it becomes one undo step.
         void End(EditorContext& ctx);
 
@@ -42,5 +49,7 @@ namespace DXEngine
     private:
         std::unique_ptr<TerrainEditing::ITerrainStroke> m_Stroke;
         bool m_Shaping = false;
+        bool m_Hit = false;
+        float m_HitX = 0.0f, m_HitZ = 0.0f;
     };
 }

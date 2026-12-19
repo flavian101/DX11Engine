@@ -1,6 +1,7 @@
 #pragma once
 #include "scene/Scene.h"
 #include "scene/terrain/TerrainBiomes.h"
+#include "scene/foliage/FoliageEdit.h"
 #include "resources/material/MaterialSlots.h"
 #include "scene/terrain/TerrainPaint.h"
 #include "scene/terrain/TerrainSculpt.h"
@@ -288,6 +289,76 @@ namespace DXEngine
         private:
             TerrainComponent* m_Terrain = nullptr;
             std::vector<std::unique_ptr<FoliageStroke>> m_Strokes;
+            bool m_Changed = false;
+        };
+
+        // ------------------------------------------------------------------
+        // HAND EDITS of what stands on a terrain already (Foliage mode's Single, Select, Reapply and Replace; FoliageEdit). An instance is
+        // found by its value. Each edit, however many frames it takes (a drag that moves the selection), is one revision: one undo step.
+        // ------------------------------------------------------------------
+        class FoliageChange
+        {
+        public:
+            // The terrain gets its own copy of its map (a duplicate, an older revision may share the tiles until one is written), changed in
+            // place and drawn as it changes.
+            FoliageChange(Scene& scene, Entity terrain);
+            ~FoliageChange() { Finish(); }
+            FoliageChange(const FoliageChange&) = delete;
+            FoliageChange& operator=(const FoliageChange&) = delete;
+
+            bool valid() const { return m_Terrain != nullptr; }
+            FoliageMap& Map() { return *m_Terrain->foliage; }
+            const TerrainComponent& Terrain() const { return *m_Terrain; }
+            // Ends it: a new revision when the map is not what it began as (true: one undo step); else the map it began with is put back.
+            bool Finish();
+
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<FoliageMap> m_Before;
+        };
+
+        // The instances 'which' of 'terrain' changed by 'edit' (FoliageMap::Change: false takes one away), as one revision. The new values of
+        // those kept; 'changed' says whether anything did.
+        std::vector<FoliageInstance> EditFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
+                                                 const std::function<bool(size_t, FoliageInstance&)>& edit, bool* changed = nullptr);
+        // SINGLE: one of type 'type' at (x, z) (the terrain's space), its turn and size rolled from its rule by 'seed'. Its rule is not asked
+        // (you put it there), but the ground is: false outside it, in a hole, where one of the type stands closer than a tenth of its
+        // spacing, or when the map is full.
+        bool PlaceFoliage(Scene& scene, Entity terrain, uint16_t type, float x, float z, uint32_t seed, FoliageInstance* placed = nullptr);
+        // REAPPLY and REPLACE on 'which' at once (a selection; every one of some types), as one revision. The new values of those kept.
+        std::vector<FoliageInstance> ReapplyFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
+                                                    const FoliageEdit::Reapply& what, uint32_t seed, bool* changed = nullptr);
+        std::vector<FoliageInstance> ReplaceFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which, uint16_t to,
+                                                    uint32_t seed, bool* changed = nullptr);
+
+        // A stroke of the REAPPLY or REPLACE brush: under the brush, each instance of 'types' once a stroke (the brush's strength and
+        // falloff play no part). Replace leaves 'to' itself alone. One stroke is one undo step.
+        class FoliageToolStroke : public ITerrainStroke
+        {
+        public:
+            struct Settings
+            {
+                bool replace = false;                   // false: Reapply
+                std::vector<uint16_t> types;            // what it works on
+                uint16_t to = 0;                        // Replace: what they become
+                FoliageEdit::Reapply reapply;           // Reapply: what is set again
+                uint32_t seed = 1;
+            };
+            FoliageToolStroke(Scene& scene, Entity terrain, const Settings& settings, const TerrainBrush& brush);
+            ~FoliageToolStroke();
+
+            bool valid() const override { return m_Change && m_Change->valid(); }
+            bool Move(float x, float z, float dt) override;
+            bool Finish() override;
+            bool changed() const override { return m_Changed; }
+
+        private:
+            std::unique_ptr<FoliageChange> m_Change;
+            Settings m_Settings;
+            float m_Radius = 1.0f;
+            std::vector<FoliageRule> m_Rules;           // [type]
+            std::function<bool(float, float, float)> m_Water;
+            FoliageEdit::Set m_Done;                    // what this stroke made: not done twice
             bool m_Changed = false;
         };
 

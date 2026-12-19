@@ -2679,6 +2679,25 @@ static void TestViewportModesAndAStroke()
     const FoliageMap* placed = ground.Get<TerrainComponent>().foliage.get();
     CHECK(placed && placed->Count(0) > 0 && placed->Count(3) > placed->Count(0) && placed->Count(1) == 0);
     CHECK(ctx.editsPending);                                // one stroke, one undo step
+
+    // Select: every one of the ticked types; Delete then takes them away, not the terrain (the selected entity)
+    foliage.tool = FoliageMode::Tool::Select;
+    Frame(draw);
+    const size_t ticked = placed->Count(0) + placed->Count(3);
+    CHECK(foliage.SelectAll(ground) == ticked && ticked > 0);
+    ctx.editsPending = false;
+    key(ImGuiKey_Delete);
+    CHECK(scene.Registry().valid(ground.Id()) && ctx.selection.Get().Id() == ground.Id());
+    const FoliageMap* left = ground.Get<TerrainComponent>().foliage.get();
+    CHECK(left && left->Count(0) == 0 && left->Count(3) == 0 && foliage.Selection().empty() && ctx.editsPending);
+    // Single: a click places one of the chosen type there
+    foliage.tool = FoliageMode::Tool::Single;
+    foliage.chosen = 1;
+    ctx.editsPending = false;
+    click(screen(10.0f, 0.0f, 10.0f));
+    CHECK(ground.Get<TerrainComponent>().foliage->Count(1) == 1 && ctx.editsPending);
+    foliage.tool = FoliageMode::Tool::Paint;
+
     key(ImGuiKey_2);                                        // 2: only the second type
     CHECK(foliage.painting.size() == 1 && foliage.painting[0] == 1 && foliage.chosen == 1);
     key(ImGuiKey_4, true);                                  // Shift+4: Water; with no river selected the gizmo stays

@@ -5,6 +5,7 @@
 #include "scene/terrain/TerrainSculpt.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace DXEngine
 {
@@ -181,6 +182,52 @@ namespace DXEngine
         for (const Key& key : keys)
             for (FoliageInstance& i : Writable(key))
                 if (i.type > type) --i.type;
+    }
+
+    std::vector<FoliageInstance> FoliageMap::Change(const std::vector<FoliageInstance>& which,
+                                                    const std::function<bool(size_t, FoliageInstance&)>& edit, size_t* found)
+    {
+        std::map<Key, std::vector<size_t>> byTile;
+        for (size_t i = 0; i < which.size(); ++i) byTile[KeyOf(which[i].x, which[i].z)].push_back(i);
+
+        std::vector<std::optional<FoliageInstance>> after(which.size());
+        std::vector<FoliageInstance> moving;                 // kept, but now in another tile: added once every tile is done
+        size_t there = 0;
+        for (const auto& [key, wanted] : byTile)
+        {
+            const auto tile = m_Tiles.find(key);
+            if (tile == m_Tiles.end()) continue;
+            // where each one is (looked up before the tile is written: one that is not there costs no copy)
+            std::vector<bool> taken(tile->second->size(), false);
+            std::vector<std::pair<size_t, size_t>> places;   // (index in 'which', place in the tile)
+            for (const size_t i : wanted)
+                for (size_t p = 0; p < tile->second->size(); ++p)
+                    if (!taken[p] && (*tile->second)[p] == which[i]) { taken[p] = true; places.emplace_back(i, p); break; }
+            if (places.empty()) continue;
+            there += places.size();
+
+            Tile& t = Writable(key);
+            std::vector<bool> goes(t.size(), false);
+            for (const auto& [i, p] : places)
+            {
+                FoliageInstance v = t[p];
+                if (!edit(i, v)) { goes[p] = true; continue; }
+                after[i] = v;
+                if (KeyOf(v.x, v.z) == key) t[p] = v;
+                else { goes[p] = true; moving.push_back(v); }
+            }
+            size_t kept = 0;
+            for (size_t p = 0; p < t.size(); ++p)
+                if (!goes[p]) t[kept++] = t[p];
+            m_Count -= t.size() - kept;
+            t.resize(kept);
+            if (t.empty()) m_Tiles.erase(key);
+        }
+        for (const FoliageInstance& v : moving) Add(v);      // (as many as left: there is room)
+        if (found) *found = there;
+        std::vector<FoliageInstance> kept;
+        for (const std::optional<FoliageInstance>& v : after) if (v) kept.push_back(*v);
+        return kept;
     }
 
     bool FoliageMap::SameAs(const FoliageMap& other) const

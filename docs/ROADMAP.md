@@ -704,6 +704,18 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     imports any model file and scatters it in the built-in one's place (standing on its foot; a file in far-off units is resized to fit), on the
     selected terrain and those joined to it; *Built in* goes back. The path is saved with the scene. Animated (skinned) meshes are left out.
     Tests: `terrain_foliage_tests`.
+  * *Editing what stands there* (done; **tested without a screen and through the editor's UI test, not yet tried by hand**). Foliage mode has six
+    tools: Paint, Erase, *Single* (a click places one of the chosen type, its turn and size from its rule; Shift+click takes away the one under
+    the mouse), *Select* (a click picks one of the ticked types, Ctrl adds or takes it out; a drag on empty ground selects under the brush,
+    Shift deselects; a drag on a selected one moves the selection along the ground; the panel turns, resizes, reapplies, changes the type of
+    or deletes the selection, and the Delete key deletes it, not the terrain), *Reapply* (the ticked types under the brush take their rule
+    again: a new size, a new turn, gone where the rule no longer lets them stand; or over the whole terrain) and *Replace* (the ticked types
+    become another type, under the brush or over the whole terrain). An instance has no id: it is found by its value (`FoliageEdit`,
+    `FoliageMap::Change`). Every click, drag or stroke is one revision, so one undo step, and an edit that changes nothing makes none
+    (`TerrainEditing::FoliageChange`). Tests: `foliage_edit_tests`, `editor_ui_tests`.
+    * *Limits.* The selection is drawn as rings on the ground, not as outlines of the models, and at most 4000 of them. A moved one keeps its
+      turn and size; there is no rotate or scale gizmo (the panel's buttons step them). Single places one per click (no drag to place a row).
+      The tools work on the selected terrain only, not across a join.
   * *Limits.* Four kinds, one model each. No collision. No wind sway, no fade at the draw distance, no level of detail for the
     models (a heavy model scattered thousands of times is heavy). Shadow casters are one per instance, so a great many casting plants cost CPU time (grass casts none by default). Up to 200 000 per
     terrain. Frame time with large numbers not measured.
