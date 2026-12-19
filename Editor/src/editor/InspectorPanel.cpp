@@ -3,7 +3,9 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
+#include "SceneEditing.h"
 #include "scene/EditorFlags.h"
+#include "scene/LinkedCopies.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -195,6 +197,28 @@ namespace DXEngine
                 for (const Entity& s : ctx.selection.Is(e) ? ctx.selection.All() : std::vector<Entity>{ e }) EditorFlags::SetHidden(s, !hidden);
                 ctx.MarkEdited();
             }
+        }
+
+        // a linked copy (Shift+D): one object in several places; how many, and the way out
+        if (ctx.scene && e.Has<LinkComponent>())
+        {
+            const size_t places = LinkedCopies::Members(*ctx.scene, LinkedCopies::GroupOf(e)).size();
+            ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
+            ImGui::Text("Linked: one object in %zu places", places);
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("A change to its mesh, materials, rock or other components reaches every linked copy\n"
+                                  "when the edit ends. Where each one is (and its name) is its own.");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Select linked"))
+                ctx.selection.SetMany(SceneEditing::LinkedEntities(*ctx.scene, { e }));
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Unlink"))
+            {
+                SceneEditing::UnlinkEntities(*ctx.scene, ctx.selection.Is(e) ? ctx.selection.All() : std::vector<Entity>{ e });
+                ctx.MarkEdited();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Make it an object of its own: changing it no longer changes the others");
         }
     }
 

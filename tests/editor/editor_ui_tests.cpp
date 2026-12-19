@@ -34,6 +34,7 @@
 #include "editor/InspectorPanel.h"
 #include "editor/inspector/ParticlesInspector.h"
 #include "editor/SceneEditing.h"
+#include "scene/LinkedCopies.h"
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
 #include "editor/modes/WaterMode.h"
@@ -2607,6 +2608,47 @@ static ImGuiID TabScope(const char* window, const char* tabBar, const char* tab)
 }
 
 
+// Shift+D in the viewport makes a linked copy (selected, the same group, the same material); Ctrl+D does not. The Inspector shows the
+// link and its Unlink button makes the copy its own again.
+static void TestViewportShiftDAndTheInspectorLinkRow()
+{
+    ViewportMultiRig r;
+    r.ctx.selection.Set(r.left);
+    r.IO().AddMousePosEvent(r.Screen({ 0.0f, 3.0f, 0.0f }).x, r.Screen({ 0.0f, 3.0f, 0.0f }).y);   // over the picture: it has the keys
+    r.Draw(); r.Draw();
+    const size_t before = r.scene.EntityCount();
+    r.Hold(ImGuiMod_Shift, true);
+    r.IO().AddKeyEvent(ImGuiKey_D, true); r.Draw(); r.IO().AddKeyEvent(ImGuiKey_D, false); r.Draw();
+    r.Hold(ImGuiMod_Shift, false);
+    CHECK(r.scene.EntityCount() == before + 1);
+    Entity copy = r.ctx.selection.Get();
+    CHECK(copy.IsValid() && copy != r.left);
+    CHECK(!LinkedCopies::GroupOf(copy).IsNull() && LinkedCopies::GroupOf(copy) == LinkedCopies::GroupOf(r.left));
+    CHECK(copy.Get<MeshRendererComponent>().mesh == r.left.Get<MeshRendererComponent>().mesh);
+    CHECK(r.ctx.editsPending);
+
+    // Ctrl+D of it: a plain copy
+    r.Hold(ImGuiMod_Ctrl, true);
+    r.IO().AddKeyEvent(ImGuiKey_D, true); r.Draw(); r.IO().AddKeyEvent(ImGuiKey_D, false); r.Draw();
+    r.Hold(ImGuiMod_Ctrl, false);
+    CHECK(r.scene.EntityCount() == before + 2 && LinkedCopies::GroupOf(r.ctx.selection.Get()).IsNull());
+
+    // the Inspector of the linked copy: the row, and Unlink
+    r.ctx.selection.Set(copy);
+    InspectorPanel inspector;
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(100, 100));
+        ImGui::SetNextWindowSize(ImVec2(420, 600));
+        inspector.OnImGui(r.ctx, &open);
+    };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(ClickItem(draw, "Inspector", "Unlink"));
+    CHECK(LinkedCopies::GroupOf(copy).IsNull() && LinkedCopies::GroupOf(r.left).IsNull());     // two made one group: both are their own now
+    for (int i = 0; i < 2; ++i) Frame(draw);
+}
+
 // Modes: Shift+2 enters Landscape; its number keys pick the tools of the tab, Ctrl + wheel sizes the brush, and a left drag over the
 // selected terrain sculpts it instead of selecting, as one undo step, while
 // the world systems are told the ground is being reshaped. Shift+3: Foliage paints two ticked types in one stroke. Esc, Q W E R, T,
@@ -3100,6 +3142,7 @@ int main()
         { "measure: points, snapping, keys, grid, size",     TestMeasureTool },
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
         { "viewport: drop to ground and moving on surfaces", TestViewportDropAndMoveOnSurfaces },
+        { "viewport: Shift+D linked copy, the Inspector's link row", TestViewportShiftDAndTheInspectorLinkRow },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },

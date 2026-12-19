@@ -4,6 +4,7 @@
 #include "scene/water/TerrainWater.h"
 #include "assets/AssetNames.h"
 #include "scene/ComponentRegistry.h"
+#include "scene/LinkedCopies.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "TransformEditing.h"
@@ -150,6 +151,86 @@ namespace DXEngine
                 if (copy.IsValid()) copies.push_back(copy);
             }
             return copies;
+        }
+
+        namespace
+        {
+            // the original and its copy, walked together: their children were made in the same order
+            void LinkSubtrees(Scene& scene, Entity original, Entity copy)
+            {
+                LinkedCopies::Link(scene, original, copy);
+                const std::vector<Entity> from = scene.GetChildren(original), to = scene.GetChildren(copy);
+                for (size_t i = 0; i < from.size() && i < to.size(); ++i) LinkSubtrees(scene, from[i], to[i]);
+            }
+
+            void Subtree(Scene& scene, Entity e, std::vector<Entity>& out)
+            {
+                out.push_back(e);
+                for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) Subtree(scene, c, out);
+            }
+        }
+
+        bool CanDuplicateLinked(Scene& scene, Entity entity)
+        {
+            return CanDuplicate(scene, entity) && LinkedCopies::CanLink(scene, entity);
+        }
+
+        bool CanDuplicateLinkedAny(Scene& scene, const std::vector<Entity>& entities)
+        {
+            for (Entity e : Roots(scene, entities))
+                if (CanDuplicateLinked(scene, e)) return true;
+            return false;
+        }
+
+        Entity DuplicateLinked(Scene& scene, Entity entity)
+        {
+            if (!CanDuplicateLinked(scene, entity)) return Entity();
+            Entity copy = Duplicate(scene, entity);
+            if (copy.IsValid()) LinkSubtrees(scene, entity, copy);
+            return copy;
+        }
+
+        std::vector<Entity> DuplicateLinkedEntities(Scene& scene, const std::vector<Entity>& entities)
+        {
+            std::vector<Entity> copies;
+            for (Entity e : Roots(scene, entities))
+            {
+                Entity copy = DuplicateLinked(scene, e);
+                if (copy.IsValid()) copies.push_back(copy);
+            }
+            return copies;
+        }
+
+        size_t UnlinkEntities(Scene& scene, const std::vector<Entity>& entities)
+        {
+            std::vector<Entity> all;
+            for (Entity e : Roots(scene, entities)) Subtree(scene, e, all);
+            size_t unlinked = 0;
+            for (Entity e : all)
+                if (LinkedCopies::Unlink(scene, e)) ++unlinked;
+            return unlinked;
+        }
+
+        std::vector<Entity> LinkedEntities(Scene& scene, const std::vector<Entity>& entities)
+        {
+            std::vector<Entity> out;
+            for (Entity e : entities)
+            {
+                if (!e.IsValid() || e.GetScene() != &scene) continue;
+                const std::vector<Entity> members = LinkedCopies::Members(scene, LinkedCopies::GroupOf(e));
+                for (Entity m : members.empty() ? std::vector<Entity>{ e } : members)
+                    if (std::find(out.begin(), out.end(), m) == out.end()) out.push_back(m);
+            }
+            return out;
+        }
+
+        bool AnyLinked(Scene& scene, const std::vector<Entity>& entities)
+        {
+            std::vector<Entity> all;
+            for (Entity e : Roots(scene, entities)) Subtree(scene, e, all);
+            for (Entity e : all)
+                if (e.Has<LinkComponent>()) return true;
+            return false;
         }
 
         size_t ReparentEntities(Scene& scene, const std::vector<Entity>& entities, Entity newParent)

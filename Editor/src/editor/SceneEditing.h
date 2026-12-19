@@ -38,6 +38,22 @@ namespace DXEngine
         bool CanDuplicateAny(Scene& scene, const std::vector<Entity>& entities);
         // The copies, one per root that can be duplicated (see CanDuplicate), in the order of the roots.
         std::vector<Entity> DuplicateEntities(Scene& scene, const std::vector<Entity>& entities);
+
+        // ---- linked copies (Shift+D; scene/LinkedCopies.h): one object in several places, sharing its mesh, materials, rock ...
+        // Whether a linked duplicate of the entity can be made: Duplicate could, and nothing in it is one of a kind (a terrain, water).
+        bool CanDuplicateLinked(Scene& scene, Entity entity);
+        bool CanDuplicateLinkedAny(Scene& scene, const std::vector<Entity>& entities);
+        // Duplicate, and every entity of the copy is linked to its counterpart in the original (the root to the root, a wheel to its
+        // wheel). Returns the new root, or an invalid Entity when CanDuplicateLinked is false.
+        Entity DuplicateLinked(Scene& scene, Entity entity);
+        // The linked copies, one per root that can be linked, in the order of the roots.
+        std::vector<Entity> DuplicateLinkedEntities(Scene& scene, const std::vector<Entity>& entities);
+        // Makes the roots of the list and everything below them their own again (LinkedCopies::Unlink). Returns how many were linked.
+        size_t UnlinkEntities(Scene& scene, const std::vector<Entity>& entities);
+        // Every linked copy of what is in the list (themselves included; one that is not linked stays as it is): "Select linked".
+        std::vector<Entity> LinkedEntities(Scene& scene, const std::vector<Entity>& entities);
+        // Whether anything in the list (or below it) is a linked copy.
+        bool AnyLinked(Scene& scene, const std::vector<Entity>& entities);
         // Reparents every root of the list under 'newParent' (invalid = roots) without moving it in the world. A root that would end
         // up below itself is left where it is. Returns how many were reparented.
         size_t ReparentEntities(Scene& scene, const std::vector<Entity>& entities, Entity newParent);

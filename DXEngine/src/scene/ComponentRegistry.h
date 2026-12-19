@@ -63,6 +63,12 @@ namespace DXEngine
         // primary). It may read the other components of either entity. Called only when 'from' has the component.
         std::function<void(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)> copy;
 
+        // Linked copies (scene/LinkedCopies.h): makes the component of 'to' the same as the one of 'from', SHARING what it holds (one
+        // mesh, the same material overrides), so the copies are one object in several places. Register sets the plain value copy;
+        // a type replaces it to keep what belongs to each copy (its runtime, a camera's being the primary one), or sets it null when
+        // every copy keeps its own component (an animation's playback). Called only when 'from' has the component; 'to' may not.
+        std::function<void(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)> share;
+
         // Saving: writes the component into the entity's JSON object, normally under 'key' (or nothing, with a warning in the
         // context, when it cannot be written). Called only when the entity has the component. Null = not saved.
         std::function<void(ComponentSaveContext& ctx, Entity entity, Json::Value& out)> save;
@@ -98,6 +104,7 @@ namespace DXEngine
             type.has    = [](const Scene& scene, entt::entity e) { return HasIn<T>(scene, e); };
             type.remove = [](Scene& scene, entt::entity e) { RemoveFrom<T>(scene, e); };
             type.copy   = [](Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to) { CopyValue<T>(fromScene, from, toScene, to); };
+            type.share  = type.copy;
             return Add(std::move(type));
         }
 

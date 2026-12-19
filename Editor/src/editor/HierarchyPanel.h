@@ -46,6 +46,8 @@ namespace DXEngine
         // the loop would invalidate the rows being walked.
         bool   m_PendingDelete = false;                // delete / duplicate: the selection
         bool   m_PendingDuplicate = false;
+        bool   m_PendingDuplicateLinked = false;       // Shift+D: linked copies
+        bool   m_PendingUnlink = false;
         std::vector<Entity> m_PendingMove;             // what a drag carried (a selected row carries the whole selection) ...
         Entity m_PendingMoveParent;                    // ... under which parent it goes (invalid = the top level) ...
         Entity m_PendingMoveBefore;                    // ... and before which of its children (invalid = last)

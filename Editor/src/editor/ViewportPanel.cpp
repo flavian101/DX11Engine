@@ -607,6 +607,18 @@ namespace DXEngine
             SceneEditing::DestroyEntities(*ctx.scene, ctx.selection.All(), ctx.device);
             ctx.MarkEdited();
         }
+        else if (ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)
+                 && SceneEditing::CanDuplicateLinkedAny(*ctx.scene, ctx.selection.All()))
+        {
+            // Shift+D: linked copies (one object in several places); as Blender, the copy is where the original is, ready to be moved
+            ctx.MarkEdited();
+            const std::vector<Entity> copies = SceneEditing::DuplicateLinkedEntities(*ctx.scene, ctx.selection.All());
+            if (!copies.empty())
+            {
+                ctx.selection.SetMany(copies);
+                ctx.revealSelection = true;
+            }
+        }
         else if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && SceneEditing::CanDuplicateAny(*ctx.scene, ctx.selection.All()))
         {
             ctx.MarkEdited();

@@ -915,7 +915,23 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
       not affected.
     * Picking now reports where it hit and the surface's normal (`PickResult::point`, `normal`). A filter lets the ray pass
       through the objects being placed.
-  * Tests: `placement_tests`, `picking_tests` "a hit's point and normal", `editor_ui_tests` "drop to ground and moving on surfaces",
+  * *Linked copies* (`LinkedCopies`, `LinkComponent`; Shift+D, Edit and Hierarchy menus):
+    * Shift+D makes a copy that is the same object in another place, like Blender's linked duplicate. Linked copies share the mesh,
+      the materials (overrides included), a rock's shape and sculpt, and every other component, including ones added or removed.
+    * Each copy keeps its own transform, name, place in the hierarchy, lock and hide marks, whether its mesh is shown, an
+      animation's playback, and the runtime of a particle emitter, spring arm, character or mover. A camera keeps whether it is
+      the primary one.
+    * A model's pieces are linked one to one: a wheel to its own wheel.
+    * When an edit ends (`Editor::CommitEdits`), what is selected passes its shared parts to its group, in the same undo step.
+      Each component type says what it shares through `ComponentType::share`.
+    * Ctrl+D of a linked copy makes an object of its own. **Unlink** (Inspector, Hierarchy, Edit) gives it material overrides of
+      its own, and a group left with one member stops being a group. **Select linked** selects the whole group.
+    * The Inspector shows "Linked: one object in N places", and the Hierarchy marks linked rows with two chain links.
+    * The group id is saved ("link"). A material override shared by the group is written once, so it is still shared after loading.
+    * A terrain, its foliage, water and the sky cannot be linked.
+    * *Limit:* the other copies follow when the edit ends, not during a drag, and only edits to what is selected reach the group.
+  * Tests: `linked_copies_tests`, `editor_ui_tests` "Shift+D linked copy, the Inspector's link row",
+    `placement_tests`, `picking_tests` "a hit's point and normal", `editor_ui_tests` "drop to ground and moving on surfaces",
     `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
     on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),
     `editor_ui_tests` "measure: points, snapping, keys, grid, size".

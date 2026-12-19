@@ -4,6 +4,7 @@
 #include "EditorTheme.h"
 #include "SceneEditing.h"
 #include "scene/EditorFlags.h"
+#include "scene/LinkedCopies.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"      // RenderTextClipped
@@ -238,6 +239,9 @@ namespace DXEngine
             }
             if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && SceneEditing::CanDuplicateAny(scene, ctx.selection.All()))
                 m_PendingDuplicate = true;
+            if (ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)
+                && SceneEditing::CanDuplicateLinkedAny(scene, ctx.selection.All()))
+                m_PendingDuplicateLinked = true;
         }
 
         ImGui::End();
@@ -337,11 +341,23 @@ namespace DXEngine
             ImGui::PushStyleColor(ImGuiCol_Text, dim ? pal.textDim : pal.text);
             ImGui::RenderTextClipped(textMin, textMax, name, nullptr, nullptr, ImVec2(0.0f, 0.5f));
             ImGui::PopStyleColor();
+            float after = textMin.x + ImGui::CalcTextSize(name).x + ImGui::GetStyle().ItemSpacing.x;
+            if (e.Has<LinkComponent>())                                    // a linked copy (Shift+D): two links of a chain
+            {
+                const float r = rowH * 0.13f, cy = mainPos.y + rowH * 0.5f;
+                if (after + r * 5.0f < textMax.x)
+                {
+                    const ImU32 c = ImGui::ColorConvertFloat4ToU32(pal.accent);
+                    dl->AddCircle(ImVec2(after + r * 1.2f, cy), r, c, 12, 1.5f);
+                    dl->AddCircle(ImVec2(after + r * 2.6f, cy), r, c, 12, 1.5f);
+                }
+                after += r * 4.0f + ImGui::GetStyle().ItemSpacing.x;
+            }
             if (row.hasChildren && !row.expanded && !m_Model.IsFiltering())
             {
                 char count[16];
                 snprintf(count, sizeof(count), "%d", row.children);
-                const float at = textMin.x + ImGui::CalcTextSize(name).x + ImGui::GetStyle().ItemSpacing.x;
+                const float at = after;
                 if (at + ImGui::CalcTextSize(count).x < textMax.x)
                     dl->AddText(ImVec2(at, mainPos.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), ImGui::ColorConvertFloat4ToU32(ImVec4(pal.textDim.x, pal.textDim.y, pal.textDim.z, 0.75f)), count);
             }
@@ -498,6 +514,21 @@ namespace DXEngine
             m_PendingDuplicate = true;
         if (!canDuplicate && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("The sky cannot be duplicated: there is one");
+        const bool canLink = SceneEditing::CanDuplicateLinkedAny(scene, chosen);
+        if (ImGui::MenuItem("Duplicate linked", "Shift+D", false, canLink))
+            m_PendingDuplicateLinked = true;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(canLink ? "A linked copy: the same object in another place. Change the mesh, the materials or the rock of\n"
+                                        "one and every linked copy changes too; where each one is stays its own"
+                                      : "A terrain, water and the sky cannot be linked");
+        if (SceneEditing::AnyLinked(scene, chosen))
+        {
+            if (ImGui::MenuItem("Select linked"))
+                ctx.selection.SetMany(SceneEditing::LinkedEntities(scene, chosen));
+            if (ImGui::MenuItem("Unlink"))
+                m_PendingUnlink = true;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Make it an object of its own: changing it no longer changes its linked copies");
+        }
         const bool anyBelowAParent = std::any_of(chosen.begin(), chosen.end(), [&](const Entity& c) { return scene.GetParent(c).IsValid(); });
         if (ImGui::MenuItem("Unparent", nullptr, false, anyBelowAParent))
             Move(chosen, Entity(), Entity());
@@ -551,7 +582,7 @@ namespace DXEngine
     {
         Scene& scene = *ctx.scene;
 
-        if (m_PendingDuplicate || m_PendingDelete)
+        if (m_PendingDuplicate || m_PendingDuplicateLinked || m_PendingDelete || m_PendingUnlink)
             ctx.MarkEdited();
 
         if (m_HasPendingMove)
@@ -563,9 +594,12 @@ namespace DXEngine
                 if (m_PendingMoveParent.IsValid()) m_Model.SetExpanded(m_PendingMoveParent, true);       // show where it went
             }
         }
-        if (m_PendingDuplicate)
+        if (m_PendingUnlink)
+            SceneEditing::UnlinkEntities(scene, ctx.selection.All());
+        if (m_PendingDuplicate || m_PendingDuplicateLinked)
         {
-            const std::vector<Entity> copies = SceneEditing::DuplicateEntities(scene, ctx.selection.All());
+            const std::vector<Entity> copies = m_PendingDuplicateLinked ? SceneEditing::DuplicateLinkedEntities(scene, ctx.selection.All())
+                                                                        : SceneEditing::DuplicateEntities(scene, ctx.selection.All());
             if (!copies.empty())
             {
                 ctx.selection.SetMany(copies);                             // the copies are what is selected now
@@ -576,7 +610,7 @@ namespace DXEngine
         if (m_PendingDelete)
             SceneEditing::DestroyEntities(scene, ctx.selection.All(), ctx.device);     // their descendants go with them; the selection reads as empty by itself
 
-        m_PendingDelete = m_PendingDuplicate = false;
+        m_PendingDelete = m_PendingDuplicate = m_PendingDuplicateLinked = m_PendingUnlink = false;
         m_PendingMove.clear();
         m_PendingMoveParent = m_PendingMoveBefore = Entity();
     }

@@ -26,6 +26,7 @@
 #include "camera/Camera.h"
 #include "input/Input.h"
 #include <chrono>
+#include "scene/LinkedCopies.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 
@@ -331,6 +332,8 @@ namespace DXEngine
     {
         if (!m_Ctx.scene || !m_Ctx.editsPending) return;
         m_Ctx.editsPending = false;
+        // what was edited is what is selected: its linked copies take the change (one object in several places), in the same step
+        LinkedCopies::SyncFrom(*m_Ctx.scene, m_Ctx.selection.All());
         WorldSystems::Settle(*m_Ctx.scene, m_Ctx.device);         // rivers whose course changed dig again: part of this step
         if (!m_History.IsActive()) { StartHistory(); return; }      // refused earlier: the scene may be writable now
 
@@ -873,6 +876,24 @@ namespace DXEngine
             {
                 const std::vector<Entity> copies = SceneEditing::DuplicateEntities(*scene, m_Ctx.selection.All());
                 if (!copies.empty()) { m_Ctx.selection.SetMany(copies); m_Ctx.revealSelection = true; }
+                m_Ctx.MarkEdited();
+            }
+            if (ImGui::MenuItem("Duplicate linked", "Shift+D", false, hasSelection && scene && SceneEditing::CanDuplicateLinkedAny(*scene, m_Ctx.selection.All())))
+            {
+                m_Ctx.MarkEdited();
+                const std::vector<Entity> copies = SceneEditing::DuplicateLinkedEntities(*scene, m_Ctx.selection.All());
+                if (!copies.empty()) { m_Ctx.selection.SetMany(copies); m_Ctx.revealSelection = true; }
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("A linked copy: the same object in another place. Change the mesh, the materials or the rock of\n"
+                                  "one and every linked copy changes too; where each one is stays its own.\n"
+                                  "A terrain, water and the sky cannot be linked.");
+            const bool linked = hasSelection && scene && SceneEditing::AnyLinked(*scene, m_Ctx.selection.All());
+            if (ImGui::MenuItem("Select linked", nullptr, false, linked))
+                m_Ctx.selection.SetMany(SceneEditing::LinkedEntities(*scene, m_Ctx.selection.All()));
+            if (ImGui::MenuItem("Unlink", nullptr, false, linked))
+            {
+                SceneEditing::UnlinkEntities(*scene, m_Ctx.selection.All());
                 m_Ctx.MarkEdited();
             }
             if (ImGui::MenuItem("Delete", "Del", false, hasSelection && scene))

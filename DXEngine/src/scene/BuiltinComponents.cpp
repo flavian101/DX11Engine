@@ -13,6 +13,7 @@
 #include "ComponentSerialization.h"
 #include "ParticleSerialization.h"
 #include "Scene.h"
+#include "LinkedCopies.h"
 #include "assets/model/ModelAsset.h"
 #include "renderer/Core/ColorTemperature.h"
 #include "resources/material/Material.h"
@@ -479,6 +480,47 @@ namespace DXEngine
         }
 
         // A copied camera is not primary: two primaries would leave which one the game looks through to creation order.
+        // ---- linked copies (LinkedCopies): the same settings, but what runs belongs to each copy
+        template<typename T>
+        void ShareKeepingRuntime(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            T value = fromScene.Registry().get<T>(from);
+            if (const T* own = toScene.Registry().try_get<T>(to)) value.runtime = own->runtime;
+            else                                                   value.runtime = {};
+            toScene.Registry().emplace_or_replace<T>(to, std::move(value));
+        }
+
+        // one primary camera: a linked copy keeps whether it is the one
+        void ShareCamera(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            CameraComponent c = fromScene.Registry().get<CameraComponent>(from);
+            const CameraComponent* own = toScene.Registry().try_get<CameraComponent>(to);
+            c.primary = own && own->primary;
+            toScene.Registry().emplace_or_replace<CameraComponent>(to, c);
+        }
+
+        // the same mesh and the same materials (the overrides too: the copies are one object); shown or not is each copy's own
+        void ShareMeshRenderer(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            MeshRendererComponent r = fromScene.Registry().get<MeshRendererComponent>(from);
+            if (const MeshRendererComponent* own = toScene.Registry().try_get<MeshRendererComponent>(to)) r.visible = own->visible;
+            toScene.Registry().emplace_or_replace<MeshRendererComponent>(to, std::move(r));
+        }
+
+        // "link": "<group>" (LinkedCopies)
+        void SaveLink(ComponentSaveContext&, Entity e, Value& o)
+        {
+            o.Set("link", e.Get<LinkComponent>().group.ToString());
+        }
+
+        void LoadLink(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j.Has("link")) return;
+            Uuid group;
+            if (j["link"].IsString() && Uuid::Parse(j["link"].AsString(), group) && !group.IsNull()) e.Add<LinkComponent>(LinkComponent{ group });
+            else ctx.Warn(ctx.who + ": \"link\" is not a group id; it is not a linked copy");
+        }
+
         void CopyCamera(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             CameraComponent c = fromScene.Registry().get<CameraComponent>(from);
@@ -936,25 +978,29 @@ namespace DXEngine
         t->save = SaveLight; t->load = LoadLight;
 
         t = &registry.Register<ParticleEmitterComponent>("Particle emitter", "particles");
-        t->save = SaveParticles; t->load = LoadParticles;
+        t->save = SaveParticles; t->load = LoadParticles; t->share = ShareKeepingRuntime<ParticleEmitterComponent>;
 
         t = &registry.Register<CameraComponent>("Camera", "camera");
-        t->save = SaveCamera; t->load = LoadCamera; t->copy = CopyCamera;
+        t->save = SaveCamera; t->load = LoadCamera; t->copy = CopyCamera; t->share = ShareCamera;
 
         t = &registry.Register<SpringArmComponent>("Spring arm", "springArm");
-        t->save = SaveSpringArm; t->load = LoadSpringArm; t->copy = CopySpringArm;
+        t->save = SaveSpringArm; t->load = LoadSpringArm; t->copy = CopySpringArm; t->share = ShareKeepingRuntime<SpringArmComponent>;
 
         t = &registry.Register<EditorFlagsComponent>("Editor flags", "editor", EditorOnly | NotDuplicated);
         t->save = SaveEditorFlags; t->load = LoadEditorFlags;
 
+        // which linked copies are one object (LinkedCopies). Duplicate leaves it behind: a plain copy is an object of its own.
+        t = &registry.Register<LinkComponent>("Link", "link", NotDuplicated);
+        t->save = SaveLink; t->load = LoadLink; t->share = nullptr;
+
         t = &registry.Register<CharacterControllerComponent>("Character controller", "character");
-        t->save = SaveCharacter; t->load = LoadCharacter;
+        t->save = SaveCharacter; t->load = LoadCharacter; t->share = ShareKeepingRuntime<CharacterControllerComponent>;
 
         t = &registry.Register<RotatorComponent>("Rotator", "rotator");
         t->save = SaveRotator; t->load = LoadRotator;
 
         t = &registry.Register<MoverComponent>("Mover", "mover");
-        t->save = SaveMover; t->load = LoadMover;
+        t->save = SaveMover; t->load = LoadMover; t->share = ShareKeepingRuntime<MoverComponent>;
 
         RegisterTag<SkyboxComponent>(registry, "Skybox", "skybox", NotDuplicated);     // there is one sky
         RegisterTag<SkinnedMeshComponent>(registry, "Skinned mesh", "skinned", None);
@@ -981,9 +1027,9 @@ namespace DXEngine
         t->save = SaveRock; t->load = LoadRock;
 
         t = &registry.Register<MeshRendererComponent>("Mesh renderer", "meshRenderer");
-        t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer;
+        t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer; t->share = ShareMeshRenderer;
 
         t = &registry.Register<AnimatorComponent>("Animator", "animator");
-        t->save = SaveAnimator; t->load = LoadAnimator;
+        t->save = SaveAnimator; t->load = LoadAnimator; t->share = nullptr;      // each linked copy plays on its own
     }
 }
