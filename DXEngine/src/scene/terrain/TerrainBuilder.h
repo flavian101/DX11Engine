@@ -60,9 +60,10 @@ namespace DXEngine
         // be built: no heightmap named, a file that cannot be read or decoded, a picture smaller than 2 x 2.
         // 'splat' (optional) receives the texture layers painted on a Source::Data ground (a copy of its own, null when there are none); it is
         // always null for the other sources.
-        // 'foliage' (optional) receives what was scattered on it, in the same way.
+        // 'foliage' (optional) receives what was scattered on it, and 'mix' (optional) its biome mix (TerrainBlend), in the same way.
         std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
-                                                      std::shared_ptr<Splatmap>* splat = nullptr, std::shared_ptr<FoliageMap>* foliage = nullptr);
+                                                      std::shared_ptr<Splatmap>* splat = nullptr, std::shared_ptr<FoliageMap>* foliage = nullptr,
+                                                      std::shared_ptr<Splatmap>* mix = nullptr);
 
         // The ground, and its painted texture layers with the two images they are drawn from (see TerrainBuild). 'device' may be null
         // (no images: what tests use). 'previous' (optional) are terrains that are about to be replaced (undo, the end of a play session):

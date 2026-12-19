@@ -26,6 +26,7 @@ namespace DXEngine
         RHI::ITexture* splat0 = nullptr;        // SRV_DisplaceSplat0
         RHI::ITexture* splat1 = nullptr;        // SRV_DisplaceSplat1
         RHI::ITexture* layers = nullptr;        // SRV_DisplaceLayers
+        RHI::ITexture* mix = nullptr;           // SRV_TerrainMix (both stages): the biome mix; null = the terrain's own biome everywhere
         TerrainPatchConstants constants;        // b11
     };
 

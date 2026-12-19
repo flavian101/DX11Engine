@@ -110,11 +110,39 @@ namespace DXEngine::TerrainLayerArrays
         }
     }
 
+    std::array<SliceRange, 4> Ranges(const TerrainComponent& terrain)
+    {
+        std::array<SliceRange, 4> ranges{};
+        uint32_t next = 0;
+        const auto place = [&](uint32_t set, const std::vector<TerrainLayer>& layers)
+        {
+            if (!std::any_of(layers.begin(), layers.end(), AnyImage)) return;
+            ranges[set] = SliceRange{ next, static_cast<uint32_t>(std::min<size_t>(layers.size(), TerrainLayers::kMaxLayers)) };
+            next += ranges[set].count;
+        };
+        place(0, terrain.layers);
+        for (size_t s = 0; s < terrain.blends.size() && s < TerrainBlend::kMaxSets; ++s) place(static_cast<uint32_t>(s + 1), terrain.blends[s].layers);
+        return ranges;
+    }
+
+    std::vector<TerrainLayer> AllLayers(const TerrainComponent& terrain)
+    {
+        const std::array<SliceRange, 4> ranges = Ranges(terrain);
+        std::vector<TerrainLayer> all;
+        for (uint32_t s = 0; s < ranges.size(); ++s)
+        {
+            if (ranges[s].count == 0) continue;
+            const std::vector<TerrainLayer>& layers = s == 0 ? terrain.layers : terrain.blends[s - 1].layers;
+            all.insert(all.end(), layers.begin(), layers.begin() + ranges[s].count);
+        }
+        return all;
+    }
+
     Slices Prepare(const std::vector<TerrainLayer>& layers, uint32_t maxSize, const Reader& read)
     {
         Slices out;
         if (layers.empty() || !std::any_of(layers.begin(), layers.end(), AnyImage)) return out;
-        out.count = static_cast<uint32_t>(std::min<size_t>(layers.size(), 8));
+        out.count = static_cast<uint32_t>(std::min<size_t>(layers.size(), kMaxSlices));
         out.size = SliceSize(layers, maxSize);
 
         std::vector<Slice> slices(out.count);
@@ -188,10 +216,11 @@ namespace DXEngine::TerrainLayerArrays
 
     void Bind(TerrainComponent& terrain, Material& material, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
-        const std::string key = KeyOf(terrain.layers, kDefaultSize);
+        const std::vector<TerrainLayer> all = AllLayers(terrain);
+        const std::string key = KeyOf(all, kDefaultSize);
         if (key != terrain.layerArraysKey)
         {
-            terrain.layerArrays = Get(terrain.layers, device, kDefaultSize);
+            terrain.layerArrays = Get(all, device, kDefaultSize);
             terrain.layerArraysKey = key;            // also when it failed: tried again when the layers change, not every frame
         }
         const TerrainLayerArraySet* set = terrain.layerArrays.get();
@@ -199,8 +228,11 @@ namespace DXEngine::TerrainLayerArrays
         if (material.GetTexture(TextureSlot::TerrainLayerColor) != color) material.SetTexture(TextureSlot::TerrainLayerColor, color);
         if (material.GetTexture(TextureSlot::TerrainLayerSurface) != surface) material.SetTexture(TextureSlot::TerrainLayerSurface, surface);
 
-        const DirectX::XMFLOAT4 info{ terrain.heightBlend, set ? static_cast<float>(set->colorMask) : 0.0f,
-                                      set ? static_cast<float>(set->surfaceMask) : 0.0f, set ? static_cast<float>(set->slices) : 0.0f };
+        // the material carries the terrain's OWN layers' part (the other biomes' is in the terrain's draw: SceneExtraction)
+        const uint32_t own = set ? Ranges(terrain)[0].count : 0;
+        const uint32_t ownBits = (1u << own) - 1u;
+        const DirectX::XMFLOAT4 info{ terrain.heightBlend, set ? static_cast<float>(set->colorMask & ownBits) : 0.0f,
+                                      set ? static_cast<float>(set->surfaceMask & ownBits) : 0.0f, static_cast<float>(own) };
         const DirectX::XMFLOAT4& shown = material.GetProperties().terrainLayers;
         if (shown.x != info.x || shown.y != info.y || shown.z != info.z || shown.w != info.w) material.SetTerrainLayers(info);
     }

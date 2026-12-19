@@ -86,6 +86,9 @@ namespace DXEngine
         std::string                   error;
         // What was scattered on the ground (null when nothing was).
         std::shared_ptr<FoliageMap>   foliage;
+        // The biome mix (TerrainBlend; Source::Data only, null when it is all the own biome) and, with a device, its image.
+        std::shared_ptr<Splatmap>     mix;
+        std::shared_ptr<RHI::ITexture> mixTexture;
 
         bool ok() const { return heightfield != nullptr; }
     };

@@ -112,6 +112,28 @@ namespace DXEngine
             return std::atan(std::sqrt(dx * dx + dz * dz)) * (180.0f / 3.14159265f);
         }
 
+        std::array<float, 8> WeightsAt(const Heightfield& ground, const TerrainLayerRules& rules, uint32_t column, uint32_t row, const RulePlace& place)
+        {
+            const float slope = SlopeDegrees(ground, column, row);
+            const float height = ground.At(column, row);
+
+            std::array<float, Splatmap::kLayers> weights{};
+            weights[0] = 1.0f;
+            for (uint32_t layer = 1; layer < Splatmap::kLayers; ++layer)
+            {
+                const TerrainLayerRule& rule = rules[layer];
+                if (!rule.enabled) continue;
+                // in the world: a terrain beside this one carries the same pattern on
+                const float noise = rule.ragged > 0.0f && NearAnEdge(rule, slope, height)
+                                  ? Ragged(place.x + ground.SampleX(column), place.z + ground.SampleZ(row), rule.raggedSize, layer) : 0.0f;
+                const float cover = Coverage(rule, slope, height, noise);
+                if (cover <= 0.0f) continue;
+                for (float& w : weights) w *= 1.0f - cover;
+                weights[layer] += cover;
+            }
+            return weights;
+        }
+
         SampleRect Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like, const SampleRect* region,
                         const RulePlace& place)
         {
@@ -120,26 +142,8 @@ namespace DXEngine
 
             const auto at = [&](uint32_t column, uint32_t row)
                 {
-                    const float slope = SlopeDegrees(ground, column, row);
-                    const float height = ground.At(column, row);
-
-                    std::array<float, Splatmap::kLayers> weights{};
-                    weights[0] = 1.0f;
-                    bool claimed = false;
-                    for (uint32_t layer = 1; layer < Splatmap::kLayers; ++layer)
-                    {
-                        const TerrainLayerRule& rule = rules[layer];
-                        if (!rule.enabled) continue;
-                        // in the world: a terrain beside this one carries the same pattern on
-                        const float noise = rule.ragged > 0.0f && NearAnEdge(rule, slope, height)
-                                          ? Ragged(place.x + ground.SampleX(column), place.z + ground.SampleZ(row), rule.raggedSize, layer) : 0.0f;
-                        const float cover = Coverage(rule, slope, height, noise);
-                        if (cover <= 0.0f) continue;
-                        for (float& w : weights) w *= 1.0f - cover;
-                        weights[layer] += cover;
-                        claimed = true;
-                    }
-                    return claimed ? Splatmap::FromFloats(weights) : Splatmap::Single(0);
+                    const std::array<float, Splatmap::kLayers> weights = WeightsAt(ground, rules, column, row, place);
+                    return weights[0] >= 1.0f ? Splatmap::Single(0) : Splatmap::FromFloats(weights);
                 };
 
             // tile by tile, on every core: no two threads touch the same tile

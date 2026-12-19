@@ -239,11 +239,12 @@ namespace DXEngine::TerrainBuilder
     }
 
     std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
-                                                  std::shared_ptr<Splatmap>* splat, std::shared_ptr<FoliageMap>* foliage)
+                                                  std::shared_ptr<Splatmap>* splat, std::shared_ptr<FoliageMap>* foliage, std::shared_ptr<Splatmap>* mix)
     {
         settings.Sanitize();
         if (splat) splat->reset();
         if (foliage) foliage->reset();
+        if (mix) mix->reset();
 
         if (settings.source == TerrainSettings::Source::Noise)
         {
@@ -262,6 +263,8 @@ namespace DXEngine::TerrainBuilder
                     if (const auto layers = store.GetSplat(settings.dataId, settings.revision)) *splat = std::make_shared<Splatmap>(*layers);
                 if (foliage)
                     if (const auto plants = store.GetFoliage(settings.dataId, settings.revision)) *foliage = std::make_shared<FoliageMap>(*plants);
+                if (mix)
+                    if (const auto shares = store.GetMix(settings.dataId, settings.revision)) *mix = std::make_shared<Splatmap>(*shares);
                 return std::make_shared<Heightfield>(*kept);                         // a copy that shares every tile: cheap
             }
 
@@ -271,8 +274,9 @@ namespace DXEngine::TerrainBuilder
             if (!reader || !reader(file, bytes)) { Fail(error, "the sculpted ground '" + file + "' is not in memory and could not be read"); return nullptr; }
             TerrainFile::Loaded loaded = TerrainFile::Read(bytes);
             if (!loaded.ok()) { Fail(error, "'" + file + "': " + loaded.error); return nullptr; }
-            store.Put(settings.dataId, settings.revision, *loaded.ground, loaded.splat.get(), loaded.foliage.get());   // under the revision the scene names
+            store.Put(settings.dataId, settings.revision, *loaded.ground, loaded.splat.get(), loaded.foliage.get(), loaded.mix.get());   // under the revision the scene names
             if (foliage) *foliage = loaded.foliage;
+            if (mix) *mix = loaded.mix;
             if (splat) *splat = loaded.splat;
             return loaded.ground;
         }
@@ -300,7 +304,7 @@ namespace DXEngine::TerrainBuilder
         TerrainBuild result;
         TerrainSettings clean = settings;
         clean.Sanitize();
-        result.heightfield = BuildHeightfield(clean, reader, &result.error, &result.splat, &result.foliage);
+        result.heightfield = BuildHeightfield(clean, reader, &result.error, &result.splat, &result.foliage, &result.mix);
         if (!result.heightfield) return result;
         if (result.splat && (result.splat->Columns() != result.heightfield->Columns() || result.splat->Rows() != result.heightfield->Rows()))
             result.splat.reset();                                  // not this ground's grid: never trust it
@@ -314,6 +318,19 @@ namespace DXEngine::TerrainBuilder
                         break;
                     }
             if (!result.splatTextures[0]) TerrainSplatGpu::Upload(*result.splat, device, result.splatTextures);
+        }
+        if (result.mix && (result.mix->Columns() != result.heightfield->Columns() || result.mix->Rows() != result.heightfield->Rows()))
+            result.mix.reset();
+        if (result.mix)
+        {
+            if (previous)
+                for (const TerrainPrevious& p : *previous)
+                    if (p.built.mix && p.built.mixTexture && result.mix->SameAs(*p.built.mix))
+                    {
+                        result.mixTexture = p.built.mixTexture;
+                        break;
+                    }
+            if (!result.mixTexture) TerrainSplatGpu::UploadMix(*result.mix, device, result.mixTexture);
         }
         return result;
     }

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "scene/terrain/TerrainData.h"
+#include "scene/terrain/TerrainBlend.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -49,16 +50,17 @@ namespace DXEngine
             return name + ".terrain";
         }
 
-        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat, const FoliageMap* foliage)
+        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat, const FoliageMap* foliage, const Splatmap* mix)
         {
             if (splat && (splat->Columns() != ground.Columns() || splat->Rows() != ground.Rows())) splat = nullptr;     // not this ground's: not written
+            if (mix && (mix->Columns() != ground.Columns() || mix->Rows() != ground.Rows() || !TerrainBlend::Blends(mix))) mix = nullptr;
             const size_t samples = static_cast<size_t>(ground.Columns()) * ground.Rows();
             std::vector<uint8_t> out;
             out.reserve(kHeaderBytes + samples * 4 + (splat ? samples * Splatmap::kLayers : 0));
             PutU32(out, kMagic);
             if (foliage && foliage->Empty()) foliage = nullptr;
             const bool holes = ground.HoleCount() > 0;
-            PutU32(out, holes ? 4u : foliage ? 3u : splat ? 2u : 1u);
+            PutU32(out, mix ? 5u : holes ? 4u : foliage ? 3u : splat ? 2u : 1u);
             PutU32(out, revision);
             PutU32(out, ground.Columns());
             PutU32(out, ground.Rows());
@@ -66,12 +68,18 @@ namespace DXEngine
             for (uint32_t row = 0; row < ground.Rows(); ++row)
                 for (uint32_t column = 0; column < ground.Columns(); ++column)
                     PutF32(out, ground.At(column, row));
-            if (foliage || holes) PutU32(out, (splat ? 1u : 0u) | (holes ? 2u : 0u));
+            if (foliage || holes || mix) PutU32(out, (splat ? 1u : 0u) | (holes ? 2u : 0u) | (mix ? 4u : 0u));
             if (splat)
             {
                 std::vector<uint8_t> weights;
                 splat->CopyOut(weights);
                 out.insert(out.end(), weights.begin(), weights.end());
+            }
+            if (mix)
+            {
+                std::vector<uint8_t> shares;
+                TerrainBlend::CopyOut(*mix, shares);
+                out.insert(out.end(), shares.begin(), shares.end());
             }
             if (holes)
             {
@@ -81,8 +89,8 @@ namespace DXEngine
                 for (uint32_t row = 0; row + 1 < ground.Rows(); ++row)
                     for (uint32_t column = 0; column + 1 < ground.Columns(); ++column, ++cell)
                         if (ground.IsHole(column, row)) out[at + cell / 8] |= static_cast<uint8_t>(1u << (cell % 8));
-                if (!foliage) PutU32(out, 0u);
             }
+            if (!foliage && (holes || mix)) PutU32(out, 0u);          // (the count is always there from version 4 on)
             if (foliage)
             {
                 PutU32(out, static_cast<uint32_t>(foliage->Count()));
@@ -110,16 +118,18 @@ namespace DXEngine
             { result.error = "the terrain file has an impossible size"; return result; }
             const size_t samples = static_cast<size_t>(columns) * rows;
             const size_t heightBytes = kHeaderBytes + samples * 4;
-            bool hasSplat = version == 2, hasHoles = false;
+            bool hasSplat = version == 2, hasHoles = false, hasMix = false;
             size_t splatAt = heightBytes;
             if (version >= 3)
             {
                 if (bytes.size() < heightBytes + 4) { result.error = "the terrain file is cut short"; return result; }
                 hasSplat = (GetU32(bytes.data() + heightBytes) & 1u) != 0;
                 hasHoles = version >= 4 && (GetU32(bytes.data() + heightBytes) & 2u) != 0;
+                hasMix = version >= 5 && (GetU32(bytes.data() + heightBytes) & 4u) != 0;
                 splatAt = heightBytes + 4;
             }
-            const size_t holesAt = splatAt + (hasSplat ? samples * Splatmap::kLayers : 0);
+            const size_t mixAt = splatAt + (hasSplat ? samples * Splatmap::kLayers : 0);
+            const size_t holesAt = mixAt + (hasMix ? samples * TerrainBlend::kChannels : 0);
             const size_t foliageAt = holesAt + (hasHoles ? HoleBytes(columns, rows) : 0);
             uint32_t instances = 0;
             if (bytes.size() < foliageAt + (version >= 3 ? 4 : 0)) { result.error = "the terrain file is cut short"; return result; }
@@ -151,6 +161,12 @@ namespace DXEngine
                 auto splat = std::make_shared<Splatmap>(columns, rows, spacing);
                 splat->CopyIn(bytes.data() + splatAt);                  // every sample is brought to a valid sample (and widened to 16 bits) on the way in
                 result.splat = std::move(splat);
+            }
+            if (hasMix)
+            {
+                auto mix = std::make_shared<Splatmap>(columns, rows, spacing);
+                TerrainBlend::CopyIn(*mix, bytes.data() + mixAt);
+                if (TerrainBlend::Blends(mix.get())) result.mix = std::move(mix);
             }
             if (instances > 0)
             {
@@ -199,7 +215,8 @@ namespace DXEngine
         return it == m_Entries.end() ? 1u : it->second.highest + 1u;
     }
 
-    void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat, const FoliageMap* foliage)
+    void TerrainDataStore::Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat, const FoliageMap* foliage,
+                               const Splatmap* mix)
     {
         Entry::Version version;
         auto kept = std::make_shared<Heightfield>(ground);   // shares every tile with 'ground'; the first write to either splits them
@@ -209,6 +226,8 @@ namespace DXEngine
             version.splat = std::make_shared<const Splatmap>(*splat);
         if (foliage && !foliage->Empty())
             version.foliage = std::make_shared<const FoliageMap>(*foliage);      // shares its tiles too
+        if (mix && mix->Columns() == ground.Columns() && mix->Rows() == ground.Rows() && TerrainBlend::Blends(mix))
+            version.mix = std::make_shared<const Splatmap>(*mix);
         std::lock_guard<std::mutex> lock(m_Mutex);
         Entry& entry = m_Entries[dataId];
         entry.versions[revision] = std::move(version);
@@ -241,6 +260,15 @@ namespace DXEngine
         if (it == m_Entries.end()) return nullptr;
         const auto v = it->second.versions.find(revision);
         return v == it->second.versions.end() ? nullptr : v->second.foliage;
+    }
+
+    std::shared_ptr<const Splatmap> TerrainDataStore::GetMix(uint64_t dataId, uint32_t revision) const
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        const auto it = m_Entries.find(dataId);
+        if (it == m_Entries.end()) return nullptr;
+        const auto v = it->second.versions.find(revision);
+        return v == it->second.versions.end() ? nullptr : v->second.mix;
     }
 
     void TerrainDataStore::Forget(uint64_t dataId)

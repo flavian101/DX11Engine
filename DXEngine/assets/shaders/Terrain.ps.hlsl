@@ -1,6 +1,9 @@
 // Terrain.ps.hlsl: the surface shader of the Terrain shading model: up to 8 ground layers blended by the weights painted on the terrain, each a
 // whole surface (colour, normal, roughness, occlusion, height), then lit exactly like Lit (the SAME ShadeSurface: lights, shadows, sky lighting).
 //
+//   biomes  : the GPU terrain may blend up to 3 other biomes' layers in (TerrainBlend): the biome mix (terrainMix) says how much of each set
+//             of layers fills the painted layer roles here, and each set with a share is drawn and mixed by it. All its own biome = as before.
+//
 //   weights : two RGBA8 images (terrainSplat0 = layers 0..3, terrainSplat1 = layers 4..7), one texel per ground sample, written by the editor's
 //             paint tool (Splatmap / TerrainSplatGpu). No images bound (nothing painted yet) = layer 0 everywhere.
 //   layers  : two texture ARRAYS, one slice per layer (TerrainLayerArrays): terrainLayerColor (rgb colour, a height) and terrainLayerSurface
@@ -59,37 +62,77 @@ struct LayerMix
     float  occlusion;
 };
 
-// All layers, laid on one plane. 'p' is the position on the plane in metres ('dx', 'dy' its screen derivatives): each layer divides by its own
-// size. The painted weights say how much of each layer is here; with height blending (terrainLayers.x) the layers' height maps then decide
-// WHICH shows where the weights are mixed: the one that stands higher wins (stones out of sand), over a soft band so edges stay smooth.
+// What layer 'i' of biome 'set' is: set 0 is the terrain's own layers (the material's numbers), sets 1..3 the other biomes it blends into
+// (TerrainBlend: the terrain's draw carries their numbers, TerrainPatchBuffer).
+struct LayerParams
+{
+    float  tile;            // metres per repeat
+    float4 color;           // rgb the flat colour, a the roughness
+};
+
+LayerParams LayerOf(uint set, uint i)
+{
+    const float tiles[8] = { terrainTileA.x, terrainTileA.y, terrainTileA.z, terrainTileA.w, terrainTileB.x, terrainTileB.y, terrainTileB.z, terrainTileB.w };
+    LayerParams l;
+    l.tile = tiles[i];
+    l.color = terrainColor[i];
+#if TERRAIN_PATCH
+    if (set > 0)
+    {
+        l.tile = PatchSetTile[(set - 1) * 2 + i / 4][i % 4];
+        l.color = PatchSetColor[(set - 1) * 8 + i];
+    }
+#endif
+    return l;
+}
+
+// Biome 'set's place in the layer arrays: x its colour images, y its surface images (bit i = its layer i), z its first slice, w how many of
+// its layers have slices.
+uint4 SlicesOf(uint set)
+{
+    uint4 info = uint4((uint)terrainLayers.y, (uint)terrainLayers.z, 0u, (uint)terrainLayers.w);
+#if TERRAIN_PATCH
+    if (set > 0)
+        info = uint4((uint)PatchSetInfo[set - 1].x, (uint)PatchSetInfo[set - 1].y, (uint)PatchSetInfo[set - 1].w, (uint)PatchSetLayers[set - 1]);
+#endif
+    return info;
+}
+
+// One biome's layers, laid on one plane. 'p' is the position on the plane in metres ('dx', 'dy' its screen derivatives): each layer divides by
+// its own size. The painted weights say how much of each layer is here; with height blending (terrainLayers.x) the layers' height maps then
+// decide WHICH shows where the weights are mixed: the one that stands higher wins (stones out of sand), over a soft band so edges stay smooth.
 // A layer with no weight here is not sampled at all.
-LayerMix SampleLayers(float2 p, float2 dx, float2 dy, float4 wA, float4 wB)
+LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float4 wB)
 {
     const float weights[8] = { wA.x, wA.y, wA.z, wA.w, wB.x, wB.y, wB.z, wB.w };
-    const float tiles[8] = { terrainTileA.x, terrainTileA.y, terrainTileA.z, terrainTileA.w, terrainTileB.x, terrainTileB.y, terrainTileB.z, terrainTileB.w };
-    const uint colorMask = (uint)terrainLayers.y, surfaceMask = (uint)terrainLayers.z, slices = (uint)terrainLayers.w;
+    const uint4 slices = SlicesOf(set);
+    const uint colorMask = slices.x, surfaceMask = slices.y, first = slices.z, count = slices.w;
 
     float4 colorHeight[8];          // rgb the colour, a the height
     float4 surface[8];              // rg the normal's x and y (0..1), b roughness, a occlusion
+    float  roughness[8];
     float  blended[8];
     float  highest = -1.0;
     [unroll] for (uint i = 0; i < 8; ++i)
     {
         colorHeight[i] = float4(0.0, 0.0, 0.0, 0.5);
         surface[i] = float4(0.5, 0.5, 1.0, 1.0);
+        roughness[i] = 1.0;
         blended[i] = 0.0;
         [branch] if (weights[i] > 0.001)
         {
-            const float tile = max(tiles[i], 0.1);
+            const LayerParams l = LayerOf(set, i);
+            roughness[i] = l.color.a;
+            const float tile = max(l.tile, 0.1);
             const float2 uv = p / tile, gx = dx / tile, gy = dy / tile;
-            const bool inArrays = i < slices;
+            const bool inArrays = i < count;
 #if HAS_TERRAIN_LAYER_ARRAYS
-            if (inArrays) colorHeight[i] = terrainLayerColor.SampleGrad(standardSampler, float3(uv, i), gx, gy);
+            if (inArrays) colorHeight[i] = terrainLayerColor.SampleGrad(standardSampler, float3(uv, first + i), gx, gy);
 #endif
             if (!inArrays || ((colorMask >> i) & 1u) == 0u)
-                colorHeight[i].rgb = Mottled(terrainColor[i].rgb, uv, gx, gy);     // no image: the flat colour, mottled
+                colorHeight[i].rgb = Mottled(l.color.rgb, uv, gx, gy);          // no image: the flat colour, mottled
 #if HAS_TERRAIN_LAYER_SURFACE
-            if (inArrays && ((surfaceMask >> i) & 1u) != 0u) surface[i] = terrainLayerSurface.SampleGrad(standardSampler, float3(uv, i), gx, gy);
+            if (inArrays && ((surfaceMask >> i) & 1u) != 0u) surface[i] = terrainLayerSurface.SampleGrad(standardSampler, float3(uv, first + i), gx, gy);
 #endif
             highest = max(highest, weights[i] + colorHeight[i].a);
         }
@@ -121,12 +164,49 @@ LayerMix SampleLayers(float2 p, float2 dx, float2 dy, float4 wA, float4 wB)
         n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
         mix.color += colorHeight[k].rgb * w;
         mix.normal += n * w;
-        mix.roughness += terrainColor[k].a * surface[k].b * w;
+        mix.roughness += roughness[k] * surface[k].b * w;
         mix.occlusion += surface[k].a * w;
     }
     mix.normal.xy *= normalScale;
     mix.normal = normalize(mix.normal);
     return mix;
+}
+
+// Every biome that has a share here ('shares': sets 0..3, adding up to 1), each laid as above and mixed by its share: the layer ROLES (the
+// painted weights) are the same for all of them, only whose ground fills each role changes across a blend.
+LayerMix SampleBiomes(float2 p, float2 dx, float2 dy, float4 wA, float4 wB, float4 shares)
+{
+#if TERRAIN_PATCH
+    LayerMix total;
+    total.color = float3(0.0, 0.0, 0.0);
+    total.normal = float3(0.0, 0.0, 1.0);
+    total.roughness = 0.0;
+    total.occlusion = 0.0;
+    [branch] if (shares.x >= 0.999)
+    {
+        total = SampleLayers(0, p, dx, dy, wA, wB);         // one biome here (most of any terrain): no loop
+    }
+    else
+    {
+        float3 normal = float3(0.0, 0.0, 0.0);
+        [loop] for (uint set = 0; set < 4; ++set)
+        {
+            const float share = shares[set];
+            [branch] if (share > 0.001)
+            {
+                const LayerMix m = SampleLayers(set, p, dx, dy, wA, wB);
+                total.color += m.color * share;
+                normal += m.normal * share;
+                total.roughness += m.roughness * share;
+                total.occlusion += m.occlusion * share;
+            }
+        }
+        total.normal = normalize(normal);
+    }
+    return total;
+#else
+    return SampleLayers(0, p, dx, dy, wA, wB);
+#endif
 }
 
 // How much each plane counts for ground facing 'n': x = the plane facing x, y = the view from above, z = the plane facing z.
@@ -194,6 +274,11 @@ float4 main(StandardVertexOutput input) : SV_Target
 
     float4 wA, wB;
     TerrainWeights(gridUV, wA, wB);
+#if TERRAIN_PATCH
+    const float4 shares = TerrainShares(input.terrainCell);         // the biomes (TerrainBlend)
+#else
+    const float4 shares = float4(1.0, 0.0, 0.0, 0.0);
+#endif
 
 #if HAS_NORMAL_ATTRIBUTE
     float3 N = normalize(input.normal);
@@ -212,7 +297,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     // the view from above: world x / z
     [branch] if (planes.y > 0.0)
     {
-        const LayerMix mix = SampleLayers(p.xz, dpdx.xz, dpdy.xz, wA, wB);
+        const LayerMix mix = SampleBiomes(p.xz, dpdx.xz, dpdy.xz, wA, wB, shares);
         float3 n = N;
 #if HAS_NORMAL_ATTRIBUTE && HAS_TANGENT_ATTRIBUTE
         // the same tangent frame CalculateWorldNormal builds (common.hlsli)
@@ -231,7 +316,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     [branch] if (planes.x > 0.0)
     {
         const float side = N.x < 0.0 ? -1.0 : 1.0;
-        const LayerMix mix = SampleLayers(float2(p.z * side, -p.y), float2(dpdx.z * side, -dpdx.y), float2(dpdy.z * side, -dpdy.y), wA, wB);
+        const LayerMix mix = SampleBiomes(float2(p.z * side, -p.y), float2(dpdx.z * side, -dpdx.y), float2(dpdy.z * side, -dpdy.y), wA, wB, shares);
         color += mix.color * planes.x;
         worldNormal += UprightNormal(N, float3(0.0, 0.0, side), mix.normal) * planes.x;
         roughnessSum += mix.roughness * planes.x;
@@ -240,7 +325,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     [branch] if (planes.z > 0.0)
     {
         const float side = N.z < 0.0 ? 1.0 : -1.0;
-        const LayerMix mix = SampleLayers(float2(p.x * side, -p.y), float2(dpdx.x * side, -dpdx.y), float2(dpdy.x * side, -dpdy.y), wA, wB);
+        const LayerMix mix = SampleBiomes(float2(p.x * side, -p.y), float2(dpdx.x * side, -dpdx.y), float2(dpdy.x * side, -dpdy.y), wA, wB, shares);
         color += mix.color * planes.z;
         worldNormal += UprightNormal(N, float3(side, 0.0, 0.0), mix.normal) * planes.z;
         roughnessSum += mix.roughness * planes.z;

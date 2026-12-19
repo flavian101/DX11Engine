@@ -134,6 +134,7 @@ namespace DXEngine
     {
         using TerrainEditing::BrushAction;
         const bool shift = ImGui::GetIO().KeyShift;
+        if (tools.Painting() && tools.blending) return BrushAction::Blend(tools.biome);
         if (tools.Painting()) return BrushAction::Paint(tools.layer);
         if (tools.cutting)    return BrushAction::Hole(tools.fill || shift);
         TerrainTool tool = tools.tool;                                     // Shift: the other way
@@ -156,12 +157,21 @@ namespace DXEngine
 
         TerrainBrushTool::Look look;
         look.acrossJoins = tools.Sculpting();
-        look.color = tools.Painting() ? IM_COL32(120, 230, 255, 230) : tools.cutting ? IM_COL32(255, 140, 120, 230) : IM_COL32(255, 255, 255, 230);
+        look.color = tools.Painting() && tools.blending ? IM_COL32(210, 170, 255, 230) : tools.Painting() ? IM_COL32(120, 230, 255, 230)
+                   : tools.cutting ? IM_COL32(255, 140, 120, 230) : IM_COL32(255, 255, 255, 230);
         const bool owns = m_Tool.Update(ctx, in, terrain, m_Brush, CurrentAction(), look);
         if (!ctx.flying)
         {
             char hint[200];
-            if (tools.Painting())
+            if (tools.Painting() && tools.blending)
+            {
+                const TerrainComponent& t = terrain.Get<TerrainComponent>();
+                const std::string name = tools.biome == 0 ? (t.biome.empty() ? std::string("its own layers") : t.biome)
+                                       : tools.biome <= t.blends.size() ? (t.blends[tools.biome - 1].biome.empty() ? "biome " + std::to_string(tools.biome) : t.blends[tools.biome - 1].biome)
+                                       : std::string();
+                std::snprintf(hint, sizeof(hint), "Blend in %s: drag on the ground   |   [ ] or Ctrl+wheel: size   |   Esc: Select", name.c_str());
+            }
+            else if (tools.Painting())
             {
                 const auto& layers = terrain.Get<TerrainComponent>().layers;
                 std::snprintf(hint, sizeof(hint), "Paint %s: drag on the ground   |   1-8 layer   |   [ ] or Ctrl+wheel: size   |   Esc: Select",
@@ -213,10 +223,12 @@ namespace DXEngine
     {
         if (!ctx.scene) return false;
         bool any = false;
-        for (const Entity target : BiomeTargets(ctx, terrain))       // one click, one undo step
+        const std::vector<Entity> targets = BiomeTargets(ctx, terrain);
+        for (const Entity target : targets)       // one click, one undo step
             any |= TerrainEditing::ApplyBiome(*ctx.scene, target, biome, replaceHandPaint, ctx.device,
                                                  [&ctx](const char* path, TextureSlot slot) { return LoadPresetImage(ctx.device, path, slot); });
         if (!any) return false;
+        BlendAcrossJoins(ctx, targets);              // a neighbour of another biome now blends into it (the same: a blend there goes)
         tools.layer = std::min<uint32_t>(tools.layer, static_cast<uint32_t>(terrain.Get<TerrainComponent>().layers.size()) - 1);
         ctx.MarkEdited();
         return true;
@@ -284,6 +296,70 @@ namespace DXEngine
         return applied;
     }
 
+    void LandscapeMode::BlendAcrossJoins(EditorContext& ctx, const std::vector<Entity>& terrains)
+    {
+        if (!ctx.scene || !m_BlendJoins) return;
+        for (const Entity terrain : terrains)
+            TerrainEditing::BlendJoins(*ctx.scene, terrain, m_BlendBand, ctx.device);
+    }
+
+    // The biomes the terrain draws (TerrainBlend): its own and up to three more, each a brush that paints where its layers fill the ground.
+    bool LandscapeMode::BiomeBlending(EditorContext& ctx, Entity selected)
+    {
+        bool changedScene = false;
+        if (!PropertyGrid::Section("Biome blend", false)) return false;
+        TerrainComponent& terrain = selected.Get<TerrainComponent>();
+        if (tools.biome > terrain.blends.size()) tools.biome = 0;
+        const float h = ImGui::GetTextLineHeight();
+        const auto row = [&](uint32_t index, const std::string& name, const std::vector<TerrainLayer>& layers)
+        {
+            ImGui::PushID(static_cast<int>(index));
+            const ImVec2 start = ImGui::GetCursorScreenPos();
+            char label[128];
+            std::snprintf(label, sizeof(label), "%*s%s", static_cast<int>(layers.size() * 2 + 4), "", name.c_str());
+            if (ImGui::Selectable(label, tools.blending && tools.biome == index, 0, ImVec2(0, h + 6.0f))) tools.Blend(index);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(index == 0 ? "Paint the terrain's own layers back in." : "Paint where %s fills the ground.", name.c_str());
+            for (size_t i = 0; i < layers.size(); ++i)          // its layers' colours, in role order
+            {
+                const ImVec2 a(start.x + 2.0f + static_cast<float>(i) * h * 0.8f, start.y + 3.0f), b(a.x + h * 0.7f, start.y + 3.0f + h);
+                ImGui::GetWindowDrawList()->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(LayerColor(layers[i])), 2.0f);
+            }
+            ImGui::PopID();
+        };
+        row(0, terrain.biome.empty() ? std::string("Its own layers") : terrain.biome + "  (its own)", terrain.layers);
+        for (uint32_t s = 0; s < terrain.blends.size(); ++s)
+            row(s + 1, terrain.blends[s].biome.empty() ? "Biome " + std::to_string(s + 1) : terrain.blends[s].biome, terrain.blends[s].layers);
+
+        // another biome to paint in: a preset
+        const auto& biomes = TerrainBiomes::All();
+        const char* names[TerrainBiomes::kCount];
+        for (size_t i = 0; i < biomes.size(); ++i) names[i] = biomes[i].name;
+        const bool full = terrain.blends.size() >= TerrainBlend::kMaxSets;
+        ImGui::BeginDisabled(full);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+        ImGui::Combo("##addbiome", &m_AddBiome, names, static_cast<int>(biomes.size()));
+        ImGui::SameLine();
+        if (ImGui::Button("Add biome", ImVec2(-FLT_MIN, 0)) && ctx.scene)
+        {
+            const TerrainBiome& biome = biomes[static_cast<size_t>(std::clamp(m_AddBiome, 0, static_cast<int>(biomes.size()) - 1))];
+            const TerrainBlendSet set = TerrainEditing::PresetBlendSet(*ctx.scene, selected, biome,
+                                                                        [&ctx](const char* path, TextureSlot slot) { return LoadPresetImage(ctx.device, path, slot); });
+            const int index = TerrainEditing::AddBlendSet(selected, set);
+            if (index > 0)
+            {
+                tools.Blend(static_cast<uint32_t>(index));
+                ctx.MarkEdited();
+                changedScene = true;
+            }
+        }
+        ImGui::EndDisabled();
+        if (full) PropertyGrid::Note("A terrain draws its own biome and up to %u more.", TerrainBlend::kMaxSets);
+        PropertyGrid::Note("Choose a biome and paint: its layers take over the ground under the brush, the cliffs, sand and snow following its rules. "
+                           "Terrains of different biomes blend across a join by themselves (Manage tab).");
+        return changedScene;
+    }
+
     // A rule was changed: the paint follows at once, unless it has hand painting on it that this would replace.
     void LandscapeMode::FollowRules(EditorContext& ctx, Entity entity)
     {
@@ -345,7 +421,7 @@ namespace DXEngine
             const ImVec2 start = ImGui::GetCursorScreenPos();
             char label[96];
             std::snprintf(label, sizeof(label), "       %u   %s%s", i + 1, layer.name.c_str(), i > 0 && layer.rule.enabled ? "   [auto]" : "");
-            if (ImGui::Selectable(label, tools.layer == i, 0, ImVec2(0, h + 6.0f))) tools.Paint(i);     // choosing a layer is choosing to paint it
+            if (ImGui::Selectable(label, !tools.blending && tools.layer == i, 0, ImVec2(0, h + 6.0f))) tools.Paint(i);     // choosing a layer is choosing to paint it
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Paint %s.  (%u)", layer.name.c_str(), i + 1);
             {
                 // its image when it has one, else its colour
@@ -508,6 +584,12 @@ namespace DXEngine
             PropertyGrid::Float("Blend", m_SeamBlend, 1.0f, 0.0f, 500.0f, "%.0f m",
                                 "How far into the changed terrain a difference in height fades out when terrains are joined. A large step fades further, so that it does not become a cliff.");
             PropertyGrid::Checkbox("Meet half way", m_SeamHalfway, "This terrain gives way too, not only its neighbours: each side takes half the step.");
+            PropertyGrid::Checkbox("Blend biomes", m_BlendJoins,
+                                   "Joined terrains of different biomes fade into each other over the band below, instead of meeting in a line.\n"
+                                   "Done when terrains are joined and when a biome preset is put on one of them.");
+            ImGui::BeginDisabled(!m_BlendJoins);
+            PropertyGrid::Float("Biome band", m_BlendBand, 1.0f, 2.0f, 500.0f, "%.0f m", "How far each biome reaches into the other terrain across a join.");
+            ImGui::EndDisabled();
             PropertyGrid::End();
         }
         PropertyGrid::Note("Add a terrain beside this one:");
@@ -525,12 +607,24 @@ namespace DXEngine
                 added = TerrainStitch::AddNeighbour(*ctx.scene, selected, s.side, m_SeamBlend, ctx.device);
         }
         ImGui::BeginDisabled(touching == 0);
-        if (ImGui::Button("Join the neighbours to this one", ImVec2(-FLT_MIN, 0))
-            && TerrainStitch::JoinNeighbours(*ctx.scene, selected, m_SeamBlend, ctx.device, m_SeamHalfway) > 0)
+        if (ImGui::Button("Join the neighbours to this one", ImVec2(-FLT_MIN, 0)))
+        {
+            const bool joined = TerrainStitch::JoinNeighbours(*ctx.scene, selected, m_SeamBlend, ctx.device, m_SeamHalfway) > 0;
+            const bool blended = m_BlendJoins && TerrainEditing::BlendJoins(*ctx.scene, selected, m_BlendBand, ctx.device) > 0;
+            if (joined || blended)
+            {
+                ctx.MarkEdited();
+                changedScene = true;
+            }
+        }
+        if (ImGui::Button("Blend biomes with the neighbours", ImVec2(-FLT_MIN, 0))
+            && TerrainEditing::BlendJoins(*ctx.scene, selected, m_BlendBand, ctx.device) > 0)
         {
             ctx.MarkEdited();
             changedScene = true;
         }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Each neighbour of another biome fades into this terrain and this one into it, %.0f m each way.\nA neighbour of the same biome takes back a blend along its edge.", m_BlendBand);
         ImGui::EndDisabled();
         DirectX::XMFLOAT3 move{};
         if (touching == 0 && TerrainStitch::BesideNearest(*ctx.scene, selected, move))
@@ -641,6 +735,7 @@ namespace DXEngine
         TerrainBrushTool::DrawSettings(m_Brush);
         ImGui::Spacing();
         changedScene |= BiomePresets(ctx, selected);                 // a starting point: layers, colours and rules in one click
+        changedScene |= BiomeBlending(ctx, selected);
         ImGui::Spacing();
         if (PropertyGrid::Section("Layers"))
         {

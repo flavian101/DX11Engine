@@ -64,30 +64,27 @@ float GroundAt(float2 cr)
 
 bool Displaces()
 {
-    return any(PatchDisplaceA > 0.0) || any(PatchDisplaceB > 0.0);
+    return any(PatchDisplaceA > 0.0) || any(PatchDisplaceB > 0.0) || PatchBlend.z > 0.5;
 }
 
-// How far the layers move the ground at world 'worldXZ' (sample 'samplePos'), for vertices 'vertexSpacing' metres apart. Their weights as
-// Terrain.ps.hlsl has them (TerrainWeights, then SampleLayers' height blending), with the heights read at the mip that spacing calls for.
-float Displacement(float2 worldXZ, float2 samplePos, float vertexSpacing)
+// How far one biome's layers ('set': 0 = the terrain's own, 1..3 the other biomes it blends into, TerrainBlend) move the ground at world
+// 'worldXZ', with the paint 'weights', for vertices 'vertexSpacing' metres apart: Terrain.ps.hlsl's SampleLayers height blending, with the
+// heights read at the mip that spacing calls for.
+float DisplacementOf(uint set, float2 worldXZ, float vertexSpacing, float weights[8])
 {
-    float4 wA = float4(1.0, 0.0, 0.0, 0.0), wB = float4(0.0, 0.0, 0.0, 0.0);
-    [branch] if (PatchSplats > 0.5)
+    float tiles[8] = { PatchTileA.x, PatchTileA.y, PatchTileA.z, PatchTileA.w, PatchTileB.x, PatchTileB.y, PatchTileB.z, PatchTileB.w };
+    float amounts[8] = { PatchDisplaceA.x, PatchDisplaceA.y, PatchDisplaceA.z, PatchDisplaceA.w,
+                         PatchDisplaceB.x, PatchDisplaceB.y, PatchDisplaceB.z, PatchDisplaceB.w };
+    uint heightMask = (uint)PatchHeightMask, first = 0u, slices = (uint)PatchLayerSlices;
+    if (set > 0)
     {
-        float width, height;
-        displaceSplat0.GetDimensions(width, height);
-        const float2 uv = (samplePos + 0.5) / float2(width, height);
-        wA = displaceSplat0.SampleLevel(linearClampSampler, uv, 0.0);
-        wB = PatchSplats > 1.5 ? displaceSplat1.SampleLevel(linearClampSampler, uv, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
-        const float sum = dot(wA, 1.0) + dot(wB, 1.0);
-        if (sum > 0.0001) { wA /= sum; wB /= sum; }
-        else { wA = float4(1.0, 0.0, 0.0, 0.0); wB = float4(0.0, 0.0, 0.0, 0.0); }
+        const float4 tA = PatchSetTile[(set - 1) * 2], tB = PatchSetTile[(set - 1) * 2 + 1];
+        const float4 dA = PatchSetDisplace[(set - 1) * 2], dB = PatchSetDisplace[(set - 1) * 2 + 1];
+        [unroll] for (uint t = 0; t < 4; ++t) { tiles[t] = tA[t]; tiles[t + 4] = tB[t]; amounts[t] = dA[t]; amounts[t + 4] = dB[t]; }
+        heightMask = (uint)PatchSetInfo[set - 1].z;
+        first = (uint)PatchSetInfo[set - 1].w;
+        slices = (uint)PatchSetLayers[set - 1];
     }
-    const float weights[8] = { wA.x, wA.y, wA.z, wA.w, wB.x, wB.y, wB.z, wB.w };
-    const float tiles[8] = { PatchTileA.x, PatchTileA.y, PatchTileA.z, PatchTileA.w, PatchTileB.x, PatchTileB.y, PatchTileB.z, PatchTileB.w };
-    const float amounts[8] = { PatchDisplaceA.x, PatchDisplaceA.y, PatchDisplaceA.z, PatchDisplaceA.w,
-                               PatchDisplaceB.x, PatchDisplaceB.y, PatchDisplaceB.z, PatchDisplaceB.w };
-    const uint heightMask = (uint)PatchHeightMask, slices = (uint)PatchLayerSlices;
 
     float heights[8];
     float highest = -1.0;
@@ -100,7 +97,7 @@ float Displacement(float2 worldXZ, float2 samplePos, float vertexSpacing)
             {
                 const float tile = max(tiles[i], 0.1);
                 const float mip = max(log2(vertexSpacing * PatchLayerTexels / tile) + 1.0, 0.0);      // a texel or two per vertex
-                heights[i] = displaceLayers.SampleLevel(standardSampler, float3(worldXZ / tile, i), mip).a;
+                heights[i] = displaceLayers.SampleLevel(standardSampler, float3(worldXZ / tile, first + i), mip).a;
             }
             highest = max(highest, weights[i] + heights[i]);
         }
@@ -121,6 +118,35 @@ float Displacement(float2 worldXZ, float2 samplePos, float vertexSpacing)
     {
         const float w = lerp(weights[k], sum > 0.0 ? blended[k] / sum : weights[k], blend);
         offset += w * (heights[k] - 0.5) * amounts[k];
+    }
+    return offset;
+}
+
+// How far the layers move the ground at world 'worldXZ' (sample 'samplePos'), for vertices 'vertexSpacing' metres apart: the paint weights as
+// Terrain.ps.hlsl has them (TerrainWeights), each biome's displacement mixed by its share as the pixel shader mixes their colours.
+float Displacement(float2 worldXZ, float2 samplePos, float vertexSpacing)
+{
+    float4 wA = float4(1.0, 0.0, 0.0, 0.0), wB = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (PatchSplats > 0.5)
+    {
+        float width, height;
+        displaceSplat0.GetDimensions(width, height);
+        const float2 uv = (samplePos + 0.5) / float2(width, height);
+        wA = displaceSplat0.SampleLevel(linearClampSampler, uv, 0.0);
+        wB = PatchSplats > 1.5 ? displaceSplat1.SampleLevel(linearClampSampler, uv, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
+        const float sum = dot(wA, 1.0) + dot(wB, 1.0);
+        if (sum > 0.0001) { wA /= sum; wB /= sum; }
+        else { wA = float4(1.0, 0.0, 0.0, 0.0); wB = float4(0.0, 0.0, 0.0, 0.0); }
+    }
+    const float weights[8] = { wA.x, wA.y, wA.z, wA.w, wB.x, wB.y, wB.z, wB.w };
+
+    const float4 shares = TerrainShares(samplePos);
+    float offset = 0.0;
+    [loop] for (uint set = 0; set < 4; ++set)
+    {
+        const float share = shares[set];
+        [branch] if (share > 0.001)
+            offset += share * DisplacementOf(set, worldXZ, vertexSpacing, weights);
     }
     return offset;
 }

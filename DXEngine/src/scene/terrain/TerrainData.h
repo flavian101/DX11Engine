@@ -29,22 +29,25 @@ namespace DXEngine
     {
         // 1: heights only. 2: heights, then the Splatmap (columns x rows x 8 bytes). 3: heights, a word of flags (1 = a Splatmap follows),
         // the Splatmap if so, then the foliage. 4: the flags gain 2 = holes follow (one bit per cell, after the Splatmap), and the foliage count
-        // is always there. A ground is written as the lowest version that holds what it has, so a file nobody
-        // scattered anything on can be read by older programs; this program reads all four.
-        constexpr uint32_t kVersion = 4;
+        // is always there. 5: the flags gain 4 = the biome mix follows (TerrainBlend: 4 bytes a sample, after the Splatmap, before the holes).
+        // A ground is written as the lowest version that holds what it has, so a file nobody scattered anything on can be read by older
+        // programs; this program reads all five.
+        constexpr uint32_t kVersion = 5;
 
         // Where the ground with this data id is kept, as a stored project path: "terrains/<16 hex digits>.terrain".
         std::string PathFor(uint64_t dataId);
 
         // The bytes of a file: a small header (magic, version, revision, size, spacing), every height as a 32-bit float, little endian, and
         // when 'splat' is given (and has the ground's grid) its weights.
-        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat = nullptr, const FoliageMap* foliage = nullptr);
+        std::vector<uint8_t> Write(const Heightfield& ground, uint32_t revision, const Splatmap* splat = nullptr, const FoliageMap* foliage = nullptr,
+                                   const Splatmap* mix = nullptr);
 
         struct Loaded
         {
             std::shared_ptr<Heightfield> ground;
             std::shared_ptr<Splatmap> splat;      // null when the file has none
             std::shared_ptr<FoliageMap> foliage;  // null when the file has none
+            std::shared_ptr<Splatmap> mix;        // the biome mix (TerrainBlend); null when the file has none
             uint32_t revision = 0;
             std::string error;                 // why there is no ground
             bool ok() const { return ground != nullptr; }
@@ -72,7 +75,9 @@ namespace DXEngine
 
         // Keeps a copy of 'ground' (and of 'splat', when given and of the same grid) as this version (the caller's objects stay their own:
         // editing them later does not change the copy).
-        void Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat = nullptr, const FoliageMap* foliage = nullptr);
+        // 'mix' (the biome mix, TerrainBlend) likewise; one that is all the own biome is not kept.
+        void Put(uint64_t dataId, uint32_t revision, const Heightfield& ground, const Splatmap* splat = nullptr, const FoliageMap* foliage = nullptr,
+                 const Splatmap* mix = nullptr);
 
         // The version, or null when it was never put or was let go.
         std::shared_ptr<const Heightfield> Get(uint64_t dataId, uint32_t revision) const;
@@ -82,6 +87,8 @@ namespace DXEngine
 
         // The version's scattered rocks and plants, or null when that version has none.
         std::shared_ptr<const FoliageMap> GetFoliage(uint64_t dataId, uint32_t revision) const;
+        // The version's biome mix, or null when it is all the terrain's own biome.
+        std::shared_ptr<const Splatmap> GetMix(uint64_t dataId, uint32_t revision) const;
 
         bool Has(uint64_t dataId, uint32_t revision) const { return Get(dataId, revision) != nullptr; }
 
@@ -101,6 +108,7 @@ namespace DXEngine
                 std::shared_ptr<const Heightfield> ground;
                 std::shared_ptr<const Splatmap> splat;
                 std::shared_ptr<const FoliageMap> foliage;
+                std::shared_ptr<const Splatmap> mix;
             };
             std::map<uint32_t, Version> versions;
             uint32_t highest = 0;              // highest revision ever put (kept even when that version is let go)

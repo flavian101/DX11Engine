@@ -15,6 +15,7 @@
 // WorldSystems calls Update every frame: it only compares a key until a layer's images change.
 // ============================================================================
 #include "resources/texture/ImageDecode.h"
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -32,7 +33,7 @@ namespace DXEngine
     {
         std::shared_ptr<RHI::ITexture> color;
         std::shared_ptr<RHI::ITexture> surface;
-        uint32_t slices = 0;               // = the layer count
+        uint32_t slices = 0;               // = the layer count (of every biome the terrain draws: TerrainLayerArrays::AllLayers)
         uint32_t size = 0;                 // pixels across one slice
         uint32_t colorMask = 0;            // bit i: layer i has a colour image (else the shader shows its flat colour)
         uint32_t surfaceMask = 0;          // bit i: layer i has a normal, roughness or occlusion map
@@ -43,6 +44,15 @@ namespace DXEngine
     namespace TerrainLayerArrays
     {
         constexpr uint32_t kDefaultSize = 1024;      // pixels across a slice at most: smaller when no layer image is that big
+        constexpr uint32_t kMaxSlices = 32;          // 8 layers of each of the 4 biomes a terrain can draw (TerrainBlend)
+
+        // Where a biome's layers lie in the arrays: slices first .. first + count - 1 are its layers 0 .. count - 1. Count 0: it has no
+        // image at all, so it has no slices and the shader shows its layers' flat colours (an image-less biome costs no memory).
+        struct SliceRange { uint32_t first = 0, count = 0; };
+        // Per biome of the terrain: [0] its own layers, [s] blends[s - 1] (TerrainComponent::blends).
+        std::array<SliceRange, 4> Ranges(const TerrainComponent& terrain);
+        // What the terrain's arrays are made from: the layers of every biome that has slices, in the order of Ranges.
+        std::vector<TerrainLayer> AllLayers(const TerrainComponent& terrain);
 
         // Reads an image file (a texture's name: the path it was loaded from) into RGBA8 pixels. The engine's is ImageDecode::DecodeFile.
         using Reader = std::function<ImageDecode::Image(const std::string& path, TextureColorSpace colorSpace)>;

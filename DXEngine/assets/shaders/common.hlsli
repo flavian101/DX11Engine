@@ -169,7 +169,18 @@ cbuffer TerrainPatchBuffer : register(b11)
     float  PatchLayerTexels;   // pixels across a slice
     float  PatchSplats;        // paint weight images bound: 0, 1 or 2
     float2 PatchPadding;
+    // biome blending (TerrainBlend): the other biomes' layers, sets 1..3 (set 0 is the terrain's own)
+    float4 PatchBlend;         // x blend sets (0..3), y 1 = terrainMix is bound, z 1 = a set displaces
+    float4 PatchSetInfo[3];    // per set: x colour images, y surface images, z height maps (bit i = its layer i), w its first slice
+    float4 PatchSetLayers;     // xyz: per set, how many of its layers have slices
+    float4 PatchSetTile[6];    // set s: [2s] metres per repeat of layers 0..3, [2s + 1] of 4..7
+    float4 PatchSetDisplace[6];
+    float4 PatchSetColor[24];  // set s, layer i: [8s + i] rgb flat colour, a roughness
 };
+
+// The biome mix (TerrainShares, below): RGBA = the shares of sets 0..3, one texel per sample.
+Texture2D<float4> terrainMix : register(t52);
+
 // The cut-away cells (one texel per cell, 1 = a hole; nothing bound = no hole): the patch is drawn whole and the holes are cut by the pixel
 // shader (Terrain.ps.hlsl, and ShadowCaster.ps.hlsl for the shadow).
 Texture2D<float> terrainHoles : register(t46);
@@ -480,6 +491,28 @@ TextureCube       envSky      : register(t39);
 // ========== SAMPLERS ==========
 SamplerState standardSampler : register(s0);
 SamplerState linearClampSampler : register(s2);     // for lookup tables: the edges must not wrap
+
+#if TERRAIN_PATCH
+// The biome mix: the share of sets 0..3 at sample position 'samplePos' (one texel per sample), adding up to 1. Nothing bound = all set 0;
+// a share of a set the terrain does not have goes to set 0.
+float4 TerrainShares(float2 samplePos)
+{
+    float4 shares = float4(1.0, 0.0, 0.0, 0.0);
+    [branch] if (PatchBlend.y > 0.5)
+    {
+        float width, height;
+        terrainMix.GetDimensions(width, height);
+        shares = terrainMix.SampleLevel(linearClampSampler, (samplePos + 0.5) / float2(width, height), 0.0);
+        const uint sets = (uint)PatchBlend.x;
+        if (sets < 3) { shares.x += shares.w; shares.w = 0.0; }
+        if (sets < 2) { shares.x += shares.z; shares.z = 0.0; }
+        if (sets < 1) { shares.x += shares.y; shares.y = 0.0; }
+        const float sum = dot(shares, float4(1.0, 1.0, 1.0, 1.0));
+        shares = sum > 0.0001 ? shares / sum : float4(1.0, 0.0, 0.0, 0.0);
+    }
+    return shares;
+}
+#endif
 
 // Utility Functions 
 float3 GetScaledTexCoord(float2 uv)

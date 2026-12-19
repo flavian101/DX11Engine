@@ -92,6 +92,31 @@ namespace DXEngine
         // height are scaled to, so that their bands lie at the same level on both sides of a join.
         void HeightRange(Scene& scene, Entity terrain, float& lowest, float& highest);
 
+        // ---- biome blending (TerrainBlend.h: other biomes' layers as sets, the biome mix that says where each fills the layer roles)
+
+        // How far a blend across a join reaches into each terrain, unless the caller says otherwise, in metres.
+        constexpr float kDefaultBlendBand = TerrainBlend::kDefaultBand;
+
+        // Every neighbour of 'terrain' (TerrainStitch) whose layers differ from its own blends into it, and it into that neighbour, over
+        // 'band' metres each way from the join: each takes the other's layers as a set (the set that already stands along that edge is
+        // brought up to date: a neighbour that changed biome) and both write the same world-space band into their mix, half and half
+        // where they meet, the edge of the band wandering with world noise. A neighbour with the same layers takes back the blend that
+        // stood along that edge. The paint follows where it is the rules'. Each terrain that changed gets a new revision (one undo step
+        // with the scene's change). Returns how many changed. World matrices must be current.
+        uint32_t BlendJoins(Scene& scene, Entity terrain, float band, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
+        // Tidies the sets: one whose layers are the terrain's own gives its share to them, one with no share anywhere goes, and the rest
+        // close up (the mix is renumbered); no set left = no mix. True when anything changed (the mix's image must then be made again).
+        bool CompactBlends(TerrainComponent& terrain);
+
+        // Gives the terrain 'set' as a blend set (one with the same layers or the same biome name is found instead). Its number (1..3: the
+        // mix channel and the biome a Blend brush paints), or -1 when it blends as many biomes as it can draw. Nothing is painted yet.
+        int AddBlendSet(Entity terrain, const TerrainBlendSet& set);
+
+        // A biome preset as a set for this terrain: its layers and rules, scaled to the height range of the terrain and those joined to
+        // it (HeightRange), with its images loaded by 'load'.
+        TerrainBlendSet PresetBlendSet(Scene& scene, Entity terrain, const TerrainBiome& biome, const TextureLoader& load = {});
+
         // ---- foliage (the terrain's FoliageComponent: its types; the rocks and plants are the terrain's data, versioned with the ground)
 
         // The terrain gets foliage: a FoliageComponent with the built-in four types (rock, pine, bush, grass) when it has none. True when
@@ -142,10 +167,10 @@ namespace DXEngine
         // What a brush does, as one value: the stroke it makes is chosen in one place (BeginStroke).
         struct BrushAction
         {
-            enum class Kind : uint8_t { Sculpt, Paint, Foliage, Hole };
+            enum class Kind : uint8_t { Sculpt, Paint, Foliage, Hole, Blend };
             Kind        kind = Kind::Sculpt;
             TerrainTool tool = TerrainTool::Raise;       // Sculpt
-            uint32_t    layer = 0;                       // Paint
+            uint32_t    layer = 0;                       // Paint; Blend: the biome (0 = the terrain's own, s = TerrainComponent::blends[s - 1])
             std::vector<uint16_t> foliage;               // Foliage: the types (their indices in the FoliageComponent), painted together
             bool        erase = false;                   // Foliage: take away; Hole: fill back
 
@@ -154,6 +179,7 @@ namespace DXEngine
             static BrushAction Scatter(uint16_t type, bool e) { return Scatter(std::vector<uint16_t>{ type }, e); }
             static BrushAction Scatter(std::vector<uint16_t> types, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = std::move(types); a.erase = e; return a; }
             static BrushAction Hole(bool fill)                { BrushAction a; a.kind = Kind::Hole; a.erase = fill; return a; }
+            static BrushAction Blend(uint32_t set)            { BrushAction a; a.kind = Kind::Blend; a.layer = set; return a; }
         };
 
         // Begins a stroke of 'action' on 'terrain' at (startX, startZ) (its own space). A sculpt stroke also works over the joined neighbours
@@ -280,6 +306,27 @@ namespace DXEngine
             float m_Radius = 1.0f;
             bool  m_Fill = false, m_HasLast = false, m_Changed = false;
             float m_LastX = 0.0f, m_LastZ = 0.0f;
+        };
+
+        // A stroke of the BIOME BLEND brush: the same life as PaintStroke, but it paints the biome MIX toward one set (0 = the terrain's
+        // own layers, s = TerrainComponent::blends[s - 1]): where it passes, that biome's layers fill the painted layer roles. Paint that
+        // is the rules' follows (the rules of every biome, by share). Finish tidies the sets (CompactBlends) and keeps one revision.
+        class BlendStroke : public ITerrainStroke
+        {
+        public:
+            BlendStroke(Scene& scene, Entity terrain, uint32_t set, const TerrainBrush& brush, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+            ~BlendStroke();
+            bool valid() const override { return m_Terrain != nullptr; }
+            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when the mix changed.
+            bool Move(float x, float z, float dt) override;
+            bool Finish() override;
+            bool changed() const override { return m_Changed; }
+        private:
+            TerrainComponent* m_Terrain = nullptr;
+            std::shared_ptr<RHI::IGraphicsDevice> m_Device;
+            std::unique_ptr<TerrainPaint::Stroke> m_Stroke;
+            RulePlace m_Place;
+            bool m_Changed = false;
         };
 
         // A stroke of PAINT: the same life as Stroke (create on mouse down, Move every frame, Finish on mouse up), but the brush lays down one

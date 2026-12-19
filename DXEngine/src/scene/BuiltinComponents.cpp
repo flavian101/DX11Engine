@@ -600,6 +600,18 @@ namespace DXEngine
             if (terrain.paintFromRules) t.Set("paintFromRules", true);
             if (terrain.heightBlend != TerrainComponent{}.heightBlend) t.Set("heightBlend", terrain.heightBlend);
             if (!terrain.biome.empty()) t.Set("biome", terrain.biome);
+            if (!terrain.blends.empty())
+            {
+                Value list = Value::MakeArray();
+                for (const TerrainBlendSet& set : terrain.blends)
+                {
+                    Value b = Value::MakeObject();
+                    if (!set.biome.empty()) b.Set("biome", set.biome);
+                    b.Set("layers", TerrainLayersToJson(set.layers, ctx));
+                    list.Push(std::move(b));
+                }
+                t.Set("blends", std::move(list));
+            }
             o.Set("terrain", std::move(t));
         }
 
@@ -612,6 +624,18 @@ namespace DXEngine
             t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
             t.heightBlend = std::clamp(j["terrain"]["heightBlend"].AsFloat(t.heightBlend), 0.0f, 1.0f);
             t.biome = j["terrain"]["biome"].AsString();
+            if (j["terrain"]["blends"].IsArray())
+            {
+                const Value& list = j["terrain"]["blends"];
+                for (size_t i = 0; i < list.Size(); ++i)
+                {
+                    if (t.blends.size() == TerrainBlend::kMaxSets) { ctx.Warn(ctx.who + ": the terrain blends more biomes than it can draw, the rest were dropped"); break; }
+                    TerrainBlendSet set;
+                    set.biome = list.At(i)["biome"].AsString();
+                    if (list.At(i)["layers"].IsArray()) set.layers = TerrainLayersFromJson(list.At(i)["layers"], ctx);
+                    t.blends.push_back(std::move(set));
+                }
+            }
             const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
             if (!built.ok())
             {
@@ -622,6 +646,8 @@ namespace DXEngine
             t.splat = built.splat;
             t.splatTextures = built.splatTextures;
             t.foliage = built.foliage;
+            t.mix = built.mix;
+            t.mixTexture = built.mixTexture;
             e.Add<TerrainComponent>(std::move(t));
         }
 

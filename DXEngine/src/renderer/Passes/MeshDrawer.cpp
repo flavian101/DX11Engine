@@ -468,6 +468,8 @@ namespace DXEngine
         m_Cmd->SetTexture(patch->splat0, SRV_DisplaceSplat0, RHI::ShaderStage::Vertex);
         m_Cmd->SetTexture(patch->splat1, SRV_DisplaceSplat1, RHI::ShaderStage::Vertex);
         m_Cmd->SetTexture(patch->layers, SRV_DisplaceLayers, RHI::ShaderStage::Vertex);
+        m_Cmd->SetTexture(patch->mix, SRV_TerrainMix, RHI::ShaderStage::Vertex);
+        m_Cmd->SetTexture(patch->mix, SRV_TerrainMix, RHI::ShaderStage::Pixel);
         m_BoundPatch = patch;
     }
 

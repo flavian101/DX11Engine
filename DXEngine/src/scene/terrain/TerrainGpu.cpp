@@ -103,9 +103,14 @@ namespace DXEngine
         float MaxDisplacement(const TerrainComponent& terrain)
         {
             float most = 0.0f;
-            for (size_t i = 0; i < terrain.layers.size() && i < TerrainLayers::kMaxLayers; ++i)
-                if (terrain.layers[i].heightMap && terrain.layers[i].displacement > 0.0f)
-                    most = std::max(most, 0.5f * std::min(terrain.layers[i].displacement, TerrainLayers::kMaxDisplacement));
+            const auto look = [&](const std::vector<TerrainLayer>& layers)
+            {
+                for (size_t i = 0; i < layers.size() && i < TerrainLayers::kMaxLayers; ++i)
+                    if (layers[i].heightMap && layers[i].displacement > 0.0f)
+                        most = std::max(most, 0.5f * std::min(layers[i].displacement, TerrainLayers::kMaxDisplacement));
+            };
+            look(terrain.layers);
+            for (size_t s = 0; s < terrain.blends.size() && s < TerrainBlend::kMaxSets; ++s) look(terrain.blends[s].layers);    // (other biomes)
             return most;
         }
 

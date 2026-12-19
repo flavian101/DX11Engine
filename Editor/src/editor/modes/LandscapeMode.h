@@ -16,7 +16,8 @@ namespace DXEngine
     //   Sculpt   Raise, Lower, Smooth, Flatten, Roughen, Erode and Hole (keys 1 .. 7). A drag over the terrain uses the brush; a sculpt
     //            stroke reaches over the joined neighbours. Shift: Raise lowers, Lower raises, Hole fills back.
     //   Paint    the texture layers: a palette to choose the one the brush paints (keys 1 .. 8), add, remove and reorder them, their
-    //            images, colours, tile sizes and rules, and the biome presets.
+    //            images, colours, tile sizes and rules, and the biome presets. Biome blend: the brush paints where another biome's layers
+    //            fill the ground (TerrainBlend); terrains of different biomes blend across a join by themselves.
     //
     //   [ ]  or  Ctrl + wheel  brush size (the brush is shared with Foliage mode and remembered between runs)
     //   With no terrain selected the panel makes one and the viewport picks as in Select mode.
@@ -34,10 +35,13 @@ namespace DXEngine
             bool cutting = false;                      // Sculpt: the Hole tool in place of a sculpt tool
             bool fill = false;                         // Hole: fill back (Shift does the same)
             uint32_t layer = 0;                        // Paint: the texture layer painted (an index into TerrainComponent::layers)
+            bool blending = false;                     // Paint: the Biome blend brush in place of a layer
+            uint32_t biome = 0;                        // Biome blend: the biome painted (0 = the terrain's own, s = TerrainComponent::blends[s - 1])
 
             void Sculpt(TerrainTool t) { tab = Tab::Sculpt; tool = t; cutting = false; }
             void Cut() { tab = Tab::Sculpt; cutting = true; }
-            void Paint(uint32_t l) { tab = Tab::Paint; layer = l; }
+            void Paint(uint32_t l) { tab = Tab::Paint; layer = l; blending = false; }
+            void Blend(uint32_t b) { tab = Tab::Paint; biome = b; blending = true; }
             bool Sculpting() const { return tab == Tab::Sculpt && !cutting; }
             bool Painting() const { return tab == Tab::Paint; }
         };
@@ -69,6 +73,8 @@ namespace DXEngine
         bool PaintTab(EditorContext& ctx, Entity selected);
         bool CreatePanel(EditorContext& ctx);
         bool BiomePresets(EditorContext& ctx, Entity selected);
+        bool BiomeBlending(EditorContext& ctx, Entity selected);
+        void BlendAcrossJoins(EditorContext& ctx, const std::vector<Entity>& terrains);
         bool PutBiome(EditorContext& ctx, Entity terrain, const TerrainBiome& biome, bool replaceHandPaint);
         std::vector<Entity> BiomeTargets(EditorContext& ctx, Entity terrain) const;
         void FollowRules(EditorContext& ctx, Entity entity);
@@ -87,6 +93,9 @@ namespace DXEngine
         bool  m_Hilly = false;
         float m_SeamBlend = TerrainStitch::kDefaultBlend;
         bool  m_SeamHalfway = false;
+        bool  m_BlendJoins = true;                         // terrains of different biomes blend across a join by themselves
+        float m_BlendBand = TerrainEditing::kDefaultBlendBand;
+        int   m_AddBiome = 0;                              // the preset the Biome blend section adds
         bool  m_BiomeJoined = false;                       // presets go on the terrains joined to the selected one too
         const TerrainBiome* m_PendingBiome = nullptr;      // chosen for ground with hand painting: waits for the answer
         entt::entity m_PendingTerrain = entt::null;

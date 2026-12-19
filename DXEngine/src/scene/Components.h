@@ -13,6 +13,7 @@
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
 #include "scene/foliage/FoliageComponent.h"
+#include "scene/terrain/TerrainBlend.h"
 #include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainSettings.h"
 #include <DirectXMath.h>
@@ -384,6 +385,13 @@ namespace DXEngine
         bool paintFromRules = false;
         // The biome preset the layers last came from (TerrainBiomes), empty for none. Editing a layer does not change it.
         std::string biome;
+        // Biome blending (TerrainBlend.h): other biomes' layers, each set standing in for the own layers of the same numbers where the MIX
+        // gives it a share (mix channel 0 = the own layers, s = blends[s - 1]; null = the own layers everywhere), and the RGBA8 image the
+        // shader reads the mix from. The sets are saved in the scene; the mix is the terrain's data, versioned with the ground and the paint.
+        // Shared with a duplicate and copied before the first stroke, like the paint.
+        std::vector<TerrainBlendSet> blends;
+        std::shared_ptr<Splatmap> mix;
+        std::shared_ptr<RHI::ITexture> mixTexture;
         // The rocks and plants scattered on it (null = none): the terrain's data, versioned with the ground (a FoliageComponent on the same
         // entity says what their types are and draws them). Shared with a duplicate and copied before the first stroke.
         std::shared_ptr<FoliageMap> foliage;

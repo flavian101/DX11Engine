@@ -2,6 +2,7 @@
 #include "scene/terrain/TerrainSplatGpu.h"
 #include "scene/Components.h"
 #include "scene/terrain/TerrainSculpt.h"
+#include "scene/terrain/TerrainBlend.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
 #include <vector>
@@ -50,6 +51,37 @@ namespace DXEngine::TerrainSplatGpu
             if (!texture) return false;
         }
         return true;
+    }
+
+    bool UploadMix(const Splatmap& mix, const std::shared_ptr<RHI::IGraphicsDevice>& device, std::shared_ptr<RHI::ITexture>& texture,
+                   const SampleRect* changed)
+    {
+        if (!device) return false;
+        const bool fits = texture && texture->GetWidth() == mix.Columns() && texture->GetHeight() == mix.Rows();
+        if (changed && fits)
+        {
+            if (changed->empty()) return true;
+            const uint32_t columns = changed->column1 - changed->column0 + 1, rows = changed->row1 - changed->row0 + 1;
+            std::vector<uint8_t> part;
+            TerrainBlend::Pack(mix, changed->column0, changed->row0, columns, rows, part);
+            if (texture->UpdateRegion(part.data(), changed->column0, changed->row0, columns, rows)) return true;
+        }
+
+        std::vector<uint8_t> image;
+        TerrainBlend::Pack(mix, 0, 0, mix.Columns(), mix.Rows(), image);
+        if (fits) return texture->Update(image.data());
+
+        RHI::TextureDesc desc;
+        desc.type = RHI::TextureType::Texture2D;
+        desc.format = RHI::TextureFormat::RGBA8_UNORM;
+        desc.width = mix.Columns();
+        desc.height = mix.Rows();
+        desc.mipLevels = 1;
+        desc.initialData = image.data();
+        desc.debugName = "terrain biome mix";
+        try { texture = device->CreateTexture(desc); }
+        catch (...) { texture = nullptr; }
+        return texture != nullptr;
     }
 
     void Bind(const TerrainComponent& terrain, Material& material)

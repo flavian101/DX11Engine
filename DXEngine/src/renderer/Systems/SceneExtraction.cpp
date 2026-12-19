@@ -119,8 +119,39 @@ namespace DXEngine
             c.uvRepeat = terrain.settings.uvRepeat;
             c.perSample = static_cast<float>(1u << g.tree.Fine());
 
+            if (!layered) return d;
+            const TerrainLayerArraySet* arrays = terrain.layerArrays.get();
+            if (arrays && !arrays->color) arrays = nullptr;
+            const std::array<TerrainLayerArrays::SliceRange, 4> ranges = TerrainLayerArrays::Ranges(terrain);
+            const auto bits = [&](uint32_t mask, const TerrainLayerArrays::SliceRange& r) { return static_cast<float>((mask >> r.first) & ((1u << r.count) - 1u)); };
+
+            // the other biomes (TerrainBlend): what both stages need to draw and displace them, and the mix that says where
+            const uint32_t sets = static_cast<uint32_t>(std::min<size_t>(terrain.blends.size(), TerrainBlend::kMaxSets));
+            if (sets > 0 && terrain.mixTexture)
+            {
+                d.mix = terrain.mixTexture.get();
+                c.blend = { static_cast<float>(sets), 1.0f, 0.0f, 0.0f };
+                for (uint32_t b = 0; b < sets; ++b)
+                {
+                    const std::vector<TerrainLayer>& layers = terrain.blends[b].layers;
+                    const TerrainLayerArrays::SliceRange& r = ranges[b + 1];
+                    if (arrays && r.count > 0)
+                        c.setInfo[b] = { bits(arrays->colorMask, r), bits(arrays->surfaceMask, r), bits(arrays->heightMask, r), static_cast<float>(r.first) };
+                    (&c.setLayers.x)[b] = arrays ? static_cast<float>(r.count) : 0.0f;
+                    for (uint32_t i = 0; i < TerrainLayers::kMaxLayers; ++i)
+                    {
+                        const TerrainLayer l = i < layers.size() ? layers[i] : TerrainLayers::MakeDefault(i);
+                        (&c.setTile[2 * b + i / 4].x)[i % 4] = std::max(l.tile, TerrainLayers::kMinTile);
+                        const float displace = l.heightMap ? std::clamp(l.displacement, 0.0f, TerrainLayers::kMaxDisplacement) : 0.0f;
+                        (&c.setDisplace[2 * b + i / 4].x)[i % 4] = displace;
+                        if (displace > 0.0f) c.blend.z = 1.0f;
+                        c.setColor[8 * b + i] = { l.color.x, l.color.y, l.color.z, l.roughness };
+                    }
+                }
+            }
+
             // the layers' displacement: their amounts and sizes, the paint and the layer array the vertex shader reads them from
-            if (!layered || s.displacement <= 0.0f) return d;
+            if (s.displacement <= 0.0f) return d;
             for (size_t i = 0; i < terrain.layers.size() && i < TerrainLayers::kMaxLayers; ++i)
             {
                 const TerrainLayer& l = terrain.layers[i];
@@ -128,12 +159,12 @@ namespace DXEngine
                 (i < 4 ? (&c.tileA.x)[i] : (&c.tileB.x)[i - 4]) = l.tile;
             }
             c.heightBlend = terrain.heightBlend;
-            if (const TerrainLayerArraySet* set = terrain.layerArrays.get(); set && set->color)
+            if (arrays)
             {
-                d.layers = set->color.get();
-                c.heightMask = static_cast<float>(set->heightMask);
-                c.layerSlices = static_cast<float>(set->slices);
-                c.layerTexels = static_cast<float>(set->size);
+                d.layers = arrays->color.get();
+                c.heightMask = bits(arrays->heightMask, ranges[0]);
+                c.layerSlices = static_cast<float>(ranges[0].count);          // the own layers' (the other biomes' are in setInfo)
+                c.layerTexels = static_cast<float>(arrays->size);
             }
             d.splat0 = terrain.splatTextures[0].get();
             d.splat1 = d.splat0 ? terrain.splatTextures[1].get() : nullptr;

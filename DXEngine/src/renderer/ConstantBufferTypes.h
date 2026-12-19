@@ -56,8 +56,19 @@ namespace DXEngine {
         float layerTexels = 0.0f;                    // pixels across a slice of the layer array
         float splats = 0.0f;                         // paint weight images bound (0, 1 or 2)
         float padding[2] = { 0.0f, 0.0f };
+
+        // biome blending (TerrainBlend): the other biomes' layers, sets 1..3 (set 0 is the terrain's own: the numbers above and the
+        // material's). Read by both stages: the pixel shader draws them, the vertex shader displaces by them.
+        DirectX::XMFLOAT4 blend{ 0, 0, 0, 0 };       // x blend sets (0..3), y 1 = the mix image is bound (SRV_TerrainMix), z 1 = a set displaces
+        DirectX::XMFLOAT4 setInfo[3]{};              // per set: x colour images, y surface images, z height maps (bit i = its layer i), w its first slice
+        DirectX::XMFLOAT4 setLayers{ 0, 0, 0, 0 };   // xyz: per set, how many of its layers have slices in the layer arrays (0 = flat colours)
+        DirectX::XMFLOAT4 setTile[6]{};              // set s (0..2): [2s] metres per repeat of its layers 0..3, [2s + 1] of 4..7
+        DirectX::XMFLOAT4 setDisplace[6]{};          // the same for the displacement, metres black to white
+        DirectX::XMFLOAT4 setColor[24]{};            // set s, layer i: [8s + i] rgb its flat colour (LINEAR), a its roughness
     };
-    static_assert(sizeof(TerrainPatchConstants) == 128, "TerrainPatchConstants must match cbuffer TerrainPatchBuffer in common.hlsli");
+    static_assert(sizeof(TerrainPatchConstants) == 784, "TerrainPatchConstants must match cbuffer TerrainPatchBuffer in common.hlsli");
+    static_assert(offsetof(TerrainPatchConstants, blend) == 128 && offsetof(TerrainPatchConstants, setColor) == 400,
+                  "TerrainPatchConstants layout changed: cbuffer TerrainPatchBuffer in common.hlsli must change with it");
 
     // One element of the instance buffer (SRV_Instances): the world matrix of one drawn object. 64 bytes.
     // MIRRORED by InstanceData in common.hlsli, which reads it as four float4 ROWS, exactly like ShadowViewGPU: the matrix
@@ -381,5 +392,6 @@ namespace DXEngine {
         SRV_DisplaceLayers  = 49,   // Texture2DArray<float4>     displaceLayers       the layer colour array, a = height (vertex stage)
         SRV_Bloom           = 50,   // Texture2D<float4>          bloom                BloomPass: the level read (and the finished glow, for TonemapPass)
         SRV_BloomDetail     = 51,   // Texture2D<float4>          bloomDetail          BloomPass, upsampling: the finer level the wider glow is mixed into
+        SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

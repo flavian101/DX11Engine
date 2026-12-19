@@ -75,6 +75,9 @@ namespace DXEngine
         // only the inner side is there.
         float SlopeDegrees(const Heightfield& ground, uint32_t column, uint32_t row);
 
+        // The weights the rules give one sample, adding up to 1 (what Fill writes there): layer 0 under what the later layers claim.
+        std::array<float, 8> WeightsAt(const Heightfield& ground, const TerrainLayerRules& rules, uint32_t column, uint32_t row, const RulePlace& place = {});
+
         // Writes every sample of 'splat' from the rules: what was painted there is replaced. 'splat' must have the ground's grid
         // (nothing happens otherwise). The same ground, rules and place always give the same weights. Where the result is what 'like'
         // already holds, its tiles are shared (a version kept for undo then costs only what changed). Runs on all cores.
