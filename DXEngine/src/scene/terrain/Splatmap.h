@@ -1,7 +1,9 @@
 #pragma once
+#include "scene/terrain/TerrainRules.h"
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace DXEngine
@@ -84,6 +86,12 @@ namespace DXEngine
         // True when both maps have the same grid and the same weights everywhere (tiles they still share are not compared).
         bool SameAs(const Splatmap& other) const;
 
+        // Where the ground lay (RulePlace) when the layer rules last filled this paint. A fill of only part of it again needs the same place,
+        // or the ragged edges would jump at that part's border. A copy keeps it; a file does not (a loaded map has none: the next fill is
+        // a whole one).
+        const std::optional<RulePlace>& RulesPlace() const { return m_RulesPlace; }
+        void SetRulesPlace(const RulePlace& place) { m_RulesPlace = place; }
+
     private:
         struct Tile { std::array<uint16_t, kTile * kTile * kLayers> w; };
 
@@ -94,5 +102,6 @@ namespace DXEngine
         float m_Spacing;
         uint32_t m_TilesX = 0, m_TilesY = 0;
         std::vector<std::shared_ptr<Tile>> m_Tiles;
+        std::optional<RulePlace> m_RulesPlace;
     };
 }

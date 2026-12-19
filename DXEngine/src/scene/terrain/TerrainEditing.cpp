@@ -38,6 +38,13 @@ namespace DXEngine::TerrainEditing
                 if (id != self.Id() && other.splatTextures[0] && other.splatTextures[0] == terrain.splatTextures[0])
                     terrain.splatTextures = {};
         }
+
+        // Where the terrain lies, for the rules' ragged edges. The world matrix must be current.
+        RulePlace PlaceOf(Entity entity)
+        {
+            const TransformComponent* transform = entity.TryGet<TransformComponent>();
+            return transform ? RulePlace{ transform->world._41, transform->world._43 } : RulePlace{};
+        }
     }
 
     bool MakeSculptable(Scene& scene, Entity entity)
@@ -101,6 +108,7 @@ namespace DXEngine::TerrainEditing
         TransformSystem::Update(scene);
         const DirectX::XMFLOAT3 at = terrain.Get<TransformComponent>().WorldPosition();
         m_Stroke = std::make_unique<TerrainSculpt::Stroke>(tool, brush, flattenTo ? *flattenTo : ground.HeightAt(startX, startZ), at.x, at.z);
+        m_Place = PlaceOf(terrain);
         m_FollowRules = TerrainLayers::AnyRule(m_Terrain->layers) && PaintFollowsRules(*m_Terrain);
         if (m_FollowRules) DropSharedImages(scene, terrain, *m_Terrain);
     }
@@ -113,11 +121,19 @@ namespace DXEngine::TerrainEditing
                                            && m_Terrain->splat->Rows() == ground.Rows() ? m_Terrain->splat : nullptr;
         auto next = now ? std::make_shared<Splatmap>(*now) : std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
 
-        // a slope reaches one sample further than the heights that changed; paint the rules have not written yet is done all over, once
+        // a slope reaches one sample further than the heights that changed. Paint the rules have not written yet, or wrote with the terrain
+        // somewhere else (its ragged edges would not meet the new ones), is done all over, once.
         const SampleRect grown = sculpted.Grown(1, ground.Columns(), ground.Rows());
-        const SampleRect written = TerrainRules::Fill(ground, TerrainLayers::RulesOf(m_Terrain->layers), *next, now.get(), m_Terrain->paintFromRules ? &grown : nullptr);
+        const bool partly = m_Terrain->paintFromRules && (m_FilledHere || (now && now->RulesPlace() == m_Place));
+        const SampleRect written = TerrainRules::Fill(ground, TerrainLayers::RulesOf(m_Terrain->layers), *next, now.get(), partly ? &grown : nullptr, m_Place);
+        next->SetRulesPlace(m_Place);
+        m_FilledHere = true;
         m_Terrain->paintFromRules = true;
-        if (now ? next->SameAs(*now) : next->IsBlank()) return;
+        if (now ? next->SameAs(*now) : next->IsBlank())
+        {
+            if (now) now->SetRulesPlace(m_Place);         // the same paint: it is what the rules give here
+            return;
+        }
         m_Terrain->splat = std::move(next);
         TerrainSplatGpu::Upload(*m_Terrain->splat, m_Device, m_Terrain->splatTextures, &written);
     }
@@ -207,11 +223,18 @@ namespace DXEngine::TerrainEditing
         if (!terrain || !terrain->heightfield || (!TerrainLayers::AnyRule(terrain->layers) && !terrain->paintFromRules)) return false;
 
         const Heightfield& ground = *terrain->heightfield;
+        TransformSystem::Update(scene);
+        const RulePlace place = PlaceOf(entity);
         auto splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
         const bool painted = terrain->splat && terrain->splat->Columns() == ground.Columns() && terrain->splat->Rows() == ground.Rows();
-        TerrainRules::Fill(ground, TerrainLayers::RulesOf(terrain->layers), *splat, painted ? terrain->splat.get() : nullptr);
+        TerrainRules::Fill(ground, TerrainLayers::RulesOf(terrain->layers), *splat, painted ? terrain->splat.get() : nullptr, nullptr, place);
+        splat->SetRulesPlace(place);
         // compared before anything is touched: applying what is already there must not add an undo step
-        if (painted ? splat->SameAs(*terrain->splat) : splat->IsBlank()) return false;
+        if (painted ? splat->SameAs(*terrain->splat) : splat->IsBlank())
+        {
+            if (painted && terrain->paintFromRules) terrain->splat->SetRulesPlace(place);      // it is what the rules give here
+            return false;
+        }
 
         if (!MakeSculptable(scene, entity)) return false;
         terrain->splat = std::move(splat);
@@ -223,6 +246,41 @@ namespace DXEngine::TerrainEditing
         TerrainDataStore& store = TerrainDataStore::Instance();
         if (!sameStep) s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get(), terrain->foliage.get());
+        return true;
+    }
+
+    bool RulesFollowJoin(Scene& scene, Entity entity, const std::vector<SampleRect>& edges, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
+        if (!terrain || !terrain->heightfield || !terrain->paintFromRules || !TerrainLayers::AnyRule(terrain->layers) || edges.empty()) return false;
+        const Heightfield& ground = *terrain->heightfield;
+        const std::shared_ptr<Splatmap> now = terrain->splat;
+        if (!now || now->Columns() != ground.Columns() || now->Rows() != ground.Rows()) return false;
+
+        const RulePlace place = PlaceOf(entity);
+        const TerrainLayerRules rules = TerrainLayers::RulesOf(terrain->layers);
+        auto next = std::make_shared<Splatmap>(*now);
+        std::vector<SampleRect> written;
+        if (now->RulesPlace() == place)
+            for (const SampleRect& edge : edges)
+            {
+                // the slope at an edge sample looks one sample in as well: grown by one, like a stroke
+                const SampleRect grown = edge.Grown(1, ground.Columns(), ground.Rows());
+                written.push_back(TerrainRules::Fill(ground, rules, *next, now.get(), &grown, place));
+            }
+        else
+            written.push_back(TerrainRules::Fill(ground, rules, *next, now.get(), nullptr, place));
+        next->SetRulesPlace(place);
+        if (next->SameAs(*now))
+        {
+            now->SetRulesPlace(place);
+            return false;
+        }
+
+        terrain->splat = std::move(next);
+        DropSharedImages(scene, entity, *terrain);
+        for (const SampleRect& rect : written)
+            TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures, &rect);     // (images it has none of are made whole)
         return true;
     }
 

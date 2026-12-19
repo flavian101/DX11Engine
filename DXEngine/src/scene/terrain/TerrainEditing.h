@@ -61,6 +61,14 @@ namespace DXEngine
         // Whether the paint may follow the rules by itself: it came from them, or nothing is painted. False once it was painted by hand.
         bool PaintFollowsRules(const TerrainComponent& terrain);
 
+        // A joined edge changed what lies beyond it (TerrainSeams set the ground's apron: the slope at an edge sample looks into the
+        // neighbour), so paint that came from the rules is filled again along 'edges' (samples of the terrain's grid), or all over when it
+        // was filled with the terrain somewhere else. Only the paint and its images change, in no new revision: it is what the rules give for
+        // the version there is, and a version brought back later is brought into line the same way. Paint by hand is left alone. True when
+        // the paint changed. World matrices must be current.
+        bool RulesFollowJoin(Scene& scene, Entity terrain, const std::vector<SampleRect>& edges,
+                             const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // Takes texture layers away or puts them in another order: old layer i becomes layer newIndex[i] (-1: taken away; the new places
         // must be 0 .. n-1 with none left empty). The paint goes with its layer (where only removed layers were, the new first layer shows),
         // foliage kept to a layer follows it (to no layer when it is removed), the material is derived again, and the result is a new
@@ -187,6 +195,8 @@ namespace DXEngine
             std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
             bool m_Changed = false;
             bool m_FollowRules = false;      // the paint is the rules' (or blank): it follows the ground while it is shaped
+            RulePlace m_Place;               // where the terrain lies (the rules' ragged edges are laid out in the world)
+            bool m_FilledHere = false;       // this stroke filled the whole paint from the rules at m_Place: the rest of it fills only parts
         };
 
         // A sculpt stroke over a terrain AND its neighbours (TerrainStitch): the brush works on whichever it reaches, and a seam that

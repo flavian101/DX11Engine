@@ -494,6 +494,8 @@ namespace DXEngine
             terrain.heightfield->SetApron(next);
             for (const SampleRect& rect : changed)
                 TerrainEditing::MarkReshaped(terrain, rect);
+            // the rules' slope at those edges looks into the neighbour now too: paint that follows the rules follows the join
+            TerrainEditing::RulesFollowJoin(scene, self.entity, changed, device);
             rebuilt = true;
         }
         return rebuilt;

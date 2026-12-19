@@ -22,7 +22,8 @@ namespace DXEngine
     // version of the ground (TerrainDataStore). Reading never copies anything. Not thread safe: one thread writes at a time.
     // ==================================================================
     // The heights one sample BEYOND each edge, where another terrain carries the ground on (see TerrainSeams): 'west' and 'east' one
-    // per row, 'south' and 'north' one per column, NaN where nothing is joined. Only the slope (and so the lighting) reads them.
+    // per row, 'south' and 'north' one per column, NaN where nothing is joined. Only the slope reads them (the lighting, and the layer
+    // rules: TerrainRules::SlopeDegrees).
     struct TerrainApron
     {
         std::vector<float> west, east, south, north;

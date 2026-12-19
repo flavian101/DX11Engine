@@ -60,8 +60,9 @@ namespace DXEngine
     }
 
     // Keeps each terrain's apron (Heightfield::SetApron: the neighbour's heights one sample beyond a joined edge) up to date and
-    // builds the chunks along an edge again when it changed. Call once a frame after the transforms; nothing moved or sculpted
-    // costs one pass over the terrains.
+    // builds the chunks along an edge again when it changed, with the paint there where it follows the layer rules (their slope looks
+    // over the join: TerrainEditing::RulesFollowJoin). Call once a frame after the transforms; nothing moved or sculpted costs one pass
+    // over the terrains.
     class TerrainSeams
     {
     public:

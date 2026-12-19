@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <execution>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -86,15 +87,33 @@ namespace DXEngine
 
         float SlopeDegrees(const Heightfield& ground, uint32_t column, uint32_t row)
         {
-            // the difference across the sample; at the edge of the ground only one side is there
-            const uint32_t left = column > 0 ? column - 1 : column, right = std::min(column + 1, ground.Columns() - 1);
-            const uint32_t front = row > 0 ? row - 1 : row,         back  = std::min(row + 1, ground.Rows() - 1);
-            const float dx = (ground.At(right, row) - ground.At(left, row)) / ((right - left) * ground.Spacing());
-            const float dz = (ground.At(column, back) - ground.At(column, front)) / ((back - front) * ground.Spacing());
+            // the difference across the sample. Past an edge: the apron's height where a terrain carries the ground on (NaN where none),
+            // otherwise only the inner side is there.
+            const TerrainApron* apron = ground.Apron().get();
+            const float none = std::numeric_limits<float>::quiet_NaN();
+            const auto beyond = [&](const std::vector<float> TerrainApron::* edge, uint32_t at)
+            {
+                return apron && at < ((*apron).*edge).size() ? ((*apron).*edge)[at] : none;
+            };
+            const uint32_t lastColumn = ground.Columns() - 1, lastRow = ground.Rows() - 1;
+            const float here = ground.At(column, row);
+            const float west  = column > 0 ? ground.At(column - 1, row) : beyond(&TerrainApron::west, row);
+            const float east  = column < lastColumn ? ground.At(column + 1, row) : beyond(&TerrainApron::east, row);
+            const float south = row > 0 ? ground.At(column, row - 1) : beyond(&TerrainApron::south, column);
+            const float north = row < lastRow ? ground.At(column, row + 1) : beyond(&TerrainApron::north, column);
+            const auto rise = [&](float before, float after)
+            {
+                if (!std::isnan(before) && !std::isnan(after)) return (after - before) / (2.0f * ground.Spacing());
+                if (!std::isnan(after)) return (after - here) / ground.Spacing();
+                if (!std::isnan(before)) return (here - before) / ground.Spacing();
+                return 0.0f;
+            };
+            const float dx = rise(west, east), dz = rise(south, north);
             return std::atan(std::sqrt(dx * dx + dz * dz)) * (180.0f / 3.14159265f);
         }
 
-        SampleRect Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like, const SampleRect* region)
+        SampleRect Fill(const Heightfield& ground, const TerrainLayerRules& rules, Splatmap& splat, const Splatmap* like, const SampleRect* region,
+                        const RulePlace& place)
         {
             SampleRect written;                                       // starts empty
             if (splat.Columns() != ground.Columns() || splat.Rows() != ground.Rows() || (region && region->empty())) return written;
@@ -111,7 +130,9 @@ namespace DXEngine
                     {
                         const TerrainLayerRule& rule = rules[layer];
                         if (!rule.enabled) continue;
-                        const float noise = rule.ragged > 0.0f && NearAnEdge(rule, slope, height) ? Ragged(ground.SampleX(column), ground.SampleZ(row), rule.raggedSize, layer) : 0.0f;
+                        // in the world: a terrain beside this one carries the same pattern on
+                        const float noise = rule.ragged > 0.0f && NearAnEdge(rule, slope, height)
+                                          ? Ragged(place.x + ground.SampleX(column), place.z + ground.SampleZ(row), rule.raggedSize, layer) : 0.0f;
                         const float cover = Coverage(rule, slope, height, noise);
                         if (cover <= 0.0f) continue;
                         for (float& w : weights) w *= 1.0f - cover;

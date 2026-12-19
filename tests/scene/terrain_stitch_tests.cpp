@@ -10,8 +10,12 @@
 #include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainLayers.h"
+#include "scene/terrain/TerrainRules.h"
 #include "scene/terrain/TerrainStitch.h"
+#include "scene/terrain/Splatmap.h"
 #include "scene/TransformSystem.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -340,6 +344,107 @@ static void TestMeshesAtAJoin()
     CHECK(alike);
 }
 
+// Ground from one shape of the WORLD: terrains side by side are joined everywhere, and one big terrain over both has the same heights.
+// Along x = 32 (the join below) the slope runs from about 34 to 56 degrees and the height from 1 to 17 m: rule edges cross it.
+static float Hills(float x, float z) { return 10.0f * std::sin(x / 11.0f) + 8.0f * std::cos(z / 6.0f) + 0.2f * x; }
+
+static void ShapeAsHills(Scene& scene, Entity e)
+{
+    TerrainEditing::MakeSculptable(scene, e);
+    Heightfield& ground = *e.Get<TerrainComponent>().heightfield;
+    const auto at = e.Get<TransformComponent>().WorldPosition();
+    for (uint32_t row = 0; row < ground.Rows(); ++row)
+        for (uint32_t column = 0; column < ground.Columns(); ++column)
+            ground.At(column, row) = Hills(at.x + ground.SampleX(column), at.z + ground.SampleZ(row));
+}
+
+// Rock on the steep parts, sand low down, snow up high: every edge ragged, so the noise shows wherever an edge crosses the join.
+static TerrainLayerRules RaggedRules()
+{
+    TerrainLayerRules rules;
+    rules[2].enabled = true; rules[2].minSlope = 35.0f; rules[2].ragged = 0.6f;
+    rules[3].enabled = true; rules[3].maxSlope = 25.0f; rules[3].useMaxHeight = true; rules[3].maxHeight = -6.0f; rules[3].ragged = 0.8f;
+    rules[4].enabled = true; rules[4].maxSlope = 40.0f; rules[4].useMinHeight = true; rules[4].minHeight = 10.0f; rules[4].ragged = 0.8f;
+    return rules;
+}
+
+static void GiveRules(Entity e)
+{
+    std::vector<TerrainLayer>& layers = e.Get<TerrainComponent>().layers;
+    TerrainLayers::Grow(layers, 5);
+    TerrainLayers::SetRules(layers, RaggedRules());
+}
+
+// The paint the layer rules give two joined terrains is the paint they give ONE terrain over both: no line along the join. Their ragged
+// edges are noise laid out in the world, and the slope at the shared samples looks over the join (the apron) on both sides.
+static void TestRulePaintIsOneAcrossAJoin()
+{
+    Scene scene;
+    Entity a = MakeTerrain(scene, 0, 0);
+    Entity east = MakeTerrain(scene, 64, 0);
+    for (Entity e : { a, east })
+    {
+        ShapeAsHills(scene, e);
+        GiveRules(e);
+        CHECK(TerrainEditing::ApplyRules(scene, e, nullptr));
+    }
+    CHECK(TerrainStitch::Step(scene, a) == 0.0f);
+    TerrainSeams seams;
+    CHECK(seams.Update(scene, nullptr));                                  // the aprons, and the paint along the join with them
+
+    Scene alone;
+    Entity whole = SceneFactory::CreateTerrain(alone, nullptr, "whole", TerrainEditing::FlatSettings(129, 65, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+    whole.Get<TransformComponent>().position = { 32.0f, 0.0f, 0.0f };
+    TransformSystem::Update(alone);
+    ShapeAsHills(alone, whole);
+    GiveRules(whole);
+    CHECK(TerrainEditing::ApplyRules(alone, whole, nullptr));
+
+    const Splatmap& west = *a.Get<TerrainComponent>().splat;
+    const Splatmap& eastPaint = *east.Get<TerrainComponent>().splat;
+    const Splatmap& both = *whole.Get<TerrainComponent>().splat;
+    int differ = 0, mixed = 0;
+    for (uint32_t row = 0; row < 65; ++row)
+        for (uint32_t column = 0; column < 65; ++column)
+        {
+            differ += west.At(column, row) != both.At(column, row);
+            differ += eastPaint.At(column, row) != both.At(column + 64, row);
+        }
+    for (uint32_t row = 0; row < 65; ++row)                               // the join itself crosses rule edges (so this compares something)
+    {
+        const Splatmap::Weights w = west.At(64, row);
+        mixed += std::count_if(w.begin(), w.end(), [](uint16_t v) { return v > 0; }) > 1;
+    }
+    CHECK(differ == 0);
+    CHECK(mixed > 0);
+    for (uint32_t layer : { 2u, 3u, 4u })                                 // rock, sand and snow all show
+    {
+        bool shows = false;
+        for (uint32_t row = 0; row < 65; ++row)
+            for (uint32_t column = 0; column < 129; ++column) shows = shows || both.Weight(column, row, layer) > Splatmap::kOne / 2;
+        CHECK(shows);
+    }
+
+    // the ragged edges are where the ground is, not where its own grid is: laid out at the old place, the east one differs
+    Splatmap atZero(65, 65, 1.0f);
+    TerrainRules::Fill(Ground(east), RaggedRules(), atZero);
+    CHECK(!atZero.SameAs(eastPaint));
+    CHECK(!seams.Update(scene, nullptr));                                 // nothing changed since
+
+    // moved away, a stroke fills it all again where it is now (a part filled at the new place would not meet the rest)
+    whole.Get<TransformComponent>().position = { 500.0f, 0.0f, -200.0f };
+    TransformSystem::Update(alone);
+    TerrainEditing::Stroke raise(alone, whole, TerrainTool::Raise, Brush(4.0f), 0.0f, 0.0f, nullptr);
+    CHECK(raise.Move(0.0f, 0.0f, 0.25f));
+    CHECK(raise.Finish());
+    Splatmap expected(129, 65, 1.0f);
+    TerrainRules::Fill(Ground(whole), RaggedRules(), expected, nullptr, nullptr, RulePlace{ 500.0f, -200.0f });
+    CHECK(whole.Get<TerrainComponent>().splat->SameAs(expected));
+
+    for (Entity e : { a, east }) TerrainDataStore::Instance().Forget(e.Get<TerrainComponent>().settings.dataId);
+    TerrainDataStore::Instance().Forget(whole.Get<TerrainComponent>().settings.dataId);
+}
+
 int main()
 {
     TestWhoIsANeighbour();
@@ -353,6 +458,7 @@ int main()
     TestMeetingHalfway();
     TestLiningUpAStray();
     TestMeshesAtAJoin();
+    TestRulePaintIsOneAcrossAJoin();
     std::printf(g_failed ? "terrain_stitch_tests: %d FAILED\n" : "terrain_stitch_tests: all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }
