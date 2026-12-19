@@ -51,6 +51,9 @@ namespace DXEngine
         // The hole image's texels for cells [column0, ..) x [row0, ..): 255 where the cell is cut away.
         void HoleTexels(const Heightfield& ground, uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<uint8_t>& out);
 
+        // The patch every node draws (TerrainGpuGround::patch). 'device' may be null (no GPU buffers: tests).
+        std::shared_ptr<Mesh> MakePatch(const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // Brings 'terrain.gpu' up to date with its Heightfield: made the first time, written again where the heights changed. A terrain
         // that shares its ground with a duplicate shares the images too; one whose ground went its own way gets its own. False (and the
         // terrain keeps no images) when there is no device or no ground.

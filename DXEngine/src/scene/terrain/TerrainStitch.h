@@ -65,12 +65,10 @@ namespace DXEngine
     class TerrainSeams
     {
     public:
-        // True when something was rebuilt. While a brush stroke is under way ('stroking') the rebuilt chunks get no coarse levels
-        // (the next frame would replace them); they are made by the first call after it.
-        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool stroking = false);
+        // True when an apron changed (the ground's image is uploaded again where it did: TerrainGpu).
+        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
     private:
         uint64_t m_Signature = 0;
-        bool m_Coarse = false;          // chunks built here still want their coarse levels
     };
 }

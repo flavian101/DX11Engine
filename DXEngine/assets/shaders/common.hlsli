@@ -158,6 +158,10 @@ cbuffer TerrainPatchBuffer : register(b11)
     float  PatchLevels;        // the quadtree's levels: the biggest never slides
     float  PatchUvRepeat;      // the texture coordinate is (column, row) / (size - 1) * this
 };
+// The cut-away cells (one texel per cell, 1 = a hole; nothing bound = no hole): the patch is drawn whole and the holes are cut by the pixel
+// shader (Terrain.ps.hlsl, and ShadowCaster.ps.hlsl for the shadow).
+Texture2D<float> terrainHoles : register(t46);
+bool IsTerrainHole(float2 cell) { return terrainHoles.Load(int3(floor(cell), 0)) > 0.5; }
 #endif
 
 cbuffer cb_BoneMatrices : register(b1)

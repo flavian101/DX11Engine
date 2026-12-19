@@ -53,6 +53,12 @@ namespace DXEngine
         // How strongly the brush acts at 'distance' from its centre: 1 inside 'hardness * radius', then a smooth fall to 0 at the radius.
         float Weight(float distance, float radius, float hardness);
 
+        // How many taps across a cell the brush is read with (CellWeight): 1 for a brush 6 or more samples wide (read at the sample), more
+        // for smaller ones, so it is read at least every quarter of its radius.
+        uint32_t BrushTaps(float radius, float spacing);
+        // The brush's weight over the cell (spacing wide) whose centre is (dx, dz) from the brush: the average of taps x taps readings.
+        float CellWeight(float dx, float dz, float spacing, uint32_t taps, const TerrainBrush& brush);
+
         // One stamp at world (x, z) of the ground's space. 'amount' is the time it stands for, in seconds. 'flattenHeight' is the target
         // of Flatten (ignored by the other tools). Returns the samples it may have changed.
         // 'originX', 'originZ' is where the ground lies in the world, so that Roughen's ridges carry on from one terrain to the next;

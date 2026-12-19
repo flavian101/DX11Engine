@@ -374,7 +374,7 @@ int main()
                     const float into = wall.alongX ? 2.0f - h.SampleX(column) : h.SampleZ(row);
                     h.At(column, row) = 10.0f * std::clamp(into, 0.0f, 2.0f);
                 }
-            TerrainEditing::RebuildChunks(t, SampleRect{ 0, 0, h.Columns() - 1, h.Rows() - 1 }, device);
+            TerrainEditing::MarkReshaped(t, SampleRect{ 0, 0, h.Columns() - 1, h.Rows() - 1 });
             SceneFactory::CreateDirectionalLight(cliffs, "Sun", { -0.3f, -0.6f, 0.5f }, { 1.0f, 1.0f, 1.0f }, 3.0f);
             TransformSystem::Update(cliffs);
 

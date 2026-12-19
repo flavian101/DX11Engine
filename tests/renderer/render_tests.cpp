@@ -7,6 +7,8 @@
 #include "scene/TransformSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/TerrainGpu.h"
+#include "scene/terrain/Heightfield.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/MeshResource.h"
@@ -792,107 +794,9 @@ static void TestAMeshWithoutRangesHasOneMaterialSlot()
     }
 }
 
-// A terrain is drawn as its chunks: only those in the camera's view become draws, each is its own draw (they are different meshes),
-// a renderer that has a mesh of its own is drawn as that mesh, and hiding the renderer hides the terrain.
-static void TestTerrainIsDrawnChunkByChunk()
-{
-    Scene scene;
-    TerrainSettings s;
-    s.columns = 257; s.rows = 257; s.spacing = 1.0f; s.amplitude = 0.0f; s.chunkCells = 64;       // 256 m, 4 x 4 chunks of 64 m
-    auto grass = MakeMaterial("grass");
-    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, grass);
-    CHECK(ground && ground.Get<TerrainComponent>().chunks.size() == 16);
-
-    // standing at the west edge looking east: the far plane (100 m) ends before the east half of the ground
-    Result looking = Run(scene, MakeCamera({ -140, 20, -64 }, { -100, 0, -64 }));
-    CHECK(!looking.q.opaque.empty() && looking.q.opaque.size() < 16);        // the chunks in view, not all of them
-    for (const DrawItem& d : looking.q.opaque) CHECK(d.instanceCount == 1 && d.material == grass);
-    CHECK(looking.stats.objectsCulled + looking.q.opaque.size() == 16);
-
-    // above the whole ground looking straight down at it: every chunk is seen
-    ExtractionCamera down;
-    XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(0, 300, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
-    XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
-    down.position = { 0, 300, 0 };
-    Result all = Run(scene, down);
-    CHECK(all.q.opaque.size() == 16);
-    CHECK(all.stats.objectsSubmitted == 16 && all.stats.objectsCulled == 0);
-
-    // the same chunks are shadow casters (opaque material), one per chunk
-    std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
-    SceneExtraction().ExtractShadowCasters(scene, casters, bounds);
-    CHECK(casters.size() == 16 && bounds.size() == 16);
-    ground.Get<MeshRendererComponent>().castsShadows = false;
-    SceneExtraction().ExtractShadowCasters(scene, casters, bounds);
-    CHECK(casters.empty());
-
-    ground.Get<MeshRendererComponent>().visible = false;                      // hidden: nothing
-    CHECK(Run(scene, down).q.opaque.empty());
-    ground.Get<MeshRendererComponent>().visible = true;
-
-    // moving the entity moves every chunk: far to the side, none is in view any more
-    ground.Get<TransformComponent>().position = { 5000, 0, 0 };
-    CHECK(Run(scene, down).q.opaque.empty());
-    ground.Get<TransformComponent>().position = { 0, 0, 0 };
-
-    // a mesh set on the renderer on purpose is drawn instead of the chunks (once, not 17 times)
-    ground.Get<MeshRendererComponent>().mesh = MakeCube();
-    Result chosen = Run(scene, down);
-    CHECK(chosen.q.opaque.size() == 1);
-}
-
-static void TestFarTerrainIsDrawnCoarser()
-{
-    Scene scene;
-    TerrainSettings s;
-    s.columns = 257; s.rows = 257; s.spacing = 1.0f; s.amplitude = 6.0f; s.chunkCells = 64;       // hilly, 4 x 4 chunks
-    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MakeMaterial("grass"));
-    const TerrainComponent& t = ground.Get<TerrainComponent>();
-    CHECK(t.chunks.size() == 16 && t.chunks[0].lods[2].mesh);
-
-    ExtractionCamera down;                                        // high above one corner, all of it in view
-    XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(-128, 250, -128, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 1, 0, 0)));
-    XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 2000.0f));
-    down.position = { -128, 250, -128 };
-
-    const auto triangles = [](const Result& r)
-    {
-        size_t n = 0;
-        for (const DrawItem& d : r.q.opaque) n += d.mesh->GetResource()->GetIndexData()->GetIndexCount() / 3;
-        return n;
-    };
-    const size_t full = 2u * 256u * 256u;
-    CHECK(triangles(Run(scene, down)) == full);                   // no viewport height: every sample
-
-    down.viewportHeight = 720.0f;
-    SceneExtraction ex;
-    const Result coarse = Run(scene, down, ex);
-    CHECK(coarse.q.opaque.size() == 16 && triangles(coarse) < full / 2);
-
-    // the shadows are cast by the very meshes that are drawn: another surface would shadow itself
-    std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
-    ex.ExtractShadowCasters(scene, casters, bounds, &down);
-    CHECK(casters.size() == 16);
-    for (const ShadowCaster& c : casters)
-        CHECK(std::any_of(coarse.q.opaque.begin(), coarse.q.opaque.end(), [&](const DrawItem& d) { return d.mesh.get() == c.mesh; }));
-
-    ExtractionConfig config = ex.GetConfig();
-    config.terrainLodPixels = 0.0f;                                // switched off
-    ex.SetConfig(config);
-    CHECK(triangles(Run(scene, down, ex)) == full);
-
-    // standing on the ground, the chunk underfoot is in full detail
-    config.terrainLodPixels = 2.0f;
-    ex.SetConfig(config);
-    ExtractionCamera close = down;
-    XMStoreFloat4x4(&close.view, XMMatrixLookAtLH(XMVectorSet(-96, 8, -96, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 1, 0, 0)));
-    close.position = { -96, 8, -96 };
-    const Result near_ = Run(scene, close, ex);
-    CHECK(std::any_of(near_.q.opaque.begin(), near_.q.opaque.end(), [&](const DrawItem& d) { return d.mesh == t.chunks[0].mesh; }));
-}
-
-// the paint weights of a terrain live in two images of ITS OWN; the renderer hands them to the material it draws with (so a stroke, an undo and a
-// freshly loaded scene all work through the same path), and a terrain whose material is no layer material is left alone
+// A terrain is drawn by the GPU from its height image: ONE instanced draw of the patch, a quadtree node per instance, only the nodes in
+// the camera's view, more of them where it is near; its shadow is the same nodes. A renderer that has a mesh of its own is drawn as that
+// mesh, and hiding the renderer hides the terrain. (No GPU here: the images are stand-ins, the quadtree and the patch are real.)
 struct WeightImage : RHI::ITexture
 {
     std::string name = "weights";
@@ -915,11 +819,89 @@ struct WeightImage : RHI::ITexture
     void* GetNativeHandle() const override { return nullptr; }
 };
 
+static void GroundOnTheGpu(TerrainComponent& t)
+{
+    auto g = std::make_shared<TerrainGpuGround>();
+    g->heights = std::make_shared<WeightImage>();                  // (a stand-in: no GPU here)
+    g->patch = TerrainGpu::MakePatch(nullptr);
+    g->uploaded = std::make_unique<Heightfield>(*t.heightfield);
+    g->source = t.heightfield.get();
+    g->version = t.heightfield->Version();
+    g->tree.Build(*t.heightfield);
+    t.gpu = std::move(g);
+}
+
+static void TestTerrainIsDrawnAsPatches()
+{
+    Scene scene;
+    TerrainSettings s;
+    s.columns = 257; s.rows = 257; s.spacing = 1.0f; s.amplitude = 6.0f;       // 256 m, hilly
+    auto grass = MakeMaterial("grass");
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, grass);
+    TerrainComponent& t = ground.Get<TerrainComponent>();
+    CHECK(!Run(scene, MakeCamera({ -140, 20, -64 }, { -100, 0, -64 })).q.opaque.size());   // no ground on the GPU yet: nothing to draw
+    GroundOnTheGpu(t);
+
+    // above the whole ground looking down: one draw, every node of the selection an instance
+    ExtractionCamera down;
+    XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(0, 300, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
+    XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
+    down.position = { 0, 300, 0 };
+    Result all = Run(scene, down);
+    CHECK(all.q.opaque.size() == 1);
+    if (all.q.opaque.size() == 1)
+    {
+        const DrawItem& d = all.q.opaque[0];
+        CHECK(d.terrainPatch && d.mesh == t.gpu->patch && d.material == grass && d.instanceCount == all.stats.terrainPatches);
+        CHECK(d.terrainPatch->heights == t.gpu->heights.get() && d.terrainPatch->holes == nullptr);
+        CHECK(d.instanceCount >= 1 && d.firstInstance + d.instanceCount <= all.q.instances.size());
+    }
+
+    // standing at the west edge looking east, near the ground: fewer nodes in view, but finer ones near the camera
+    ExtractionCamera low = MakeCamera({ -120, 12, -64 }, { -60, 0, -64 });
+    const Result side = Run(scene, low);
+    CHECK(side.q.opaque.size() == 1 && side.stats.terrainPatches > all.stats.terrainPatches);
+    // more detail: more nodes, from high above too
+    SceneExtraction fine;
+    ExtractionConfig config = fine.GetConfig();
+    config.terrainDetail = 12.0f;
+    fine.SetConfig(config);
+    const uint32_t finer = Run(scene, down, fine).stats.terrainPatches;          // (from the side every node in view is the finest already)
+    CHECK(finer > all.stats.terrainPatches);
+
+    // the shadow: the nodes chosen for the camera (not cut to its view), one caster each, the patch's own
+    std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
+    SceneExtraction().ExtractShadowCasters(scene, casters, bounds, &low);
+    CHECK(!casters.empty() && casters.size() >= side.stats.terrainPatches && bounds.size() == casters.size());
+    for (const ShadowCaster& c : casters) CHECK(c.terrainPatch && c.mesh == t.gpu->patch.get() && c.CutoutMaterial() == nullptr);
+    ground.Get<MeshRendererComponent>().castsShadows = false;
+    SceneExtraction().ExtractShadowCasters(scene, casters, bounds, &low);
+    CHECK(casters.empty());
+    ground.Get<MeshRendererComponent>().castsShadows = true;
+
+    ground.Get<MeshRendererComponent>().visible = false;                      // hidden: nothing
+    CHECK(Run(scene, down).q.opaque.empty());
+    ground.Get<MeshRendererComponent>().visible = true;
+
+    // moving the entity moves the ground: far to the side, nothing is in view any more
+    ground.Get<TransformComponent>().position = { 5000, 0, 0 };
+    CHECK(Run(scene, down).q.opaque.empty());
+    ground.Get<TransformComponent>().position = { 0, 0, 0 };
+
+    // a mesh set on the renderer on purpose is drawn instead of the ground (once)
+    ground.Get<MeshRendererComponent>().mesh = MakeCube();
+    Result chosen = Run(scene, down);
+    CHECK(chosen.q.opaque.size() == 1 && !chosen.q.opaque[0].terrainPatch);
+}
+
+// the paint weights of a terrain live in two images of ITS OWN; the renderer hands them to the material it draws with (so a stroke, an undo and a
+// freshly loaded scene all work through the same path), and a terrain whose material is no layer material is left alone
+
 static void TestTerrainPaintReachesItsMaterial()
 {
     Scene scene;
     TerrainSettings s;
-    s.columns = 65; s.rows = 65; s.spacing = 1.0f; s.amplitude = 0.0f; s.chunkCells = 64;
+    s.columns = 65; s.rows = 65; s.spacing = 1.0f; s.amplitude = 0.0f;
     auto layers = MaterialFactory::CreateTerrainMaterial("layers");
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, layers);
     TerrainComponent& t = ground.Get<TerrainComponent>();
@@ -974,8 +956,7 @@ int main()
         { "instancing: transparent and skinned never merge",   TestTransparentAndSkinnedAreNeverMerged },
         { "instancing: one reference count per draw, not per object", TestReferenceCountsAreTouchedOncePerDraw },
         { "instancing: shadow casters are grouped by mesh + cull mode", TestShadowCastersAreGroupedForInstancing },
-        { "extraction: a terrain is drawn chunk by chunk",       TestTerrainIsDrawnChunkByChunk },
-        { "extraction: far terrain is drawn coarser",            TestFarTerrainIsDrawnCoarser },
+        { "extraction: a terrain is drawn as quadtree patches",  TestTerrainIsDrawnAsPatches },
         { "scene target: size resolution",                     TestSceneTargetSize },
         { "mesh: primitives carry tangents (normal maps work)", TestPrimitivesHaveTangents },
         { "mesh: cylinder uses every vertex, caps are flat", TestCylinderVerticesAndCaps },

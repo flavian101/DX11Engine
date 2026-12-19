@@ -158,9 +158,11 @@ namespace DXEngine {
         // 2 + skinned + 2 * pictures, pictures = 1 (diffuse texture) | 2 (opacity map), 0 when the mesh has no UV.
         static constexpr size_t kShadowCasterVariants = 10;
         static size_t ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint32_t textureMask);
-        // The GPU terrain's patch casts through TerrainPatch.vs.hlsl (depth only): one more program, kept after the ten.
+        // The GPU terrain's patch casts through TerrainPatch.vs.hlsl (depth only), and a terrain with holes adds ShadowCaster.ps.hlsl to
+        // leave them out ('cutout' is then its material: ShadowCaster::CutoutMaterial). Two more programs, kept after the ten.
         static constexpr size_t kTerrainPatchCaster = kShadowCasterVariants;
-        static constexpr size_t kShadowCasterPrograms = kShadowCasterVariants + 1;
+        static constexpr size_t kTerrainPatchHoleCaster = kShadowCasterVariants + 1;
+        static constexpr size_t kShadowCasterPrograms = kShadowCasterVariants + 2;
 
         // A fullscreen post-process program: Fullscreen.vs.hlsl (one triangle made from the vertex index, no vertex buffer) plus the
         // given pixel shader file (e.g. "Tonemap.ps.hlsl"). Built on the first request and kept; hot reload rebuilds it when either

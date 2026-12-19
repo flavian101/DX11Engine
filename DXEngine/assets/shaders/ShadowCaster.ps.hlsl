@@ -11,12 +11,16 @@
 // It reuses the colour pass's bindings: b2 MaterialBufferData and the material's textures (Material binding of MeshDrawer),
 // sampler s0. Defines (ShaderCache::GetShadowCasterShader), only those that this material has:
 //   HAS_TEXCOORDS_ATTRIBUTE, HAS_DIFFUSE_TEXTURE, HAS_OPACITY_MAP
+// Or, for the GPU terrain's patch with holes (TerrainPatch.vs.hlsl): TERRAIN_PATCH, TERRAIN_PATCH_HOLES, and only the holes are discarded.
 
 #include "common.hlsli"
 
 struct ShadowPSInput
 {
     float4 position : SV_POSITION;
+#if TERRAIN_PATCH_HOLES
+    float2 terrainCell : TERRAINCELL;
+#endif
 #if HAS_TEXCOORDS_ATTRIBUTE
     float2 texCoord : TEXCOORD0;
 #endif
@@ -24,10 +28,14 @@ struct ShadowPSInput
 
 void main(ShadowPSInput input)
 {
+#if TERRAIN_PATCH_HOLES
+    if (IsTerrainHole(input.terrainCell)) discard;
+#else
     float a = diffuseColor.a * alpha;
 #if HAS_TEXCOORDS_ATTRIBUTE
     a *= SampleDiffuseTexture(input.texCoord).a;      // 1 when the material has no diffuse picture
     a *= SampleOpacityMap(input.texCoord);             // 1 when it has no opacity map
 #endif
     clip(a - ALPHA_TEST_THRESHOLD);
+#endif
 }

@@ -100,13 +100,9 @@ namespace DXEngine
     bool Renderer::IsWireframeEnabled() const { return g_wireframe; }
     void Renderer::EnableFrustumCulling(bool e) { g_culling = e; }
     bool Renderer::IsFrustumCullingEnabled() const { return g_culling; }
-    void Renderer::SetTerrainLodPixels(float) {}
-    float Renderer::GetTerrainLodPixels() const { return 2.0f; }
-    static bool g_gpuTerrain = false;
-    static float g_gpuTerrainRange = 4.0f;
-    void Renderer::SetGpuTerrain(bool e, float range) { g_gpuTerrain = e; g_gpuTerrainRange = range; }
-    bool Renderer::GetGpuTerrain() const { return g_gpuTerrain; }
-    float Renderer::GetGpuTerrainRange() const { return g_gpuTerrainRange; }
+    static float g_terrainDetail = 4.0f;
+    void Renderer::SetTerrainDetail(float patches) { g_terrainDetail = patches; }
+    float Renderer::GetTerrainDetail() const { return g_terrainDetail; }
     static Renderer::MeshLodOptions g_lod;
     void Renderer::SetMeshLodOptions(const MeshLodOptions& o) { g_lod = o; }
     Renderer::MeshLodOptions Renderer::GetMeshLodOptions() const { return g_lod; }

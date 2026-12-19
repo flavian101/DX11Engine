@@ -1,7 +1,7 @@
 // ============================================================================
-// terrain_gpu_render_tests: the GPU terrain (ROADMAP T5) has to draw the ground the chunk meshes draw. The same scene is rendered both ways
-// and the pictures are compared pixel by pixel:
-//   * every patch at full detail: the same picture (the patch shader rebuilds each chunk vertex exactly: position, normal, tangent, UV)
+// terrain_gpu_render_tests: the GPU terrain draws the ground an ordinary mesh of it would (MeshResource::CreateTerrainChunk, every sample a
+// vertex: the reference). The same scene is rendered both ways and the pictures are compared pixel by pixel:
+//   * every patch at full detail: the same picture (the patch shader rebuilds each vertex exactly: position, normal, tangent, UV)
 //   * the usual level of detail: close, with differences only far away
 //   * with sun shadows, after a sculpt stroke (only the changed tiles are uploaded), and with a hole cut into the ground
 // The shader files must compile (the cache keeps no error).
@@ -13,10 +13,12 @@
 #include "renderer/ShaderCache.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainGpu.h"
 #include "scene/terrain/TerrainSculpt.h"
@@ -156,19 +158,27 @@ int main()
     auto view = renderer.CreateView("test");
     view->SetSize(kSize, kSize);
     WorldSystems world;
+    // gpu: the terrain as it is drawn (its height image, 'range' patches of detail). Else the reference: a mesh of the whole ground as it
+    // is now, set on the terrain's renderer (a mesh set on purpose is drawn instead of the ground), with the same material.
     const auto draw = [&](bool gpu, float range)
     {
-        world.Update(scene, device);                    // the height images (and the rest WorldSystems keeps) for this frame
-        renderer.SetGpuTerrain(gpu, range);
+        world.Update(scene, device);                    // the seams, water and foliage WorldSystems keeps (the renderer makes the height image)
+        MeshRendererComponent& r = terrain.Get<MeshRendererComponent>();
+        if (!gpu)
+        {
+            const Heightfield& ground = *terrain.Get<TerrainComponent>().heightfield;
+            r.mesh = Mesh::CreateTerrainChunk(device, ground, TerrainChunks::Split(ground, TerrainChunks::kMaxCells).at(0), settings.uvRepeat);
+        }
+        renderer.SetTerrainDetail(range);
         renderer.Render(*view, &scene, camera);
         std::vector<uint8_t> p = Picture(renderer, *view);
         renderer.Present();
+        r.mesh = nullptr;
         return p;
     };
-    renderer.SetTerrainLodPixels(0.0f);                 // the chunk meshes at every sample: what the patches at level 0 must equal
 
-    // ---- the ground on the GPU at all
-    world.Update(scene, device);
+    // ---- the ground on the GPU at all (a frame drawn first: it also hands the material its paint images, which the reference reuses)
+    draw(true, 4.0f);
     const TerrainComponent& t = terrain.Get<TerrainComponent>();
     CHECK(t.gpu && t.gpu->heights && t.gpu->patch && !t.gpu->tree.Empty());
     if (t.gpu && t.gpu->heights)
@@ -176,19 +186,20 @@ int main()
         CHECK(t.gpu->heights->GetWidth() == 259 && t.gpu->heights->GetHeight() == 259);       // the rim
         CHECK(t.gpu->holes == nullptr);
         CHECK(t.gpu->uploads == 1);
+        CHECK(!t.gpu->tree.Empty() && t.gpu->tree.Levels() >= 2);
     }
 
     // ---- every patch at level 0 (the first range reaches past the whole ground): the very same picture
-    const std::vector<uint8_t> chunks = draw(false, 4.0f);
+    const std::vector<uint8_t> reference = draw(false, 4.0f);              // (the reference)
     const std::vector<uint8_t> full = draw(true, 16.0f);
-    Dump(chunks, "chunks"); Dump(full, "patches");
-    CHECK(HasGround(chunks));
+    Dump(reference, "mesh"); Dump(full, "patches");
+    CHECK(HasGround(reference));
     const RenderStatistics fullStats = view->GetStats();
     std::printf("patches drawn at full detail: %u, triangles %u\n", fullStats.terrainPatches, fullStats.trianglesRendered);
     CHECK(fullStats.terrainPatches > 0);
     {
-        const Compare c = Diff(chunks, full);
-        Print("full detail, patches vs chunks", c);
+        const Compare c = Diff(reference, full);
+        Print("full detail, patches vs mesh   ", c);
         CHECK(c.mean < 0.5 && c.badShare < 0.001);
     }
 
@@ -198,10 +209,10 @@ int main()
         const RenderStatistics s = view->GetStats();
         std::printf("patches at the usual detail: %u, triangles %u\n", s.terrainPatches, s.trianglesRendered);
         CHECK(s.terrainPatches > 0 && s.trianglesRendered < fullStats.trianglesRendered);
-        const Compare c = Diff(chunks, lod);
-        Print("usual detail, patches vs chunks", c);
+        const Compare c = Diff(reference, lod);
+        Print("usual detail, patches vs mesh   ", c);
         CHECK(c.mean < 3.0 && c.badShare < 0.02);
-        const size_t cracks = SeeThrough(chunks, lod);
+        const size_t cracks = SeeThrough(reference, lod);
         std::printf("background seen through the ground: %zu pixels\n", cracks);
         CHECK(cracks == 0);
     }
@@ -211,10 +222,10 @@ int main()
         const std::vector<uint8_t> coarse = draw(true, 2.0f);
         const RenderStatistics s = view->GetStats();
         std::printf("patches at the coarsest detail: %u, triangles %u\n", s.terrainPatches, s.trianglesRendered);
-        const Compare c = Diff(chunks, coarse);
-        Print("coarsest detail, patches vs chunks", c);
+        const Compare c = Diff(reference, coarse);
+        Print("coarsest detail, patches vs mesh   ", c);
         CHECK(c.mean < 6.0);
-        const size_t cracks = SeeThrough(chunks, coarse);
+        const size_t cracks = SeeThrough(reference, coarse);
         std::printf("background seen through the ground: %zu pixels\n", cracks);
         CHECK(cracks == 0);
     }
@@ -226,20 +237,20 @@ int main()
         const RenderStatistics sa = view->GetStats();
         const std::vector<uint8_t> b = draw(true, 16.0f);
         const RenderStatistics sb = view->GetStats();
-        std::printf("shadow views %u / %u, caster draws %u / %u (chunks / patches)\n", sa.shadowViews, sb.shadowViews, sa.shadowCasterDraws, sb.shadowCasterDraws);
+        std::printf("shadow views %u / %u, caster draws %u / %u (mesh / patches)\n", sa.shadowViews, sb.shadowViews, sa.shadowCasterDraws, sb.shadowCasterDraws);
         CHECK(sb.shadowCasterDraws > 0);
-        Dump(a, "shadow_chunks"); Dump(b, "shadow_patches");
+        Dump(a, "shadow_mesh"); Dump(b, "shadow_patches");
         const Compare c = Diff(a, b);
         Print("with shadows, full detail", c);
         CHECK(c.mean < 1.0 && c.badShare < 0.005);
         // the shadows are really there (with the sun this low, most of the dark is slopes turned away from it: shadows add the rest)
-        const Compare shadowed = Diff(a, chunks);
-        Print("shadows on vs off (chunks)", shadowed);
+        const Compare shadowed = Diff(a, reference);
+        Print("shadows on vs off (mesh)", shadowed);
         CHECK(shadowed.mean > 0.1);
     }
     sun.Get<LightComponent>().castsShadows = false;
 
-    // ---- a sculpt stroke: the chunk meshes are rebuilt by the stroke, the height image gets only the tiles it wrote
+    // ---- a sculpt stroke: the height image gets only the tiles it wrote
     {
         TerrainBrush brush;
         brush.radius = 12.0f; brush.strength = 1.0f; brush.hardness = 0.5f;
@@ -252,13 +263,13 @@ int main()
         const Compare c = Diff(a, b);
         Print("after a sculpt stroke, full detail", c);
         CHECK(c.mean < 0.5 && c.badShare < 0.001);
-        const Compare raised = Diff(a, chunks);
-        Print("before vs after the stroke (chunks)", raised);
+        const Compare raised = Diff(a, reference);
+        Print("before vs after the stroke (mesh)", raised);
         CHECK(raised.badShare > 0.001);                 // the stroke shows
         stroke.Finish();
     }
 
-    // ---- a hole: the chunk meshes leave its cells out, the patch's pixel shader cuts them
+    // ---- a hole: the reference mesh leaves its cells out, the patch's pixel shader cuts them (and the shadow's: below)
     {
         const std::vector<uint8_t> whole = draw(true, 16.0f);
         TerrainBrush brush;
@@ -268,7 +279,7 @@ int main()
         holes.Move(-55.0f, -40.0f);
         holes.Move(-50.0f, -45.0f);
         CHECK(holes.Finish());
-        world.Update(scene, device);
+        TerrainGpu::Update(scene, device);             // (what the renderer does before every view)
         CHECK(t.gpu && t.gpu->holes != nullptr);
         const std::vector<uint8_t> a = draw(false, 4.0f), b = draw(true, 16.0f);
         const Compare c = Diff(a, b);
@@ -277,6 +288,14 @@ int main()
         const Compare cut = Diff(whole, b);
         Print("before vs after the hole (patches)", cut);
         CHECK(cut.badShare > 0.0002);                   // the hole shows (a small one, 70 m away)
+
+        // and in the sun: the patch's shadow leaves the hole out too (ShaderCache::kTerrainPatchHoleCaster), as the mesh's does
+        sun.Get<LightComponent>().castsShadows = true;
+        const std::vector<uint8_t> sa = draw(false, 16.0f), sb = draw(true, 16.0f);
+        sun.Get<LightComponent>().castsShadows = false;
+        const Compare lit = Diff(sa, sb);
+        Print("with a hole and shadows, full detail", lit);
+        CHECK(lit.mean < 1.0 && lit.badShare < 0.005);
     }
 
     // ---- no shader error anywhere

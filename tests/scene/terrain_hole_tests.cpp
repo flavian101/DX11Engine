@@ -1,5 +1,5 @@
-// Holes in a terrain (the way into a cave): cells cut out of the ground with a brush. They are left out of the chunk meshes (at
-// every level of detail), picking goes through them, nothing grows in them, a stroke is one version of the terrain's data and the
+// Holes in a terrain (the way into a cave): cells cut out of the ground with a brush. They are cut by the terrain's pixel shaders
+// (drawn and in its shadow: terrain_gpu_render_tests), picking goes through them, nothing grows in them, a stroke is one version of the terrain's data and the
 // .terrain file keeps them. No GPU, no window.
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -30,15 +30,7 @@ static TerrainBrush Brush(float radius)
 static Entity MakeFlatTerrain(Scene& scene)
 {
     TerrainSettings s = TerrainEditing::FlatSettings(65, 65, 1.0f);       // 64 m across, centred on the origin
-    s.chunkCells = 32;                                                     // four chunks
     return SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
-}
-
-static size_t Triangles(const TerrainComponent& t)
-{
-    size_t n = 0;
-    for (const auto& c : t.chunks) n += c.mesh->GetIndexCount() / 3;
-    return n;
 }
 
 static void TestTheHeightfieldKeepsHoles()
@@ -75,17 +67,15 @@ static void TestAStrokeCutsAndFills()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    const size_t whole = Triangles(t);
-    CHECK(whole == 64 * 64 * 2 && t.chunks[0].lods[0].mesh);
+    CHECK(t.heightfield->HoleCount() == 0);
 
     TerrainEditing::HoleStroke cut(scene, ground, Brush(4.0f), false, nullptr);
-    CHECK(cut.valid() && cut.Move(0.0f, 0.0f));                            // on the corner of all four chunks
+    CHECK(cut.valid() && cut.Move(0.0f, 0.0f));                            // at the middle of the ground
     CHECK(!cut.Move(0.0f, 0.0f));                                          // nothing left to cut there
     CHECK(cut.Finish());
     const uint32_t holes = t.heightfield->HoleCount();
     CHECK(holes >= 40 && holes <= 60);                                     // about pi * 4 * 4 cells
-    CHECK(Triangles(t) == whole - holes * 2);
-    for (const auto& chunk : t.chunks) CHECK(!chunk.lods[0].mesh);         // a coarse level would cover the hole
+    CHECK(t.heightfield->IsHole(31, 31) && t.heightfield->IsHole(32, 32) && !t.heightfield->IsHole(10, 10));   // (drawn: terrain_gpu_render_tests)
     CHECK(t.settings.revision == 2 && TerrainDataStore::Instance().Get(t.settings.dataId, 2)->HoleCount() == holes);
 
     // what undo does: the version before has no holes
@@ -103,7 +93,7 @@ static void TestAStrokeCutsAndFills()
 
     TerrainEditing::HoleStroke fill(scene, ground, Brush(10.0f), true, nullptr);
     CHECK(fill.Move(0.0f, 0.0f) && fill.Finish());
-    CHECK(t.heightfield->HoleCount() == 0 && Triangles(t) == whole && t.chunks[0].lods[0].mesh);
+    CHECK(t.heightfield->HoleCount() == 0);
     CHECK(ScenePicking::Raycast(scene, ray).entity == ground);
 
     // a brush smaller than a cell still cuts the one under it, and a drag leaves no gaps
@@ -115,15 +105,16 @@ static void TestAStrokeCutsAndFills()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
-static void TestAWholeChunkCutAwayStillBuilds()
+static void TestAWholeGroundCutAwayStillBuilds()
 {
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
     TerrainEditing::HoleStroke cut(scene, ground, Brush(200.0f), false, nullptr);
     CHECK(cut.Move(0.0f, 0.0f) && cut.Finish());
-    CHECK(t.heightfield->HoleCount() == 64 * 64 && t.chunks.size() == 4);
-    for (const auto& chunk : t.chunks) CHECK(chunk.mesh);
+    CHECK(t.heightfield->HoleCount() == 64 * 64);
+    TerrainSettings again = t.settings;                                    // and the version with every cell cut builds again
+    CHECK(TerrainBuilder::Build(again, nullptr, nullptr).ok());
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
@@ -190,7 +181,7 @@ int main()
         { "holes: the heightfield keeps them",            TestTheHeightfieldKeepsHoles },
         { "holes: the ray passes through",                TestTheRayPassesThrough },
         { "holes: a stroke cuts and fills",               TestAStrokeCutsAndFills },
-        { "holes: a whole chunk cut away still builds",   TestAWholeChunkCutAwayStillBuilds },
+        { "holes: a ground cut away whole still builds",  TestAWholeGroundCutAwayStillBuilds },
         { "holes: nothing grows in one",                  TestNothingGrowsInAHole },
         { "holes: the terrain file keeps them",           TestTheTerrainFileKeepsThem },
     };

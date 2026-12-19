@@ -7,6 +7,7 @@
 #include "scene/terrain/Heightfield.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainBuilder.h"
+#include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainStitch.h"
@@ -29,7 +30,6 @@ static TerrainBrush Brush(float radius)
 static Entity MakeTerrain(Scene& scene, float x, float z, float spacing = 1.0f)
 {
     TerrainSettings s = TerrainEditing::FlatSettings(65, 65, spacing);
-    s.chunkCells = 32;
     Entity e = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
     e.Get<TransformComponent>().position = { x, 0.0f, z };
     TransformSystem::Update(scene);
@@ -307,8 +307,8 @@ static void TestLiningUpAStray()
     CHECK(!TerrainStitch::BesideNearest(scene, apart, move));
 }
 
-// The mesh's normals along a join are the ones the ground gives there, looking into the neighbour; and while a brush is at
-// work no coarse levels are made, they come after it.
+// Along a join the ground's slope looks into the neighbour (its apron), and a mesh of it (the reference the patch shader is tested
+// against) gives the normals the ground gives there.
 static void TestMeshesAtAJoin()
 {
     Scene scene;
@@ -318,32 +318,16 @@ static void TestMeshesAtAJoin()
     Fill(scene, east, 9, 10.0f);
     TerrainStitch::JoinNeighbours(scene, a, 16.0f, nullptr);
 
-    const auto withoutLods = [&]
-    {
-        size_t n = 0;
-        for (const Entity e : { a, east })
-            for (const auto& chunk : Entity(e).Get<TerrainComponent>().chunks) n += chunk.lods[0].mesh ? 0 : 1;
-        return n;
-    };
-    for (Entity e : { a, east })             // whole, with their coarse levels, as an editor would have them
-    {
-        TerrainComponent& t = e.Get<TerrainComponent>();
-        TerrainEditing::RebuildChunks(t, SampleRect{ 0, 0, 64, 64 }, nullptr);
-        TerrainBuilder::BuildLods(t.chunks, *t.heightfield, t.settings.uvRepeat, nullptr);
-    }
-    CHECK(withoutLods() == 0);
     TerrainSeams seams;
-    CHECK(seams.Update(scene, nullptr, true));
-    CHECK(withoutLods() > 0);
-    CHECK(!seams.Update(scene, nullptr, true));
-    CHECK(withoutLods() > 0);
-    CHECK(!seams.Update(scene, nullptr, false));
-    CHECK(withoutLods() == 0);
+    CHECK(seams.Update(scene, nullptr));
+    CHECK(Ground(a).Apron() != nullptr);
+    CHECK(!seams.Update(scene, nullptr));                                  // nothing changed since
 
     bool alike = true;
-    for (const auto& chunk : a.Get<TerrainComponent>().chunks)
+    for (const TerrainChunk& chunk : TerrainChunks::Split(Ground(a), 256))
     {
-        const VertexData& vertices = *chunk.mesh->GetResource()->GetVertexData();
+        const auto mesh = Mesh::CreateTerrainChunk(nullptr, Ground(a), chunk, 1.0f);
+        const VertexData& vertices = *mesh->GetResource()->GetVertexData();
         for (size_t v = 0; v < vertices.GetVertexCount(); ++v)
         {
             const auto p = vertices.GetAttribute<DirectX::XMFLOAT3>(v, RHI::VertexAttributeType::Position);

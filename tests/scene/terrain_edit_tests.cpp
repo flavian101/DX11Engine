@@ -1,5 +1,5 @@
-// What the sculpt tools do to a terrain ENTITY: the first stroke makes it sculpted data, a stroke rebuilds only the chunks it touched,
-// finishing publishes a revision that a scene can name again, a duplicate gets its own data. No GPU: meshes are built without a device.
+// What the sculpt tools do to a terrain ENTITY: the first stroke makes it sculpted data, a stroke marks where the ground changed,
+// finishing publishes a revision that a scene can name again, a duplicate gets its own data. No GPU.
 #include "scene/terrain/Heightfield.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
@@ -22,7 +22,6 @@ static bool Near(float a, float b, float e = 1e-3f) { return std::fabs(a - b) < 
 static Entity MakeFlatTerrain(Scene& scene, const char* name = "ground")
 {
     TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);      // 128 m across, centred on the origin
-    s.chunkCells = 32;                                                       // 4 x 4 chunks
     return SceneFactory::CreateTerrain(scene, nullptr, name, s, MaterialFactory::CreateLitMaterial("grass"));
 }
 
@@ -41,7 +40,7 @@ static void TestFirstStrokeMakesTheTerrainSculptedData()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    CHECK(t.settings.source == TerrainSettings::Source::Noise && t.settings.dataId == 0 && t.chunks.size() == 16);
+    CHECK(t.settings.source == TerrainSettings::Source::Noise && t.settings.dataId == 0);
 
     TerrainEditing::Stroke stroke(scene, ground, TerrainTool::Raise, Brush(), 0, 0, nullptr);
     CHECK(stroke.valid());
@@ -61,53 +60,25 @@ static void TestFirstStrokeMakesTheTerrainSculptedData()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
-static void TestOnlyTouchedChunksAreRebuilt()
+static void TestAStrokeMarksWhereTheGroundChanged()
 {
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    const auto before = t.chunks;
+    t.reshaped.clear();
 
     TerrainEditing::Stroke stroke(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
     stroke.Move(0.0f, 0.0f, kFrame);
 
-    // the brush at the centre reaches samples 54..74; the chunk borders are at 32, 64, 96: the four chunks around the middle
-    int rebuilt = 0;
-    for (size_t i = 0; i < t.chunks.size(); ++i)
+    // what stands there is placed again (FoliageSystem): the area the brush reached, a sample wider, and no more
+    CHECK(t.reshaped.size() == 1);
+    if (!t.reshaped.empty())
     {
-        const bool changed = t.chunks[i].mesh != before[i].mesh;
-        const uint32_t ix = t.chunks[i].chunk.indexX, iz = t.chunks[i].chunk.indexZ;
-        const bool central = (ix == 1 || ix == 2) && (iz == 1 || iz == 2);
-        CHECK(changed == central);
-        if (changed) ++rebuilt;
-        CHECK(t.chunks[i].chunk.indexX == before[i].chunk.indexX && t.chunks[i].chunk.firstColumn == before[i].chunk.firstColumn);
+        const DirectX::XMFLOAT4 r = t.reshaped[0];
+        CHECK(r.x <= -10.0f && r.y <= -10.0f && r.z >= 10.0f && r.w >= 10.0f);
+        CHECK(r.x >= -13.0f && r.y >= -13.0f && r.z <= 13.0f && r.w <= 13.0f);
     }
-    CHECK(rebuilt == 4);
-    for (const TerrainChunkMesh& c : t.chunks)                               // the height range of a rebuilt chunk follows the new ground
-        if (c.chunk.indexX == 1 && c.chunk.indexZ == 1) CHECK(c.chunk.maxHeight > 1.0f);
     stroke.Finish();
-    TerrainDataStore::Instance().Forget(t.settings.dataId);
-}
-
-static void TestCoarseLevelsFollowTheStroke()
-{
-    Scene scene;
-    Entity ground = MakeFlatTerrain(scene);
-    TerrainComponent& t = ground.Get<TerrainComponent>();
-    for (const TerrainChunkMesh& c : t.chunks) CHECK(c.lods[0].mesh && c.lods[0].error == 0.0f);      // flat: the coarse one loses nothing
-    const auto before = t.chunks;
-
-    TerrainEditing::Stroke stroke(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
-    stroke.Move(0.0f, 0.0f, kFrame);
-    for (size_t i = 0; i < t.chunks.size(); ++i)                             // while sculpting the touched chunks are drawn in full
-        CHECK(static_cast<bool>(t.chunks[i].lods[0].mesh) == (t.chunks[i].mesh == before[i].mesh));
-
-    stroke.Finish();
-    for (size_t i = 0; i < t.chunks.size(); ++i)
-    {
-        CHECK(t.chunks[i].lods[0].mesh);
-        if (t.chunks[i].mesh == before[i].mesh) CHECK(t.chunks[i].lods[0].mesh == before[i].lods[0].mesh);       // untouched: kept
-    }
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
@@ -167,7 +138,7 @@ static void TestADuplicateGetsItsOwnGroundWhenSculpted()
         s.Move(0, 0, kFrame);
         s.Finish();
     }
-    // a duplicate shares the settings, the heightfield and the chunks of its original
+    // a duplicate shares the settings and the heightfield of its original
     Entity b = scene.CreateEntity("b");
     b.Add<TerrainComponent>(a.Get<TerrainComponent>());
     b.Add<MeshRendererComponent>(a.Get<MeshRendererComponent>());
@@ -340,14 +311,11 @@ static void TestUseLayersBringsTheUvRepeatToOne()
 {
     Scene scene;
     TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);
-    s.chunkCells = 32;
     s.uvRepeat = 4.0f;                                                       // the terrain's one texture repeated 4 times: not what a layered terrain reads
     Entity e = SceneFactory::CreateTerrain(scene, nullptr, "g", s, MaterialFactory::CreateLitMaterial("m"));
     TerrainComponent& t = e.Get<TerrainComponent>();
-    const auto before = t.chunks;
     CHECK(TerrainEditing::UseLayers(scene, e));
-    CHECK(t.settings.uvRepeat == 1.0f);
-    for (size_t i = 0; i < t.chunks.size(); ++i) CHECK(t.chunks[i].mesh != before[i].mesh);     // every chunk was built again with texture coordinates 0..1
+    CHECK(t.settings.uvRepeat == 1.0f);                                      // (the patch shader reads it every draw: nothing to rebuild)
 }
 
 // A terrain's texture layers are data on the terrain (TerrainComponent::layers); its material is derived from them.
@@ -415,7 +383,7 @@ static void TestRebuildingTakesOverWhatDidNotChange()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    const auto replaced = [&] { return std::vector<TerrainPrevious>{ { t.settings, TerrainBuild{ t.heightfield, t.chunks, t.splat, t.splatTextures, {} } } }; };
+    const auto replaced = [&] { return std::vector<TerrainPrevious>{ { t.settings, TerrainBuild{ t.heightfield, t.splat, t.splatTextures, {} } } }; };
 
     TerrainEditing::MakeSculptable(scene, ground);
     const TerrainSettings flat = t.settings;
@@ -423,23 +391,18 @@ static void TestRebuildingTakesOverWhatDidNotChange()
     paint.Move(0.0f, 0.0f, kFrame);
     CHECK(paint.Finish());
 
-    // the paint undone: not one chunk is built again
+    // the paint undone: the ground of that version, and its paint
     auto previous = replaced();
     TerrainBuild build = TerrainBuilder::Build(flat, {}, nullptr, &previous);
-    CHECK(build.ok() && build.chunks.size() == t.chunks.size());
-    for (size_t i = 0; i < build.chunks.size() && i < t.chunks.size(); ++i) CHECK(build.chunks[i].mesh == t.chunks[i].mesh);
+    CHECK(build.ok() && build.heightfield->Columns() == t.heightfield->Columns());
 
-    // a sculpt stroke undone: the four middle chunks are, the twelve around them are taken over
+    // a sculpt stroke undone: the ground as it was before it
     TerrainEditing::Stroke raise(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
     raise.Move(0.0f, 0.0f, kFrame);
     CHECK(raise.Finish());
     previous = replaced();
     build = TerrainBuilder::Build(flat, {}, nullptr, &previous);
-    CHECK(build.ok() && build.chunks.size() == t.chunks.size());
-    int taken = 0;
-    for (size_t i = 0; i < build.chunks.size() && i < t.chunks.size(); ++i)
-        if (build.chunks[i].mesh == t.chunks[i].mesh) ++taken;
-    CHECK(taken == 12);
+    CHECK(build.ok());
     CHECK(Near(build.heightfield->HeightAt(0, 0), 0.0f));
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
@@ -458,7 +421,7 @@ int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
         { "edit: the first stroke makes the terrain sculpted data", TestFirstStrokeMakesTheTerrainSculptedData },
-        { "edit: only the touched chunks are rebuilt",            TestOnlyTouchedChunksAreRebuilt },
+        { "edit: a stroke marks where the ground changed",       TestAStrokeMarksWhereTheGroundChanged },
         { "edit: a stroke that changes nothing publishes nothing",TestAStrokeThatChangesNothingPublishesNothing },
         { "edit: undo and redo can rebuild every revision",       TestUndoAndRedoCanRebuildEveryRevision },
         { "edit: sculpting a duplicate forks its ground",         TestADuplicateGetsItsOwnGroundWhenSculpted },
@@ -470,7 +433,6 @@ int main()
         { "paint: a terrain gets its own layer material",         TestUseLayersGivesATerrainMaterial },
         { "paint: layers bring the texture repeat to 1",          TestUseLayersBringsTheUvRepeatToOne },
         { "paint: layers are data, the material follows",         TestLayersAreDataAndTheMaterialFollows },
-        { "edit: coarse levels follow the stroke",              TestCoarseLevelsFollowTheStroke },
         { "edit: rebuilding takes over what did not change",      TestRebuildingTakesOverWhatDidNotChange },
     };
     for (auto& t : tests)

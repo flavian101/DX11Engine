@@ -564,7 +564,6 @@ namespace DXEngine
                 g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
                 PropertyGrid::Text("Heights", "%.1f m to %.1f m", lowest, highest);
             }
-            PropertyGrid::Text("Chunks", "%zu  (%u cells each)", terrain.chunks.size(), terrain.settings.chunkCells);
             if (terrain.settings.source == TerrainSettings::Source::Data)
                 PropertyGrid::Text("Ground", "sculpted, version %u", terrain.settings.revision);
             else

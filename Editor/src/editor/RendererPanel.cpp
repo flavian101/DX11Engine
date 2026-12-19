@@ -491,14 +491,9 @@ namespace DXEngine
             {
                 bool culling = Renderer::Get().IsFrustumCullingEnabled();
                 if (PropertyGrid::Checkbox("Frustum culling", culling)) Renderer::Get().EnableFrustumCulling(culling);
-                float lod = Renderer::Get().GetTerrainLodPixels();       // screen error far terrain may have; 0 = full detail
-                if (PropertyGrid::Slider("Terrain detail error", lod, 0.0f, 8.0f, "%.1f px")) Renderer::Get().SetTerrainLodPixels(lod);
-                // the GPU terrain (ROADMAP T5): quadtree patches raised by the height image instead of the chunk meshes
-                bool gpuTerrain = Renderer::Get().GetGpuTerrain();
-                float gpuRange = Renderer::Get().GetGpuTerrainRange();
-                bool gpuChanged = PropertyGrid::Checkbox("GPU terrain", gpuTerrain);
-                if (gpuTerrain) gpuChanged |= PropertyGrid::Slider("GPU terrain detail", gpuRange, 2.0f, 16.0f, "%.1f patches");
-                if (gpuChanged) Renderer::Get().SetGpuTerrain(gpuTerrain, gpuRange);
+                // how far the terrain's finest level reaches (each coarser one twice as far): more = finer ground further out
+                float detail = Renderer::Get().GetTerrainDetail();
+                if (PropertyGrid::Slider("Terrain detail", detail, 2.0f, 16.0f, "%.1f patches")) Renderer::Get().SetTerrainDetail(detail);
                 static const char* kModes[] = { "Off (loop all lights)", "Clustered", "Cluster heat map" };
                 int mode = static_cast<int>(env.lightCulling);
                 if (PropertyGrid::Combo("Light culling", mode, kModes, 3))

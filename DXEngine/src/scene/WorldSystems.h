@@ -25,7 +25,6 @@ namespace DXEngine
     //   TerrainSeams    the lighting across the joins between neighbouring terrains
     //   FoliageSystem   the rocks and plants placed on the ground
     //   WaterBodies     the meshes of seas, lakes and rivers, built from the ground
-    //   TerrainGpu      the ground as images for the GPU terrain (heights with their rim, holes) and its level-of-detail quadtree
     //
     // Settle() is the part that changes the scene's DATA rather than what is derived from it: rivers dig their beds for the course they have
     // now. The editor calls it just before it records an undo step, so a river edit and its digging are one step.

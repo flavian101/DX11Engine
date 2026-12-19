@@ -1,6 +1,5 @@
 #pragma once
 #include "scene/terrain/TerrainSettings.h"
-#include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/foliage/TerrainFoliage.h"
 #include <cstdint>
@@ -65,23 +64,10 @@ namespace DXEngine
         std::shared_ptr<Heightfield> BuildHeightfield(TerrainSettings settings, const FileReader& reader, std::string* error,
                                                       std::shared_ptr<Splatmap>* splat = nullptr, std::shared_ptr<FoliageMap>* foliage = nullptr);
 
-        // The ground and its chunk meshes (settings.chunkCells wide), and its painted texture layers with the two images they are drawn from
-        // (see TerrainBuild). 'device' may be null (meshes and images with no GPU: what tests use).
-        // 'previous' (optional) are terrains that are about to be replaced (undo, the end of a play session): a chunk mesh whose ground did
-        // not change and paint images whose weights did not change are taken over from them, not made again.
+        // The ground, and its painted texture layers with the two images they are drawn from (see TerrainBuild). 'device' may be null
+        // (no images: what tests use). 'previous' (optional) are terrains that are about to be replaced (undo, the end of a play session):
+        // paint images whose weights did not change are taken over from them, not made again.
         TerrainBuild Build(const TerrainSettings& settings, const FileReader& reader, const std::shared_ptr<RHI::IGraphicsDevice>& device,
                            const std::vector<TerrainPrevious>* previous = nullptr);
-
-        // A ground cut into chunks (TerrainChunks::Split) with one mesh per chunk. Together the meshes cover exactly the ground that
-        // Mesh::CreateTerrain would draw as one, with no overlap and, because neighbours build their shared border from the same
-        // numbers, no seam. 'device' may be null.
-        using ChunkMesh = TerrainChunkMesh;
-        // Gives every chunk that has none its coarser meshes (TerrainLod). BuildChunkMeshes does this itself; a sculpt stroke drops
-        // them for the chunks it touches (the ground is changing) and calls this when it ends.
-        void BuildLods(std::vector<ChunkMesh>& chunks, const Heightfield& ground, float uvRepeat,
-                       const std::shared_ptr<RHI::IGraphicsDevice>& device);
-
-        std::vector<ChunkMesh> BuildChunkMeshes(const Heightfield& ground, uint32_t chunkCells, float uvRepeat,
-                                                const std::shared_ptr<RHI::IGraphicsDevice>& device);
     }
 }

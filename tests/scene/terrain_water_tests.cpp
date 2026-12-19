@@ -26,7 +26,6 @@ static int g_failed = 0;
 static Entity MakeGround(Scene& scene, const std::function<float(float, float)>& height)
 {
     TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);
-    s.chunkCells = 32;
     Entity e = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
     TransformSystem::Update(scene);
     TerrainEditing::MakeSculptable(scene, e);

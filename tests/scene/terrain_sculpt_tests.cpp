@@ -1,7 +1,6 @@
 // Sculpted terrain: tiled copy-on-write heights, the revision store, the .terrain file, brush maths, the ground raycast, which chunks an
 // edit touches. No GPU, no window.
 #include "scene/terrain/Heightfield.h"
-#include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainRaycast.h"
 #include "scene/terrain/TerrainSculpt.h"
@@ -218,6 +217,32 @@ static void TestRaiseAndLower()
     CHECK(Near(g.HeightAt(0, 0), 0.0f) && Near(g.HeightAt(7, 0), 0.0f));    // lowering undoes it exactly
 }
 
+// A brush smaller than a couple of samples: wherever it lands between them, a stamp moves about the same amount of ground (the brush's
+// area, not however many sample points happen to fall inside it), and it always moves some. (Each sample stands for the cell around it.)
+static void TestASmallBrushIsTheSameWhereverItLands()
+{
+    TerrainBrush brush; brush.radius = 1.0f; brush.strength = 1.0f; brush.hardness = 0.5f;
+    for (const float spacing : { 1.5f, 1.0f, 0.5f })
+    {
+        float least = 1e30f, most = 0.0f, highestLeast = 1e30f, highestMost = 0.0f;
+        for (int i = 0; i <= 10; ++i)
+            for (int j = 0; j <= 10; ++j)
+            {
+                Heightfield g(33, 33, spacing);
+                const float x = spacing * 0.1f * static_cast<float>(i), z = spacing * 0.1f * static_cast<float>(j);   // across one cell
+                TerrainSculpt::Stamp(g, TerrainTool::Raise, brush, x, z, 0.05f, 0.0f);
+                float volume = 0.0f, highest = 0.0f;
+                for (uint32_t r = 0; r < 33; ++r)
+                    for (uint32_t c = 0; c < 33; ++c) { volume += g.At(c, r) * spacing * spacing; highest = std::max(highest, g.At(c, r)); }
+                least = std::min(least, volume); most = std::max(most, volume);
+                highestLeast = std::min(highestLeast, highest); highestMost = std::max(highestMost, highest);
+            }
+        std::printf("  a 1 m brush on a %.1f m grid: %.3f to %.3f m3 a stamp, highest %.3f to %.3f m\n", spacing, least, most, highestLeast, highestMost);
+        CHECK(least > 0.0f);                                   // never nothing
+        CHECK(most < least * 1.25f);                           // about the same wherever it is
+    }
+}
+
 static void TestStampOffTheGroundDoesNothing()
 {
     Heightfield g(33, 33, 1.0f);
@@ -346,50 +371,6 @@ static void TestSampleRect()
     CHECK(none.Grown(2, 10, 10).empty());
 }
 
-static void TestChunksTouchedByAnEdit()
-{
-    Heightfield g(257, 257, 1.0f);                                          // 4 x 4 chunks of 64 cells
-    const uint32_t cells = 64;
-    CHECK(TerrainChunks::Touching(g, cells, 10, 10, 20, 20) == std::vector<uint32_t>{ 0 });
-    // sample 64 is the border between chunk 0 and chunk 1: an edit there changes both
-    CHECK((TerrainChunks::Touching(g, cells, 64, 10, 64, 20) == std::vector<uint32_t>{ 0, 1 }));
-    // an edit that spans the corner of four chunks
-    CHECK((TerrainChunks::Touching(g, cells, 60, 60, 70, 70) == std::vector<uint32_t>{ 0, 1, 4, 5 }));
-    CHECK((TerrainChunks::Touching(g, cells, 0, 0, 256, 256).size() == 16));
-    CHECK(TerrainChunks::Touching(g, cells, 300, 0, 310, 5).empty());       // off the ground
-    CHECK(TerrainChunks::Touching(g, cells, 9, 9, 3, 3).empty());           // an empty rectangle
-
-    // every touched chunk really contains a sample of the rectangle, and every chunk that does is listed
-    const auto chunks = TerrainChunks::Split(g, cells);
-    const SampleRect rect = { 100, 30, 130, 70 };
-    const auto listed = TerrainChunks::Touching(g, cells, rect.column0, rect.row0, rect.column1, rect.row1);
-    for (uint32_t i = 0; i < chunks.size(); ++i)
-    {
-        const TerrainChunk& ch = chunks[i];
-        const bool overlaps = ch.firstColumn <= rect.column1 && ch.firstColumn + ch.columns - 1 >= rect.column0
-                           && ch.firstRow <= rect.row1 && ch.firstRow + ch.rows - 1 >= rect.row0;
-        bool isListed = false;
-        for (uint32_t l : listed) isListed = isListed || l == i;
-        CHECK(overlaps == isListed);
-    }
-}
-
-static void TestDescribeMatchesSplit()
-{
-    Heightfield g(150, 90, 1.0f);                                           // the last chunks are smaller
-    g.FillNoise(3, 10.0f, 30.0f, 3);
-    const auto chunks = TerrainChunks::Split(g, 64);
-    bool same = true;
-    for (uint32_t i = 0; i < chunks.size(); ++i)
-    {
-        const TerrainChunk d = TerrainChunks::Describe(g, 64, i);
-        same = same && d.indexX == chunks[i].indexX && d.indexZ == chunks[i].indexZ && d.firstColumn == chunks[i].firstColumn
-            && d.firstRow == chunks[i].firstRow && d.columns == chunks[i].columns && d.rows == chunks[i].rows
-            && d.minHeight == chunks[i].minHeight && d.maxHeight == chunks[i].maxHeight;
-    }
-    CHECK(same && chunks.size() == 3 * 2);
-}
-
 static void TestRaycastFindsTheGround()
 {
     Heightfield g(129, 129, 1.0f);                                          // flat at 0
@@ -504,6 +485,7 @@ int main()
     TestFilePathIsStable();
     TestWeightFalloff();
     TestRaiseAndLower();
+    TestASmallBrushIsTheSameWhereverItLands();
     TestStampOffTheGroundDoesNothing();
     TestSmoothSoftensAPeakAndKeepsTheVolumeClose();
     TestSmoothDoesNotDependOnVisitOrder();
@@ -514,8 +496,6 @@ int main()
     TestStrokeIsDeterministicAndStandingStillStamps();
     TestBrushClamp();
     TestSampleRect();
-    TestChunksTouchedByAnEdit();
-    TestDescribeMatchesSplit();
     TestRaycastFindsTheGround();
     TestRaycastUsesTheDistanceParameterOfTheDirection();
     if (g_failed) { std::printf("%d check(s) failed\n", g_failed); return 1; }

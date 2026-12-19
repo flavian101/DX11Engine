@@ -153,7 +153,7 @@ namespace DXEngine
 	{
 		const bool skinned = layout.HasAttribute(RHI::VertexAttributeType::BlendWeights);
 		const bool hasUV   = layout.HasAttribute(RHI::VertexAttributeType::TexCoord0);
-		const size_t index = layout.IsTerrainPatch() ? kTerrainPatchCaster
+		const size_t index = layout.IsTerrainPatch() ? (cutout ? kTerrainPatchHoleCaster : kTerrainPatchCaster)
 		                                             : ShadowCasterVariant(skinned, cutout != nullptr, hasUV, cutout ? cutout->GetTextureMask() : 0);
 
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
@@ -170,18 +170,21 @@ namespace DXEngine
 
 	std::shared_ptr<ShaderProgram> ShaderCache::BuildShadowCaster(size_t index, std::vector<std::string>* dependencies)
 	{
-		if (index == kTerrainPatchCaster)
+		if (index == kTerrainPatchCaster || index == kTerrainPatchHoleCaster)
 		{
-			// the GPU terrain: its own vertex shader, the position alone (the patch is never a cut-out: holes still cast)
-			std::shared_ptr<RHI::IShader> vs;
+			// the GPU terrain: its own vertex shader, the position alone; with holes also the cell, and a pixel shader that leaves them out
+			const bool holes = index == kTerrainPatchHoleCaster;
+			const std::string defines = std::string("#define TERRAIN_PATCH 1\n#define TERRAIN_PATCH_DEPTH_ONLY 1\n")
+			                          + (holes ? "#define TERRAIN_PATCH_HOLES 1\n" : "");
+			std::shared_ptr<RHI::IShader> vs, ps;
 			try
 			{
-				vs = CompileShaderFromFile(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl", RHI::ShaderStage::Vertex,
-				                           "#define TERRAIN_PATCH 1\n#define TERRAIN_PATCH_DEPTH_ONLY 1\n", dependencies);
+				vs = CompileShaderFromFile(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl", RHI::ShaderStage::Vertex, defines, dependencies);
+				if (holes) ps = CompileShaderFromFile(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl", RHI::ShaderStage::Pixel, defines, dependencies);
 			}
 			catch (const std::exception& e) { LogError("Terrain patch shadow shader failed to compile: " + std::string(e.what())); }
-			if (!vs) return nullptr;
-			auto program = ShaderProgram::CreateDepthOnly(vs, nullptr);
+			if (!vs || (holes && !ps)) return nullptr;
+			auto program = ShaderProgram::CreateDepthOnly(vs, ps);
 			if (!program || !program->IsValid()) return nullptr;
 			if (dependencies) WatchFiles(*dependencies);
 			return program;
@@ -730,7 +733,12 @@ namespace DXEngine
 			for (size_t i = 0; i < kShadowCasterPrograms; ++i)
 				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i]))
 				{
-					if (i == kTerrainPatchCaster) { rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl")); continue; }
+					if (i >= kTerrainPatchCaster)
+					{
+						rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl"));
+						if (i == kTerrainPatchHoleCaster) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));
+						continue;
+					}
 					rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.vs.hlsl"));
 					if (i >= 2) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));
 				}

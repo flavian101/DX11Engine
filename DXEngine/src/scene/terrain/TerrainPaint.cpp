@@ -36,7 +36,9 @@ namespace DXEngine::TerrainPaint
 
         const float spacing = splat.Spacing();
         const float gx = (x + splat.Width() * 0.5f) / spacing, gz = (z + splat.Depth() * 0.5f) / spacing;
-        const float reach = brush.radius / spacing;
+        // each sample takes the brush over its cell (TerrainSculpt::CellWeight): a small brush paints the same wherever it lands
+        const uint32_t taps = TerrainSculpt::BrushTaps(brush.radius, spacing);
+        const float reach = brush.radius / spacing + (taps > 1 ? 0.5f : 0.0f);
         const float maxC = static_cast<float>(splat.Columns() - 1), maxR = static_cast<float>(splat.Rows() - 1);
         if (gx + reach < 0.0f || gz + reach < 0.0f || gx - reach > maxC || gz - reach > maxR) return {};      // all off the ground
 
@@ -51,8 +53,7 @@ namespace DXEngine::TerrainPaint
         for (uint32_t row = rect.row0; row <= rect.row1; ++row)
             for (uint32_t column = rect.column0; column <= rect.column1; ++column)
             {
-                const float dx = splat.SampleX(column) - x, dz = splat.SampleZ(row) - z;
-                const float w = TerrainSculpt::Weight(std::sqrt(dx * dx + dz * dz), brush.radius, brush.hardness);
+                const float w = TerrainSculpt::CellWeight(splat.SampleX(column) - x, splat.SampleZ(row) - z, spacing, taps, brush);
                 if (w <= 0.0f) continue;
                 const Splatmap::Weights now = splat.At(column, row);
                 const Splatmap::Weights next = Add(now, layer, speed * w);

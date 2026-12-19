@@ -355,9 +355,9 @@ namespace DXEngine
 
     // ------------------------------------------------------------------
     // Terrain: ground described by a few numbers (TerrainSettings: noise, a 16-bit heightmap file) or sculpted by hand (kept as
-    // data, see TerrainData.h). The Heightfield (what gameplay asks for heights, what trees are scattered on) and the chunk meshes
-    // are BUILT from the settings. The entity's MeshRenderer keeps the material and the shadow / visible flags; while its 'mesh' is
-    // empty the terrain is drawn from 'chunks' (only those in view), one draw per chunk. A scene file stores the settings only:
+    // data, see TerrainData.h). The Heightfield (what gameplay asks for heights, what trees are scattered on) is BUILT from the settings.
+    // The entity's MeshRenderer keeps the material and the shadow / visible flags; while its 'mesh' is empty the terrain is drawn by the GPU
+    // from its height image ('gpu': one instanced draw of a patch per quadtree node in view). A scene file stores the settings only:
     // loading builds the ground again, so a terrain saves, loads and duplicates like any other object.
     // ------------------------------------------------------------------
     struct TerrainComponent
@@ -366,7 +366,6 @@ namespace DXEngine
         // A duplicate shares this with its original until one of them is sculpted: the tool then gives that terrain its own copy
         // first (Heightfield copies share tiles, so that is cheap), and the other one is never touched.
         std::shared_ptr<Heightfield> heightfield;
-        std::vector<TerrainChunkMesh> chunks;         // what is drawn; rebuilt chunk by chunk while sculpting
         // The texture layers painted on the ground (null = never painted: the first layer everywhere) and the two RGBA8 images the terrain
         // shader reads them from. Shared with a duplicate and copied before the first stroke, like the heightfield.
         std::shared_ptr<Splatmap> splat;

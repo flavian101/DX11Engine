@@ -153,7 +153,7 @@ assets.
   between machines with its assets. A name a file could never honestly make (a sphere with a million segments) is refused when read.
   A model's material EDITED in the editor is saved as "that model's material": the model's own values come back on load (known limit).
 * **A terrain is its SETTINGS** (`TerrainComponent`, `TerrainSettings`): source (`noise`, `heightmap` or `data`), grid, noise numbers, heightmap file
-  name, base height and scale, `chunkCells` (written only when it is not 64). The ground (`Heightfield`) and the chunk meshes are not stored:
+  name, base height and scale (an older `chunkCells` is ignored: the chunk meshes went with T5). The ground (`Heightfield`) and the chunk meshes are not stored:
   `IAssetBridge::BuildTerrain` builds them when the scene is loaded, so the same file gives the same ground. The entity's mesh renderer has no mesh of its
   own and writes `"terrainMesh": true` (the chunks are drawn; a mesh the user swapped in is saved by name as usual and drawn instead). Settings out of range
   are repaired with a warning; a terrain that cannot be built (a missing heightmap) is left out with a warning and the rest of the scene loads.
@@ -612,7 +612,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     one tile. (Read through a `const Heightfield&`: writing through a non-const one detaches the tile it reads.) `TerrainDataStore` (versions by id +
     revision, never reuses a revision after an undo, keeps the newest 300), `TerrainFile` (the `.terrain` format, refuses cut, foreign, newer and
     absurd files, turns a NaN height into 0). Test: `terrain_sculpt_tests`.
-  * *Drawing.* A terrain is drawn as its chunks (`TerrainComponent::chunks`, 64 cells wide by default, `chunkCells` 4 to 256): `SceneExtraction` culls each
+  * *Drawing* (replaced by T5: a terrain is now drawn from its height image as quadtree patches). A terrain was drawn as its chunks (`TerrainComponent::chunks`, 64 cells wide by default, `chunkCells` 4 to 256): `SceneExtraction` culls each
     chunk against the frustum (and the light's volume for shadows), so a 2 km ground is 256 meshes of which the camera sees a handful. Entity bounds and
     picking use the ground itself (`TerrainRaycast`: a ray marched in half-sample steps, then bisected), not 256 meshes' triangles. Tests: `render_tests`
     (`TestTerrainIsDrawnChunkByChunk`), `picking_tests`.
@@ -753,7 +753,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
 
 ### Models, loading, cameras and the game runtime (its own series, phases A to E)
 
-* T5 (**drawing works, behind a setting**): **GPU terrain.** One grid patch, drawn once per quadtree node and raised by a height texture in the vertex shader,
+* T5 (**done: the only way a terrain is drawn**; not yet tried by hand in the editor): **GPU terrain.** One grid patch, drawn once per quadtree node and raised by a height texture in the vertex shader,
   instead of CPU-built chunk meshes with three fixed levels: what makes bigger worlds and streaming possible later.
   * *Done: the level of detail* (`scene/terrain/TerrainQuadtree.h`, **tested without a screen**). CDLOD: a node is 32 x 32 cells at
     every 2^L-th sample; each level reaches twice as far as the one below; selection splits a node while the camera is within the range of
@@ -762,34 +762,39 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     points (no cracks, no skirts, no pops). `VertexPosition` is the reference the shader will mirror. Test: `terrain_quadtree_tests`
     (every cell drawn once, one level at most between neighbours, the join's vertices coincide on flat ground, hills and mountains; it
     finds the cracks when the cascade is taken out).
-  * *Done: the ground on the GPU and the patch shader* (**tested on a GPU in rendered pictures, not yet tried by hand in the editor**;
-    off by default: Renderer > Performance > *GPU terrain*, `Renderer::SetGpuTerrain`, `ExtractionConfig::gpuTerrain`).
-    - `TerrainGpu` (`scene/terrain/TerrainGpu.h`, run by `WorldSystems` as "Terrain height images"): per terrain the heights as an R32F
-      image with a one-sample rim (`Heightfield::CopyWithRim`, so the slope at an edge and across a seam is the chunk meshes'), the holes
+  * *Done: the ground on the GPU and the patch shader* (**tested on a GPU in rendered pictures**). How much detail: Renderer >
+    Performance > *Terrain detail* (2 to 16 patches, `Renderer::SetTerrainDetail`, `ExtractionConfig::terrainDetail`).
+    - `TerrainGpu` (`scene/terrain/TerrainGpu.h`, run by `Renderer::Render` as "Terrain height images" before every view): per terrain the heights as an R32F
+      image with a one-sample rim (`Heightfield::CopyWithRim`, so the slope at an edge and across a seam is that of the whole ground), the holes
       as an R8 image of cells (only when there are holes), the quadtree and the 33 x 33 patch. A stroke (or an undo) writes only the
       64 x 64 tiles that differ from the copy the images were made from (`Heightfield::SharesTileWith`) and refits only the quadtree
       nodes above them (`TerrainQuadtree::Refit`; a whole build of a 1025 x 1025 ground is 3 ms). Shared with a duplicate while both
       have the same ground.
     - `TerrainPatch.vs.hlsl`: the node rides in the column of the instance matrix a world matrix does not use; the vertex shader slides
       the vertex down the levels exactly as `VertexPosition` does, reads the heights (bilinear), and makes the position, normal, tangent
-      and texture coordinate a chunk vertex had. The patch's vertex layout carries a marker (`VertexLayout::CreateTerrainPatch`), which
+      and texture coordinate `MeshResource::CreateTerrainChunk` gives the same sample (the reference mesh). The patch's vertex layout carries a marker (`VertexLayout::CreateTerrainPatch`), which
       is how `ShaderCache` picks this vertex shader under any shading model (`ShaderFeature::TerrainPatch`, define `TERRAIN_PATCH`) and
-      a depth-only form of it for shadows (`kTerrainPatchCaster`). Per draw: b11 `TerrainPatchConstants` (the LOD camera in the
+      a depth-only form of it for shadows (`kTerrainPatchCaster`; with holes, `kTerrainPatchHoleCaster`, whose pixel shader leaves the
+      hole cells out of the shadow). Per draw: b11 `TerrainPatchConstants` (the LOD camera in the
       terrain's space, the ranges, spacing, uvRepeat), t45 heights, t46 holes (`DrawItem::terrainPatch`, `ShadowCaster::terrainPatch`).
     - The extraction draws a terrain as ONE instanced draw (a node per instance, nearest first, cut to the frustum in the terrain's
       space). Shadows: one caster per node of the same selection without the frustum, merged into one draw per terrain and view.
       Holes: `Terrain.ps.hlsl` discards the cut cells; a terrain with holes skips the depth pre-pass (it has no pixel shader).
-    - Test `terrain_gpu_render_tests` (GPU): the same scene drawn both ways. Every patch at full detail: the *same picture* as the chunk
-      meshes (mean difference 0.00); the usual detail (4 patches): mean 0.22; the coarsest: mean 1.08; no background seen through the
-      ground at any detail (cracks); the same with sun shadows, after a sculpt stroke (only tiles uploaded) and with a hole cut.
-    - `frame_benchmark --gpu-terrain [range]`: the same frame time as the chunk meshes (14.2 / 14.9 ms; foliage and shadows are most of
-      that frame), and no meshes of the ground on the CPU or GPU (a 1025 x 1025 ground: 4 MB of heights instead of about 100 MB of meshes).
-  * *Still to do, in this order:*
-    1. Try it in the editor (sculpt, paint, holes, joined terrains, Play), then make it the default.
-    2. A hole's shadow: the chunk meshes leave hole cells out of their shadow, the patch still casts over them (its shadow shader has no
-       pixel shader to discard with). And the selection outline of a terrain (neither path draws one yet).
-    3. The height images are made even while the setting is off (4 MB a terrain): make them only when it is on, or once it is the default.
-    4. Then the chunk meshes go (T4's levels, `TerrainBuilder`'s meshing, the dirty-chunk rebuilds), and the tests that count them change.
+    - Test `terrain_gpu_render_tests` (GPU): the scene drawn as patches and with a reference mesh of the whole ground set on the terrain
+      (`CreateTerrainChunk`, every sample a vertex). Every patch at full detail: the *same picture* (mean difference 0.00); the usual
+      detail (4 patches): mean 0.22; the coarsest: mean 1.08; no background seen through the ground at any detail (cracks); the same with
+      sun shadows, after a sculpt stroke (only tiles uploaded), with a hole cut, and with the hole in the sun (its shadow left out).
+    - `frame_benchmark [--terrain-detail <patches>]`: the same frame time the chunk meshes had (14.2 / 14.9 ms; foliage and shadows are
+      most of that frame), and no meshes of the ground on the CPU or GPU (a 1025 x 1025 ground: 4 MB of heights instead of about 100 MB).
+  * *Done: the chunk meshes are gone* (T4's three levels, `TerrainBuilder`'s meshing, `TerrainComponent::chunks`, the dirty-chunk
+    rebuilds, the *Chunk size* setting). An edit now only marks where the ground changed (`TerrainEditing::MarkReshaped`, for the
+    joins); the renderer uploads what changed. A `chunkCells` in an older scene file is read and ignored. `TerrainChunks` stays only to
+    cut a ground into pieces for `CreateTerrainChunk` (tests, tools).
+  * *Done: small brushes on a coarse grid.* A sample takes the brush averaged over its cell (`TerrainSculpt::CellWeight`, for sculpt and
+    paint) instead of read at its one point, so a brush only a few samples wide moves the same ground wherever it lands between them,
+    and always some (on a 1.5 m grid a 1 m brush moved nothing to 0.9 m3 a stamp depending on where it landed; now 0.72 m3 everywhere).
+    Test: `terrain_sculpt_tests`.
+  * *Still to do:* try it by hand in the editor (sculpt, paint, holes, joined terrains, Play); the selection outline of a terrain.
 
 Asked for after the terrain series: faster model loading, mesh LOD, good model code, a measuring tool and import scale, the camera kept per
 scene, a camera component, and a game that plays editor scenes. One commit per phase.

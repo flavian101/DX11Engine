@@ -31,9 +31,9 @@ namespace DXEngine
         // is no terrain. The scene's text changes when this converts (the source), so call it only when a stroke is really starting.
         bool MakeSculptable(Scene& scene, Entity terrain);
 
-        // Builds again the chunks of 'terrain' that have a sample in 'changed' grown by one (normals look at their neighbours) and brings
-        // each one's height range up to date. 'device' may be null (meshes without GPU buffers).
-        void RebuildChunks(TerrainComponent& terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // The samples 'changed' were reshaped: what stands there is placed again (TerrainComponent::reshaped, grown by one sample: a
+        // normal looks at its neighbours). The drawn ground follows by itself (TerrainGpu uploads the tiles that differ).
+        void MarkReshaped(TerrainComponent& terrain, const SampleRect& changed);
 
         // Settings for a flat terrain: 'columns' x 'rows' samples (brought inside TerrainSettings' limits), 'spacing' metres apart, the
         // ground at height 0. (Noise with no amplitude: the first stroke turns it into sculpted data, like any other terrain.)

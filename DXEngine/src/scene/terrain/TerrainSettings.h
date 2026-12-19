@@ -4,7 +4,6 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "scene/terrain/TerrainChunks.h"
 
 namespace DXEngine
 {
@@ -30,9 +29,9 @@ namespace DXEngine
     {
         enum class Source { Noise, Heightmap, Data };
 
-        // Limits, so a typo cannot ask for a terrain that never finishes building or does not fit in memory. The ground is drawn in
-        // chunks (TerrainChunks) and only the chunks in view are drawn. 1025 x 1025 samples is a million vertices (about 100 MB of
-        // meshes) and 256 chunks: 2 km a side at 2 m spacing, 4 km at 4 m. A bigger WORLD is several terrains side by side.
+        // Limits, so a typo cannot ask for a terrain that never finishes building or does not fit in memory. The ground is drawn
+        // by the GPU from its height image (4 bytes a sample: 4 MB for 1025 x 1025), 2 km a side at 2 m spacing, 4 km at 4 m. A bigger
+        // WORLD is several terrains side by side.
         static constexpr uint32_t kMinSamples = 2;
         static constexpr uint32_t kMaxSamples = 1025;
 
@@ -59,9 +58,6 @@ namespace DXEngine
         uint64_t dataId   = 0;
         uint32_t revision = 0;
 
-        // How many cells one drawn chunk is wide (TerrainChunks::ClampCells brings it inside its limits).
-        uint32_t chunkCells = 64;
-
         // Brings every value into the range the rest of the engine relies on (finite, inside the limits). True when something
         // had to change. 0 columns / rows mean "from the heightmap" and are only kept for that source.
         bool Sanitize();
@@ -71,19 +67,18 @@ namespace DXEngine
             return source == o.source && columns == o.columns && rows == o.rows && spacing == o.spacing && uvRepeat == o.uvRepeat
                 && seed == o.seed && amplitude == o.amplitude && featureSize == o.featureSize && octaves == o.octaves
                 && heightmap == o.heightmap && baseHeight == o.baseHeight && heightScale == o.heightScale
-                && dataId == o.dataId && revision == o.revision && chunkCells == o.chunkCells;
+                && dataId == o.dataId && revision == o.revision;
         }
         bool operator!=(const TerrainSettings& o) const { return !(*this == o); }
     };
 
-    // What building a terrain gives: the ground as data (gameplay asks it for heights, scatter places trees on it) and the chunk
-    // meshes made from the same data. 'error' says why there is nothing when it could not be built.
+    // What building a terrain gives: the ground as data (gameplay asks it for heights, scatter places trees on it) and its paint.
+    // 'error' says why there is nothing when it could not be built.
     class FoliageMap;
 
     struct TerrainBuild
     {
         std::shared_ptr<Heightfield>  heightfield;
-        std::vector<TerrainChunkMesh> chunks;       // every chunk of the ground, row by row (TerrainChunks::Split order)
         // The texture layers painted on the ground (Source::Data only; null when nobody painted yet) and, when a device was given, the two
         // RGBA8 images the shader reads them from (layers 0..3 and 4..7).
         std::shared_ptr<Splatmap>     splat;
@@ -92,7 +87,7 @@ namespace DXEngine
         // What was scattered on the ground (null when nothing was).
         std::shared_ptr<FoliageMap>   foliage;
 
-        bool ok() const { return heightfield != nullptr && !chunks.empty(); }
+        bool ok() const { return heightfield != nullptr; }
     };
 
     // A terrain that is about to be replaced, with the settings it was built from: what TerrainBuilder::Build may take over.

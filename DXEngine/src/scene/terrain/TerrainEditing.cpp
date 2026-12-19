@@ -6,7 +6,6 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
-#include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainRules.h"
@@ -67,12 +66,11 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
-    void RebuildChunks(TerrainComponent& terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    void MarkReshaped(TerrainComponent& terrain, const SampleRect& changed)
     {
         if (!terrain.heightfield || changed.empty()) return;
         const Heightfield& ground = *terrain.heightfield;
         const SampleRect grown = changed.Grown(1, ground.Columns(), ground.Rows());
-        // what stands there moves with the ground (FoliageSystem places it again)
         DirectX::XMFLOAT4 area{ ground.SampleX(grown.column0), ground.SampleZ(grown.row0), ground.SampleX(grown.column1), ground.SampleZ(grown.row1) };
         if (terrain.reshaped.size() >= 64)                 // nobody looked for a while: one rectangle round all of it
         {
@@ -81,18 +79,6 @@ namespace DXEngine::TerrainEditing
             terrain.reshaped.clear();
         }
         terrain.reshaped.push_back(area);
-        const uint32_t cells = TerrainChunks::ClampCells(terrain.settings.chunkCells);
-        std::vector<uint32_t> touched = TerrainChunks::Touching(ground, cells, grown.column0, grown.row0, grown.column1, grown.row1);
-        std::erase_if(touched, [&](uint32_t index) { return index >= terrain.chunks.size(); });
-        // each chunk's mesh is made of the ground alone, so a brush over many of them builds them side by side (the vertex and index
-        // buffers are made later, by the first draw, on the thread that draws)
-        ForEachPart(touched.begin(), touched.end(), [&](uint32_t index)
-        {
-            const TerrainChunk chunk = TerrainChunks::Describe(ground, cells, index);     // with its new height range
-            std::shared_ptr<Mesh> mesh = Mesh::CreateTerrainChunk(device, ground, chunk, terrain.settings.uvRepeat);
-            if (!mesh) return;                                                             // keep the old mesh rather than a hole
-            terrain.chunks[index] = TerrainChunkMesh{ chunk, std::move(mesh) };           // (every index is one slot, written once)
-        });
     }
 
     TerrainSettings FlatSettings(uint32_t columns, uint32_t rows, float spacing)
@@ -141,7 +127,7 @@ namespace DXEngine::TerrainEditing
         if (!m_Terrain || !m_Stroke) return false;
         const SampleRect rect = m_Stroke->Move(*m_Terrain->heightfield, x, z, dt);
         if (rect.empty()) return false;
-        RebuildChunks(*m_Terrain, rect, m_Device);
+        MarkReshaped(*m_Terrain, rect);
         if (m_FollowRules) PaintFollows(rect);
         m_Changed = true;
         return true;
@@ -150,7 +136,7 @@ namespace DXEngine::TerrainEditing
     void Stroke::Reshaped(const SampleRect& rect)
     {
         if (!m_Terrain || rect.empty()) return;
-        RebuildChunks(*m_Terrain, rect, m_Device);
+        MarkReshaped(*m_Terrain, rect);
         if (m_FollowRules) PaintFollows(rect);
         m_Changed = true;
     }
@@ -159,7 +145,6 @@ namespace DXEngine::TerrainEditing
     {
         if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
         TerrainSettings& s = m_Terrain->settings;
-        TerrainBuilder::BuildLods(m_Terrain->chunks, *m_Terrain->heightfield, s.uvRepeat, m_Device);
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get());
@@ -197,13 +182,7 @@ namespace DXEngine::TerrainEditing
         slot = MaterialFactory::CreateTerrainMaterial(slot ? slot->GetName() : "Terrain");
         TerrainLayers::Grow(terrain->layers, 1);
         TerrainLayers::SyncMaterial(terrain->layers, *slot);
-        if (terrain->settings.uvRepeat != 1.0f && terrain->heightfield)
-        {
-            terrain->settings.uvRepeat = 1.0f;
-            const Heightfield& ground = *terrain->heightfield;
-            RebuildChunks(*terrain, SampleRect{ 0, 0, ground.Columns() - 1, ground.Rows() - 1 }, device);
-            TerrainBuilder::BuildLods(terrain->chunks, ground, terrain->settings.uvRepeat, device);
-        }
+        terrain->settings.uvRepeat = 1.0f;                // layers tile in metres of their own (the shader reads it every draw)
         return true;
     }
 
@@ -425,8 +404,7 @@ namespace DXEngine::TerrainEditing
     {
         TerrainComponent& terrain = entity.Get<TerrainComponent>();
         TerrainSettings& s = terrain.settings;
-        RebuildChunks(terrain, changed, device);
-        TerrainBuilder::BuildLods(terrain.chunks, *terrain.heightfield, s.uvRepeat, device);
+        MarkReshaped(terrain, changed);
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain.heightfield, terrain.splat.get(), terrain.foliage.get());
@@ -641,7 +619,7 @@ namespace DXEngine::TerrainEditing
         m_LastZ = z;
 
         if (changed.empty()) return false;
-        RebuildChunks(*m_Terrain, changed, m_Device);
+        MarkReshaped(*m_Terrain, changed);
         m_Changed = true;
         return true;
     }
@@ -650,7 +628,6 @@ namespace DXEngine::TerrainEditing
     {
         if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
         TerrainSettings& s = m_Terrain->settings;
-        TerrainBuilder::BuildLods(m_Terrain->chunks, *m_Terrain->heightfield, s.uvRepeat, m_Device);
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get());

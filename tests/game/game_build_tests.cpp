@@ -193,7 +193,7 @@ static std::string MakeScene(Project& p)
     TerrainBuild built = bridge.BuildTerrain(s);
     CHECK(built.ok());
     Entity ground = scene.CreateEntity("Hills");
-    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.chunks });
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield });
     MeshRendererComponent renderer; renderer.materials = { MaterialFactory::CreateLitMaterial("ground") };
     ground.Add<MeshRendererComponent>(renderer);
 

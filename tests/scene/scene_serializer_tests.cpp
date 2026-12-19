@@ -1138,9 +1138,9 @@ static Entity AddTerrain(OverrideScene& f, const TerrainSettings& settings, cons
     TerrainBuild built = TerrainBuilder::Build(settings, nullptr, nullptr);
     Entity e = f.scene.CreateEntity(name);
     TerrainComponent t;
-    t.settings = settings; t.heightfield = built.heightfield; t.chunks = built.chunks; t.splat = built.splat;
+    t.settings = settings; t.heightfield = built.heightfield; t.splat = built.splat;
     e.Add<TerrainComponent>(t);
-    MeshRendererComponent r; r.materials = { MaterialFactory::CreateLitMaterial("grass") };       // no mesh of its own: the chunks are drawn
+    MeshRendererComponent r; r.materials = { MaterialFactory::CreateLitMaterial("grass") };       // no mesh of its own: the ground is drawn
     e.Add<MeshRendererComponent>(r);
     return e;
 }
@@ -1170,7 +1170,7 @@ static void TestTerrainRoundTrips()
     direct.FillNoise(4000000000u, 7.5f, 41.0f, 3);
     CHECK(t && t->heightfield && t->heightfield->At(20, 9) == direct.At(20, 9));                       // the same ground, built again
     const MeshRendererComponent* mr = back.TryGet<MeshRendererComponent>();
-    CHECK(mr && !mr->mesh && t && t->chunks.size() == 1 && t->chunks[0].mesh->GetVertexCount() == 33u * 17u);   // it draws the terrain's chunks
+    CHECK(mr && !mr->mesh);                                                               // it draws the terrain's ground
     CHECK(mr && mr->materials.size() == 1 && mr->materials[0]);
     CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
 }
@@ -1185,7 +1185,7 @@ static void TestHeightmapTerrainRoundTrips()
     TerrainBuild built = f.bridge.BuildTerrain(s);                                       // built through the bridge, which knows the "files"
     CHECK(built.ok() && built.heightfield->Columns() == 3);
     Entity ground = f.scene.CreateEntity("ground");
-    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.chunks });
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield });
     MeshRendererComponent mr0; mr0.materials = { MaterialFactory::CreateLitMaterial("grass") };
     ground.Add<MeshRendererComponent>(mr0);
 
@@ -1207,7 +1207,7 @@ static void TestTerrainThatCannotBeBuilt()
     TerrainSettings s; s.source = TerrainSettings::Source::Heightmap; s.heightmap = "terrain/hills.r16"; s.columns = s.rows = 0;
     TerrainBuild built = f.bridge.BuildTerrain(s);
     Entity ground = f.scene.CreateEntity("ground");
-    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield, built.chunks });
+    ground.Add<TerrainComponent>(TerrainComponent{ s, built.heightfield });
     MeshRendererComponent r; ground.Add<MeshRendererComponent>(r);
     Entity other = f.AddObject("tree", { MaterialFactory::CreateLitMaterial("bark2") });
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
@@ -1238,7 +1238,7 @@ static void TestTerrainSettingsOutOfRangeAreRepaired()
     Entity ground = f.scene.CreateEntity("ground");
     TerrainComponent t; t.settings = wild;
     TerrainBuild built = TerrainBuilder::Build(TerrainSettings{}, nullptr, nullptr);
-    t.heightfield = built.heightfield; t.chunks = built.chunks;
+    t.heightfield = built.heightfield;
     ground.Add<TerrainComponent>(t);
     MeshRendererComponent r; ground.Add<MeshRendererComponent>(r);
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
@@ -1263,7 +1263,7 @@ static void TestTerrainWhoseMeshWasReplacedIsSavedByName()
     CHECK(Load(saved.text, loaded, f.bridge).ok);
     Entity back = loaded.FindByUuid(f.scene.GetUuid(ground));
     CHECK(back.Has<TerrainComponent>() && back.Get<MeshRendererComponent>().mesh == f.cube);
-    CHECK(back.Get<TerrainComponent>().chunks.size() == 1);                              // (its chunks are built, but the chosen mesh is what is drawn)
+    CHECK(back.Get<TerrainComponent>().heightfield != nullptr);                          // (its ground is built, but the chosen mesh is what is drawn)
 }
 
 static void TestSculptedTerrainRoundTrips()

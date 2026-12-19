@@ -207,6 +207,26 @@ namespace DXEngine
             return 1.0f - t * t * (3.0f - 2.0f * t);
         }
 
+        uint32_t BrushTaps(float radius, float spacing)
+        {
+            if (!(radius > 0.0f) || !(spacing > 0.0f) || radius >= 6.0f * spacing) return 1;
+            return std::clamp(static_cast<uint32_t>(std::ceil(4.0f * spacing / radius)), 2u, 8u);     // a tap at least every quarter radius
+        }
+
+        float CellWeight(float dx, float dz, float spacing, uint32_t taps, const TerrainBrush& brush)
+        {
+            if (taps <= 1) return Weight(std::sqrt(dx * dx + dz * dz), brush.radius, brush.hardness);
+            float sum = 0.0f;
+            const float step = spacing / static_cast<float>(taps), first = -0.5f * spacing + 0.5f * step;
+            for (uint32_t j = 0; j < taps; ++j)
+                for (uint32_t i = 0; i < taps; ++i)
+                {
+                    const float ox = dx + first + step * static_cast<float>(i), oz = dz + first + step * static_cast<float>(j);
+                    sum += Weight(std::sqrt(ox * ox + oz * oz), brush.radius, brush.hardness);
+                }
+            return sum / static_cast<float>(taps * taps);
+        }
+
         SampleRect Stamp(Heightfield& ground, TerrainTool tool, const TerrainBrush& rawBrush, float x, float z, float amount, float flattenHeight,
                          float originX, float originZ, uint32_t seed)
         {
@@ -214,10 +234,14 @@ namespace DXEngine
             brush.Clamp();
             if (!std::isfinite(x) || !std::isfinite(z) || !(amount > 0.0f)) return {};
 
-            // the samples whose position is within the radius: a window on the grid
+            // A sample stands for the CELL around it (spacing x spacing), so it takes the brush's weight averaged over that cell, not
+            // read at its one point: a brush only a few samples wide then moves the same ground wherever it lands between them (and
+            // always some), instead of jumping with however many sample points fall inside it. Over a wide brush the two are the same,
+            // and it is read at the point (taps = 1).
             const float spacing = ground.Spacing();
             const float gx = (x + ground.Width() * 0.5f) / spacing, gz = (z + ground.Depth() * 0.5f) / spacing;
-            const float reach = brush.radius / spacing;
+            const uint32_t taps = BrushTaps(brush.radius, spacing);
+            const float reach = brush.radius / spacing + (taps > 1 ? 0.5f : 0.0f);           // a cell reaching into the brush counts
             const float maxC = static_cast<float>(ground.Columns() - 1), maxR = static_cast<float>(ground.Rows() - 1);
             if (gx + reach < 0.0f || gz + reach < 0.0f || gx - reach > maxC || gz - reach > maxR) return {};      // all off the ground
 
@@ -252,8 +276,7 @@ namespace DXEngine
             for (uint32_t row = rect.row0; row <= rect.row1; ++row)
                 for (uint32_t column = rect.column0; column <= rect.column1; ++column)
                 {
-                    const float dx = ground.SampleX(column) - x, dz = ground.SampleZ(row) - z;
-                    const float w = Weight(std::sqrt(dx * dx + dz * dz), brush.radius, brush.hardness);
+                    const float w = CellWeight(ground.SampleX(column) - x, ground.SampleZ(row) - z, spacing, taps, brush);
                     if (w <= 0.0f) continue;
 
                     const float h = static_cast<const Heightfield&>(ground).At(column, row);

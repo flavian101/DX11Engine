@@ -90,7 +90,7 @@ namespace DXEngine
         TerrainQuadtree::Settings PatchSettings(const TerrainGpuGround& g, const ExtractionConfig& config)
         {
             TerrainQuadtree::Settings s;
-            s.firstRange = std::max(config.gpuTerrainRange, 0.0f) * static_cast<float>(TerrainQuadtree::kPatchCells) * g.uploaded->Spacing();
+            s.firstRange = std::max(config.terrainDetail, 0.0f) * static_cast<float>(TerrainQuadtree::kPatchCells) * g.uploaded->Spacing();
             return g.tree.Sanitize(s);
         }
 
@@ -150,34 +150,6 @@ namespace DXEngine
             skin.bones = &animator->boneMatrices;
             skin.space = &ownerTransform->world;
             return skin;
-        }
-
-        // The mesh a terrain chunk is drawn with from this camera: its coarsest level that stays within 'maxPixels' of the full
-        // surface on screen. The distance is to the chunk's box, so the ground near the camera is judged by how near it really is.
-        const std::shared_ptr<Mesh>& ChunkLevel(const TerrainChunkMesh& chunk, const XMFLOAT4X4& world, const ExtractionCamera& camera, float maxPixels)
-        {
-            if (maxPixels <= 0.0f || camera.viewportHeight <= 0.0f || !chunk.lods[0].mesh) return chunk.mesh;
-
-            const DXEngine::BoundingBox& local = chunk.mesh->GetBoundingBox();
-            DirectX::BoundingBox box;
-            DirectX::BoundingBox::CreateFromPoints(box, XMLoadFloat3(&local.min), XMLoadFloat3(&local.max));
-            box.Transform(box, XMLoadFloat4x4(&world));
-
-            const float dx = std::max(std::fabs(camera.position.x - box.Center.x) - box.Extents.x, 0.0f);
-            const float dy = std::max(std::fabs(camera.position.y - box.Center.y) - box.Extents.y, 0.0f);
-            const float dz = std::max(std::fabs(camera.position.z - box.Center.z) - box.Extents.z, 0.0f);
-            const bool perspective = camera.projection._44 == 0.0f;
-            const float distance = perspective ? std::max(std::sqrt(dx * dx + dy * dy + dz * dz), 0.1f) : 1.0f;
-            // pixels one metre of height covers at that distance
-            const float scale = 0.5f * camera.viewportHeight * std::fabs(camera.projection._22) / distance * AxisLength(world._21, world._22, world._23);
-
-            const std::shared_ptr<Mesh>* chosen = &chunk.mesh;
-            for (const TerrainLod& lod : chunk.lods)
-            {
-                if (!lod.mesh || lod.error * scale > maxPixels) break;
-                chosen = &lod.mesh;
-            }
-            return *chosen;
         }
 
         // The terrain's foliage placed on its ground, as FoliageSystem::Update (WorldSystems) left it this frame. Null when it has none.
@@ -407,8 +379,8 @@ namespace DXEngine
             }
         }
 
-        // ---- terrain: one candidate per chunk in view. A chunk is its own mesh, so none of them merge; culling them one by one is the point:
-        // a terrain 2 km across is 256 chunks and the camera sees a handful.
+        // ---- terrain: ONE instanced draw of the patch per terrain, a quadtree node per instance (nearest first), raised by the height image
+        // in TerrainPatch.vs.hlsl. A terrain whose ground is not on the GPU yet (no device: WorldSystems makes it) draws nothing.
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
             if (!renderer.visible || renderer.mesh || IsHidden(entity)) continue;                  // a mesh set on purpose is drawn by the loop above
@@ -417,12 +389,10 @@ namespace DXEngine
             if (!renderer.materials.empty() && renderer.materials[0] && renderer.materials[0]->GetShadingModel() == ShadingModel::Terrain)
                 TerrainSplatGpu::Bind(terrain, *renderer.materials[0]);
 
-            // the GPU terrain: one instanced draw of the patch, a quadtree node per instance, nearest first
-            if (const TerrainGpuGround* g = m_Config.gpuTerrain ? GpuGround(terrain) : nullptr)
+            if (const TerrainGpuGround* g = GpuGround(terrain))
             {
-                const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0]
-                                                          : (!terrain.chunks.empty() && terrain.chunks[0].mesh ? &terrain.chunks[0].mesh->GetMaterial(0) : nullptr);
-                if (!material || !*material) continue;
+                const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0] : nullptr;
+                if (!material) continue;
                 const RenderQueue queue = (*material)->GetRenderQueue();
                 if (queue != RenderQueue::Transparent && queue != RenderQueue::Opaque) continue;
                 ++stats.objectsSubmitted;
@@ -454,30 +424,6 @@ namespace DXEngine
                 for (const TerrainQuadtree::Node& node : m_NodeScratch) out.instances.push_back(InstanceGPU{ NodeInstance(transform.world, node) });
                 (queue == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
                 stats.terrainPatches += static_cast<uint32_t>(m_NodeScratch.size());
-                continue;
-            }
-
-            for (const TerrainChunkMesh& chunk : terrain.chunks)
-            {
-                if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
-                ++stats.objectsSubmitted;
-
-                const DirectX::BoundingSphere sphere = WorldSphere(*chunk.mesh, transform.world);
-                if (m_Config.frustumCulling && frustum.Contains(DirectX::BoundingSphere(sphere.Center, sphere.Radius * m_Config.boundsMargin)) == DISJOINT)
-                {
-                    ++stats.objectsCulled;
-                    continue;
-                }
-
-                const std::shared_ptr<Material>& material = (!renderer.materials.empty() && renderer.materials[0]) ? renderer.materials[0] : chunk.mesh->GetMaterial(0);
-                if (!material) continue;
-                const RenderQueue queue = material->GetRenderQueue();
-                if (queue != RenderQueue::Transparent && queue != RenderQueue::Opaque) continue;
-
-                const float dx = sphere.Center.x - camera.position.x, dy = sphere.Center.y - camera.position.y, dz = sphere.Center.z - camera.position.z;
-                const std::shared_ptr<Mesh>& level = ChunkLevel(chunk, transform.world, camera, m_Config.terrainLodPixels);
-                Candidate c{ &level, &material, nullptr, transform.world, std::sqrt(dx * dx + dy * dy + dz * dz), 0u, 0u, renderer.receivesShadows };
-                (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
             }
         }
 
@@ -679,18 +625,17 @@ namespace DXEngine
             }
         }
 
-        // terrain: every chunk casts (the shadow pass culls against the light's volume with each chunk's own sphere)
+        // terrain: one caster per quadtree node, the same nodes and slides as it is drawn with from 'camera' (only not cut to its frustum:
+        // ground behind the camera shadows what is in front). The planner merges a terrain's nodes into one draw per view; each node's own
+        // sphere is what the light's volume culls. A terrain with holes casts through a pixel shader that leaves them out.
         for (auto [entity, transform, renderer, terrain] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent>().each())
         {
             if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
 
-            // the GPU terrain: one caster per quadtree node, the same nodes and slides as it is drawn with from 'camera' (only not cut to
-            // its frustum: ground behind the camera shadows what is in front). The planner merges a terrain's nodes into one draw per view.
-            if (const TerrainGpuGround* g = m_Config.gpuTerrain && camera ? GpuGround(terrain) : nullptr)
+            if (const TerrainGpuGround* g = camera ? GpuGround(terrain) : nullptr)
             {
-                const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0]
-                                                          : (!terrain.chunks.empty() && terrain.chunks[0].mesh ? &terrain.chunks[0].mesh->GetMaterial(0) : nullptr);
-                if (!material || !*material || (*material)->GetRenderQueue() != RenderQueue::Opaque) continue;
+                const std::shared_ptr<Material>* material = !renderer.materials.empty() && renderer.materials[0] ? &renderer.materials[0] : nullptr;
+                if (!material || (*material)->GetRenderQueue() != RenderQueue::Opaque) continue;
                 const XMFLOAT3 eyeWorld = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera->position;
                 const XMFLOAT3 eye = ToTerrainSpace(transform.world, eyeWorld);
                 const TerrainQuadtree::Settings settings = PatchSettings(*g, m_Config);
@@ -708,32 +653,10 @@ namespace DXEngine
                     c.sphere              = WorldSphereOf(node.box, transform.world);
                     c.sphere.Radius      *= m_Config.boundsMargin;
                     c.cull                = static_cast<int>((*material)->GetCullMode());
-                    c.cutout              = nullptr;                 // the patch casts solid (TerrainPatch.vs.hlsl, depth only)
+                    c.cutout              = c.caster.CutoutMaterial();     // its material when it has holes (ShadowCaster::CutoutMaterial)
                     c.order               = static_cast<uint32_t>(m_CasterScratch.size());
                     m_CasterScratch.push_back(c);
                 }
-                continue;
-            }
-
-            for (const TerrainChunkMesh& chunk : terrain.chunks)
-            {
-                if (!chunk.mesh || !chunk.mesh->IsValid()) continue;
-                const std::shared_ptr<Material>& material = (!renderer.materials.empty() && renderer.materials[0]) ? renderer.materials[0] : chunk.mesh->GetMaterial(0);
-                if (!material || material->GetRenderQueue() != RenderQueue::Opaque) continue;
-
-                Mesh* level = camera ? ChunkLevel(chunk, transform.world, *camera, m_Config.terrainLodPixels).get() : chunk.mesh.get();
-                CasterCandidate c;
-                c.caster.mesh         = level;
-                c.caster.material     = material.get();
-                c.caster.submeshIndex = 0;
-                c.caster.world        = transform.world;
-                c.caster.boneMatrices = nullptr;
-                c.sphere              = WorldSphere(*chunk.mesh, transform.world);
-                c.sphere.Radius      *= m_Config.boundsMargin;
-                c.cull                = static_cast<int>(material->GetCullMode());
-                c.cutout              = c.caster.CutoutMaterial();
-                c.order               = static_cast<uint32_t>(m_CasterScratch.size());
-                m_CasterScratch.push_back(c);
             }
         }
 

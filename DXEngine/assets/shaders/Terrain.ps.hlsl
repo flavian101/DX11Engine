@@ -177,15 +177,11 @@ void TerrainWeights(float2 gridUV, out float4 weightsA, out float4 weightsB)
 #endif
 }
 
-#if TERRAIN_PATCH
-// The GPU terrain's cut-away cells (one texel per cell, 1 = a hole; nothing bound = no hole): the patch is drawn whole, the holes are cut here.
-Texture2D<float> terrainHoles : register(t46);
-#endif
 
 float4 main(StandardVertexOutput input) : SV_Target
 {
 #if TERRAIN_PATCH
-    if (terrainHoles.Load(int3(floor(input.terrainCell), 0)) > 0.5)
+    if (IsTerrainHole(input.terrainCell))
         discard;
 #endif
     const float3 V = normalize(input.viewDir);

@@ -12,7 +12,8 @@
 // Then the vertex is what a chunk mesh's vertex at that sample was: the same position, normal, tangent and texture coordinate (MeshResource
 // ChunkVertices), so Terrain.ps.hlsl (or any surface shader) shades it the same.
 //
-// Defines: TERRAIN_PATCH (always), TERRAIN_PATCH_DEPTH_ONLY (the shadow pass: the position alone).
+// Defines: TERRAIN_PATCH (always), TERRAIN_PATCH_DEPTH_ONLY (the shadow pass: the position alone), TERRAIN_PATCH_HOLES (with it: the
+// cell too, for ShadowCaster.ps.hlsl to leave the holes out of the shadow).
 
 #include "common.hlsli"
 
@@ -45,6 +46,9 @@ float HeightAt(float2 cr)
 struct PatchVertexOutput
 {
     float4 position : SV_POSITION;
+#if TERRAIN_PATCH_HOLES
+    float2 terrainCell : TERRAINCELL;
+#endif
 };
 #else
 typedef StandardVertexOutput PatchVertexOutput;
@@ -88,6 +92,9 @@ PatchVertexOutput main(PatchVertexInput input)
 
 #if TERRAIN_PATCH_DEPTH_ONLY
     output.position = mul(worldPos, ViewProjection);
+#if TERRAIN_PATCH_HOLES
+    output.terrainCell = cr;
+#endif
 #else
     output.worldPos = worldPos;
     output.position = mul(worldPos, ViewProjection);

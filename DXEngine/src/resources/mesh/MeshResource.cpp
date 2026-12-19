@@ -1246,32 +1246,4 @@ namespace DXEngine
         return TerrainResource(name, std::move(vertexData), std::move(indexData));
     }
 
-    std::unique_ptr<MeshResource> MeshResource::CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
-                                                                   const TerrainChunk& chunk, float uvRepeat, const std::vector<uint32_t>& triangles)
-    {
-        constexpr uint32_t kUnused = ~0u;
-        std::vector<uint32_t> vertexOf(static_cast<size_t>(chunk.columns) * chunk.rows, kUnused);
-        std::vector<uint32_t> used;
-        for (const uint32_t sample : triangles)
-            if (vertexOf[sample] == kUnused)
-            {
-                vertexOf[sample] = static_cast<uint32_t>(used.size());
-                used.push_back(sample);
-            }
-
-        auto vertexData = std::make_unique<VertexData>(VertexLayout::CreateLit());
-        vertexData->Resize(used.size());
-        const ChunkVertices vertices(*vertexData, heightfield, chunk, uvRepeat);
-        for (uint32_t i = 0; i < used.size(); ++i)
-            vertices.Write(i, used[i] % chunk.columns, used[i] / chunk.columns);
-
-        std::vector<uint32_t> indices;
-        indices.reserve(triangles.size());
-        for (size_t i = 0; i + 2 < triangles.size(); i += 3)
-            indices.insert(indices.end(), { vertexOf[triangles[i]], vertexOf[triangles[i + 1]], vertexOf[triangles[i + 2]] });
-        auto indexData = std::make_unique<IndexData>(IndexType::UInt32);
-        indexData->SetIndices(indices);
-        return TerrainResource(name, std::move(vertexData), std::move(indexData));
-    }
-
 }

@@ -44,7 +44,6 @@ static TerrainBrush Brush(float radius, float hardness = 1.0f)
 static Entity MakeFlatTerrain(Scene& scene)
 {
     TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);      // 128 m across, centred on the origin
-    s.chunkCells = 32;
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
     TerrainEditing::UseFoliage(ground);                                    // rock, pine, bush, grass
     return ground;
@@ -303,7 +302,7 @@ static void TestTheRendererGetsInstancedDraws()
     CHECK(foliageDraws().empty());
     FoliageSystem::Update(scene);
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
-    CHECK(casters.size() == t.chunks.size());
+    CHECK(casters.empty());                                       // (no device: the ground is not on the GPU and casts nothing here)
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
@@ -415,7 +414,7 @@ static void TestYourOwnModelIsScattered()
     extraction.ExtractShadowCasters(scene, casters, bounds, &above);
     size_t instances = 0;
     for (const ShadowCaster& c : casters) instances += c.InstanceCount();
-    CHECK(instances == t.chunks.size() + 2u * count);
+    CHECK(instances == 2u * count);                               // the plants alone (no device: no ground on the GPU)
 
     CHECK(TerrainEditing::SetFoliageModel(ground, kRock, "", nullptr));      // and back
     CHECK(!f.runtime.models[kRock] && f.types[kRock].model.empty());

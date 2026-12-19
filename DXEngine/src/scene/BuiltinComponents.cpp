@@ -139,7 +139,6 @@ namespace DXEngine
             o.Set("heightmap", s.heightmap).Set("baseHeight", s.baseHeight).Set("heightScale", s.heightScale);
             if (s.source == TerrainSettings::Source::Data)
                 o.Set("dataId", Hex(s.dataId)).Set("revision", static_cast<double>(s.revision));   // 64 bits do not fit a JSON number: hex text
-            if (s.chunkCells != TerrainSettings{}.chunkCells) o.Set("chunkCells", static_cast<double>(s.chunkCells));
             return o;
         }
 
@@ -196,7 +195,7 @@ namespace DXEngine
                 field = v < 0.0 ? 0u : v > 4294967295.0 ? 4294967295u : static_cast<uint32_t>(v);
             };
             count("columns", s.columns); count("rows", s.rows); count("seed", s.seed); count("octaves", s.octaves);
-            count("revision", s.revision); count("chunkCells", s.chunkCells);
+            count("revision", s.revision);           // (a "chunkCells" of an older file sized meshes that are no longer made)
             if (j.Has("dataId")) s.dataId = std::strtoull(j["dataId"].AsString().c_str(), nullptr, 16);
             s.spacing = j["spacing"].AsFloat(s.spacing);         s.uvRepeat = j["uvRepeat"].AsFloat(s.uvRepeat);
             s.amplitude = j["amplitude"].AsFloat(s.amplitude);   s.featureSize = j["featureSize"].AsFloat(s.featureSize);
@@ -595,7 +594,6 @@ namespace DXEngine
                 return;
             }
             t.heightfield = built.heightfield;
-            t.chunks = built.chunks;
             t.splat = built.splat;
             t.splatTextures = built.splatTextures;
             t.foliage = built.foliage;

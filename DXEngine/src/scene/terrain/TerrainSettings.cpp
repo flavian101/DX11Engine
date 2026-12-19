@@ -1,6 +1,5 @@
 #include "dxpch.h"
 #include "scene/terrain/TerrainSettings.h"
-#include "scene/terrain/TerrainChunks.h"
 #include <algorithm>
 #include <cmath>
 
@@ -38,8 +37,6 @@ namespace DXEngine
         Fit(amplitude,   0.0f,  10000.0f, 12.0f, changed);
         Fit(featureSize, 0.01f, 100000.0f, 60.0f, changed);
         FitCount(octaves, 1u, 8u, changed);
-        if (chunkCells < TerrainChunks::kMinCells || chunkCells > TerrainChunks::kMaxCells)
-        { chunkCells = TerrainChunks::ClampCells(chunkCells); changed = true; }
         Fit(baseHeight,  -10000.0f, 10000.0f, 0.0f, changed);
         Fit(heightScale, 0.0f,  10000.0f, 50.0f, changed);
         return changed;

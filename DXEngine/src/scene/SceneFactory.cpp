@@ -56,9 +56,9 @@ namespace DXEngine
                 if (error) *error = built.error;
                 return Entity{};
             }
-            // the renderer has no mesh of its own: the terrain is drawn from its chunks, and the renderer carries the material and flags
+            // the renderer has no mesh of its own: the terrain is drawn from its height image, and the renderer carries the material and flags
             Entity entity = CreateMesh(scene, name, nullptr, std::move(material));
-            TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, std::move(built.chunks), built.splat, built.splatTextures });
+            TerrainComponent& added = entity.Add<TerrainComponent>(TerrainComponent{ clean, built.heightfield, built.splat, built.splatTextures });
             added.foliage = built.foliage;
             const auto& look = entity.Get<MeshRendererComponent>().materials;
             if (!look.empty() && look[0] && look[0]->GetShadingModel() == ShadingModel::Terrain)     // texture layers: what the material shows
@@ -72,11 +72,10 @@ namespace DXEngine
             TerrainComponent* terrain = entity.TryGet<TerrainComponent>();
             if (!terrain) return false;
 
-            // the mesh renderer keeps its materials and flags (and a mesh someone put there on purpose: then that is drawn, not the chunks)
+            // the mesh renderer keeps its materials and flags (and a mesh someone put there on purpose: then that is drawn, not the ground)
             terrain->settings = settings;
             terrain->settings.Sanitize();
             terrain->heightfield = build.heightfield;
-            terrain->chunks = build.chunks;
             terrain->splat = build.splat;
             terrain->splatTextures = build.splatTextures;
             terrain->foliage = build.foliage;

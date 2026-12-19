@@ -2,7 +2,7 @@
 // frame_benchmark: where a frame's time goes in a big outdoor scene, CPU (CpuProfiler) and GPU (GpuProfiler). Not a pass/fail test:
 // it prints the two tables, so a change to the renderer can be compared before and after on the same machine.
 //
-//   frame_benchmark [frames] [terrain samples] [--save <project folder>] [--foliage-prepass] [--gpu-terrain [range]]       (defaults: 300 frames, 1025 x 1025 samples at 1 m)
+//   frame_benchmark [frames] [terrain samples] [--save <project folder>] [--foliage-prepass] [--terrain-detail <patches>]       (defaults: 300 frames, 1025 x 1025 samples at 1 m)
 //
 // --save makes the folder a project (when it is none) and writes the scene there as assets/scenes/benchmark.dxscene, with its ground,
 // so the editor can open the same scene and be measured in turn.
@@ -47,17 +47,12 @@ int main(int argc, char** argv)
     std::vector<std::string> args;
     std::string saveTo;
     bool foliagePrepass = false;
-    bool gpuTerrain = false;
-    float gpuRange = 4.0f;
+    float terrainDetail = 4.0f;
     for (int i = 1; i < argc; ++i)
     {
         if (std::string(argv[i]) == "--save" && i + 1 < argc) saveTo = argv[++i];
         else if (std::string(argv[i]) == "--foliage-prepass") foliagePrepass = true;
-        else if (std::string(argv[i]) == "--gpu-terrain")
-        {
-            gpuTerrain = true;
-            if (i + 1 < argc && std::isdigit(static_cast<unsigned char>(argv[i + 1][0]))) gpuRange = std::stof(argv[++i]);
-        }
+        else if (std::string(argv[i]) == "--terrain-detail" && i + 1 < argc) terrainDetail = std::stof(argv[++i]);
         else args.emplace_back(argv[i]);
     }
     const int frames = args.size() > 0 ? std::max(10, std::atoi(args[0].c_str())) : 300;
@@ -71,8 +66,8 @@ int main(int argc, char** argv)
     renderer.SetVSync(false);
     renderer.SetGpuProfilingEnabled(true);
     renderer.SetFoliageDepthPrepass(foliagePrepass);
-    renderer.SetGpuTerrain(gpuTerrain, gpuRange);
-    std::printf("terrain: %s\n", gpuTerrain ? ("GPU patches, detail " + std::to_string(gpuRange) + " patches").c_str() : "chunk meshes");
+    renderer.SetTerrainDetail(terrainDetail);
+    std::printf("terrain detail: %.1f patches\n", terrainDetail);
 
     // ---- the scene
     const auto t0 = std::chrono::steady_clock::now();

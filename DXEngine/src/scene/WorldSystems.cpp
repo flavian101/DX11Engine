@@ -1,6 +1,5 @@
 #include "dxpch.h"
 #include "core/CpuProfiler.h"
-#include "scene/terrain/TerrainGpu.h"
 #include "scene/terrain/TerrainLayerArrays.h"
 #include "scene/WorldSystems.h"
 #include "scene/Components.h"
@@ -46,11 +45,10 @@ namespace DXEngine
     bool WorldSystems::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         bool rebuilt = false;
-        { DX_CPU_SCOPE("Terrain seams"); rebuilt = m_Seams.Update(scene, device, m_Shaping); }      // the slope at a joined edge looks into the neighbour
+        { DX_CPU_SCOPE("Terrain seams"); rebuilt = m_Seams.Update(scene, device); }      // the slope at a joined edge looks into the neighbour
         { DX_CPU_SCOPE("Foliage"); FoliageSystem::Update(scene, m_FoliageShapes, device); }
         { DX_CPU_SCOPE("Water"); rebuilt |= m_Water.Update(scene, device, m_Shaping); }
         { DX_CPU_SCOPE("Terrain layer arrays"); TerrainLayerArrays::Update(scene, device); }                    // the layers' images as the shader reads them (when they changed)
-        { DX_CPU_SCOPE("Terrain height images"); TerrainGpu::Update(scene, device); }                         // the ground as the GPU terrain reads it (the tiles that changed)
         return rebuilt;
     }
 

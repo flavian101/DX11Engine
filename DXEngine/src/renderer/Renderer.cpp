@@ -28,6 +28,7 @@
 #include "camera/Camera.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
+#include "scene/terrain/TerrainGpu.h"
 #include "resources/material/Material.h"
 #include <cassert>
 #include <algorithm>
@@ -252,6 +253,9 @@ namespace DXEngine
         if (scene)
             assert(TransformSystem::IsCurrent(*scene) && "call TransformSystem::Update(scene) before drawing it");
 #endif
+        // ... but the terrains' ground as the GPU draws it is the renderer's own: their height images are brought up to date here (the
+        // tiles a stroke wrote; nothing at all when no ground changed), so every way of drawing a scene draws the ground it has now.
+        if (scene) { DX_CPU_SCOPE("Terrain height images"); TerrainGpu::Update(*scene, GetDevice()); }
 
         Impl& g = *m_Impl;
         FrameContext& f = g.frame;
@@ -442,19 +446,15 @@ namespace DXEngine
         m_Impl->extraction.SetConfig(cfg);
     }
 
-    float Renderer::GetTerrainLodPixels() const { return m_Impl ? m_Impl->extraction.GetConfig().terrainLodPixels : 0.0f; }
-
     bool Renderer::GetFoliageDepthPrepass() const { return m_Impl && m_Impl->extraction.GetConfig().foliageDepthPrepass; }
 
-    bool Renderer::GetGpuTerrain() const { return m_Impl && m_Impl->extraction.GetConfig().gpuTerrain; }
-    float Renderer::GetGpuTerrainRange() const { return m_Impl ? m_Impl->extraction.GetConfig().gpuTerrainRange : 4.0f; }
+    float Renderer::GetTerrainDetail() const { return m_Impl ? m_Impl->extraction.GetConfig().terrainDetail : 4.0f; }
 
-    void Renderer::SetGpuTerrain(bool enabled, float range)
+    void Renderer::SetTerrainDetail(float patches)
     {
         if (!m_Impl) return;
         ExtractionConfig cfg = m_Impl->extraction.GetConfig();
-        cfg.gpuTerrain = enabled;
-        cfg.gpuTerrainRange = range;
+        cfg.terrainDetail = std::max(patches, 0.0f);
         m_Impl->extraction.SetConfig(cfg);
     }
 
@@ -463,14 +463,6 @@ namespace DXEngine
         if (!m_Impl) return;
         ExtractionConfig cfg = m_Impl->extraction.GetConfig();
         cfg.foliageDepthPrepass = enabled;
-        m_Impl->extraction.SetConfig(cfg);
-    }
-
-    void Renderer::SetTerrainLodPixels(float pixels)
-    {
-        if (!m_Impl) return;
-        ExtractionConfig cfg = m_Impl->extraction.GetConfig();
-        cfg.terrainLodPixels = std::max(pixels, 0.0f);
         m_Impl->extraction.SetConfig(cfg);
     }
 

@@ -20,17 +20,13 @@ namespace DXEngine
         DirectX::XMFLOAT4X4 view;
         DirectX::XMFLOAT4X4 projection;
         DirectX::XMFLOAT3   position;
-        float               viewportHeight = 0.0f;   // pixels; 0 = not known: terrain is then drawn in full detail
+        float               viewportHeight = 0.0f;   // pixels; 0 = not known
     };
 
     struct ExtractionConfig
     {
         bool  frustumCulling = true;
         float boundsMargin   = 1.05f;   // safety margin on bounding spheres
-        // Terrain level of detail: a chunk is drawn from its coarsest mesh that is at most this many PIXELS off the full one on screen.
-        // 0 = always every sample.
-        float terrainLodPixels = 2.0f;
-
         // Mesh levels of detail (MeshResource::GenerateLods): an object is drawn from its coarsest level whose error stays within this
         // many PIXELS on screen, the way the terrain is. 0 = always level 0. Needs the viewport height (ExtractionCamera).
         float meshLodPixels = 1.0f;
@@ -44,11 +40,9 @@ namespace DXEngine
         // Foliage in the depth pre-pass. Off: plants are drawn once, by the colour pass with the usual depth test, behind the ground the
         // pre-pass laid down. (Thousands of small instances cost their vertices twice in the pre-pass and save little shading.)
         bool foliageDepthPrepass = false;
-        // The GPU terrain (ROADMAP T5): a terrain whose ground is on the GPU (TerrainComponent::gpu, made by WorldSystems) is drawn as ONE
-        // instanced draw of its patch, one instance per quadtree node, instead of its chunk meshes. Off: the chunk meshes, as before.
-        bool gpuTerrain = false;
-        // How far the finest level reaches, in patches (32 samples each): 4 = 128 m on a 1 m grid. More = finer ground further out.
-        float gpuTerrainRange = 4.0f;
+        // Terrain detail: how far the finest level of the terrain's quadtree reaches, in patches (32 samples each): 4 = 128 m on a 1 m
+        // grid. Each coarser level reaches twice as far. More = finer ground further out (and more triangles).
+        float terrainDetail = 4.0f;
         // Debug: each level drawn with a material of its own colour, lodColours[level] (the last for deeper levels). Empty = off.
         std::vector<std::shared_ptr<Material>> lodColours;
     };

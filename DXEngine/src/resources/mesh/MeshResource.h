@@ -189,7 +189,8 @@ namespace DXEngine
 		static std::unique_ptr<MeshResource> CreateTerrain(const std::string& name, const Heightfield& heightfield,
 			float uvRepeat = 1.0f);
 
-		// ONE CHUNK of a terrain (see TerrainChunks): only the samples of 'chunk', but positions, texture coordinates and normals
+		// ONE CHUNK of a terrain as an ordinary mesh (see TerrainChunks; the terrain itself is drawn by the GPU from its height image, and
+		// TerrainPatch.vs.hlsl computes every vertex exactly as this does, which is what terrain_gpu_render_tests compares): only the samples of 'chunk', but positions, texture coordinates and normals
 		// are those of the WHOLE terrain, so every chunk lives in the terrain's own space (the entity's transform places them all
 		// alike) and two neighbours give the very same vertex on their shared border: no crack, no lighting seam, no texture jump.
 		// Tangents come from the same slope as the normals instead of from the triangles inside the chunk, because a border vertex
@@ -197,10 +198,6 @@ namespace DXEngine
 		static std::unique_ptr<MeshResource> CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
 			const TerrainChunk& chunk, float uvRepeat = 1.0f);
 
-		// The same chunk with the given triangles (samples of the chunk, TerrainChunks::LodTriangles): only the samples they use become
-		// vertices, each exactly as in the full mesh.
-		static std::unique_ptr<MeshResource> CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
-			const TerrainChunk& chunk, float uvRepeat, const std::vector<uint32_t>& triangles);
 
 	protected:
 		virtual void OnBoundsChanged() {}

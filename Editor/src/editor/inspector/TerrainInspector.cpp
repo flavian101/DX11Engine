@@ -10,7 +10,6 @@
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
-#include "scene/terrain/TerrainChunks.h"
 #include "resources/material/Material.h"
 #include "RHI/GraphicsDevice.h"
 
@@ -125,8 +124,6 @@ namespace DXEngine
                     const MeshRendererComponent* ground = e.TryGet<MeshRendererComponent>();
                     const bool layered = ground && !ground->materials.empty() && ground->materials[0] && ground->materials[0]->GetShadingModel() == ShadingModel::Terrain;
                     if (!layered) PropertyGrid::Float("Texture repeat", draft.uvRepeat, 0.1f, 0.01f, 1000.0f, "%.1f x");
-                    counter("Chunk size", draft.chunkCells, TerrainChunks::kMinCells, TerrainChunks::kMaxCells,
-                            "How many cells wide each drawn piece of the ground is. Smaller pieces are culled better and rebuilt faster while sculpting; bigger ones mean fewer draws.");
 
                     if (!sculpted && !fromPicture)
                     {

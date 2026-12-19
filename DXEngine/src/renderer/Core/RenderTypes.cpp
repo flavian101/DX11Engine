@@ -7,6 +7,7 @@ namespace DXEngine
     // (here and not in the header: RenderTypes.h only forward-declares Material, and the header is included everywhere)
     const Material* ShadowCaster::CutoutMaterial() const
     {
+        if (terrainPatch) return terrainPatch->holes ? material : nullptr;     // the GPU terrain: its holes are its cut-out (ShaderCache)
         return material && material->IsAlphaTest() ? material : nullptr;
     }
 

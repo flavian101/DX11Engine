@@ -31,36 +31,6 @@ namespace DXEngine
             catch (...) { return nullptr; }                       // D3D11Texture reports failure by throwing
         }
 
-        // The patch: (kPatchCells + 1)^2 vertices at (gx, 0, gz), two triangles per cell wound like the chunk meshes'.
-        std::shared_ptr<Mesh> MakePatch(const std::shared_ptr<RHI::IGraphicsDevice>& device)
-        {
-            constexpr uint32_t n = TerrainQuadtree::kPatchCells + 1;
-            auto vertices = std::make_unique<VertexData>(VertexLayout::CreateTerrainPatch());
-            vertices->Resize(static_cast<size_t>(n) * n);
-            for (uint32_t z = 0; z < n; ++z)
-                for (uint32_t x = 0; x < n; ++x)
-                {
-                    const size_t v = static_cast<size_t>(z) * n + x;
-                    vertices->SetAttribute(v, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(static_cast<float>(x), 0.0f, static_cast<float>(z)));
-                }
-            std::vector<uint16_t> indices;
-            indices.reserve(static_cast<size_t>(n - 1) * (n - 1) * 6);
-            for (uint32_t z = 0; z + 1 < n; ++z)
-                for (uint32_t x = 0; x + 1 < n; ++x)
-                {
-                    const uint16_t topLeft = static_cast<uint16_t>(z * n + x), topRight = static_cast<uint16_t>(topLeft + 1);
-                    const uint16_t bottomLeft = static_cast<uint16_t>(topLeft + n), bottomRight = static_cast<uint16_t>(bottomLeft + 1);
-                    indices.insert(indices.end(), { topLeft, bottomLeft, topRight, topRight, bottomLeft, bottomRight });
-                }
-            auto indexData = std::make_unique<IndexData>(IndexType::UInt16);
-            indexData->SetIndices(indices);
-            auto resource = std::make_unique<MeshResource>("Terrain patch");
-            resource->SetVertexData(std::move(vertices));
-            resource->SetIndexData(std::move(indexData));
-            resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
-            return std::make_shared<Mesh>(std::move(resource), device);
-        }
-
         bool WriteHeights(TerrainGpuGround& g, const Heightfield& ground, uint32_t c0, uint32_t r0, uint32_t columns, uint32_t rows)
         {
             std::vector<float> texels;
@@ -99,6 +69,36 @@ namespace DXEngine
 
     namespace TerrainGpu
     {
+        // The patch: (kPatchCells + 1)^2 vertices at (gx, 0, gz), two triangles per cell wound like the chunk meshes'.
+        std::shared_ptr<Mesh> MakePatch(const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        {
+            constexpr uint32_t n = TerrainQuadtree::kPatchCells + 1;
+            auto vertices = std::make_unique<VertexData>(VertexLayout::CreateTerrainPatch());
+            vertices->Resize(static_cast<size_t>(n) * n);
+            for (uint32_t z = 0; z < n; ++z)
+                for (uint32_t x = 0; x < n; ++x)
+                {
+                    const size_t v = static_cast<size_t>(z) * n + x;
+                    vertices->SetAttribute(v, RHI::VertexAttributeType::Position, DirectX::XMFLOAT3(static_cast<float>(x), 0.0f, static_cast<float>(z)));
+                }
+            std::vector<uint16_t> indices;
+            indices.reserve(static_cast<size_t>(n - 1) * (n - 1) * 6);
+            for (uint32_t z = 0; z + 1 < n; ++z)
+                for (uint32_t x = 0; x + 1 < n; ++x)
+                {
+                    const uint16_t topLeft = static_cast<uint16_t>(z * n + x), topRight = static_cast<uint16_t>(topLeft + 1);
+                    const uint16_t bottomLeft = static_cast<uint16_t>(topLeft + n), bottomRight = static_cast<uint16_t>(bottomLeft + 1);
+                    indices.insert(indices.end(), { topLeft, bottomLeft, topRight, topRight, bottomLeft, bottomRight });
+                }
+            auto indexData = std::make_unique<IndexData>(IndexType::UInt16);
+            indexData->SetIndices(indices);
+            auto resource = std::make_unique<MeshResource>("Terrain patch");
+            resource->SetVertexData(std::move(vertices));
+            resource->SetIndexData(std::move(indexData));
+            resource->SetTopology(RHI::PrimitiveTopology::TriangleList);
+            return std::make_shared<Mesh>(std::move(resource), device);
+        }
+
         void HeightTexels(const Heightfield& ground, uint32_t column0, uint32_t row0, uint32_t columns, uint32_t rows, std::vector<float>& out)
         {
             ground.CopyWithRim(column0, row0, columns, rows, out);
@@ -122,7 +122,7 @@ namespace DXEngine
             if (!terrain.gpu || (terrain.gpu->source != ground && terrain.gpu.use_count() > 1))
                 terrain.gpu = std::make_shared<TerrainGpuGround>();
             TerrainGpuGround& g = *terrain.gpu;
-            if (!g.patch) g.patch = MakePatch(device);
+            if (!g.patch) g.patch = TerrainGpu::MakePatch(device);
 
             const TerrainApron* apron = ground->Apron().get();
             if (g.heights && g.source == ground && g.version == ground->Version() && g.apron == apron) return true;     // nothing changed

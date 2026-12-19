@@ -109,8 +109,8 @@ namespace DXEngine
                         else if (resource)
                             PropertyGrid::Text("Levels of detail", "none (%zu triangles)", resource->GetLodTriangleCount(0));
                     }
-                    else if (const TerrainComponent* terrain = e.TryGet<TerrainComponent>())
-                        PropertyGrid::Text("Mesh", "the terrain, %zu chunks", terrain->chunks.size());
+                    else if (e.Has<TerrainComponent>())
+                        PropertyGrid::Text("Mesh", "the terrain (drawn from its height image)");
                     else
                         PropertyGrid::Text("Mesh", "none");
                     PropertyGrid::End();

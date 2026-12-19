@@ -4,7 +4,6 @@
 #include "scene/terrain/Heightfield.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainBuilder.h"
-#include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainRules.h"
@@ -348,7 +347,6 @@ namespace DXEngine
                 if (Between(wanted, other).Overlapping()) return Entity();
 
             TerrainSettings settings = TerrainEditing::FlatSettings(static_cast<uint32_t>(source.columns), static_cast<uint32_t>(source.rows), source.spacing);
-            settings.chunkCells = source.terrain->settings.chunkCells;
             settings.uvRepeat = source.terrain->settings.uvRepeat;
 
             const MeshRendererComponent* look = terrain.TryGet<MeshRendererComponent>();
@@ -411,15 +409,9 @@ namespace DXEngine
         }
     }
 
-    bool TerrainSeams::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool stroking)
+    bool TerrainSeams::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         std::vector<Placed> all = AllPlaced(scene);
-        if (m_Coarse && !stroking)
-        {
-            for (const Placed& p : all)              // only the chunks that have none are built (BuildLods skips the others)
-                TerrainBuilder::BuildLods(p.terrain->chunks, p.Ground(), p.terrain->settings.uvRepeat, device);
-            m_Coarse = false;
-        }
 
         uint64_t signature = 1469598103934665603ull;
         const auto mix = [&](uint64_t v) { signature = (signature ^ v) * 1099511628211ull; };
@@ -500,14 +492,8 @@ namespace DXEngine
             if (terrain.heightfield.use_count() > 1)         // a duplicate still shares the object: the apron is this one's alone
                 terrain.heightfield = std::make_shared<Heightfield>(*terrain.heightfield);
             terrain.heightfield->SetApron(next);
-            const Heightfield& ground = *terrain.heightfield;
-            const uint32_t cells = TerrainChunks::ClampCells(terrain.settings.chunkCells);
             for (const SampleRect& rect : changed)
-                TerrainEditing::RebuildChunks(terrain, rect, device);
-            if (stroking)
-                m_Coarse = true;
-            else
-                TerrainBuilder::BuildLods(terrain.chunks, ground, terrain.settings.uvRepeat, device);
+                TerrainEditing::MarkReshaped(terrain, rect);
             rebuilt = true;
         }
         return rebuilt;
