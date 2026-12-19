@@ -334,9 +334,10 @@ namespace DXEngine
             }
 
             // ---- highlighted (an editor's selection): its meshes once more, exactly as they are drawn (the same level, matrix and bones,
-            // so the outline pass's depth test lands on the same depths). Never the sky: it is around everything.
+            // so the outline pass's depth test lands on the same depths). Never the sky: it is around everything. Never water either: a
+            // sea fills the view to the horizon, and the tint over a see-through surface only greys it (its gizmo shows it is selected).
             HighlightStyle highlight = HighlightStyle::None;
-            if (m_Highlights && !isSky)
+            if (m_Highlights && !isSky && !reg.all_of<WaterComponent>(entity))
                 if (const auto found = m_Highlights->find(static_cast<uint32_t>(entity)); found != m_Highlights->end())
                     highlight = found->second;
 

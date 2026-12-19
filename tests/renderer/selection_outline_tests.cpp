@@ -12,6 +12,7 @@
 #include "renderer/Core/RenderView.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
@@ -198,6 +199,35 @@ int main()
             noneChanged += none.Difference(bare, x, y) > 6 ? 1 : 0;
         }
     CHECK(lampChanged == 0 && noneChanged == 0);
+
+    // ---- water: selecting it draws nothing over the picture (no outline, no tint: a sea fills the view, and a tint over a
+    // see-through surface only greys it)
+    {
+        cube.Get<MeshRendererComponent>().visible = false;
+        Entity water = scene.CreateEntity("Water");
+        water.Add<WaterComponent>();
+        MeshRendererComponent& surface = water.Add<MeshRendererComponent>();
+        surface.mesh = Mesh::CreatePlane(device, 4.0f, 4.0f);
+        surface.materials = { MaterialFactory::CreateWaterMaterial() };
+        surface.castsShadows = false;
+        DirectX::XMStoreFloat4(&water.Get<TransformComponent>().rotation, DirectX::XMQuaternionRotationRollPitchYaw(1.2f, 0.0f, 0.0f));   // tilted towards the camera
+        view->SetHighlights({});
+        const Picture plainWater = Draw(renderer, *view, scene, camera);
+        view->SetHighlights({ Highlight{ static_cast<uint32_t>(water.Id()), HighlightStyle::Primary } });
+        const Picture selectedWater = Draw(renderer, *view, scene, camera);
+        int waterShown = 0, waterChanged = 0;
+        for (uint32_t y = 0; y < kSize; ++y)
+            for (uint32_t x = 0; x < kSize; ++x)
+            {
+                waterShown += plainWater.Difference(empty, x, y) > 6 ? 1 : 0;
+                waterChanged += selectedWater.Difference(plainWater, x, y) > 6 ? 1 : 0;
+            }
+        std::printf("the water covers %d pixels; selecting it changes %d\n", waterShown, waterChanged);
+        CHECK(waterShown > 400);
+        CHECK(waterChanged == 0);
+        scene.DestroyEntity(water);
+        cube.Get<MeshRendererComponent>().visible = true;
+    }
 
     std::printf(fails ? "selection_outline_tests: %d check(s) failed\n" : "selection_outline_tests: all passed\n", fails);
     DestroyWindow(window);
