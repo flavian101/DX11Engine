@@ -53,7 +53,7 @@ namespace DXEngine
         float hover[3]    = { 0.85f, 0.90f, 1.0f };   // under the cursor
         float width       = 2.0f;                      // pixels
         float hiddenAlpha = 0.35f;                     // the outline where the mesh is behind something
-        float fillAlpha   = 0.07f;                     // a tint over the visible part of the mesh
+                                                       // (nothing is drawn over the mesh itself: its colours stay true)
     };
 
     // ------------------------------------------------------------------

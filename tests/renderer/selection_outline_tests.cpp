@@ -1,7 +1,8 @@
 // ============================================================================
 // selection_outline_tests: the outline an editor draws around what is selected (SelectionOutlinePass). A real scene, a real render
 // into a texture view, the pixels read back:
-//   - the pixels just outside the selected cube turn the outline colour, the cube itself is only tinted, the rest is untouched
+//   - the pixels just outside the selected cube turn the outline colour; the cube itself and the rest are untouched (no tint: a material
+//     being edited shows its true colours)
 //   - where a wall hides part of the cube, the outline is still there, but fainter
 //   - Hover is a different colour; a view without highlights is the plain picture; a highlight of an entity with no mesh draws nothing
 //
@@ -145,7 +146,7 @@ int main()
                 insideCount ? static_cast<float>(insideChanged) / insideCount : 0.0f);
     CHECK(ringCount > 0 && ringOrange > ringCount * 8 / 10);          // around the cube: the outline
     CHECK(farChanged == 0);                                            // away from it: the picture as it was
-    CHECK(insideCount > 0 && insideChanged / insideCount < 60);        // the cube itself: a light tint at most
+    CHECK(insideCount > 0 && insideChanged == 0);                      // the cube itself: exactly as it was
 
     // ---- the wall in front of the left part: the outline there is fainter, the right part's is as before
     wall.Get<MeshRendererComponent>().visible = true;

@@ -247,8 +247,7 @@ namespace DXEngine {
         DirectX::XMFLOAT4 colours[4];   // by style: [0] unused, Hover, Selected, Primary
         float width;                    // pixels
         float hiddenAlpha;              // the outline of what is behind something
-        float fillAlpha;                // the tint over the visible part
-        float padding;
+        float padding[2];
     };
     static_assert(sizeof(OutlineConstants) == 80, "OutlineConstants must match cbuffer OutlineData");
 

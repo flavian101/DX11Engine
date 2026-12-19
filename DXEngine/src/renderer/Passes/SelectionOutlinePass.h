@@ -17,7 +17,7 @@ namespace DXEngine
     //               (g = covered, b = style) and once depth tested against the scene (r = in front as well).
     //   2. outline  one fullscreen triangle (SelectionOutline.ps.hlsl) laid over the finished picture: the pixels just outside the mask
     //               take the outline colour of the strongest style next to them, solid where the mesh is in front and faint where it
-    //               is behind something; the visible part gets a light tint.
+    //               is behind something. Nothing is drawn over the mesh itself (its colours stay true while a material is edited).
     //
     // It runs after the tone mapping, so the outline is a display colour that exposure never changes. A view without highlights costs
     // nothing (no mask is drawn or even made).

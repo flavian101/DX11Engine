@@ -1,6 +1,7 @@
 // SelectionOutline.ps.hlsl: the outline around highlighted meshes, laid over the finished picture (alpha blended).
 // A pixel outside the mask that has a covered pixel within 'width' gets the outline colour of the strongest style near it: full where
-// that neighbour is in front, faint (hiddenAlpha) where it is only behind something. A pixel inside the visible part gets a light tint.
+// that neighbour is in front, faint (hiddenAlpha) where it is only behind something. Nothing is drawn over the mesh itself: its own colours
+// stay exactly as they are (a tint there gets in the way of judging a material while editing it).
 
 Texture2D<float4> highlightMask : register(t44);
 
@@ -10,8 +11,7 @@ cbuffer OutlineData : register(b6)
     float4 outlineColours[4];   // by style: [0] unused, Hover, Selected, Primary
     float  outlineWidth;
     float  hiddenAlpha;
-    float  fillAlpha;
-    float  outlinePadding;
+    float2 outlinePadding;
 };
 
 uint StyleOf(float b) { return (uint)round(saturate(b) * 3.0); }
@@ -23,12 +23,8 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     const int2 pixel = int2(position.xy);
     const float4 centre = highlightMask.Load(int3(pixel, 0));
 
-    // inside: a light tint over what is in front; nothing over the hidden part (the outline shows where it is)
-    if (centre.g > 0.5)
-    {
-        const uint style = StyleOf(centre.b);
-        return centre.r > 0.5 ? float4(outlineColours[style].rgb, fillAlpha) : float4(0, 0, 0, 0);
-    }
+    // inside: nothing (the outline around it shows what is selected)
+    if (centre.g > 0.5) discard;
 
     // outside: the strongest style within the radius, and whether any of it there is in front
     const int r = clamp((int)ceil(outlineWidth), 1, 6);

@@ -79,7 +79,6 @@ namespace DXEngine
         constants.colours[3] = { s.primary[0], s.primary[1], s.primary[2], 1.0f };
         constants.width = std::max(1.0f, s.width);
         constants.hiddenAlpha = s.hiddenAlpha;
-        constants.fillAlpha = s.fillAlpha;
         m_Constants->Update(&constants, sizeof(constants), 0);
 
         cmd->SetRenderTarget(ctx.targets.output, nullptr);
