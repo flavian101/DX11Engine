@@ -36,6 +36,7 @@ namespace DXEngine
         editors.Add(MakeScatterEditor());
         editors.Add(MakeCameraEditor());
         editors.Add(MakeColliderEditor());
+        editors.Add(MakeRigidBodyEditor());
         editors.Add(MakeTriggerEditor());
         for (auto& gameplay : MakeGameplayEditors()) editors.Add(std::move(gameplay));
         return editors;

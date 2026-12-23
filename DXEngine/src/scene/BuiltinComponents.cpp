@@ -19,6 +19,7 @@
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
 #include "physics/ColliderComponent.h"
+#include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
@@ -55,6 +56,10 @@ namespace DXEngine
             { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
             { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f } };
 
+        const NumberField<RigidBodyComponent> kRigidBodyFields[] = {
+            { "mass", &RigidBodyComponent::mass, 0.0f, 10000000.0f }, { "gravity", &RigidBodyComponent::gravity, -100.0f, 100.0f },
+            { "damping", &RigidBodyComponent::damping, 0.0f, 100.0f }, { "turnDamping", &RigidBodyComponent::turnDamping, 0.0f, 100.0f } };
+
         const NumberField<WaterComponent> kWaterFields[] = {
             { "clarity", &WaterComponent::clarity, 0.05f, 200.0f }, { "opacity", &WaterComponent::opacity, 0.0f, 1.0f },
             { "roughness", &WaterComponent::roughness, 0.0f, 1.0f }, { "ripples", &WaterComponent::rippleStrength, 0.0f, 8.0f },
@@ -76,7 +81,8 @@ namespace DXEngine
             { "lookSensitivity", &CharacterControllerComponent::lookSensitivity, 0.0f, 5.0f },
             { "maxPitch", &CharacterControllerComponent::maxPitch, 0.0f, 89.9f },
             { "radius", &CharacterControllerComponent::radius, 0.05f, 10.0f }, { "height", &CharacterControllerComponent::height, 0.1f, 50.0f },
-            { "stepHeight", &CharacterControllerComponent::stepHeight, 0.0f, 10.0f }, { "maxSlope", &CharacterControllerComponent::maxSlope, 0.0f, 89.0f } };
+            { "stepHeight", &CharacterControllerComponent::stepHeight, 0.0f, 10.0f }, { "maxSlope", &CharacterControllerComponent::maxSlope, 0.0f, 89.0f },
+            { "strength", &CharacterControllerComponent::strength, 0.0f, 1000000.0f } };
 
         const NumberField<SpringArmComponent> kSpringArmFields[] = {
             { "length", &SpringArmComponent::length, 0.0f, 1000.0f }, { "lagSpeed", &SpringArmComponent::lagSpeed, 0.0f, 1000.0f },
@@ -589,6 +595,7 @@ namespace DXEngine
             Value cj = Value::MakeObject();
             cj.Set("shape", NameOf(kColliderShapes, c.shape)).Set("offset", Floats(&c.offset.x, 3)).Set("size", Floats(&c.size.x, 3));
             for (const auto& field : kColliderFields) cj.Set(field.key, c.*field.field);
+            if (c.axis != 1) cj.Set("axis", c.axis == 0 ? "x" : "z");
             o.Set("collider", std::move(cj));
         }
 
@@ -601,6 +608,12 @@ namespace DXEngine
             if (cj.Has("offset") && !ReadFloats(cj["offset"], &c.offset.x, 3)) ctx.Warn(ctx.who + ": collider offset is not 3 numbers, kept the default");
             if (cj.Has("size") && !ReadFloats(cj["size"], &c.size.x, 3)) ctx.Warn(ctx.who + ": collider size is not 3 numbers, kept the default");
             for (const auto& field : kColliderFields) ReadClamped(ctx, cj, "collider", field.key, c.*field.field, field.lowest, field.highest);
+            if (cj.Has("axis"))
+            {
+                const std::string axis = cj["axis"].AsString();
+                if (axis == "x" || axis == "y" || axis == "z") c.axis = static_cast<uint8_t>(axis[0] - 'x');
+                else ctx.Warn(ctx.who + ": unknown collider axis, kept y");
+            }
             e.Add<ColliderComponent>(c);
         }
 
@@ -609,6 +622,7 @@ namespace DXEngine
             const TriggerComponent& t = e.Get<TriggerComponent>();
             Value tj = Value::MakeObject();
             tj.Set("shape", NameOf(kTriggerShapes, t.shape)).Set("offset", Floats(&t.offset.x, 3)).Set("size", Floats(&t.size.x, 3)).Set("radius", t.radius).Set("height", t.height);
+            if (!t.characters || t.things) tj.Set("characters", t.characters).Set("things", t.things);
             o.Set("trigger", std::move(tj));
         }
 
@@ -622,7 +636,38 @@ namespace DXEngine
             if (tj.Has("size") && !ReadFloats(tj["size"], &t.size.x, 3)) ctx.Warn(ctx.who + ": trigger size is not 3 numbers, kept the default");
             ReadClamped(ctx, tj, "trigger", "radius", t.radius, 0.0f, 10000.0f);
             ReadClamped(ctx, tj, "trigger", "height", t.height, 0.0f, 10000.0f);
+            t.characters = tj["characters"].AsBool(t.characters);
+            t.things = tj["things"].AsBool(t.things);
             e.Add<TriggerComponent>(std::move(t));
+        }
+
+        void SaveRigidBody(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const RigidBodyComponent& b = e.Get<RigidBodyComponent>();
+            Value bj = Value::MakeObject();
+            for (const auto& field : kRigidBodyFields) bj.Set(field.key, b.*field.field);
+            std::string locks;                               // "xz": does not move along these
+            for (const auto& [name, on] : { std::pair("x", b.lockX), std::pair("y", b.lockY), std::pair("z", b.lockZ) }) if (on) locks += name;
+            if (!locks.empty()) bj.Set("lock", locks);
+            locks.clear();
+            for (const auto& [name, on] : { std::pair("x", b.lockTurnX), std::pair("y", b.lockTurnY), std::pair("z", b.lockTurnZ) }) if (on) locks += name;
+            if (!locks.empty()) bj.Set("lockTurn", locks);
+            if (b.fast) bj.Set("fast", true);
+            o.Set("rigidBody", std::move(bj));
+        }
+
+        void LoadRigidBody(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["rigidBody"].IsObject()) return;
+            const Value& bj = j["rigidBody"];
+            RigidBodyComponent b;
+            for (const auto& field : kRigidBodyFields) ReadClamped(ctx, bj, "rigid body", field.key, b.*field.field, field.lowest, field.highest);
+            const std::string along = bj["lock"].AsString(), about = bj["lockTurn"].AsString();
+            const auto has = [](const std::string& s, char axis) { return s.find(axis) != std::string::npos; };
+            b.lockX = has(along, 'x'); b.lockY = has(along, 'y'); b.lockZ = has(along, 'z');
+            b.lockTurnX = has(about, 'x'); b.lockTurnY = has(about, 'y'); b.lockTurnZ = has(about, 'z');
+            b.fast = bj["fast"].AsBool(b.fast);
+            e.Add<RigidBodyComponent>(std::move(b));
         }
 
         // ---- tags
@@ -986,6 +1031,9 @@ namespace DXEngine
 
         t = &registry.Register<ColliderComponent>("Collider", "collider");
         t->save = SaveCollider; t->load = LoadCollider;
+
+        t = &registry.Register<RigidBodyComponent>("Rigid body", "rigidBody");
+        t->save = SaveRigidBody; t->load = LoadRigidBody; t->share = ShareKeepingRuntime<RigidBodyComponent>;
 
         t = &registry.Register<TriggerComponent>("Trigger", "trigger");
         t->save = SaveTrigger; t->load = LoadTrigger; t->share = ShareKeepingRuntime<TriggerComponent>;

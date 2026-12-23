@@ -500,7 +500,10 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   physics only where a scene uses it, View > Collision, sizes dragged in the viewport, Tools > Colliders, shapes kept between plays (`collider_tools_tests`,
   `lines_tests`). Phase 3 is done: a Scatter's items can be solid (their trunk, their hull or exactly), near characters only; the trees of `samples/Forest` are
   (`scatter_physics_tests`, `sample_project_tests`). Phase 4 is done: Triggers notice who enters and leaves, and a Mover can wait for one, a door that opens
-  when somebody comes near (`trigger_tests`). Audio is decided only when a game needs it.
+  when somebody comes near (`trigger_tests`). Phase 5 is done: Rigid bodies fall, are pushed and carried, and the editor's Drop to rest lets a pile of stones
+  settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`).
+  Measured in Release with `edit_benchmark` (1025 x 1025 terrain, 379 000 scattered things, 500 falling boxes): physics 5.8 ms a frame while they settle,
+  1.6 ms at rest. Next: switching scenes, on Triggers. Audio is decided only when a game needs it.
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree

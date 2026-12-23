@@ -7,12 +7,20 @@
 //     world.Add({ .shape = PhysicsShapes::Box({ 10, 0.5f, 10 }) });
 //     world.OptimizeAfterAdding();
 //     PhysicsWorld::Character who = world.AddCharacter({}, { 0, 3, 0 });
-//     every frame:   CharacterState now = world.MoveCharacter(who, { .walk = { 0, 0, 4 } }, dt);
+//     PhysicsWorld::Body crate = world.Add({ .shape = PhysicsShapes::Box({ 0.5f, 0.5f, 0.5f }), .position = { 0, 5, 3 }, .falls = PhysicsWorld::Falls{} });
+//     every frame:   world.Step(dt);
+//                    BodyState there = world.StateOf(crate);
+//                    CharacterState now = world.MoveCharacter(who, { .walk = { 0, 0, 4 } }, dt);
+//
+// What falls moves in steps of a 60th of a second, however long a frame is, so it does the same at any frame rate. The world keeps a
+// little ahead of the game, less than a step, and shows where things are between the last two: after Step everything (rays, characters)
+// meets the bodies where they are seen.
 // ============================================================================
 #include "physics/PhysicsShape.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace DXEngine
@@ -24,6 +32,7 @@ namespace DXEngine
         float height = 1.8f;                 // metres, feet to top
         float stepHeight = 0.4f;             // metres: a step no higher than this is walked up
         float maxSlope = 50.0f;              // degrees: steeper ground is slid down, not walked on
+        float strength = 500.0f;             // newtons: how hard it pushes what is in its way
         bool operator==(const CharacterShape&) const = default;
     };
 
@@ -42,6 +51,15 @@ namespace DXEngine
         float stepped = 0.0f;                // metres it was put up (or down) by a step in this move, not by walking a slope
     };
 
+    struct BodyState
+    {
+        DirectX::XMFLOAT3 position{ 0, 0, 0 };
+        DirectX::XMFLOAT4 rotation{ 0, 0, 0, 1 };
+        DirectX::XMFLOAT3 velocity{ 0, 0, 0 };   // metres a second
+        DirectX::XMFLOAT3 turning{ 0, 0, 0 };    // radians a second, about each axis of the world
+        bool resting = true;                     // nothing moves it, and it costs nothing
+    };
+
     struct PhysicsHit
     {
         float distance = 0.0f;               // metres from the origin (for a sphere: that its middle went)
@@ -57,6 +75,21 @@ namespace DXEngine
         using Character = uint32_t;
         static constexpr uint32_t kNone = 0xffffffffu;
 
+        static constexpr float kStep = 1.0f / 60.0f;                 // seconds
+        static constexpr float kDensity = 300.0f;                    // kg a cubic metre, of what has no mass of its own: light wood
+
+        // How a body moves that falls and is pushed.
+        struct Falls
+        {
+            float mass = 0.0f;               // kg; 0: from its size (kDensity)
+            float gravity = 1.0f;            // times the usual 9.81 metres a second squared
+            float damping = 0.05f;           // how much of its speed it loses in a second, by itself
+            float turnDamping = 0.05f;       // the same for turning
+            bool  lockMove[3] = {};          // not along x, y, z of the world
+            bool  lockTurn[3] = {};          // not about them
+            bool  fast = false;              // never through a thin wall, however fast (costs more)
+        };
+
         struct BodyDesc
         {
             PhysicsShapePtr shape;
@@ -65,6 +98,7 @@ namespace DXEngine
             float friction = 0.5f;
             float bounce = 0.0f;
             uint64_t user = 0;               // handed back by what hits the body
+            std::optional<Falls> falls;      // none: it stands still. Not for Triangles and Ground
         };
 
         PhysicsWorld();
@@ -85,12 +119,25 @@ namespace DXEngine
         void MoveTo(Body body, const DirectX::XMFLOAT3& position, const DirectX::XMFLOAT4& rotation);
         void FinishMoves();
 
-        // ---- the nearest solid thing along a line, from either side of its surface. 'direction' need not be a unit vector.
-        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
+        // ---- what falls and is pushed. Once a frame, after the MoveTos (they carry and push things) and before the characters.
+        // More than a tenth of a second counts as a tenth.
+        void Step(float seconds);
+        BodyState StateOf(Body body) const;
+        bool AnyMoving() const;                                          // something that falls is not at rest
+        // Put elsewhere, not moved there: it stands still and falls from there.
+        void PlaceBody(Body body, const DirectX::XMFLOAT3& position, const DirectX::XMFLOAT4& rotation);
+        void Push(Body body, const DirectX::XMFLOAT3& push);             // through its middle, in kg metres a second; wakes it
+        void SetDamping(Body body, float damping, float turnDamping);    // Falls::damping and turnDamping, from now on
+        // It is inside something else where it is, deeper than a hair. 'still': only what does not fall counts.
+        bool Overlaps(Body body, bool still = false) const;
+
+        // ---- the nearest solid thing along a line, from either side of its surface. 'direction' need not be a unit vector; 'except': one that
+        // it goes through.
+        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, Body except = kNone) const;
         // The same for a sphere: how far it can go before it touches (distance 0: it touches where it is).
         bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
 
-        // ---- characters: they are stopped by bodies and carried by moving ones, but not by each other
+        // ---- characters: they are stopped by bodies, push the ones that fall and are carried by moving ones; they pass each other
         Character AddCharacter(const CharacterShape& shape, const DirectX::XMFLOAT3& feet);
         void RemoveCharacter(Character character);
         void PlaceCharacter(Character character, const DirectX::XMFLOAT3& feet);     // put elsewhere, not walked there; it stands still

@@ -77,6 +77,9 @@ namespace DXEngine
         size_t shaderErrors = 0;
         void MarkEdited() { editsPending = true; }
 
+        // Something to say in the status bar, from a tool that is not the editor itself: shown for a few seconds, then empty again.
+        std::string notice;
+
         // Builds the ground and the mesh of a terrain the way a scene load does (the editor sets it: it goes through the same
         // asset bridge, so a heightmap path means the same thing here and in a saved scene). Empty until the editor is running.
         std::function<TerrainBuild(const TerrainSettings&)> buildTerrain;

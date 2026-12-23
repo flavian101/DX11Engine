@@ -724,6 +724,7 @@ namespace DXEngine
             return;
         }
 
+        if (!m_Ctx.notice.empty()) { Notify(m_Ctx.notice); m_Ctx.notice.clear(); }
         if (m_NoticeSeconds > 0.0f) m_NoticeSeconds -= ImGui::GetIO().DeltaTime;
         const char* hint = m_NoticeSeconds > 0.0f ? m_Notice.c_str()
                          : m_Ctx.flying          ? "W A S D  move      Q E  down / up      Shift  faster      wheel  speed"
@@ -925,6 +926,11 @@ namespace DXEngine
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("What is selected falls straight down onto what is under it: the ground, a rock, another object.\n"
                                   "The lowest falls first, so a pile settles. With Align (toolbar) it is also turned to the slope.");
+            if (ImGui::MenuItem("Drop to rest", "Shift+End", false, hasSelection && scene))
+                ViewportPanel::DropSelectionToRest(m_Ctx);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("What is selected falls, tumbles and slides as real things do, and stays where it comes to rest:\n"
+                                  "a pile of stones, a barrel that fell over. Nothing needs a Collider for it, and none is added.");
             ImGui::Separator();
             if (ImGui::MenuItem("Frame selected", "F", false, hasSelection))
                 m_Viewport.FrameSelection(m_Ctx);
@@ -1036,6 +1042,7 @@ namespace DXEngine
                 { "Ctrl + Shift + P", "Pilot the selection (moving the view moves it); again: Eject" },
                 { "Left click", "Select the object under the cursor" },
                 { "Left click on a scattered thing", "Choose that one: gizmo, Delete, Ctrl+D and End are about it;  Esc lets go" },
+                { "End   (Shift: Drop to rest)", "The selection falls straight down onto what is under it;  Shift: it tumbles until it lies still" },
                 { "Ctrl / Shift + click", "Add to the selection (Ctrl: take out); in the hierarchy Shift selects a range" },
                 { "Left drag (viewport)", "Select everything inside the box" },
                 { "Ctrl + A", "Select all" },

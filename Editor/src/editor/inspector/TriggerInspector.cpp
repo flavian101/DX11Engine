@@ -13,7 +13,7 @@ namespace DXEngine
         constexpr const char* kShapes[] = { "Box", "Sphere", "Capsule" };
         constexpr ColliderShape kKinds[] = { ColliderShape::Box, ColliderShape::Sphere, ColliderShape::Capsule };
 
-        // An area that notices who enters and leaves (physics/TriggerComponent.h). It acts only while the game runs.
+        // An area that notices who or what enters and leaves (physics/TriggerComponent.h). It acts only while the game runs.
         class TriggerEditor final : public ValueComponentEditor<TriggerComponent>
         {
         public:
@@ -39,6 +39,8 @@ namespace DXEngine
                 if (t.shape == ColliderShape::Box) PropertyGrid::Vec3("Size", t.size, 0.02f, { 2.0f, 2.0f, 2.0f });
                 else PropertyGrid::Float("Radius", t.radius, 0.01f, 0.0f, 10000.0f, "%.2f m");
                 if (t.shape == ColliderShape::Capsule) PropertyGrid::Float("Height", t.height, 0.02f, 0.0f, 10000.0f, "%.2f m", "From end to end");
+                PropertyGrid::Checkbox("Characters", t.characters, "Notices who walks in and out");
+                PropertyGrid::Checkbox("Things that fall", t.things, "Notices what has a Rigid Body: a plate that a crate holds down");
                 PropertyGrid::End();
                 if (!ctx.scene) return;
 
@@ -53,7 +55,8 @@ namespace DXEngine
                 const Uuid own = ctx.scene->GetUuid(e);
                 for (const auto [id, mover, name] : ctx.scene->Registry().view<MoverComponent, NameComponent>().each())
                     if (mover.trigger == own) waiting += (waiting.empty() ? "" : ", ") + name.name;
-                if (waiting.empty()) PropertyGrid::Note("Notices characters that walk in and out. Nothing waits for it yet: a Mover can (Waits for).");
+                if (!t.characters && !t.things) PropertyGrid::Note("It notices nobody.");
+                else if (waiting.empty()) PropertyGrid::Note("Nothing waits for it yet: a Mover can (Waits for).");
                 else                 PropertyGrid::Note("Somebody inside moves: %s", waiting.c_str());
             }
         };

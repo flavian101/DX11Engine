@@ -3,12 +3,15 @@
 #include "core/JobSystem.h"
 #include "core/Log.h"
 #include "resources/mesh/Mesh.h"
+#include "physics/RigidBodies.h"
 #include "physics/ShapeCache.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/Heightfield.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace DXEngine
 {
@@ -40,8 +43,16 @@ namespace DXEngine
             return apart <= largest * 1e-3f;
         }
 
-        // A body to add: its shape is that of the Collider planned, or of the tile of ground, with this number
-        struct Planned { size_t number; entt::entity owner; bool ground; ColliderShapes::Pose pose; float friction, bounce; };
+        // A body to add: its shape is that of the plan with this number, or made of the tiles of ground or the parts of what falls from it on
+        struct Planned
+        {
+            enum class Kind { Solid, Ground, Falls } kind;
+            size_t number, count;
+            entt::entity owner;
+            ColliderShapes::Pose pose;
+            float friction, bounce;
+            std::vector<RigidBodies::Part> parts;                // of what falls
+        };
         struct Tile { std::shared_ptr<const Heightfield> ground; uint32_t x, z; XMFLOAT4X4 toBody; PhysicsShapePtr shape; };
     }
 
@@ -64,20 +75,71 @@ namespace DXEngine
     void ScenePhysics::End()
     {
         m_Solids.clear();
+        m_Falling.clear();
         m_Grounds.clear();
         m_Walkers.clear();
         m_Scattered.Reset();
         m_World.reset();
     }
 
-    void ScenePhysics::Remove(const std::vector<PhysicsWorld::Body>& bodies)
+    std::vector<ScenePhysics::Falling::Part> ScenePhysics::PartsNow(Scene& scene, Entity body) const
     {
-        for (const PhysicsWorld::Body body : bodies) m_World->Remove(body);
+        std::vector<Falling::Part> parts;
+        for (Entity e : RigidBodies::PartsOf(scene, body))
+        {
+            Falling::Part part{ e.Id(), e.Get<ColliderComponent>(), MeshOf(scene, e.Id()), {} };
+            XMMATRIX from = XMMatrixIdentity();                  // (of the fields, not the world matrices: those differ in their last digits as it moves)
+            for (Entity p = e; p.IsValid() && p.Id() != body.Id(); p = scene.GetParent(p))
+                if (const TransformComponent* t = p.TryGet<TransformComponent>()) from = XMMatrixMultiply(from, t->Local());
+            XMStoreFloat4x4(&part.from, from);
+            parts.push_back(std::move(part));
+        }
+        return parts;
     }
 
-    void ScenePhysics::Update(Scene& scene)
+    void ScenePhysics::MoveWhatFalls(Scene& scene, float seconds)
     {
-        if (!m_World) { Begin(scene); return; }
+        entt::registry& registry = scene.Registry();
+        for (auto& [id, f] : m_Falling)
+        {
+            XMFLOAT3& push = registry.get<RigidBodyComponent>(id).runtime.push;
+            if (push.x != 0.0f || push.y != 0.0f || push.z != 0.0f) m_World->Push(f.body, push);
+            push = { 0.0f, 0.0f, 0.0f };
+        }
+        m_World->Step(seconds);
+
+        // where they are now; what hangs on another one after that one
+        std::vector<std::pair<int, entt::entity>> order;
+        for (auto& [id, f] : m_Falling)
+        {
+            if (f.body == PhysicsWorld::kNone) continue;
+            int depth = 0;
+            for (Entity p = scene.GetParent(scene.Wrap(id)); p.IsValid(); p = scene.GetParent(p)) ++depth;
+            order.emplace_back(depth, id);
+        }
+        std::sort(order.begin(), order.end());
+        for (const auto& [depth, id] : order)
+        {
+            Falling& f = m_Falling[id];
+            RigidBodyRuntime& runtime = registry.get<RigidBodyComponent>(id).runtime;
+            const BodyState now = m_World->StateOf(f.body);
+            if (now.resting && runtime.resting && f.written && depth == 0) continue;
+            runtime.velocity = now.velocity;
+            runtime.turning = now.turning;
+            runtime.resting = now.resting;
+            runtime.position = now.position;
+            runtime.rotation = now.rotation;
+            RigidBodies::Place(scene, scene.Wrap(id), f.own, now.position, now.rotation);
+            const TransformComponent& t = registry.get<TransformComponent>(id);
+            f.position = t.position;
+            f.rotation = t.rotation;
+            f.written = true;
+        }
+    }
+
+    void ScenePhysics::Update(Scene& scene, float seconds)
+    {
+        if (!m_World) Begin(scene);
         TransformSystem::Update(scene);                          // (what a Mover just moved: this frame's place, not the last one's)
         m_World->FinishMoves();
         entt::registry& registry = scene.Registry();
@@ -92,7 +154,16 @@ namespace DXEngine
         std::erase_if(m_Grounds, [&](const auto& kept)
         {
             if (registry.valid(kept.first) && registry.all_of<TerrainComponent, TransformComponent>(kept.first)) return false;
-            Remove(kept.second.bodies);
+            m_World->Remove(kept.second.body);
+            return true;
+        });
+        const bool anyFalls = !registry.view<RigidBodyComponent>().empty();
+        std::erase_if(m_Falling, [&](const auto& kept)
+        {
+            if (registry.valid(kept.first) && RigidBodies::Falls(scene, scene.Wrap(kept.first))) return false;
+            m_World->Remove(kept.second.body);
+            if (registry.valid(kept.first))
+                if (RigidBodyComponent* body = registry.try_get<RigidBodyComponent>(kept.first)) body->runtime.Clear();
             return true;
         });
         std::erase_if(m_Walkers, [&](const auto& kept)
@@ -107,6 +178,15 @@ namespace DXEngine
         for (const auto [id, character, t] : registry.view<CharacterControllerComponent, TransformComponent>().each()) around.push_back({ t.world._41, t.world._42, t.world._43 });
         for (const auto [id, arm, t] : registry.view<SpringArmComponent, TransformComponent>().each())
             if (arm.collide) around.push_back({ t.world._41, t.world._42, t.world._43 });
+        // and where things fall and roll, one for each few metres
+        std::set<std::tuple<int, int, int>> cells;
+        for (const auto [id, body, t] : registry.view<RigidBodyComponent, TransformComponent>().each())
+        {
+            constexpr float kCell = 8.0f;
+            const auto cell = [](float v) { return static_cast<int>(std::floor(std::clamp(v, -1e6f, 1e6f) / kCell)); };
+            const std::tuple at(cell(t.world._41), cell(t.world._42), cell(t.world._43));
+            if (cells.insert(at).second) around.push_back({ (std::get<0>(at) + 0.5f) * kCell, (std::get<1>(at) + 0.5f) * kCell, (std::get<2>(at) + 0.5f) * kCell });
+        }
         // (the world is sorted anew each time: it also gives back the room of what went)
         if (m_Scattered.Update(scene, *m_World, around)) m_World->OptimizeAfterAdding();
 
@@ -118,6 +198,11 @@ namespace DXEngine
         for (auto [id, collider, t] : registry.view<ColliderComponent, TransformComponent>().each())
         {
             const auto found = m_Solids.find(id);
+            if (anyFalls && (m_Falling.contains(id) || RigidBodies::Over(scene, scene.Wrap(id)).IsValid()))      // a part of something that falls
+            {
+                if (found != m_Solids.end()) { m_World->Remove(found->second.body); m_Solids.erase(found); }
+                continue;
+            }
             const std::shared_ptr<const MeshResource> mesh = MeshOf(scene, id);
             ColliderShapes::Pose pose;
             if (found != m_Solids.end())
@@ -141,10 +226,67 @@ namespace DXEngine
             if (ColliderShapes::PoseOf(t.world, pose))
             {
                 solid.toBody = pose.toBody;
-                planned.push_back({ plans.size(), id, false, pose, collider.friction, collider.bounce });
+                planned.push_back({ Planned::Kind::Solid, plans.size(), 1, id, pose, collider.friction, collider.bounce, {} });
                 plans.push_back(ColliderShapes::PlanFor(scene, e, collider, pose));
             }
             m_Solids.emplace(id, std::move(solid));              // (also one no shape can be made of: it is not tried again every frame)
+        }
+
+        // ---- what falls: with all the Colliders under it as one
+        for (auto [id, body, t] : registry.view<RigidBodyComponent, TransformComponent>().each())
+        {
+            const Entity e = scene.Wrap(id);
+            const auto found = m_Falling.find(id);
+            if (found == m_Falling.end() && !RigidBodies::Falls(scene, e)) continue;             // (the ones it has were looked at above)
+            const auto untouched = [&](const Falling& f)
+            {
+                return !f.written || (std::memcmp(&f.position, &t.position, sizeof t.position) == 0 && std::memcmp(&f.rotation, &t.rotation, sizeof t.rotation) == 0);
+            };
+            if (found != m_Falling.end() && !scene.FirstChild(e).IsValid())                      // most are one thing with one Collider: a quick look
+            {
+                const Falling& f = found->second;
+                const ColliderComponent* collider = registry.try_get<ColliderComponent>(id);
+                const MeshRendererComponent* renderer = registry.try_get<MeshRendererComponent>(id);
+                const MeshResource* mesh = renderer && renderer->mesh ? renderer->mesh->GetResource().get() : nullptr;
+                if (collider && f.parts.size() == 1 && f.parts[0].owner == id && f.parts[0].collider == *collider && f.parts[0].mesh.get() == mesh
+                    && f.settings.SameSettings(body) && std::memcmp(&f.scale, &t.scale, sizeof t.scale) == 0 && untouched(f)) continue;
+            }
+            Falling now;
+            now.parts = PartsNow(scene, e);
+            ColliderShapes::Pose pose;
+            const bool stands = ColliderShapes::PoseOf(t.world, pose);
+            if (found != m_Falling.end())
+            {
+                Falling& f = found->second;
+                const bool same = f.settings.SameSettings(body) && std::memcmp(&f.scale, &t.scale, sizeof t.scale) == 0
+                    && std::equal(f.parts.begin(), f.parts.end(), now.parts.begin(), now.parts.end(), [](const Falling::Part& a, const Falling::Part& b)
+                                  { return a.owner == b.owner && a.collider == b.collider && a.mesh == b.mesh && Same(a.from, b.from); });
+                if (same)
+                {
+                    if (untouched(f) || !stands) continue;
+                    f.own = RigidBodies::RotationOf(scene, e, pose.rotation);        // somebody put it elsewhere
+                    m_World->PlaceBody(f.body, pose.position, pose.rotation);
+                    continue;
+                }
+                m_World->Remove(f.body);
+                m_Falling.erase(found);
+            }
+            now.settings = body;
+            now.scale = t.scale;
+            body.runtime.resting = false;
+            body.runtime.shape = nullptr;
+            if (stands)
+            {
+                now.own = RigidBodies::RotationOf(scene, e, pose.rotation);
+                std::vector<Entity> parts;
+                for (const Falling::Part& part : now.parts) parts.push_back(scene.Wrap(part.owner));
+                const ColliderComponent surface = parts.empty() ? ColliderComponent() : now.parts.front().collider;
+                Planned p{ Planned::Kind::Falls, plans.size(), 0, id, pose, surface.friction, surface.bounce, RigidBodies::PlanFor(scene, e, parts, pose) };
+                p.count = p.parts.size();
+                for (const RigidBodies::Part& part : p.parts) plans.push_back(part.plan);
+                planned.push_back(std::move(p));
+            }
+            m_Falling.emplace(id, std::move(now));
         }
 
         // ---- terrains, tile by tile
@@ -161,24 +303,23 @@ namespace DXEngine
                 if (sameGround && SameSize(ground.toBody, pose.toBody))
                 {
                     ground.world = t.world;
-                    for (const PhysicsWorld::Body body : ground.bodies) m_World->MoveTo(body, pose.position, pose.rotation);
+                    m_World->MoveTo(ground.body, pose.position, pose.rotation);
                     continue;
                 }
-                Remove(ground.bodies);
+                m_World->Remove(ground.body);
                 m_Grounds.erase(found);
             }
             if (!stands) continue;
             Ground ground;
             ground.heights = terrain.heightfield; ground.version = terrain.heightfield->Version(); ground.world = t.world; ground.toBody = pose.toBody;
+            const size_t first = tiles.size();
             for (uint32_t z = 0; z * Heightfield::kTile + 1 < terrain.heightfield->Rows(); ++z)
                 for (uint32_t x = 0; x * Heightfield::kTile + 1 < terrain.heightfield->Columns(); ++x)
-                {
-                    planned.push_back({ tiles.size(), id, true, pose, 0.8f, 0.0f });
                     tiles.push_back({ terrain.heightfield, x, z, pose.toBody });
-                }
+            planned.push_back({ Planned::Kind::Ground, first, tiles.size() - first, id, pose, 0.8f, 0.0f, {} });
             m_Grounds.emplace(id, std::move(ground));
         }
-        if (planned.empty()) return;
+        if (planned.empty()) { MoveWhatFalls(scene, seconds); return; }
 
         // ---- the slow part side by side, then all the bodies at once
         const auto start = std::chrono::steady_clock::now();
@@ -188,22 +329,45 @@ namespace DXEngine
         std::vector<PhysicsWorld::BodyDesc> bodies;
         bodies.reserve(planned.size());
         for (const Planned& p : planned)
-            bodies.push_back({ p.ground ? tiles[p.number].shape : shapes[p.number], p.pose.position, p.pose.rotation, p.friction, p.bounce, static_cast<uint64_t>(entt::to_integral(p.owner)) });
+        {
+            PhysicsWorld::BodyDesc body{ nullptr, p.pose.position, p.pose.rotation, p.friction, p.bounce, static_cast<uint64_t>(entt::to_integral(p.owner)), {} };
+            if (p.kind == Planned::Kind::Solid) body.shape = shapes[p.number];
+            else if (p.kind == Planned::Kind::Falls)
+            {
+                RigidBodyComponent& falls = registry.get<RigidBodyComponent>(p.owner);
+                body.shape = falls.runtime.shape = RigidBodies::Together(p.parts, shapes.data() + p.number);
+                falls.runtime.position = p.pose.position;
+                falls.runtime.rotation = p.pose.rotation;
+                body.falls = RigidBodies::HowItFalls(falls);
+            }
+            else
+            {
+                std::vector<PhysicsShapes::Part> parts;          // (a tile that is all hole has no shape)
+                for (size_t i = 0; i < p.count; ++i)
+                    if (tiles[p.number + i].shape) parts.push_back({ tiles[p.number + i].shape });
+                body.shape = parts.size() == 1 ? parts[0].shape : PhysicsShapes::Together(parts);
+            }
+            bodies.push_back(std::move(body));
+        }
         const std::vector<PhysicsWorld::Body> made = m_World->AddMany(bodies);
-        size_t solids = 0;
+        size_t solids = 0, falling = 0;
         for (size_t i = 0; i < planned.size(); ++i)
         {
-            if (planned[i].ground) { m_Grounds[planned[i].owner].bodies.push_back(made[i]); continue; }
-            m_Solids[planned[i].owner].body = made[i];
-            ++solids;
+            const entt::entity owner = planned[i].owner;
+            if (planned[i].kind == Planned::Kind::Ground) { m_Grounds[owner].body = made[i]; continue; }
+            const bool falls = planned[i].kind == Planned::Kind::Falls;
+            (falls ? m_Falling[owner].body : m_Solids[owner].body) = made[i];
+            ++(falls ? falling : solids);
             if (made[i] == PhysicsWorld::kNone)
-                if (const NameComponent* name = registry.try_get<NameComponent>(planned[i].owner))
-                    Log::Warning("Physics", "'" + name->name + "' has a Collider but nothing to take its shape from: it is not solid");
+                if (const NameComponent* name = registry.try_get<NameComponent>(owner))
+                    Log::Warning("Physics", "'" + name->name + (falls ? "' has a Rigid body but no Collider with a shape, on it or under it: it does not fall"
+                                                                      : "' has a Collider but nothing to take its shape from: it is not solid"));
         }
         m_World->OptimizeAfterAdding();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-        Log::Info("Physics", std::to_string(solids) + " solid things and " + std::to_string(planned.size() - solids) + " pieces of ground, "
+        Log::Info("Physics", std::to_string(solids) + " solid things, " + std::to_string(falling) + " that fall and " + std::to_string(tiles.size()) + " pieces of ground, "
                                  + std::to_string(newShapes) + " new shapes, in " + std::to_string(ms) + " ms");
+        MoveWhatFalls(scene, seconds);
     }
 
     bool ScenePhysics::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const

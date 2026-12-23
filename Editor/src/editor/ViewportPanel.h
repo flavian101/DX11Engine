@@ -62,6 +62,8 @@ namespace DXEngine
         // End: what is selected falls onto what is under it (ScenePlacement::Drop; turned to the ground with "Align to surface").
         // False when nothing moved.
         static bool DropToGround(EditorContext& ctx);
+        // Edit > Drop to rest (Shift+End): what is selected falls, tumbles and stays where it comes to rest (physics/DropToRest.h)
+        static bool DropSelectionToRest(EditorContext& ctx);
 
         // What Alt + left drag orbits: the selection's centre, else the point under the cursor, else the camera's pivot.
         DirectX::XMFLOAT3 OrbitPivot(EditorContext& ctx) const;

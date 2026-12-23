@@ -1,7 +1,7 @@
 # Collision and physics: the plan
 
-Status: phases 1 to 4 are built (see [Phase 1](#phase-1-as-built), [Phase 2](#phase-2-as-built), [Phase 3](#phase-3-as-built) and
-[Phase 4 as built](#phase-4-as-built)). Phase 5 is still a plan.
+Status: all five phases are built (see [Phase 1](#phase-1-as-built), [Phase 2](#phase-2-as-built), [Phase 3](#phase-3-as-built),
+[Phase 4](#phase-4-as-built) and [Phase 5 as built](#phase-5-as-built)).
 
 ## What it is for
 
@@ -120,6 +120,7 @@ Each is finished, tested and committed before the next one starts.
 5. **Falling and pushing.** Rigid body, the player pushes things, lifts carry them, and **Drop to rest** in the editor: let the selected things
    fall, then keep where they end up, as one undo step. Useful for a pile of stones.
    *Done when:* a stack of ten boxes stands still for a minute, and a stone pile settles without shaking.
+   **Done.**
 
 ## Phase 1 as built
 
@@ -210,6 +211,46 @@ about 390 of them solid at a time takes 0.007 ms a frame on average and 0.5 ms a
 
 Measured in Release: 1000 Triggers and one character take 0.10 ms a frame.
 
+## Phase 5 as built
+
+| File | What it does |
+|---|---|
+| `physics/RigidBodyComponent.h` | Mass, gravity, damping, locked axes, "fast"; and while playing its speed, whether it rests, and a `push` a game can write |
+| `physics/RigidBodies` | Which entities fall, and their Colliders put together as one shape |
+| `PhysicsWorld::Step` | Steps of a 60th of a second, and where things are shown between them |
+| `physics/PhysicsJobs.cpp` | Jolt's work on the engine's own workers, once 48 things or more are moving |
+| `physics/DropToRest` | The editor's Drop to rest |
+
+- **The same at any frame rate.** The world keeps up to one step ahead of the game and shows things between its last two steps. After a step,
+  rays and characters meet things where they are seen, not where the next step will have them.
+- **Several Colliders are one body.** Everything under a Rigid body falls with it: a table of a top and four legs. Exact triangles cannot fall, so
+  their hull does. A thing under it with a Rigid body of its own is its own.
+- **It may hang on anything.** Its place in the world comes from physics, and its own numbers are worked back from its parent.
+- **Mass** is taken from the size (300 kg a cubic metre, light wood) unless one is given.
+- **Lifts carry**: a crate stays within a millimetre of a moving lift, and somebody on the crate rides along. A Mover or a Rotator on the thing itself wins
+  over its Rigid body.
+- **The player pushes** with `strength` newtons (500): a crate of 37 kg goes along, one of a tonne does not move. Characters do not stop what rolls at
+  them; it pushes them aside.
+- **A Trigger can notice things too** (*Things that fall*): a plate that a crate holds down. Unless ticked it is characters only, as before.
+- **A terrain is one body** now, not one for each tile. Jolt smooths the borders inside a body, so a ball rolls over them without a hop. Between two
+  separate boxes a fast ball still hops a little (4 cm at 10 m/s).
+- **Things at rest sink 5 mm** into each other at most, which keeps them from trembling (Jolt's own value is 20 mm).
+- **Scattered things are solid near what falls** too, not only near characters.
+- **Drop to rest** (Edit menu, Shift+End): the selection falls, tumbles and stays, as one undo step. It needs no Collider and adds none: things fall as
+  the hull of what one sees, on what one sees. Something with a Collider uses that, so it lies as it will in the game. What has nothing to land on
+  stays where it was. After 6 seconds of falling, what still rolls is slowed more and more. Scattered things count only when they are solid.
+- **Tools > Colliders > Let the selection fall** gives each object a Rigid body, and a Collider where it has none.
+- **A Scatter cannot fall.** What it places stands on other things, so it takes neither a Rigid body nor a Collider: its items have a *Solid* setting, and
+  *Make object* turns one tree into an object that can fall.
+- **A capsule may lie along x, y or z** (*Along*). Fitted to a model it stands upright however the file was made: many glTF files are built lying down.
+- **View > Collision** draws a coarser net of the same shape where a model has too many edges (scanned or generated ones). Physics keeps every triangle.
+- **Not there yet**: a falling object with hollows (a house) made of several hulls instead of one; telling a game what hit what. Triggers cover the first uses.
+
+Measured in Release: 500 boxes take 0.7 ms a frame while they settle and 0.14 ms at rest. Ten boxes on each other are within 14 mm of their place after a
+minute. Dropping 60 stones on a hill takes about 0.15 s. The play case of `edit_benchmark` (a 1025 x 1025 terrain with 379 000 scattered things, up to
+3000 of them solid at a time, 500 boxes of 2 m in heaps, somebody walking): 38 ms to begin, 5.8 ms a frame in the first 5 seconds (12 at most),
+1.6 ms once they lie still.
+
 ## Building Jolt
 
 It becomes a git submodule fixed at `v5.7.0`, built in `cmake/ThirdParty.cmake` like the others. Its defaults do not fit ours, so these are set:
@@ -245,7 +286,8 @@ Build Game puts Jolt's license text beside the game.
 ## Tests
 
 `physics_world_tests` (no window or graphics card): falling, resting, rays, shapes at odd sizes, terrain against our own heights, holes exactly one
-square wide. `trigger_tests`: entering and leaving, quick characters, and a door that opens, waits and shuts. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
+square wide. `trigger_tests`: entering and leaving, quick characters, and a door that opens, waits and shuts.
+`falling_tests`: any frame rate, stacks, rolling, lifts, pushing. `rigid_body_tests`: the same in a scene. `drop_to_rest_tests`. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
 for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose

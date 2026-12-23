@@ -1,6 +1,7 @@
 // ============================================================================
 // edit_benchmark: how long the editor's slow moments take, on the main thread, in a scene like one being built: undo (a scene put back from
 // its text), leaving the game (the same), recording an undo step, Shift+D on a rock, and the hover pick over a model with many triangles.
+// Last, what physics costs while it is played: the 500 boxes fall among solid scattered things, near somebody who walks.
 // Not a pass/fail test: it prints the times, so a change can be compared before and after on the same machine.
 //
 //   edit_benchmark [terrain samples] [rocks] [sphere segments]       (defaults: 513 x 513 at 1 m, 60 rocks, a sphere of 600 segments)
@@ -11,6 +12,8 @@
 #include "camera/Camera.h"
 #include "core/CpuProfiler.h"
 #include "editor/SceneEditing.h"
+#include "physics/RigidBodyComponent.h"
+#include "physics/ScenePhysics.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
@@ -387,6 +390,53 @@ int main(int argc, char** argv)
         const auto [undoMs, undoWorst] = settle(back);
         std::printf("    undo with it: step %.1f ms, load %.1f ms, then frame 1: world %.1f + render %.1f ms with %zu things there, settled %.0f ms later\n",
                     takeMs, backMs, w2, r2, there, undoMs);
+    }
+
+    // ---- playing: the boxes fall in heaps, everything scattered that can be is solid, and somebody walks through it
+    {
+        std::vector<entt::entity> boxes;
+        for (auto [id, name] : scene.Registry().view<NameComponent>().each()) if (name.name == "Box") boxes.push_back(id);
+        for (size_t i = 0; i < boxes.size(); ++i)
+        {
+            Entity e = scene.Wrap(boxes[i]);
+            const float x = 40.0f + 12.0f * static_cast<float>(i % 25 % 5) + 0.3f * static_cast<float>(i / 25 % 3), z = 40.0f + 12.0f * static_cast<float>(i % 25 / 5);
+            float y = 0.0f;
+            TerrainQuery::HeightAt(scene, x, z, y);
+            e.Get<TransformComponent>().position = { x, y + 2.0f + 2.5f * static_cast<float>(i / 25), z };
+            if (!e.Has<ColliderComponent>()) e.Add<ColliderComponent>();
+            if (!e.Has<RigidBodyComponent>()) e.Add<RigidBodyComponent>();
+        }
+        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each()) for (auto& item : s.items) item.solid = ScatterItem::Solid::Trunk;
+        Entity walker = scene.CreateEntity("Walker");
+        walker.Add<CharacterControllerComponent>();
+        XMFLOAT3 feet{ 30.0f, 0.0f, 30.0f };
+        TerrainQuery::HeightAt(scene, feet.x, feet.z, feet.y);
+        TransformSystem::Update(scene);
+
+        ScenePhysics physics;
+        const double beginMs = Ms([&] { physics.Begin(scene); physics.Update(scene, 1.0f / 60.0f); });
+        double settling = 0.0, worst = 0.0, resting = 0.0;
+        size_t scattered = 0;
+        constexpr int kFrames = 1800, kLast = 300;
+        for (int i = 0; i < kFrames; ++i)
+        {
+            const double ms = Ms([&]
+            {
+                physics.Update(scene, 1.0f / 60.0f);
+                CharacterMove move;
+                move.walk = { 2.0f * std::cos(i * 0.01f), 0.0f, 2.0f * std::sin(i * 0.01f) };
+                feet = physics.MoveCharacter(walker, CharacterShape{}, feet, move, 1.0f / 60.0f).feet;
+                walker.Get<TransformComponent>().position = feet;
+            });
+            TransformSystem::Update(scene);
+            scattered = std::max(scattered, physics.ScatteredCount());
+            if (i < 300) { settling += ms / 300.0; worst = std::max(worst, ms); }
+            if (i >= kFrames - kLast) resting += ms / kLast;
+        }
+        size_t still = 0;
+        for (const entt::entity id : boxes) still += scene.Wrap(id).Get<RigidBodyComponent>().runtime.resting ? 1 : 0;
+        std::printf("playing with %zu boxes that fall, up to %zu solid scattered things and a walker: %.1f ms to begin, physics %.2f ms a frame in the first 5 s (%.2f at most), %.2f ms in the last 5 of 30 s (%zu lie still)\n",
+                    boxes.size(), scattered, beginMs, settling, worst, resting, still);
     }
 
     renderer.Shutdown();

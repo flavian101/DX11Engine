@@ -2,12 +2,15 @@
 #include "PhysicsWorld.h"
 #include "JoltCommon.h"
 #include "core/Log.h"
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhase.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -15,6 +18,7 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <algorithm>
 #include <cmath>
@@ -33,13 +37,28 @@ namespace DXEngine
         constexpr float kStickDown = 0.5f;           // metres: walking down a slope or a step keeps the feet on it instead of hopping
         constexpr float kFar = 100000.0f;            // metres: "at any depth"
         constexpr float kStepNoticed = 0.02f;        // metres: a jump in height no larger is just uneven ground
+        constexpr float kSinks = 0.005f;             // metres: how far things at rest may be in each other (it keeps them from trembling)
+        constexpr float kLongest = 0.1f;             // seconds: a longer frame counts as this
+        constexpr JPH::uint kManyMoving = 48;        // bodies in motion: from here on workers help with a step
+        constexpr float kBottomless = -10000.0f;     // metres: what falls past this is let be
         constexpr float kPastEdge = 0.03f;           // metres: how far past the edge of a step its top is looked for
     }
 
     struct PhysicsWorld::Impl
     {
+        // What a character stands on takes it along (MoveCharacter: 'under'). Its speed must not count a second time, as if it were still to come.
+        struct Footing final : JPH::CharacterContactListener
+        {
+            void OnAdjustBodyVelocity(const JPH::CharacterVirtual*, const JPH::Body& body, JPH::Vec3& velocity, JPH::Vec3& turning) override
+            {
+                if (body.GetID() == standsOn) velocity = turning = JPH::Vec3::sZero();
+            }
+            JPH::BodyID standsOn;
+        };
+
         struct Walker
         {
+            std::unique_ptr<Footing> footing;        // (before 'body', which knows it)
             JPH::Ref<JPH::CharacterVirtual> body;
             CharacterShape shape;
             bool  grounded = false;
@@ -47,14 +66,21 @@ namespace DXEngine
             float floor = 0.0f;                      // where it last stood: the floor where there is nothing below
             JPH::Vec3 carried = JPH::Vec3::sZero();  // the speed of what it jumped or fell off
         };
-        struct Move { JPH::BodyID body; JPH::RVec3 position; JPH::Quat rotation; };        // where it was when the frame began
+        struct Place { JPH::RVec3 position; JPH::Quat rotation; };
+        // Moved by MoveTo: where it was when the frame began and where it is, and where the last step left it (a step may be ahead of the game)
+        struct Driven { Place last, now, stepped; bool moved = false; };
+        // Falls: where the last two steps left it, and where it is shown, in this frame and the one before
+        struct Falling { Place before, after, last, shown; bool settled = false; };
 
         Impl()
             : phases(kLayers, 2), pairs(kLayers),
               versusPhase((Setup(), phases), 2, pairs, kLayers),
-              temp(4 * 1024 * 1024)
+              temp(8 * 1024 * 1024), alone(JPH::cMaxPhysicsJobs)
         {
-            system.Init(kMostBodies, 0, 1024, 1024, phases, versusPhase, pairs);
+            system.Init(kMostBodies, 0, 32768, 16384, phases, versusPhase, pairs);
+            JPH::PhysicsSettings settings = system.GetPhysicsSettings();
+            settings.mPenetrationSlop = kSinks;
+            system.SetPhysicsSettings(settings);
         }
 
         void Setup()                                 // (before versusPhase, which reads both tables)
@@ -70,17 +96,102 @@ namespace DXEngine
         JPH::Body* Make(const BodyDesc& desc)
         {
             if (!desc.shape) return nullptr;
-            JPH::BodyCreationSettings s(desc.shape->shape.GetPtr(), JPH::RVec3(ToJolt(desc.position)), ToJolt(desc.rotation), JPH::EMotionType::Static, kStill);
-            s.mAllowDynamicOrKinematic = true;       // MoveTo may set it going
-            s.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;       // (nothing pushes it: triangles have no mass of their own)
-            s.mMassPropertiesOverride.mMass = 1.0f;
-            s.mMassPropertiesOverride.mInertia = JPH::Mat44::sIdentity();
+            JPH::EAllowedDOFs free = JPH::EAllowedDOFs::None;
+            if (desc.falls && !desc.shape->shape->MustBeStatic())
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    if (!desc.falls->lockMove[axis]) free |= static_cast<JPH::EAllowedDOFs>(1 << axis);
+                    if (!desc.falls->lockTurn[axis]) free |= static_cast<JPH::EAllowedDOFs>(8 << axis);
+                }
+            const bool falls = free != JPH::EAllowedDOFs::None;                  // (held every way it stands still)
+            JPH::BodyCreationSettings s(desc.shape->shape.GetPtr(), JPH::RVec3(ToJolt(desc.position)), ToJolt(desc.rotation),
+                                        falls ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static, falls ? kMoving : kStill);
+            if (falls)
+            {
+                const Falls& f = *desc.falls;
+                const float own = f.mass > 0.0f ? f.mass : s.GetShape()->GetMassProperties().mMass * kDensity / 1000.0f;      // (Jolt's shapes are of water)
+                s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+                s.mMassPropertiesOverride.mMass = std::clamp(own, 0.001f, 1e7f);
+                s.mAllowedDOFs = free;
+                s.mGravityFactor = f.gravity;
+                s.mLinearDamping = std::max(f.damping, 0.0f);
+                s.mAngularDamping = std::max(f.turnDamping, 0.0f);
+                s.mMotionQuality = f.fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
+                s.mEnhancedInternalEdgeRemoval = true;       // rolls over the borders of tiles and triangles without a bump
+            }
+            else
+            {
+                s.mAllowDynamicOrKinematic = true;           // MoveTo may set it going
+                s.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;       // (nothing pushes it: triangles have no mass of their own)
+                s.mMassPropertiesOverride.mMass = 1.0f;
+                s.mMassPropertiesOverride.mInertia = JPH::Mat44::sIdentity();
+            }
             s.mFriction = std::max(desc.friction, 0.0f);
             s.mRestitution = std::clamp(desc.bounce, 0.0f, 1.0f);
             s.mUserData = desc.user;
             JPH::Body* body = Bodies().CreateBody(s);
             if (!body) Log::Error("Physics", "the world is full (" + std::to_string(kMostBodies) + " bodies)");
+            else if (falls)
+            {
+                const Place at{ body->GetPosition(), body->GetRotation() };
+                falling.emplace(body->GetID().GetIndexAndSequenceNumber(), Falling{ at, at, at, at });
+            }
             return body;
+        }
+
+        Place PlaceOf(JPH::BodyID id) const
+        {
+            Place p;
+            system.GetBodyInterfaceNoLock().GetPositionAndRotation(id, p.position, p.rotation);
+            return p;
+        }
+
+        // Puts it there without its noticing: it keeps its speed, and goes on falling asleep
+        void Put(JPH::BodyID id, const Place& p)
+        {
+            JPH::Body* body = system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+            if (!body) return;
+            body->SetPositionAndRotationInternal(p.position, p.rotation, false);
+            placed.push_back(id);
+        }
+        void PutDone()                               // (the search tree hears of them all at once)
+        {
+            if (!placed.empty()) const_cast<JPH::BroadPhase&>(static_cast<const JPH::BroadPhase&>(system.GetBroadPhaseQuery())).NotifyBodiesAABBChanged(placed.data(), static_cast<int>(placed.size()));
+            placed.clear();
+        }
+
+        // From a to b, 'f' of the way; more than 1 goes on beyond b
+        static Place Between(const Place& a, const Place& b, float f)
+        {
+            JPH::Quat turn = b.rotation * a.rotation.Conjugated();
+            if (turn.GetW() < 0.0f) turn = -turn;
+            JPH::Vec3 axis;
+            float angle;
+            turn.GetAxisAngle(axis, angle);
+            const JPH::Quat part = angle > 1e-6f ? JPH::Quat::sRotation(axis, angle * f) : JPH::Quat::sIdentity();
+            return { a.position + (b.position - a.position) * f, (part * a.rotation).Normalized() };
+        }
+
+        // Where what it stands on was when the frame began, and where it is now
+        bool Went(JPH::BodyID id, Place& from, Place& to) const
+        {
+            if (const auto d = driven.find(id.GetIndexAndSequenceNumber()); d != driven.end() && d->second.moved) { from = d->second.last; to = d->second.now; return true; }
+            if (const auto f = falling.find(id.GetIndexAndSequenceNumber()); f != falling.end() && !f->second.settled) { from = f->second.last; to = f->second.shown; return true; }
+            return false;
+        }
+
+        // What rests on it, or leans on it, notices that it goes
+        void WakeAround(JPH::BodyID id)
+        {
+            if (falling.empty()) return;
+            JPH::AABox box;
+            {
+                const JPH::BodyLockRead lock(system.GetBodyLockInterfaceNoLock(), id);
+                if (!lock.Succeeded()) return;
+                box = lock.GetBody().GetWorldSpaceBounds();
+            }
+            box.ExpandBy(JPH::Vec3::sReplicate(0.1f));
+            Bodies().ActivateBodiesInAABox(box, system.GetDefaultBroadPhaseLayerFilter(kMoving), system.GetDefaultLayerFilter(kMoving));
         }
 
         // On ground it can walk on. A rounded foot half way over the edge of a step touches it from the side, which looks like a slope too
@@ -108,7 +219,12 @@ namespace DXEngine
         JPH::ObjectVsBroadPhaseLayerFilterTable versusPhase;
         JPH::TempAllocatorImplWithMallocFallback temp;
         JPH::PhysicsSystem                     system;
-        std::vector<Move>                      moves;
+        JPH::JobSystemSingleThreaded           alone;
+        std::unordered_map<uint32_t, Driven>   driven;
+        std::unordered_map<uint32_t, Falling>  falling;
+        std::vector<JPH::BodyID>               placed;
+        float                                  ahead = 0.0f;           // seconds the steps are ahead of the game: 0 up to kStep
+        bool                                   full = false;           // said that there are too many contacts
         std::unordered_map<uint32_t, Walker>   walkers;
         uint32_t                               nextWalker = 0;
     };
@@ -129,20 +245,26 @@ namespace DXEngine
     {
         JPH::Body* body = m->Make(desc);
         if (!body) return kNone;
-        m->Bodies().AddBody(body->GetID(), JPH::EActivation::DontActivate);
+        m->Bodies().AddBody(body->GetID(), desc.falls ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
         return body->GetID().GetIndexAndSequenceNumber();
     }
 
     std::vector<PhysicsWorld::Body> PhysicsWorld::AddMany(const std::vector<BodyDesc>& descs)
     {
         std::vector<Body> made(descs.size(), kNone);
-        JPH::BodyIDVector ids;
+        JPH::BodyIDVector ids, awake;
         for (size_t i = 0; i < descs.size(); ++i)
-            if (JPH::Body* body = m->Make(descs[i])) { made[i] = body->GetID().GetIndexAndSequenceNumber(); ids.push_back(body->GetID()); }
+            if (JPH::Body* body = m->Make(descs[i]))
+            {
+                made[i] = body->GetID().GetIndexAndSequenceNumber();
+                ids.push_back(body->GetID());
+                if (body->IsDynamic()) awake.push_back(body->GetID());
+            }
         if (ids.empty()) return made;
         const int count = static_cast<int>(ids.size());
         const JPH::BodyInterface::AddState state = m->Bodies().AddBodiesPrepare(ids.data(), count);      // (reorders ids)
         m->Bodies().AddBodiesFinalize(ids.data(), count, state, JPH::EActivation::DontActivate);
+        if (!awake.empty()) m->Bodies().ActivateBodies(awake.data(), static_cast<int>(awake.size()));
         return made;
     }
 
@@ -150,7 +272,9 @@ namespace DXEngine
     {
         if (body == kNone) return;
         const JPH::BodyID id(body);
-        std::erase_if(m->moves, [&](const Impl::Move& move) { return move.body == id; });
+        m->WakeAround(id);
+        m->driven.erase(body);
+        m->falling.erase(body);
         m->Bodies().RemoveBody(id);
         m->Bodies().DestroyBody(id);
     }
@@ -168,16 +292,158 @@ namespace DXEngine
             bodies.SetObjectLayer(id, kMoving);
             bodies.SetMotionType(id, JPH::EMotionType::Kinematic, JPH::EActivation::DontActivate);
         }
-        if (std::none_of(m->moves.begin(), m->moves.end(), [&](const Impl::Move& move) { return move.body == id; }))
-            m->moves.push_back({ id, bodies.GetPosition(id), bodies.GetRotation(id) });
+        if (bodies.GetMotionType(id) != JPH::EMotionType::Kinematic) return;            // (what falls goes its own way: PlaceBody)
+        const auto [found, fresh] = m->driven.try_emplace(body);
+        Impl::Driven& d = found->second;
+        if (fresh) d.last = d.stepped = m->PlaceOf(id);
+        d.now = { JPH::RVec3(ToJolt(position)), ToJolt(rotation) };
+        d.moved = true;
         // There at once and without a speed: Jolt would leave it at its old place while characters move, and in a long frame (or going
         // down) they fall behind it.
-        bodies.SetPositionAndRotation(id, JPH::RVec3(ToJolt(position)), ToJolt(rotation), JPH::EActivation::DontActivate);
+        bodies.SetPositionAndRotation(id, d.now.position, d.now.rotation, JPH::EActivation::DontActivate);
     }
 
-    void PhysicsWorld::FinishMoves() { m->moves.clear(); }
+    void PhysicsWorld::FinishMoves()
+    {
+        if (m->falling.empty()) { m->driven.clear(); return; }
+        for (auto& [id, d] : m->driven) { d.last = d.now; d.moved = false; }           // (Step lets go of the ones that stay)
+        for (auto& [id, f] : m->falling) f.last = f.shown;
+    }
 
-    bool PhysicsWorld::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const
+    void PhysicsWorld::Step(float seconds)
+    {
+        if (m->falling.empty()) { m->ahead = 0.0f; return; }
+        const float dt = std::clamp(seconds, 0.0f, kLongest);
+        if (!(dt > 0.0f)) return;
+        JPH::BodyInterface& bodies = m->Bodies();
+        const int steps = std::max(0, static_cast<int>(std::ceil((dt - m->ahead) / kStep - 1e-3f)));
+        if (steps > 0)
+        {
+            // from where the last step left everything, not from where it was shown
+            for (auto& [id, f] : m->falling) if (!f.settled) m->Put(JPH::BodyID(id), f.after);
+            for (auto& [id, d] : m->driven) m->Put(JPH::BodyID(id), d.stepped);
+            m->PutDone();
+            JPH::JobSystem* jobs = &m->alone;
+            if (m->system.GetNumActiveBodies(JPH::EBodyType::RigidBody) >= kManyMoving) jobs = &JoltJobs();
+            for (int i = 1; i <= steps; ++i)
+            {
+                // what is moved goes where it will be then: on at the same speed, past this frame's end
+                const float at = (m->ahead + i * kStep) / dt;
+                for (auto& [id, d] : m->driven)
+                {
+                    const Impl::Place there = d.moved ? Impl::Between(d.last, d.now, at) : d.now;
+                    bodies.MoveKinematic(JPH::BodyID(id), there.position, there.rotation, kStep);
+                }
+                if (i == steps) for (auto& [id, f] : m->falling) if (!f.settled) f.before = m->PlaceOf(JPH::BodyID(id));
+                const JPH::EPhysicsUpdateError error = m->system.Update(kStep, 1, &m->temp, jobs);
+                if (error != JPH::EPhysicsUpdateError::None && !m->full)
+                {
+                    m->full = true;
+                    Log::Warning("Physics", "too many things touch each other at once: some will sink into others");
+                }
+            }
+            for (auto it = m->driven.begin(); it != m->driven.end();)
+            {
+                Impl::Driven& d = it->second;
+                const JPH::BodyID id(it->first);
+                d.stepped = m->PlaceOf(id);
+                // no speed while characters look at it (see MoveTo)
+                bodies.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+                m->Put(id, d.now);
+                it = d.moved ? std::next(it) : m->driven.erase(it);
+            }
+        }
+        m->ahead = std::max(m->ahead + steps * kStep - dt, 0.0f);
+
+        // ---- shown between the last two steps
+        const float f = std::clamp(1.0f - m->ahead / kStep, 0.0f, 1.0f);
+        for (auto& [key, body] : m->falling)
+        {
+            const JPH::BodyID id(key);
+            const bool awake = bodies.IsActive(id);
+            if (body.settled && !awake) continue;
+            if (steps > 0)
+            {
+                if (body.settled) body.before = body.after;      // it was woken in one of these steps
+                body.after = m->PlaceOf(id);
+                if (body.after.position.GetY() < kBottomless) bodies.DeactivateBody(id);
+            }
+            body.shown = awake ? Impl::Between(body.before, body.after, f) : body.after;
+            // at rest, once it is shown where it came to
+            body.settled = !awake && steps > 0 && (body.before.position - body.after.position).LengthSq() < 1e-8f;
+            m->Put(id, body.shown);
+        }
+        m->PutDone();
+    }
+
+    BodyState PhysicsWorld::StateOf(Body body) const
+    {
+        BodyState s;
+        if (body == kNone) return s;
+        const JPH::BodyID id(body);
+        const JPH::BodyInterface& bodies = m->system.GetBodyInterfaceNoLock();
+        const Impl::Place at = m->PlaceOf(id);
+        s.position = FromJolt(JPH::Vec3(at.position));
+        s.rotation = FromJolt(at.rotation);
+        JPH::Vec3 velocity, turning;
+        bodies.GetLinearAndAngularVelocity(id, velocity, turning);
+        s.velocity = FromJolt(velocity);
+        s.turning = FromJolt(turning);
+        const auto found = m->falling.find(body);
+        s.resting = found == m->falling.end() || found->second.settled;
+        return s;
+    }
+
+    bool PhysicsWorld::AnyMoving() const
+    {
+        return std::any_of(m->falling.begin(), m->falling.end(), [](const auto& f) { return !f.second.settled; });
+    }
+
+    void PhysicsWorld::PlaceBody(Body body, const XMFLOAT3& position, const XMFLOAT4& rotation)
+    {
+        const auto found = m->falling.find(body);
+        if (found == m->falling.end()) return;
+        const JPH::BodyID id(body);
+        m->WakeAround(id);
+        const Impl::Place at{ JPH::RVec3(ToJolt(position)), ToJolt(rotation) };
+        found->second = { at, at, at, at };
+        m->Bodies().SetPositionAndRotation(id, at.position, at.rotation, JPH::EActivation::Activate);
+        m->Bodies().SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    }
+
+    void PhysicsWorld::Push(Body body, const XMFLOAT3& push)
+    {
+        if (m->falling.contains(body)) m->Bodies().AddImpulse(JPH::BodyID(body), ToJolt(push));
+    }
+
+    void PhysicsWorld::SetDamping(Body body, float damping, float turnDamping)
+    {
+        if (!m->falling.contains(body)) return;
+        JPH::MotionProperties* motion = m->system.GetBodyLockInterfaceNoLock().TryGetBody(JPH::BodyID(body))->GetMotionProperties();
+        motion->SetLinearDamping(std::max(damping, 0.0f));
+        motion->SetAngularDamping(std::max(turnDamping, 0.0f));
+    }
+
+    bool PhysicsWorld::Overlaps(Body body, bool still) const
+    {
+        if (body == kNone) return false;
+        const JPH::BodyID id(body);
+        const JPH::BodyLockRead lock(m->system.GetBodyLockInterfaceNoLock(), id);
+        if (!lock.Succeeded()) return false;
+        struct Deep final : JPH::CollideShapeCollector
+        {
+            void AddHit(const JPH::CollideShapeResult& hit) override { if (hit.mPenetrationDepth > 0.01f) { found = true; ForceEarlyOut(); } }
+            bool found = false;
+        } deep;
+        const JPH::IgnoreSingleBodyFilter others(id);
+        const JPH::SpecifiedObjectLayerFilter onlyStill(kStill);
+        const JPH::ObjectLayerFilter any;
+        m->system.GetNarrowPhaseQueryNoLock().CollideShape(lock.GetBody().GetShape(), JPH::Vec3::sOne(), lock.GetBody().GetCenterOfMassTransform(), JPH::CollideShapeSettings(),
+                                                           lock.GetBody().GetCenterOfMassPosition(), deep, {}, still ? static_cast<const JPH::ObjectLayerFilter&>(onlyStill) : any, others);
+        return deep.found;
+    }
+
+    bool PhysicsWorld::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit, Body except) const
     {
         const JPH::Vec3 along = ToJolt(direction).NormalizedOr(JPH::Vec3::sZero());
         if (along.IsNearZero() || !(maxDistance > 0.0f)) return false;
@@ -185,7 +451,7 @@ namespace DXEngine
         JPH::RayCastSettings settings;
         settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> nearest;
-        m->system.GetNarrowPhaseQueryNoLock().CastRay(ray, settings, nearest);
+        m->system.GetNarrowPhaseQueryNoLock().CastRay(ray, settings, nearest, {}, {}, JPH::IgnoreSingleBodyFilter(JPH::BodyID(except)));
         if (!nearest.HadHit()) return false;
         const JPH::RVec3 at = ray.GetPointOnRay(nearest.mHit.mFraction);
         const JPH::BodyLockRead lock(m->system.GetBodyLockInterfaceNoLock(), nearest.mHit.mBodyID);
@@ -229,6 +495,7 @@ namespace DXEngine
         s.height = std::clamp(s.height, 2.0f * s.radius + 0.01f, 50.0f);
         s.stepHeight = std::clamp(s.stepHeight, 0.0f, s.height);
         s.maxSlope = std::clamp(s.maxSlope, 0.0f, 89.0f);
+        s.strength = std::max(s.strength, 0.0f);
 
         // a capsule whose lowest point is the feet
         const JPH::RefConst<JPH::Shape> upright = new JPH::RotatedTranslatedShape(JPH::Vec3(0, s.height * 0.5f, 0), JPH::Quat::sIdentity(),
@@ -238,11 +505,14 @@ namespace DXEngine
         settings->mMaxSlopeAngle = JPH::DegreesToRadians(s.maxSlope);
         settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -s.radius);         // only the lower cap stands on things
         settings->mEnhancedInternalEdgeRemoval = true;
+        settings->mMaxStrength = s.strength;
 
         Impl::Walker walker;
         walker.shape = s;
         walker.floor = feet.y;
         walker.body = new JPH::CharacterVirtual(settings, JPH::RVec3(ToJolt(feet)), JPH::Quat::sIdentity(), 0, &m->system);
+        walker.footing = std::make_unique<Impl::Footing>();
+        walker.body->SetListener(walker.footing.get());
         m->walkers.emplace(m->nextWalker, std::move(walker));
         return m->nextWalker++;
     }
@@ -273,16 +543,14 @@ namespace DXEngine
         const bool stood = w.grounded, onSomething = stood && c.IsSupported();
         const bool jumps = stood && move.jumpSpeed > 0.0f;
         JPH::Vec3 under = JPH::Vec3::sZero();                            // the speed of what it stands on
+        w.footing->standsOn = onSomething ? c.GetGroundBodyID() : JPH::BodyID();
         if (onSomething)
-            for (const Impl::Move& was : m->moves)
-                if (was.body == c.GetGroundBodyID())
-                {
-                    // where the spot under its feet went
-                    const JPH::Vec3 spot = was.rotation.Conjugated() * JPH::Vec3(c.GetPosition() - was.position);
-                    const JPH::RVec3 now = m->Bodies().GetPosition(was.body) + m->Bodies().GetRotation(was.body) * spot;
-                    under = JPH::Vec3(now - c.GetPosition()) / seconds;
-                    break;
-                }
+            if (Impl::Place was, now; m->Went(c.GetGroundBodyID(), was, now))
+            {
+                // where the spot under its feet went
+                const JPH::Vec3 spot = was.rotation.Conjugated() * JPH::Vec3(c.GetPosition() - was.position);
+                under = JPH::Vec3(now.position + now.rotation * spot - c.GetPosition()) / seconds;
+            }
         const JPH::Vec3 walk(move.walk.x, 0.0f, move.walk.z);
         JPH::Vec3 speed;
         if (stood && !jumps)

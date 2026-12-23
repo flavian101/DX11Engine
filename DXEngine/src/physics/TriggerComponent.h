@@ -19,13 +19,13 @@ namespace DXEngine
     };
 
     // ------------------------------------------------------------------
-    // Trigger: an area that is not solid and notices the characters that enter and leave it while the game runs. A Mover can wait for one
+    // Trigger: an area that is not solid and notices the characters, the things that fall (Rigid bodies), or both, that enter and leave it while the game runs. A Mover can wait for one
     // (a door that opens when somebody comes near); a game's own systems read 'runtime':
     //
     //     for (auto [id, trigger] : scene.Registry().view<TriggerComponent>().each())
     //         for (const entt::entity who : trigger.runtime.entered) ...
     //
-    // A character that has a Trigger on itself or under it (an area it carries along) is not noticed by that one.
+    // Whoever has a Trigger on itself or under it (an area it carries along) is not noticed by that one.
     // ------------------------------------------------------------------
     struct TriggerComponent
     {
@@ -35,6 +35,9 @@ namespace DXEngine
         DirectX::XMFLOAT3 size{ 2.0f, 2.0f, 2.0f };
         float radius = 1.0f;
         float height = 2.0f;
+
+        bool characters = true;                          // whom it notices
+        bool things = false;                             // what falls and is pushed: a plate that a crate holds down
 
         TriggerRuntime runtime;
 

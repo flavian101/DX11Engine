@@ -3,6 +3,7 @@
 #include "EditorContext.h"
 #include "assets/AssetNames.h"
 #include "physics/ColliderShapes.h"
+#include "physics/RigidBodies.h"
 #include "physics/ScatterSolids.h"
 #include "scene/SceneSerializer.h"
 #include "scene/TransformSystem.h"
@@ -54,7 +55,7 @@ namespace DXEngine
             if (e.Has<ColliderComponent>()) c.solid = true;
             for (const Entity& child : ChildrenOf(scene, e))
             {
-                if (child.Has<MoverComponent>() || child.Has<RotatorComponent>() || child.Has<CharacterControllerComponent>()) c.moves = true;
+                if (child.Has<MoverComponent>() || child.Has<RotatorComponent>() || child.Has<RigidBodyComponent>() || child.Has<CharacterControllerComponent>()) c.moves = true;
                 Look(scene, child, c);
             }
         }
@@ -104,6 +105,7 @@ namespace DXEngine
         {
             size_t removed = 0;
             if (e.Has<ColliderComponent>()) { e.Remove<ColliderComponent>(); ++removed; }
+            if (e.Has<RigidBodyComponent>()) e.Remove<RigidBodyComponent>();
             for (const Entity& child : ChildrenOf(scene, e)) removed += RemoveUnder(scene, child);
             return removed;
         }
@@ -156,6 +158,29 @@ namespace DXEngine
         return objects.size();
     }
 
+    size_t ColliderTools::AddRigidBodies(Scene& scene, const std::vector<Entity>& in, const ModelOf& modelOf)
+    {
+        Add(scene, in, modelOf);
+        size_t added = 0;
+        // every object is solid now: the topmost Collider of each
+        const std::function<void(Entity)> look = [&](Entity e)
+        {
+            if (e.Has<CharacterControllerComponent>()) return;
+            if (e.Has<ColliderComponent>())
+            {
+                if (e.Has<RigidBodyComponent>() || e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<TerrainComponent>() || e.Has<ScatterComponent>()) return;
+                e.Add<RigidBodyComponent>();
+                ++added;
+                return;
+            }
+            if (e.Has<RigidBodyComponent>()) return;
+            for (const Entity& child : ChildrenOf(scene, e)) look(child);
+        };
+        for (const Entity& e : in)
+            if (e.IsValid() && !Under(scene, e, in) && !RigidBodies::Over(scene, e).IsValid()) look(e);
+        return added;
+    }
+
     size_t ColliderTools::Remove(Scene& scene, const std::vector<Entity>& in)
     {
         size_t removed = 0;
@@ -182,6 +207,13 @@ namespace DXEngine
         };
         if (ImGui::MenuItem("Add to the selection", nullptr, false, selected)) add(ctx.selection.All());
         if (ImGui::MenuItem("Add to the whole scene", nullptr, false, scene)) add(Roots(*ctx.scene));
+        if (ImGui::MenuItem("Let the selection fall", nullptr, false, selected))
+        {
+            const size_t n = AddRigidBodies(*ctx.scene, ctx.selection.All(), FromBridge(ctx));
+            if (n) ctx.MarkEdited();
+            done = n ? Count(n, "object") + (n == 1 ? " falls when the game runs" : " fall when the game runs") : "Nothing to add: no object here that does not fall already";
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("A Rigid Body for each object, and a Collider where it has none:\nwhile the game runs they fall and are pushed.");
         ImGui::Separator();
         if (ImGui::MenuItem("Remove from the selection", nullptr, false, selected)) remove(ctx.selection.All());
         if (ImGui::MenuItem("Remove from the whole scene", nullptr, false, scene)) remove(Roots(*ctx.scene));

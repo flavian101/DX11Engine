@@ -13,6 +13,7 @@
 #include "scene/rock/RockComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainEditing.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -50,6 +51,63 @@ static float Top(const ScenePhysics& physics, float x, float z, float from = 500
 {
     PhysicsHit hit;
     return physics.Raycast({ x, from, z }, { 0, -1, 0 }, 1000.0f, hit) ? hit.point.y : -1000.0f;
+}
+
+// Ground of any size, rough up to its edges: Jolt has nothing to complain about (it read past the heights of an odd-sized tile), and a ray
+// finds the heights
+static void TestGroundOfAnySize()
+{
+    const uint64_t before = Log::LastSequence();
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> height(-3.0f, 3.0f);
+    for (const uint32_t samples : { 2u, 3u, 4u, 5u, 8u, 9u, 64u, 65u, 66u })
+        for (int run = 0; run < 4; ++run)
+        {
+            std::vector<float> heights(static_cast<size_t>(samples) * samples);
+            // rough, or gentle hills (what is rough enough is done with before its edge is looked at)
+            for (size_t i = 0; i < heights.size(); ++i)
+                heights[i] = run == 0 ? height(random) : std::pow(0.1f, static_cast<float>(run - 1)) * std::sin((i % samples) * 0.05f + 0.4f) * std::cos((i / samples) * 0.07f);
+            const PhysicsShapePtr shape = PhysicsShapes::Ground(heights, samples, samples, 1.0f, 1.0f, {});
+            PhysicsWorld world;
+            world.Add({ .shape = shape });
+            const uint32_t c = (samples - 1) / 2, r = samples - 2;
+            PhysicsHit hit;
+            CHECK(shape && world.Raycast({ c + 0.001f, 50.0f, r + 0.001f }, { 0, -1, 0 }, 100.0f, hit) && Near(hit.point.y, heights[r * samples + c], 0.02f));
+        }
+    const std::vector<LogMessage> log = Log::Since(before);
+    for (const LogMessage& m : log) if (m.category == "Physics") std::printf("  %s\n", m.text.c_str());
+    CHECK(std::none_of(log.begin(), log.end(), [](const LogMessage& m) { return m.category == "Physics"; }));
+}
+
+// A model that lies down in its file and is turned upright by its root (what many exporters write): a capsule fitted to it is upright all
+// the same, and stands where the model does
+static void TestCapsuleOnATurnedModel()
+{
+    Scene scene;
+    Entity tree = scene.CreateEntity("tree");
+    tree.Get<TransformComponent>().position = { 5, 2, 3 };
+    tree.Get<TransformComponent>().SetEulerDegrees(-90, 0, 0);
+    tree.Get<TransformComponent>().scale = { 2, 2, 2 };
+    Entity trunk = Thing(scene, "trunk", { 0, 0, 1.5f }, { 0.4f, 0.4f, 3.0f }, false, tree);                     // 6 m along the tree's own z
+    TransformSystem::Update(scene);
+    const float foot = trunk.Get<TransformComponent>().WorldPosition().y - 3.0f;
+    ColliderComponent c;
+    c.shape = ColliderShape::Capsule;
+    CHECK(ColliderShapes::Fit(scene, tree, c) && c.axis == 2 && Near(c.height, 3.0f) && Near(c.radius, 0.2f));
+    tree.Add<ColliderComponent>(c);
+    ScenePhysics physics;
+    physics.Begin(scene);
+    physics.Update(scene);
+    const XMFLOAT3 at = trunk.Get<TransformComponent>().WorldPosition();
+    PhysicsHit hit;
+    CHECK(Near(Top(physics, at.x, at.z), foot + 6.0f, 0.02f));
+    CHECK(physics.Raycast({ at.x - 9, foot + 1.0f, at.z }, { 1, 0, 0 }, 20.0f, hit) && Near(hit.point.x, at.x - 0.4f, 0.02f));
+    CHECK(physics.Raycast({ at.x - 9, foot + 5.0f, at.z }, { 1, 0, 0 }, 20.0f, hit) && Near(hit.point.x, at.x - 0.4f, 0.02f));
+    CHECK(!physics.Raycast({ at.x - 9, foot + 1.0f, at.z + 1.0f }, { 1, 0, 0 }, 20.0f, hit));
+    // a log that lies down keeps its length
+    Entity log = Thing(scene, "log", { 20, 0, 0 }, { 5.0f, 0.5f, 0.5f }, false);
+    TransformSystem::Update(scene);
+    CHECK(ColliderShapes::Fit(scene, log, c) && c.axis == 0 && Near(c.height, 1.0f));
 }
 
 static void TestColliderShapes()
@@ -540,6 +598,8 @@ int main()
         { "into a cave, and past a hole",                     TestIntoACave },
         { "walls, the player's own model, changes",           TestWallsAndOwnModel },
         { "a lift and a turntable",                           TestLiftAndTurntable },
+        { "ground of any size",                               TestGroundOfAnySize },
+        { "a capsule on a turned model",                      TestCapsuleOnATurnedModel },
         { "a lift at any frame rate",                         TestLiftAtAnyFrameRate },
         { "a hitch, and a door that shuts",                   TestHitchAndDoor },
         { "a large scene; shapes are shared",                 TestManyAndShared },

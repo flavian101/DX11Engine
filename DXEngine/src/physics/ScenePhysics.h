@@ -4,10 +4,11 @@
 // (GameSystems::RegisterBuiltIn); a game's own systems may ask it too.
 //
 //     physics.Begin(scene);                       the game starts: terrains, Colliders
-//     every frame, after what moves things (Mover, Rotator) and before the characters:   physics.Update(scene);
+//     every frame, after what moves things (Mover, Rotator) and before the characters:   physics.Update(scene, dt);
 //     physics.End();
 //
-// Update notices by itself what was made, removed, changed or moved since the last frame. Characters stepped after it
+// Update moves what falls (Rigid bodies) and puts their entities where they are, whatever they hang on. It notices by itself what was made, removed, changed
+// or moved since the last frame. Characters stepped after it
 // ride along with what moved under their feet (PhysicsWorld::MoveTo).
 //
 // It costs nothing where nothing needs it: Needed says whether a scene has anything that uses physics, and the built-in systems make no
@@ -20,6 +21,7 @@
 // ============================================================================
 #include "physics/ColliderShapes.h"
 #include "physics/PhysicsWorld.h"
+#include "physics/RigidBodyComponent.h"
 #include "physics/ScatterPhysics.h"
 #include "scene/Scene.h"
 #include <memory>
@@ -35,12 +37,12 @@ namespace DXEngine
         static bool Needed(const Scene& scene);
 
         void Begin(Scene& scene);
-        void Update(Scene& scene);                          // (begins by itself when Begin was not called)
+        void Update(Scene& scene, float deltaSeconds = 0.0f);                          // (begins by itself when Begin was not called)
         void End();
         bool Running() const { return m_World != nullptr; }
 
         // How many entities are solid, terrains included.
-        size_t SolidCount() const { return m_Solids.size() + m_Grounds.size(); }
+        size_t SolidCount() const { return m_Solids.size() + m_Grounds.size() + m_Falling.size(); }
         // How many scattered things are solid right now.
         size_t ScatteredCount() const { return m_Scattered.Count(); }
 
@@ -61,19 +63,39 @@ namespace DXEngine
             std::shared_ptr<const MeshResource> mesh;
             DirectX::XMFLOAT4X4 world, toBody;
         };
+        struct Falling
+        {
+            PhysicsWorld::Body body = PhysicsWorld::kNone;
+            struct Part
+            {
+                entt::entity owner;
+                ColliderComponent collider;
+                std::shared_ptr<const MeshResource> mesh;
+                DirectX::XMFLOAT4X4 from;                    // from the part's space into the body's entity's
+            };
+            std::vector<Part> parts;                         // what it was made from
+            RigidBodyComponent settings;
+            DirectX::XMFLOAT3 scale;
+            DirectX::XMFLOAT4 own;                           // RigidBodies::RotationOf
+            DirectX::XMFLOAT3 position;                      // the entity's own, as they were written last: something else there was put there
+            DirectX::XMFLOAT4 rotation;
+            bool written = false;
+        };
         struct Ground
         {
-            std::vector<PhysicsWorld::Body> bodies;
+            PhysicsWorld::Body body = PhysicsWorld::kNone;   // all its tiles as one, so that nothing trips over the borders between them
             std::shared_ptr<const Heightfield> heights;
             uint64_t version = 0;
             DirectX::XMFLOAT4X4 world, toBody;
         };
         struct Walker { PhysicsWorld::Character character; CharacterShape shape; DirectX::XMFLOAT3 feet; };
 
-        void Remove(const std::vector<PhysicsWorld::Body>& bodies);
+        std::vector<Falling::Part> PartsNow(Scene& scene, Entity body) const;
+        void MoveWhatFalls(Scene& scene, float seconds);
 
         std::unique_ptr<PhysicsWorld> m_World;
         std::unordered_map<entt::entity, Solid> m_Solids;
+        std::unordered_map<entt::entity, Falling> m_Falling;
         std::unordered_map<entt::entity, Ground> m_Grounds;
         std::unordered_map<entt::entity, Walker> m_Walkers;
         ScatterPhysics m_Scattered;

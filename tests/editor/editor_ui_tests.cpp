@@ -38,6 +38,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/Ray.h"
 #include "scene/rock/RockAsset.h"
+#include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
@@ -2593,6 +2594,21 @@ static void TestViewportDropAndMoveOnSurfaces()
     CHECK(std::fabs(r.middle.Get<TransformComponent>().WorldPosition().y) < 1e-6f);
     CHECK(r.ctx.editsPending);
 
+    // Shift+End: Middle, turned, tumbles until it lies on a side, and says so; the lamp cannot
+    r.middle.Get<TransformComponent>().SetEulerDegrees(30.0f, 0.0f, 20.0f);
+    r.ctx.selection.Set(r.middle);
+    r.ctx.editsPending = false;
+    r.IO().AddKeyEvent(ImGuiMod_Shift, true);
+    r.IO().AddKeyEvent(ImGuiKey_End, true); r.Draw(); r.IO().AddKeyEvent(ImGuiKey_End, false); r.Draw();
+    CHECK(std::fabs(r.middle.Get<TransformComponent>().WorldPosition().y - -1.0f) < 0.02f && r.ctx.editsPending && r.ctx.notice == "1 thing came to rest");
+    r.ctx.selection.Set(r.lamp);
+    r.ctx.editsPending = false;
+    r.IO().AddKeyEvent(ImGuiKey_End, true); r.Draw(); r.IO().AddKeyEvent(ImGuiKey_End, false); r.Draw();
+    r.IO().AddKeyEvent(ImGuiMod_Shift, false); r.Draw();
+    CHECK(!r.ctx.editsPending && r.ctx.notice.find("Nothing here can fall") == 0);
+    r.middle.Get<TransformComponent>() = TransformComponent();
+    r.Draw();
+
     // Shift + drag the x handle of Right onto the middle of Middle: it ends up against Middle's front face, not along x
     r.ctx.selection.Set(r.right);
     for (int i = 0; i < 3; ++i) r.Draw();
@@ -4214,6 +4230,31 @@ static void TestMoverWaitsForATrigger()
         for (int i = 0; i < 3; ++i) Frame(draw);
         CHECK(ClickItem(draw, "Inspector", "Edit shape", scope("Trigger")));
         CHECK(ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Trigger) && !ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Collider));
+    }
+    {
+        // the Rigid Body's section: a Collider is added with a click where there is none; ticks lock an axis
+        UiEnv env;
+        Scene scene; EditorContext ctx; ctx.scene = &scene;
+        Entity crate = scene.CreateEntity("Crate");
+        crate.Add<RigidBodyComponent>();
+        InspectorPanel panel;
+        bool open = true;
+        auto draw = [&]
+        {
+            ImGui::SetNextWindowPos(ImVec2(40, 20));
+            ImGui::SetNextWindowSize(ImVec2(440, 680));
+            panel.OnImGui(ctx, &open);
+        };
+        const auto scope = [](const char* section) { ImGuiWindow* w = ImGui::FindWindowByName("Inspector"); return w ? ImHashStr(section, 0, ImHashStr(section, 0, w->ID)) : 0; };
+        ctx.selection.Set(crate);
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        const ImGuiID about = ImHashStr("Not about", 0, ImHashStr("rigid body", 0, scope("Rigid Body")));
+        CHECK(ClickItem(draw, "Inspector", "Z", about) && crate.Get<RigidBodyComponent>().lockTurnZ && !crate.Get<RigidBodyComponent>().lockZ && !crate.Get<RigidBodyComponent>().lockTurnX);
+        ctx.editsPending = false;
+        CHECK(ClickItem(draw, "Inspector", "Add a Collider", scope("Rigid Body")));
+        CHECK(ctx.editsPending && crate.Has<ColliderComponent>() && crate.Get<ColliderComponent>().shape == ColliderShape::Box);
+        for (int i = 0; i < 2; ++i) Frame(draw);
+        CHECK(!ClickItem(draw, "Inspector", "Add a Collider", scope("Rigid Body")));
     }
     ViewportMultiRig r;
     TriggerComponent& t = r.middle.Add<TriggerComponent>();

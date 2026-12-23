@@ -1,6 +1,5 @@
 #include "dxpch.h"
 #include "ViewportPanel.h"
-#include "scene/EditorFlags.h"
 #include "AssetsPanel.h"
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
@@ -14,9 +13,11 @@
 #include "ViewAxisWidget.h"
 #include "modes/EditorModes.h"
 #include "camera/Camera.h"
+#include "physics/DropToRest.h"
 #include "renderer/Renderer.h"
 #include "renderer/Core/RenderView.h"
 #include "RHI/GraphicsDevice.h"
+#include "scene/EditorFlags.h"
 #include "scene/Ray.h"
 #include "scene/SceneCamera.h"
 #include "scene/ScenePicking.h"
@@ -642,7 +643,10 @@ namespace DXEngine
 
         if (!ctx.selection.Has() || !ctx.scene) return;
         if (ImGui::IsKeyPressed(ImGuiKey_End, false))
-            DropToGround(ctx);
+        {
+            if (ImGui::GetIO().KeyShift) DropSelectionToRest(ctx);
+            else DropToGround(ctx);
+        }
         if (!modeOwnsDelete && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         {
             SceneEditing::DestroyEntities(*ctx.scene, ctx.selection.All(), ctx.device);
@@ -679,6 +683,22 @@ namespace DXEngine
         ScenePlacement::DropOptions options;
         options.align = ctx.gizmoSettings.alignToSurface;
         if (ScenePlacement::Drop(*ctx.scene, ctx.selection.All(), options) == 0) return false;
+        ctx.MarkEdited();
+        return true;
+    }
+
+    bool ViewportPanel::DropSelectionToRest(EditorContext& ctx)
+    {
+        if (!ctx.scene || !ctx.selection.Has()) return false;
+        std::vector<Entity> objects;
+        for (const Entity& e : ctx.selection.All())
+            if (e.IsValid() && !EditorFlags::IsLocked(*ctx.scene, e)) objects.push_back(e);
+        const DropResult r = DropToRest(*ctx.scene, objects);
+        const auto things = [](size_t n, const char* one, const char* many) { return std::to_string(n) + (n == 1 ? one : many); };
+        if (r.moved) ctx.notice = things(r.moved, " thing", " things") + " came to rest";
+        else if (!r.lost) ctx.notice = r.cannot || objects.empty() ? "Nothing here can fall: it takes an object with a mesh" : "It lies still already";
+        if (r.lost) ctx.notice += (ctx.notice.empty() ? "" : "; ") + things(r.lost, " had nothing to land on and is", " had nothing to land on and are") + " where it was";
+        if (!r.moved) return false;
         ctx.MarkEdited();
         return true;
     }

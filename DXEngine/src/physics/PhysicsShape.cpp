@@ -12,12 +12,16 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/RegisterTypes.h>
+#include <meshoptimizer.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace DXEngine
 {
@@ -65,11 +69,11 @@ namespace DXEngine
             return nullptr;
         }
 
-        PhysicsShapePtr At(const JPH::Shape* shape, const XMFLOAT3& centre)
+        PhysicsShapePtr At(const JPH::Shape* shape, const XMFLOAT3& centre, const JPH::Quat& turn = JPH::Quat::sIdentity())
         {
             const JPH::RefConst<JPH::Shape> held = shape;
-            if (centre.x == 0.0f && centre.y == 0.0f && centre.z == 0.0f) return std::make_shared<const PhysicsShape>(held.GetPtr());
-            return std::make_shared<const PhysicsShape>(new JPH::RotatedTranslatedShape(ToJolt(centre), JPH::Quat::sIdentity(), held.GetPtr()));
+            if (centre.x == 0.0f && centre.y == 0.0f && centre.z == 0.0f && turn == JPH::Quat::sIdentity()) return std::make_shared<const PhysicsShape>(held.GetPtr());
+            return std::make_shared<const PhysicsShape>(new JPH::RotatedTranslatedShape(ToJolt(centre), turn, held.GetPtr()));
         }
 
         constexpr float kSmallest = 1e-3f;                       // metres: nothing is thinner
@@ -94,13 +98,16 @@ namespace DXEngine
             return At(new JPH::SphereShape(std::max(std::fabs(radius), kSmallest)), centre);
         }
 
-        PhysicsShapePtr Capsule(float radius, float height, const XMFLOAT3& centre)
+        PhysicsShapePtr Capsule(float radius, float height, const XMFLOAT3& centre, int axis)
         {
             if (!std::isfinite(radius) || !std::isfinite(height) || !Finite(centre)) return nullptr;
             StartJolt();
             radius = std::max(std::fabs(radius), kSmallest);
             const float half = std::fabs(height) * 0.5f - radius;
-            return half > kSmallest ? At(new JPH::CapsuleShape(half, radius), centre) : Sphere(radius, centre);
+            if (half <= kSmallest) return Sphere(radius, centre);
+            const JPH::Quat turn = axis == 0 ? JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), 0.5f * JPH::JPH_PI)
+                                 : axis == 2 ? JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH::JPH_PI) : JPH::Quat::sIdentity();
+            return At(new JPH::CapsuleShape(half, radius), centre, turn);
         }
 
         PhysicsShapePtr Scaled(const PhysicsShapePtr& shape, const XMFLOAT3& scale)
@@ -157,13 +164,31 @@ namespace DXEngine
                 }
             if (lowest > highest) return nullptr;
             JPH::HeightFieldShapeSettings settings(turned.data(), JPH::Vec3::sZero(), JPH::Vec3(spacingZ, 1.0f, spacingX), side);
-            settings.mBitsPerSample = settings.CalculateBitsPerSampleForError(0.001f);
+            // As exact as it goes: a difference of a millimetre between two tiles makes a rolling ball hop. (Not CalculateBitsPerSampleForError:
+            // with an odd number of heights along a side, which our tiles have, it reads a row past the end.)
+            settings.mBitsPerSample = JPH::HeightFieldShapeConstants::cMaxBitsPerSample;
             const JPH::ShapeSettings::ShapeResult grid = settings.Create();
             if (!grid.IsValid()) return Wrap(grid, "ground");
             // x -> +Z, z -> -X
             const JPH::Quat back = JPH::Quat::sRotation(JPH::Vec3::sAxisY(), -0.5f * JPH::JPH_PI);
             const JPH::Vec3 origin(corner.x + static_cast<float>(columns - 1) * spacingX, corner.y, corner.z);
             return std::make_shared<const PhysicsShape>(new JPH::RotatedTranslatedShape(origin, back, grid.Get()));
+        }
+
+        PhysicsShapePtr Together(const std::vector<Part>& parts)
+        {
+            StartJolt();
+            JPH::StaticCompoundShapeSettings all;
+            for (const Part& part : parts)
+                if (part.shape && Finite(part.position)) all.AddShape(ToJolt(part.position), ToJolt(part.rotation), part.shape->shape);
+            return all.mSubShapes.empty() ? nullptr : Wrap(all.Create(), "shape of several");
+        }
+
+        float Reach(const PhysicsShape& shape)
+        {
+            const JPH::AABox box = shape.shape->GetLocalBounds();              // (about its middle)
+            const JPH::Vec3 middle = shape.shape->GetCenterOfMass();
+            return JPH::Vec3::sMax((middle + box.mMin).Abs(), (middle + box.mMax).Abs()).Length();
         }
 
         bool Touch(const PhysicsShape& a, const XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA, const PhysicsShape& b, const XMFLOAT3& positionB, const DirectX::XMFLOAT4& rotationB)
@@ -193,6 +218,7 @@ namespace DXEngine
             std::unordered_map<uint64_t, uint32_t> known;                // a place -> its point
             std::unordered_map<uint64_t, size_t> places;                 // two points -> their edge
             std::vector<Edge> edges;
+            std::vector<uint32_t> corners;                               // of the triangles, three by three
             const JPH::AABox box = shape.shape->GetLocalBounds();
             const float grain = std::max(box.GetSize().ReduceMax() * 2e-6f, 1e-6f);
             const JPH::Vec3 lowest = box.mMin + shape.shape->GetCenterOfMass();
@@ -211,6 +237,7 @@ namespace DXEngine
                     const JPH::Vec3 a(p[0]), b(p[1]), c(p[2]);
                     const JPH::Vec3 normal = (b - a).Cross(c - a).NormalizedOr(JPH::Vec3::sZero());
                     const uint32_t corner[3] = { point(p[0]), point(p[1]), point(p[2]) };
+                    if (corner[0] != corner[1] && corner[1] != corner[2] && corner[2] != corner[0]) corners.insert(corners.end(), corner, corner + 3);
                     for (int k = 0; k < 3; ++k)
                     {
                         const uint32_t from = std::min(corner[k], corner[(k + 1) % 3]), to = std::max(corner[k], corner[(k + 1) % 3]);
@@ -233,12 +260,27 @@ namespace DXEngine
                 sharp = count;
                 if (sharp <= kMost) break;
             }
-            const size_t step = sharp / (kMost + 1) + 1;                       // still too many: one in so many
             std::vector<XMFLOAT3> lines;
-            lines.reserve(sharp / step * 2 + 2);
-            size_t n = 0;
+            if (sharp > kMost)
+            {
+                // Still too many (a scanned or generated model is rough all over). Some of them would be loose scraps: a coarser net of the
+                // same shape shows it whole.
+                std::vector<uint32_t> net(corners.size());
+                size_t count = meshopt_simplify(net.data(), corners.data(), corners.size(), &points[0].x, points.size(), sizeof(XMFLOAT3), kMost * 2, 0.03f, 0, nullptr);
+                if (count > kMost * 3)
+                    count = meshopt_simplifySloppy(net.data(), corners.data(), corners.size(), &points[0].x, points.size(), sizeof(XMFLOAT3), nullptr, kMost * 2, FLT_MAX, nullptr);
+                std::unordered_set<uint64_t> drawn;
+                for (size_t i = 0; i + 2 < count; i += 3)
+                    for (size_t k = 0; k < 3; ++k)
+                    {
+                        const uint32_t a = net[i + k], b = net[i + (k + 1) % 3];
+                        if (a != b && drawn.insert(static_cast<uint64_t>(std::min(a, b)) << 32 | std::max(a, b)).second) { lines.push_back(points[a]); lines.push_back(points[b]); }
+                    }
+                if (!lines.empty()) return lines;
+            }
+            lines.reserve(sharp * 2);
             for (const Edge& e : edges)
-                if (e.flat <= limit && n++ % step == 0) { lines.push_back(points[e.a]); lines.push_back(points[e.b]); }
+                if (e.flat <= limit) { lines.push_back(points[e.a]); lines.push_back(points[e.b]); }
             return lines;
         }
     }

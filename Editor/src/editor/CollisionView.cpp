@@ -3,6 +3,7 @@
 #include "EditorSelection.h"
 #include "physics/ColliderShapes.h"
 #include "physics/ScatterSolids.h"
+#include "physics/RigidBodyComponent.h"
 #include "physics/ShapeCache.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
@@ -72,11 +73,12 @@ namespace DXEngine
             lines.push_back(std::move(l));
         }
 
-        // Upright in the space of 'pose', 'height' from end to end
-        void PutCapsule(std::vector<DrawnLines>& lines, const XMFLOAT3& centre, float radius, float height, CXMMATRIX pose, const XMFLOAT4& colour)
+        // In the space of 'pose', 'height' from end to end, along its y unless 'axis' says otherwise (0 = x, 2 = z)
+        void PutCapsule(std::vector<DrawnLines>& lines, const XMFLOAT3& centre, float radius, float height, CXMMATRIX pose, const XMFLOAT4& colour, int axis = 1)
         {
             const float half = std::max(height * 0.5f - radius, 0.0f);
-            const auto at = [&](float up) { return XMMatrixTranslation(centre.x, centre.y + up, centre.z) * pose; };
+            const XMMATRIX turn = axis == 0 ? XMMatrixRotationZ(-XM_PIDIV2) : axis == 2 ? XMMatrixRotationX(XM_PIDIV2) : XMMatrixIdentity();
+            const auto at = [&](float up) { return XMMatrixTranslation(0, up, 0) * turn * XMMatrixTranslation(centre.x, centre.y, centre.z) * pose; };
             Put(lines, Dome(), XMMatrixScaling(radius, radius, radius) * at(half), colour);
             Put(lines, Dome(), XMMatrixScaling(radius, -radius, radius) * at(-half), colour);
             if (half > 0.0f) Put(lines, Sides(), XMMatrixScaling(radius, half, radius) * at(0.0f), colour);
@@ -98,7 +100,7 @@ namespace DXEngine
                 Put(lines, Cube(), XMMatrixScaling(s.halfSize.x, s.halfSize.y, s.halfSize.z) * XMMatrixTranslation(s.centre.x, s.centre.y, s.centre.z) * stands, colour);
                 return true;
             case ColliderShape::Sphere:  PutCapsule(lines, s.centre, s.radius, 0.0f, stands, colour); return true;
-            case ColliderShape::Capsule: PutCapsule(lines, s.centre, s.radius, s.height, stands, colour); return true;
+            case ColliderShape::Capsule: PutCapsule(lines, s.centre, s.radius, s.height, stands, colour, s.axis); return true;
             default: return false;
             }
         }
@@ -110,7 +112,7 @@ namespace DXEngine
             for (; e.IsValid(); e = scene.GetParent(e))
             {
                 if (e.Has<CharacterControllerComponent>()) character = true;
-                if (e.Has<MoverComponent>() || e.Has<RotatorComponent>()) moves = true;
+                if (e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<RigidBodyComponent>()) moves = true;
             }
             return moves;
         }

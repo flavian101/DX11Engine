@@ -19,7 +19,8 @@ namespace DXEngine
     //
     //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on, always or for who is in a Trigger
     //   Rotator               RotatorComponent: turns at a constant rate
-    //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share. No world is
+    //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share, and what
+    //                         falls and is pushed (RigidBodyComponent). No world is
     //                         made for a scene that has nothing to use it
     //   CharacterController   CharacterControllerComponent: walks on and is stopped by what is solid, gravity, jump, WASD,
     //                         mouse look (the entity turns, its child camera or spring arm tilts)

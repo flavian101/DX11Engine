@@ -12,6 +12,7 @@ namespace DXEngine
     //
     // Hull and Triangles are taken from the meshes of the entity and of everything under it (a model's pieces), except what has a
     // Collider of its own. Automatic picks one of the two: a rock is a hull, everything else its exact triangles.
+    // With a Rigid body, on it or above it, it falls and is pushed (physics/RigidBodyComponent.h).
     // A terrain has a switch of its own instead (TerrainComponent::solid); a character is its own capsule (CharacterControllerComponent).
     // ------------------------------------------------------------------
     struct ColliderComponent
@@ -23,6 +24,7 @@ namespace DXEngine
         DirectX::XMFLOAT3 size{ 1.0f, 1.0f, 1.0f };      // box: from side to side
         float radius = 0.5f;                             // sphere and capsule
         float height = 2.0f;                             // capsule: from end to end
+        uint8_t axis = 1;                                // capsule: along the entity's own x (0), y (1) or z (2)
 
         float friction = 0.5f;                           // 0 = ice
         float bounce = 0.0f;                             // 0 = none, 1 = all of it
@@ -31,7 +33,7 @@ namespace DXEngine
         {
             return shape == o.shape && offset.x == o.offset.x && offset.y == o.offset.y && offset.z == o.offset.z
                 && size.x == o.size.x && size.y == o.size.y && size.z == o.size.z
-                && radius == o.radius && height == o.height && friction == o.friction && bounce == o.bounce;
+                && radius == o.radius && height == o.height && axis == o.axis && friction == o.friction && bounce == o.bounce;
         }
     };
 }

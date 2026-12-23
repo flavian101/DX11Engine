@@ -27,8 +27,11 @@ namespace DXEngine
         };
         bool PoseOf(const DirectX::XMFLOAT4X4& world, Pose& pose);
 
-        // What Automatic stands for on this entity; any other shape is itself.
+        // What Automatic stands for on this entity, and Triangles on something that falls (its hull); any other shape is itself.
         ColliderShape Resolve(Entity entity, ColliderShape shape);
+
+        // It has a mesh that can be solid: no terrain, water or sky.
+        bool HasSolidMesh(Entity entity);
 
         struct Piece
         {
@@ -52,10 +55,11 @@ namespace DXEngine
         PhysicsShapePtr Make(const Plan& plan, const std::vector<DirectX::XMFLOAT3>& corners);
 
         // A box, sphere or capsule as it stands in the body's space: its middle there and its size, scale worked in.
-        struct Sized { DirectX::XMFLOAT3 centre, halfSize; float radius, height; };
+        struct Sized { DirectX::XMFLOAT3 centre, halfSize; float radius, height; int axis; };
         Sized SizedOf(const ColliderComponent& collider, const DirectX::XMFLOAT4X4& toBody);
 
-        // Puts a box, sphere or capsule round the entity's meshes. False (nothing changed) when it has none.
+        // Puts a box, sphere or capsule round the entity's meshes, a capsule upright as it stands now, whichever way the model was made
+        // (or along it, when it is clearly longer another way: a log). False (nothing changed) when it has none.
         bool Fit(Scene& scene, Entity entity, ColliderComponent& collider);
 
         // ---- terrain: one shape per tile of the height grid (Heightfield::kTile squares along each side). A tile with holes is made of the

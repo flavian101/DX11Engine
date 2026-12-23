@@ -28,7 +28,10 @@ namespace DXEngine
         std::vector<Entity> Without(Scene& scene, const std::vector<Entity>& in, const ModelOf& modelOf);
         // Gives them one: a rock its hull, an animated model a capsule round it, anything else its exact shape.
         size_t Add(Scene& scene, const std::vector<Entity>& in, const ModelOf& modelOf);
-        // Takes them from these entities and everything under them.
+        // Lets them fall and be pushed: a Rigid body for each object, and a Collider where it has none. An object that has one, that a Mover
+        // or a Rotator moves or that is part of one that falls is left alone.
+        size_t AddRigidBodies(Scene& scene, const std::vector<Entity>& in, const ModelOf& modelOf);
+        // Takes them from these entities and everything under them (and their Rigid bodies, which are nothing without).
         size_t Remove(Scene& scene, const std::vector<Entity>& in);
 
         // ---- in the editor

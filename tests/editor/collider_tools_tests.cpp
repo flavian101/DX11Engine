@@ -7,6 +7,10 @@
 #include "editor/EditorPrefs.h"
 #include "editor/SceneEditing.h"
 #include "physics/ColliderShapes.h"
+#include "physics/RigidBodies.h"
+#include "physics/PhysicsShape.h"
+#include "physics/RigidBodyComponent.h"
+#include "scene/scatter/ScatterComponent.h"
 #include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -100,6 +104,14 @@ static void TestHandleSums()
     CHECK(Near(ColliderHandles::Drag(pill, world, 2, -50.0f, false).height * 3.0f, 1.0f));      // no lower than it is wide
     CHECK(Near(ColliderHandles::Drag(pill, world, 0, 0.1f, false).radius, 0.3f));
     CHECK(Near(ColliderHandles::Drag(pill, world, 0, 2.0f, false).height * 3.0f, 5.0f));        // wider than high: it grows with it
+
+    pill.axis = 2;                                                                 // lying along its z
+    XMFLOAT3 further;
+    pill.height = 9.0f;                                                            // (longer than wide whatever the scale)
+    const auto far4 = ColliderHandles::HandlesOf(pill, world), pulled4 = ColliderHandles::HandlesOf(ColliderHandles::Drag(pill, world, 4, 0.6f, false), world);
+    XMStoreFloat3(&further, XMVectorMultiplyAdd(XMLoadFloat3(&far4[4].outward), XMVectorReplicate(0.6f), XMLoadFloat3(&far4[4].at)));
+    CHECK(Near(pulled4[4].at, further) && Near(pulled4[5].at, far4[5].at));
+    CHECK(ColliderHandles::Drag(pill, world, 2, 0.1f, false).radius > pill.radius && ColliderHandles::Drag(pill, world, 2, 0.1f, false).height == pill.height);
 
     float along = 0.0f;
     CHECK(ColliderHandles::Along({ 0, 0, 0 }, { 1, 0, 0 }, { 3, 5, 0 }, { 0, -1, 0 }, along) && Near(along, 3.0f));
@@ -305,6 +317,83 @@ static void TestTriggers()
     CHECK(prefs.triggerIcons);
 }
 
+// "Let the selection fall": a Rigid body for each object, one for a whole model, none for what is moved or falls already
+static void TestLetThemFall()
+{
+    Scene scene;
+    EditorSelection selection;
+    Entity folder = scene.CreateEntity("folder");
+    Entity a = Thing(scene, "a", Cube(), folder), piece = Thing(scene, "piece", Cube(), a), b = Thing(scene, "b", Cube(), folder), fan = Thing(scene, "fan", Cube(), folder);
+    b.Add<ColliderComponent>().shape = ColliderShape::Sphere;
+    fan.Add<RotatorComponent>();
+    CHECK(ColliderTools::AddRigidBodies(scene, { folder, a }, {}) == 2);
+    CHECK(a.Has<RigidBodyComponent>() && a.Has<ColliderComponent>() && b.Has<RigidBodyComponent>() && b.Get<ColliderComponent>().shape == ColliderShape::Sphere);
+    CHECK(!piece.Has<RigidBodyComponent>() && !fan.Has<RigidBodyComponent>() && !folder.Has<RigidBodyComponent>());
+    CHECK(ColliderTools::AddRigidBodies(scene, { folder }, {}) == 0 && ColliderTools::AddRigidBodies(scene, { piece }, {}) == 0);
+    // drawn as things that move; exact triangles as the hull they fall with
+    TransformSystem::Update(scene);
+    selection.Set(b);
+    const std::vector<DrawnLines> lines = CollisionView::Collect(scene, selection, false);
+    CHECK(!lines.empty() && lines[0].colour.z > lines[0].colour.y);
+    CHECK(ColliderTools::Remove(scene, { folder }) == 3 && !a.Has<RigidBodyComponent>());
+}
+
+// What the view draws of a capsule that lies along another axis, and of a model rough all over: whole, where the thing is, not loose scraps
+static void TestLinesStandWhereItIs()
+{
+    Scene scene;
+    EditorSelection selection;
+    Entity pill = Thing(scene, "pill", Cube());
+    pill.Get<TransformComponent>().position = { 5, 0, 0 };
+    ColliderComponent c;
+    c.shape = ColliderShape::Capsule; c.radius = 0.5f; c.height = 4.0f; c.axis = 2;
+    pill.Add<ColliderComponent>(c);
+    TransformSystem::Update(scene);
+    selection.Set(pill);
+    XMFLOAT3 lo{ 1e9f, 1e9f, 1e9f }, hi{ -1e9f, -1e9f, -1e9f };
+    const auto grow = [&](const std::vector<DrawnLines>& lines)
+    {
+        lo = { 1e9f, 1e9f, 1e9f }; hi = { -1e9f, -1e9f, -1e9f };
+        for (const DrawnLines& l : lines)
+            for (const XMFLOAT3& p : *l.points)
+            {
+                const XMVECTOR at = XMVector3TransformCoord(XMLoadFloat3(&p), XMLoadFloat4x4(&l.world));
+                XMStoreFloat3(&lo, XMVectorMin(XMLoadFloat3(&lo), at)); XMStoreFloat3(&hi, XMVectorMax(XMLoadFloat3(&hi), at));
+            }
+    };
+    grow(CollisionView::Collect(scene, selection, false));
+    CHECK(Near(lo, { 4.5f, -0.5f, -2 }) && Near(hi, { 5.5f, 0.5f, 2 }));
+
+    // 80 000 triangles of noise
+    std::vector<XMFLOAT3> corners;
+    const auto at = [](int x, int z) { const float n = std::sin(x * 12.9898f + z * 78.233f) * 43758.5453f; return XMFLOAT3{ x * 0.05f, (n - std::floor(n)) * 0.2f, z * 0.05f }; };
+    for (int z = 0; z < 200; ++z)
+        for (int x = 0; x < 200; ++x)
+            for (const auto& p : { at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1) }) corners.push_back(p);
+    const std::vector<XMFLOAT3> lines = PhysicsShapes::Lines(*PhysicsShapes::Triangles(corners));
+    std::map<std::tuple<float, float, float>, int> ends;
+    lo = { 1e9f, 1e9f, 1e9f }; hi = { -1e9f, -1e9f, -1e9f };
+    for (const XMFLOAT3& p : lines)
+    {
+        ++ends[{ p.x, p.y, p.z }];
+        XMStoreFloat3(&lo, XMVectorMin(XMLoadFloat3(&lo), XMLoadFloat3(&p))); XMStoreFloat3(&hi, XMVectorMax(XMLoadFloat3(&hi), XMLoadFloat3(&p)));
+    }
+    CHECK(lines.size() > 1000 && lines.size() < 40000 && std::fabs(hi.x - 10.0f) < 0.3f && std::fabs(hi.z - 10.0f) < 0.3f && lo.x < 0.3f && lo.z < 0.3f);
+    CHECK(std::all_of(ends.begin(), ends.end(), [](const auto& e) { return e.second > 1; }));                     // every line goes on somewhere
+}
+
+// A Scatter has nothing of its own that could fall
+static void TestAScatterStandsStill()
+{
+    Scene scene;
+    Entity scatter = scene.CreateEntity("Foliage");
+    scatter.Add<ScatterComponent>();
+    scatter.Add<ColliderComponent>().shape = ColliderShape::Box;
+    CHECK(ColliderTools::AddRigidBodies(scene, { scatter }, {}) == 0 && !scatter.Has<RigidBodyComponent>());
+    scatter.Add<RigidBodyComponent>();
+    CHECK(!RigidBodies::Falls(scene, scatter));
+}
+
 static void TestManyAtOnce()
 {
     Scene scene;
@@ -396,6 +485,9 @@ int main()
         { "the sums of the drag handles",      TestHandleSums },
         { "what the collision view draws",     TestWhatIsDrawn },
         { "scattered things near the camera",  TestScatteredThings },
+        { "lines stand where it is",           TestLinesStandWhereItIs },
+        { "a Scatter stands still",            TestAScatterStandsStill },
+        { "let them fall",                     TestLetThemFall },
         { "Triggers",                          TestTriggers },
         { "Colliders for many things at once", TestManyAtOnce },
     };

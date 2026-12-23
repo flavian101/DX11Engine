@@ -3,6 +3,7 @@
 #include "scene/ComponentSerialization.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
+#include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include <cstdio>
@@ -48,6 +49,7 @@ static void TestEveryEngineComponentIsRegistered()
     e.Add<RotatorComponent>();
     e.Add<MoverComponent>();
     e.Add<ColliderComponent>();
+    e.Add<RigidBodyComponent>();
     e.Add<TriggerComponent>();
     e.Add<SkyboxComponent>();
     e.Add<SkinnedMeshComponent>();

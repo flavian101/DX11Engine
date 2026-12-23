@@ -128,9 +128,10 @@ static void TestCharacterStandsOnTheGroundAndWalks()
     TransformComponent& t = player.Get<TransformComponent>();
     const CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
 
-    // falls from 20 m onto the ground (3 m at x = 0)
+    // falls from 20 m onto the ground (3 m at x = 0; its round foot touches the slope beside its middle, which leaves it a hair higher)
+    const float stands = 3.0f + c.radius * (std::sqrt(1.0f + 0.1f * 0.1f) - 1.0f);
     for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
-    CHECK(Near(t.position.y, 3.0f) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
+    CHECK(Near(t.position.y, stands) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
 
     // walks forward (+Z, it faces +Z) for one second at walking speed, staying on the ground
     PlayerInput forward; forward.moveZ = 1.0f;

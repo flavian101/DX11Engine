@@ -18,6 +18,8 @@ namespace DXEngine
 
     namespace
     {
+        int AxisOf(const ColliderComponent& c) { return std::min<int>(c.axis, 2); }       // of a capsule
+
         // The scale along each of the entity's axes, and the radius of a round shape in the world
         struct Scales
         {
@@ -28,7 +30,7 @@ namespace DXEngine
         {
             Scales out{};
             for (int i = 0; i < 3; ++i) out.s[i] = std::max(std::sqrt(world.m[i][0] * world.m[i][0] + world.m[i][1] * world.m[i][1] + world.m[i][2] * world.m[i][2]), 1e-6f);
-            out.round = c.shape == ColliderShape::Sphere ? std::max({ out.s[0], out.s[1], out.s[2] }) : std::max(out.s[0], out.s[2]);
+            out.round = c.shape == ColliderShape::Sphere ? std::max({ out.s[0], out.s[1], out.s[2] }) : std::max(out.s[(AxisOf(c) + 1) % 3], out.s[(AxisOf(c) + 2) % 3]);
             return out;
         }
 
@@ -37,7 +39,7 @@ namespace DXEngine
         {
             if (c.shape == ColliderShape::Box) return std::fabs((&c.size.x)[axis]) * k.s[axis] * 0.5f;
             const float radius = std::fabs(c.radius) * k.round;
-            return c.shape == ColliderShape::Capsule && axis == 1 ? std::max(std::fabs(c.height) * k.s[1] * 0.5f, radius) : radius;
+            return c.shape == ColliderShape::Capsule && axis == AxisOf(c) ? std::max(std::fabs(c.height) * k.s[axis] * 0.5f, radius) : radius;
         }
 
         constexpr float kSmallest = 0.01f;                    // metres from side to side
@@ -100,16 +102,16 @@ namespace DXEngine
         const Scales k = ScalesOf(start, world);
         const int axis = which / 2;
         const float reach = Reach(start, k, axis);
-        if (start.shape == ColliderShape::Sphere || (start.shape == ColliderShape::Capsule && axis != 1))
+        if (start.shape == ColliderShape::Sphere || (start.shape == ColliderShape::Capsule && axis != AxisOf(start)))
         {
             c.radius = std::max(reach + metres, kSmallest * 0.5f) / k.round;
             // a capsule is no lower than it is wide: made wider than that, it is the height that gives way
-            if (start.shape == ColliderShape::Capsule) c.height = std::max(std::fabs(c.height), 2.0f * c.radius * k.round / k.s[1]);
+            if (start.shape == ColliderShape::Capsule) c.height = std::max(std::fabs(c.height), 2.0f * c.radius * k.round / k.s[AxisOf(start)]);
             return c;
         }
         const float least = start.shape == ColliderShape::Capsule ? 2.0f * std::fabs(start.radius) * k.round : kSmallest;
         const float before = 2.0f * reach, after = std::max(before + metres * (bothSides ? 2.0f : 1.0f), least);
-        if (start.shape == ColliderShape::Capsule) c.height = after / k.s[1];
+        if (start.shape == ColliderShape::Capsule) c.height = after / k.s[axis];
         else (&c.size.x)[axis] = after / k.s[axis];
         if (!bothSides) (&c.offset.x)[axis] += (which % 2 == 0 ? 0.5f : -0.5f) * (after - before) / k.s[axis];       // the other face stays
         return c;

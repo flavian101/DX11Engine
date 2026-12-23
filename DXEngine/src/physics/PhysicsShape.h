@@ -21,7 +21,7 @@ namespace DXEngine
         PhysicsShapePtr Box(const DirectX::XMFLOAT3& halfSize, const DirectX::XMFLOAT3& centre = {});
         PhysicsShapePtr Sphere(float radius, const DirectX::XMFLOAT3& centre = {});
         // Upright; 'height' from end to end (one no higher than it is wide is a sphere).
-        PhysicsShapePtr Capsule(float radius, float height, const DirectX::XMFLOAT3& centre = {});
+        PhysicsShapePtr Capsule(float radius, float height, const DirectX::XMFLOAT3& centre = {}, int axis = 1);     // axis: 0 = along x, 1 = y, 2 = z
         // The tight wrapping of the points. Flat or too few points: null.
         PhysicsShapePtr Hull(const std::vector<DirectX::XMFLOAT3>& points);
         // Exactly these triangles, three corners each; only for what is not pushed about. The front of one is the side
@@ -34,6 +34,12 @@ namespace DXEngine
         // (MeshResource::CreateTerrainChunk), so what one stands on is what one sees.
         PhysicsShapePtr Ground(const std::vector<float>& heights, uint32_t columns, uint32_t rows, float spacingX, float spacingZ,
                                const DirectX::XMFLOAT3& corner);
+
+        // Several as one, each where 'position' and 'rotation' put it. Null without any.
+        struct Part { PhysicsShapePtr shape; DirectX::XMFLOAT3 position{ 0, 0, 0 }; DirectX::XMFLOAT4 rotation{ 0, 0, 0, 1 }; };
+        PhysicsShapePtr Together(const std::vector<Part>& parts);
+        // How far it reaches from the body's own place, at most (metres).
+        float Reach(const PhysicsShape& shape);
 
         // Whether the two overlap, where they stand. (Not for Triangles or Ground against each other.)
         bool Touch(const PhysicsShape& a, const DirectX::XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA,

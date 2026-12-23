@@ -2,6 +2,7 @@
 #include "assets/model/ModelAsset.h"
 #include "particles/ParticleDemoEffects.h"
 #include "physics/ColliderComponent.h"
+#include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
@@ -1529,13 +1530,21 @@ static void TestCameraAndGameplayRoundTrip()
     lift.Add<MoverComponent>(m);
     ColliderComponent solid;
     solid.shape = ColliderShape::Capsule; solid.offset = { 0.0f, 1.5f, 0.25f }; solid.size = { 1.0f, 2.0f, 3.0f };
-    solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f;
+    solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f; solid.axis = 2;
     lift.Add<ColliderComponent>(solid);
     Entity area = scene.CreateEntity("Area");
     TriggerComponent near_;
     near_.shape = ColliderShape::Capsule; near_.offset = { 0.5f, 2.0f, -1.0f }; near_.size = { 3.0f, 4.0f, 5.0f }; near_.radius = 1.25f; near_.height = 6.5f;
     near_.runtime.inside.push_back(player.Id());                          // runtime: never saved
     area.Add<TriggerComponent>(near_);
+    Entity plate = scene.CreateEntity("Plate");
+    TriggerComponent holds;
+    holds.characters = false; holds.things = true;
+    plate.Add<TriggerComponent>(holds);
+    RigidBodyComponent falls;
+    falls.mass = 12.5f; falls.gravity = 0.5f; falls.damping = 0.25f; falls.turnDamping = 0.75f; falls.lockX = falls.lockZ = falls.lockTurnY = falls.fast = true;
+    falls.runtime.push = { 1, 2, 3 };                                    // runtime: never saved
+    plate.Add<RigidBodyComponent>(falls);
     Entity door = scene.CreateEntity("Door");
     MoverComponent waits; waits.trigger = scene.GetUuid(area); waits.stay = 2.5f;
     door.Add<MoverComponent>(waits);
@@ -1582,9 +1591,14 @@ static void TestCameraAndGameplayRoundTrip()
         CHECK(!bm.runtime.started && bm.runtime.time == 0.0f);
     }
     CHECK(l.Has<ColliderComponent>() && l.Get<ColliderComponent>() == solid);
+    CHECK(CountOf(saved.text, "\"axis\": \"z\"") == 1);
     CHECK(CountOf(saved.text, "\"trigger\": \"") == 1 && CountOf(saved.text, "\"stay\"") == 1);      // only of a Mover that waits
     Entity a = back.FindByName("Area"), d = back.FindByName("Door");
     CHECK(a.Has<TriggerComponent>() && a.Get<TriggerComponent>().AsCollider() == near_.AsCollider() && a.Get<TriggerComponent>().runtime.inside.empty());
+    Entity held = back.FindByName("Plate");
+    CHECK(!a.Get<TriggerComponent>().things && a.Get<TriggerComponent>().characters && held.Get<TriggerComponent>().things && !held.Get<TriggerComponent>().characters);
+    CHECK(CountOf(saved.text, "\"things\"") == 1);                          // only of one that notices something else
+    CHECK(held.Has<RigidBodyComponent>() && held.Get<RigidBodyComponent>().SameSettings(falls) && held.Get<RigidBodyComponent>().runtime.push.x == 0.0f);
     CHECK(d.Has<MoverComponent>() && d.Get<MoverComponent>().trigger == back.GetUuid(a) && d.Get<MoverComponent>().stay == 2.5f);
 
     // saved again: the same text (nothing is lost or added on the way)
@@ -1599,12 +1613,12 @@ static void TestCameraAndGameplayLoadRepairs()
         { "id": "0000000000000002", "name": "Walker", "character": { "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
         { "id": "0000000000000003", "name": "Spin", "rotator": { "axis": [1, 2], "degreesPerSecond": 30 } },
         { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1, "trigger": "nonsense!", "stay": -4 }, "collider": { "shape": "blob", "size": 3, "bounce": 7 },
-          "trigger": { "shape": "hull", "size": 1, "radius": -2 } }
+          "trigger": { "shape": "hull", "size": 1, "radius": -2 }, "rigidBody": { "mass": -3, "gravity": "much", "lock": "y?" } }
     ] })";
     Scene scene;
     const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
     CHECK(loaded.ok);
-    CHECK(loaded.warnings.size() >= 13);
+    CHECK(loaded.warnings.size() >= 15);
     const CameraComponent& c = scene.FindByName("Cam").Get<CameraComponent>();
     CHECK(c.fieldOfView == 170.0f && c.nearPlane == CameraComponent{}.nearPlane && c.farPlane > c.nearPlane && !c.primary);
     const CharacterControllerComponent& w = scene.FindByName("Walker").Get<CharacterControllerComponent>();
@@ -1614,6 +1628,8 @@ static void TestCameraAndGameplayLoadRepairs()
     const MoverComponent& m = scene.FindByName("Door").Get<MoverComponent>();
     CHECK(m.offset.y == MoverComponent{}.offset.y && m.duration == 0.0f && !m.trigger && m.stay == 0.0f);
     const TriggerComponent& area = scene.FindByName("Door").Get<TriggerComponent>();
+    const RigidBodyComponent& body = scene.FindByName("Door").Get<RigidBodyComponent>();
+    CHECK(body.mass == 0.0f && body.gravity == 1.0f && body.lockY && !body.lockX && !body.fast);
     CHECK(area.shape == ColliderShape::Box && area.size.x == 2.0f && area.radius == 0.0f);
     const ColliderComponent& s = scene.FindByName("Door").Get<ColliderComponent>();
     CHECK(s.shape == ColliderShape::Automatic && s.size.x == 1.0f && s.bounce == 1.0f);

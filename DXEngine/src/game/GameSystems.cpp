@@ -101,7 +101,7 @@ namespace DXEngine
                 explicit PhysicsSystem(std::shared_ptr<ScenePhysics> physics) : m_Physics(std::move(physics)) {}
                 // Only for a scene that has something to use it (now, or later in the game)
                 void OnStart(Scene& scene) override { if (ScenePhysics::Needed(scene)) m_Physics->Begin(scene); }
-                void OnUpdate(Scene& scene, float) override { if (m_Physics->Running() || ScenePhysics::Needed(scene)) m_Physics->Update(scene); }
+                void OnUpdate(Scene& scene, float dt) override { if (m_Physics->Running() || ScenePhysics::Needed(scene)) m_Physics->Update(scene, dt); }
                 void OnStop(Scene&) override { m_Physics->End(); }
 
             private:
@@ -312,7 +312,7 @@ namespace DXEngine
             move.jumpSpeed = in.jump ? (std::max)(c->jumpSpeed, 0.0f) : 0.0f;
             move.gravity = (std::max)(c->gravity, 0.0f);
             const XMFLOAT3 feet{ t->position.x, t->position.y + rt.stepLag, t->position.z };
-            const CharacterState now = physics.MoveCharacter(character, { c->radius, c->height, c->stepHeight, c->maxSlope }, feet, move, dt);
+            const CharacterState now = physics.MoveCharacter(character, { c->radius, c->height, c->stepHeight, c->maxSlope, c->strength }, feet, move, dt);
             rt.verticalSpeed = now.verticalSpeed;
             rt.grounded = now.grounded;
             // a step puts the feet up at once; what one sees glides after them

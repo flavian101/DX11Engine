@@ -44,6 +44,7 @@ namespace DXEngine
                     PropertyGrid::Float("Radius", c.radius, 0.005f, 0.05f, 10.0f, "%.2f m", "Of the body that bumps into things");
                     PropertyGrid::Float("Step height", c.stepHeight, 0.01f, 0.0f, 10.0f, "%.2f m", "A step no higher is walked up");
                     PropertyGrid::Slider("Steepest slope", c.maxSlope, 0.0f, 89.0f, "%.0f deg");
+                    PropertyGrid::Float("Strength", c.strength, 5.0f, 0.0f, 1000000.0f, "%.0f N", "How hard it pushes what has a Rigid Body: 500 moves a crate of about 100 kg");
                     PropertyGrid::End();
                 }
                 if (ctx.scene && !GameSystems::LookPivot(*ctx.scene, e).IsValid())

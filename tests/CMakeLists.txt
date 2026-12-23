@@ -59,6 +59,9 @@ endfunction()
 
 # ---- no GPU, no window --------------------------------------------------------------------------------------------------
 dx_add_test(physics/physics_world_tests)        # solid bodies: rays, the ground as it is drawn, characters on steps, slopes, lifts and over borders
+dx_add_test(physics/falling_tests)              # what falls and is pushed: any frame rate, stacks, rolling, lifts, a character that pushes
+dx_add_test(physics/rigid_body_tests)           # entities that fall: under parents, of several parts, on lifts, on plates, down a hill
+dx_add_test(physics/drop_to_rest_tests)         # things of a scene fall, tumble and stay where they come to rest
 dx_add_test(physics/scene_physics_tests)        # what is solid in a scene: Colliders, terrain and its holes, a staircase of stones, a cave, lifts
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them

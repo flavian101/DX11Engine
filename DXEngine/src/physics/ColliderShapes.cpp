@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ColliderShapes.h"
 #include "core/Log.h"
+#include "physics/RigidBodies.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshBvh.h"
 #include "resources/mesh/MeshResource.h"
@@ -19,13 +20,6 @@ namespace DXEngine
     {
         namespace
         {
-            bool HasSolidMesh(Entity e)
-            {
-                const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>();
-                return r && r->mesh && r->mesh->GetResource() && !e.Has<TerrainComponent>() && !e.Has<SkyboxComponent>()
-                    && !e.Has<WaterComponent>() && !e.Has<RiverComponent>() && !e.Has<LakeComponent>() && !e.Has<SeaComponent>();
-            }
-
             void Gather(Scene& scene, Entity e, const XMMATRIX& fromWorld, std::vector<Piece>& pieces)
             {
                 const TransformComponent* t = e.TryGet<TransformComponent>();
@@ -83,6 +77,13 @@ namespace DXEngine
             }
         }
 
+        bool HasSolidMesh(Entity e)
+        {
+            const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>();
+            return r && r->mesh && r->mesh->GetResource() && !e.Has<TerrainComponent>() && !e.Has<SkyboxComponent>()
+                && !e.Has<WaterComponent>() && !e.Has<RiverComponent>() && !e.Has<LakeComponent>() && !e.Has<SeaComponent>();
+        }
+
         bool PoseOf(const XMFLOAT4X4& world, Pose& pose)
         {
             const XMMATRIX w = XMLoadFloat4x4(&world);
@@ -99,8 +100,9 @@ namespace DXEngine
 
         ColliderShape Resolve(Entity entity, ColliderShape shape)
         {
-            if (shape != ColliderShape::Automatic) return shape;
-            return entity.Has<RockComponent>() ? ColliderShape::Hull : ColliderShape::Triangles;
+            if (shape != ColliderShape::Automatic && shape != ColliderShape::Triangles) return shape;
+            if (shape == ColliderShape::Automatic && entity.Has<RockComponent>()) return ColliderShape::Hull;
+            return RigidBodies::Over(*entity.GetScene(), entity).IsValid() ? ColliderShape::Hull : ColliderShape::Triangles;
         }
 
         std::vector<Piece> PiecesOf(Scene& scene, Entity entity)
@@ -135,7 +137,7 @@ namespace DXEngine
                 for (const Piece& piece : pieces) { Put(key, piece.mesh.get()); Put(key, piece.mesh->GetDataVersion()); PutRounded(key, piece.to); }
                 return key;
             }
-            Put(key, collider.offset); Put(key, collider.size); Put(key, collider.radius); Put(key, collider.height);
+            Put(key, collider.offset); Put(key, collider.size); Put(key, collider.radius); Put(key, collider.height); Put(key, collider.axis);
             PutRounded(key, toBody);
             return key;
         }
@@ -149,8 +151,10 @@ namespace DXEngine
             Sized s;
             XMStoreFloat3(&s.centre, XMVector3TransformCoord(XMLoadFloat3(&c.offset), toBody));
             s.halfSize = { c.size.x * sx * 0.5f, c.size.y * sy * 0.5f, c.size.z * sz * 0.5f };
-            s.radius = c.radius * (c.shape == ColliderShape::Sphere ? std::max({ sx, sy, sz }) : std::max(sx, sz));
-            s.height = c.height * sy;
+            s.axis = std::min<int>(c.axis, 2);
+            const float along[3] = { sx, sy, sz };
+            s.radius = c.radius * (c.shape == ColliderShape::Sphere ? std::max({ sx, sy, sz }) : std::max(along[(s.axis + 1) % 3], along[(s.axis + 2) % 3]));
+            s.height = c.height * along[s.axis];
             return s;
         }
 
@@ -162,7 +166,7 @@ namespace DXEngine
             {
             case ColliderShape::Box:     return PhysicsShapes::Box(sized.halfSize, sized.centre);
             case ColliderShape::Sphere:  return PhysicsShapes::Sphere(sized.radius, sized.centre);
-            case ColliderShape::Capsule: return PhysicsShapes::Capsule(sized.radius, sized.height, sized.centre);
+            case ColliderShape::Capsule: return PhysicsShapes::Capsule(sized.radius, sized.height, sized.centre, sized.axis);
             default: break;
             }
             if (corners.empty()) return nullptr;
@@ -180,9 +184,26 @@ namespace DXEngine
             if (!BoxAround(CornersOf(PiecesOf(scene, entity)), lowest, highest)) return false;
             collider.offset = { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f };
             collider.size = { highest.x - lowest.x, highest.y - lowest.y, highest.z - lowest.z };
-            collider.height = collider.size.y;
+            const XMMATRIX world = entity.Get<TransformComponent>().World();
+            const float* size = &collider.size.x;
+            float metres[3], upright[3];
+            int up = 1, longest = 1;
+            for (int i = 0; i < 3; ++i)
+            {
+                const float scale = XMVectorGetX(XMVector3Length(world.r[i]));
+                metres[i] = size[i] * scale;
+                upright[i] = std::fabs(XMVectorGetY(world.r[i])) / std::max(scale, 1e-12f);
+            }
+            for (const int i : { 0, 2 })
+            {
+                if (upright[i] > upright[up] + 1e-3f) up = i;
+                if (metres[i] > metres[longest]) longest = i;
+            }
+            const int axis = metres[longest] > metres[up] * 1.5f ? longest : up;
+            collider.axis = static_cast<uint8_t>(axis);
+            collider.height = size[axis];
             collider.radius = collider.shape == ColliderShape::Sphere ? std::max({ collider.size.x, collider.size.y, collider.size.z }) * 0.5f
-                                                                      : std::max(collider.size.x, collider.size.z) * 0.5f;
+                                                                      : std::max(size[(axis + 1) % 3], size[(axis + 2) % 3]) * 0.5f;
             return true;
         }
 

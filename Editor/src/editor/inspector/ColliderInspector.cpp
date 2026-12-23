@@ -2,6 +2,8 @@
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/PropertyGrid.h"
 #include "physics/ColliderShapes.h"
+#include "physics/RigidBodies.h"
+#include "scene/scatter/ScatterComponent.h"
 
 #include "imgui.h"
 
@@ -10,6 +12,8 @@ namespace DXEngine
     namespace
     {
         constexpr const char* kShapes[] = { "Automatic", "Box", "Sphere", "Capsule", "Hull", "Triangles" };      // as ColliderShape
+
+        constexpr const char* kAxes[] = { "Its X", "Its Y", "Its Z" };                                           // as ColliderComponent::axis
 
         bool HasASize(ColliderShape s) { return s == ColliderShape::Box || s == ColliderShape::Sphere || s == ColliderShape::Capsule; }
 
@@ -21,10 +25,10 @@ namespace DXEngine
             ComponentCategory Category() const override { return ComponentCategory::Physics; }
             bool Removable(Entity) const override { return true; }
             void Remove(EditorContext&, Entity e) override { e.Remove<ColliderComponent>(); }
-            // A terrain is solid without one, and a character is its own capsule
+            // A terrain is solid without one, a character is its own capsule, and a Scatter's items say themselves what they are
             bool CanAdd(const EditorContext&, Entity e) const override
             {
-                return !e.Has<ColliderComponent>() && !e.Has<TerrainComponent>() && !e.Has<CharacterControllerComponent>();
+                return !e.Has<ColliderComponent>() && !e.Has<TerrainComponent>() && !e.Has<CharacterControllerComponent>() && !e.Has<ScatterComponent>();
             }
             bool AddMenu(EditorContext& ctx, Entity e) override
             {
@@ -52,11 +56,14 @@ namespace DXEngine
                 if (c.shape == ColliderShape::Box) PropertyGrid::Vec3("Size", c.size, 0.02f, { 1.0f, 1.0f, 1.0f });
                 if (c.shape == ColliderShape::Sphere || c.shape == ColliderShape::Capsule) PropertyGrid::Float("Radius", c.radius, 0.01f, 0.0f, 10000.0f, "%.2f m");
                 if (c.shape == ColliderShape::Capsule) PropertyGrid::Float("Height", c.height, 0.02f, 0.0f, 10000.0f, "%.2f m", "From end to end");
+                if (int axis = c.axis; c.shape == ColliderShape::Capsule && PropertyGrid::Combo("Along", axis, kAxes, IM_ARRAYSIZE(kAxes))) { c.axis = static_cast<uint8_t>(axis); ctx.MarkEdited(); }
                 PropertyGrid::Float("Friction", c.friction, 0.01f, 0.0f, 10.0f, "%.2f", "0 is ice");
                 PropertyGrid::Float("Bounce", c.bounce, 0.01f, 0.0f, 1.0f, "%.2f", "0 is none, 1 is all of it");
                 PropertyGrid::End();
 
                 if (!ctx.scene) return;
+                if (e.Has<ScatterComponent>())
+                    PropertyGrid::Note("This is one shape where the Scatter itself stands, not one for each thing it scatters. For those, remove this and set Solid of the item in the Scatter section.");
                 if (HasASize(c.shape))
                 {
                     const bool shaping = ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Collider);
@@ -69,6 +76,8 @@ namespace DXEngine
                 }
                 else if (ColliderShapes::PiecesOf(*ctx.scene, e).empty())
                     PropertyGrid::Note("No mesh here or under it: it is not solid. Pick a box, a sphere or a capsule.");
+                else if (c.shape == ColliderShape::Triangles && RigidBodies::Over(*ctx.scene, e).IsValid())
+                    PropertyGrid::Note("Exact triangles cannot fall (it has a Rigid Body): it is wrapped tightly instead, with hollows filled in.");
                 else if (ColliderShapes::Resolve(e, c.shape) == ColliderShape::Hull)
                     PropertyGrid::Note("Hull: wrapped tightly, with hollows filled in.");
                 else

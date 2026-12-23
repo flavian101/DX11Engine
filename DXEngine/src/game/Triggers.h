@@ -4,7 +4,8 @@
 // after the characters have moved: systems that come after it (a game's own) see this frame's entered and left, the ones before it
 // (a Mover) see them in the next. Either way each is seen in exactly one frame.
 //
-// It needs no physics world: the capsule of each character is held against the shape of each Trigger near it.
+// It needs no physics world: the capsule of each character is held against the shape of each Trigger near it. What falls is there only with one
+// (RigidBodyRuntime::shape).
 // ============================================================================
 #include "scene/Scene.h"
 #include "scene/Uuid.h"
