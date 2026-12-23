@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneExtraction.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterGenerator.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainGpu.h"
 #include "scene/terrain/TerrainLayerArrays.h"
@@ -531,103 +532,154 @@ namespace DXEngine
         std::stable_sort(out.highlighted.begin(), out.highlighted.end(),
                          [](const DrawItem& a, const DrawItem& b) { return a.highlight < b.highlight; });
 
-        // ---- foliage: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each type one
-        // instanced draw per part of its model (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles
+        // ---- foliage and scatters: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each model
+        // one instanced draw per part of it (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles
         // go near to far, so the tiles of one level are one run of instances (a level never comes back further away).
+        ForEachScattered(scene, [&](const Scattered& s)
+        {
+            const XMMATRIX world = XMLoadFloat4x4(&s.world);
+            m_TileScratch.clear();
+            for (const ScatteredTile& t : m_ScatteredScratch)
+            {
+                stats.objectsSubmitted += static_cast<uint32_t>(t.matrices->size());
+                const float distance = DistanceTo(t.box, camera.position);
+                if (distance > s.viewDistance || (m_Config.frustumCulling && frustum.Contains(t.box) == DISJOINT))
+                {
+                    stats.objectsCulled += static_cast<uint32_t>(t.matrices->size());
+                    continue;
+                }
+                const float lodDistance = m_Config.lodFrozen ? DistanceTo(t.box, m_Config.lodFrozenAt) : distance;
+                m_TileScratch.push_back({ t.matrices, lodDistance, 0 });
+            }
+            if (m_TileScratch.empty()) return;
+            std::sort(m_TileScratch.begin(), m_TileScratch.end(), [](const FoliageTile& a, const FoliageTile& b) { return a.distance < b.distance; });
+
+            const uint32_t first = static_cast<uint32_t>(out.instances.size());
+            for (FoliageTile& tile : m_TileScratch)
+            {
+                tile.start = static_cast<uint32_t>(out.instances.size()) - first;
+                for (const XMFLOAT4X4& local : *tile.matrices)
+                {
+                    InstanceGPU instance;
+                    XMStoreFloat4x4(&instance.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
+                    out.instances.push_back(instance);
+                }
+            }
+            const uint32_t count = static_cast<uint32_t>(out.instances.size()) - first;
+            const float nearest = m_TileScratch.front().distance;
+
+            for (const FoliagePart& part : s.model->parts)
+            {
+                const std::shared_ptr<Material>& material = s.MaterialOf(part);    // the type's own, else the model's
+                uint32_t from = first;
+                if (part.moved)                              // a part off the model's middle: matrices of its own
+                {
+                    from = static_cast<uint32_t>(out.instances.size());
+                    const XMMATRIX local = XMLoadFloat4x4(&part.local);
+                    for (uint32_t i = 0; i < count; ++i)
+                    {
+                        InstanceGPU instance;
+                        XMStoreFloat4x4(&instance.world, XMMatrixMultiply(local, XMLoadFloat4x4(&out.instances[first + i].world)));
+                        out.instances.push_back(instance);
+                    }
+                }
+
+                // the level of each tile (judged at the largest size the type grows to), then one draw per run of equal levels
+                m_TileLods.clear();
+                for (const FoliageTile& tile : m_TileScratch)
+                    m_TileLods.push_back(part.mesh && part.mesh->GetResource() ? SelectLod(*part.mesh->GetResource(), s.largest, tile.distance, camera, m_Config) : 0u);
+
+                for (size_t t = 0, n = m_TileScratch.size(); t < n;)
+                {
+                    size_t u = t + 1;
+                    while (u < n && m_TileLods[u] == m_TileLods[t]) ++u;
+                    const uint32_t start = m_TileScratch[t].start;
+                    const uint32_t end = u < n ? m_TileScratch[u].start : count;
+                    if (m_TileLods[t] > 0) stats.objectsCoarser += end - start;
+
+                    DrawItem item;
+                    item.mesh             = part.mesh;
+                    item.material         = LodColour(m_Config, m_TileLods[t], material);
+                    item.submeshIndex     = part.submesh;
+                    item.lod              = m_TileLods[t];
+                    item.firstInstance    = from + start;
+                    item.instanceCount    = end - start;
+                    item.distanceToCamera = t == 0 ? nearest : m_TileScratch[t].distance;
+                    item.receivesShadows  = s.receivesShadows;
+                    item.noDepthPrepass   = !m_Config.foliageDepthPrepass;
+                    (material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+                    t = u;
+                }
+            }
+        });
+    }
+
+    const std::shared_ptr<Material>& SceneExtraction::Scattered::MaterialOf(const FoliagePart& part) const
+    {
+        return own && part.slot < own->size() && (*own)[part.slot] ? (*own)[part.slot] : part.material;
+    }
+
+    // Every model scattered in the scene, wherever it comes from: a terrain's foliage type, or a variant of a Scatter's item on one surface.
+    // Its tiles are in m_ScatteredScratch while 'use' runs.
+    template<typename Use>
+    void SceneExtraction::ForEachScattered(Scene& scene, Use&& use) const
+    {
+        entt::registry& reg = scene.Registry();
         for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
         {
             if (!renderer.visible || renderer.mesh || IsHidden(entity)) continue;
             const FoliageCache* placed = PlacedFoliage(terrain, foliage);
             if (!placed) continue;
-            const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+            Scattered s;
+            s.world = transform.world;
             const float entityScale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13),
                                                  AxisLength(transform.world._21, transform.world._22, transform.world._23),
                                                  AxisLength(transform.world._31, transform.world._32, transform.world._33) });
             for (uint32_t type = 0; type < foliage.types.size(); ++type)
             {
                 const FoliageRule& rule = foliage.types[type].rule;
-                const FoliageModel* model = foliage.ModelOf(type);
-                if (!model) continue;
-                const std::vector<FoliagePart>& parts = model->parts;
-                const float reach = model->radius * rule.maxScale;
-
-                m_TileScratch.clear();
+                s.model = foliage.ModelOf(type);
+                if (!s.model) continue;
+                s.own = &foliage.types[type].materials;
+                s.largest = entityScale * rule.maxScale;
+                s.viewDistance = rule.viewDistance;
+                s.receivesShadows = renderer.receivesShadows;
+                s.castsShadows = renderer.castsShadows && rule.castsShadows;
+                m_ScatteredScratch.clear();
                 for (const auto& [key, cell] : placed->cells)
+                    if (type < cell.matrices.size() && !cell.matrices[type].empty())
+                        m_ScatteredScratch.push_back({ &cell.matrices[type], FoliageBox(key, cell, s.model->radius * rule.maxScale, transform.world) });
+                if (!m_ScatteredScratch.empty()) use(s);
+            }
+        }
+
+        for (auto [entity, scatter] : reg.view<ScatterComponent>().each())
+        {
+            if (IsHidden(entity)) continue;
+            for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
+            {
+                if (draw.item >= scatter.items.size() || (m_Hidden && m_Hidden->count(draw.surface) != 0)) continue;      // (what stands on a hidden thing is hidden)
+                const ScatterItem& item = scatter.items[draw.item];
+                Scattered s;
+                s.world = draw.world;
+                s.largest = item.maxScale;
+                s.viewDistance = item.viewDistance;
+                s.castsShadows = item.castsShadows;
+                for (size_t variant = 0; variant < item.variants.size(); ++variant)
                 {
-                    if (type >= cell.matrices.size()) continue;
-                    const std::vector<XMFLOAT4X4>& matrices = cell.matrices[type];
-                    if (matrices.empty()) continue;
-                    stats.objectsSubmitted += static_cast<uint32_t>(matrices.size());
-                    const DirectX::BoundingBox box = FoliageBox(key, cell, reach, transform.world);
-                    const float distance = DistanceTo(box, camera.position);
-                    if (distance > rule.viewDistance || (m_Config.frustumCulling && frustum.Contains(box) == DISJOINT))
+                    s.model = item.ModelOf(variant, scatter.runtime.shapes.get());
+                    if (!s.model) continue;
+                    const float reach = s.model->radius * item.maxScale;
+                    m_ScatteredScratch.clear();
+                    for (const std::shared_ptr<const ScatterTile>& tile : draw.patch->tiles)
                     {
-                        stats.objectsCulled += static_cast<uint32_t>(matrices.size());
-                        continue;
+                        if (!tile || variant >= tile->matrices.size() || tile->matrices[variant].empty()) continue;
+                        DirectX::BoundingBox box = tile->box;
+                        box.Extents = { box.Extents.x + reach, box.Extents.y + reach, box.Extents.z + reach };
+                        box.Transform(box, XMLoadFloat4x4(&draw.world));
+                        m_ScatteredScratch.push_back({ &tile->matrices[variant], box });
                     }
-                    const float lodDistance = m_Config.lodFrozen ? DistanceTo(box, m_Config.lodFrozenAt) : distance;
-                    m_TileScratch.push_back({ &matrices, lodDistance, 0 });
-                }
-                if (m_TileScratch.empty()) continue;
-                std::sort(m_TileScratch.begin(), m_TileScratch.end(), [](const FoliageTile& a, const FoliageTile& b) { return a.distance < b.distance; });
-
-                const uint32_t first = static_cast<uint32_t>(out.instances.size());
-                for (FoliageTile& tile : m_TileScratch)
-                {
-                    tile.start = static_cast<uint32_t>(out.instances.size()) - first;
-                    for (const XMFLOAT4X4& local : *tile.matrices)
-                    {
-                        InstanceGPU instance;
-                        XMStoreFloat4x4(&instance.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
-                        out.instances.push_back(instance);
-                    }
-                }
-                const uint32_t count = static_cast<uint32_t>(out.instances.size()) - first;
-                const float nearest = m_TileScratch.front().distance;
-
-                for (const FoliagePart& part : parts)
-                {
-                    const std::shared_ptr<Material>& material = foliage.MaterialOf(type, part);    // the type's own, else the model's
-                    uint32_t from = first;
-                    if (part.moved)                              // a part off the model's middle: matrices of its own
-                    {
-                        from = static_cast<uint32_t>(out.instances.size());
-                        const XMMATRIX local = XMLoadFloat4x4(&part.local);
-                        for (uint32_t i = 0; i < count; ++i)
-                        {
-                            InstanceGPU instance;
-                            XMStoreFloat4x4(&instance.world, XMMatrixMultiply(local, XMLoadFloat4x4(&out.instances[first + i].world)));
-                            out.instances.push_back(instance);
-                        }
-                    }
-
-                    // the level of each tile (judged at the largest size the type grows to), then one draw per run of equal levels
-                    m_TileLods.clear();
-                    for (const FoliageTile& tile : m_TileScratch)
-                        m_TileLods.push_back(part.mesh && part.mesh->GetResource()
-                            ? SelectLod(*part.mesh->GetResource(), entityScale * rule.maxScale, tile.distance, camera, m_Config) : 0u);
-
-                    for (size_t t = 0, n = m_TileScratch.size(); t < n;)
-                    {
-                        size_t u = t + 1;
-                        while (u < n && m_TileLods[u] == m_TileLods[t]) ++u;
-                        const uint32_t start = m_TileScratch[t].start;
-                        const uint32_t end = u < n ? m_TileScratch[u].start : count;
-                        if (m_TileLods[t] > 0) stats.objectsCoarser += end - start;
-
-                        DrawItem item;
-                        item.mesh             = part.mesh;
-                        item.material         = LodColour(m_Config, m_TileLods[t], material);
-                        item.submeshIndex     = part.submesh;
-                        item.lod              = m_TileLods[t];
-                        item.firstInstance    = from + start;
-                        item.instanceCount    = end - start;
-                        item.distanceToCamera = t == 0 ? nearest : m_TileScratch[t].distance;
-                        item.receivesShadows  = renderer.receivesShadows;
-                        item.noDepthPrepass   = !m_Config.foliageDepthPrepass;
-                        (material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
-                        t = u;
-                    }
+                    if (!m_ScatteredScratch.empty()) use(s);
                 }
             }
         }
@@ -726,68 +778,53 @@ namespace DXEngine
             }
         }
 
-        // foliage: one GROUP caster per tile, type and part (ShadowCaster::instances): the planner culls the tile as a whole against each
-        // shadow view and writes its matrices only for the views it reaches. (One caster per plant cost a sort and a test per view of
+        // foliage and scatters: one GROUP caster per tile, model and part (ShadowCaster::instances): the planner culls the tile as a whole against
+        // each shadow view and writes its matrices only for the views it reaches. (One caster per plant cost a sort and a test per view of
         // every plant: tens of milliseconds for a ground full of them.) Out to the distance the type is drawn at.
-        for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
+        ForEachScattered(scene, [&](const Scattered& s)
         {
-            if (!renderer.visible || !renderer.castsShadows || renderer.mesh || IsHidden(entity)) continue;
-            const FoliageCache* placed = PlacedFoliage(terrain, foliage);
-            if (!placed) continue;
-            const float entityScale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13),
-                                                 AxisLength(transform.world._21, transform.world._22, transform.world._23),
-                                                 AxisLength(transform.world._31, transform.world._32, transform.world._33) });
-            for (uint32_t type = 0; type < foliage.types.size(); ++type)
+            if (!s.castsShadows) return;
+            const std::vector<FoliagePart>& parts = s.model->parts;
+            for (const ScatteredTile& t : m_ScatteredScratch)
             {
-                const FoliageRule& rule = foliage.types[type].rule;
-                const FoliageModel* model = foliage.ModelOf(type);
-                if (!model) continue;
-                if (!rule.castsShadows) continue;
-                const std::vector<FoliagePart>& parts = model->parts;
-                const float radius = model->radius;
-                for (const auto& [key, cell] : placed->cells)
+                if (camera && DistanceTo(t.box, camera->position) > s.viewDistance) continue;
+                DirectX::BoundingSphere sphere;
+                DirectX::BoundingSphere::CreateFromBoundingBox(sphere, t.box);
+                // each part's level in this tile: one coarser than the tile is drawn with (see Extract)
+                m_TileLods.assign(parts.size(), 0u);
+                if (camera)
                 {
-                    if (type >= cell.matrices.size() || cell.matrices[type].empty()) continue;
-                    const DirectX::BoundingBox box = FoliageBox(key, cell, radius * rule.maxScale, transform.world);
-                    if (camera && DistanceTo(box, camera->position) > rule.viewDistance) continue;
-                    DirectX::BoundingSphere sphere;
-                    DirectX::BoundingSphere::CreateFromBoundingBox(sphere, box);
-                    // each part's level in this tile: one coarser than the tile is drawn with (see Extract)
-                    m_TileLods.assign(parts.size(), 0u);
-                    if (camera)
-                    {
-                        const float lodDistance = DistanceTo(box, LodEye(m_Config, *camera));
-                        for (size_t p = 0; p < parts.size(); ++p)
-                            if (parts[p].mesh && parts[p].mesh->GetResource())
-                            {
-                                const MeshResource& resource = *parts[p].mesh->GetResource();
-                                m_TileLods[p] = std::min(SelectLod(resource, entityScale * rule.maxScale, lodDistance, *camera, m_Config) + 1, resource.GetLodCount() - 1);
-                            }
-                    }
+                    const float lodDistance = DistanceTo(t.box, LodEye(m_Config, *camera));
                     for (size_t p = 0; p < parts.size(); ++p)
-                    {
-                        const FoliagePart& part = parts[p];
-                        CasterCandidate c;
-                        c.caster.mesh         = part.mesh.get();
-                        c.caster.material     = foliage.MaterialOf(type, part).get();
-                        c.caster.submeshIndex = part.submesh;
-                        c.caster.lod          = m_TileLods[p];
-                        c.caster.world        = transform.world;
-                        c.caster.boneMatrices = nullptr;
-                        c.caster.instances    = &cell.matrices[type];
-                        c.caster.partLocal    = part.local;
-                        c.caster.partMoved    = part.moved;
-                        // around the instance's own position: the plant's foot, or for a moved part the part (then anywhere within twice the radius)
-                        c.caster.instanceRadius = radius * rule.maxScale * entityScale * m_Config.boundsMargin * (part.moved ? 2.0f : 1.0f);
-                        c.sphere              = sphere;
-                        c.cull                = static_cast<int>(c.caster.material->GetCullMode());
-                        c.cutout              = c.caster.CutoutMaterial();
-                        c.order               = static_cast<uint32_t>(m_CasterScratch.size());
-                        m_CasterScratch.push_back(c);
-                    }
+                        if (parts[p].mesh && parts[p].mesh->GetResource())
+                        {
+                            const MeshResource& resource = *parts[p].mesh->GetResource();
+                            m_TileLods[p] = std::min(SelectLod(resource, s.largest, lodDistance, *camera, m_Config) + 1, resource.GetLodCount() - 1);
+                        }
+                }
+                for (size_t p = 0; p < parts.size(); ++p)
+                {
+                    const FoliagePart& part = parts[p];
+                    CasterCandidate c;
+                    c.caster.mesh         = part.mesh.get();
+                    c.caster.material     = s.MaterialOf(part).get();
+                    c.caster.submeshIndex = part.submesh;
+                    c.caster.lod          = m_TileLods[p];
+                    c.caster.world        = s.world;
+                    c.caster.boneMatrices = nullptr;
+                    c.caster.instances    = t.matrices;
+                    c.caster.partLocal    = part.local;
+                    c.caster.partMoved    = part.moved;
+                    // around the instance's own position: the plant's foot, or for a moved part the part (then anywhere within twice the radius)
+                    c.caster.instanceRadius = s.model->radius * s.largest * m_Config.boundsMargin * (part.moved ? 2.0f : 1.0f);
+                    c.sphere              = sphere;
+                    c.cull                = static_cast<int>(c.caster.material->GetCullMode());
+                    c.cutout              = c.caster.CutoutMaterial();
+                    c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                    m_CasterScratch.push_back(c);
                 }
             }
-        }
+        });
 
         // Sort by (mesh, submesh, cull mode, cut-out material): consecutive draws share vertex/index buffers AND pipeline, so the planner
         // can turn neighbours into instanced draws. `order` keeps the result deterministic.

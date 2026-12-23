@@ -13,6 +13,7 @@
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
 #include "scene/foliage/FoliageComponent.h"
+#include "scene/scatter/ScatterComponent.h"
 #include "scene/terrain/TerrainBlend.h"
 #include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainSettings.h"

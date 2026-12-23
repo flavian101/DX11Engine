@@ -1,0 +1,92 @@
+#pragma once
+// ============================================================================
+// Scatter rules: small parts that decide where an item of a Scatter may stand. Each kind of rule answers one question about a place, "how
+// likely is something here, 0 to 1?", and an item's rules are multiplied: put a Slope and a Water rule on an item and it stands on flat
+// ground above the water.
+//
+// A kind of rule is a ScatterRuleType: its key in files, its name and tooltip, its settings (ScatterRuleField: each one a number) and the
+// question as a plain function. Saving, loading, comparing and the Inspector's controls all come from the list of settings, so a new
+// kind of rule is one Register call (Built-in ones: ScatterRules.cpp).
+//
+// The questions are asked on worker threads: a rule reads the place it is given and nothing else.
+// ============================================================================
+#include <DirectXMath.h>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace DXEngine
+{
+    class Splatmap;
+    class WaterSheets;
+
+    // A place something may stand, as the rules see it.
+    struct ScatterPlace
+    {
+        DirectX::XMFLOAT3 position{};                    // world
+        DirectX::XMFLOAT3 normal{ 0.0f, 1.0f, 0.0f };    // of the surface, world, unit length
+        float slope = 0.0f;                              // degrees from flat (180: the underside of something)
+        bool onTerrain = false;
+        const Splatmap* paint = nullptr;                 // the terrain's texture layers (null: never painted, or no terrain) ...
+        uint32_t column = 0, row = 0;                    // ... and the sample nearest to the place
+        const WaterSheets* water = nullptr;              // null: no water near
+
+        // How much of a texture layer lies here, 0 to 1. On a terrain nobody painted, layer 0 is everywhere; away from terrain there are no
+        // layers, and every one of them counts as there (a rule about paint has nothing to say about a rock).
+        float LayerShare(uint32_t layer) const;
+    };
+
+    struct ScatterRuleField
+    {
+        enum class Kind : uint8_t { Number, Check, Layer };       // Layer: the number of a texture layer
+        const char* key;                                 // in files
+        const char* label;
+        const char* tooltip;
+        Kind  kind = Kind::Number;
+        float start = 0.0f, lowest = 0.0f, highest = 1.0f;
+        float speed = 0.01f;                             // of a drag in the Inspector
+        const char* format = "%.2f";
+        int   onlyWith = -1;                             // the Check (its place in the list) this one belongs to: greyed out while that is off
+    };
+
+    struct ScatterRuleType
+    {
+        const char* key;                                 // in files ("slope")
+        const char* name;                                // for people ("Slope")
+        const char* tooltip;
+        std::vector<ScatterRuleField> fields;
+        // The question: 'v' has one number per field, inside its limits. 0 = never here, 1 = nothing against it.
+        float (*likely)(const float* v, const ScatterPlace& place) = nullptr;
+        bool readsPaint = false, readsWater = false;     // what has to be handed to it (and worked out again when that changes)
+    };
+
+    namespace ScatterRules
+    {
+        // Every kind there is, in the order the Inspector offers them.
+        std::vector<const ScatterRuleType*> All();
+        const ScatterRuleType* Find(std::string_view key);        // null when there is none
+        // Adds a kind (before scenes are loaded, on the main thread). The key must be new: false when it is not.
+        bool Register(ScatterRuleType type);
+    }
+
+    // One rule of one item: a kind and its settings.
+    struct ScatterRule
+    {
+        const ScatterRuleType* type = nullptr;
+        std::vector<float> values;                       // one per field of the type
+        bool on = true;
+
+        ScatterRule() = default;
+        explicit ScatterRule(const ScatterRuleType& t);           // with the kind's starting values
+        // A rule of the kind 'key' with some settings given: ScatterRule::Make("slope", { { "most", 30.0f } }).
+        struct Setting { const char* key; float value; };
+        static ScatterRule Make(std::string_view key, std::initializer_list<Setting> settings = {});
+
+        float Get(std::string_view field, float fallback = 0.0f) const;
+        bool Set(std::string_view field, float value);            // false when the kind has no such field
+        void Sanitize();
+        float Likely(const ScatterPlace& place) const { return type && on ? type->likely(values.data(), place) : 1.0f; }
+        bool operator==(const ScatterRule&) const = default;
+    };
+}

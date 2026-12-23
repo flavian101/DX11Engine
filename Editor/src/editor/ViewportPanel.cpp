@@ -538,6 +538,22 @@ namespace DXEngine
                 line({ topMid.x + edge.x, topMid.y + edge.y, topMid.z + edge.z }, up, color, 1.5f);
                 line({ topMid.x - edge.x, topMid.y - edge.y, topMid.z - edge.z }, up, color, 1.5f);
             }
+            if (const ScatterComponent* scatter = e.TryGet<ScatterComponent>(); scatter && scatter->useArea)
+            {
+                // the rectangle it scatters in, laid on the ground
+                const XMMATRIX world = e.Get<TransformComponent>().World();
+                const float x = scatter->area.x * 0.5f, z = scatter->area.y * 0.5f;
+                const XMFLOAT3 corners[4] = { { -x, 0, -z }, { x, 0, -z }, { x, 0, z }, { -x, 0, z } };
+                const auto at = [&](int side, int step)
+                {
+                    XMFLOAT3 p;
+                    XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorLerp(XMLoadFloat3(&corners[side]), XMLoadFloat3(&corners[(side + 1) % 4]), step / 24.0f), world));
+                    TerrainQuery::HeightAt(*ctx.scene, p.x, p.z, p.y);
+                    return p;
+                };
+                for (int side = 0; side < 4; ++side)
+                    for (int i = 0; i < 24; ++i) line(at(side, i), at(side, i + 1), outline, 1.5f);
+            }
             const EntityBounds bounds = ComputeEntityBounds(e);
             if (bounds.hasBox)
             {

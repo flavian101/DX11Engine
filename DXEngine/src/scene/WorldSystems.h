@@ -34,6 +34,7 @@ namespace DXEngine
     //   FoliageSystem   the rocks and plants placed on the ground
     //   WaterBodies     the meshes of seas, lakes and rivers, built from the ground
     //   RockSystem      the meshes of rocks, built from their settings and sculpting
+    //   ScatterSystem   what the Scatters place on all of those, by their rules (on worker threads: it follows a moment later)
     //
     // Settle() is the part that changes the scene's DATA rather than what is derived from it: rivers dig their beds for the course they have
     // now. The editor calls it just before it records an undo step, so a river edit and its digging are one step.

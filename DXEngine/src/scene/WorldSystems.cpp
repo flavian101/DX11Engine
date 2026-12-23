@@ -6,6 +6,7 @@
 #include "scene/Scene.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/Heightfield.h"
 #include <unordered_map>
 
@@ -65,6 +66,7 @@ namespace DXEngine
         FoliageSystem::KeepBuilt(alive);
         RockSystem::KeepBuilt(alive);
         TerrainWater::KeepBuilt(alive);
+        ScatterSystem::KeepBuilt(alive);
     }
 
     void FoliageSystem::Update(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device)
@@ -118,6 +120,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Water"); rebuilt |= m_Water.Update(scene, device, m_Shaping); }
         { DX_CPU_SCOPE("Terrain layer arrays"); TerrainLayerArrays::Update(scene, device); }                    // the layers' images as the shader reads them (when they changed)
         { DX_CPU_SCOPE("Rocks"); rebuilt |= RockSystem::Update(scene, device); }                                // a rock whose shape, sculpt or look changed
+        { DX_CPU_SCOPE("Scatter"); ScatterSystem::Update(scene, m_FoliageShapes, device); }                     // on the ground, the water and the rocks as they are now
         return rebuilt;
     }
 

@@ -572,6 +572,20 @@ needs the one before it):
   four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
   button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
   `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
+* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phase 1 done): a `ScatterComponent` on any entity places
+  things by rules on the surfaces it names: terrains, rocks, models (an object stands for everything below it). *Create > Scatter* makes one over
+  what is selected, else over the first terrain. Its items (`ScatterItem`: variants with a chance each, spacing, density, size, turn, lean, sink)
+  each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water) is one `ScatterRules::Register` call, and saving and the
+  Inspector (`ScatterInspector.cpp`) come from its list of settings.
+  * *How.* `ScatterGenerator` finds places no closer than the spacing, each with an id made from the seed, the surface, the item and its cell; rules
+    only take places away, so thinning moves nothing. It works in 32 m tiles on workers (the loading bar says so) and takes over every tile whose
+    ground, paint, water and settings are the same as before, compared by content, so an undo makes nothing again. Things on a surface that is
+    moved go with it the same frame. Only the settings are saved. Foliage and scatters are drawn by one path (`SceneExtraction::ForEachScattered`).
+  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so. Single
+    things cannot be picked or edited yet (phase 2), and there is no brush (phase 3).
+  * *Measured* (`edit_benchmark`, Debug, a 513 x 513 terrain and 10 rocks, 3 items, 16600 things): made in 0.3 s on workers with one frame of 34 ms
+    as it starts (the rocks' triangles are read), a slider drag 2.8 ms a frame at worst, an undo 113 ms with it and 110 to 112 ms without.
+  * Tests: `scatter_tests`, `editor_ui_tests` (its section).
 * Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Foliage and Water are `IEditorMode`s held by `EditorModes`
   (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the
   gizmo shows, and draws its tools in the **Tools** window (which replaces the Terrain window). A mode bar sits in the top right of the

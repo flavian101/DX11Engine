@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "scene/water/WaterSheets.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainStitch.h"
 #include "scene/TransformSystem.h"
@@ -783,59 +784,23 @@ namespace DXEngine::TerrainEditing
         {
             using namespace DirectX;
             TransformSystem::Update(scene);
-            struct Sheet { float x0, z0, x1, z1, level; };
-            std::vector<Sheet> sheets;            // one a triangle of every water surface, as a rectangle
-            for (auto [id, renderer, transform] : scene.Registry().view<MeshRendererComponent, TransformComponent>().each())
-            {
-                if (!renderer.mesh || !renderer.mesh->GetResource() || renderer.materials.empty() || !renderer.materials[0]
-                    || renderer.materials[0]->GetShadingModel() != ShadingModel::Water) continue;
-                const MeshResource& resource = *renderer.mesh->GetResource();
-                const VertexData* vertices = resource.GetVertexData();
-                const IndexData* indices = resource.GetIndexData();
-                if (!vertices || !indices) continue;
-                const XMMATRIX world = XMLoadFloat4x4(&transform.world);
-                for (size_t i = 0; i + 2 < indices->GetIndexCount(); i += 3)
-                {
-                    Sheet sheet{};
-                    for (size_t corner = 0; corner < 3; ++corner)
-                    {
-                        const XMFLOAT3 local = vertices->GetAttribute<XMFLOAT3>(indices->GetIndex(i + corner), RHI::VertexAttributeType::Position);
-                        XMFLOAT3 p;
-                        XMStoreFloat3(&p, XMVector3TransformCoord(XMLoadFloat3(&local), world));
-                        if (corner == 0) sheet = { p.x, p.z, p.x, p.z, p.y };
-                        sheet = { std::min(sheet.x0, p.x), std::min(sheet.z0, p.z), std::max(sheet.x1, p.x), std::max(sheet.z1, p.z), std::max(sheet.level, p.y) };
-                    }
-                    sheets.push_back(sheet);
-                }
-            }
-            if (sheets.empty()) return nullptr;
-
-            // by place: a river or a sea is thousands of sheets, and a scatter asks about thousands of plants
             const XMFLOAT4X4 ground = terrain.Get<TransformComponent>().world;
             const Heightfield& field = *terrain.Get<TerrainComponent>().heightfield;
-            constexpr float kCell = 16.0f;
-            const float left = ground._41 - field.Width() * 0.5f, front = ground._43 - field.Depth() * 0.5f;
-            const int columns = static_cast<int>(field.Width() / kCell) + 1, rows = static_cast<int>(field.Depth() / kCell) + 1;
-            std::vector<std::vector<uint32_t>> cells(static_cast<size_t>(columns) * rows);
-            const auto cellOf = [](float offset, int count) { return std::clamp(static_cast<int>(std::floor(offset / kCell)), 0, count - 1); };
-            for (uint32_t i = 0; i < sheets.size(); ++i)
+            WaterSheets::Area area{ FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX };
+            for (int corner = 0; corner < 4; ++corner)
             {
-                const Sheet& s = sheets[i];
-                if (s.x1 < left || s.z1 < front || s.x0 > left + field.Width() || s.z0 > front + field.Depth()) continue;
-                for (int r = cellOf(s.z0 - front, rows); r <= cellOf(s.z1 - front, rows); ++r)
-                    for (int c = cellOf(s.x0 - left, columns); c <= cellOf(s.x1 - left, columns); ++c)
-                        cells[static_cast<size_t>(r) * columns + c].push_back(i);
+                XMFLOAT3 p;
+                XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet((corner & 1 ? 0.5f : -0.5f) * field.Width(), 0.0f, (corner & 2 ? 0.5f : -0.5f) * field.Depth(), 1.0f),
+                                                          XMLoadFloat4x4(&ground)));
+                area = { std::min(area.x0, p.x), std::min(area.z0, p.z), std::max(area.x1, p.x), std::max(area.z1, p.z) };
             }
-            return [sheets = std::move(sheets), cells = std::move(cells), ground, left, front, columns, rows, cellOf](float x, float y, float z)
+            std::shared_ptr<const WaterSheets> water = WaterSheets::Over(scene, area);
+            if (!water) return nullptr;
+            return [water = std::move(water), ground](float x, float y, float z)
             {
                 XMFLOAT3 p;
                 XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(x, y, z, 1.0f), XMLoadFloat4x4(&ground)));
-                const auto& here = cells[static_cast<size_t>(cellOf(p.z - front, rows)) * columns + cellOf(p.x - left, columns)];
-                return std::any_of(here.begin(), here.end(), [&](uint32_t i)
-                {
-                    const Sheet& s = sheets[i];
-                    return p.x >= s.x0 && p.x <= s.x1 && p.z >= s.z0 && p.z <= s.z1 && p.y < s.level;
-                });
+                return water->Under(p.x, p.y, p.z);
             };
         }
     }

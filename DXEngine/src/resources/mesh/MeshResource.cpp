@@ -4,6 +4,7 @@
 #include "MeshBvh.h"
 #include "core/BusyWork.h"
 #include "core/JobSystem.h"
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include "MeshOptimizer.h"
@@ -143,6 +144,13 @@ namespace DXEngine
         bool ready = false;
         std::shared_ptr<const MeshBvh> tree;
     };
+
+    void MeshResource::DropBvh()
+    {
+        static std::atomic<uint64_t> versions{ 0 };
+        m_Bvh.reset();
+        m_DataVersion = ++versions;
+    }
 
     std::shared_ptr<const MeshBvh> MeshResource::PrepareBvh() const
     {

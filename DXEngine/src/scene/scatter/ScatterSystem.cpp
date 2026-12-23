@@ -1,0 +1,411 @@
+#include "dxpch.h"
+#include "ScatterSystem.h"
+#include "ScatterGenerator.h"
+#include "core/BusyWork.h"
+#include "core/JobSystem.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
+#include "scene/Components.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/terrain/Heightfield.h"
+#include "scene/terrain/Splatmap.h"
+#include "scene/water/WaterSheets.h"
+#include <algorithm>
+#include <condition_variable>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace DXEngine
+{
+    using namespace DirectX;
+
+    struct ScatterJob
+    {
+        std::mutex mutex;
+        std::condition_variable ready;
+        std::shared_ptr<const ScatterResult> result;     // under 'mutex'; null while it is being worked out
+
+        std::shared_ptr<const ScatterResult> Take(bool wait)
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (wait) ready.wait(lock, [&] { return result != nullptr; });
+            return result;
+        }
+    };
+
+    // ---------------------------------------------------------------- the component
+    void ScatterItem::Sanitize()
+    {
+        const auto limit = [](float& v, float low, float high, float otherwise) { v = std::isfinite(v) ? std::clamp(v, low, high) : otherwise; };
+        limit(spacing, 0.1f, 1000.0f, 4.0f);
+        limit(density, 0.0f, 1.0f, 1.0f);
+        limit(minScale, 0.01f, 100.0f, 1.0f);
+        limit(maxScale, minScale, 100.0f, minScale);
+        limit(turn, 0.0f, 1.0f, 1.0f);
+        limit(lean, 0.0f, 1.0f, 0.0f);
+        limit(sink, -100.0f, 100.0f, 0.0f);
+        limit(viewDistance, 1.0f, 10000.0f, 300.0f);
+        if (on != On::Terrain && on != On::Models) on = On::Anything;
+        if (variants.empty()) variants.resize(1);
+        if (variants.size() > ScatterComponent::kMaxVariants) variants.resize(ScatterComponent::kMaxVariants);
+        for (ScatterVariant& v : variants)
+        {
+            if (!FoliageTypes::IsShape(v.shape)) v.shape = "bush";
+            limit(v.weight, 0.0f, 1000.0f, 1.0f);
+        }
+        std::erase_if(rules, [](const ScatterRule& r) { return !r.type; });
+        if (rules.size() > ScatterComponent::kMaxRules) rules.resize(ScatterComponent::kMaxRules);
+        for (ScatterRule& r : rules) r.Sanitize();
+    }
+
+    const FoliageModel* ScatterItem::ModelOf(size_t i, const FoliageModels* shapes) const
+    {
+        if (i >= variants.size()) return nullptr;
+        if (variants[i].loaded) return variants[i].loaded.get();
+        return shapes ? shapes->Shape(variants[i].shape) : nullptr;
+    }
+
+    ScatterItem* ScatterComponent::AddItem(ScatterItem item)
+    {
+        if (items.size() >= kMaxItems) return nullptr;
+        item.id = nextItem++;
+        item.Sanitize();
+        items.push_back(std::move(item));
+        return &items.back();
+    }
+
+    ScatterItem ScatterComponent::ItemOf(std::string_view shape)
+    {
+        const FoliageType type = FoliageTypes::Builtin(shape);
+        const FoliageRule& r = type.rule;
+        ScatterItem item;
+        item.name = type.name;
+        item.variants[0].shape = type.shape;
+        item.spacing = r.spacing;
+        item.minScale = r.minScale;
+        item.maxScale = r.maxScale;
+        item.lean = r.lean;
+        item.sink = type.shape == "rock" ? 0.08f : 0.0f;
+        item.viewDistance = r.viewDistance;
+        item.castsShadows = r.castsShadows;
+        item.rules.push_back(ScatterRule::Make("slope", { { "most", r.maxSlope } }));
+        if (!r.underWater) item.rules.push_back(ScatterRule::Make("water"));
+        return item;
+    }
+
+    void ScatterComponent::Sanitize()
+    {
+        area.x = std::isfinite(area.x) ? std::clamp(area.x, 0.1f, 100000.0f) : 40.0f;
+        area.y = std::isfinite(area.y) ? std::clamp(area.y, 0.1f, 100000.0f) : 40.0f;
+        if (items.size() > kMaxItems) items.resize(kMaxItems);
+        std::unordered_set<uint32_t> ids;
+        for (const ScatterItem& i : items) nextItem = std::max(nextItem, i.id + 1);
+        for (ScatterItem& i : items)
+        {
+            i.Sanitize();
+            if (i.id == 0 || !ids.insert(i.id).second) { i.id = nextItem++; ids.insert(i.id); }     // (a file edited by hand)
+        }
+    }
+
+    size_t ScatterComponent::Count() const { return runtime.placed ? runtime.placed->count : 0; }
+
+    size_t ScatterComponent::Count(uint32_t itemId) const
+    {
+        size_t n = 0;
+        if (runtime.placed) for (const ScatterPatch& p : runtime.placed->patches) if (p.item == itemId) n += p.count;
+        return n;
+    }
+
+    // ---------------------------------------------------------------- the system
+    namespace
+    {
+        struct Kept
+        {
+            std::unordered_map<Uuid, std::shared_ptr<const ScatterResult>> placed;
+            std::map<std::pair<std::string, std::string>, std::shared_ptr<const FoliageModel>> models;    // (file, shape)
+        };
+        // per scene (a snapshot is loaded into the same Scene object); main thread only
+        std::unordered_map<const Scene*, Kept>& AllKept()
+        {
+            static std::unordered_map<const Scene*, Kept> kept;
+            return kept;
+        }
+
+        void Collect(Scene& scene, Entity e, std::vector<Entity>& out, std::unordered_set<uint32_t>& seen)
+        {
+            if (ScatterSystem::IsSurface(e) && seen.insert(static_cast<uint32_t>(e.Id())).second) out.push_back(e);
+            for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) Collect(scene, c, out, seen);
+        }
+
+        bool SamePaint(const Splatmap& a, const Splatmap& b)
+        {
+            if (a.Columns() != b.Columns() || a.Rows() != b.Rows()) return false;
+            for (uint32_t r = 0; r < a.Rows(); r += Splatmap::kTile)
+                for (uint32_t c = 0; c < a.Columns(); c += Splatmap::kTile)
+                    if (!a.SharesTileWith(b, c, r)) return false;
+            return true;
+        }
+
+        // The Scatter as it is now, for the generator. What did not change since 'last' (may be null) is taken from it, so nothing big is
+        // copied for nothing; 'changed' says whether anything did.
+        ScatterInputs Gather(Scene& scene, Entity entity, const ScatterComponent& s, const ScatterInputs* last, bool& changed)
+        {
+            ScatterInputs in;
+            in.seed = s.seed;
+            in.useArea = s.useArea;
+            in.area = s.area;
+            XMStoreFloat4x4(&in.toArea, XMMatrixIdentity());
+            if (s.useArea)
+            {
+                XMVECTOR determinant;
+                const XMMATRIX inverse = XMMatrixInverse(&determinant, entity.Get<TransformComponent>().World());
+                if (std::fabs(XMVectorGetX(determinant)) > 1e-12f) XMStoreFloat4x4(&in.toArea, inverse);
+            }
+            for (const ScatterItem& item : s.items)
+                if (item.enabled)
+                {
+                    in.items.push_back(item);
+                    in.items.back().Sanitize();
+                    for (ScatterVariant& v : in.items.back().variants) v.loaded.reset();      // (not needed to place it: no GPU data on a worker)
+                }
+            changed = !last || last->seed != in.seed || last->useArea != in.useArea || last->items.size() != in.items.size()
+                || (in.useArea && (std::memcmp(&last->toArea, &in.toArea, sizeof in.toArea) != 0 || std::memcmp(&last->area, &in.area, sizeof in.area) != 0));
+            for (size_t i = 0; i < in.items.size() && !changed; ++i) changed = !ScatterGenerator::PlaceAlike(last->items[i], in.items[i]);
+
+            const bool paint = in.Asks(&ScatterRuleType::readsPaint);
+            std::vector<Entity> surfaces;
+            std::unordered_set<uint32_t> seen;
+            if (!in.items.empty())
+                for (const Uuid id : s.surfaces)
+                    if (Entity e = scene.FindByUuid(id)) Collect(scene, e, surfaces, seen);
+            for (Entity e : surfaces)
+            {
+                ScatterSurface now;
+                now.entity = scene.GetUuid(e);
+                const ScatterSurface* was = nullptr;
+                if (last) for (const ScatterSurface& o : last->surfaces) if (o.entity == now.entity) was = &o;
+
+                ScatterGenerator::Split(e.Get<TransformComponent>().world, now.rigid, now.stretch);
+                if (std::fabs(now.stretch._11 * now.stretch._22 * now.stretch._33) < 1e-12f) continue;     // flattened to nothing
+                if (was)
+                {
+                    // turning it changes the last digits of its stretch: that is not another size
+                    const float* a = &was->stretch._11;
+                    const float* b = &now.stretch._11;
+                    float largest = 0.0f, off = 0.0f;
+                    for (int i = 0; i < 9; ++i) { largest = std::max(largest, std::fabs(a[i])); off = std::max(off, std::fabs(a[i] - b[i])); }
+                    if (off <= largest * 1e-4f) now.stretch = was->stretch;
+                    changed |= std::memcmp(&was->stretch, &now.stretch, sizeof now.stretch) != 0 || std::memcmp(&was->rigid, &now.rigid, sizeof now.rigid) != 0;
+                }
+                else changed = true;
+
+                if (const TerrainComponent* t = e.TryGet<TerrainComponent>(); t && t->heightfield)
+                {
+                    const Heightfield& ground = *t->heightfield;
+                    if (was && was->ground && was->ground->Version() == ground.Version() && was->ground->Columns() == ground.Columns()
+                        && was->ground->Rows() == ground.Rows() && was->ground->Apron() == ground.Apron())
+                        now.ground = was->ground;
+                    else { now.ground = std::make_shared<const Heightfield>(ground); changed = true; }          // (shares its tiles)
+                    if (paint)
+                    {
+                        const Splatmap* splat = t->splat.get();
+                        if (was && was->ground && (splat ? was->paint && SamePaint(*was->paint, *splat) : !was->paint)) now.paint = was->paint;
+                        else { now.paint = splat ? std::make_shared<const Splatmap>(*splat) : nullptr; changed = true; }
+                    }
+                }
+                else
+                {
+                    const MeshResource& mesh = *e.Get<MeshRendererComponent>().mesh->GetResource();
+                    now.meshVersion = mesh.GetDataVersion();
+                    if (was && was->triangles && was->meshVersion == now.meshVersion) now.triangles = was->triangles;
+                    else
+                    {
+                        auto triangles = std::make_shared<const ScatterSurface::Triangles>(MeshBvh::Gather(mesh));
+                        // the same mesh made again (a cube, after an undo) has nothing new
+                        if (was && was->triangles && was->triangles->size() == triangles->size()
+                            && std::memcmp(was->triangles->data(), triangles->data(), triangles->size() * sizeof(MeshBvh::Triangle)) == 0)
+                            triangles = was->triangles;
+                        changed = true;                      // (if only the version is new, everything is taken over: at once)
+                        now.triangles = std::move(triangles);
+                    }
+                }
+                in.surfaces.push_back(std::move(now));
+            }
+            changed |= !last || last->surfaces.size() != in.surfaces.size();
+
+            if (!in.surfaces.empty() && in.Asks(&ScatterRuleType::readsWater))
+            {
+                in.waterStamp = WaterSheets::StampOf(scene);
+                if (in.waterStamp != 0)
+                {
+                    WaterSheets::Area area{ FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX };                             // over all the surfaces
+                    const auto include = [&](const DirectX::BoundingBox& own, const ScatterSurface& surface)
+                    {
+                        DirectX::BoundingBox box;
+                        own.Transform(box, XMLoadFloat3x3(&surface.stretch) * XMLoadFloat4x4(&surface.rigid));
+                        area = { std::min(area.x0, box.Center.x - box.Extents.x), std::min(area.z0, box.Center.z - box.Extents.z),
+                                 std::max(area.x1, box.Center.x + box.Extents.x), std::max(area.z1, box.Center.z + box.Extents.z) };
+                    };
+                    for (const ScatterSurface& surface : in.surfaces)
+                        if (surface.ground) include(DirectX::BoundingBox({ 0, 0, 0 }, { surface.ground->Width() * 0.5f, 0.0f, surface.ground->Depth() * 0.5f }), surface);
+                        else
+                        {
+                            const auto& box = scene.FindByUuid(surface.entity).Get<MeshRendererComponent>().mesh->GetBoundingBox();
+                            include(DirectX::BoundingBox({ (box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f, (box.min.z + box.max.z) * 0.5f },
+                                                { (box.max.x - box.min.x) * 0.5f, (box.max.y - box.min.y) * 0.5f, (box.max.z - box.min.z) * 0.5f }), surface);
+                        }
+                    in.waterArea = { area.x0, area.z0, area.x1, area.z1 };
+                    if (last && last->waterStamp == in.waterStamp && std::memcmp(&last->waterArea, &in.waterArea, sizeof in.waterArea) == 0) in.water = last->water;
+                    else in.water = WaterSheets::Over(scene, area);
+                }
+                changed |= !last || last->waterStamp != in.waterStamp;
+            }
+            return in;
+        }
+
+        // What is drawn this frame: the last result, where its surfaces are now. An item or a surface that went is not shown any more at once.
+        void RefreshDraws(Scene& scene, ScatterComponent& s)
+        {
+            s.runtime.draws.clear();
+            if (!s.runtime.placed) return;
+            const std::vector<ScatterPatch>& patches = s.runtime.placed->patches;
+            for (size_t i = 0; i < patches.size(); ++i)
+            {
+                const ScatterPatch& p = patches[i];
+                if (p.count == 0) continue;
+                uint32_t item = 0;
+                while (item < s.items.size() && s.items[item].id != p.item) ++item;
+                if (item == s.items.size() || !s.items[item].enabled) continue;
+                Entity surface = scene.FindByUuid(p.surface);
+                if (!surface || !ScatterSystem::IsSurface(surface)) continue;
+                XMFLOAT4X4 rigid;
+                XMFLOAT3X3 stretch;
+                ScatterGenerator::Split(surface.Get<TransformComponent>().world, rigid, stretch);
+                s.runtime.draws.push_back({ &p, item, static_cast<uint32_t>(surface.Id()), rigid });
+            }
+        }
+
+        // One Scatter's turn. 'wait': its work, if it has any, is waited for. True when there is nothing left to work out.
+        bool UpdateOne(Scene& scene, Entity entity, ScatterComponent& s, bool wait)
+        {
+            ScatterComponent::Runtime& run = s.runtime;
+            if (run.job)
+                if (std::shared_ptr<const ScatterResult> result = run.job->Take(wait)) { run.placed = std::move(result); run.job.reset(); }
+            bool settled = false;
+            if (!run.job)
+            {
+                bool changed = false;
+                ScatterInputs in = Gather(scene, entity, s, run.placed ? &run.placed->inputs : nullptr, changed);
+                if (!changed) settled = true;
+                else if (in.items.empty() || in.surfaces.empty())        // nothing to work out
+                {
+                    run.placed = ScatterGenerator::Generate(std::move(in));
+                    settled = true;
+                }
+                else
+                {
+                    run.job = std::make_shared<ScatterJob>();
+                    JobSystem::Get().Submit([job = run.job, before = run.placed, in = std::move(in), busy = BusyWork::Start("Scattering " + entity.Get<NameComponent>().name)]() mutable
+                    {
+                        auto result = ScatterGenerator::Generate(std::move(in), before.get(), [&](size_t done, size_t total) { busy->Progress(done, total); });
+                        before.reset();
+                        busy.reset();
+                        { std::lock_guard<std::mutex> lock(job->mutex); job->result = std::move(result); }
+                        job->ready.notify_all();
+                    });
+                }
+            }
+            RefreshDraws(scene, s);
+            return settled;
+        }
+    }
+
+    bool ScatterSystem::IsSurface(Entity e)
+    {
+        if (!e.IsValid() || e.Has<SkyboxComponent>() || e.Has<SkinnedMeshComponent>() || e.Has<WaterComponent>()) return false;
+        if (e.Has<TerrainComponent>()) return e.Get<TerrainComponent>().heightfield != nullptr;
+        const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>();
+        if (!r || !r->mesh || !r->mesh->IsValid() || !r->mesh->GetResource()) return false;
+        return r->materials.empty() || !r->materials[0] || r->materials[0]->GetShadingModel() != ShadingModel::Water;
+    }
+
+    bool ScatterSystem::HasSurface(Scene& scene, Entity e)
+    {
+        if (!e.IsValid()) return false;
+        if (IsSurface(e)) return true;
+        for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) if (HasSurface(scene, c)) return true;
+        return false;
+    }
+
+    void ScatterSystem::Update(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        Kept kept;
+        if (const auto it = AllKept().find(&scene); it != AllKept().end()) { kept = std::move(it->second); AllKept().erase(it); }
+        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
+        {
+            Entity e = scene.Wrap(id);
+            if (!s.runtime.shapes)
+            {
+                if (!shapes) shapes = CreateFoliageModels(device);
+                s.runtime.shapes = shapes;
+            }
+            if (!s.runtime.placed && !s.runtime.job)
+                if (const auto k = kept.placed.find(scene.GetUuid(e)); k != kept.placed.end()) s.runtime.placed = k->second;
+            UpdateOne(scene, e, s, false);
+        }
+    }
+
+    void ScatterSystem::Finish(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        Update(scene, shapes, device);
+        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
+            while (!UpdateOne(scene, scene.Wrap(id), s, true)) {}
+    }
+
+    void ScatterSystem::Finish(Scene& scene)
+    {
+        static std::shared_ptr<const FoliageModels> s_Shapes;      // no GPU in them: safe to keep until the program ends
+        Finish(scene, s_Shapes, nullptr);
+    }
+
+    void ScatterSystem::KeepBuilt(Scene& alive)
+    {
+        Kept kept;
+        for (auto [id, s] : alive.Registry().view<ScatterComponent>().each())
+        {
+            if (s.runtime.placed) kept.placed[alive.GetUuid(alive.Wrap(id))] = s.runtime.placed;
+            for (const ScatterItem& item : s.items)
+                for (const ScatterVariant& v : item.variants)
+                    if (v.loaded && !v.model.empty()) kept.models[{ v.model, v.shape }] = v.loaded;
+        }
+        if (kept.placed.empty() && kept.models.empty()) AllKept().erase(&alive);
+        else AllKept()[&alive] = std::move(kept);
+    }
+
+    size_t ScatterSystem::KeptCount(const Scene& scene)
+    {
+        const auto it = AllKept().find(&scene);
+        return it == AllKept().end() ? 0 : it->second.placed.size();
+    }
+
+    std::shared_ptr<const FoliageModel> ScatterSystem::KeptModel(const std::string& model, const std::string& shape)
+    {
+        for (const auto& [scene, kept] : AllKept())
+            if (const auto it = kept.models.find({ model, shape }); it != kept.models.end()) return it->second;
+        return nullptr;
+    }
+
+    size_t ScatterSystem::ReplaceModel(Scene& scene, const std::string& path, const std::shared_ptr<const FoliageModel>& model)
+    {
+        size_t n = 0;
+        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
+            for (ScatterItem& item : s.items)
+                for (ScatterVariant& v : item.variants)
+                    if (!path.empty() && v.model == path) { v.loaded = model; ++n; }
+        return n;
+    }
+}

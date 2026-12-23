@@ -79,6 +79,10 @@ namespace DXEngine
         Entity CreateEmpty(Scene& scene, const std::string& name, Entity parent = Entity());
         Entity CreateLight(Scene& scene, LightType type, Entity parent = Entity());
 
+        // A Scatter (scene/scatter) with one item to begin with, rocks, over those of 'on' that have a surface; with none of them, over the
+        // scene's first terrain.
+        Entity CreateScatter(Scene& scene, const std::vector<Entity>& on, Entity parent = Entity());
+
         // A particle emitter: an entity with a ParticleEmitterComponent at the origin of its parent (the caller places it). The presets are
         // ready-made settings (ParticleDemoEffects.h); Empty is the default EmitterSettings, a small fountain of soft dots.
         enum class EmitterPreset { Empty, Campfire, Smoke };

@@ -61,6 +61,7 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "Terrain")) place(SceneEditing::CreateTerrain(scene, ctx.device, parent));
         if (IconItem(Icon::Mesh, pal.kindMesh, "Rock")) ctx.Modes().Rock().CreateRock(ctx, "Boulder");      // on the ground, in Rock mode
         ImGui::EndDisabled();
+        if (IconItem(Icon::Grid, pal.kindTexture, "Scatter")) place(SceneEditing::CreateScatter(scene, ctx.selection.All(), parent));   // over what is selected
 
         // water: each kind is its own entity, built from the ground (rivers and lakes are shaped in the viewport)
         ImGui::SeparatorText("Water");

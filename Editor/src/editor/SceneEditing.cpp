@@ -5,6 +5,7 @@
 #include "assets/AssetNames.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "TransformEditing.h"
@@ -509,6 +510,19 @@ namespace DXEngine
         {
             Entity e = CreateEmpty(scene, preset == EmitterPreset::Empty ? "Particle Emitter" : EmitterPresetName(preset), parent);
             e.Add<ParticleEmitterComponent>(MakeEmitter(preset));
+            return e;
+        }
+
+        Entity CreateScatter(Scene& scene, const std::vector<Entity>& on, Entity parent)
+        {
+            ScatterComponent s;
+            for (Entity e : on)
+                if (e.IsValid() && ScatterSystem::HasSurface(scene, e)) s.surfaces.push_back(scene.GetUuid(e));
+            if (s.surfaces.empty())
+                for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each()) { s.surfaces.push_back(scene.GetUuid(scene.Wrap(id))); break; }
+            s.AddItem(ScatterComponent::ItemOf("rock"));
+            Entity e = CreateEmpty(scene, "Scatter", parent);
+            e.Add<ScatterComponent>(std::move(s));
             return e;
         }
 

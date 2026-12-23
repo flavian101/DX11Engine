@@ -56,13 +56,23 @@ namespace DXEngine
         return m_Tiles[a] == other.m_Tiles[b];
     }
 
+    // the same heights past the edges, whether or not it is the same object (an undo works the aprons out again)
+    static bool SameApron(const std::shared_ptr<const TerrainApron>& a, const std::shared_ptr<const TerrainApron>& b)
+    {
+        if (a == b) return true;
+        if (!a || !b) return false;
+        const auto same = [](const std::vector<float>& x, const std::vector<float>& y)      // (as bits: "nothing joined" is a NaN)
+        { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(float)) == 0); };
+        return same(a->west, b->west) && same(a->east, b->east) && same(a->south, b->south) && same(a->north, b->north);
+    }
+
     bool Heightfield::SameIn(const Heightfield& other, uint32_t column0, uint32_t row0, uint32_t column1, uint32_t row1) const
     {
         if (m_Columns != other.m_Columns || m_Rows != other.m_Rows || m_Spacing != other.m_Spacing) return false;
         column1 = std::min(column1, m_Columns - 1);
         row1 = std::min(row1, m_Rows - 1);
         // at an edge the slope looks over it too
-        if (m_Apron != other.m_Apron && (column0 == 0 || row0 == 0 || column1 == m_Columns - 1 || row1 == m_Rows - 1)) return false;
+        if ((column0 == 0 || row0 == 0 || column1 == m_Columns - 1 || row1 == m_Rows - 1) && !SameApron(m_Apron, other.m_Apron)) return false;
         for (uint32_t row = row0; row <= row1; ++row)
             for (uint32_t column = column0; column <= column1; ++column)
             {

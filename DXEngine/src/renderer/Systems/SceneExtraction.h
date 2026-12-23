@@ -13,6 +13,8 @@ namespace DXEngine
     class Scene;
     class Material;
     class MeshResource;
+    struct FoliageModel;
+    struct FoliagePart;
 
     // What extraction needs to know about the camera (plain data: no Camera class, so it is testable).
     struct ExtractionCamera
@@ -136,6 +138,21 @@ namespace DXEngine
             uint32_t start;                     // where its instances begin, counted from the type's first
         };
         mutable std::vector<FoliageTile>     m_TileScratch;
+        // One model scattered over something (ForEachScattered): what foliage and scatters have in common, so one piece of code draws both and
+        // one casts their shadows.
+        struct Scattered
+        {
+            DirectX::XMFLOAT4X4 world{};        // of what it stands on: the tiles' matrices are within that
+            const FoliageModel* model = nullptr;
+            const std::vector<std::shared_ptr<Material>>* own = nullptr;     // materials in place of the model's, by slot; null = none
+            float largest = 1.0f;               // the largest size one grows to
+            float viewDistance = 0.0f;
+            bool  receivesShadows = true, castsShadows = true;
+            const std::shared_ptr<Material>& MaterialOf(const FoliagePart& part) const;
+        };
+        struct ScatteredTile { const std::vector<DirectX::XMFLOAT4X4>* matrices; DirectX::BoundingBox box; };       // the box in the world, models included
+        template<typename Use> void ForEachScattered(Scene& scene, Use&& use) const;
+        mutable std::vector<ScatteredTile>   m_ScatteredScratch;
         // The GPU terrain: what each of this view's terrain draws (and casters) points at. Cleared by Extract; a deque so a pointer stays
         // put while more are added. And the nodes of one terrain, reused.
         mutable std::deque<TerrainPatchDraw>        m_PatchDraws;

@@ -118,6 +118,7 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeTerrainEditor();
     std::unique_ptr<IComponentEditor> MakeFoliageEditor();
     std::unique_ptr<IComponentEditor> MakeRockEditor();
+    std::unique_ptr<IComponentEditor> MakeScatterEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterEditors();      // river, lake, sea, the look, and an older flat sheet
     std::unique_ptr<IComponentEditor> MakeCameraEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeGameplayEditors();   // character controller, rotator, mover

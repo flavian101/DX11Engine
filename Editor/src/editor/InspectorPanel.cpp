@@ -148,6 +148,7 @@ namespace DXEngine
         else if (e.Has<ParticleEmitterComponent>())    { icon = Icon::Particles; color = pal.kindParticles; }
         else if (e.Has<CameraComponent>())             { icon = Icon::Camera;    color = pal.kindSky; }
         else if (e.Has<MeshRendererComponent>())       { icon = Icon::Mesh;      color = pal.kindMesh; }
+        else if (e.Has<ScatterComponent>())            { icon = Icon::Grid;      color = pal.kindTexture; }
         const ImVec2 p = ImGui::GetCursorScreenPos();
         EditorIcons::Draw(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.75f, ImGui::ColorConvertFloat4ToU32(color));
         ImGui::Dummy(ImVec2(h, h));

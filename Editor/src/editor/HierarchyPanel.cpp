@@ -24,6 +24,7 @@ namespace DXEngine
             if (e.Has<CameraComponent>())       return { Icon::Camera, p.kindSky };
             if (e.Has<SkyboxComponent>())       return { Icon::Sky, p.kindSky };
             if (e.Has<MeshRendererComponent>()) return { Icon::Mesh, p.kindMesh };
+            if (e.Has<ScatterComponent>())      return { Icon::Grid, p.kindTexture };
             return { Icon::Entity, p.kindEmpty };
         }
 

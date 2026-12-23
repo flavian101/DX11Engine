@@ -33,6 +33,8 @@
 #include "scene/EditorFlags.h"
 #include "editor/InspectorPanel.h"
 #include "editor/inspector/ParticlesInspector.h"
+#include "editor/inspector/ComponentEditor.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "editor/SceneEditing.h"
 #include "scene/LinkedCopies.h"
 #include "scene/ParticleSystem.h"
@@ -2680,6 +2682,66 @@ static void TestViewportShiftDAndTheInspectorLinkRow()
     for (int i = 0; i < 2; ++i) Frame(draw);
 }
 
+// A Scatter is made over what is selected (else over the ground); its section adds a surface, an item and a rule, which take effect.
+static void TestScatterSection()
+{
+    UiEnv env;
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "Ground", TerrainEditing::FlatSettings(65, 65, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+    Entity block = scene.CreateEntity("Block"), lamp = scene.CreateEntity("Lamp");
+    { MeshRendererComponent mr; mr.mesh = MakeCube(); block.Add<MeshRendererComponent>(mr); }
+    lamp.Add<LightComponent>();
+    CHECK(SceneEditing::CreateScatter(scene, { block, lamp }).Get<ScatterComponent>().surfaces == std::vector<Uuid>{ scene.GetUuid(block) });
+    Entity e = SceneEditing::CreateScatter(scene, { lamp });
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    CHECK(s.surfaces == std::vector<Uuid>{ scene.GetUuid(ground) } && s.items.size() == 1);
+
+    const std::unique_ptr<IComponentEditor> editor = MakeScatterEditor();
+    editor->OnSelect(e);
+    float width = 420.0f;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(60, 40));
+        ImGui::SetNextWindowSize(ImVec2(width, 640));
+        if (ImGui::Begin("Section")) editor->Draw(ctx, e);
+        ImGui::End();
+    };
+    const auto popup = [] { auto& open = ImGui::GetCurrentContext()->OpenPopupStack; return open.empty() || !open.back().Window ? "" : open.back().Window->Name; };
+    const auto pushed = [](const char* window, int id)
+    {
+        ImGuiWindow* w = ImGui::FindWindowByName(window);
+        return w ? ImHashData(&id, sizeof id, w->ID) : 0;
+    };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    ctx.editsPending = false;
+    CHECK(ClickItem(draw, "Section", "Add surface..."));
+    CHECK(ClickItem(draw, popup(), "Block", pushed(popup(), static_cast<int>(static_cast<uint32_t>(block.Id())))));
+    CHECK(s.surfaces.size() == 2 && ctx.editsPending);
+    TransformSystem::Update(scene);
+    ScatterSystem::Finish(scene);
+    CHECK(s.Count() > 0);
+
+    CHECK(ClickItem(draw, "Section", "Add item..."));
+    CHECK(ClickItem(draw, popup(), ScatterComponent::ItemOf("pine").name.c_str()));
+    CHECK(s.items.size() == 2 && s.items[1].variants[0].shape == "pine");
+    const size_t rules = s.items[1].rules.size();
+    CHECK(ClickItem(draw, "Section", "Add rule...", pushed("Section", static_cast<int>(s.items[1].id))));      // of the item just added: it is the one shown
+    CHECK(ClickItem(draw, popup(), ScatterRules::Find("layer")->name));
+    CHECK(s.items[1].rules.size() == rules + 1 && s.items[1].rules.back().type == ScatterRules::Find("layer"));
+    CHECK(ClickItem(draw, "Section", "Add variant", ImHashStr("look", 0, pushed("Section", static_cast<int>(s.items[1].id)))));
+    CHECK(s.items[1].variants.size() == 2);
+    for (const float w : { 200.0f, 300.0f, 420.0f }) { width = w; Frame(draw); Frame(draw); }
+    ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);       // (ClickItem only looks further down)
+    CHECK(ClickItem(draw, "Section", "Remove item"));
+    CHECK(s.items.size() == 1);
+    scene.DestroyEntity(block);                          // named, and no longer there
+    Frame(draw);
+    CHECK(s.surfaces.size() == 2);
+    TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
+}
+
 // Modes: Shift+2 enters Landscape; its number keys pick the tools of the tab, Ctrl + wheel sizes the brush, and a left drag over the
 // selected terrain sculpts it instead of selecting, as one undo step, while
 // the world systems are told the ground is being reshaped. Shift+3: Foliage paints two ticked types in one stroke. Esc, Q W E R, T,
@@ -3174,6 +3236,7 @@ int main()
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
         { "viewport: drop to ground and moving on surfaces", TestViewportDropAndMoveOnSurfaces },
         { "viewport: Shift+D linked copy, the Inspector's link row", TestViewportShiftDAndTheInspectorLinkRow },
+        { "a Scatter: made over what is selected, its section in the Inspector", TestScatterSection },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },

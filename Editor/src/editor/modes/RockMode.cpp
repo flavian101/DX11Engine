@@ -8,6 +8,7 @@
 #include "assets/AssetNames.h"
 #include "camera/Camera.h"
 #include "core/Log.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneSerializer.h"
 #include "scene/foliage/FoliageComponent.h"
 #include "scene/rock/RockAsset.h"
@@ -126,9 +127,15 @@ namespace DXEngine
             }
             for (auto [id, foliage] : ctx.scene->Registry().view<FoliageComponent>().each())
                 for (const FoliageType& type : foliage.types) scattered |= type.model == stored;
+            for (auto [id, scatter] : ctx.scene->Registry().view<ScatterComponent>().each())
+                for (const ScatterItem& item : scatter.items)
+                    for (const ScatterVariant& v : item.variants) scattered |= v.model == stored;
             if (scattered)
                 if (const std::shared_ptr<const FoliageModel> model = RockAsset::FoliageModelOf(rock, ctx.device))
+                {
                     TerrainEditing::ReplaceFoliageModel(*ctx.scene, stored, model);
+                    ScatterSystem::ReplaceModel(*ctx.scene, stored, model);
+                }
             return changedRock;
         }
     }

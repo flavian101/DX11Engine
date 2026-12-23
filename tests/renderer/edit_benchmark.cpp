@@ -26,6 +26,7 @@
 #include "scene/SceneSnapshot.h"
 #include "scene/foliage/FoliageComponent.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/TransformSystem.h"
@@ -219,6 +220,43 @@ int main(int argc, char** argv)
         const double besideMs = Ms([&] { beside = ScenePicking::Pick(picking, eye, corner.x, corner.y, kWidth, kHeight); });
         std::printf("hover over a %zu-triangle model:          %8.1f ms on it%s, %.1f ms beside it in its box%s\n",
                     triangles, onMs, on ? "" : " (MISSED)", besideMs, beside ? " (hit)" : "");
+    }
+
+    // ---- a Scatter over the terrain and ten of the rocks: made, a slider dragged, sculpted, a frame, undo
+    {
+        const auto [w0, r0] = frame();
+        std::vector<Entity> on;
+        for (auto [id, t] : scene.Registry().view<TerrainComponent>().each()) on.push_back(scene.Wrap(id));
+        for (auto [id, r] : scene.Registry().view<RockComponent>().each()) if (on.size() < 11) on.push_back(scene.Wrap(id));
+        Entity e = SceneEditing::CreateScatter(scene, on);
+        const Uuid scatterId = scene.GetUuid(e);
+        for (const char* shape : { "pine", "bush" }) e.Get<ScatterComponent>().AddItem(ScatterComponent::ItemOf(shape));
+        // frames until nothing is being worked out: how long that takes, and the slowest of them on the main thread
+        const auto settle = [&](Entity scatter)
+        {
+            double worst = 0.0;
+            const double ms = Ms([&] { do worst = std::max(worst, frame().first); while (scatter.Get<ScatterComponent>().Working()); });
+            return std::pair<double, double>(ms, worst);
+        };
+        const auto [madeMs, madeWorst] = settle(e);
+        std::printf("a Scatter of 3 items on the terrain and 10 rocks: %zu things in %.0f ms, the slowest frame's world part %.1f ms\n",
+                    e.Get<ScatterComponent>().Count(), madeMs, madeWorst);
+        for (int i = 0; i < 5; ++i) frame();
+        const auto [w1, r1] = frame();
+        std::printf("    a frame: world %.1f + render %.1f ms (without it %.1f + %.1f)\n", w1, r1, w0, r0);
+        double dragWorst = 0.0;
+        for (int i = 0; i < 20; ++i) { e.Get<ScatterComponent>().items[0].density = 0.3f + 0.02f * i; dragWorst = std::max(dragWorst, frame().first); }
+        const auto [dragMs, unused] = settle(e);
+        std::printf("    a slider dragged over 20 frames: the slowest world part %.1f ms, right %.0f ms after the last\n", dragWorst, dragMs);
+        SceneSnapshot with;
+        const double takeMs = Ms([&] { with.Take(scene, bridge); });
+        const double backMs = Ms([&] { with.Restore(scene, bridge); });
+        Entity back = scene.FindByUuid(scatterId);
+        const auto [w2, r2] = frame();
+        const size_t there = back.Get<ScatterComponent>().Count();
+        const auto [undoMs, undoWorst] = settle(back);
+        std::printf("    undo with it: step %.1f ms, load %.1f ms, then frame 1: world %.1f + render %.1f ms with %zu things there, settled %.0f ms later\n",
+                    takeMs, backMs, w2, r2, there, undoMs);
     }
 
     renderer.Shutdown();

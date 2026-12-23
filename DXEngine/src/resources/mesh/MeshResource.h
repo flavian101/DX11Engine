@@ -177,6 +177,10 @@ namespace DXEngine
 		std::shared_ptr<const MeshBvh> PrepareBvh() const;
 		bool IsBvhBuilding() const;
 
+		// A new number, never used by another mesh, each time the vertices, the indices or the submeshes change: for what is worked out from
+		// the triangles (the scatter system's places on a model). 0 = nothing was ever set.
+		uint64_t GetDataVersion() const { return m_DataVersion; }
+
 		// Debug/Statistics
 		size_t GetMemoryUsage() const;
 		std::string GetDebugInfo() const;
@@ -234,7 +238,8 @@ namespace DXEngine
 		// The tree, or the build of it under way. A build left behind by a change of the mesh finishes into a slot nobody reads.
 		struct BvhSlot;
 		mutable std::shared_ptr<BvhSlot> m_Bvh;
-		void DropBvh() { m_Bvh.reset(); }
+		uint64_t m_DataVersion = 0;
+		void DropBvh();                               // the triangles changed: the tree goes, and the version is a new one
 
 	};
 

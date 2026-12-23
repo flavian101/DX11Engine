@@ -1,0 +1,146 @@
+#include "dxpch.h"
+#include "ScatterJson.h"
+#include "assets/model/ModelAsset.h"
+#include "scene/ComponentSerialization.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/rock/RockAsset.h"
+#include "scene/scatter/ScatterSystem.h"
+#include <cstdlib>
+
+namespace DXEngine::ScatterJson
+{
+    using Json::Value;
+    using namespace SceneJson;
+
+    namespace
+    {
+        const EnumName<ScatterItem::On> kOn[] = { { ScatterItem::On::Anything, "anything" }, { ScatterItem::On::Terrain, "terrain" }, { ScatterItem::On::Models, "models" } };
+
+        const NumberField<ScatterItem> kFields[] = {
+            { "spacing", &ScatterItem::spacing, 0.1f, 1000.0f }, { "density", &ScatterItem::density, 0.0f, 1.0f },
+            { "minScale", &ScatterItem::minScale, 0.01f, 100.0f }, { "maxScale", &ScatterItem::maxScale, 0.01f, 100.0f },
+            { "turn", &ScatterItem::turn, 0.0f, 1.0f }, { "lean", &ScatterItem::lean, 0.0f, 1.0f }, { "sink", &ScatterItem::sink, -100.0f, 100.0f },
+            { "viewDistance", &ScatterItem::viewDistance, 1.0f, 10000.0f } };
+
+        // (32 bits do not all fit an int)
+        uint32_t Whole(const Value& v, uint32_t fallback)
+        {
+            const double n = v.AsNumber(-1.0);
+            return n >= 0.0 && n <= 4294967295.0 ? static_cast<uint32_t>(n) : fallback;
+        }
+    }
+
+    Value ToJson(const ScatterComponent& s)
+    {
+        Value surfaces = Value::MakeArray();
+        for (const Uuid id : s.surfaces) surfaces.Push(id.ToString());
+        Value items = Value::MakeArray();
+        for (const ScatterItem& item : s.items)
+        {
+            Value i = Value::MakeObject();
+            i.Set("id", item.id).Set("name", item.name);
+            if (!item.enabled) i.Set("off", true);
+            if (item.on != ScatterItem::On::Anything) i.Set("on", NameOf(kOn, item.on));
+            for (const auto& f : kFields) i.Set(f.key, item.*f.field);
+            i.Set("castsShadows", item.castsShadows);
+            Value variants = Value::MakeArray();
+            for (const ScatterVariant& v : item.variants)
+            {
+                Value o = Value::MakeObject();
+                o.Set("shape", v.shape);
+                if (!v.model.empty()) o.Set("model", v.model);
+                o.Set("weight", v.weight);
+                variants.Push(std::move(o));
+            }
+            i.Set("variants", std::move(variants));
+            Value rules = Value::MakeArray();
+            for (const ScatterRule& r : item.rules)
+            {
+                if (!r.type) continue;
+                Value o = Value::MakeObject();
+                o.Set("type", r.type->key);
+                if (!r.on) o.Set("off", true);
+                for (size_t k = 0; k < r.type->fields.size() && k < r.values.size(); ++k)
+                    if (r.type->fields[k].kind == ScatterRuleField::Kind::Check) o.Set(r.type->fields[k].key, r.values[k] > 0.5f);
+                    else o.Set(r.type->fields[k].key, r.values[k]);
+                rules.Push(std::move(o));
+            }
+            i.Set("rules", std::move(rules));
+            items.Push(std::move(i));
+        }
+        Value o = Value::MakeObject();
+        o.Set("seed", s.seed).Set("surfaces", std::move(surfaces));
+        o.Set("useArea", s.useArea).Set("area", Floats(&s.area.x, 2));
+        o.Set("nextItem", s.nextItem).Set("items", std::move(items));
+        return o;
+    }
+
+    ScatterComponent FromJson(ComponentLoadContext& ctx, const Value& j)
+    {
+        ScatterComponent s;
+        s.seed = Whole(j["seed"], 1);
+        s.nextItem = std::max(Whole(j["nextItem"], 1), 1u);
+        for (size_t i = 0; i < j["surfaces"].Size(); ++i)
+        {
+            Uuid id;
+            if (Uuid::Parse(j["surfaces"].At(i).AsString(), id)) s.surfaces.push_back(id);
+            else ctx.Warn(ctx.who + ": a surface of the scatter is not an id, it was left out");
+        }
+        s.useArea = j["useArea"].AsBool(false);
+        if (j.Has("area") && !ReadFloats(j["area"], &s.area.x, 2)) ctx.Warn(ctx.who + ": the scatter's area is not 2 numbers, kept the default");
+        for (size_t n = 0; n < j["items"].Size(); ++n)
+        {
+            if (s.items.size() == ScatterComponent::kMaxItems) { ctx.Warn(ctx.who + ": more items than a scatter can have, the rest were dropped"); break; }
+            const Value& i = j["items"].At(n);
+            ScatterItem item;
+            item.id = Whole(i["id"], 0);
+            if (i["name"].IsString()) item.name = i["name"].AsString();
+            item.enabled = !i["off"].AsBool(false);
+            if (i.Has("on") && !ParseEnum(kOn, i["on"].AsString(), item.on)) ctx.Warn(ctx.who + ": '" + item.name + "' stands on '" + i["on"].AsString() + "', which is nothing known: used anything");
+            for (const auto& f : kFields) ReadClamped(ctx, i, "scatter", f.key, item.*f.field, f.lowest, f.highest);
+            item.castsShadows = i["castsShadows"].AsBool(true);
+            item.variants.clear();
+            for (size_t k = 0; k < i["variants"].Size(); ++k)
+            {
+                const Value& v = i["variants"].At(k);
+                ScatterVariant variant;
+                if (v["shape"].IsString()) variant.shape = v["shape"].AsString();
+                variant.model = v["model"].AsString();
+                variant.weight = v["weight"].AsFloat(1.0f);
+                item.variants.push_back(std::move(variant));
+            }
+            for (size_t k = 0; k < i["rules"].Size(); ++k)
+            {
+                const Value& r = i["rules"].At(k);
+                const ScatterRuleType* type = ScatterRules::Find(r["type"].AsString());
+                if (!type) { ctx.Warn(ctx.who + ": '" + item.name + "' has a rule of the unknown kind '" + r["type"].AsString() + "', it was left out"); continue; }
+                ScatterRule rule(*type);
+                rule.on = !r["off"].AsBool(false);
+                for (size_t f = 0; f < type->fields.size(); ++f)
+                {
+                    const Value& v = r[type->fields[f].key];
+                    rule.values[f] = v.IsBool() ? (v.AsBool() ? 1.0f : 0.0f) : v.AsFloat(rule.values[f]);
+                }
+                item.rules.push_back(std::move(rule));
+            }
+            s.items.push_back(std::move(item));
+        }
+        s.Sanitize();
+        return s;
+    }
+
+    void LoadModels(ComponentLoadContext& ctx, ScatterComponent& s)
+    {
+        for (ScatterItem& item : s.items)
+            for (ScatterVariant& v : item.variants)
+            {
+                if (v.model.empty()) continue;
+                if (ctx.snapshot) v.loaded = ScatterSystem::KeptModel(v.model, v.shape);        // an undo: the one it had
+                if (v.loaded) continue;
+                std::string error;
+                if (RockAsset::IsRockFile(v.model)) v.loaded = RockAsset::ResolveFoliageModel(ctx, v.model, error);
+                else if (const std::shared_ptr<ModelAsset> asset = ctx.ResolveModel(v.model)) v.loaded = FoliageModelFrom(*asset, v.shape);
+                if (!v.loaded) ctx.Warn(ctx.who + ": " + (error.empty() ? "the model '" + v.model + "' could not be scattered" : error) + ", the built-in " + v.shape + " is used");
+            }
+    }
+}

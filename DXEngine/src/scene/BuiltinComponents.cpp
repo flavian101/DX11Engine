@@ -22,6 +22,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
 #include "scene/rock/RockAsset.h"
+#include "scene/scatter/ScatterJson.h"
 #include "scene/terrain/TerrainRules.h"
 #include "scene/water/TerrainWater.h"
 #include <algorithm>
@@ -911,6 +912,17 @@ namespace DXEngine
             toScene.Registry().emplace_or_replace<FoliageComponent>(to, std::move(foliage));
         }
 
+        // ---- scatter: its settings; what it places is worked out from them
+        void SaveScatter(ComponentSaveContext&, Entity e, Value& o) { o.Set("scatter", ScatterJson::ToJson(e.Get<ScatterComponent>())); }
+
+        void LoadScatter(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["scatter"].IsObject()) return;
+            ScatterComponent scatter = ScatterJson::FromJson(ctx, j["scatter"]);
+            ScatterJson::LoadModels(ctx, scatter);
+            e.Add<ScatterComponent>(std::move(scatter));
+        }
+
         // A material override belongs to ONE object (Material::GetParent): the copy gets an override of its own, or recolouring the copy
         // would recolour the original too. Materials that are not overrides stay shared. A body of water's mesh and materials are built
         // for the copy (WaterBodies).
@@ -1025,6 +1037,9 @@ namespace DXEngine
 
         t = &registry.Register<RockComponent>("Rock", "rock");
         t->save = SaveRock; t->load = LoadRock;
+
+        t = &registry.Register<ScatterComponent>("Scatter", "scatter");
+        t->save = SaveScatter; t->load = LoadScatter; t->share = ShareKeepingRuntime<ScatterComponent>;
 
         t = &registry.Register<MeshRendererComponent>("Mesh renderer", "meshRenderer");
         t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer; t->share = ShareMeshRenderer;
