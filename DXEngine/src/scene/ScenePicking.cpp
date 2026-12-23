@@ -79,7 +79,23 @@ namespace DXEngine
 
     namespace ScenePicking
     {
-        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter, const std::function<bool(entt::entity)>& accept)
+        std::vector<uint8_t> DrawnSides(const MeshRendererComponent& renderer, bool mirrored)
+        {
+            if (!renderer.mesh || !renderer.mesh->GetResource()) return {};
+            std::vector<uint8_t> sides(std::max<size_t>(1, renderer.mesh->GetResource()->GetSubMeshCount()));
+            for (size_t si = 0; si < sides.size(); ++si)
+            {
+                // the material the renderer draws a submesh with: the entity's own, else the mesh's (as SceneExtraction resolves it)
+                const auto& material = (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
+                                                                                                  : renderer.mesh->GetMaterial(si);
+                const Facing f = FacingFor(material ? material->GetCullMode() : RHI::CullMode::Back);
+                sides[si] = f == Facing::Any ? 3 : (f == Facing::FrontOnly) != mirrored ? 1 : 2;
+            }
+            return sides;
+        }
+
+        PickResult Raycast(Scene& scene, const Ray& worldRay, PickFilter filter, const std::function<bool(entt::entity)>& accept,
+                           bool waitForTriangles)
         {
             const auto skip = [&](entt::entity e)
             {
@@ -132,6 +148,7 @@ namespace DXEngine
                 const MeshResource& resource = *renderer.mesh->GetResource();
 
                 float hit = -1.0f;
+                bool onTriangles = true;
                 XMVECTOR hitNormal = XMVectorNegate(direction);                          // (a box hit: against the ray)
                 const bool exact = !reg.all_of<SkinnedMeshComponent>(c.entity)           // bind pose != the animated picture
                                 && resource.GetVertexData() && resource.GetVertexData()->GetVertexCount() > 0
@@ -148,32 +165,15 @@ namespace DXEngine
                     const bool mirrored = XMVectorGetX(determinant) < 0.0f;
                     const LocalRay local{ XMVector3Transform(worldRay.Origin, inverse), XMVector3TransformNormal(direction, inverse) };
 
-                    // the material the renderer draws a submesh with: the entity's own, else the mesh's (as SceneExtraction resolves it)
-                    auto cullOf = [&](size_t si)
-                    {
-                        const auto& material = (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
-                                                                                                          : renderer.mesh->GetMaterial(si);
-                        return FacingFor(material ? material->GetCullMode() : RHI::CullMode::Back);
-                    };
-
                     // the mesh's triangles sorted into boxes (MeshBvh, built the first time): a ray opens a few dozen boxes, not every
                     // triangle. A big mesh's is built on a worker: until it is there, its box is what the ray meets (as for a skinned
                     // mesh), so the cursor passing over a model of a million triangles never stops the editor.
                     // Which sides of each submesh may be hit: what the renderer draws of it (a negative scale flips the winding).
-                    const std::shared_ptr<const MeshBvh> bvh = resource.PrepareBvh();
-                    if (!bvh && resource.IsBvhBuilding()) hit = c.entry;
-                    const size_t submeshCount = std::max<size_t>(1, resource.GetSubMeshCount());
-                    uint8_t sidesSmall[16];
-                    std::vector<uint8_t> sidesLarge;
-                    uint8_t* sides = sidesSmall;
-                    if (submeshCount > 16) { sidesLarge.resize(submeshCount); sides = sidesLarge.data(); }
-                    for (size_t si = 0; si < submeshCount; ++si)
-                    {
-                        const Facing f = cullOf(si);
-                        sides[si] = f == Facing::Any ? 3 : (f == Facing::FrontOnly) != mirrored ? 1 : 2;
-                    }
+                    const std::shared_ptr<const MeshBvh> bvh = waitForTriangles ? resource.GetBvh() : resource.PrepareBvh();
+                    if (!bvh && resource.IsBvhBuilding()) { hit = c.entry; onTriangles = false; }
+                    const std::vector<uint8_t> sides = DrawnSides(renderer, mirrored);
                     MeshBvh::Hit h;
-                    if (bvh && bvh->Raycast(local.origin, local.direction, best.distance, sides, submeshCount, h))
+                    if (bvh && bvh->Raycast(local.origin, local.direction, best.distance, sides.data(), sides.size(), h))
                     {
                         hit = h.t;
                         const MeshBvh::Triangle& tri = bvh->TriangleAt(h.triangle);
@@ -186,6 +186,7 @@ namespace DXEngine
                 {
                     best.entity = scene.Wrap(c.entity);
                     best.distance = hit;
+                    best.exact = onTriangles;
                     bestNormal = hitNormal;
                 }
             }
@@ -206,6 +207,7 @@ namespace DXEngine
                 {
                     best.entity = scene.Wrap(entity);
                     best.distance = t;
+                    best.exact = true;
                     const XMVECTOR at = o + d * t;                                      // (the cast's t is along d as given: the world ray's)
                     float nx, ny, nz;
                     terrain.heightfield->NormalAt(XMVectorGetX(at), XMVectorGetZ(at), nx, ny, nz);

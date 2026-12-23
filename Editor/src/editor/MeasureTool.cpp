@@ -1,16 +1,12 @@
 #include "dxpch.h"
 #include "MeasureTool.h"
 #include "EditorContext.h"
+#include "MetreGrid.h"
 #include "ViewportMath.h"
 #include "modes/EditorMode.h"
-#include "resources/mesh/Mesh.h"
-#include "resources/mesh/MeshResource.h"
-#include "scene/Components.h"
 #include "scene/Ray.h"
-#include "scene/ScenePicking.h"
-#include "scene/terrain/TerrainQuery.h"
 #include "imgui.h"
-#include <cfloat>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -20,9 +16,11 @@ namespace DXEngine
 {
     namespace
     {
-        constexpr ImU32 kLine   = IM_COL32(255, 214, 64, 255);
         constexpr ImU32 kShadow = IM_COL32(0, 0, 0, 170);
-        constexpr ImU32 kGhost  = IM_COL32(255, 214, 64, 150);
+        constexpr ImU32 kColours[] = { IM_COL32(255, 214, 64, 255), IM_COL32(96, 208, 255, 255), IM_COL32(255, 138, 101, 255),
+                                       IM_COL32(150, 230, 120, 255), IM_COL32(226, 150, 255, 255), IM_COL32(255, 160, 200, 255) };
+        ImU32 ColourOf(int number) { return kColours[size_t(std::max(number, 1) - 1) % std::size(kColours)]; }
+        ImU32 Faint(ImU32 colour) { return (colour & ~IM_COL32_A_MASK) | (ImU32(150) << IM_COL32_A_SHIFT); }
 
         void Label(ImDrawList* dl, ImVec2 at, const std::string& text)
         {
@@ -32,39 +30,48 @@ namespace DXEngine
             dl->AddText(ImVec2(min.x + 5.0f, min.y + 3.0f), IM_COL32(255, 240, 190, 255), text.c_str());
         }
 
-        // the vertex of 'entity''s mesh nearest to 'close', in the world
-        bool NearestVertex(Entity entity, const XMFLOAT3& close, XMFLOAT3& out)
-        {
-            if (!entity.IsValid() || !entity.Has<MeshRendererComponent>() || !entity.Has<TransformComponent>() || entity.Has<SkinnedMeshComponent>())
-                return false;
-            const std::shared_ptr<Mesh>& mesh = entity.Get<MeshRendererComponent>().mesh;
-            if (!mesh || !mesh->GetResource() || !mesh->GetResource()->GetVertexData()) return false;
-            const VertexData& vertices = *mesh->GetResource()->GetVertexData();
-            const XMMATRIX world = XMLoadFloat4x4(&entity.Get<TransformComponent>().world);
-            const XMVECTOR target = XMLoadFloat3(&close);
-            float best = FLT_MAX;
-            for (size_t i = 0; i < vertices.GetVertexCount(); ++i)
-            {
-                const XMFLOAT3 local = vertices.GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Position);
-                const XMVECTOR w = XMVector3TransformCoord(XMLoadFloat3(&local), world);
-                const float d = XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(w, target)));
-                if (d < best) { best = d; XMStoreFloat3(&out, w); }
-            }
-            return best < FLT_MAX;
-        }
     }
 
     void MeasureTool::SetActive(bool active)
     {
         m_Active = active;
-        if (!active) m_Points.clear();
+        m_Pointed = 0;
+        if (active) return;
+        if (Awaiting()) RemoveLast();
+        m_Probe.Clear();
+    }
+
+    void MeasureTool::AddPoint(const XMFLOAT3& p, bool carryOn)
+    {
+        if (m_Measurements.empty() || (!Awaiting() && !carryOn))
+        {
+            m_Measurements.emplace_back();
+            m_Measurements.back().number = m_NextNumber++;
+        }
+        m_Measurements.back().points.push_back(p);
     }
 
     bool MeasureTool::RemoveLast()
     {
-        if (m_Points.empty()) return false;
-        m_Points.pop_back();
+        if (m_Measurements.empty()) return false;
+        m_Measurements.back().points.pop_back();
+        if (m_Measurements.back().points.empty()) Remove(m_Measurements.size() - 1);
         return true;
+    }
+
+    void MeasureTool::Remove(size_t measurement)
+    {
+        if (measurement >= m_Measurements.size()) return;
+        m_Measurements.erase(m_Measurements.begin() + std::ptrdiff_t(measurement));
+        m_NextNumber = m_Measurements.empty() ? 1 : m_Measurements.back().number + 1;
+    }
+
+    void MeasureTool::Clear()
+    {
+        m_Measurements.clear();
+        m_NextNumber = 1;
+        m_Pointed = 0;
+        m_Probe.Clear();
     }
 
     MeasureTool::Reading MeasureTool::Measure(const XMFLOAT3& a, const XMFLOAT3& b)
@@ -77,10 +84,10 @@ namespace DXEngine
         return r;
     }
 
-    float MeasureTool::PathLength() const
+    float MeasureTool::Measurement::Length() const
     {
         float total = 0.0f;
-        for (size_t i = 1; i < m_Points.size(); ++i) total += Measure(m_Points[i - 1], m_Points[i]).distance;
+        for (size_t i = 1; i < points.size(); ++i) total += Measure(points[i - 1], points[i]).distance;
         return total;
     }
 
@@ -97,35 +104,62 @@ namespace DXEngine
         return text;
     }
 
-    bool MeasureTool::PointUnder(Scene& scene, const XMFLOAT3& origin, const XMFLOAT3& direction, bool snapToVertex, XMFLOAT3& point)
+    // The measurements in the picture's top left corner: which is which, and a way to be rid of one.
+    void MeasureTool::DrawList(const ViewportInput& input)
     {
-        const XMVECTOR o = XMLoadFloat3(&origin);
-        const XMVECTOR d = XMVector3Normalize(XMLoadFloat3(&direction));
-        const PickResult model = ScenePicking::Raycast(scene, Ray(o, d));
-        TerrainHit ground;
-        TerrainQuery::Filter filter;
-        filter.throughHoles = true;
-        XMFLOAT3 unit;
-        XMStoreFloat3(&unit, d);
-        const bool onGround = TerrainQuery::Raycast(scene, origin, unit, ground, 1.0e9f, filter);
-
-        if (model && (!onGround || model.distance <= ground.distance))
+        m_Pointed = 0;
+        if (m_Measurements.empty()) return;
+        ImGui::SetCursorScreenPos(ImVec2(input.imageX + 10.0f, input.imageY + 10.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(input.imageW * 0.5f, std::max(input.imageH * 0.5f, 60.0f)));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 20, 24, 215));
+        const bool shown = ImGui::BeginChild("##measurements", ImVec2(0, 0),
+                                             ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize);
+        ImGui::PopStyleColor();
+        if (shown)
         {
-            XMStoreFloat3(&point, XMVectorAdd(o, XMVectorScale(d, model.distance)));
-            if (snapToVertex) NearestVertex(model.entity, point, point);
-            return true;
+            size_t remove = m_Measurements.size();
+            for (size_t i = 0; i < m_Measurements.size(); ++i)
+            {
+                const Measurement& m = m_Measurements[i];
+                ImGui::PushID(m.number);
+                ImGui::BeginGroup();
+                if (ImGui::SmallButton("x")) remove = i;
+                ImGui::SameLine();
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ColourOf(m.number)), "%d", m.number);
+                ImGui::SameLine();
+                if (m.points.size() < 2)
+                    ImGui::TextDisabled("click the second point");
+                else if (m.points.size() == 2)
+                {
+                    const Reading r = Measure(m.points[0], m.points[1]);
+                    ImGui::Text("%s", FormatDistance(r.distance).c_str());
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("level %s, height %s%s", FormatDistance(r.level).c_str(), r.rise >= 0.0f ? "+" : "", FormatDistance(r.rise).c_str());
+                }
+                else
+                {
+                    ImGui::Text("%s", FormatDistance(m.Length()).c_str());
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("path, %d segments", int(m.points.size()) - 1);
+                }
+                ImGui::EndGroup();
+                if (ImGui::IsItemHovered()) m_Pointed = m.number;
+                ImGui::PopID();
+            }
+            if (ImGui::Button("Clear all")) Clear();
+            else if (remove < m_Measurements.size()) Remove(remove);
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(70, 72, 80, 255));              // (the theme's is lost on this background)
+            ImGui::Checkbox("Keep on screen", &keepOnScreen);
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep the measurements in the picture when the tool is put away");
         }
-        if (onGround)
-        {
-            point = ground.point;
-            return true;
-        }
-        return false;
+        ImGui::EndChild();
     }
 
     bool MeasureTool::OnViewport(EditorContext& ctx, const ViewportInput& input)
     {
-        if (!m_Active || !ctx.camera || !ctx.scene) return false;
+        if (!ctx.camera || !ctx.scene || (!m_Active && !keepOnScreen)) return false;
         Camera& camera = *ctx.camera->GetCamera();
         const XMFLOAT4X4 view = camera.GetViewMatrix4X4();
         const XMFLOAT4X4 projection = camera.GetProjection4X4();
@@ -137,67 +171,103 @@ namespace DXEngine
         };
 
         // ---- the point under the mouse
-        bool hovered = false;
+        const bool snap = ImGui::GetIO().KeyCtrl, carryOn = ImGui::GetIO().KeyShift;
+        SurfaceProbe::Answer answer = SurfaceProbe::Answer::Nothing;
         XMFLOAT3 under{};
-        if (ctx.viewportHovered && !ctx.flying)
+        if (m_Active && ctx.viewportHovered && !ctx.flying)
         {
             XMFLOAT3 origin, direction;
             if (input.MouseRay(ctx, origin, direction))
-                hovered = PointUnder(*ctx.scene, origin, direction, ImGui::GetIO().KeyCtrl, under);
-            if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) m_Points.push_back(under);
+            {
+                // (a click waits for a model that is not ready: the point is where it was clicked, on the surface, never on a box)
+                const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                SurfaceProbe::Point point;
+                answer = m_Probe.Under(*ctx.scene, Ray(XMLoadFloat3(&origin), XMLoadFloat3(&direction)), snap, click, point);
+                if (answer == SurfaceProbe::Answer::Found)
+                {
+                    under = point.position;
+                    if (click) AddPoint(under, carryOn);
+                }
+            }
         }
+        const bool hovered = answer == SurfaceProbe::Answer::Found;
 
         // ---- the drawing
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->PushClipRect(ImVec2(input.imageX, input.imageY), ImVec2(input.imageX + input.imageW, input.imageY + input.imageH), true);
-        auto segment = [&](const XMFLOAT3& a, const XMFLOAT3& b, ImU32 color) {
+        auto segment = [&](XMFLOAT3 a, XMFLOAT3 b, ImU32 colour, float width, const std::string& name) {
+            const std::string text = name + FormatDistance(Measure(a, b).distance);
             ImVec2 sa, sb;
-            if (!toScreen(a, sa) || !toScreen(b, sb)) return;
-            dl->AddLine(sa, sb, kShadow, 4.0f);
-            dl->AddLine(sa, sb, color, 2.0f);
-            Label(dl, ImVec2((sa.x + sb.x) * 0.5f, (sa.y + sb.y) * 0.5f), FormatDistance(Measure(a, b).distance));
+            // (cut at the camera: a line whose one end is behind it still shows)
+            if (!MetreGrid::ClipToNear(a, b, view, camera.GetNearPlane()) || !toScreen(a, sa) || !toScreen(b, sb)) return;
+            dl->AddLine(sa, sb, kShadow, width + 2.0f);
+            dl->AddLine(sa, sb, colour, width);
+            // (far away, the labels of many would pile up on each other: the list has the numbers)
+            const float dx = sb.x - sa.x, dy = sb.y - sa.y;
+            if (m_Measurements.size() > 1 && dx * dx + dy * dy < 40.0f * 40.0f && width < 4.0f) return;
+            Label(dl, ImVec2((sa.x + sb.x) * 0.5f, (sa.y + sb.y) * 0.5f), text);
         };
-        for (size_t i = 1; i < m_Points.size(); ++i) segment(m_Points[i - 1], m_Points[i], kLine);
-        if (hovered && !m_Points.empty()) segment(m_Points.back(), under, kGhost);
-        for (const XMFLOAT3& p : m_Points)
+        auto nameOf = [&](const Measurement& m) { return m_Measurements.size() > 1 ? std::to_string(m.number) + ":  " : std::string(); };
+        const bool live = hovered && !m_Measurements.empty() && (Awaiting() || carryOn);      // the next click ends this line
+        for (const Measurement& m : m_Measurements)
         {
-            ImVec2 s;
-            if (!toScreen(p, s)) continue;
-            dl->AddCircleFilled(s, 5.0f, kShadow);
-            dl->AddCircleFilled(s, 3.5f, kLine);
+            const ImU32 colour = ColourOf(m.number);
+            for (size_t i = 1; i < m.points.size(); ++i) segment(m.points[i - 1], m.points[i], colour, m.number == m_Pointed ? 4.0f : 2.0f, nameOf(m));
+            for (const XMFLOAT3& p : m.points)
+            {
+                ImVec2 s;
+                if (!toScreen(p, s)) continue;
+                dl->AddCircleFilled(s, 5.0f, kShadow);
+                dl->AddCircleFilled(s, 3.5f, colour);
+            }
         }
+        if (!m_Active)
+        {
+            dl->PopClipRect();
+            return false;
+        }
+        if (live) segment(m_Measurements.back().points.back(), under, Faint(ColourOf(m_Measurements.back().number)), 2.0f, nameOf(m_Measurements.back()));
         if (hovered)
         {
             ImVec2 s;
             if (toScreen(under, s))
             {
+                const ImU32 colour = ColourOf(live ? m_Measurements.back().number : m_NextNumber);
                 dl->AddCircle(s, 7.0f, kShadow, 16, 3.0f);
-                dl->AddCircle(s, 7.0f, ImGui::GetIO().KeyCtrl ? IM_COL32(120, 220, 255, 255) : kLine, 16, 1.5f);
+                dl->AddCircle(s, 7.0f, colour, 16, 1.5f);
+                if (snap) dl->AddRect(ImVec2(s.x - 4, s.y - 4), ImVec2(s.x + 4, s.y + 4), colour, 0.0f, 0, 1.5f);      // a square: on a vertex
             }
         }
-
-        // ---- the reading: the last segment (or the one being drawn), and the path
-        std::string lines;
-        const bool live = hovered && !m_Points.empty();
-        if (m_Points.size() >= 2 || live)
+        else if (answer == SurfaceProbe::Answer::Working)
         {
-            const XMFLOAT3& a = live ? m_Points.back() : m_Points[m_Points.size() - 2];
-            const XMFLOAT3& b = live ? under : m_Points.back();
-            const Reading r = Measure(a, b);
+            const ImVec2 mouse = ImGui::GetMousePos();
+            dl->AddCircle(mouse, 7.0f, IM_COL32(200, 200, 200, 160), 16, 1.5f);
+            Label(dl, ImVec2(mouse.x, mouse.y - 24.0f), "Reading the surface...");
+        }
+
+        // ---- the reading of the line being drawn, and its path (the finished ones are in the list)
+        std::string lines;
+        if (live)
+        {
+            const Measurement& last = m_Measurements.back();
+            const Reading r = Measure(last.points.back(), under);
             lines = "Distance  " + FormatDistance(r.distance) + "      level  " + FormatDistance(r.level) +
                     "      height  " + (r.rise >= 0.0f ? "+" : "") + FormatDistance(r.rise);
-            const size_t segments = m_Points.size() - 1 + (live ? 1 : 0);
-            if (segments >= 2)
-                lines += "\nPath  " + FormatDistance(PathLength() + (live ? r.distance : 0.0f)) + "  (" + std::to_string(segments) + " segments)";
+            if (last.points.size() >= 2)
+                lines += "\nPath  " + FormatDistance(last.Length() + r.distance) + "  (" + std::to_string(last.points.size()) + " segments)";
         }
         else
-            lines = m_Points.empty() ? "Measure: click a point" : "Measure: click the next point";
+            lines = Awaiting() ? "Measure: click the second point" : m_Measurements.empty() ? "Measure: click a point" : "";
         const ImVec2 size = ImGui::CalcTextSize(lines.c_str());
         const ImVec2 at(input.imageX + 10.0f, input.imageY + input.imageH - size.y - 48.0f);
-        dl->AddRectFilled(ImVec2(at.x - 6, at.y - 4), ImVec2(at.x + size.x + 6, at.y + size.y + 4), IM_COL32(20, 20, 24, 215), 4.0f);
-        dl->AddText(at, IM_COL32(255, 240, 190, 255), lines.c_str());
+        if (!lines.empty())
+        {
+            dl->AddRectFilled(ImVec2(at.x - 6, at.y - 4), ImVec2(at.x + size.x + 6, at.y + size.y + 4), IM_COL32(20, 20, 24, 215), 4.0f);
+            dl->AddText(at, IM_COL32(255, 240, 190, 255), lines.c_str());
+        }
         dl->PopClipRect();
-        input.Hint(dl, "Click  add a point      Ctrl  snap to a vertex      Backspace  take one back      Esc  clear (again: put away)      M  measure on / off");
+        input.Hint(dl, "Click  two points    Shift  carry on    Ctrl  vertex    Backspace  undo a point    Esc  put away");
+        if (!ctx.flying) DrawList(input);
 
         return ctx.viewportHovered;                       // the left button is the tool's while it is on
     }
@@ -205,11 +275,15 @@ namespace DXEngine
     bool MeasureTool::HandleKeys()
     {
         if (!m_Active) return false;
-        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true)) return RemoveLast() || true;
+        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true))
+        {
+            RemoveLast();
+            return true;
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         {
-            if (!m_Points.empty()) m_Points.clear();
-            else                   SetActive(false);
+            if (Awaiting()) RemoveLast();
+            else            SetActive(false);
             return true;
         }
         return false;

@@ -36,6 +36,9 @@ namespace DXEngine
         // The triangles of a mesh: the submeshes' ranges, or all of the index buffer / vertices when it has none (its finer levels
         // left out). Empty when the mesh has no positions.
         static std::vector<Triangle> Gather(const MeshResource& mesh);
+        // The same triangles as numbers of vertices (for a mesh whose vertices are moved before they are drawn: a posed character).
+        struct Corners { uint32_t a, b, c, submesh; };
+        static std::vector<Corners> GatherCorners(const MeshResource& mesh);
         // The tree of a mesh's triangles. Null when the mesh has no positions.
         static std::shared_ptr<const MeshBvh> Build(const MeshResource& mesh);
         // The same from a list of triangles (tests, tools).
@@ -45,6 +48,11 @@ namespace DXEngine
         // a triangle facing the ray may be hit, bit 2 = one facing away (its back) may. Facing the ray: cross(b - a, c - a) points
         // against the direction. A hair of slack on the edges, so a ray along the edge two triangles share hits one of them.
         bool Raycast(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction, float maxT, const uint8_t* sides, size_t sideCount, Hit& hit) const;
+
+        // The corner (in the mesh's own space) that lies nearest to 'target' IN THE WORLD, among the triangles seen from along 'direction'
+        // (the ray's, in the mesh's own space; 'sides' as for Raycast). So a vertex on the far side of a thin wall is never the answer.
+        bool NearestCorner(DirectX::FXMVECTOR target, DirectX::CXMMATRIX toWorld, DirectX::FXMVECTOR direction,
+                           const uint8_t* sides, size_t sideCount, DirectX::XMFLOAT3& corner) const;
 
         size_t TriangleCount() const { return m_Triangles.size(); }
         const Triangle& TriangleAt(size_t i) const { return m_Triangles[i]; }

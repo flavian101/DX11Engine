@@ -115,7 +115,7 @@ namespace DXEngine
                     ImGui::TextDisabled("(no gizmo)");
                 }
                 Divider();
-                if (EditorIcons::Button("##measure", Icon::Ruler, ctx.measure.IsActive(), "Measure  (M): click points in the viewport to see the distances, in metres"))
+                if (EditorIcons::Button("##measure", Icon::Ruler, ctx.measure.IsActive(), "Measure  (M): click two points in the viewport for each distance, in metres"))
                     ctx.measure.Toggle();
                 ImGui::SameLine();
                 if (EditorIcons::Button("##metregrid", Icon::Grid, ctx.metreGrid, "Metre grid  (G): a line every metre, every 10 m further out, at the foot of the selection"))

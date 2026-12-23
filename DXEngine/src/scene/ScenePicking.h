@@ -1,12 +1,15 @@
 #pragma once
 #include "Scene.h"
 #include <cfloat>
+#include <cstdint>
 #include <functional>
+#include <vector>
 
 namespace DXEngine
 {
     class Camera;
     struct Ray;
+    struct MeshRendererComponent;
 
     struct PickResult
     {
@@ -14,6 +17,7 @@ namespace DXEngine
         float distance = FLT_MAX;      // along the ray (world units, the ray's direction is normalised)
         DirectX::XMFLOAT3 point{};     // where (world)
         DirectX::XMFLOAT3 normal{ 0.0f, 1.0f, 0.0f };   // the surface there (world, unit, facing back along the ray; a box hit: against the ray)
+        bool exact = true;             // false: a big mesh's triangles are still being sorted, and this is where the ray enters its box
         explicit operator bool() const { return entity.IsValid(); }
     };
 
@@ -38,7 +42,11 @@ namespace DXEngine
         // 'accept' (when given) says which entities the ray may hit at all: the rest are passed through (what is being placed, when it is
         // put down on what is under it; or only one object, to find its own underside).
         PickResult Raycast(Scene& scene, const Ray& ray, PickFilter filter = PickFilter::Visible,
-                           const std::function<bool(entt::entity)>& accept = {});
+                           const std::function<bool(entt::entity)>& accept = {}, bool waitForTriangles = false);
+        // ('waitForTriangles': a big mesh whose triangles are still being sorted is waited for, instead of its box being hit)
+
+        // Which sides of each submesh the renderer draws, as MeshBvh takes them. 'mirrored': its world matrix flips the winding.
+        std::vector<uint8_t> DrawnSides(const MeshRendererComponent& renderer, bool mirrored);
 
         // 'tolerancePixels': a click that hits nothing exactly looks again on rings of this radius around the cursor and takes the
         // nearest object found, so thin and tiny objects (a wire, a distant lamp, a gltf detail a few pixels wide) can be selected

@@ -25,19 +25,17 @@ namespace DXEngine
         };
     }
 
-    std::vector<MeshBvh::Triangle> MeshBvh::Gather(const MeshResource& mesh)
+    // Calls add(i0, i1, i2, submesh) for every triangle of the mesh's finest level; 'reserve' is told about how many there are.
+    template <typename Reserve, typename Add>
+    static void ForEachTriangle(const MeshResource& mesh, Reserve reserve, Add add3)
     {
         const VertexData* vertices = mesh.GetVertexData();
-        if (!vertices || vertices->GetVertexCount() == 0 || !vertices->GetLayout().HasAttribute(RHI::VertexAttributeType::Position)) return {};
+        if (!vertices || vertices->GetVertexCount() == 0 || !vertices->GetLayout().HasAttribute(RHI::VertexAttributeType::Position)) return;
         const IndexData* indices = mesh.GetIndexData();
         const bool indexed = indices && indices->GetIndexCount() > 0;
         const size_t vertexCount = vertices->GetVertexCount();
 
-        // the positions and indices read straight from their buffers (GetAttribute and GetIndex look the layout up for each one)
-        const RHI::VertexAttribute* position = vertices->GetLayout().FindAttribute(RHI::VertexAttributeType::Position);
-        if (!position) return {};
-        const uint8_t* vertexBytes = static_cast<const uint8_t*>(vertices->GetVertexData(position->Slot)) + position->Offset;
-        const size_t stride = vertices->GetLayout().GetStride(position->Slot);
+        // the indices read straight from their buffer (GetIndex looks the type up for each one)
         const size_t indexCount = indexed ? indices->GetIndexCount() : 0;
         const bool wide = indexed && indices->GetDataSize() >= indexCount * sizeof(uint32_t);
         const void* indexBytes = indexed ? indices->GetData() : nullptr;
@@ -46,10 +44,8 @@ namespace DXEngine
             if (!indexed) return i;
             return wide ? static_cast<const uint32_t*>(indexBytes)[i] : static_cast<const uint16_t*>(indexBytes)[i];
         };
-        auto corner = [&](size_t v) { XMFLOAT3 p; std::memcpy(&p, vertexBytes + v * stride, sizeof p); return p; };
 
-        std::vector<Triangle> triangles;
-        triangles.reserve((indexed ? indexCount : vertexCount) / 3);
+        reserve((indexed ? indexCount : vertexCount) / 3);
         auto add = [&](uint32_t first, uint32_t count, uint32_t submesh)
         {
             const size_t end = std::min<size_t>(size_t(first) + count, indexed ? indexCount : vertexCount);
@@ -57,7 +53,7 @@ namespace DXEngine
             {
                 const size_t i0 = index(i), i1 = index(i + 1), i2 = index(i + 2);
                 if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount) continue;
-                triangles.push_back({ corner(i0), corner(i1), corner(i2), submesh });
+                add3(uint32_t(i0), uint32_t(i1), uint32_t(i2), submesh);
             }
         };
         if (mesh.GetSubMeshCount() == 0)
@@ -65,8 +61,29 @@ namespace DXEngine
         else
             for (size_t s = 0; s < mesh.GetSubMeshCount(); ++s)
                 add(mesh.GetSubMesh(s).indexStart, mesh.GetSubMesh(s).indexCount, uint32_t(s));
+    }
 
+    std::vector<MeshBvh::Triangle> MeshBvh::Gather(const MeshResource& mesh)
+    {
+        const VertexData* vertices = mesh.GetVertexData();
+        const RHI::VertexAttribute* position = vertices ? vertices->GetLayout().FindAttribute(RHI::VertexAttributeType::Position) : nullptr;
+        if (!position || vertices->GetVertexCount() == 0) return {};
+        // (straight from the buffer: GetAttribute looks the layout up for each one)
+        const uint8_t* bytes = static_cast<const uint8_t*>(vertices->GetVertexData(position->Slot)) + position->Offset;
+        const size_t stride = vertices->GetLayout().GetStride(position->Slot);
+        auto corner = [&](size_t v) { XMFLOAT3 p; std::memcpy(&p, bytes + v * stride, sizeof p); return p; };
+        std::vector<Triangle> triangles;
+        ForEachTriangle(mesh, [&](size_t n) { triangles.reserve(n); },
+                        [&](uint32_t a, uint32_t b, uint32_t c, uint32_t s) { triangles.push_back({ corner(a), corner(b), corner(c), s }); });
         return triangles;
+    }
+
+    std::vector<MeshBvh::Corners> MeshBvh::GatherCorners(const MeshResource& mesh)
+    {
+        std::vector<Corners> corners;
+        ForEachTriangle(mesh, [&](size_t n) { corners.reserve(n); },
+                        [&](uint32_t a, uint32_t b, uint32_t c, uint32_t s) { corners.push_back({ a, b, c, s }); });
+        return corners;
     }
 
     std::shared_ptr<const MeshBvh> MeshBvh::Build(const MeshResource& mesh)
@@ -233,5 +250,60 @@ namespace DXEngine
             else if (tb != FLT_MAX) stack[top++] = b;
         }
         return found;
+    }
+
+    bool MeshBvh::NearestCorner(FXMVECTOR target, CXMMATRIX toWorld, FXMVECTOR direction, const uint8_t* sides, size_t sideCount, XMFLOAT3& corner) const
+    {
+        if (m_Nodes.empty() || m_Triangles.empty()) return false;
+        const XMMATRIX size(XMVectorAbs(toWorld.r[0]), XMVectorAbs(toWorld.r[1]), XMVectorAbs(toWorld.r[2]), XMVectorZero());
+        // how near to the target anything in a box can be, squared: from the box around the box once it is in the world
+        auto nearest = [&](const Node& node)
+        {
+            const XMVECTOR lo = XMVectorSet(node.min[0], node.min[1], node.min[2], 0), hi = XMVectorSet(node.max[0], node.max[1], node.max[2], 0);
+            const XMVECTOR middle = XMVector3TransformCoord(XMVectorScale(XMVectorAdd(lo, hi), 0.5f), toWorld);
+            const XMVECTOR half = XMVector3TransformNormal(XMVectorScale(XMVectorSubtract(hi, lo), 0.5f), size);
+            const XMVECTOR gap = XMVectorMax(XMVectorSubtract(XMVectorAbs(XMVectorSubtract(target, middle)), half), XMVectorZero());
+            return XMVectorGetX(XMVector3LengthSq(gap));
+        };
+
+        float best = FLT_MAX;
+        struct Open { uint32_t node; float distance; };
+        Open stack[64];
+        int top = 0;
+        stack[top++] = { 0, nearest(m_Nodes[0]) };
+        while (top > 0)
+        {
+            const Open open = stack[--top];
+            if (open.distance >= best) continue;
+            const Node& node = m_Nodes[open.node];
+            if (node.count > 0)
+            {
+                for (uint32_t i = node.first; i < node.first + node.count; ++i)
+                {
+                    const Triangle& tri = m_Triangles[i];
+                    const XMVECTOR a = XMLoadFloat3(&tri.a), b = XMLoadFloat3(&tri.b), c = XMLoadFloat3(&tri.c);
+                    if (sides)
+                    {
+                        const uint8_t mask = tri.submesh < sideCount ? sides[tri.submesh] : 3;
+                        const float toward = XMVectorGetX(XMVector3Dot(XMVector3Cross(XMVectorSubtract(b, a), XMVectorSubtract(c, a)), direction));
+                        if (!(mask & (toward < 0.0f ? 1 : 2))) continue;
+                    }
+                    const XMFLOAT3* corners[3] = { &tri.a, &tri.b, &tri.c };
+                    const XMVECTOR at[3] = { a, b, c };
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float d = XMVectorGetX(XMVector3LengthSq(XMVectorSubtract(XMVector3TransformCoord(at[k], toWorld), target)));
+                        if (d < best) { best = d; corner = *corners[k]; }
+                    }
+                }
+                continue;
+            }
+            if (top + 2 > 64) break;                                                // (cannot happen: the tree is about 2 log n deep)
+            Open left{ node.first, nearest(m_Nodes[node.first]) }, right{ node.first + 1, nearest(m_Nodes[node.first + 1]) };
+            if (left.distance < right.distance) std::swap(left, right);             // the nearer one last, so it is opened first
+            stack[top++] = left;
+            stack[top++] = right;
+        }
+        return best < FLT_MAX;
     }
 }

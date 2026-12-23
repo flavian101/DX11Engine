@@ -92,6 +92,14 @@ namespace DXEngine
     ViewportPanel::ViewportPanel() = default;
     ViewportPanel::~ViewportPanel() = default;
 
+    // The measuring tool has the mouse while it is on, and the mode waits; off, it only draws what is kept on screen.
+    static bool MeasureOrMode(EditorContext& ctx, const ViewportInput& input, IEditorMode& mode)
+    {
+        const bool measuring = ctx.measure.IsActive();
+        const bool took = ctx.measure.OnViewport(ctx, input);
+        return measuring ? took : mode.OnViewport(ctx, input);
+    }
+
     void ViewportPanel::OnImGui(EditorContext& ctx, bool* open)
     {
         ctx.viewportHovered = ctx.viewportFocused = false;
@@ -229,7 +237,7 @@ namespace DXEngine
         // ---- the mode: a brush on the terrain, a river's course ... (it may take the left button instead of picking)
         IEditorMode& current = ctx.Modes().Current();          // (the mode bar may have switched it)
         // (while measuring the tool has the left button, and the mode waits)
-        const bool modeOwnsMouse = ctx.measure.IsActive() ? ctx.measure.OnViewport(ctx, input) : current.OnViewport(ctx, input);
+        const bool modeOwnsMouse = MeasureOrMode(ctx, input, current);
 
         // ---- pick, or a box ----
         // A press in the picture starts it; the release decides: the mouse hardly moved = a click (pick), it moved = a box.
@@ -571,7 +579,7 @@ namespace DXEngine
 
     void ViewportPanel::HandleShortcuts(EditorContext& ctx)
     {
-        // the measuring tool first: its Esc clears the points before a mode would take Esc as "back to Select"
+        // the measuring tool first: its Esc puts it away before a mode would take Esc as "back to Select"
         if (ctx.measure.HandleKeys()) return;
         if (ImGui::IsKeyPressed(ImGuiKey_M, false) && !ImGui::GetIO().KeyCtrl) ctx.measure.Toggle();
         if (ImGui::IsKeyPressed(ImGuiKey_G, false) && !ImGui::GetIO().KeyCtrl) ctx.metreGrid = !ctx.metreGrid;

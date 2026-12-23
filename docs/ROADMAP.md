@@ -895,9 +895,16 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     so a new unit or up axis applies to copies added afterwards; the panel says so.
   * *Sizes in metres.* The import report gives the model's size (`ModelAsset::ComputeBounds`, `ModelImporter::FormatSize`); the Inspector's
     Transform section shows the selection's size, its children included (`ComputeSubtreeBox`).
-  * *Measuring* (`MeasureTool`, not part of any mode; toolbar ruler or M): clicks put points on the model or ground under the mouse,
-    Ctrl snaps to the model's nearest vertex; it shows the distance, the level distance and the height of the last segment, and the
-    length of a path. Backspace takes a point back, Esc clears, a second Esc puts it away. While it is on, clicks measure instead of select.
+  * *Measuring* (`MeasureTool`, not part of any mode; toolbar ruler or M): two clicks make a measurement and the next click starts another,
+    as many at once as wanted, each with a number and a colour; Shift + click carries the last one on as a path. Ctrl snaps to the nearest
+    vertex that can be seen. It shows the distance, the level distance and the height. A list in the picture's corner removes one or all,
+    and can keep them on screen while the tool is off. Backspace takes a point back, Esc drops a half-made measurement or puts the tool
+    away (the measurements wait for it). While it is on, clicks measure instead of select. They are not saved; opening a scene clears them.
+  * *Points on the drawn surface* (`SurfaceProbe`, a component of its own): animated models used to be measured on their bounding box, and
+    dense ones too while their tree was being built, so points hung in the air. Now a skinned model is asked in its current pose (its
+    triangles posed on a worker: over a playing one the preview is a moment behind, and a click poses it there and then), and a click on a model that is not ready waits for it.
+    Snapping looks only at triangles facing the ray (`MeshBvh::NearestCorner`), not at every vertex, the far side of a wall included.
+    Foliage and water are still passed through: a point lands on the ground behind them.
   * *Metre grid* (`MetreGrid`, toolbar grid or G): a line every metre near the selection and every 10 m further out, at the selection's
     foot (height 0 with nothing selected), with the world's X and Z axes.
   * *Putting things down on things* (`ScenePlacement`; toolbar Surface / Align, Edit > Drop to ground):

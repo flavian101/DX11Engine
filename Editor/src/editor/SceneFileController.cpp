@@ -146,6 +146,7 @@ namespace DXEngine
             ctx.scene->Clear();
             TerrainDataStore::Instance().Clear();                // nothing names the old scene's sculpted grounds any more
             ctx.selection.Clear();
+            ctx.measure.Clear();                                // (they were places in the old scene)
             m_Path.clear();
             m_OpenedWithProblems = false;
             if (m_Hooks.newScene) m_Hooks.newScene(*ctx.scene);
@@ -237,6 +238,7 @@ namespace DXEngine
             TerrainDataStore::Instance().RetainOnly(named);
         }
         ctx.selection.Clear();                                                          // its entity is not in the loaded scene
+        ctx.measure.Clear();                                                            // nor are the places it measured
         TransformSystem::Update(*ctx.scene);                                            // world matrices are not saved
         m_Path = path;
         RememberBaseline(ctx);                                                          // what a save would write now

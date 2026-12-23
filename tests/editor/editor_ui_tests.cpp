@@ -2373,8 +2373,9 @@ static void TestMeasureTool()
     // a click on the middle cube's face and one on the right one's: two points on the faces (z = 1)
     rig.Click(rig.Screen(rig.middle));
     rig.Click(rig.Screen(rig.right));
-    const auto& points = rig.ctx.measure.Points();
-    CHECK(points.size() == 2);
+    const auto& all = rig.ctx.measure.Measurements();
+    CHECK(all.size() == 1 && all[0].points.size() == 2);
+    const std::vector<XMFLOAT3> points = all.empty() ? std::vector<XMFLOAT3>() : all[0].points;
     if (points.size() == 2)
     {
         CHECK(std::fabs(points[0].z - 1.0f) < 0.01f && std::fabs(points[1].z - 1.0f) < 0.01f);
@@ -2383,30 +2384,60 @@ static void TestMeasureTool()
         CHECK(std::fabs(MeasureTool::Measure(points[0], points[1]).distance - 2.7f) < 0.05f);
     }
     CHECK(rig.ctx.selection.Count() == 1 && rig.ctx.selection.Is(rig.left));       // measuring did not pick
-    CHECK(std::fabs(rig.ctx.measure.PathLength() - 2.7f) < 0.05f);
+    CHECK(std::fabs(all[0].Length() - 2.7f) < 0.05f);
 
-    // Ctrl: the point lands on the cube's nearest corner
+    // the next click starts a second measurement and leaves the first; Ctrl: the point lands on the cube's nearest corner
     rig.Hold(ImGuiMod_Ctrl, true);
     const ImVec2 m = rig.Screen(rig.middle), corner = rig.Screen(XMFLOAT3{ 1, 1, 1 });
     rig.Click(ImVec2(m.x + (corner.x - m.x) * 0.7f, m.y + (corner.y - m.y) * 0.7f));
     rig.Hold(ImGuiMod_Ctrl, false);
-    CHECK(points.size() == 3);
-    if (points.size() == 3)
-        CHECK(std::fabs(points[2].x - 1.0f) < 1e-3f && std::fabs(points[2].y - 1.0f) < 1e-3f && std::fabs(points[2].z - 1.0f) < 1e-3f);
+    CHECK(all.size() == 2 && all[0].points.size() == 2 && all[1].points.size() == 1);
+    if (all.size() == 2)
+    {
+        const XMFLOAT3 p = all[1].points[0];
+        CHECK(std::fabs(p.x - 1.0f) < 1e-3f && std::fabs(p.y - 1.0f) < 1e-3f && std::fabs(p.z - 1.0f) < 1e-3f);
+    }
 
     // a click on nothing adds nothing
     const ViewportPanel::Rect img = rig.panel.ImageRect();
     rig.Click(ImVec2(img.x + 15.0f, img.y + img.height - 60.0f));
-    CHECK(points.size() == 3);
+    CHECK(all.size() == 2 && all[1].points.size() == 1);
 
-    // Backspace takes one back; Esc clears, a second Esc puts the tool away; then a click picks again
+    // its second point; then Shift carries it on as a path, and the click after that starts a third
+    rig.Click(rig.Screen(rig.right));
+    CHECK(all.size() == 2 && all[1].points.size() == 2);
+    rig.Hold(ImGuiMod_Shift, true);
+    rig.Click(rig.Screen(rig.left));
+    rig.Hold(ImGuiMod_Shift, false);
+    CHECK(all.size() == 2 && all[1].points.size() == 3);
+    rig.Click(rig.Screen(rig.middle));
+    CHECK(all.size() == 3 && all[2].points.size() == 1 && all[2].number == 3);
+
+    // Backspace takes a point back; Esc drops the one without its second point, and the next Esc puts the tool away; the others wait
     auto press = [&](ImGuiKey key) { rig.IO().AddKeyEvent(key, true); rig.Draw(); rig.IO().AddKeyEvent(key, false); rig.Draw(); };
     press(ImGuiKey_Backspace);
-    CHECK(points.size() == 2);
+    CHECK(all.size() == 2);
+    press(ImGuiKey_Backspace);
+    CHECK(all.size() == 2 && all[1].points.size() == 2);
+    rig.Click(rig.Screen(rig.middle));
     press(ImGuiKey_Escape);
-    CHECK(points.empty() && rig.ctx.measure.IsActive());
+    CHECK(all.size() == 2 && rig.ctx.measure.IsActive());
     press(ImGuiKey_Escape);
-    CHECK(!rig.ctx.measure.IsActive());
+    CHECK(!rig.ctx.measure.IsActive() && all.size() == 2);
+    rig.ctx.measure.keepOnScreen = true;                                           // drawn while it is off, without taking the mouse
+    rig.Click(rig.Screen(rig.right));
+    CHECK(rig.ctx.selection.Is(rig.right) && all.size() == 2);
+    rig.ctx.measure.keepOnScreen = false;
+    press(ImGuiKey_M);
+    CHECK(rig.ctx.measure.IsActive() && all.size() == 2);
+
+    // the list in the corner: its first x removes the first measurement, and a click on the list is no point
+    const ImVec2 firstX(img.x + 10.0f + ImGui::GetStyle().WindowPadding.x + 5.0f, img.y + 10.0f + ImGui::GetStyle().WindowPadding.y + 7.0f);
+    rig.Click(firstX);
+    CHECK(all.size() == 1 && all[0].number == 2 && all[0].points.size() == 2);
+    rig.ctx.measure.Clear();
+    CHECK(all.empty());
+    press(ImGuiKey_M);
     press(ImGuiKey_M);                                                             // M switches it on and off
     CHECK(rig.ctx.measure.IsActive());
     press(ImGuiKey_M);
