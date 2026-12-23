@@ -213,6 +213,21 @@ namespace DXEngine
         OnDataChanged();
     }
 
+    void MeshResource::SetVertexData(std::unique_ptr<VertexData> vertexData, const BoundingBox& box, const BoundingSphere& sphere)
+    {
+        DropBvh();
+        m_VertexData = std::move(vertexData);
+        SetBounds(box, sphere);
+        OnDataChanged();
+    }
+
+    void MeshResource::SetLods(std::vector<MeshLod> lods, size_t baseIndexCount)
+    {
+        m_Lods = std::move(lods);
+        m_BaseIndexCount = m_Lods.empty() ? 0 : baseIndexCount;
+        OnDataChanged();
+    }
+
     void MeshResource::SetIndexData(std::unique_ptr<IndexData> indexData)
     {
         DropBvh();

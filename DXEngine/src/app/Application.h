@@ -52,6 +52,7 @@ namespace DXEngine {
 
 	private:
 		void WriteProfileIfAsked();
+		void ShowLoading();          // the loading bar over the window, from its first moment to its last
 		FrameTime m_Deltatime;
 		std::unique_ptr<Window> m_Window;
 		std::unique_ptr<Renderer> m_Renderer;       // after the window (it draws into it), before the layers (they use it)

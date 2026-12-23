@@ -133,10 +133,10 @@ static void TestSeveralParts()
     Run(physics, scene, 3.0f);
     CHECK(Tilt(scene, table) > 10.0f);
 
-    // exact triangles fall as a hull, a thing in a thing is its own
+    // exact triangles fall as tight pieces, a thing in a thing is its own
     Entity exact = Block(scene, "exact", { 20, 2, 0 }, { 1, 1, 1 }, true);
     exact.Get<ColliderComponent>().shape = ColliderShape::Triangles;
-    CHECK(ColliderShapes::Resolve(exact, ColliderShape::Triangles) == ColliderShape::Hull && ColliderShapes::Resolve(exact, ColliderShape::Automatic) == ColliderShape::Hull);
+    CHECK(ColliderShapes::Resolve(exact, ColliderShape::Triangles) == ColliderShape::Pieces && ColliderShapes::Resolve(exact, ColliderShape::Automatic) == ColliderShape::Pieces);
     Entity inside = Block(scene, "inside", { 0, 2, 0 }, { 1, 1, 1 }, true, exact);
     CHECK(RigidBodies::PartsOf(scene, exact).size() == 1 && RigidBodies::Over(scene, inside) == inside);
     Run(physics, scene, 4.0f);

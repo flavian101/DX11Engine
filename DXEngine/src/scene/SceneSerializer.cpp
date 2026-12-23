@@ -636,7 +636,7 @@ namespace DXEngine
         LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options)
         {
             LoadResult result;
-            const LoadProgress::Scope loading("loading the scene");
+            const LoadProgress::Scope loading(options.label);
             const Json::ParseResult parsed = Json::Parse(text);
             if (!parsed.ok) { result.error = "not a valid scene file: " + parsed.error; return result; }
 
@@ -679,7 +679,7 @@ namespace DXEngine
             // pass 2: parents, transforms, components
             for (size_t i = 0; i < entities.Size(); ++i)
             {
-                if (i % 64 == 0) LoadProgress::Report("loading the scene", i, entities.Size());
+                if (i % 64 == 0) LoadProgress::Report(options.label, i, entities.Size());
                 if (created[i].IsValid())
                     ApplyEntity(fresh, created[i], entities.At(i), byId, ctx);
             }

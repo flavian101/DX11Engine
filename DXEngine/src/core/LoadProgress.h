@@ -7,6 +7,8 @@
 // A load is a Scope: it may hold others (a scene that loads a model that loads its textures); the listener hears "finished" only
 // when the outermost one ends.
 //
+// A part of a load that ends hands the bar back to what was going on around it.
+//
 // Reports come from the thread that loads (the main thread): a listener runs there, in the middle of the load, and must not
 // draw a frame or touch the scene.
 // ============================================================================
@@ -31,6 +33,15 @@ namespace DXEngine
             ~Scope();                                     // the outermost one: Finished
             Scope(const Scope&) = delete;
             Scope& operator=(const Scope&) = delete;
+
+        private:
+            std::string m_What;                           // what was going on around it: said again when this part is over
+            size_t m_Done = 0, m_Total = 0;
         };
+
+        // The bar stays up until a frame has been drawn: a scene that was just opened (or an editor that just started) still makes its
+        // shaders, plants and textures ready when it is drawn the first time. The application says when a frame is done (FrameDone).
+        void HoldUntilDrawn(const std::string& what);
+        void FrameDone();
     }
 }

@@ -101,6 +101,15 @@ namespace DXEngine {
 
 		ShowWindow(hwnd, nShowWnd);
 		UpdateWindow(hwnd);
+		if (HDC dc = GetDC(hwnd))                // dark from the start: the first frame is seconds away, and nothing else paints it
+		{
+			RECT all = {};
+			GetClientRect(hwnd, &all);
+			HBRUSH dark = CreateSolidBrush(RGB(24, 26, 33));
+			FillRect(dc, &all, dark);
+			DeleteObject(dark);
+			ReleaseDC(hwnd, dc);
+		}
 
 		// what the swap chain must be created with: the client size Windows actually gave us
 		RECT client = {};
@@ -285,7 +294,8 @@ namespace DXEngine {
 		{
 			WindowCloseEvent e;
 			if (m_EventCallback) m_EventCallback(e);
-			return e.Handled ? 0 : DefWindowProc(hWnd, msg, wParam, lParam);
+			if (!e.Handled) PostQuitMessage(0);      // the loop ends; the window itself goes last (~Window), when everything is put away
+			return 0;
 		}
 		case WM_DESTROY:
 		{

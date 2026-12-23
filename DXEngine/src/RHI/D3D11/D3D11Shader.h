@@ -49,6 +49,7 @@ namespace DXEngine::RHI
         ReflectionData m_Reflection;
 
         bool CompileFromSource(ID3D11Device* device, const ShaderDesc& desc);
+        HRESULT CreateObject(ID3D11Device* device, ShaderStage stage);      // m_Bytecode -> m_ShaderObject (E_NOTIMPL: a stage this backend does not have)
         void BuildReflection(const ShaderDesc& desc);
 	};
 }

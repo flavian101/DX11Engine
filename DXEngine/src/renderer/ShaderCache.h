@@ -81,7 +81,7 @@ namespace DXEngine {
         bool enableHotReload = false;
         bool enableDebugInfo = false;
         bool enableOptimization = true;
-        bool precompileCommonVariants = true;
+        bool precompileCommonVariants = false; // nine variants without any texture, whether a scene uses them or not: a start does not wait for them
         size_t maxCachedVariants = 256;
         size_t hotReloadCheckFrames = 30;      // with hot reload on: look at the files' modification times every this many Update() calls
 

@@ -5,6 +5,7 @@
 // ============================================================================
 #include "RHI/GraphicsDevice.h"
 #include "assets/model/ModelAsset.h"
+#include "assets/model/ModelCache.h"
 #include "assets/model/ModelLoader.h"
 #include "renderer/Renderer.h"
 #include "scene/AnimationSystem.h"
@@ -19,6 +20,7 @@
 #include "RHI/GraphicsTypes.h"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <windows.h>
 
@@ -164,6 +166,7 @@ static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const 
         for (const auto& material : asset->materials)
             for (int slot = 0; slot < static_cast<int>(TextureSlot::Count); ++slot)
                 if (auto texture = material->GetTexture(static_cast<TextureSlot>(slot))) gpuBytes += texture->GetMemoryUsage();
+        ModelCache::WaitForWrites();
         std::printf("%-22s total %6.2f s  read %5.2f  textures %6.2f (%u)  build %5.2f   cache: read %u, written %u, compressed %u (GPU %u, error %08lx) in %.2f s   texture memory %.0f MB\n",
                     label, t.total, t.read, t.textures, t.textureCount, t.build, s.read, s.written, s.compressed, s.onGpu, static_cast<unsigned long>(s.gpuError), s.compressSeconds,
                     gpuBytes / (1024.0 * 1024.0));
@@ -189,8 +192,11 @@ static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const 
     TextureCache::SetDirectory("");
     run("no cache:");
     TextureCache::SetDirectory(cache);
-    run("cache, first time:");
-    run("cache, again:");
+    run("textures, first time:");
+    run("textures, again:");
+    ModelCache::SetDirectory(cache);
+    run("model, first time:");
+    run("model, again:");
     return 0;
 }
 
@@ -272,6 +278,53 @@ int main(int argc, char** argv)
             for (const auto& material : f->materials)
                 for (const auto& texture : material->GetTextures())
                     if (texture) CHECK(texture->GetWidth() <= 64 && texture->GetHeight() <= 64);
+    }
+
+    // kept ready to load: the second loader reads the copy, which is the same model; a reimport reads the file itself again
+    if (std::filesystem::exists(ring))
+    {
+        const std::filesystem::path cache = std::filesystem::temp_directory_path() / "dxengine_model_loader_tests_cache";
+        std::error_code ec;
+        std::filesystem::remove_all(cache, ec);
+        ModelCache::SetDirectory((cache / "models").generic_string());
+        TextureCache::SetDirectory((cache / "textures").generic_string());
+        ModelLoader first(device), second(device);
+        const auto a = first.LoadModel(ring);
+        ModelCache::WaitForWrites();
+        ModelCache::ResetStats();
+        const auto b = second.LoadModel(ring);
+        CHECK(a && b && a != b && !a->loadTimes.cooked && b->loadTimes.cooked && ModelCache::GetStats().read == 1);
+        if (a && b)
+        {
+            CHECK(b->Validate().empty() && a->name == b->name && a->nodes.size() == b->nodes.size() && a->meshes.size() == b->meshes.size());
+            CHECK(a->GetTotalTriangleCount() == b->GetTotalTriangleCount() && a->materials.size() == b->materials.size() && a->warnings == b->warnings);
+            for (size_t i = 0; i < std::min(a->materials.size(), b->materials.size()); ++i)
+            {
+                CHECK(a->materials[i]->GetName() == b->materials[i]->GetName());
+                CHECK(std::memcmp(&a->materials[i]->GetProperties(), &b->materials[i]->GetProperties(), sizeof(MaterialProperties)) == 0);
+                const auto &x = a->materials[i]->GetTextures(), &y = b->materials[i]->GetTextures();
+                for (size_t t = 0; t < x.size(); ++t) CHECK((x[t] != nullptr) == (y[t] != nullptr) && (!x[t] || (x[t]->GetWidth() == y[t]->GetWidth() && x[t]->GetDebugName() == y[t]->GetDebugName())));
+            }
+            for (size_t i = 0; i < std::min(a->meshes.size(), b->meshes.size()); ++i)
+            {
+                const MeshResource &x = *a->meshes[i].mesh->GetResource(), &y = *b->meshes[i].mesh->GetResource();
+                CHECK(x.GetVertexData()->GetVertexCount() == y.GetVertexData()->GetVertexCount() && x.GetLodCount() == y.GetLodCount() && x.GetBaseIndexCount() == y.GetBaseIndexCount() && b->meshes[i].mesh->IsValid());
+                CHECK(std::memcmp(x.GetVertexData()->GetVertexData(0), y.GetVertexData()->GetVertexData(0), x.GetVertexData()->GetDataSize(0)) == 0);
+            }
+            Scene scene;
+            CHECK(SceneFactory::Instantiate(scene, b, "Ring").IsValid());
+        }
+        ModelLoadOptions scaled; scaled.globalScale = 3.0f;
+        const auto c = second.LoadModel(ring, scaled);
+        CHECK(c && !c->loadTimes.cooked);                            // another option: not that copy
+        second.ClearCache();
+        second.Forget(ring, {});
+        const auto d = second.LoadModel(ring);
+        CHECK(d && !d->loadTimes.cooked);
+        ModelCache::WaitForWrites();
+        ModelCache::SetDirectory("");
+        TextureCache::SetDirectory("");
+        std::filesystem::remove_all(cache, ec);
     }
 
     // a file that is not a model, and one that does not exist: no asset, an error message, no crash

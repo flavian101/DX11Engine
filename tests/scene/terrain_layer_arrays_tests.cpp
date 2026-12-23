@@ -3,10 +3,13 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageMips.h"
+#include "resources/texture/TextureCache.h"
 #include "scene/Components.h"
 #include "scene/terrain/TerrainLayerArrays.h"
 #include "scene/terrain/TerrainLayers.h"
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 
 using namespace DXEngine;
@@ -138,6 +141,64 @@ static void TestBindWithoutAGpu()
     CHECK(material.GetProperties().terrainColor[0].w == 0.4f && !material.GetTexture(TerrainAlbedoSlot(0)));
 }
 
+// The finished pixels are kept on disk: made once, read after that, made again when an image changes or the file is damaged
+static void TestKept()
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "dxengine_layer_arrays_tests";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "src");
+    const auto tga = [&](const char* name, uint8_t shade, int size)
+    {
+        std::vector<char> file(18, 0);
+        file[2] = 2; file[12] = file[14] = static_cast<char>(size); file[16] = 32; file[17] = 0x28;
+        for (int i = 0; i < size * size; ++i) file.insert(file.end(), { static_cast<char>(shade), static_cast<char>(i), 10, static_cast<char>(255) });
+        std::ofstream(root / "src" / name, std::ios::binary | std::ios::trunc).write(file.data(), static_cast<std::streamsize>(file.size()));
+        return (root / "src" / name).generic_string();
+    };
+    const std::string grass = tga("grass.tga", 200, 16), bump = tga("bump.tga", 90, 16);
+    std::vector<TerrainLayer> layers = { TerrainLayers::MakeDefault(0), TerrainLayers::MakeDefault(1) };
+    layers[0].albedo = Named(grass.c_str(), 16);
+    layers[1].normal = Named(bump.c_str(), 16);
+    const auto keptFiles = [&]
+    {
+        std::vector<fs::path> files;
+        for (fs::directory_iterator it(root / "cache", ec), end; !ec && it != end; it.increment(ec)) files.push_back(it->path());
+        return files;
+    };
+
+    const auto plain = TerrainLayerArrays::PrepareKept(layers, 1024);           // no folder: made, nothing written
+    CHECK(plain.count == 2 && plain.problems.empty() && keptFiles().empty());
+    TextureCache::SetDirectory((root / "cache").generic_string());
+    const auto same = [&](const TerrainLayerArrays::Slices& s)
+    {
+        return s.count == plain.count && s.size == plain.size && s.mips == plain.mips && s.color == plain.color && s.surface == plain.surface
+            && s.colorMask == plain.colorMask && s.surfaceMask == plain.surfaceMask && s.heightMask == plain.heightMask;
+    };
+    CHECK(same(TerrainLayerArrays::PrepareKept(layers, 1024)) && keptFiles().size() == 1);
+    // it is read: a mark put into the file comes back
+    {
+        const fs::path file = keptFiles().at(0);
+        const auto length = static_cast<std::streamoff>(fs::file_size(file));
+        { std::fstream f(file, std::ios::binary | std::ios::in | std::ios::out); f.seekp(length - 1); f.put(77); }
+        const auto marked = TerrainLayerArrays::PrepareKept(layers, 1024);
+        CHECK(marked.color == plain.color && marked.surface.back() == 77);
+        fs::resize_file(file, static_cast<uintmax_t>(length) - 5);               // cut off: made again
+        CHECK(same(TerrainLayerArrays::PrepareKept(layers, 1024)) && static_cast<std::streamoff>(fs::file_size(file)) == length);
+    }
+    // a changed image; one that is gone; and only the last few stay
+    tga("grass.tga", 40, 8);
+    CHECK(TerrainLayerArrays::PrepareKept(layers, 1024).color != plain.color && keptFiles().size() == 2);
+    for (int i = 0; i < 6; ++i) { tga("grass.tga", static_cast<uint8_t>(i), 9 + i); TerrainLayerArrays::PrepareKept(layers, 1024); }
+    CHECK(keptFiles().size() == 4);
+    fs::remove(root / "src" / "grass.tga");
+    CHECK(TerrainLayerArrays::PrepareKept(layers, 1024).problems.size() == 1 && keptFiles().size() == 4);
+
+    TextureCache::SetDirectory("");
+    fs::remove_all(root, ec);
+}
+
 int main()
 {
     const struct { const char* name; void (*fn)(); } tests[] = {
@@ -145,6 +206,7 @@ int main()
         { "the slices are packed",                TestTheSlicesArePacked },
         { "images are resized",                   TestResize },
         { "bind without a GPU",                   TestBindWithoutAGpu },
+        { "kept on disk",                         TestKept },
     };
     for (const auto& t : tests)
     {

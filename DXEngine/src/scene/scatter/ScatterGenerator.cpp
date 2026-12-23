@@ -124,7 +124,7 @@ namespace DXEngine
             return plan;
         }
 
-        std::shared_ptr<const ScatterSpots> SpotsOnGround(uint64_t key, const GroundPlan& plan)
+        std::shared_ptr<const ScatterSpots> SpotsOnGround(uint64_t key, const GroundPlan& plan, const std::function<bool()>& stop)
         {
             auto out = std::make_shared<ScatterSpots>();
             const int32_t x0 = plan.cells[0], z0 = plan.cells[1];
@@ -142,7 +142,7 @@ namespace DXEngine
                 {
                     const int row = static_cast<int>(r);
                     const int32_t cz = z0 + row;
-                    if ((cz & 1) != (pass >> 1)) return;
+                    if ((cz & 1) != (pass >> 1) || stop()) return;
                     for (int column = 0; column < columns; ++column)
                     {
                         const int32_t cx = x0 + column;
@@ -174,7 +174,7 @@ namespace DXEngine
             {
                 if (!f.there) continue;
                 const std::array<int32_t, 3> tile{ Cell(f.x, ScatterGenerator::kTile), 0, Cell(f.z, ScatterGenerator::kTile) };
-                if (!into || tile != at) { into = &tiles[tile]; at = tile; }
+                if (!into || tile != at) { if (stop()) return out; into = &tiles[tile]; at = tile; }
                 into->push_back({ { f.x, 0.0f, f.z }, { 0.0f, 1.0f, 0.0f }, f.id });
             }
             for (auto& [tile, spots] : tiles) out->tiles.push_back({ tile, std::move(spots) });
@@ -1011,7 +1011,7 @@ namespace DXEngine
     }
 
     std::shared_ptr<const ScatterResult> ScatterGenerator::Generate(ScatterInputs inputs, const ScatterResult* before,
-                                                                    const std::function<void(size_t, size_t)>& progress)
+                                                                    const std::function<void(size_t, size_t)>& progress, const std::function<bool()>& unwanted)
     {
         auto out = std::make_shared<ScatterResult>();
         out->inputs = std::move(inputs);
@@ -1050,6 +1050,7 @@ namespace DXEngine
         };
         static const std::shared_ptr<const ScatterSpots> noSpots = std::make_shared<const ScatterSpots>();
 
+        const std::function<bool()> stop = unwanted ? unwanted : [] { return false; };
         size_t done = 0;
         const size_t total = in.surfaces.size() * in.items.size();
         std::vector<const ScatterSurface*> wasSurfaces(in.surfaces.size(), nullptr);
@@ -1099,6 +1100,7 @@ namespace DXEngine
                 const ScatterSurface& surface = in.surfaces[surfaceIndex];
                 const ScatterSurface* wasSurface = wasSurfaces[surfaceIndex];
                 double& area = areas[surfaceIndex];
+                if (stop()) return nullptr;
                 if (progress) progress(done, total);
                 ++done;
                 if (!surface.ground && !surface.triangles) continue;
@@ -1128,7 +1130,7 @@ namespace DXEngine
                     patch.limited = plan.limited;
                     const bool same = old && old->spacing == plan.spacing && old->cells == plan.cells
                         && wasSurface->ground->Width() == surface.ground->Width() && wasSurface->ground->Depth() == surface.ground->Depth();
-                    patch.spots = same ? old->spots : SpotsOnGround(key, plan);
+                    patch.spots = same ? old->spots : SpotsOnGround(key, plan, stop);
                 }
                 else
                 {
@@ -1143,6 +1145,8 @@ namespace DXEngine
                         patch.spots = SpotsOnModel(key, surface, patch.spacing);
                     }
                 }
+
+                if (stop()) return nullptr;
 
                 // The tiles. One is taken over when its spots, how the item stands, where the surface is and everything its rules read are as before.
                 bool readsWater = false, readsPaint = false;
@@ -1195,12 +1199,14 @@ namespace DXEngine
                 std::vector<uint8_t> made(tiles.size(), 0);
                 JobSystem::Get().ParallelFor(tiles.size(), [&](size_t t)
                 {
+                    if (stop()) return;
                     const auto held = HeldIn(patch.held, t);
                     if (keep && !Touches(repainted, tiles[t].key, surface.ground != nullptr, toOwn) && !othersMoved(tiles[t].key) && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint, surface.stretch._11, surface.stretch._33)))
                     { patch.tiles[t] = old->tiles[t]; return; }
                     patch.tiles[t] = PlaceTile(standing, tiles[t].spots, held);
                     made[t] = 1;
                 });
+                if (stop()) return nullptr;
                 for (size_t t = 0; t < tiles.size(); ++t)
                 {
                     if (patch.tiles[t]) patch.count += patch.tiles[t]->count;

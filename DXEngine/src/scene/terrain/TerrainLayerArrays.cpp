@@ -1,12 +1,17 @@
 #include "dxpch.h"
 #include "TerrainLayerArrays.h"
 #include "core/JobSystem.h"
+#include "core/LoadProgress.h"
 #include "core/Log.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageMips.h"
+#include "resources/texture/TextureCache.h"
 #include "scene/Scene.h"
 #include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 
 namespace DXEngine::TerrainLayerArrays
@@ -163,6 +168,107 @@ namespace DXEngine::TerrainLayerArrays
         return out;
     }
 
+    namespace
+    {
+        struct KeptHeader
+        {
+            uint32_t magic = 0x414C5844, version = 1;            // "DXLA"
+            uint32_t size = 0, mips = 0, count = 0, colorMask = 0, surfaceMask = 0, heightMask = 0;
+            uint64_t bytes = 0;                                  // of each of the two arrays
+        };
+        constexpr const char* kKeptExtension = ".layers";
+
+        // "" when they are not kept
+        std::string KeptFile(const std::vector<TerrainLayer>& layers, uint32_t maxSize)
+        {
+            const std::string folder = TextureCache::Directory();
+            if (folder.empty()) return {};
+            std::string all = std::to_string(SliceSize(layers, maxSize));
+            for (const TerrainLayer& l : layers)
+                for (const auto* t : { &l.albedo, &l.normal, &l.roughnessMap, &l.occlusionMap, &l.heightMap })
+                {
+                    const std::string file = FileOf(*t);
+                    const std::string name = file.empty() ? std::string() : TextureCache::CookedNameFor(file, TextureColorSpace::Linear, 0, true, false);
+                    if (!file.empty() && name.empty()) return {};          // it is not there
+                    all += "|" + name;
+                }
+            uint64_t a = 0xcbf29ce484222325ull, b = 0x9ae16a3b2f90404full;
+            for (const char c : all) { a = (a ^ static_cast<uint8_t>(c)) * 0x100000001b3ull; b = (b ^ static_cast<uint8_t>(c)) * 0x880355f21e6d1965ull; b ^= b >> 47; }
+            char name[48];
+            std::snprintf(name, sizeof name, "terrain-%016llx%016llx", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+            return folder + "/" + name + kKeptExtension;
+        }
+
+        bool ReadKept(const std::string& file, Slices& out)
+        {
+            std::ifstream in(std::filesystem::path(file), std::ios::binary | std::ios::ate);
+            if (!in) return false;
+            const uint64_t length = static_cast<uint64_t>(in.tellg());
+            in.seekg(0);
+            KeptHeader h;
+            const KeptHeader right;
+            if (length < sizeof h || !in.read(reinterpret_cast<char*>(&h), sizeof h)) return false;
+            uint64_t slice = 0;
+            for (uint32_t s = h.size, m = 0; m < h.mips && m < 16; ++m, s = std::max(s / 2, 1u)) slice += static_cast<uint64_t>(s) * s * 4;
+            if (h.magic != right.magic || h.version != right.version || h.size == 0 || h.size > (1u << 15) || h.mips == 0 || h.mips > 16 || h.count == 0 || h.count > kMaxSlices
+                || h.bytes != slice * h.count || length != sizeof h + 2 * h.bytes) return false;
+            Slices s;
+            s.size = h.size; s.mips = h.mips; s.count = h.count;
+            s.colorMask = h.colorMask; s.surfaceMask = h.surfaceMask; s.heightMask = h.heightMask;
+            s.color.resize(h.bytes);
+            s.surface.resize(h.bytes);
+            if (!in.read(reinterpret_cast<char*>(s.color.data()), static_cast<std::streamsize>(h.bytes))
+                || !in.read(reinterpret_cast<char*>(s.surface.data()), static_cast<std::streamsize>(h.bytes))) return false;
+            out = std::move(s);
+            return true;
+        }
+
+        void WriteKept(const std::string& file, const Slices& s)
+        {
+            namespace fs = std::filesystem;
+            const fs::path to(file);
+            fs::path half = to;
+            half += ".tmp";
+            std::error_code ec;
+            fs::create_directories(to.parent_path(), ec);
+            // They are large, and every change of a layer's image makes another: only the last few stay.
+            constexpr size_t kStay = 4;
+            std::vector<std::pair<fs::file_time_type, fs::path>> old;
+            for (fs::directory_iterator it(to.parent_path(), ec), end; !ec && it != end; it.increment(ec))
+                if (it->path().extension() == kKeptExtension) { std::error_code e; old.push_back({ it->last_write_time(e), it->path() }); }
+            std::sort(old.begin(), old.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            for (size_t i = kStay - 1; i < old.size(); ++i) fs::remove(old[i].second, ec);
+
+            KeptHeader h;
+            h.size = s.size; h.mips = s.mips; h.count = s.count;
+            h.colorMask = s.colorMask; h.surfaceMask = s.surfaceMask; h.heightMask = s.heightMask;
+            h.bytes = s.color.size();
+            bool good = false;
+            {
+                std::ofstream out(half, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(&h), sizeof h);
+                out.write(reinterpret_cast<const char*>(s.color.data()), static_cast<std::streamsize>(s.color.size()));
+                out.write(reinterpret_cast<const char*>(s.surface.data()), static_cast<std::streamsize>(s.surface.size()));
+                out.close();
+                good = !out.fail();
+            }
+            if (good) fs::rename(half, to, ec);
+            if (!good || ec) fs::remove(half, ec);               // (they are made again next time)
+        }
+    }
+
+    Slices PrepareKept(const std::vector<TerrainLayer>& layers, uint32_t maxSize)
+    {
+        if (!std::any_of(layers.begin(), layers.end(), AnyImage)) return {};
+        const std::string file = KeptFile(layers, maxSize);
+        Slices slices;
+        if (!file.empty() && ReadKept(file, slices)) return slices;
+        const LoadProgress::Scope progress("preparing the ground's layers");
+        slices = Prepare(layers, maxSize, [](const std::string& path, TextureColorSpace space) { return ImageDecode::DecodeFile(path, space); });
+        if (!file.empty() && slices.count > 0 && slices.problems.empty()) WriteKept(file, slices);
+        return slices;
+    }
+
     std::string KeyOf(const std::vector<TerrainLayer>& layers, uint32_t maxSize)
     {
         if (!std::any_of(layers.begin(), layers.end(), AnyImage)) return {};
@@ -180,7 +286,7 @@ namespace DXEngine::TerrainLayerArrays
         if (key.empty() || !device) return nullptr;
         if (auto shared = Shared()[key].lock()) return shared;
 
-        const Slices slices = Prepare(layers, maxSize, [](const std::string& path, TextureColorSpace space) { return ImageDecode::DecodeFile(path, space); });
+        const Slices slices = PrepareKept(layers, maxSize);
         if (slices.count == 0) return nullptr;
         auto set = std::make_shared<TerrainLayerArraySet>();
         set->slices = slices.count;

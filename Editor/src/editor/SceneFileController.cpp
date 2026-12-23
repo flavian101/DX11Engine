@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneFileController.h"
 #include "SceneIO.h"
+#include "core/LoadProgress.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/TransformSystem.h"
 #include <set>
@@ -12,6 +13,12 @@
 
 namespace DXEngine
 {
+    namespace
+    {
+        // "scenes/Old mill.dxscene" -> "'Old mill'", for the loading bar
+        std::string Called(const std::string& path) { return "'" + std::filesystem::path(path).stem().string() + "'"; }
+    }
+
     std::string SceneFileController::CurrentText(EditorContext& ctx)
     {
         if (!ctx.scene || !m_Hooks.makeBridge) return {};
@@ -66,6 +73,7 @@ namespace DXEngine
     {
         if (!ctx.scene || path.empty()) return;
         m_RequestedPath = path;
+        const LoadProgress::Scope loading("opening " + Called(path));
         if (IsModified(ctx)) { m_Pending = Action::Open; m_OpenPopup = true; return; }
         Proceed(ctx, Action::Open);
     }
@@ -80,6 +88,7 @@ namespace DXEngine
     void SceneFileController::Quit(EditorContext& ctx)
     {
         m_RequestedPath.clear();
+        const LoadProgress::Scope loading("closing");
         if (ctx.scene && IsModified(ctx)) { m_Pending = Action::Quit; m_OpenPopup = true; return; }
         Proceed(ctx, Action::Quit);
     }
@@ -143,6 +152,7 @@ namespace DXEngine
         m_Pending = Action::None;
         if (action == Action::New)
         {
+            LoadProgress::HoldUntilDrawn("making a new scene");
             ctx.scene->Clear();
             TerrainDataStore::Instance().Clear();                // nothing names the old scene's sculpted grounds any more
             ctx.selection.Clear();
@@ -178,6 +188,7 @@ namespace DXEngine
     bool SceneFileController::WriteTo(EditorContext& ctx, const std::string& path)
     {
         if (!m_Hooks.makeBridge) return false;
+        const LoadProgress::Scope saving("saving " + Called(path));
         auto bridge = m_Hooks.makeBridge();
         if (!bridge) return false;
 
@@ -218,13 +229,14 @@ namespace DXEngine
     {
         if (!m_Hooks.makeBridge) return false;
         const auto started = std::chrono::steady_clock::now();
+        const LoadProgress::Scope loading("opening " + Called(path));
         std::string text;
         const SceneIO::IoResult io = SceneIO::ReadTextFile(path, text);
         if (!io.ok) { Report("open failed: " + io.error, true); return false; }
 
         auto bridge = m_Hooks.makeBridge();
         if (!bridge) return false;
-        const SceneSerializer::LoadResult r = SceneSerializer::Load(text, *ctx.scene, *bridge);
+        const SceneSerializer::LoadResult r = SceneSerializer::Load(text, *ctx.scene, *bridge, { .label = "opening " + Called(path) });
         if (!r.ok) { Report("open failed: " + r.error, true); return false; }            // the scene is untouched
 
         for (const std::string& w : r.warnings) Report("open: " + w, true);
@@ -248,6 +260,7 @@ namespace DXEngine
                (r.warnings.empty() ? std::string() : ", " + std::to_string(r.warnings.size()) + " warning" + (r.warnings.size() == 1 ? "" : "s")), false);
         Replaced();
         PathChanged();
+        LoadProgress::HoldUntilDrawn("opening " + Called(path));      // its shaders, plants and ground are made when it is first drawn
         return true;
     }
 

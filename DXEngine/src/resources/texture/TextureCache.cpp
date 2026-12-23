@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 
@@ -193,6 +194,32 @@ namespace DXEngine
             if (directory.empty()) return {};
             const std::string name = CookedNameFor(source, colorSpace, maxSize, mips, Compression());
             return name.empty() ? std::string() : (fs::path(directory) / name).generic_string();
+        }
+
+        std::string CookedFileForBytes(const void* data, size_t size, TextureColorSpace colorSpace, uint32_t maxSize, bool mips)
+        {
+            const std::string directory = Directory();
+            if (directory.empty() || !data || size == 0) return {};
+            // eight bytes at a time (an image is megabytes), two sums with different steps: 128 bits
+            const unsigned char* bytes = static_cast<const unsigned char*>(data);
+            uint64_t a = 1469598103934665603ull, b = 0x9e3779b97f4a7c15ull;
+            size_t at = 0;
+            for (; at + 8 <= size; at += 8)
+            {
+                uint64_t word;
+                std::memcpy(&word, bytes + at, 8);
+                a = (a ^ word) * 0xff51afd7ed558ccdull;
+                a ^= a >> 32;
+                b = (b + word) * 0xc4ceb9fe1a85ec53ull;
+                b ^= b >> 29;
+            }
+            for (; at < size; ++at) { a = (a ^ bytes[at]) * 1099511628211ull; b = (b + bytes[at]) * 0xc4ceb9fe1a85ec53ull; }
+            const std::string settings = std::to_string(size) + "|" + (colorSpace == TextureColorSpace::SRGB ? "srgb" : "linear") + "|" + std::to_string(maxSize) +
+                                         "|" + (mips ? "mips" : "one") + "|" + (Compression() ? "bc7" : "rgba8") + "|v" + std::to_string(kCookVersion);
+            a ^= Fnv1a(settings);
+            char name[64];
+            std::snprintf(name, sizeof(name), "embedded-%016llx%016llx.dds", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+            return (fs::path(directory) / name).generic_string();
         }
 
         std::vector<std::string> CookedNamesFor(const std::string& source, const std::vector<uint32_t>& sizeCaps)

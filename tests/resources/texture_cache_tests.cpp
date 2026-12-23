@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -115,6 +116,23 @@ int main()
     { std::ofstream(oddAgain.cookedFile, std::ios::binary | std::ios::trunc) << "not a dds file"; }
     PreparedImage afterBreak = ImageLoader::PrepareTexture2D(odd.string(), TextureColorSpace::SRGB);
     CHECK(afterBreak.ok() && !afterBreak.fromCache);
+
+    // ---- a picture inside a model file: named by its bytes, not by the model
+    {
+        std::ifstream in(odd, std::ios::binary);
+        const std::string held((std::istreambuf_iterator<char>(in)), {});
+        const auto* data8 = reinterpret_cast<const uint8_t*>(held.data());
+        PreparedImage inside = ImageLoader::PrepareFromMemory(data8, held.size(), "ship.glb*0", TextureColorSpace::SRGB);
+        CHECK(inside.ok() && !inside.fromCache && inside.width == 30 && inside.cookedFile.find("embedded-") != std::string::npos);
+        CHECK(TextureCache::Write(inside.cookedFile, inside));
+        PreparedImage again = ImageLoader::PrepareFromMemory(data8, held.size(), "boat.glb*3", TextureColorSpace::SRGB);
+        CHECK(again.ok() && again.fromCache && again.name == "boat.glb*3" && again.data == inside.data);
+        CHECK(!ImageLoader::PrepareFromMemory(data8, held.size(), "ship.glb*0", TextureColorSpace::Linear).fromCache);
+        CHECK(!ImageLoader::PrepareFromMemory(data8, held.size(), "ship.glb*0", TextureColorSpace::SRGB, true, 16).fromCache);
+        CHECK(!ImageLoader::PrepareFromMemory(reinterpret_cast<const uint8_t*>("no picture at all"), 17, "bad", TextureColorSpace::SRGB).ok());
+        PreparedImage raw = ImageLoader::PrepareFromRGBA8(std::vector<uint8_t>(8 * 8 * 4, 120), 8, 8, "raw", TextureColorSpace::SRGB);
+        CHECK(raw.ok() && raw.mipLevels == 4 && !raw.cookedFile.empty());
+    }
 
     // ---- a missing source: an error, not an exception
     PreparedImage missing = ImageLoader::PrepareTexture2D((root / "src" / "missing.tga").string(), TextureColorSpace::SRGB);

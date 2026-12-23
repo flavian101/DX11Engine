@@ -22,9 +22,13 @@ namespace DXEngine
                 }
                 *loader = std::make_unique<ModelLoader>(device);
             }
-            if (reload) (*loader)->ClearCache();                    // a reimport must read the file again
             std::vector<std::string> problems;                      // the model's own import settings, kept next to it
             const ModelImportSettings settings = ModelImportSettings::LoadFor(path, &problems);
+            if (reload)                                             // a reimport must read the file again
+            {
+                (*loader)->ClearCache();
+                (*loader)->Forget(path, settings.ToLoadOptions());
+            }
             std::shared_ptr<ModelAsset> asset = (*loader)->LoadModel(path, settings.ToLoadOptions());
             if (!asset) { error = (*loader)->GetLastError(); return nullptr; }
             for (const std::string& p : problems)                   // once: a cached asset comes back here again

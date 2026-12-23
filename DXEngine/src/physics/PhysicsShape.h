@@ -24,6 +24,8 @@ namespace DXEngine
         PhysicsShapePtr Capsule(float radius, float height, const DirectX::XMFLOAT3& centre = {}, int axis = 1);     // axis: 0 = along x, 1 = y, 2 = z
         // The tight wrapping of the points. Flat or too few points: null.
         PhysicsShapePtr Hull(const std::vector<DirectX::XMFLOAT3>& points);
+        // The volume of that wrapping, without making a shape of it (0: flat).
+        float HullVolume(const DirectX::XMFLOAT3* points, size_t count);
         // Exactly these triangles, three corners each; only for what is not pushed about. The front of one is the side
         // cross(b - a, c - a) points to.
         PhysicsShapePtr Triangles(const std::vector<DirectX::XMFLOAT3>& corners);

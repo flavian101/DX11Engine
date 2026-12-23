@@ -172,41 +172,39 @@ LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float
     return mix;
 }
 
-// Every biome that has a share here ('shares': sets 0..3, adding up to 1), each laid as above and mixed by its share: the layer ROLES (the
-// painted weights) are the same for all of them, only whose ground fills each role changes across a blend.
-LayerMix SampleBiomes(float2 p, float2 dx, float2 dy, float4 wA, float4 wB, float4 shares)
+// The three planes the layers are laid on: 0 the view from above (world x / z), 1 the upright one facing x, 2 the upright one facing z.
+struct Plane
 {
-#if TERRAIN_PATCH
-    LayerMix total;
-    total.color = float3(0.0, 0.0, 0.0);
-    total.normal = float3(0.0, 0.0, 1.0);
-    total.roughness = 0.0;
-    total.occlusion = 0.0;
-    [branch] if (shares.x >= 0.999)
+    float  weight;
+    float2 p, dx, dy;       // the position on it in metres, and its screen derivatives
+    float3 T, B;            // which way the image's x and y run in the world, on ground facing N
+};
+
+// On an upright plane the image's top is up the wall, and it reads left to right for someone facing the wall.
+Plane PlaneOf(uint i, float3 weights, float3 p, float3 dpdx, float3 dpdy, float3 N, float4 tangent)
+{
+    Plane o;
+    o.weight = i == 0 ? weights.y : i == 1 ? weights.x : weights.z;
+    o.p = p.xz;
+    o.dx = dpdx.xz;
+    o.dy = dpdy.xz;
+    // the same tangent frame CalculateWorldNormal builds (common.hlsli); a mesh without tangents has none, and no normal map from above
+    float3 right = tangent.xyz;
+    float3 up = float3(0.0, 0.0, 0.0);
+    if (i > 0)
     {
-        total = SampleLayers(0, p, dx, dy, wA, wB);         // one biome here (most of any terrain): no loop
+        const float side = i == 1 ? (N.x < 0.0 ? -1.0 : 1.0) : (N.z < 0.0 ? 1.0 : -1.0);
+        right = i == 1 ? float3(0.0, 0.0, side) : float3(side, 0.0, 0.0);
+        up = float3(0.0, 1.0, 0.0);
+        o.p  = float2(dot(p, right), -p.y);
+        o.dx = float2(dot(dpdx, right), -dpdx.y);
+        o.dy = float2(dot(dpdy, right), -dpdy.y);
     }
-    else
-    {
-        float3 normal = float3(0.0, 0.0, 0.0);
-        [loop] for (uint set = 0; set < 4; ++set)
-        {
-            const float share = shares[set];
-            [branch] if (share > 0.001)
-            {
-                const LayerMix m = SampleLayers(set, p, dx, dy, wA, wB);
-                total.color += m.color * share;
-                normal += m.normal * share;
-                total.roughness += m.roughness * share;
-                total.occlusion += m.occlusion * share;
-            }
-        }
-        total.normal = normalize(normal);
-    }
-    return total;
-#else
-    return SampleLayers(0, p, dx, dy, wA, wB);
-#endif
+    const float3 along = right - N * dot(right, N);
+    o.T = along * rcp(max(length(along), 1e-6));
+    o.B = cross(N, o.T) * tangent.w;
+    if (i > 0) o.B = normalize(up - N * dot(up, N));
+    return o;
 }
 
 // How much each plane counts for ground facing 'n': x = the plane facing x, y = the view from above, z = the plane facing z.
@@ -217,15 +215,6 @@ float3 PlaneWeights(float3 n)
     w /= w.x + w.y + w.z;
     w = saturate(w - 0.1);                      // a little of a plane is none of it: gentle ground is seen from above only
     return w / (w.x + w.y + w.z);
-}
-
-// A normal map's normal from an upright plane, on ground facing 'n': the map's x runs along 'right' and its y up the wall.
-float3 UprightNormal(float3 n, float3 right, float3 map)
-{
-    const float3 up = float3(0.0, 1.0, 0.0);
-    const float3 T = normalize(right - n * dot(right, n));
-    const float3 B = normalize(up - n * dot(up, n));
-    return normalize(T * map.x + B * map.y + n * map.z);
 }
 
 // The weights at a ground position given as 0..1 over the whole terrain. The images have one texel per ground sample, whose CENTRE is that sample
@@ -293,43 +282,38 @@ float4 main(StandardVertexOutput input) : SV_Target
     float3 color = float3(0.0, 0.0, 0.0);
     float3 worldNormal = float3(0.0, 0.0, 0.0);
     float  roughnessSum = 0.0, occlusionSum = 0.0;
-
-    // the view from above: world x / z
-    [branch] if (planes.y > 0.0)
-    {
-        const LayerMix mix = SampleBiomes(p.xz, dpdx.xz, dpdy.xz, wA, wB, shares);
-        float3 n = N;
 #if HAS_NORMAL_ATTRIBUTE && HAS_TANGENT_ATTRIBUTE
-        // the same tangent frame CalculateWorldNormal builds (common.hlsli)
-        float3 T = normalize(input.tangent.xyz);
-        T = normalize(T - dot(T, N) * N);
-        const float3 B = normalize(cross(N, T) * input.tangent.w);
-        n = normalize(mul(mix.normal, float3x3(T, B, N)));
+    const float4 tangent = float4(normalize(input.tangent.xyz), input.tangent.w);
+#else
+    const float4 tangent = float4(0.0, 0.0, 0.0, 0.0);
 #endif
-        color += mix.color * planes.y;
-        worldNormal += n * planes.y;
-        roughnessSum += mix.roughness * planes.y;
-        occlusionSum += mix.occlusion * planes.y;
-    }
 
-    // the upright planes. An image's top is up the wall, and it reads left to right for someone facing the wall.
-    [branch] if (planes.x > 0.0)
+    // Every plane that counts here, and on it every biome that has a share ('shares': sets 0..3, adding up to 1), mixed by its share: the
+    // layer ROLES (the painted weights) are the same for all of them, only whose ground fills each role changes across a blend.
+    // Loops, so that SampleLayers (long: 8 layers written out) is in the program ONCE. Written out for each plane it was in there six times,
+    // and compiling that took half a minute. Most ground is one plane and one biome: one turn.
+    const uint biomes = shares.x >= 0.999 ? 1 : 4;
+    [loop] for (uint i = 0; i < 3; ++i)
     {
-        const float side = N.x < 0.0 ? -1.0 : 1.0;
-        const LayerMix mix = SampleBiomes(float2(p.z * side, -p.y), float2(dpdx.z * side, -dpdx.y), float2(dpdy.z * side, -dpdy.y), wA, wB, shares);
-        color += mix.color * planes.x;
-        worldNormal += UprightNormal(N, float3(0.0, 0.0, side), mix.normal) * planes.x;
-        roughnessSum += mix.roughness * planes.x;
-        occlusionSum += mix.occlusion * planes.x;
-    }
-    [branch] if (planes.z > 0.0)
-    {
-        const float side = N.z < 0.0 ? 1.0 : -1.0;
-        const LayerMix mix = SampleBiomes(float2(p.x * side, -p.y), float2(dpdx.x * side, -dpdx.y), float2(dpdy.x * side, -dpdy.y), wA, wB, shares);
-        color += mix.color * planes.z;
-        worldNormal += UprightNormal(N, float3(side, 0.0, 0.0), mix.normal) * planes.z;
-        roughnessSum += mix.roughness * planes.z;
-        occlusionSum += mix.occlusion * planes.z;
+        const Plane plane = PlaneOf(i, planes, p, dpdx, dpdy, N, tangent);
+        [branch] if (plane.weight > 0.0)
+        {
+            float3 normal = float3(0.0, 0.0, 0.0);
+            [loop] for (uint set = 0; set < biomes; ++set)
+            {
+                const float share = biomes == 1 ? 1.0 : shares[set];
+                [branch] if (share > 0.001)
+                {
+                    const LayerMix m = SampleLayers(set, plane.p, plane.dx, plane.dy, wA, wB);
+                    color += m.color * (share * plane.weight);
+                    normal += m.normal * share;
+                    roughnessSum += m.roughness * (share * plane.weight);
+                    occlusionSum += m.occlusion * (share * plane.weight);
+                }
+            }
+            normal = normalize(normal);
+            worldNormal += normalize(plane.T * normal.x + plane.B * normal.y + N * normal.z) * plane.weight;
+        }
     }
     N = normalize(worldNormal);
 

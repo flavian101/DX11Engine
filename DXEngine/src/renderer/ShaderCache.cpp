@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "core/Log.h"
+#include "core/LoadProgress.h"
 #include "assets/EngineRoot.h"
 #include "ShaderCache.h"
 #include <filesystem>
@@ -520,8 +521,11 @@ namespace DXEngine
 		std::string message;
 		desc.errorOutput = &message;
 
-		//retuns compiled shader
-		auto shader = m_Device->CreateShader(desc);
+		//retuns compiled shader (made in milliseconds when it was compiled before: ShaderBytecodeCache; else up to seconds, with the bar)
+		const LoadProgress::Scope loading("preparing the shaders");
+		std::shared_ptr<RHI::IShader> shader;
+		try { shader = m_Device->CreateShader(desc); }
+		catch (const std::exception& e) { if (message.empty()) message = e.what(); }     // (the device throws when it does not compile)
 		if (shader) {
 			RecordCompileResult(path, defines, true, std::string());
 		}
@@ -636,12 +640,12 @@ namespace DXEngine
 				key.layoutHash = layout.GetHash();
 				key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false, false);   // no textures: mask 0
 
-				if (CreateShaderVariant(key, layout)) {
+				if (GetShaderVariant(key, layout)) {       // (kept: they used to be compiled and thrown away)
 					variantsCompiled++;
 				}
 				if (model == ShadingModel::Lit) {          // the blended twin (glass, fades)
 					key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, true, false);
-					if (CreateShaderVariant(key, layout)) variantsCompiled++;
+					if (GetShaderVariant(key, layout)) variantsCompiled++;
 				}
 			}
 		}
@@ -658,7 +662,7 @@ namespace DXEngine
 		key.layoutHash = layout.GetHash();
 		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), model, false, false);
 
-		CreateShaderVariant(key, layout);
+		GetShaderVariant(key, layout);
 	}
 
 	// ========== CACHE MANAGEMENT ==========

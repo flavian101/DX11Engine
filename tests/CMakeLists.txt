@@ -63,6 +63,7 @@ dx_add_test(physics/falling_tests)              # what falls and is pushed: any 
 dx_add_test(physics/rigid_body_tests)           # entities that fall: under parents, of several parts, on lifts, on plates, down a hill
 dx_add_test(physics/drop_to_rest_tests)         # things of a scene fall, tumble and stay where they come to rest
 dx_add_test(physics/scene_physics_tests)        # what is solid in a scene: Colliders, terrain and its holes, a staircase of stones, a cave, lifts
+dx_add_test(physics/convex_pieces_tests)       # a model cut into tight pieces that follow it (a table, a statue, a ring), and what falls because of it
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
@@ -107,6 +108,7 @@ dx_add_test(assets/engine_root_tests)           # finding the engine's folder (t
 dx_add_test(assets/project_tests)               # a project folder (.dxproject: make, open, the file) and the engine's "engine:" names
 dx_add_test(assets/engine_asset_bridge_tests)   # naming and finding assets with the model library, no device
 dx_add_test(assets/asset_tests)                 # ModelAsset / Instantiate / Animator (meshes are made without a device)
+dx_add_test(assets/model_cache_tests)           # an imported model kept ready to load: all of it comes back, nothing stale, a damaged file does no harm
 dx_add_test(assets/asset_catalog_tests)         # which model files lie in the assets folder
 dx_add_test(assets/asset_index_tests)           # every asset kind, cube map folders, the folder tree, queries, thumbnail maths
 dx_add_test(assets/model_import_settings_tests) # the "<model>.import" settings: unit, up axis, texture cap; the size in metres
@@ -137,6 +139,7 @@ dx_add_test(resources/mesh_optimizer_tests)     # the wrapper around meshoptimiz
 dx_add_test(resources/mesh_bvh_tests)          # rays through a mesh's tree of boxes: the same triangle as testing all, sides, dropped on change, built on a worker; the loading bar's registry
 dx_add_test(resources/image_decode_tests)       # image files -> 8-bit pixels (stb_image, Radiance HDR, OpenEXR through tinyexr)
 dx_add_test(resources/texture_cache_tests)      # cooked textures: decoded once, read back after; names change with the file and the settings; BC7 (CPU)
+dx_add_test(rhi/shader_bytecode_cache_tests)   # compiled shaders kept on disk: what names them, a damaged file (the software device)
 dx_add_test(core/job_system_tests)              # the worker pool: every index once, pools of any size, nested ParallelFor, Submit
 
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select

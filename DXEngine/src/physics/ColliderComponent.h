@@ -4,15 +4,16 @@
 
 namespace DXEngine
 {
-    enum class ColliderShape : uint8_t { Automatic, Box, Sphere, Capsule, Hull, Triangles };
+    enum class ColliderShape : uint8_t { Automatic, Box, Sphere, Capsule, Hull, Pieces, Triangles };
 
     // ------------------------------------------------------------------
     // Collider: the entity is solid while the game runs. The player is stopped by it and stands on it; the camera of a spring arm stays in
     // front of it. A Mover, a Rotator or a parent that moves it carries the player along (a lift, a door).
     //
-    // Hull and Triangles are taken from the meshes of the entity and of everything under it (a model's pieces), except what has a
-    // Collider of its own. Automatic picks one of the two: a rock is a hull, everything else its exact triangles.
-    // With a Rigid body, on it or above it, it falls and is pushed (physics/RigidBodyComponent.h).
+    // Hull, Pieces and Triangles are taken from the meshes of the entity and of everything under it (a model's parts), except what has a
+    // Collider of its own: one tight wrap, up to 16 of them that follow the model (ConvexPieces.h), or exactly what is drawn. Automatic
+    // picks one: a rock is a hull, everything else its exact triangles.
+    // With a Rigid body, on it or above it, it falls and is pushed (physics/RigidBodyComponent.h). Triangles cannot: they become Pieces.
     // A terrain has a switch of its own instead (TerrainComponent::solid); a character is its own capsule (CharacterControllerComponent).
     // ------------------------------------------------------------------
     struct ColliderComponent

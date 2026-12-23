@@ -68,6 +68,10 @@ namespace DXEngine
         // No layer with an image: an empty result (count 0) - the shader then shows every layer's flat colour.
         Slices Prepare(const std::vector<TerrainLayer>& layers, uint32_t maxSize, const Reader& read);
 
+        // Prepare, kept: the finished pixels lie in the texture cache's folder, named by the images (name, size, time of change), so they are
+        // decoded and shrunk once and only read afterwards. Without that folder, or when an image is missing: made every time.
+        Slices PrepareKept(const std::vector<TerrainLayer>& layers, uint32_t maxSize);
+
         // What the arrays are made from: each layer's image names, and the size. Equal keys share one set.
         std::string KeyOf(const std::vector<TerrainLayer>& layers, uint32_t maxSize);
 

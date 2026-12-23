@@ -11,7 +11,7 @@ namespace DXEngine
 {
     namespace
     {
-        constexpr const char* kShapes[] = { "Automatic", "Box", "Sphere", "Capsule", "Hull", "Triangles" };      // as ColliderShape
+        constexpr const char* kShapes[] = { "Automatic", "Box", "Sphere", "Capsule", "Hull", "Pieces", "Triangles" };      // as ColliderShape
 
         constexpr const char* kAxes[] = { "Its X", "Its Y", "Its Z" };                                           // as ColliderComponent::axis
 
@@ -77,9 +77,11 @@ namespace DXEngine
                 else if (ColliderShapes::PiecesOf(*ctx.scene, e).empty())
                     PropertyGrid::Note("No mesh here or under it: it is not solid. Pick a box, a sphere or a capsule.");
                 else if (c.shape == ColliderShape::Triangles && RigidBodies::Over(*ctx.scene, e).IsValid())
-                    PropertyGrid::Note("Exact triangles cannot fall (it has a Rigid Body): it is wrapped tightly instead, with hollows filled in.");
+                    PropertyGrid::Note("Exact triangles cannot fall (it has a Rigid Body): it is up to 16 tight wraps instead, which follow the model closely.");
                 else if (ColliderShapes::Resolve(e, c.shape) == ColliderShape::Hull)
-                    PropertyGrid::Note("Hull: wrapped tightly, with hollows filled in.");
+                    PropertyGrid::Note("Hull: one tight wrap, with hollows filled in.");
+                else if (ColliderShapes::Resolve(e, c.shape) == ColliderShape::Pieces)
+                    PropertyGrid::Note("Pieces: up to 16 tight wraps that follow the model. It can fall and be pushed.");
                 else
                     PropertyGrid::Note("Triangles: exactly as it is drawn.");
             }

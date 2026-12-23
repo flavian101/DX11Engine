@@ -3,6 +3,7 @@
 #include "GameProject.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetIndex.h"
+#include "assets/model/ModelCache.h"
 #include "assets/model/ModelImportSettings.h"
 #include "assets/model/TextureSearch.h"
 #include "resources/texture/TextureCache.h"
@@ -207,6 +208,16 @@ namespace DXEngine
                     const fs::path cache = m_Options.textureCache.empty() ? m_Root / ".cache" / "textures" : m_Options.textureCache;
                     std::error_code ec;
                     if (!fs::is_directory(cache, ec)) return;
+                    // the models kept ready to load (ModelCache), each with the pictures that are inside it
+                    const fs::path models = cache.parent_path() / "models";
+                    for (const fs::path& model : m_Models)
+                    {
+                        const std::string name = ModelCache::NameFor(model.string(), ModelImportSettings::LoadFor(model.string()).ToLoadOptions().Key());
+                        if (name.empty() || !fs::is_regular_file(models / name, ec)) continue;
+                        Copy(models / name, ".cache/models/" + name);
+                        for (const std::string& picture : ModelCache::CookedPictures((models / name).string(), model.string()))
+                            if (fs::is_regular_file(cache / picture, ec)) Copy(cache / picture, ".cache/textures/" + picture);
+                    }
                     const std::vector<uint32_t> caps(std::begin(ModelImportSettings::kTextureSizes), std::end(ModelImportSettings::kTextureSizes));
                     const std::vector<fs::path> images = m_Images;          // Copy below adds to the list only for images, never for .dds
                     for (const fs::path& image : images)
@@ -242,6 +253,7 @@ namespace DXEngine
                         if (!Copy(file, destination)) destination.clear();
                         else if (IsModelFile(file))
                         {
+                            m_Models.push_back(file);
                             const fs::path home = fs::path(destination).parent_path();
                             for (const fs::path& dependency : ModelDependencies(file))
                             {
@@ -312,6 +324,7 @@ namespace DXEngine
                 Result& m_Result;
                 fs::path m_Root, m_Out;
                 std::unordered_map<std::string, bool> m_Copied;          // destination -> copied
+                std::vector<fs::path> m_Models;                           // the model files copied
                 std::vector<fs::path> m_Images;                           // the image files copied, as they were in the project
                 std::unordered_map<std::string, std::string> m_Mapped;   // stored name -> its name in the build ("" = missing)
             };

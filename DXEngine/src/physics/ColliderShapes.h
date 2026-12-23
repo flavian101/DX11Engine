@@ -27,11 +27,13 @@ namespace DXEngine
         };
         bool PoseOf(const DirectX::XMFLOAT4X4& world, Pose& pose);
 
-        // What Automatic stands for on this entity, and Triangles on something that falls (its hull); any other shape is itself.
+        // What Automatic stands for on this entity, and Triangles on something that falls (Pieces); any other shape is itself.
         ColliderShape Resolve(Entity entity, ColliderShape shape);
 
         // It has a mesh that can be solid: no terrain, water or sky.
         bool HasSolidMesh(Entity entity);
+        // Hull, Pieces and Triangles: made of the meshes, not of a size.
+        bool OfTheModel(ColliderShape shape);
 
         struct Piece
         {
@@ -45,7 +47,7 @@ namespace DXEngine
         {
             ColliderComponent collider;          // its shape resolved
             DirectX::XMFLOAT4X4 toBody;
-            std::vector<Piece> pieces;           // into the body's space; only for Hull and Triangles
+            std::vector<Piece> pieces;           // into the body's space; only for shapes of the model
             // Plans with the same key make the same shape (a hundred copies of a rock share one).
             std::string Key() const;
         };

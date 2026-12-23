@@ -59,6 +59,17 @@ namespace DXEngine
             desc.debugName = debugName;
             return CreateTexture(device, desc);
         }
+
+        // Level 0 (RGBA8) -> shrunk to the cap, with its mips, in 'prepared'. Any thread.
+        void FillLevels(PreparedImage& prepared, std::vector<uint8_t>& rgba, uint32_t width, uint32_t height, bool generateMipChain, uint32_t maxSize)
+        {
+            ImageMips::ShrinkToFit(rgba, width, height, maxSize, prepared.colorSpace);
+            prepared.format = FormatFor(prepared.colorSpace);
+            prepared.width = width;
+            prepared.height = height;
+            prepared.mipLevels = generateMipChain ? ImageMips::AppendMipChain(rgba, width, height, prepared.colorSpace) : 1;
+            prepared.data = std::move(rgba);
+        }
     }
 
     PreparedImage ImageLoader::PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize)
@@ -78,18 +89,46 @@ namespace DXEngine
                 prepared.error = image.error.empty() ? "'" + path + "' could not be decoded" : image.error;
                 return prepared;
             }
-            uint32_t width = static_cast<uint32_t>(image.width), height = static_cast<uint32_t>(image.height);
-            ImageMips::ShrinkToFit(image.rgba, width, height, maxSize, colorSpace);
-            prepared.format = FormatFor(colorSpace);
-            prepared.width = width;
-            prepared.height = height;
-            prepared.mipLevels = generateMipChain ? ImageMips::AppendMipChain(image.rgba, width, height, colorSpace) : 1;
-            prepared.data = std::move(image.rgba);
+            FillLevels(prepared, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), generateMipChain, maxSize);
         }
         catch (const std::exception& e)                                 // (out of memory on a huge image, say: a job must not throw)
         {
             prepared.error = "'" + path + "': " + e.what();
         }
+        return prepared;
+    }
+
+    PreparedImage ImageLoader::PrepareFromMemory(const uint8_t* data, size_t sizeBytes, const std::string& debugName, TextureColorSpace colorSpace,
+                                                 bool generateMipChain, uint32_t maxSize)
+    {
+        PreparedImage prepared;
+        prepared.name = debugName;
+        prepared.colorSpace = colorSpace;
+        prepared.cookedFile = TextureCache::CookedFileForBytes(data, sizeBytes, colorSpace, maxSize, generateMipChain);
+        if (!prepared.cookedFile.empty() && TextureCache::Read(prepared.cookedFile, prepared))
+            return prepared;
+        try
+        {
+            ImageDecode::Image image = ImageDecode::DecodeMemory(data, sizeBytes, debugName, colorSpace);
+            if (!image.ok()) { prepared.error = image.error.empty() ? "'" + debugName + "' could not be decoded" : image.error; return prepared; }
+            FillLevels(prepared, image.rgba, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), generateMipChain, maxSize);
+        }
+        catch (const std::exception& e) { prepared.error = "'" + debugName + "': " + e.what(); }
+        return prepared;
+    }
+
+    PreparedImage ImageLoader::PrepareFromRGBA8(std::vector<uint8_t> rgba, uint32_t width, uint32_t height, const std::string& debugName,
+                                                TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize)
+    {
+        PreparedImage prepared;
+        prepared.name = debugName;
+        prepared.colorSpace = colorSpace;
+        if (width == 0 || height == 0 || rgba.size() < static_cast<size_t>(width) * height * 4) { prepared.error = "invalid pixel data for '" + debugName + "'"; return prepared; }
+        prepared.cookedFile = TextureCache::CookedFileForBytes(rgba.data(), rgba.size(), colorSpace, maxSize, generateMipChain);
+        if (!prepared.cookedFile.empty() && TextureCache::Read(prepared.cookedFile, prepared))
+            return prepared;
+        try { FillLevels(prepared, rgba, width, height, generateMipChain, maxSize); }
+        catch (const std::exception& e) { prepared.error = "'" + debugName + "': " + e.what(); }
         return prepared;
     }
 

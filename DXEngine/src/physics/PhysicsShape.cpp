@@ -2,6 +2,7 @@
 #include "JoltCommon.h"
 #include "core/Log.h"
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Geometry/ConvexHullBuilder.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
@@ -119,8 +120,47 @@ namespace DXEngine
             return made.HasError() ? nullptr : std::make_shared<const PhysicsShape>(made.Get().GetPtr());
         }
 
+        namespace
+        {
+            // A heavy model's points, of which a wrap needs few: seen from their middle, only the furthest in each of 55'000 directions. What
+            // is left out lies within a hair (a hundredth of its distance at the very most) of what is kept.
+            std::vector<XMFLOAT3> Outermost(const std::vector<XMFLOAT3>& points)
+            {
+                XMFLOAT3 lo{ FLT_MAX, FLT_MAX, FLT_MAX }, hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+                for (const XMFLOAT3& p : points)
+                    if (Finite(p))
+                    {
+                        lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
+                        hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+                    }
+                const float middle[3] = { (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f };
+                const float half[3] = { std::max((hi.x - lo.x) * 0.5f, 1e-9f), std::max((hi.y - lo.y) * 0.5f, 1e-9f), std::max((hi.z - lo.z) * 0.5f, 1e-9f) };
+                constexpr int kSide = 96;
+                struct Kept { float distance = -1.0f; uint32_t point = 0; };
+                std::vector<Kept> kept(6 * kSide * kSide);
+                for (size_t i = 0; i < points.size(); ++i)
+                {
+                    if (!Finite(points[i])) continue;
+                    // (measured in the box's own size, so that a long thin thing has as many directions along it as across)
+                    const float v[3] = { (points[i].x - middle[0]) / half[0], (points[i].y - middle[1]) / half[1], (points[i].z - middle[2]) / half[2] };
+                    const float a[3] = { std::fabs(v[0]), std::fabs(v[1]), std::fabs(v[2]) };
+                    const int face = a[0] >= a[1] && a[0] >= a[2] ? 0 : a[1] >= a[2] ? 1 : 2;
+                    if (a[face] <= 0.0f) continue;
+                    const auto bin = [&](int axis) { return std::clamp(static_cast<int>((v[axis] / a[face] + 1.0f) * 0.5f * kSide), 0, kSide - 1); };
+                    Kept& k = kept[(static_cast<size_t>(face * 2 + (v[face] < 0.0f ? 1 : 0)) * kSide + bin((face + 1) % 3)) * kSide + bin((face + 2) % 3)];
+                    if (const float distance = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; distance > k.distance) k = { distance, static_cast<uint32_t>(i) };
+                }
+                std::vector<XMFLOAT3> out;
+                for (const Kept& k : kept) if (k.distance >= 0.0f) out.push_back(points[k.point]);
+                return out;
+            }
+        }
+
         PhysicsShapePtr Hull(const std::vector<XMFLOAT3>& points)
         {
+            constexpr size_t kMany = 20'000;
+            if (points.size() > kMany)
+                if (const std::vector<XMFLOAT3> outer = Outermost(points); outer.size() <= kMany || outer.size() < points.size() / 2) return Hull(outer);
             StartJolt();
             JPH::Array<JPH::Vec3> at;
             at.reserve(points.size());
@@ -131,6 +171,23 @@ namespace DXEngine
             const float thin = box.GetSize().ReduceMin();
             if (thin < kSmallest) return nullptr;
             return Wrap(JPH::ConvexHullShapeSettings(at, std::min(JPH::cDefaultConvexRadius, thin * 0.05f)).Create(), "hull");
+        }
+
+        float HullVolume(const XMFLOAT3* points, size_t count)
+        {
+            if (count < 4) return 0.0f;
+            StartJolt();
+            JPH::Array<JPH::Vec3> at;
+            at.reserve(count);
+            for (size_t i = 0; i < count; ++i) at.push_back(ToJolt(points[i]));
+            JPH::ConvexHullBuilder builder(at);
+            const char* error = nullptr;
+            const JPH::ConvexHullBuilder::EResult result = builder.Initialize(INT_MAX, 1e-3f, error);
+            if (result != JPH::ConvexHullBuilder::EResult::Success && result != JPH::ConvexHullBuilder::EResult::MaxVerticesReached) return 0.0f;
+            JPH::Vec3 middle;
+            float volume = 0.0f;
+            builder.GetCenterOfMassAndVolume(middle, volume);
+            return volume;
         }
 
         PhysicsShapePtr Triangles(const std::vector<XMFLOAT3>& corners)
@@ -208,6 +265,22 @@ namespace DXEngine
 
         std::vector<XMFLOAT3> Lines(const PhysicsShape& shape)
         {
+            if (shape.shape->GetSubType() == JPH::EShapeSubType::StaticCompound)      // several in one: each by itself
+            {
+                const auto* all = static_cast<const JPH::StaticCompoundShape*>(shape.shape.GetPtr());
+                std::vector<XMFLOAT3> lines;
+                for (const JPH::CompoundShape::SubShape& part : all->GetSubShapes())
+                {
+                    const JPH::Mat44 to = JPH::Mat44::sRotationTranslation(part.GetRotation(), all->GetCenterOfMass() + part.GetPositionCOM())
+                                              .PreTranslated(-part.mShape->GetCenterOfMass());
+                    for (const XMFLOAT3& p : Lines(PhysicsShape(part.mShape.GetPtr())))
+                    {
+                        const JPH::Vec3 at = to * ToJolt(p);
+                        lines.push_back({ at.GetX(), at.GetY(), at.GetZ() });
+                    }
+                }
+                return lines;
+            }
             JPH::Shape::GetTrianglesContext walk;
             shape.shape->GetTrianglesStart(walk, JPH::AABox::sBiggest(), shape.shape->GetCenterOfMass(), JPH::Quat::sIdentity(), JPH::Vec3::sOne());
             constexpr int kAtOnce = 256;

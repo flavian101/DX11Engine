@@ -30,6 +30,7 @@
 #include <chrono>
 #include "scene/LinkedCopies.h"
 #include "LoadingBar.h"
+#include "core/LoadProgress.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 
@@ -80,6 +81,7 @@ namespace DXEngine
             if (!m_PendingProject.empty())            // switching project: the new editor starts first, then this one closes
             {
                 std::string error;
+                const LoadProgress::Scope loading("opening the project '" + m_PendingProject.filename().string() + "'");
                 if (!ProjectStartup::Relaunch(m_PendingProject, &error))
                 {
                     LogLine("project: " + error, true);

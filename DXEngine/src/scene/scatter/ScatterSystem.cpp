@@ -497,9 +497,11 @@ namespace DXEngine
                     run.job = std::make_shared<ScatterJob>();
                     JobSystem::Get().Submit([job = run.job, before = run.placed, in = std::move(in), busy = BusyWork::Start("Scattering " + entity.Get<NameComponent>().name)]() mutable
                     {
-                        auto result = ScatterGenerator::Generate(std::move(in), before.get(), [&](size_t done, size_t total) { busy->Progress(done, total); });
+                        auto result = ScatterGenerator::Generate(std::move(in), before.get(), [&](size_t done, size_t total) { busy->Progress(done, total); },
+                            [&job] { return job.use_count() == 1; });              // (only this holds it: the Scatter, its scene or the program went)
                         before.reset();
                         busy.reset();
+                        if (!result) return;
                         { std::lock_guard<std::mutex> lock(job->mutex); job->result = std::move(result); }
                         job->ready.notify_all();
                     });

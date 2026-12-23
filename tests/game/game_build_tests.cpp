@@ -3,6 +3,8 @@
 // No GPU: the "Game.exe" is a stand-in file and textures are checked by name, not decoded.
 #include "assets/AssetNames.h"
 #include "assets/EngineAssetBridge.h"
+#include "assets/model/ModelCache.h"
+#include "assets/model/ModelImportSettings.h"
 #include "assets/model/TextureSearch.h"
 #include "game/GameBuild.h"
 #include "game/GameProject.h"
@@ -307,6 +309,18 @@ static void TestCookedTexturesComeAlong()
     for (const std::string& name : { grassCooked, grassLinear, hullCooked, unusedCooked }) WriteFile(cache / name, "DDS stand-in");
     WriteFile(cache / "stale-0123456789abcdef.dds", "an old version of something");
 
+    std::string ship;
+    for (const auto& e : fs::directory_iterator(p.elsewhere / "ship")) if (e.path().extension() == ".gltf") ship = e.path().string();
+    CHECK(!ship.empty());
+    const std::string shipCooked = ModelCache::NameFor(ship, ModelImportSettings::LoadFor(ship).ToLoadOptions().Key());
+    CookedModel cooked;
+    cooked.materials.resize(1);
+    cooked.materials[0].textures.push_back({ TextureSlot::Diffuse, "*0", "embedded-77.dds" });
+    CHECK(!shipCooked.empty() && ModelCache::Write((p.root / ".cache/models" / shipCooked).string(), ModelCache::Pack(ship, cooked)));
+    WriteFile(p.root / ".cache/models/old-0123456789abcdef.dxmodel", "another one");
+    WriteFile(cache / "embedded-77.dds", "DDS stand-in");
+    WriteFile(cache / "embedded-78.dds", "of another model");
+
     GameBuild::Options options;
     options.output = p.output;
     options.scene = p.root / "scenes/island.dxscene";
@@ -318,6 +332,10 @@ static void TestCookedTexturesComeAlong()
     CHECK(fs::is_regular_file(built / grassCooked) && fs::is_regular_file(built / grassLinear) && fs::is_regular_file(built / hullCooked));
     CHECK(!fs::exists(built / unusedCooked) && !fs::exists(built / "stale-0123456789abcdef.dds"));
 
+    // ... and the model that is kept ready to load, with the pictures inside it (ModelCache)
+    CHECK(fs::is_regular_file(p.output / ".cache/models" / shipCooked) && fs::is_regular_file(built / "embedded-77.dds") && !fs::exists(built / "embedded-78.dds"));
+    CHECK(std::distance(fs::directory_iterator(p.output / ".cache/models"), fs::directory_iterator()) == 1);
+
     // the game asks for the same names for its copies of the images
     CHECK(fs::last_write_time(p.output / "assets/textures/grass.jpg") == fs::last_write_time(grass));
     CHECK(TextureCache::CookedNameFor((p.output / "assets/textures/grass.jpg").string(), TextureColorSpace::SRGB, 0, true, true) == grassCooked);
@@ -328,7 +346,7 @@ static void TestCookedTexturesComeAlong()
     CHECK(hullFound);
 
     // no cache in the project: nothing to copy, and no warning
-    fs::remove_all(cache);
+    fs::remove_all(p.root / ".cache");
     fs::remove_all(p.output);
     const GameBuild::Result bare = GameBuild::Build(options);
     CHECK(bare.ok && bare.warnings.empty() && !fs::exists(p.output / ".cache"));

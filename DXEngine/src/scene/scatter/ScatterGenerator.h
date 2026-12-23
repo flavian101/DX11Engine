@@ -126,9 +126,11 @@ namespace DXEngine
         constexpr double kMaxCells = 400000.0;           // of one item on one surface: past it the spacing is widened
 
         // 'before' (may be null): an earlier result, whose spots and tiles are taken over where nothing they depend on changed.
-        // 'progress' (may be empty) is told how many of how many patches are done.
+        // 'progress' (may be empty) is told how many of how many patches are done. 'unwanted' (may be empty; asked often, from any thread):
+        // true once nobody waits for the result any more: it is left unfinished, and null comes back.
         std::shared_ptr<const ScatterResult> Generate(ScatterInputs inputs, const ScatterResult* before = nullptr,
-                                                      const std::function<void(size_t, size_t)>& progress = {});
+                                                      const std::function<void(size_t, size_t)>& progress = {},
+                                                      const std::function<bool()>& unwanted = {});
 
         // Where a thing put there by hand stands: model -> the metric space of the surface it is on ('ground': of a terrain, else null).
         DirectX::XMFLOAT4X4 PlaceOf(const ScatterEdit& edit, const Heightfield* ground, const DirectX::XMFLOAT3X3& stretch);

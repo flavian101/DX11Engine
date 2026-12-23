@@ -107,6 +107,8 @@ namespace DXEngine
 
 		// Vertex data management
 		void SetVertexData(std::unique_ptr<VertexData> vertexData);
+		// The same with bounds that are known already (a cooked model): the vertices are not walked.
+		void SetVertexData(std::unique_ptr<VertexData> vertexData, const BoundingBox& box, const BoundingSphere& sphere);
 		const VertexData* GetVertexData() const { return m_VertexData.get(); }
 		VertexData* GetVertexData() { return m_VertexData.get(); }
 
@@ -156,6 +158,8 @@ namespace DXEngine
 		// before. Any earlier levels are replaced. New index data drops them (SetIndexData).
 		uint32_t GenerateLods(const LodSettings& settings = {});
 		void ClearLods();
+		// Levels made earlier (a cooked model): the index data set before already holds their triangles after the first 'baseIndexCount'.
+		void SetLods(std::vector<MeshLod> lods, size_t baseIndexCount);
 		uint32_t GetLodCount() const { return 1 + static_cast<uint32_t>(m_Lods.size()); }
 		const std::vector<MeshLod>& GetLods() const { return m_Lods; }
 		// The error of a level in the mesh's units (0 for level 0); a level past the last is the last.

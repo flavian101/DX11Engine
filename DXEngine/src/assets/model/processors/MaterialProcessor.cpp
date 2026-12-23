@@ -202,6 +202,7 @@ namespace DXEngine
 			if (!LoadTextureFile(mat, map.file, directory, AssimpTypeOf(map.source), map.slot))
 			{
 				warn("the " + std::string(MaterialSlots::Info(map.slot).name) + " texture '" + map.file + "' could not be loaded");
+				if (warnings) m_Missing.push_back({ map.file, TextureSearch::Resolve(map.file, directory) });      // (not in the dry run)
 				continue;
 			}
 			mat->SetDataChannel(map.slot, map.channel);                       // (ignored for slots that have no channel)

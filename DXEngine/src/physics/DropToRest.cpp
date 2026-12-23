@@ -6,6 +6,7 @@
 #include "resources/mesh/Mesh.h"
 #include "scene/EditorFlags.h"
 #include "scene/TransformSystem.h"
+#include "scene/rock/RockComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include <algorithm>
 #include <cfloat>
@@ -140,7 +141,7 @@ namespace DXEngine
                 Gather(e, colliders, box);
                 const auto wrapped = [](RigidBodies::Part& part)
                 {
-                    if (part.plan.collider.shape == ColliderShape::Triangles) part.plan.collider.shape = ColliderShape::Hull;
+                    if (part.plan.collider.shape == ColliderShape::Triangles) part.plan.collider.shape = ColliderShape::Pieces;
                 };
                 if (!colliders.empty())
                 {
@@ -151,7 +152,7 @@ namespace DXEngine
                 }
                 else if (box.Any())
                 {
-                    RigidBodies::Part part{ ColliderShapes::PlanFor(m_Scene, e, ColliderComponent{ .shape = ColliderShape::Hull }, d.pose), { 0, 0, 0 }, { 0, 0, 0, 1 } };
+                    RigidBodies::Part part{ ColliderShapes::PlanFor(m_Scene, e, ColliderComponent{ .shape = e.Has<RockComponent>() ? ColliderShape::Hull : ColliderShape::Pieces }, d.pose), { 0, 0, 0 }, { 0, 0, 0, 1 } };
                     if (!part.plan.pieces.empty()) d.parts.push_back(std::move(part));
                 }
                 if (d.parts.empty()) { ++m_Cannot; return; }

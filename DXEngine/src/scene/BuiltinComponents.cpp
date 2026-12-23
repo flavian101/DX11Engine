@@ -48,7 +48,7 @@ namespace DXEngine
         const EnumName<CameraProjection> kCameraProjections[] = { { CameraProjection::Perspective, "perspective" }, { CameraProjection::Orthographic, "orthographic" } };
 
         const EnumName<ColliderShape> kColliderShapes[] = { { ColliderShape::Automatic, "automatic" }, { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" },
-            { ColliderShape::Capsule, "capsule" }, { ColliderShape::Hull, "hull" }, { ColliderShape::Triangles, "triangles" } };
+            { ColliderShape::Capsule, "capsule" }, { ColliderShape::Hull, "hull" }, { ColliderShape::Pieces, "pieces" }, { ColliderShape::Triangles, "triangles" } };
 
         const EnumName<ColliderShape> kTriggerShapes[] = { { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" }, { ColliderShape::Capsule, "capsule" } };
 

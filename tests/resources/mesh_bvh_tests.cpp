@@ -13,6 +13,7 @@
 #include "scene/TransformSystem.h"
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -172,8 +173,26 @@ static void TestBusyWorkAndLoadProgress()
         }
         LoadProgress::Report("loading the scene", 5, 9);
     }
+    const std::vector<std::string> before = heard;
+
+    // held until a frame is drawn: what loads meanwhile does not take the bar away
+    heard.clear();
+    {
+        LoadProgress::Scope scene("opening 'Island'");
+        LoadProgress::HoldUntilDrawn("opening 'Island'");
+    }
+    CHECK(std::count(heard.begin(), heard.end(), "<finished>") == 0);
+    { LoadProgress::Scope late("preparing the shaders"); }
+    CHECK(std::count(heard.begin(), heard.end(), "<finished>") == 0 && heard.back() == "opening 'Island'");
+    LoadProgress::FrameDone();                            // (the frame it was asked in: only part of one)
+    CHECK(std::count(heard.begin(), heard.end(), "<finished>") == 0);
+    LoadProgress::FrameDone();
+    CHECK(std::count(heard.begin(), heard.end(), "<finished>") == 1 && heard.back() == "<finished>");
+    LoadProgress::FrameDone();                            // every later frame: nothing
+    CHECK(std::count(heard.begin(), heard.end(), "<finished>") == 1);
+    heard = before;
     LoadProgress::SetListener({});
-    const std::vector<std::string> expected = { "loading the scene", "reading ship.gltf", "loading the textures", "loading the scene", "<finished>" };
+    const std::vector<std::string> expected = { "loading the scene", "reading ship.gltf", "loading the textures", "loading the scene", "loading the scene", "<finished>" };    // (said again as the part inside ends)
     CHECK(heard == expected);
 }
 

@@ -501,7 +501,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
   `lines_tests`). Phase 3 is done: a Scatter's items can be solid (their trunk, their hull or exactly), near characters only; the trees of `samples/Forest` are
   (`scatter_physics_tests`, `sample_project_tests`). Phase 4 is done: Triggers notice who enters and leaves, and a Mover can wait for one, a door that opens
   when somebody comes near (`trigger_tests`). Phase 5 is done: Rigid bodies fall, are pushed and carried, and the editor's Drop to rest lets a pile of stones
-  settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`).
+  settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`). A model that falls is up to 16 tight pieces, not one (`convex_pieces_tests`).
   Measured in Release with `edit_benchmark` (1025 x 1025 terrain, 379 000 scattered things, 500 falling boxes): physics 5.8 ms a frame while they settle,
   1.6 ms at rest. Next: switching scenes, on Triggers. Audio is decided only when a game needs it.
 
@@ -1051,8 +1051,24 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     10.4 s (the decoding now side by side) and 2389 MB of textures; the first load with the cache 51 s (the GPU compression, once);
     after that 3.3 s (textures 0.5 s) and 597 MB. In the editor, `ship.dxscene` opens with its models loaded about 15 s after start
     (was about 80 s for the open alone), and the editor process uses about 0.9 GB instead of 2.4 GB.
-  * Not done: a cooked mesh file. Reading and building the ship's meshes with assimp takes 2.7 s of the 3.3 s; a binary mesh cache
-    would save most of that and is the next step here.
+  * *Cooked models* (`assets/model/ModelCache`): everything the importer makes of a model file (nodes, meshes with their levels of detail,
+    materials, skeleton, clips) is one file in `<project>/.cache/models`, named by the model's name, size, time and import options, so assimp
+    runs once per model. The files it was read from are checked when it is read; a reimport forgets it. Pictures inside a .glb are cooked
+    like files now (`TextureCache::CookedFileForBytes`). A built game takes both along. Debug, a second load: a cottage (66 000 triangles)
+    3.26 s before, 0.04 s now, with 27 MB of textures instead of 107; a fountain (210 000 triangles) 4.08 s before, 0.05 s now. The
+    FIRST import still holds the editor up, behind the loading bar. Tests: `model_cache_tests`, `model_loader_tests`, `game_build_tests`.
+  * *Starting* (Debug editor, a project with a terrain, a Scatter and an HDR sky; process start to the first frame): about 21 s before,
+    about 4 s now; Release 1.3 to 1.6 s. The very first start with nothing kept: 21 s Debug, 10 s Release (it was 32 s).
+    - Compiled shaders are kept beside the engine (`RHI/D3D11/ShaderBytecodeCache`, named by the preprocessed source), and the nine
+      variants that were compiled at every start and thrown away are not any more.
+    - `Terrain.ps.hlsl` had its layer sampling written out six times (three planes, one biome or several): 11 000 instructions, 27 s to
+      compile in Release. It loops now and takes 3.7 s; the same picture, the same GPU time (`frame_benchmark`: 8.7 and 8.8 ms).
+    - A terrain's layer arrays are kept in the texture cache's folder (`TerrainLayerArrays::PrepareKept`).
+    Tests: `shader_bytecode_cache_tests`, `terrain_layer_arrays_tests`.
+  * *Closing* waited 13 to 16 s in Debug for a Scatter nobody wanted any more, after the window had gone. A Scatter's work stops when its
+    scene goes (`ScatterGenerator::Generate`'s `unwanted`); closing takes under a second, and the window stays, with the bar, until it is done.
+  * *The loading bar* covers starting, opening and changing scenes and projects, saving and closing, until the first whole frame of the new
+    scene is on the screen (`LoadProgress::HoldUntilDrawn`).
   * Tests: `job_system_tests`; `texture_cache_tests` (cooked once, read back the same, new names for a changed file or setting, BC7
     sizes, RGBA8 for odd sizes, a broken cooked file ignored); `model_loader_tests` (a BC7 texture with every level uploads and is
     counted).

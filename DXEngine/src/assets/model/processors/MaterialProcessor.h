@@ -5,6 +5,7 @@
 #include "assets/model/ModelLoadOptions.h"
 #include "resources/material/MaterialTypes.h"   // TextureSlot (its underlying type must match: no forward declaration)
 #include <functional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,11 @@ namespace DXEngine
 		// material with opacity < 1 is a Lit material with a blended RenderState, not a different kind of material.
 		ShadingModel DetermineShadingModel(const aiMaterial* material) const;
 		RenderState  DetermineRenderState(const aiMaterial* material) const;
+
+		// The texture files that were named but could not be loaded, since the last call: the name in the model and the file it was
+		// found as ("" = not found). ModelCache keeps them: when one turns up later, the model is read again.
+		struct MissingTexture { std::string name, file; };
+		std::vector<MissingTexture> TakeMissing() { return std::exchange(m_Missing, {}); }
 
 		size_t GetMaterialsProcessed() const { return m_MaterialsProcessed; }
 		void ResetStats() { m_MaterialsProcessed = 0; }
@@ -64,5 +70,6 @@ namespace DXEngine
 	private:
 		std::shared_ptr<TextureLoader> m_TextureLoader;
 		size_t m_MaterialsProcessed = 0;
+		std::vector<MissingTexture> m_Missing;
 	};
 }

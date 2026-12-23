@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ColliderShapes.h"
+#include "ConvexPieces.h"
 #include "core/Log.h"
 #include "physics/RigidBodies.h"
 #include "resources/mesh/Mesh.h"
@@ -63,6 +64,16 @@ namespace DXEngine
                 return !points.empty();
             }
 
+            // One tight wrap; round something too flat for that, a thin box.
+            PhysicsShapePtr WrapOf(const std::vector<XMFLOAT3>& points)
+            {
+                if (PhysicsShapePtr hull = PhysicsShapes::Hull(points)) return hull;
+                XMFLOAT3 lowest, highest;
+                BoxAround(points, lowest, highest);
+                return PhysicsShapes::Box({ (highest.x - lowest.x) * 0.5f, (highest.y - lowest.y) * 0.5f, (highest.z - lowest.z) * 0.5f },
+                                          { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f });
+            }
+
             template<class T> void Put(std::string& key, const T& value) { key.append(reinterpret_cast<const char*>(&value), sizeof value); }
 
             // The same size and place, worked out from different turns, differ in their last digits: rounded, they are the same again.
@@ -76,6 +87,8 @@ namespace DXEngine
                 for (int c = 0; c < 3; ++c) Put(key, std::llround(m.m[3][c] * 1e3f));
             }
         }
+
+        bool OfTheModel(ColliderShape shape) { return shape == ColliderShape::Hull || shape == ColliderShape::Pieces || shape == ColliderShape::Triangles; }
 
         bool HasSolidMesh(Entity e)
         {
@@ -102,7 +115,7 @@ namespace DXEngine
         {
             if (shape != ColliderShape::Automatic && shape != ColliderShape::Triangles) return shape;
             if (shape == ColliderShape::Automatic && entity.Has<RockComponent>()) return ColliderShape::Hull;
-            return RigidBodies::Over(*entity.GetScene(), entity).IsValid() ? ColliderShape::Hull : ColliderShape::Triangles;
+            return RigidBodies::Over(*entity.GetScene(), entity).IsValid() ? ColliderShape::Pieces : ColliderShape::Triangles;
         }
 
         std::vector<Piece> PiecesOf(Scene& scene, Entity entity)
@@ -121,7 +134,7 @@ namespace DXEngine
         {
             Plan plan{ collider, pose.toBody, {} };
             plan.collider.shape = Resolve(entity, collider.shape);
-            if (plan.collider.shape != ColliderShape::Hull && plan.collider.shape != ColliderShape::Triangles) return plan;
+            if (!OfTheModel(plan.collider.shape)) return plan;
             plan.pieces = PiecesOf(scene, entity);
             for (Piece& piece : plan.pieces)
                 XMStoreFloat4x4(&piece.to, XMMatrixMultiply(XMLoadFloat4x4(&piece.to), XMLoadFloat4x4(&pose.toBody)));
@@ -132,7 +145,7 @@ namespace DXEngine
         {
             std::string key;
             Put(key, collider.shape);
-            if (collider.shape == ColliderShape::Hull || collider.shape == ColliderShape::Triangles)
+            if (OfTheModel(collider.shape))
             {
                 for (const Piece& piece : pieces) { Put(key, piece.mesh.get()); Put(key, piece.mesh->GetDataVersion()); PutRounded(key, piece.to); }
                 return key;
@@ -171,11 +184,15 @@ namespace DXEngine
             }
             if (corners.empty()) return nullptr;
             if (c.shape == ColliderShape::Triangles) return PhysicsShapes::Triangles(corners);
-            if (PhysicsShapePtr hull = PhysicsShapes::Hull(corners)) return hull;
-            XMFLOAT3 lowest, highest;                             // too flat to be wrapped: a thin box
-            BoxAround(corners, lowest, highest);
-            return PhysicsShapes::Box({ (highest.x - lowest.x) * 0.5f, (highest.y - lowest.y) * 0.5f, (highest.z - lowest.z) * 0.5f },
-                                      { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f });
+            if (c.shape == ColliderShape::Pieces)
+            {
+                std::vector<PhysicsShapes::Part> wraps;
+                for (const std::vector<XMFLOAT3>& piece : ConvexPieces::Split(corners))
+                    if (PhysicsShapePtr wrap = WrapOf(piece)) wraps.push_back({ std::move(wrap) });
+                if (wraps.size() == 1) return wraps.front().shape;
+                if (PhysicsShapePtr all = wraps.empty() ? nullptr : PhysicsShapes::Together(wraps)) return all;
+            }
+            return WrapOf(corners);
         }
 
         bool Fit(Scene& scene, Entity entity, ColliderComponent& collider)

@@ -38,7 +38,7 @@ The repository has no Visual Studio project files: CMake generates them (`cmake 
 A game's models, textures and scenes live in a **project**, any folder with a `.dxproject` file, outside this repository:
 
 ```
-MyGame/  MyGame.dxproject   assets/{scenes,models,textures}   terrains/   .cache/ (cooked textures, thumbnails, logs)   .editor/ (layout, last scene)
+MyGame/  MyGame.dxproject   assets/{scenes,models,textures}   terrains/   .cache/ (cooked textures and models, thumbnails, logs)   .editor/ (layout, last scene)
 ```
 
 The Editor opens the project named on its command line (`Editor.exe --project D:\Games\MyGame`), else the one it had open last,

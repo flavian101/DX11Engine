@@ -3,6 +3,7 @@
 #include "TextureLoader.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/ImageLoader.h"
+#include "resources/texture/TextureCache.h"
 #include "resources/texture/TextureNaming.h"
 #include "core/JobSystem.h"
 #include "core/LoadProgress.h"
@@ -48,22 +49,17 @@ namespace DXEngine
             return nullptr;
         }
 
-        // Check if texture is embedded (starts with '*')
-        if (filepath[0] == '*')
+        // a picture inside the model ("*0"): of the scene being read
+        const bool embedded = filepath[0] == '*';
+        if (embedded && !m_CurrentScene)
         {
-            if (!m_CurrentScene)
-            {
-                Log::Warning("Import", "TextureLoader: Embedded texture detected but no scene provided");
-                return nullptr;
-            }
-
-            // Not cached by name: "*0" means a different image in every model.
-            return LoadEmbeddedTexture(m_CurrentScene, filepath, colorSpace);
+            Log::Warning("Import", "TextureLoader: Embedded texture detected but no scene provided");
+            return nullptr;
         }
 
         if (m_Recording)                                 // a dry run: only which files are wanted
         {
-            m_Recorded.push_back({ filepath, colorSpace });
+            m_Recorded.push_back({ filepath, colorSpace, {} });
             return nullptr;
         }
 
@@ -71,20 +67,74 @@ namespace DXEngine
         const std::string cacheKey = CacheKey(filepath, colorSpace);
         if (m_CachingEnabled)
         {
-            auto it = m_TextureCache.find(cacheKey);
-            if (it != m_TextureCache.end())
+            Loaded& loaded = LoadedFor(filepath);
+            auto it = loaded.find(cacheKey);
+            if (it != loaded.end())
             {
                 if (auto cached = it->second.lock())
                     return cached;
-                m_TextureCache.erase(it);
+                loaded.erase(it);
             }
         }
 
         if (!m_Device)
             return nullptr;
 
-        PreparedImage image = Prepare(filepath, colorSpace, m_MaxSize);
+        PreparedImage image = embedded ? PrepareEmbedded(m_CurrentScene, filepath, colorSpace, m_MaxSize) : Prepare(filepath, colorSpace, m_MaxSize);
         return Upload(cacheKey, filepath, image);
+    }
+
+    std::shared_ptr<RHI::ITexture> TextureLoader::LoadCooked(const std::string& name, const std::string& cookedFile, TextureColorSpace colorSpace)
+    {
+        const std::string key = CacheKey(name, colorSpace);
+        if (auto it = m_Embedded.find(key); it != m_Embedded.end())
+            if (auto cached = it->second.lock()) return cached;
+        if (!m_Device) return nullptr;
+        PreparedImage image = PrepareCooked(name, cookedFile, colorSpace);
+        return Upload(key, name, image);
+    }
+
+    std::string TextureLoader::CookedFileOf(const RHI::ITexture* texture) const
+    {
+        const auto it = m_CookedFiles.find(texture);
+        return it == m_CookedFiles.end() ? std::string() : it->second;
+    }
+
+    PreparedImage TextureLoader::PrepareCooked(const std::string& name, const std::string& cookedFile, TextureColorSpace colorSpace)
+    {
+        PreparedImage image;
+        image.name = name;
+        image.colorSpace = colorSpace;
+        image.cookedFile = cookedFile;
+        TextureCache::Read(cookedFile, image, &image.error);
+        return image;
+    }
+
+    PreparedImage TextureLoader::PrepareEmbedded(const aiScene* scene, const std::string& name, TextureColorSpace colorSpace, uint32_t maxSize)
+    {
+        PreparedImage failed;
+        failed.name = name;
+        int index = -1;
+        try { index = std::stoi(name.substr(1)); } catch (const std::exception&) {}
+        if (!scene || index < 0 || index >= static_cast<int>(scene->mNumTextures) || !scene->mTextures[index])
+        {
+            failed.error = "the model has no picture '" + name + "' inside";
+            return failed;
+        }
+        const aiTexture* texture = scene->mTextures[index];
+        if (texture->mHeight == 0)                       // a png, a jpg: mWidth is its size in bytes
+            return ImageLoader::PrepareFromMemory(reinterpret_cast<const uint8_t*>(texture->pcData), texture->mWidth, name, colorSpace, true, maxSize);
+
+        const size_t count = static_cast<size_t>(texture->mWidth) * texture->mHeight;      // plain pixels
+        std::vector<uint8_t> pixels(count * 4);
+        for (size_t i = 0; i < count; ++i)
+        {
+            pixels[i * 4 + 0] = texture->pcData[i].r;
+            pixels[i * 4 + 1] = texture->pcData[i].g;
+            pixels[i * 4 + 2] = texture->pcData[i].b;
+            pixels[i * 4 + 3] = texture->pcData[i].a;
+        }
+        return ImageLoader::PrepareFromRGBA8(std::move(pixels), texture->mWidth, texture->mHeight, name, colorSpace, true, maxSize);
     }
 
     std::string TextureLoader::CacheKey(const std::string& filepath, TextureColorSpace colorSpace) const
@@ -128,7 +178,9 @@ namespace DXEngine
         if (!texture)
             return nullptr;
         if (m_CachingEnabled)
-            m_TextureCache[cacheKey] = texture;
+            LoadedFor(filepath)[cacheKey] = texture;
+        if (!filepath.empty() && filepath[0] == '*' && !image.cookedFile.empty())
+            m_CookedFiles[texture.get()] = image.cookedFile;
         m_TexturesLoaded++;
         return texture;
     }
@@ -154,9 +206,10 @@ namespace DXEngine
         std::vector<Job> jobs;
         for (const Request& r : requests)
         {
-            if (r.path.empty() || r.path[0] == '*') continue;
+            if (r.path.empty()) continue;
             const std::string key = CacheKey(r.path, r.colorSpace);
-            if (auto it = m_TextureCache.find(key); it != m_TextureCache.end() && !it->second.expired()) continue;
+            const Loaded& known = LoadedFor(r.path);
+            if (auto it = known.find(key); it != known.end() && !it->second.expired()) continue;
             if (std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.key == key; })) continue;
             jobs.push_back({ key, r, {} });
         }
@@ -165,13 +218,17 @@ namespace DXEngine
         // image is ready, so this thread compresses one while the workers still decode the others.
         if (!jobs.empty()) LoadProgress::Report(label, 0, jobs.size());
         const uint32_t maxSize = m_MaxSize;
+        const aiScene* scene = m_CurrentScene;
         std::mutex mutex;
         std::condition_variable readyChanged;
         std::deque<size_t> ready;
         for (size_t i = 0; i < jobs.size(); ++i)
             JobSystem::Get().Submit([&, i]
             {
-                jobs[i].image = Prepare(jobs[i].request.path, jobs[i].request.colorSpace, maxSize);
+                const Request& r = jobs[i].request;
+                jobs[i].image = !r.cooked.empty()     ? PrepareCooked(r.path, r.cooked, r.colorSpace)
+                              : r.path[0] == '*'      ? PrepareEmbedded(scene, r.path, r.colorSpace, maxSize)
+                                                      : Prepare(r.path, r.colorSpace, maxSize);
                 std::lock_guard<std::mutex> lock(mutex);
                 ready.push_back(i);
                 readyChanged.notify_one();           // under the lock: once it is released, this job touches nothing of the caller's
@@ -196,71 +253,6 @@ namespace DXEngine
             LoadProgress::Report(label, n + 1, jobs.size());
         }
         return loaded;
-    }
-
-    std::shared_ptr<RHI::ITexture> TextureLoader::LoadEmbeddedTexture(const aiScene* scene, const std::string& filepath, TextureColorSpace colorSpace)
-    {
-        if (!scene || filepath.empty() || filepath[0] != '*')
-        {
-            Log::Warning("Import", "TextureLoader: Invalid embedded texture path");
-            return nullptr;
-        }
-
-        int textureIndex = std::stoi(filepath.substr(1));
-
-        if (textureIndex >= 0 && textureIndex < static_cast<int>(scene->mNumTextures))
-        {
-            const aiTexture* texture = scene->mTextures[textureIndex];
-
-            // Handle compressed texture (png, jpg, etc)
-            if (texture->mHeight == 0)
-            {
-                const unsigned char* data = reinterpret_cast<const unsigned char*>(texture->pcData);
-                size_t dataSize = texture->mWidth;
-
-                auto loadedTexture = m_Device ? ImageLoader::LoadTexture2DFromMemory(*m_Device, data, dataSize, filepath, colorSpace, true, m_MaxSize) : nullptr;
-                if (loadedTexture)
-                {
-                    m_TexturesLoaded++;
-#ifdef DX_DEBUG
-                    Log::Trace("Import", "TextureLoader: Loaded embedded compressed texture");
-#endif
-                    return loadedTexture;
-                }
-            }
-            else
-            {
-                // Uncompressed texture data (RGBA)
-                const aiTexel* texels = texture->pcData;
-                size_t width = texture->mWidth;
-                size_t height = texture->mHeight;
-
-                std::vector<unsigned char> pixels(width * height * 4);
-                for (size_t i = 0; i < width * height; i++)
-                {
-                    pixels[i * 4 + 0] = texels[i].r;
-                    pixels[i * 4 + 1] = texels[i].g;
-                    pixels[i * 4 + 2] = texels[i].b;
-                    pixels[i * 4 + 3] = texels[i].a;
-                }
-
-                auto loadedTexture = m_Device ? ImageLoader::CreateTexture2DFromRGBA8(*m_Device, pixels.data(),
-                    static_cast<uint32_t>(width), static_cast<uint32_t>(height), filepath, colorSpace, true, m_MaxSize) : nullptr;
-
-                if (loadedTexture)
-                {
-                    m_TexturesLoaded++;
-#ifdef DX_DEBUG
-                    Log::Trace("Import", "TextureLoader: Loaded embedded uncompressed texture");
-#endif
-                    return loadedTexture;
-                }
-            }
-        }
-
-        Log::Warning("Import", "TextureLoader: Failed to load embedded texture at index " +
-            std::to_string(textureIndex));
-        return nullptr;
     }
 
     std::string TextureLoader::GetTextureTypeName(aiTextureType type) const

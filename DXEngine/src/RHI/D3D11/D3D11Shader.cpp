@@ -1,8 +1,12 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "D3D11Shader.h"
+#include "ShaderBytecodeCache.h"
 #include <d3d11shader.h>   // ID3D11ShaderReflection
 #include <d3dcompiler.h>   // D3DReflect
+#include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <stdexcept>
 
 
@@ -59,7 +63,31 @@ namespace DXEngine::RHI
             }
         }
 
+        // Compiled before? The preprocessor (fast) puts every include and define into one text, and that names the file.
+        std::string cached;
+        if (!ShaderBytecodeCache::Directory().empty())
+        {
+            ComPtr<ID3DBlob> text, ignored;
+            if (SUCCEEDED(D3DPreprocess(desc.sourceCode.c_str(), desc.sourceCode.length(), desc.debugName.c_str(), nullptr,
+                                        D3D_COMPILE_STANDARD_FILE_INCLUDE, text.GetAddressOf(), ignored.GetAddressOf())))
+                cached = ShaderBytecodeCache::FileFor(text->GetBufferPointer(), text->GetBufferSize(), desc.entryPoint, GetShaderProfile(desc.stage), flags);
+            std::vector<uint8_t> bytes;
+            if (ShaderBytecodeCache::Read(cached, bytes) && SUCCEEDED(D3DCreateBlob(bytes.size(), m_Bytecode.ReleaseAndGetAddressOf())))
+            {
+                std::memcpy(m_Bytecode->GetBufferPointer(), bytes.data(), bytes.size());
+                if (SUCCEEDED(CreateObject(device, desc.stage)))
+                {
+                    BuildReflection(desc);
+                    return true;
+                }
+                ShaderBytecodeCache::Forget(cached);             // the device does not take it (a damaged file): compiled like a new one
+                m_Bytecode.Reset();
+            }
+        }
+
+        ShaderBytecodeCache::CountCompile();
         ComPtr<ID3DBlob> errorBlob;
+        const auto started = std::chrono::steady_clock::now();
         HRESULT hr = D3DCompile(
             desc.sourceCode.c_str(),
             desc.sourceCode.length(),
@@ -72,6 +100,13 @@ namespace DXEngine::RHI
             m_Bytecode.GetAddressOf(),
             errorBlob.GetAddressOf()
         );
+
+        if (const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); took > 1.0)
+        {
+            char text[32];
+            std::snprintf(text, sizeof text, "%.1f s", took);
+            Log::Info("Shader", "compiling " + desc.debugName + " (" + GetShaderProfile(desc.stage) + ") took " + text + "; it is kept for next time");
+        }
 
         if (FAILED(hr)) {
             if (errorBlob) {
@@ -86,34 +121,37 @@ namespace DXEngine::RHI
             return false;
         }
 
-        // Create shader object
-        switch (desc.stage) {
-        case ShaderStage::Vertex: {
-            ComPtr<ID3D11VertexShader> vs;
-            hr = device->CreateVertexShader(m_Bytecode->GetBufferPointer(),
-                m_Bytecode->GetBufferSize(), nullptr, &vs);
-            m_ShaderObject = vs;
-            break;
-        }
-        case ShaderStage::Pixel: {
-            ComPtr<ID3D11PixelShader> ps;
-            hr = device->CreatePixelShader(m_Bytecode->GetBufferPointer(),
-                m_Bytecode->GetBufferSize(), nullptr, &ps);
-            m_ShaderObject = ps;
-            break;
-        }
-        default:
+        hr = CreateObject(device, desc.stage);
+        if (hr == E_NOTIMPL)
+        {
             // Geometry / hull / domain / compute shaders are not created by this backend yet. This used to
             // fall through and report SUCCESS with a null shader object.
             Log::Warning("Shader", "D3D11Shader: stage not supported by the D3D11 backend yet: " + desc.debugName);
-            return false;
         }
-
         if (FAILED(hr))
             return false;
 
+        ShaderBytecodeCache::Write(cached, m_Bytecode->GetBufferPointer(), m_Bytecode->GetBufferSize());
         BuildReflection(desc);
         return true;
+    }
+
+    HRESULT D3D11Shader::CreateObject(ID3D11Device* device, ShaderStage stage)
+    {
+        HRESULT hr = E_NOTIMPL;
+        if (stage == ShaderStage::Vertex)
+        {
+            ComPtr<ID3D11VertexShader> vs;
+            hr = device->CreateVertexShader(m_Bytecode->GetBufferPointer(), m_Bytecode->GetBufferSize(), nullptr, &vs);
+            if (SUCCEEDED(hr)) m_ShaderObject = vs;
+        }
+        else if (stage == ShaderStage::Pixel)
+        {
+            ComPtr<ID3D11PixelShader> ps;
+            hr = device->CreatePixelShader(m_Bytecode->GetBufferPointer(), m_Bytecode->GetBufferSize(), nullptr, &ps);
+            if (SUCCEEDED(hr)) m_ShaderObject = ps;
+        }
+        return hr;
     }
 
     void D3D11Shader::BuildReflection(const ShaderDesc& desc)

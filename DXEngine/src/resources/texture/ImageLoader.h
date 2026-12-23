@@ -43,6 +43,12 @@ namespace DXEngine
         static PreparedImage PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace,
                                               bool generateMipChain = true, uint32_t maxSize = 0);
         static std::shared_ptr<RHI::ITexture> CreatePrepared(RHI::IGraphicsDevice& device, PreparedImage& image);
+        // The same first half for a picture that is inside a model file: encoded (png, jpg), or raw RGBA8 pixels. Its cooked copy is
+        // named by its bytes (TextureCache::CookedFileForBytes).
+        static PreparedImage PrepareFromMemory(const uint8_t* data, size_t sizeBytes, const std::string& debugName, TextureColorSpace colorSpace,
+                                               bool generateMipChain = true, uint32_t maxSize = 0);
+        static PreparedImage PrepareFromRGBA8(std::vector<uint8_t> rgba, uint32_t width, uint32_t height, const std::string& debugName,
+                                              TextureColorSpace colorSpace, bool generateMipChain = true, uint32_t maxSize = 0);
 
         // The colour space comes from the slot the texture is meant for: Diffuse -> sRGB, Normal -> linear, ...
         static std::shared_ptr<RHI::ITexture> LoadForSlot(RHI::IGraphicsDevice& device, const std::string& path,

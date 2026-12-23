@@ -138,6 +138,7 @@ namespace DXEngine
             // The text is the editor's own copy of a scene it had a moment ago (undo, the end of a play session), not a file being opened:
             // what an entity holds a copy of wins over the asset file it is linked to (a rock), since that copy is the state to go back to.
             bool snapshot = false;
+            std::string label = "loading the scene";      // what the loading bar says
         };
         LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options = {});
 

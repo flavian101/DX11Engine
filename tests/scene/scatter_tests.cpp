@@ -30,6 +30,7 @@
 #include "scene/TransformSystem.h"
 #include "scene/water/WaterSheets.h"
 #include "scene/WorldSystems.h"
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -705,6 +706,14 @@ static void TestChangesWhileItWorks()
     s.items[0].density = 1.0f;
     Settle(scene);
     CHECK(tenth > 0 && tenth < s.Count() * 0.13f);
+    // nobody waits for it any more: it stops where it is
+    {
+        ScatterInputs in = s.runtime.placed->inputs;
+        CHECK(ScatterGenerator::Generate(in) != nullptr);
+        std::atomic<int> asked = 0;
+        CHECK(ScatterGenerator::Generate(in, nullptr, {}, [&] { return ++asked > 40; }) == nullptr && asked < 4000);
+        CHECK(ScatterGenerator::Generate(in, nullptr, {}, [] { return true; }) == nullptr);
+    }
     // destroyed in the middle of it
     s.seed = 9;
     ScatterSystem::Update(scene, shapes, nullptr);

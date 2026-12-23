@@ -7,6 +7,9 @@
 #include "app/LoadingOverlay.h"
 #include "core/Log.h"
 #include "resources/texture/TextureCache.h"
+#include "assets/EngineRoot.h"
+#include "assets/model/ModelCache.h"
+#include "RHI/D3D11/ShaderBytecodeCache.h"
 #include "renderer/Renderer.h"
 #include "renderer/Core/RenderTypes.h"
 #include <shellapi.h>
@@ -42,14 +45,27 @@ namespace DXEngine {
 
 		m_Window =std::make_unique<Window>(hInstance, nCmdShow, L"DXEngine", L"DirectX", 1270, 720);
 		m_Window->SetEventCallback([this](Event& e) { OnEvent(e); });
+		ShowLoading();
+		LoadProgress::HoldUntilDrawn("starting");       // until the first frame is there (the project and its scene are opened before it)
+
+		// What is made once and kept (each in a folder of its own, safe to delete): the compiled shaders beside the engine's files,
+		// since every project uses the same ones; the textures and models of the project in the project.
+		std::error_code ec;
+		const std::filesystem::path kept = std::filesystem::current_path(ec) / ".cache";
+		std::filesystem::path shaders = EngineRoot::Get() / ".cache" / "shaders";
+		std::filesystem::create_directories(shaders, ec);
+		if (ec) shaders = kept / "shaders";              // the engine lies where nobody may write
+		RHI::ShaderBytecodeCache::SetDirectory(shaders.generic_string());
+		TextureCache::SetDirectory((kept / "textures").generic_string());
+		ModelCache::SetDirectory((kept / "models").generic_string());
 
 		m_Renderer = std::make_unique<Renderer>();
 		if (!m_Renderer->Init(m_Window->GetHwnd(), m_Window->GetWidth(), m_Window->GetHeight()))
 			throw std::runtime_error("The renderer could not be initialised (see the debugger output). A DirectX 11 capable GPU is required.");
+	}
 
-		// Textures are cooked once into the working folder's cache (TextureCache), and a long load shows how far it has got.
-		std::error_code ec;
-		TextureCache::SetDirectory((std::filesystem::current_path(ec) / ".cache" / "textures").generic_string());
+	void Application::ShowLoading()
+	{
 		HWND hwnd = m_Window->GetHwnd();
 		// A load that holds the main thread shows the loading bar (LoadingOverlay: a window with a thread of its own, so it moves while
 		// the load runs). The editor draws the same bar for work in the background (BusyWork).
@@ -67,13 +83,17 @@ namespace DXEngine {
 
 	Application::~Application()
 	{
-		LoadProgress::SetListener({});
+		// The window stays, with the bar, until everything is put away (work that is still running is waited for): it used to be gone at
+		// once while the program went on for seconds. No event reaches the layers any more.
+		m_Window->SetEventCallback({});
+		LoadProgress::HoldUntilDrawn("closing");
 
 		// Layers own scenes (meshes, materials, textures) and the UI backend, which all hold device objects: they go
 		// before the renderer does. (They used to be deleted by the member destructors AFTER Renderer::Shutdown.)
 		m_LayerStack.Clear();
 		m_Renderer.reset();
-
+		ModelCache::WaitForWrites();
+		LoadProgress::SetListener({});                   // the bar goes, then the window
 	}
 
 	int Application::createLoop()
@@ -166,6 +186,12 @@ namespace DXEngine {
 		// on top of the finished scene; the UI layer needs exactly that.)
 		DX_CPU_SCOPE("Present (waits for the GPU or V-Sync)");
 		m_Renderer->Present();
+		LoadProgress::FrameDone();
+		if (static bool said = false; !said)
+		{
+			said = true;
+			Log::Info("Engine", "ready: the first frame is on the screen");      // (its time is how long starting took)
+		}
 	}
 
 	void Application::OnEvent(Event& e)

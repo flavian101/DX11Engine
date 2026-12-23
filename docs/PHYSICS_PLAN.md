@@ -33,7 +33,8 @@ move a character. Only its `.cpp` files include Jolt. Components, scene files an
 
 ### Three components, each on its own
 
-- **Collider**: the entity is solid. A shape: *Automatic*, box, sphere, capsule, hull (a tight wrapping) or the exact triangles, with an offset
+- **Collider**: the entity is solid. A shape: *Automatic*, box, sphere, capsule, hull (one tight wrapping), pieces (up to 16 tight
+  wrappings that follow the model) or the exact triangles, with an offset
   and a size; plus friction and bounce.
 - **Rigid body**: the entity falls and is pushed. Mass, damping, gravity on or off, and which axes are locked. Needs a Collider.
 - **Trigger**: an area that is not solid and notices what enters and leaves. Uses the same shapes.
@@ -50,7 +51,7 @@ Character controller, because a character is moved by its own rules and not by f
 editor remembers it) gives every model, rock and basic shape one as it is placed.
 
 *Automatic* means: a rock gets a hull, a box or sphere gets itself, a model that never moves gets its exact triangles (taken from a coarser level
-of detail when it is heavy), and one with a Rigid body gets a hull, because Jolt's triangle shapes are meant for things that stay put.
+of detail when it is heavy), and one with a Rigid body gets pieces, because Jolt's triangle shapes are meant for things that stay put.
 
 ### Physics exists only while the game runs
 
@@ -126,7 +127,8 @@ Each is finished, tested and committed before the next one starts.
 
 | File | What it does |
 |---|---|
-| `physics/PhysicsShape` | Makes shapes: box, sphere, capsule, hull, triangles, ground |
+| `physics/PhysicsShape` | Makes shapes: box, sphere, capsule, hull, triangles, ground, several together |
+| `physics/ConvexPieces` | A model cut into a few pieces without hollows, for what falls (`convex_pieces_tests`) |
 | `physics/PhysicsWorld` | The world: bodies, rays, swept balls, characters. With `PhysicsShape.cpp` the only place that knows Jolt |
 | `physics/ColliderComponent.h` | The component |
 | `physics/ColliderShapes` | From a Collider or a piece of terrain to a shape; "Fit to the model" |
@@ -224,7 +226,7 @@ Measured in Release: 1000 Triggers and one character take 0.10 ms a frame.
 - **The same at any frame rate.** The world keeps up to one step ahead of the game and shows things between its last two steps. After a step,
   rays and characters meet things where they are seen, not where the next step will have them.
 - **Several Colliders are one body.** Everything under a Rigid body falls with it: a table of a top and four legs. Exact triangles cannot fall, so
-  their hull does. A thing under it with a Rigid body of its own is its own.
+  tight pieces of them do (below). A thing under it with a Rigid body of its own is its own.
 - **It may hang on anything.** Its place in the world comes from physics, and its own numbers are worked back from its parent.
 - **Mass** is taken from the size (300 kg a cubic metre, light wood) unless one is given.
 - **Lifts carry**: a crate stays within a millimetre of a moving lift, and somebody on the crate rides along. A Mover or a Rotator on the thing itself wins
@@ -237,14 +239,20 @@ Measured in Release: 1000 Triggers and one character take 0.10 ms a frame.
 - **Things at rest sink 5 mm** into each other at most, which keeps them from trembling (Jolt's own value is 20 mm).
 - **Scattered things are solid near what falls** too, not only near characters.
 - **Drop to rest** (Edit menu, Shift+End): the selection falls, tumbles and stays, as one undo step. It needs no Collider and adds none: things fall as
-  the hull of what one sees, on what one sees. Something with a Collider uses that, so it lies as it will in the game. What has nothing to land on
+  tight pieces of what one sees (a rock: its hull), on what one sees. Something with a Collider uses that, so it lies as it will in the game. What has nothing to land on
   stays where it was. After 6 seconds of falling, what still rolls is slowed more and more. Scattered things count only when they are solid.
 - **Tools > Colliders > Let the selection fall** gives each object a Rigid body, and a Collider where it has none.
 - **A Scatter cannot fall.** What it places stands on other things, so it takes neither a Rigid body nor a Collider: its items have a *Solid* setting, and
   *Make object* turns one tree into an object that can fall.
 - **A capsule may lie along x, y or z** (*Along*). Fitted to a model it stands upright however the file was made: many glTF files are built lying down.
 - **View > Collision** draws a coarser net of the same shape where a model has too many edges (scanned or generated ones). Physics keeps every triangle.
-- **Not there yet**: a falling object with hollows (a house) made of several hulls instead of one; telling a game what hit what. Triggers cover the first uses.
+- **What falls keeps its shape** (`physics/ConvexPieces`). One tight wrap round a statue with raised arms on a wide base is a cone. So the model is filled
+  with about 30 000 small cubes, and the piece with the most air in its wrap is cut in two where that leaves the least, again and again; pieces that are
+  as good as one go together again. Each piece is then the wrap of the model's own points, cut off exactly at the planes. A table becomes a top and four
+  legs, a thing without hollows stays one piece, and there are never more than 16. Models that are open from below (scanned ones) count as closed. The cavity of a
+  house with thick walls is found as far as 16 pieces go; for a room somebody walks into, leave the Rigid body off (then it is exact).
+  Measured in Release: 0.1 to 0.5 s for models of 200 000 to 800 000 triangles, once (`ShapeCache`), on a worker for the picture.
+- **Not there yet**: telling a game what hit what. Triggers cover the first uses.
 
 Measured in Release: 500 boxes take 0.7 ms a frame while they settle and 0.14 ms at rest. Ten boxes on each other are within 14 mm of their place after a
 minute. Dropping 60 stones on a hill takes about 0.15 s. The play case of `edit_benchmark` (a 1025 x 1025 terrain with 379 000 scattered things, up to
@@ -295,7 +303,6 @@ for the new components. `editor_ui_tests` for the Inspector and the menus. `samp
 - Ragdolls, vehicles, cloth and soft bodies. Jolt has them; each can be its own step when a game needs it.
 - Joints (hinges, ropes). The next addition after phase 5.
 - Characters that collide with their animated limbs. A capsule is what most games use for walking.
-- Splitting a hollow or bent model into several hulls automatically. Until then: several Colliders on child objects.
 - Clicking, snapping and measuring stay on `MeshBvh`: they need the exact shape you see, and work without a physics world.
 
 ## Sources

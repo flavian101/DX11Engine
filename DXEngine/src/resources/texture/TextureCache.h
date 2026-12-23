@@ -34,6 +34,9 @@ namespace DXEngine
         // Where the cooked copy of 'source' would be. "" when the cache is off or 'source' is not a readable file.
         std::string CookedFileFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips);
 
+        // The same for an image that is not a file (a picture inside a .glb): named by its bytes, whatever model it is in.
+        std::string CookedFileForBytes(const void* data, size_t size, TextureColorSpace colorSpace, uint32_t maxSize, bool mips);
+
         // The cooked file's name alone (no folder), for these settings. "" when 'source' is not a readable file.
         std::string CookedNameFor(const std::string& source, TextureColorSpace colorSpace, uint32_t maxSize, bool mips, bool compressed);
         // Every name 'source' may have been cooked under: both colour spaces, each of 'sizeCaps', with and without mips and BC7 (what a

@@ -62,6 +62,7 @@ namespace DXEngine
             double total = 0;
             uint32_t textureCount = 0;    // textures loaded for it
             uint32_t lodMeshes = 0;       // meshes that got coarser levels
+            bool     cooked = false;      // read from its cooked copy (ModelCache): nothing was parsed or optimised
         } loadTimes;
 
         // ---- building (the importer, tests)
