@@ -1,0 +1,226 @@
+#include "dxpch.h"
+#include "ColliderShapes.h"
+#include "core/Log.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshBvh.h"
+#include "resources/mesh/MeshResource.h"
+#include "scene/rock/RockComponent.h"
+#include "scene/terrain/Heightfield.h"
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstring>
+
+namespace DXEngine
+{
+    using namespace DirectX;
+
+    namespace ColliderShapes
+    {
+        namespace
+        {
+            bool HasSolidMesh(Entity e)
+            {
+                const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>();
+                return r && r->mesh && r->mesh->GetResource() && !e.Has<TerrainComponent>() && !e.Has<SkyboxComponent>()
+                    && !e.Has<WaterComponent>() && !e.Has<RiverComponent>() && !e.Has<LakeComponent>() && !e.Has<SeaComponent>();
+            }
+
+            void Gather(Scene& scene, Entity e, const XMMATRIX& fromWorld, std::vector<Piece>& pieces)
+            {
+                const TransformComponent* t = e.TryGet<TransformComponent>();
+                if (t && HasSolidMesh(e))
+                {
+                    Piece piece{ e.Get<MeshRendererComponent>().mesh->GetResource(), {} };
+                    XMStoreFloat4x4(&piece.to, XMMatrixMultiply(t->World(), fromWorld));
+                    pieces.push_back(std::move(piece));
+                }
+                for (Entity child = scene.FirstChild(e); child.IsValid(); child = scene.NextSibling(child))
+                    if (!child.Has<ColliderComponent>()) Gather(scene, child, fromWorld, pieces);
+            }
+
+            // all corners of the pieces' triangles, three by three; a mirrored piece's turned round so that their fronts stay fronts
+            std::vector<XMFLOAT3> Corners(const std::vector<Piece>& pieces)
+            {
+                std::vector<XMFLOAT3> corners;
+                for (const Piece& piece : pieces)
+                {
+                    const std::vector<MeshBvh::Triangle> triangles = MeshBvh::Gather(*piece.mesh);
+                    const XMMATRIX to = XMLoadFloat4x4(&piece.to);
+                    const bool mirrored = XMVectorGetX(XMMatrixDeterminant(to)) < 0.0f;
+                    size_t at = corners.size();
+                    corners.resize(at + triangles.size() * 3);
+                    for (const MeshBvh::Triangle& t : triangles)
+                    {
+                        XMStoreFloat3(&corners[at], XMVector3TransformCoord(XMLoadFloat3(&t.a), to));
+                        XMStoreFloat3(&corners[at + (mirrored ? 2 : 1)], XMVector3TransformCoord(XMLoadFloat3(&t.b), to));
+                        XMStoreFloat3(&corners[at + (mirrored ? 1 : 2)], XMVector3TransformCoord(XMLoadFloat3(&t.c), to));
+                        at += 3;
+                    }
+                }
+                return corners;
+            }
+
+            bool BoxAround(const std::vector<XMFLOAT3>& points, XMFLOAT3& lowest, XMFLOAT3& highest)
+            {
+                XMVECTOR lo = XMVectorReplicate(FLT_MAX), hi = XMVectorReplicate(-FLT_MAX);
+                for (const XMFLOAT3& p : points) { lo = XMVectorMin(lo, XMLoadFloat3(&p)); hi = XMVectorMax(hi, XMLoadFloat3(&p)); }
+                XMStoreFloat3(&lowest, lo); XMStoreFloat3(&highest, hi);
+                return !points.empty();
+            }
+
+            template<class T> void Put(std::string& key, const T& value) { key.append(reinterpret_cast<const char*>(&value), sizeof value); }
+
+            // The same size and place, worked out from different turns, differ in their last digits: rounded, they are the same again.
+            void PutRounded(std::string& key, const XMFLOAT4X4& m)
+            {
+                float largest = 0.0f;
+                for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) largest = std::max(largest, std::fabs(m.m[r][c]));
+                const float grain = std::max(largest * 2e-5f, 1e-12f);
+                for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) Put(key, std::llround(m.m[r][c] / grain));
+                Put(key, std::llround(std::log(std::max(largest, 1e-12f)) * 1e4f));
+                for (int c = 0; c < 3; ++c) Put(key, std::llround(m.m[3][c] * 1e3f));
+            }
+        }
+
+        bool PoseOf(const XMFLOAT4X4& world, Pose& pose)
+        {
+            const XMMATRIX w = XMLoadFloat4x4(&world);
+            XMVECTOR scale, turn, position;
+            if (!XMMatrixDecompose(&scale, &turn, &position, w)) return false;
+            if (std::fabs(XMVectorGetX(XMMatrixDeterminant(w))) < 1e-15f) return false;
+            turn = XMQuaternionNormalize(turn);
+            XMStoreFloat3(&pose.position, position);
+            XMStoreFloat4(&pose.rotation, turn);
+            const XMMATRIX unplace = XMMatrixMultiply(XMMatrixTranslationFromVector(XMVectorNegate(position)), XMMatrixRotationQuaternion(XMQuaternionConjugate(turn)));
+            XMStoreFloat4x4(&pose.toBody, XMMatrixMultiply(w, unplace));
+            return true;
+        }
+
+        ColliderShape Resolve(Entity entity, ColliderShape shape)
+        {
+            if (shape != ColliderShape::Automatic) return shape;
+            return entity.Has<RockComponent>() ? ColliderShape::Hull : ColliderShape::Triangles;
+        }
+
+        std::vector<Piece> PiecesOf(Scene& scene, Entity entity)
+        {
+            std::vector<Piece> pieces;
+            const TransformComponent* t = entity.TryGet<TransformComponent>();
+            if (!t) return pieces;
+            XMVECTOR determinant;
+            const XMMATRIX fromWorld = XMMatrixInverse(&determinant, t->World());
+            if (std::fabs(XMVectorGetX(determinant)) < 1e-15f) return pieces;
+            Gather(scene, entity, fromWorld, pieces);
+            return pieces;
+        }
+
+        Plan PlanFor(Scene& scene, Entity entity, const ColliderComponent& collider, const Pose& pose)
+        {
+            Plan plan{ collider, pose.toBody, {} };
+            plan.collider.shape = Resolve(entity, collider.shape);
+            if (plan.collider.shape != ColliderShape::Hull && plan.collider.shape != ColliderShape::Triangles) return plan;
+            plan.pieces = PiecesOf(scene, entity);
+            for (Piece& piece : plan.pieces)
+                XMStoreFloat4x4(&piece.to, XMMatrixMultiply(XMLoadFloat4x4(&piece.to), XMLoadFloat4x4(&pose.toBody)));
+            return plan;
+        }
+
+        std::string Plan::Key() const
+        {
+            std::string key;
+            Put(key, collider.shape);
+            if (collider.shape == ColliderShape::Hull || collider.shape == ColliderShape::Triangles)
+            {
+                for (const Piece& piece : pieces) { Put(key, piece.mesh.get()); PutRounded(key, piece.to); }
+                return key;
+            }
+            Put(key, collider.offset); Put(key, collider.size); Put(key, collider.radius); Put(key, collider.height);
+            PutRounded(key, toBody);
+            return key;
+        }
+
+        PhysicsShapePtr Make(const Plan& plan)
+        {
+            const ColliderComponent& c = plan.collider;
+            const XMMATRIX toBody = XMLoadFloat4x4(&plan.toBody);
+            XMFLOAT3 centre;
+            XMStoreFloat3(&centre, XMVector3TransformCoord(XMLoadFloat3(&c.offset), toBody));
+            const float sx = XMVectorGetX(XMVector3Length(toBody.r[0])), sy = XMVectorGetX(XMVector3Length(toBody.r[1])), sz = XMVectorGetX(XMVector3Length(toBody.r[2]));
+            switch (c.shape)
+            {
+            case ColliderShape::Box:     return PhysicsShapes::Box({ c.size.x * sx * 0.5f, c.size.y * sy * 0.5f, c.size.z * sz * 0.5f }, centre);
+            case ColliderShape::Sphere:  return PhysicsShapes::Sphere(c.radius * std::max({ sx, sy, sz }), centre);
+            case ColliderShape::Capsule: return PhysicsShapes::Capsule(c.radius * std::max(sx, sz), c.height * sy, centre);
+            default: break;
+            }
+            const std::vector<XMFLOAT3> corners = Corners(plan.pieces);
+            if (corners.empty()) return nullptr;
+            if (c.shape == ColliderShape::Triangles) return PhysicsShapes::Triangles(corners);
+            if (PhysicsShapePtr hull = PhysicsShapes::Hull(corners)) return hull;
+            XMFLOAT3 lowest, highest;                             // too flat to be wrapped: a thin box
+            BoxAround(corners, lowest, highest);
+            return PhysicsShapes::Box({ (highest.x - lowest.x) * 0.5f, (highest.y - lowest.y) * 0.5f, (highest.z - lowest.z) * 0.5f },
+                                      { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f });
+        }
+
+        bool Fit(Scene& scene, Entity entity, ColliderComponent& collider)
+        {
+            XMFLOAT3 lowest, highest;
+            if (!BoxAround(Corners(PiecesOf(scene, entity)), lowest, highest)) return false;
+            collider.offset = { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f };
+            collider.size = { highest.x - lowest.x, highest.y - lowest.y, highest.z - lowest.z };
+            collider.height = collider.size.y;
+            collider.radius = collider.shape == ColliderShape::Sphere ? std::max({ collider.size.x, collider.size.y, collider.size.z }) * 0.5f
+                                                                      : std::max(collider.size.x, collider.size.z) * 0.5f;
+            return true;
+        }
+
+        PhysicsShapePtr GroundTile(const Heightfield& ground, uint32_t tileX, uint32_t tileZ, const XMFLOAT4X4& toBody)
+        {
+            const uint32_t column0 = tileX * Heightfield::kTile, row0 = tileZ * Heightfield::kTile;
+            if (column0 + 1 >= ground.Columns() || row0 + 1 >= ground.Rows()) return nullptr;
+            const uint32_t columns = std::min(Heightfield::kTile + 1, ground.Columns() - column0), rows = std::min(Heightfield::kTile + 1, ground.Rows() - row0);
+            std::vector<float> heights(static_cast<size_t>(columns) * rows);
+            ground.CopyRect(column0, row0, columns, rows, heights.data());
+            const float spacing = ground.Spacing();
+            const float x0 = column0 * spacing - ground.Width() * 0.5f, z0 = row0 * spacing - ground.Depth() * 0.5f;
+
+            // the quick shape: whole, and only made larger along its axes
+            const XMFLOAT4X4& m = toBody;
+            const float skew = std::fabs(m._12) + std::fabs(m._13) + std::fabs(m._21) + std::fabs(m._23) + std::fabs(m._31) + std::fabs(m._32);
+            const bool plain = skew < 1e-4f * (std::fabs(m._11) + std::fabs(m._22) + std::fabs(m._33)) && m._11 > 0.0f && m._22 > 0.0f && m._33 > 0.0f;
+            const bool holes = ground.HoleCount() > 0 && ground.HasHolesIn(column0, row0, column0 + columns - 2, row0 + rows - 2);
+            if (plain && !holes)
+            {
+                for (float& h : heights) h *= m._22;
+                return PhysicsShapes::Ground(heights, columns, rows, spacing * m._11, spacing * m._33, { x0 * m._11, 0.0f, z0 * m._33 });
+            }
+
+            const XMMATRIX to = XMLoadFloat4x4(&toBody);
+            const bool mirrored = XMVectorGetX(XMMatrixDeterminant(to)) < 0.0f;
+            const auto corner = [&](uint32_t c, uint32_t r)
+            {
+                XMFLOAT3 p;
+                XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(x0 + c * spacing, heights[static_cast<size_t>(r) * columns + c], z0 + r * spacing, 1.0f), to));
+                return p;
+            };
+            std::vector<XMFLOAT3> corners;
+            corners.reserve(static_cast<size_t>(columns - 1) * (rows - 1) * 6);
+            const auto triangle = [&](const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c)
+            {
+                corners.push_back(a); corners.push_back(mirrored ? c : b); corners.push_back(mirrored ? b : c);
+            };
+            for (uint32_t r = 0; r + 1 < rows; ++r)
+                for (uint32_t c = 0; c + 1 < columns; ++c)
+                {
+                    if (holes && ground.IsHole(column0 + c, row0 + r)) continue;
+                    // the two triangles MeshResource::CreateTerrainChunk draws
+                    const XMFLOAT3 topRight = corner(c + 1, r), bottomLeft = corner(c, r + 1);
+                    triangle(corner(c, r), bottomLeft, topRight);
+                    triangle(topRight, bottomLeft, corner(c + 1, r + 1));
+                }
+            return corners.empty() ? nullptr : PhysicsShapes::Triangles(corners);
+        }
+    }
+}

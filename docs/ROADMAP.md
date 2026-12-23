@@ -495,7 +495,8 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * `CameraComponent`; the editor fly camera is a controller, not part of the engine camera.
 * Input actions (named, rebindable) instead of polling keys in layers; `Esc` stops play mode, it does not quit.
 * A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
-* Physics: Jolt, planned in [PHYSICS_PLAN.md](PHYSICS_PLAN.md) (not built yet). Audio is decided only when a game needs it.
+* Physics: Jolt, in five phases ([PHYSICS_PLAN.md](PHYSICS_PLAN.md)). Phase 1 is done: terrain (holes included) and Colliders are solid, the player and the
+  spring arm use them. Tests: `physics_world_tests`, `scene_physics_tests` (a staircase of stones, a cave, lifts at 20 to 3000 frames a second). Audio is decided only when a game needs it.
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
@@ -1185,7 +1186,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * Tests: `camera_director_tests` (the pick, a blend half way and to the end, cuts, Reset, following, none left; an orthographic
     lens and its box; the new fields and a spring arm saved and loaded, the defaults not written; the arm's rest place, the
     ground pulling it in, the lag limit, a third-person player whose arm the mouse tilts), `editor_camera_tests` (align both ways,
-    pilot with the lens, flying moves the piloted camera, Eject, a destroyed target), `game_systems_tests` (four built-in systems).
+    pilot with the lens, flying moves the piloted camera, Eject, a destroyed target), `game_systems_tests` (the built-in systems).
 * **J. Hierarchy and Inspector** (done). Unreal's Outliner and Details panel; Unity's Hierarchy and Inspector.
   * The scene keeps an order: the roots are a linked list of their own (`Scene::FirstRoot / NextRoot`), and `MoveSibling`
     reorders roots or a parent's children. The Hierarchy shows that order (it was sorted by entity id), the scene is saved in it,

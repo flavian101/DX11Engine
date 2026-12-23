@@ -51,6 +51,10 @@ namespace DXEngine
         // start (the ones started so far get their OnStop) and the runtime stays stopped; false then, and LastError() says why.
         bool Start(Scene& scene);
 
+        // The most one Update moves the game on. After a hitch (a scene that loads, a dragged window) the game goes on where it was
+        // instead of leaping: nobody falls through a lift that rose a metre at once.
+        static constexpr float kLongestStep = 0.1f;             // seconds
+
         // One frame of the game. Does nothing (true) when it is not running; false when a system threw and the game stopped.
         bool Update(Scene& scene, float deltaSeconds);
 

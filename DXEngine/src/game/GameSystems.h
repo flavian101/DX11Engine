@@ -8,6 +8,7 @@ namespace DXEngine
 {
     class Scene;
     class Entity;
+    class ScenePhysics;
 
     // ==================================================================
     // GameSystems: the gameplay that comes with the engine, as GameRuntime systems. The editor's Play and Game.exe register the same
@@ -18,9 +19,10 @@ namespace DXEngine
     //
     //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on
     //   Rotator               RotatorComponent: turns at a constant rate
-    //   CharacterController   CharacterControllerComponent: walks on the terrain (TerrainQuery::HeightAt), gravity, jump, WASD,
+    //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share
+    //   CharacterController   CharacterControllerComponent: walks on and is stopped by what is solid, gravity, jump, WASD,
     //                         mouse look (the entity turns, its child camera or spring arm tilts)
-    //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by the ground, trailing a little
+    //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
     //
     // They run in that order, before animation and transforms are derived (GameRuntime). Each one only writes the components of the
     // entities it acts on; the editor puts the scene back after Play, so none of them undoes anything.
@@ -32,10 +34,12 @@ namespace DXEngine
 
         std::unique_ptr<IGameSystem> MakeMoverSystem();
         std::unique_ptr<IGameSystem> MakeRotatorSystem();
-        std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input);
+        std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics);
+        std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics);
 
-        // One step of a character (what the system does to each of them), for tests and for a host that moves one itself.
-        void StepCharacter(Scene& scene, Entity character, const PlayerInput& input, float deltaSeconds);
+        // One step of a character (what the system does to each of them), for tests and for a host that moves one itself. 'physics' was
+        // brought up to date this frame (ScenePhysics::Update).
+        void StepCharacter(Scene& scene, ScenePhysics& physics, Entity character, const PlayerInput& input, float deltaSeconds);
 
         // The first child of 'character' with a CameraComponent: the eyes the mouse tilts. Invalid when there is none.
         Entity CharacterCamera(Scene& scene, Entity character);
@@ -44,10 +48,10 @@ namespace DXEngine
         // first with a CameraComponent (first person). Invalid when there is neither.
         Entity LookPivot(Scene& scene, Entity character);
 
-        std::unique_ptr<IGameSystem> MakeSpringArmSystem();
+        std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics);
 
-        // One step of a spring arm: its camera child is put behind it, pulled in by the ground ('collide'), trailing ('lagSpeed').
-        void StepSpringArm(Scene& scene, Entity arm, float deltaSeconds);
+        // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide'), trailing ('lagSpeed').
+        void StepSpringArm(Scene& scene, const ScenePhysics& physics, Entity arm, float deltaSeconds);
 
         // Puts an arm's camera child where the arm holds it at rest (no collision, no lag): what the editor shows, and what a new
         // or edited arm starts from. False when the arm has no camera child.

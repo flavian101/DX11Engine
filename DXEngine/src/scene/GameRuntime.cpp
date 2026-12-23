@@ -38,6 +38,7 @@ namespace DXEngine
     bool GameRuntime::Update(Scene& scene, float deltaSeconds)
     {
         if (!m_Running) return true;
+        deltaSeconds = deltaSeconds < kLongestStep ? deltaSeconds : kLongestStep;
         try
         {
             for (auto& system : m_Systems)

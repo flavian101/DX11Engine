@@ -4,6 +4,7 @@
 #include "camera/Camera.h"
 #include "game/CameraDirector.h"
 #include "game/GameSystems.h"
+#include "physics/ScenePhysics.h"
 #include "resources/material/Material.h"
 #include "scene/SceneCamera.h"
 #include "scene/SceneFactory.h"
@@ -227,16 +228,18 @@ static void TestArmPulledInByTheGround()
     a.length = 20.0f; a.offset = { 0, 0, 0 }; a.lagSpeed = 0.0f; a.probeMargin = 0.3f;
     Entity camera = SceneFactory::CreateCamera(scene, "cam", arm);
     TransformSystem::Update(scene);
+    ScenePhysics physics;
+    physics.Begin(scene);
 
-    GameSystems::StepSpringArm(scene, arm, 0.016f);
+    GameSystems::StepSpringArm(scene, physics, arm, 0.016f);
     TransformSystem::Update(scene);
     XMFLOAT3 at = WorldPosition(camera);
-    CHECK(at.x > 9.0f && at.x < 10.0f);                                  // the ground meets the arm's line at x = 10: in front of it
+    CHECK(Near((at.y - 3.0f - 0.1f * at.x) / std::sqrt(1.01f), 0.3f, 0.01f));   // it stops the margin away from the hill, not above it
     CHECK(at.y >= 3.0f + 0.1f * at.x);                                   // and above the ground
 
     // without collision it reaches 20 m, through the hill
     a.collide = false;
-    for (int i = 0; i < 200; ++i) GameSystems::StepSpringArm(scene, arm, 0.05f);   // (it eases back out)
+    for (int i = 0; i < 200; ++i) GameSystems::StepSpringArm(scene, physics, arm, 0.05f);   // (it eases back out)
     TransformSystem::Update(scene);
     at = WorldPosition(camera);
     CHECK(Near(at.x, 20.0f, 0.05f));
@@ -249,12 +252,14 @@ static void TestArmLag()
     SpringArmComponent& a = arm.Add<SpringArmComponent>();
     a.length = 0.0f; a.offset = { 0, 0, 0 }; a.collide = false; a.lagSpeed = 10.0f; a.maxLag = 2.0f;
     Entity camera = SceneFactory::CreateCamera(scene, "cam", arm);
-    GameSystems::StepSpringArm(scene, arm, 0.016f);                      // starts where the arm is
+    ScenePhysics physics;
+    physics.Begin(scene);
+    GameSystems::StepSpringArm(scene, physics, arm, 0.016f);                      // starts where the arm is
     arm.Get<TransformComponent>().position = { 5, 0, 0 };
-    GameSystems::StepSpringArm(scene, arm, 0.05f);
+    GameSystems::StepSpringArm(scene, physics, arm, 0.05f);
     TransformSystem::Update(scene);
     CHECK(Near(WorldPosition(camera).x, 3.0f));                          // it would be at 1.97, but never more than 2 m behind
-    for (int i = 0; i < 100; ++i) GameSystems::StepSpringArm(scene, arm, 0.05f);
+    for (int i = 0; i < 100; ++i) GameSystems::StepSpringArm(scene, physics, arm, 0.05f);
     TransformSystem::Update(scene);
     CHECK(Near(WorldPosition(camera).x, 5.0f, 1e-2f));                   // caught up
 }
@@ -269,14 +274,16 @@ static void TestThirdPersonPlayer()
     CHECK(camera.IsValid() && camera.Get<CameraComponent>().primary);
     CHECK(Near(camera.Get<TransformComponent>().position.z, -4.0f));    // placed behind the arm already (what the editor shows)
     TransformSystem::Update(scene);
+    ScenePhysics physics;
+    physics.Begin(scene);
     CHECK(CameraDirector::Pick(scene) == camera);
 
     // the mouse tilts the arm (not the camera, which stays square on it), and turns the body
     PlayerInput in;
     in.lookY = 100.0f;
     in.lookX = 50.0f;
-    GameSystems::StepCharacter(scene, player, in, 0.016f);
-    GameSystems::StepSpringArm(scene, arm, 0.016f);
+    GameSystems::StepCharacter(scene, physics, player, in, 0.016f);
+    GameSystems::StepSpringArm(scene, physics, arm, 0.016f);
     const XMFLOAT4 q = arm.Get<TransformComponent>().rotation;
     CHECK(std::fabs(q.x) > 0.01f);                                        // a pitch on the arm
     const XMFLOAT4 cq = camera.Get<TransformComponent>().rotation;

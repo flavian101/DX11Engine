@@ -42,6 +42,8 @@ target_link_libraries(DXEngineCore
 )
 # DDS files and BC compression, used only inside the engine (the texture cooker)
 target_link_libraries(DXEngineCore PRIVATE DirectXTex)
+# Collision and physics, used only inside src/physics
+target_link_libraries(DXEngineCore PRIVATE Jolt)
 
 # The D3D11 backend and the texture loader need these. Visual Studio takes them from the #pragma comment(lib) lines in
 # dxpch.h; naming them here makes every linker (and every target that links the core) get them.

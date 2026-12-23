@@ -15,7 +15,7 @@ namespace DXEngine
     // An editor keeps its own UI state (the Euler angles of a rotation, a terrain's draft) and marks its own edits (ctx.MarkEdited)
     // where a change is not a value widget (ImGui's edits are noticed by the editor by themselves).
     // ==================================================================
-    enum class ComponentCategory : uint8_t { General, Rendering, Lighting, Effects, Animation, World, Gameplay };
+    enum class ComponentCategory : uint8_t { General, Rendering, Lighting, Effects, Animation, World, Physics, Gameplay };
     const char* CategoryName(ComponentCategory category);
 
     class IComponentEditor
@@ -120,5 +120,6 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeScatterEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterEditors();      // river, lake, sea, the look, and an older flat sheet
     std::unique_ptr<IComponentEditor> MakeCameraEditor();
+    std::unique_ptr<IComponentEditor> MakeColliderEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeGameplayEditors();   // character controller, rotator, mover
 }

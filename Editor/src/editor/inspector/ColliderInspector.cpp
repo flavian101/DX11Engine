@@ -1,0 +1,75 @@
+#include "dxpch.h"
+#include "editor/inspector/ComponentEditor.h"
+#include "editor/PropertyGrid.h"
+#include "physics/ColliderShapes.h"
+
+#include "imgui.h"
+
+namespace DXEngine
+{
+    namespace
+    {
+        constexpr const char* kShapes[] = { "Automatic", "Box", "Sphere", "Capsule", "Hull", "Triangles" };      // as ColliderShape
+
+        bool HasASize(ColliderShape s) { return s == ColliderShape::Box || s == ColliderShape::Sphere || s == ColliderShape::Capsule; }
+
+        // What the entity is to someone who walks into it (physics/ColliderComponent.h). It acts only while the game runs.
+        class ColliderEditor final : public ValueComponentEditor<ColliderComponent>
+        {
+        public:
+            const char* Name() const override { return "Collider"; }
+            ComponentCategory Category() const override { return ComponentCategory::Physics; }
+            bool Removable(Entity) const override { return true; }
+            void Remove(EditorContext&, Entity e) override { e.Remove<ColliderComponent>(); }
+            // A terrain is solid without one, and a character is its own capsule
+            bool CanAdd(const EditorContext&, Entity e) const override
+            {
+                return !e.Has<ColliderComponent>() && !e.Has<TerrainComponent>() && !e.Has<CharacterControllerComponent>();
+            }
+            bool AddMenu(EditorContext& ctx, Entity e) override
+            {
+                if (!ImGui::MenuItem(Name())) return false;
+                ColliderComponent c;
+                // nothing to take a shape from: a box, which one can see the size of
+                if (ctx.scene && ColliderShapes::PiecesOf(*ctx.scene, e).empty()) c.shape = ColliderShape::Box;
+                e.Add<ColliderComponent>(c);
+                return true;
+            }
+
+            void Draw(EditorContext& ctx, Entity e) override
+            {
+                ColliderComponent& c = e.Get<ColliderComponent>();
+                if (!PropertyGrid::Begin("collider")) return;
+                int shape = static_cast<int>(c.shape);
+                if (PropertyGrid::Combo("Shape", shape, kShapes, IM_ARRAYSIZE(kShapes)))
+                {
+                    const bool sized = HasASize(c.shape);
+                    c.shape = static_cast<ColliderShape>(shape);
+                    if (!sized && HasASize(c.shape) && ctx.scene) ColliderShapes::Fit(*ctx.scene, e, c);     // it starts round the model
+                    ctx.MarkEdited();
+                }
+                if (HasASize(c.shape)) PropertyGrid::Vec3("Middle", c.offset, 0.02f);
+                if (c.shape == ColliderShape::Box) PropertyGrid::Vec3("Size", c.size, 0.02f, { 1.0f, 1.0f, 1.0f });
+                if (c.shape == ColliderShape::Sphere || c.shape == ColliderShape::Capsule) PropertyGrid::Float("Radius", c.radius, 0.01f, 0.0f, 10000.0f, "%.2f m");
+                if (c.shape == ColliderShape::Capsule) PropertyGrid::Float("Height", c.height, 0.02f, 0.0f, 10000.0f, "%.2f m", "From end to end");
+                PropertyGrid::Float("Friction", c.friction, 0.01f, 0.0f, 10.0f, "%.2f", "0 is ice");
+                PropertyGrid::Float("Bounce", c.bounce, 0.01f, 0.0f, 1.0f, "%.2f", "0 is none, 1 is all of it");
+                PropertyGrid::End();
+
+                if (!ctx.scene) return;
+                if (HasASize(c.shape))
+                {
+                    if (ImGui::SmallButton("Fit to the model") && ColliderShapes::Fit(*ctx.scene, e, c)) ctx.MarkEdited();
+                }
+                else if (ColliderShapes::PiecesOf(*ctx.scene, e).empty())
+                    PropertyGrid::Note("No mesh here or under it: it is not solid. Pick a box, a sphere or a capsule.");
+                else if (ColliderShapes::Resolve(e, c.shape) == ColliderShape::Hull)
+                    PropertyGrid::Note("Hull: wrapped tightly, with hollows filled in.");
+                else
+                    PropertyGrid::Note("Triangles: exactly as it is drawn.");
+            }
+        };
+    }
+
+    std::unique_ptr<IComponentEditor> MakeColliderEditor() { return std::make_unique<ColliderEditor>(); }
+}

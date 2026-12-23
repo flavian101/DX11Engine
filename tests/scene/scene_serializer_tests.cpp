@@ -1,6 +1,7 @@
 // SceneSerializer: scene <-> text, with a fake asset bridge (no GPU, no files).
 #include "assets/model/ModelAsset.h"
 #include "particles/ParticleDemoEffects.h"
+#include "physics/ColliderComponent.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
@@ -1489,6 +1490,7 @@ static void TestCameraAndGameplayRoundTrip()
     Entity player = SceneFactory::CreatePlayer(scene, { 1.0f, 2.0f, 3.0f }, "Player", 1.6f);
     CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
     c.walkSpeed = 3.25f; c.runSpeed = 9.5f; c.jumpSpeed = 6.0f; c.gravity = 12.0f; c.lookSensitivity = 0.2f; c.maxPitch = 70.0f;
+    c.radius = 0.4f; c.height = 2.1f; c.stepHeight = 0.55f; c.maxSlope = 38.0f;
     c.runtime.started = true; c.runtime.verticalSpeed = -4.0f;            // runtime: never saved
     Entity eyes = scene.FirstChild(player);
     CameraComponent& lens = eyes.Get<CameraComponent>();
@@ -1504,6 +1506,10 @@ static void TestCameraAndGameplayRoundTrip()
     MoverComponent m; m.offset = { 0.0f, 5.0f, -1.0f }; m.duration = 3.5f; m.pingPong = false; m.smooth = false;
     m.runtime.started = true; m.runtime.time = 2.0f;
     lift.Add<MoverComponent>(m);
+    ColliderComponent solid;
+    solid.shape = ColliderShape::Capsule; solid.offset = { 0.0f, 1.5f, 0.25f }; solid.size = { 1.0f, 2.0f, 3.0f };
+    solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f;
+    lift.Add<ColliderComponent>(solid);
 
     const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
     CHECK(saved.warnings.empty());
@@ -1518,6 +1524,7 @@ static void TestCameraAndGameplayRoundTrip()
     {
         const CharacterControllerComponent& bc = p.Get<CharacterControllerComponent>();
         CHECK(bc.walkSpeed == 3.25f && bc.runSpeed == 9.5f && bc.jumpSpeed == 6.0f && bc.gravity == 12.0f && bc.lookSensitivity == 0.2f && bc.maxPitch == 70.0f);
+        CHECK(bc.radius == 0.4f && bc.height == 2.1f && bc.stepHeight == 0.55f && bc.maxSlope == 38.0f);
         CHECK(!bc.runtime.started && bc.runtime.verticalSpeed == 0.0f);
     }
     Entity e = back.FirstChild(p);
@@ -1545,6 +1552,7 @@ static void TestCameraAndGameplayRoundTrip()
         CHECK(bm.offset.y == 5.0f && bm.offset.z == -1.0f && bm.duration == 3.5f && !bm.pingPong && !bm.smooth);
         CHECK(!bm.runtime.started && bm.runtime.time == 0.0f);
     }
+    CHECK(l.Has<ColliderComponent>() && l.Get<ColliderComponent>() == solid);
 
     // saved again: the same text (nothing is lost or added on the way)
     CHECK(SceneSerializer::Save(back, bridge).text == saved.text);
@@ -1557,7 +1565,7 @@ static void TestCameraAndGameplayLoadRepairs()
         { "id": "0000000000000001", "name": "Cam", "camera": { "fov": 500, "near": "x", "far": 0.0001, "primary": false } },
         { "id": "0000000000000002", "name": "Walker", "character": { "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
         { "id": "0000000000000003", "name": "Spin", "rotator": { "axis": [1, 2], "degreesPerSecond": 30 } },
-        { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1 } }
+        { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1 }, "collider": { "shape": "blob", "size": 3, "bounce": 7 } }
     ] })";
     Scene scene;
     const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
@@ -1571,6 +1579,8 @@ static void TestCameraAndGameplayLoadRepairs()
     CHECK(r.axis.y == 1.0f && r.axis.x == 0.0f && r.degreesPerSecond == 30.0f);
     const MoverComponent& m = scene.FindByName("Door").Get<MoverComponent>();
     CHECK(m.offset.y == MoverComponent{}.offset.y && m.duration == 0.0f);
+    const ColliderComponent& s = scene.FindByName("Door").Get<ColliderComponent>();
+    CHECK(s.shape == ColliderShape::Automatic && s.size.x == 1.0f && s.bounce == 1.0f);
 }
 
 int main()

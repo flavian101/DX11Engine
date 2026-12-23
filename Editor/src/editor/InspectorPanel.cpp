@@ -272,7 +272,7 @@ namespace DXEngine
         bool added = false, any = false;
         const ComponentCategory order[] = { ComponentCategory::General, ComponentCategory::Rendering, ComponentCategory::Lighting,
                                             ComponentCategory::Effects, ComponentCategory::Animation, ComponentCategory::World,
-                                            ComponentCategory::Gameplay };
+                                            ComponentCategory::Physics, ComponentCategory::Gameplay };
         for (const ComponentCategory category : order)
         {
             bool heading = false;

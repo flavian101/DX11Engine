@@ -228,10 +228,11 @@ static void TestGameRuntimeOrder()
     CHECK(g.Start(scene) && g.IsRunning());
     CHECK(g.Start(scene));                                               // already running: no second start
     CHECK(!g.Add(std::make_unique<Recorder>("late", log)) && g.SystemCount() == 2);
-    CHECK(g.Update(scene, 0.25f) && Near(b->updates, 0.25f));
+    CHECK(g.Update(scene, 0.0625f) && Near(b->updates, 0.0625f));
+    CHECK(g.Update(scene, 3.0f) && Near(b->updates, 0.0625f + GameRuntime::kLongestStep));      // after a hitch the game goes on, it does not leap
     g.Stop(scene);
     g.Stop(scene);                                                       // already stopped: no second stop
-    const std::vector<std::string> want = { "a:start", "b:start", "a:update", "b:update", "b:stop", "a:stop" };   // stop runs backwards
+    const std::vector<std::string> want = { "a:start", "b:start", "a:update", "b:update", "a:update", "b:update", "b:stop", "a:stop" };   // stop runs backwards
     CHECK(log == want);
     CHECK(!g.IsRunning() && g.LastError().empty());
 

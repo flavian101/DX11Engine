@@ -18,6 +18,7 @@
 #include "renderer/Core/ColorTemperature.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
+#include "physics/ColliderComponent.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
@@ -44,6 +45,13 @@ namespace DXEngine
         const EnumName<PlaybackMode> kModes[] = { { PlaybackMode::Once, "once" }, { PlaybackMode::Loop, "loop" }, { PlaybackMode::PingPong, "pingpong" } };
         const EnumName<CameraProjection> kCameraProjections[] = { { CameraProjection::Perspective, "perspective" }, { CameraProjection::Orthographic, "orthographic" } };
 
+        const EnumName<ColliderShape> kColliderShapes[] = { { ColliderShape::Automatic, "automatic" }, { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" },
+            { ColliderShape::Capsule, "capsule" }, { ColliderShape::Hull, "hull" }, { ColliderShape::Triangles, "triangles" } };
+
+        const NumberField<ColliderComponent> kColliderFields[] = {
+            { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
+            { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f } };
+
         const NumberField<WaterComponent> kWaterFields[] = {
             { "clarity", &WaterComponent::clarity, 0.05f, 200.0f }, { "opacity", &WaterComponent::opacity, 0.0f, 1.0f },
             { "roughness", &WaterComponent::roughness, 0.0f, 1.0f }, { "ripples", &WaterComponent::rippleStrength, 0.0f, 8.0f },
@@ -63,7 +71,9 @@ namespace DXEngine
             { "walkSpeed", &CharacterControllerComponent::walkSpeed, 0.0f, 100.0f }, { "runSpeed", &CharacterControllerComponent::runSpeed, 0.0f, 200.0f },
             { "jumpSpeed", &CharacterControllerComponent::jumpSpeed, 0.0f, 100.0f }, { "gravity", &CharacterControllerComponent::gravity, 0.0f, 200.0f },
             { "lookSensitivity", &CharacterControllerComponent::lookSensitivity, 0.0f, 5.0f },
-            { "maxPitch", &CharacterControllerComponent::maxPitch, 0.0f, 89.9f } };
+            { "maxPitch", &CharacterControllerComponent::maxPitch, 0.0f, 89.9f },
+            { "radius", &CharacterControllerComponent::radius, 0.05f, 10.0f }, { "height", &CharacterControllerComponent::height, 0.1f, 50.0f },
+            { "stepHeight", &CharacterControllerComponent::stepHeight, 0.0f, 10.0f }, { "maxSlope", &CharacterControllerComponent::maxSlope, 0.0f, 89.0f } };
 
         const NumberField<SpringArmComponent> kSpringArmFields[] = {
             { "length", &SpringArmComponent::length, 0.0f, 1000.0f }, { "lagSpeed", &SpringArmComponent::lagSpeed, 0.0f, 1000.0f },
@@ -557,6 +567,27 @@ namespace DXEngine
             e.Add<MoverComponent>(m);
         }
 
+        void SaveCollider(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const ColliderComponent& c = e.Get<ColliderComponent>();
+            Value cj = Value::MakeObject();
+            cj.Set("shape", NameOf(kColliderShapes, c.shape)).Set("offset", Floats(&c.offset.x, 3)).Set("size", Floats(&c.size.x, 3));
+            for (const auto& field : kColliderFields) cj.Set(field.key, c.*field.field);
+            o.Set("collider", std::move(cj));
+        }
+
+        void LoadCollider(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["collider"].IsObject()) return;
+            const Value& cj = j["collider"];
+            ColliderComponent c;
+            if (cj.Has("shape") && !ParseEnum(kColliderShapes, cj["shape"].AsString(), c.shape)) ctx.Warn(ctx.who + ": unknown collider shape, kept automatic");
+            if (cj.Has("offset") && !ReadFloats(cj["offset"], &c.offset.x, 3)) ctx.Warn(ctx.who + ": collider offset is not 3 numbers, kept the default");
+            if (cj.Has("size") && !ReadFloats(cj["size"], &c.size.x, 3)) ctx.Warn(ctx.who + ": collider size is not 3 numbers, kept the default");
+            for (const auto& field : kColliderFields) ReadClamped(ctx, cj, "collider", field.key, c.*field.field, field.lowest, field.highest);
+            e.Add<ColliderComponent>(c);
+        }
+
         // ---- tags
         template<typename Tag>
         void RegisterTag(ComponentRegistry& registry, const char* name, const char* key, uint32_t flags)
@@ -913,6 +944,9 @@ namespace DXEngine
 
         t = &registry.Register<MoverComponent>("Mover", "mover");
         t->save = SaveMover; t->load = LoadMover; t->share = ShareKeepingRuntime<MoverComponent>;
+
+        t = &registry.Register<ColliderComponent>("Collider", "collider");
+        t->save = SaveCollider; t->load = LoadCollider;
 
         RegisterTag<SkyboxComponent>(registry, "Skybox", "skybox", NotDuplicated);     // there is one sky
         RegisterTag<SkinnedMeshComponent>(registry, "Skinned mesh", "skinned", None);

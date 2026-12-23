@@ -145,6 +145,9 @@ namespace DXEngine
                     if (!fs::is_directory(shaders, ec)) return Fail("the shaders were not found at '" + shaders.generic_string() + "'");
                     CopyFolder(shaders, "assets/shaders/");
                     CopyFolder(engine / "assets" / "content", "assets/content/");      // what a scene names as "engine:..." (small: the presets' textures)
+                    // physics is part of Game.exe, and its license asks for its text to come along
+                    const fs::path license = engine / "DXEngine" / "vendor" / "JoltPhysics" / "LICENSE";
+                    if (fs::is_regular_file(license, ec)) Copy(license, "licenses/JoltPhysics.txt");
 
                     // ---- everything the scene names, and the scene with the names that point at the copies
                     const Json::Value rewritten = Rewrite(parsed.value, "");

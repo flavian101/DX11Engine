@@ -1,0 +1,59 @@
+#pragma once
+// ============================================================================
+// ColliderShapes: from what is in the scene (a Collider, the meshes under it, a terrain) to a PhysicsShape. World matrices must be current
+// (TransformSystem::Update). Planning reads the scene, on its thread; Make does the slow part and may run on a worker, as long as
+// nobody changes the meshes meanwhile.
+// ============================================================================
+#include "physics/ColliderComponent.h"
+#include "physics/PhysicsShape.h"
+#include "scene/Scene.h"
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace DXEngine
+{
+    class Heightfield;
+    class MeshResource;
+
+    namespace ColliderShapes
+    {
+        // Where a body stands: a place and a turn. Size, mirroring and shear are worked into its shape. False: the entity has no size at all.
+        struct Pose
+        {
+            DirectX::XMFLOAT3 position{ 0, 0, 0 };
+            DirectX::XMFLOAT4 rotation{ 0, 0, 0, 1 };
+            DirectX::XMFLOAT4X4 toBody;          // from the entity's space into the body's (what the pose leaves out)
+        };
+        bool PoseOf(const DirectX::XMFLOAT4X4& world, Pose& pose);
+
+        // What Automatic stands for on this entity; any other shape is itself.
+        ColliderShape Resolve(Entity entity, ColliderShape shape);
+
+        struct Piece
+        {
+            std::shared_ptr<const MeshResource> mesh;
+            DirectX::XMFLOAT4X4 to;              // from the mesh's space
+        };
+        // The meshes that count for a Collider on 'entity', moved into the entity's space.
+        std::vector<Piece> PiecesOf(Scene& scene, Entity entity);
+
+        struct Plan
+        {
+            ColliderComponent collider;          // its shape resolved
+            DirectX::XMFLOAT4X4 toBody;
+            std::vector<Piece> pieces;           // into the body's space; only for Hull and Triangles
+            // Plans with the same key make the same shape (a hundred copies of a rock share one).
+            std::string Key() const;
+        };
+        Plan PlanFor(Scene& scene, Entity entity, const ColliderComponent& collider, const Pose& pose);
+        PhysicsShapePtr Make(const Plan& plan);
+
+        // Puts a box, sphere or capsule round the entity's meshes. False (nothing changed) when it has none.
+        bool Fit(Scene& scene, Entity entity, ColliderComponent& collider);
+
+        // ---- terrain: one shape per tile of the height grid (Heightfield::kTile squares along each side). A tile with holes is made of the
+        // triangles that are left; one that is all hole gives null.
+        PhysicsShapePtr GroundTile(const Heightfield& ground, uint32_t tileX, uint32_t tileZ, const DirectX::XMFLOAT4X4& toBody);
+    }
+}

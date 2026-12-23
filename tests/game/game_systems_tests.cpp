@@ -5,6 +5,7 @@
 #include "game/GameInput.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
+#include "physics/ScenePhysics.h"
 #include "resources/material/Material.h"
 #include "scene/GameRuntime.h"
 #include "scene/SceneCamera.h"
@@ -122,28 +123,30 @@ static void TestCharacterStandsOnTheGroundAndWalks()
     Slope(scene);
     Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 20.0f, 0.0f });
     TransformSystem::Update(scene);
+    ScenePhysics physics;
+    physics.Begin(scene);
     TransformComponent& t = player.Get<TransformComponent>();
     const CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
 
     // falls from 20 m onto the ground (3 m at x = 0)
-    for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
     CHECK(Near(t.position.y, 3.0f) && c.runtime.grounded && c.runtime.verticalSpeed == 0.0f);
 
     // walks forward (+Z, it faces +Z) for one second at walking speed, staying on the ground
     PlayerInput forward; forward.moveZ = 1.0f;
-    for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, player, forward, 1.0f / 60.0f);
-    CHECK(Near(t.position.z, c.walkSpeed, 0.05f) && Near(t.position.x, 0.0f) && Near(t.position.y, 3.0f, 0.01f));
+    for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, physics, player, forward, 1.0f / 60.0f);
+    CHECK(Near(t.position.z, c.walkSpeed, 0.05f) && Near(t.position.x, 0.0f, 0.005f) && Near(t.position.y, 3.0f, 0.01f));
 
     // runs to the right (+X) up the slope: faster, and the feet follow the rising ground
     PlayerInput right; right.moveX = 1.0f; right.run = true;
-    for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, player, right, 1.0f / 60.0f);
+    for (int i = 0; i < 60; ++i) GameSystems::StepCharacter(scene, physics, player, right, 1.0f / 60.0f);
     CHECK(Near(t.position.x, c.runSpeed, 0.1f) && Near(t.position.y, 3.0f + 0.1f * t.position.x, 0.02f));
 
     // back down the slope (left): the feet stay on it instead of hopping
     PlayerInput left; left.moveX = -1.0f;
     for (int i = 0; i < 30; ++i)
     {
-        GameSystems::StepCharacter(scene, player, left, 1.0f / 60.0f);
+        GameSystems::StepCharacter(scene, physics, player, left, 1.0f / 60.0f);
         CHECK(c.runtime.grounded);
     }
     CHECK(Near(t.position.y, 3.0f + 0.1f * t.position.x, 0.02f));
@@ -151,7 +154,7 @@ static void TestCharacterStandsOnTheGroundAndWalks()
     // diagonals are not faster
     const XMFLOAT3 before = t.position;
     PlayerInput diagonal; diagonal.moveX = 1.0f; diagonal.moveZ = 1.0f;
-    GameSystems::StepCharacter(scene, player, diagonal, 0.1f);
+    GameSystems::StepCharacter(scene, physics, player, diagonal, 0.1f);
     const float moved = std::sqrt((t.position.x - before.x) * (t.position.x - before.x) + (t.position.z - before.z) * (t.position.z - before.z));
     CHECK(Near(moved, c.walkSpeed * 0.1f, 0.01f));
 }
@@ -162,19 +165,21 @@ static void TestCharacterJumpsAndFalls()
     Slope(scene);
     Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 3.0f, 0.0f });
     TransformSystem::Update(scene);
+    ScenePhysics physics;
+    physics.Begin(scene);
     TransformComponent& t = player.Get<TransformComponent>();
     CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
-    GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
     CHECK(c.runtime.grounded);
 
     PlayerInput jump; jump.jump = true;
-    GameSystems::StepCharacter(scene, player, jump, 1.0f / 60.0f);
+    GameSystems::StepCharacter(scene, physics, player, jump, 1.0f / 60.0f);
     CHECK(!c.runtime.grounded && t.position.y > 3.0f);
     float highest = t.position.y;
     int frames = 0;
     for (; frames < 300 && !c.runtime.grounded; ++frames)
     {
-        GameSystems::StepCharacter(scene, player, jump, 1.0f / 60.0f);    // held: no second jump in the air
+        GameSystems::StepCharacter(scene, physics, player, jump, 1.0f / 60.0f);    // held: no second jump in the air
         highest = (std::max)(highest, t.position.y);
     }
     // v^2 / 2g = 25 / 36 = 0.69 m high (a frame-stepped flight is a few cm lower); the flight lasts 2v/g = 0.56 s
@@ -184,12 +189,12 @@ static void TestCharacterJumpsAndFalls()
 
     // off the edge of the terrain: the height it started at is the floor
     t.position = { 200.0f, 10.0f, 0.0f };
-    for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    for (int i = 0; i < 200; ++i) GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
     CHECK(Near(t.position.y, 3.0f) && c.runtime.grounded);
 
     // a long hitch is cut down: it does not fall through the ground
     t.position = { 0.0f, 3.5f, 0.0f };
-    GameSystems::StepCharacter(scene, player, {}, 5.0f);
+    GameSystems::StepCharacter(scene, physics, player, {}, 5.0f);
     CHECK(t.position.y >= 3.0f);
 }
 
@@ -199,27 +204,29 @@ static void TestCharacterLooksWithTheMouse()
     Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 0.0f, 0.0f });
     player.Get<TransformComponent>().SetEulerDegrees(0.0f, 90.0f, 0.0f);       // faces +X at the start
     TransformSystem::Update(scene);
+    ScenePhysics physics;
+    physics.Begin(scene);
     const CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
     Entity eyes = GameSystems::CharacterCamera(scene, player);
     CHECK(eyes.IsValid() && Near(eyes.Get<TransformComponent>().position.y, 1.7f));
 
-    GameSystems::StepCharacter(scene, player, {}, 1.0f / 60.0f);
+    GameSystems::StepCharacter(scene, physics, player, {}, 1.0f / 60.0f);
     XMFLOAT3 f = Forward(player.Get<TransformComponent>().rotation);
     CHECK(Near(f.x, 1.0f) && Near(f.z, 0.0f));                                  // the facing it had is kept
 
     // 600 px right at 0.15 deg/px = 90 degrees: now it faces -Z; walking forward goes there
     PlayerInput look; look.lookX = 600.0f;
-    GameSystems::StepCharacter(scene, player, look, 1.0f / 60.0f);
+    GameSystems::StepCharacter(scene, physics, player, look, 1.0f / 60.0f);
     f = Forward(player.Get<TransformComponent>().rotation);
     CHECK(Near(f.x, 0.0f) && Near(f.z, -1.0f));
     const XMFLOAT3 before = player.Get<TransformComponent>().position;
     PlayerInput walk; walk.moveZ = 1.0f;
-    GameSystems::StepCharacter(scene, player, walk, 0.1f);
+    GameSystems::StepCharacter(scene, physics, player, walk, 0.1f);
     CHECK(player.Get<TransformComponent>().position.z < before.z - 0.3f);
 
     // the mouse down tilts the eyes down, never past the limit; the body stays upright
     PlayerInput down; down.lookY = 10000.0f;
-    GameSystems::StepCharacter(scene, player, down, 1.0f / 60.0f);
+    GameSystems::StepCharacter(scene, physics, player, down, 1.0f / 60.0f);
     TransformSystem::Update(scene);
     CHECK(Near(c.runtime.pitch, XMConvertToRadians(c.maxPitch)));
     const XMFLOAT3 eyeForward = eyes.Get<TransformComponent>().WorldForward();
@@ -255,7 +262,7 @@ static void TestRotatorAndMover()
 
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
-    CHECK(game.SystemCount() == 4);
+    CHECK(game.SystemCount() == 5);
     CHECK(game.Start(scene));
     for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
 
@@ -266,7 +273,7 @@ static void TestRotatorAndMover()
     CHECK(Near(lift.Get<TransformComponent>().position.y, 2.0f) && Near(lift.Get<TransformComponent>().position.x, 1.0f));   // half way up
     for (int i = 0; i < 20; ++i) game.Update(scene, 0.1f);            // three seconds: up at 2 s, half way down at 3
     CHECK(Near(lift.Get<TransformComponent>().position.y, 2.0f));
-    game.Update(scene, 1.0f);
+    for (int i = 0; i < 10; ++i) game.Update(scene, 0.1f);
     CHECK(Near(lift.Get<TransformComponent>().position.y, 0.0f));     // back where it started
     CHECK(Near(door.Get<TransformComponent>().position.x, 2.0f));     // once: stays at the end
     game.Stop(scene);

@@ -25,6 +25,26 @@ if(MSVC)
     string(REPLACE "/Ob0" "/Ob2" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
 endif()
 add_subdirectory(${DXENGINE_VENDOR_DIR}/meshoptimizer)
+
+# ---- Jolt Physics (jrouwe/JoltPhysics, MIT, v5.7.0): collision and physics, used only inside src/physics ------------------
+# Optimised in Debug builds too, like meshoptimizer above (its asserts stay on there). Its other defaults that do not fit ours:
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)      # we use the DLL runtime
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)         # (quick linking)
+set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)                      # we derive from its classes
+set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)    # it would stop the program on harmless maths elsewhere
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)                 # its own file format, debug drawing and profiler: not used
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+foreach(jolt_compute JPH_USE_DX12 JPH_USE_VK JPH_USE_CPU_COMPUTE)  # only its hair simulation computes with these
+    set(${jolt_compute} OFF CACHE BOOL "" FORCE)
+endforeach()
+foreach(jolt_set USE_AVX USE_AVX2 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD)   # so that a game starts on older processors as well
+    set(${jolt_set} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory(${DXENGINE_VENDOR_DIR}/JoltPhysics/Build ${CMAKE_BINARY_DIR}/DXEngine/vendor/JoltPhysics)
 set(CMAKE_CXX_FLAGS_DEBUG "${DXENGINE_SAVED_CXX_FLAGS_DEBUG}")
 
 # ---- DirectXTex (microsoft/DirectXTex, MIT): DDS files and BC compression for the cooked texture cache -----------------
@@ -77,7 +97,7 @@ target_include_directories(dx_vendor_headers INTERFACE
 )
 
 # Keep the third-party targets together in the Visual Studio solution
-foreach(vendor_target assimp zlibstatic meshoptimizer DirectXTex ImGui ImGuizmo)
+foreach(vendor_target assimp zlibstatic meshoptimizer Jolt DirectXTex ImGui ImGuizmo)
     if(TARGET ${vendor_target})
         set_target_properties(${vendor_target} PROPERTIES FOLDER "ThirdParty")
     endif()

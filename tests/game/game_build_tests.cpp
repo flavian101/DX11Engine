@@ -139,6 +139,7 @@ struct Project
 
         WriteFile(root / "assets/shaders/Lit.hlsl", "float4 main() : SV_Target { return 1; }");
         WriteFile(root / "assets/shaders/include/Common.hlsli", "// common");
+        WriteFile(root / "DXEngine/vendor/JoltPhysics/LICENSE", "Copyright Jorrit Rouwe");
         WriteFile(root / "assets/textures/grass.jpg", "grass pixels");
         WriteFile(root / "assets/textures/unused.jpg", "not named by the scene");
         for (const char* face : { "px", "nx", "py", "ny", "pz", "nz" }) WriteFile(root / (std::string("assets/sky/") + face + ".png"), face);
@@ -224,6 +225,7 @@ static void TestBuildAndLoad()
     CHECK(r.warnings.empty());
 
     // the runtime, the shaders, game.json
+    CHECK(fs::is_regular_file(p.output / "licenses/JoltPhysics.txt"));
     CHECK(fs::is_regular_file(p.output / "Game.exe") && fs::is_regular_file(p.output / "runtime.dll"));
     CHECK(!fs::exists(p.output / "Game.pdb"));
     CHECK(fs::is_regular_file(p.output / "assets/shaders/Lit.hlsl") && fs::is_regular_file(p.output / "assets/shaders/include/Common.hlsli"));

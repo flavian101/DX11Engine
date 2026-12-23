@@ -1,6 +1,6 @@
 # Collision and physics: the plan
 
-Status: a plan. Nothing here is built yet.
+Status: phase 1 is built (see [Phase 1 as built](#phase-1-as-built)). Phases 2 to 5 are still a plan.
 
 ## What it is for
 
@@ -8,7 +8,7 @@ The player stops at trees, rocks and walls, climbs a staircase built from stones
 Things fall, stack and can be pushed. We use a library for the physics itself (**Jolt Physics**, MIT, version 5.7.0) and build everything
 around it: our components, the shapes, and the editor.
 
-## Where we start from
+## Where we started from
 
 | Today | Why it is in the way |
 |---|---|
@@ -97,6 +97,7 @@ Each is finished, tested and committed before the next one starts.
 1. **The player meets the world.** Jolt in the build, `PhysicsWorld`, terrain with holes, the Collider component with its basic shapes, hulls and exact
    triangles, the character on Jolt, and the spring arm. The Collider's Inspector.
    *Done when:* the player climbs a staircase of stones, is stopped by a wall, slides along it, and walks into a cave through a terrain hole.
+   **Done.**
 2. **Shapes you can see.** View > Collision, dragging sizes, *Automatic* when placing, Tools > Add Colliders, shapes made on workers and kept.
    *Done when:* Play is no more than 0.1 s slower the second time in your ship scene.
 3. **Scatter collision.** The item setting, bodies near the player. `samples/Forest` gets solid trees.
@@ -106,6 +107,30 @@ Each is finished, tested and committed before the next one starts.
 5. **Falling and pushing.** Rigid body, the player pushes things, lifts carry them, and **Drop to rest** in the editor: let the selected things
    fall, then keep where they end up, as one undo step. Useful for a pile of stones.
    *Done when:* a stack of ten boxes stands still for a minute, and a stone pile settles without shaking.
+
+## Phase 1 as built
+
+| File | What it does |
+|---|---|
+| `physics/PhysicsShape` | Makes shapes: box, sphere, capsule, hull, triangles, ground |
+| `physics/PhysicsWorld` | The world: bodies, rays, swept balls, characters. With `PhysicsShape.cpp` the only place that knows Jolt |
+| `physics/ColliderComponent.h` | The component |
+| `physics/ColliderShapes` | From a Collider or a piece of terrain to a shape; "Fit to the model" |
+| `physics/ScenePhysics` | Keeps a world in step with a scene: what was made, removed, changed or moved |
+
+What differs from the plan, or was not in it:
+
+- **Nothing steps 60 times a second yet**, because nothing falls yet. That comes with the Rigid body (phase 5).
+- **A Collider on a model covers its pieces**, except pieces with a Collider of their own. Equal things (a hundred copies of a rock) share one shape.
+- **Moved things are put in their new place at once**, and who stands on them is moved by exactly as much. Jolt's own way (leave it where it was, with a
+  speed) let the player sink into a lift in long frames.
+- **One step of the game is 0.1 s at most** (`GameRuntime::kLongestStep`). After a hitch the game goes on where it was instead of leaping.
+- **After a step up, the view glides** instead of jumping by the height of the step.
+- **The spring arm sweeps a ball** as large as its margin, so the camera also keeps its distance from what it passes.
+- Objects in existing scenes need a Collider added by hand until phase 2.
+
+Measured in Release: a 1025 x 1025 terrain and 500 rocks take about 30 ms at Play and 0.05 ms a frame while nothing moves; one move of the player takes
+0.005 ms (0.007 ms in Debug, where Jolt is built optimised as well). The ground is at most 0.0008 m from the drawn triangles. So AVX stays off.
 
 ## Building Jolt
 
@@ -121,7 +146,7 @@ It becomes a git submodule fixed at `v5.7.0`, built in `cmake/ThirdParty.cmake` 
 | `JPH_USE_DX12`, `JPH_USE_VK`, `JPH_USE_CPU_COMPUTE` | off | Only its hair simulation uses them |
 | `ENABLE_ALL_WARNINGS`, `ENABLE_INSTALL` | off | Its warnings are not ours to fix |
 
-As with meshoptimizer, it is built optimised in Debug too, if phase 1 shows Debug play is slow without it. Its asserts stay on in Debug.
+As with meshoptimizer, it is built optimised in Debug too. Its asserts stay on in Debug.
 Build Game puts Jolt's license text beside the game.
 
 ## Risks, and how each is handled

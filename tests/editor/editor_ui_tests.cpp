@@ -13,6 +13,7 @@
 #include "editor/modes/ScatterMode.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Splatmap.h"
+#include "physics/ColliderComponent.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "editor/SceneFileController.h"
@@ -3973,12 +3974,22 @@ static void TestInspectorWorldSections()
     sheetRenderer.materials.push_back(MaterialFactory::CreateWaterMaterial());
     sheet.Add<MeshRendererComponent>(sheetRenderer);
     Entity bare = scene.CreateEntity("bare");
+    Entity crate = scene.CreateEntity("crate");                             // every shape a Collider can have, one after another
+    crate.Add<MeshRendererComponent>().mesh = MakeCube();
+    Entity marker = scene.CreateEntity("solid without a mesh");
+    marker.Add<ColliderComponent>();
     TransformSystem::Update(scene);
 
     // every entity, every section drawn
     const ComponentEditors& editors = panel.Editors();
     const auto shows = [&](Entity e, const char* name) { const IComponentEditor* ed = editors.Find(name); return ed && ed->Has(e); };
-    for (Entity e : { ground, cover, river, lake, sea, sheet, bare })
+    for (int shape = 0; shape < 6; ++shape)
+    {
+        crate.Add<ColliderComponent>().shape = static_cast<ColliderShape>(shape);
+        ctx.selection.Set(crate);
+        for (int i = 0; i < 2; ++i) Frame(draw);
+    }
+    for (Entity e : { ground, cover, river, lake, sea, sheet, bare, marker })
     {
         ctx.selection.Set(e);
         for (int i = 0; i < 3; ++i) Frame(draw);
@@ -3997,6 +4008,17 @@ static void TestInspectorWorldSections()
     CHECK(!offers(ground, "Water") && offers(ground, "Light") && !offers(ground, "Mesh renderer"));
     CHECK(offers(bare, "Water") && offers(bare, "Light") && offers(bare, "Mesh renderer") && offers(bare, "Particle emitter"));
     CHECK(!offers(river, "Water") && !offers(lake, "Water"));
+    Entity walker = scene.CreateEntity("walker");
+    walker.Add<CharacterControllerComponent>();
+    CHECK(offers(bare, "Collider") && !offers(ground, "Collider") && !offers(walker, "Collider") && !offers(crate, "Collider"));   // solid already
+    crate.Get<ColliderComponent>().shape = ColliderShape::Box;
+    crate.Get<ColliderComponent>().size = { 9, 9, 9 };
+    ctx.selection.Set(crate);
+    for (int i = 0; i < 2; ++i) Frame(draw);
+    ctx.editsPending = false;
+    CHECK(ClickItem(draw, "Inspector", "Fit to the model", ImHashStr("Collider", 0, ImHashStr("Collider", 0, ImGui::FindWindowByName("Inspector")->ID))));
+    CHECK(crate.Get<ColliderComponent>().size.x < 5.0f && ctx.editsPending);
+    CHECK(ClickRemove(draw, "Collider") && !crate.Has<ColliderComponent>());
     CHECK(!editors.Find("Mesh renderer")->Removable(ground) && editors.Find("Mesh renderer")->Removable(sheet));
 
     // the close button: a light goes, as one undo step

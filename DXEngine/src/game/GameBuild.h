@@ -17,6 +17,7 @@ namespace DXEngine
     //     <output>/...                       every file the scene names: models (with the files next to them that the model
     //                                        refers to: a .gltf's .bin and images, an .obj's .mtl and its textures), textures,
     //                                        heightmaps, sculpted ground (terrains/<id>.terrain)
+    //     <output>/licenses/                 the license texts of libraries inside Game.exe that ask for it (Jolt Physics)
     //     <output>/.cache/textures/          the cooked copies of those images, when the project has them (found by file name, size and
     //                                        time of change, which the copies keep), so the game does not cook them again
     //

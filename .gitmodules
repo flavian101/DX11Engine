@@ -20,3 +20,6 @@
 [submodule "DXEngine/vendor/DirectXTex"]
 	path = DXEngine/vendor/DirectXTex
 	url = https://github.com/microsoft/DirectXTex.git
+[submodule "DXEngine/vendor/JoltPhysics"]
+	path = DXEngine/vendor/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git

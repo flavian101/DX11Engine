@@ -38,6 +38,10 @@ namespace DXEngine
                     PropertyGrid::Float("Gravity", c.gravity, 0.1f, 0.0f, 200.0f, "%.1f m/s2");
                     PropertyGrid::Float("Look sensitivity", c.lookSensitivity, 0.005f, 0.0f, 5.0f, "%.3f deg/px");
                     PropertyGrid::Slider("Look up / down", c.maxPitch, 0.0f, 89.0f, "%.0f deg");
+                    PropertyGrid::Float("Height", c.height, 0.01f, 0.1f, 50.0f, "%.2f m", "Of the body that bumps into things, from the feet up");
+                    PropertyGrid::Float("Radius", c.radius, 0.005f, 0.05f, 10.0f, "%.2f m", "Of the body that bumps into things");
+                    PropertyGrid::Float("Step height", c.stepHeight, 0.01f, 0.0f, 10.0f, "%.2f m", "A step no higher is walked up");
+                    PropertyGrid::Slider("Steepest slope", c.maxSlope, 0.0f, 89.0f, "%.0f deg");
                     PropertyGrid::End();
                 }
                 if (ctx.scene && !GameSystems::LookPivot(*ctx.scene, e).IsValid())
@@ -94,8 +98,8 @@ namespace DXEngine
                     changed |= PropertyGrid::Vec3("Offset", a.offset, 0.02f, { 0.0f, 0.0f, 0.0f });
                     PropertyGrid::Float("Lag", a.lagSpeed, 0.1f, 0.0f, 1000.0f, "%.1f /s", "How fast the camera catches up (0: it does not trail)");
                     PropertyGrid::Float("Most lag", a.maxLag, 0.05f, 0.0f, 1000.0f, "%.2f m");
-                    PropertyGrid::Checkbox("Collide", a.collide, "Pull in where the ground is between the arm and the camera");
-                    PropertyGrid::Float("Margin", a.probeMargin, 0.01f, 0.0f, 10.0f, "%.2f m", "How far the camera keeps from the ground");
+                    PropertyGrid::Checkbox("Collide", a.collide, "Pull in where something solid is between the arm and the camera");
+                    PropertyGrid::Float("Margin", a.probeMargin, 0.01f, 0.0f, 10.0f, "%.2f m", "How far the camera keeps from what is solid");
                     PropertyGrid::End();
                 }
                 if (!ctx.scene) return;

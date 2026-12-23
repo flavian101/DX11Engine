@@ -1,0 +1,68 @@
+#pragma once
+// ============================================================================
+// ScenePhysics: a scene's solid things as a PhysicsWorld, for as long as a game runs. The gameplay systems share one
+// (GameSystems::RegisterBuiltIn); a game's own systems may ask it too.
+//
+//     physics.Begin(scene);                       the game starts: terrains, Colliders
+//     every frame, after what moves things (Mover, Rotator) and before the characters:   physics.Update(scene);
+//     physics.End();
+//
+// Update notices by itself what was made, removed, changed or moved since the last frame. Characters stepped after it
+// ride along with what moved under their feet (PhysicsWorld::MoveTo).
+//
+// Skipped: Colliders at or under a character (it is its own capsule and must not run into itself).
+// ============================================================================
+#include "physics/ColliderShapes.h"
+#include "physics/PhysicsWorld.h"
+#include "scene/Scene.h"
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace DXEngine
+{
+    class ScenePhysics
+    {
+    public:
+        void Begin(Scene& scene);
+        void Update(Scene& scene);                          // (begins by itself when Begin was not called)
+        void End();
+        bool Running() const { return m_World != nullptr; }
+
+        // How many entities are solid, terrains included.
+        size_t SolidCount() const { return m_Solids.size() + m_Grounds.size(); }
+
+        // The nearest solid thing along a line, or for a sphere (see PhysicsWorld). Nothing is hit while it does not run.
+        bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
+        bool SweepSphere(const DirectX::XMFLOAT3& origin, float radius, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
+        // Whose surface was hit.
+        static Entity EntityOf(Scene& scene, const PhysicsHit& hit);
+
+        // One step of the character 'entity' is, from 'feet' (made there the first time; put there when it was moved by other means).
+        CharacterState MoveCharacter(Entity entity, const CharacterShape& shape, const DirectX::XMFLOAT3& feet, const CharacterMove& move, float deltaSeconds);
+
+    private:
+        struct Solid
+        {
+            PhysicsWorld::Body body = PhysicsWorld::kNone;
+            ColliderComponent collider;                      // what it was made from
+            std::shared_ptr<const MeshResource> mesh;
+            DirectX::XMFLOAT4X4 world, toBody;
+        };
+        struct Ground
+        {
+            std::vector<PhysicsWorld::Body> bodies;
+            std::shared_ptr<const Heightfield> heights;
+            uint64_t version = 0;
+            DirectX::XMFLOAT4X4 world, toBody;
+        };
+        struct Walker { PhysicsWorld::Character character; CharacterShape shape; DirectX::XMFLOAT3 feet; };
+
+        void Remove(const std::vector<PhysicsWorld::Body>& bodies);
+
+        std::unique_ptr<PhysicsWorld> m_World;
+        std::unordered_map<entt::entity, Solid> m_Solids;
+        std::unordered_map<entt::entity, Ground> m_Grounds;
+        std::unordered_map<entt::entity, Walker> m_Walkers;
+    };
+}

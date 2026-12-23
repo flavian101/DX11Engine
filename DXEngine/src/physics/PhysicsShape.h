@@ -1,0 +1,36 @@
+#pragma once
+// ============================================================================
+// PhysicsShape: what a body is made of, as the physics library keeps it. Making one can take a while (a hull, many triangles), using
+// it is free, and any number of bodies share one. Shapes are in the body's own space: a size or a mirroring is worked into the points
+// before the shape is made. Every function may be called from any thread and returns null when no shape can be made of what it got.
+//
+// Only the .cpp files of this folder include Jolt (JoltCommon.h); everyone else sees these names.
+// ============================================================================
+#include <DirectXMath.h>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace DXEngine
+{
+    class PhysicsShape;                                          // holds the library's shape (JoltCommon.h)
+    using PhysicsShapePtr = std::shared_ptr<const PhysicsShape>;
+
+    namespace PhysicsShapes
+    {
+        PhysicsShapePtr Box(const DirectX::XMFLOAT3& halfSize, const DirectX::XMFLOAT3& centre = {});
+        PhysicsShapePtr Sphere(float radius, const DirectX::XMFLOAT3& centre = {});
+        // Upright; 'height' from end to end (one no higher than it is wide is a sphere).
+        PhysicsShapePtr Capsule(float radius, float height, const DirectX::XMFLOAT3& centre = {});
+        // The tight wrapping of the points. Flat or too few points: null.
+        PhysicsShapePtr Hull(const std::vector<DirectX::XMFLOAT3>& points);
+        // Exactly these triangles, three corners each; only for what is not pushed about. The front of one is the side
+        // cross(b - a, c - a) points to.
+        PhysicsShapePtr Triangles(const std::vector<DirectX::XMFLOAT3>& corners);
+        // Ground: columns x rows heights, row by row (at [row * columns + column]), one every 'spacingX' metres along +X
+        // (columns) and 'spacingZ' along +Z (rows) from 'corner'. Its squares are split into triangles the way the terrain's drawn mesh is
+        // (MeshResource::CreateTerrainChunk), so what one stands on is what one sees.
+        PhysicsShapePtr Ground(const std::vector<float>& heights, uint32_t columns, uint32_t rows, float spacingX, float spacingZ,
+                               const DirectX::XMFLOAT3& corner);
+    }
+}

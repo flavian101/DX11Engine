@@ -1,0 +1,37 @@
+#pragma once
+#include <DirectXMath.h>
+#include <cstdint>
+
+namespace DXEngine
+{
+    enum class ColliderShape : uint8_t { Automatic, Box, Sphere, Capsule, Hull, Triangles };
+
+    // ------------------------------------------------------------------
+    // Collider: the entity is solid while the game runs. The player is stopped by it and stands on it; the camera of a spring arm stays in
+    // front of it. A Mover, a Rotator or a parent that moves it carries the player along (a lift, a door).
+    //
+    // Hull and Triangles are taken from the meshes of the entity and of everything under it (a model's pieces), except what has a
+    // Collider of its own. Automatic picks one of the two: a rock is a hull, everything else its exact triangles.
+    // Terrain is always solid and needs none; a character is its own capsule (CharacterControllerComponent).
+    // ------------------------------------------------------------------
+    struct ColliderComponent
+    {
+        ColliderShape shape = ColliderShape::Automatic;
+
+        // Box, sphere and capsule, in the entity's own space (its scale makes them larger or smaller):
+        DirectX::XMFLOAT3 offset{ 0.0f, 0.0f, 0.0f };    // the middle of the shape
+        DirectX::XMFLOAT3 size{ 1.0f, 1.0f, 1.0f };      // box: from side to side
+        float radius = 0.5f;                             // sphere and capsule
+        float height = 2.0f;                             // capsule: from end to end
+
+        float friction = 0.5f;                           // 0 = ice
+        float bounce = 0.0f;                             // 0 = none, 1 = all of it
+
+        bool operator==(const ColliderComponent& o) const
+        {
+            return shape == o.shape && offset.x == o.offset.x && offset.y == o.offset.y && offset.z == o.offset.z
+                && size.x == o.size.x && size.y == o.size.y && size.z == o.size.z
+                && radius == o.radius && height == o.height && friction == o.friction && bounce == o.bounce;
+        }
+    };
+}

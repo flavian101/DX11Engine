@@ -14,6 +14,7 @@ namespace DXEngine
         case ComponentCategory::Effects:   return "Effects";
         case ComponentCategory::Animation: return "Animation";
         case ComponentCategory::World:     return "World";
+        case ComponentCategory::Physics:   return "Physics";
         case ComponentCategory::Gameplay:  return "Gameplay";
         }
         return "";
@@ -34,6 +35,7 @@ namespace DXEngine
         editors.Add(MakeRockEditor());
         editors.Add(MakeScatterEditor());
         editors.Add(MakeCameraEditor());
+        editors.Add(MakeColliderEditor());
         for (auto& gameplay : MakeGameplayEditors()) editors.Add(std::move(gameplay));
         return editors;
     }

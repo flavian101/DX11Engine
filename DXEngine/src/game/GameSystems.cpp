@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "GameSystems.h"
 #include "scene/Scene.h"
-#include "scene/terrain/TerrainQuery.h"
+#include "physics/ScenePhysics.h"
 #include <algorithm>
 #include <cmath>
 
@@ -13,7 +13,7 @@ namespace DXEngine
 
         namespace
         {
-            constexpr float kGroundSnap = 0.5f;          // metres: walking down a slope keeps the feet on it instead of hopping
+            constexpr float kStepGlide = 14.0f;          // 1/s: how fast the entity catches up with its feet after a step
 
             class MoverSystem final : public IGameSystem
             {
@@ -71,29 +71,46 @@ namespace DXEngine
             class CharacterControllerSystem final : public IGameSystem
             {
             public:
-                explicit CharacterControllerSystem(PlayerInputSource input) : m_Input(std::move(input)) {}
+                CharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics) : m_Input(std::move(input)), m_Physics(std::move(physics)) {}
 
                 void OnUpdate(Scene& scene, float dt) override
                 {
                     const PlayerInput in = m_Input ? m_Input() : PlayerInput{};
                     std::vector<entt::entity> characters;
                     for (const entt::entity id : scene.Registry().view<CharacterControllerComponent, TransformComponent>()) characters.push_back(id);
-                    for (const entt::entity id : characters) StepCharacter(scene, scene.Wrap(id), in, dt);
+                    for (const entt::entity id : characters) StepCharacter(scene, *m_Physics, scene.Wrap(id), in, dt);
                 }
 
             private:
                 PlayerInputSource m_Input;
+                std::shared_ptr<ScenePhysics> m_Physics;
+            };
+
+            class PhysicsSystem final : public IGameSystem
+            {
+            public:
+                explicit PhysicsSystem(std::shared_ptr<ScenePhysics> physics) : m_Physics(std::move(physics)) {}
+                void OnStart(Scene& scene) override { m_Physics->Begin(scene); }
+                void OnUpdate(Scene& scene, float) override { m_Physics->Update(scene); }
+                void OnStop(Scene&) override { m_Physics->End(); }
+
+            private:
+                std::shared_ptr<ScenePhysics> m_Physics;
             };
 
             class SpringArmSystem final : public IGameSystem
             {
             public:
+                explicit SpringArmSystem(std::shared_ptr<ScenePhysics> physics) : m_Physics(std::move(physics)) {}
                 void OnUpdate(Scene& scene, float dt) override
                 {
                     std::vector<entt::entity> arms;
                     for (const entt::entity id : scene.Registry().view<SpringArmComponent, TransformComponent>()) arms.push_back(id);
-                    for (const entt::entity id : arms) StepSpringArm(scene, scene.Wrap(id), dt);
+                    for (const entt::entity id : arms) StepSpringArm(scene, *m_Physics, scene.Wrap(id), dt);
                 }
+
+            private:
+                std::shared_ptr<ScenePhysics> m_Physics;
             };
 
             // Puts the arm's camera at 'origin' + the arm's turn applied to the arm's offset and length, cut to 'fraction' of it, and
@@ -171,7 +188,7 @@ namespace DXEngine
             return true;
         }
 
-        void StepSpringArm(Scene& scene, Entity arm, float dt)
+        void StepSpringArm(Scene& scene, const ScenePhysics& physics, Entity arm, float dt)
         {
             SpringArmComponent* a = arm.TryGet<SpringArmComponent>();
             Entity camera = ArmCamera(scene, arm);
@@ -197,7 +214,7 @@ namespace DXEngine
             else
                 rt.origin = pivot;
 
-            // ---- collision: the ground between the arm and where the camera would be pulls it in at once; it eases back out
+            // ---- collision: something solid between the arm and where the camera would be pulls it in at once; it eases back out
             float allowed = reach;
             if (a->collide && reach > 1e-4f)
             {
@@ -207,35 +224,26 @@ namespace DXEngine
                     const XMVECTOR end = XMVector3Rotate(XMVectorSet(a->offset.x, a->offset.y, -(std::max)(a->length, 0.0f), 0.0f), turn);
                     XMFLOAT3 direction;
                     XMStoreFloat3(&direction, XMVector3Normalize(end));
-                    TerrainHit hit;
+                    // a ball as large as the margin, so the camera keeps its distance from what it passes as well
+                    PhysicsHit hit;
                     const float margin = (std::max)(a->probeMargin, 0.0f);
-                    if (TerrainQuery::Raycast(scene, rt.origin, direction, hit, reach + margin))
-                        allowed = std::clamp(hit.distance - margin, 0.0f, reach);
+                    if (physics.SweepSphere(rt.origin, margin, direction, reach, hit))
+                    {
+                        if (hit.distance > 1e-3f) allowed = hit.distance;
+                        else if (physics.Raycast(rt.origin, direction, reach + margin, hit)) allowed = std::clamp(hit.distance - margin, 0.0f, reach);   // the arm itself is that close
+                    }
                 }
             }
-            if (allowed < rt.length) rt.length = allowed;                                     // in: at once (never through the ground)
+            if (allowed < rt.length) rt.length = allowed;                                     // in: at once (never through a wall)
             else rt.length += (allowed - rt.length) * (1.0f - std::exp(-6.0f * dt));         // out: eased
 
-            XMFLOAT3 at = PlaceAt(scene, arm, camera, rt.origin, *a, rt.length);
-            // ---- and never under the ground (a ray along the slope can miss it)
-            if (a->collide)
-            {
-                float ground = 0.0f;
-                const float margin = (std::max)(a->probeMargin, 0.0f);
-                if (TerrainQuery::HeightAt(scene, at.x, at.z, ground) && at.y < ground + margin)
-                {
-                    TransformComponent& ct = camera.Get<TransformComponent>();
-                    XMVECTOR det;
-                    const XMMATRIX toArm = XMMatrixInverse(&det, armWorld);
-                    at.y = ground + margin;
-                    if (std::fabs(XMVectorGetX(det)) > 1e-12f) XMStoreFloat3(&ct.position, XMVector3TransformCoord(XMLoadFloat3(&at), toArm));
-                }
-            }
+            PlaceAt(scene, arm, camera, rt.origin, *a, rt.length);
         }
 
-        std::unique_ptr<IGameSystem> MakeSpringArmSystem() { return std::make_unique<SpringArmSystem>(); }
+        std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<PhysicsSystem>(std::move(physics)); }
+        std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<SpringArmSystem>(std::move(physics)); }
 
-        void StepCharacter(Scene& scene, Entity character, const PlayerInput& in, float dt)
+        void StepCharacter(Scene& scene, ScenePhysics& physics, Entity character, const PlayerInput& in, float dt)
         {
             CharacterControllerComponent* c = character.TryGet<CharacterControllerComponent>();
             TransformComponent* t = character.TryGet<TransformComponent>();
@@ -257,7 +265,7 @@ namespace DXEngine
                     rt.pitch = std::atan2(-f.y, std::sqrt(f.x * f.x + f.z * f.z));
                 }
                 rt.verticalSpeed = 0.0f;
-                rt.startHeight = t->position.y;
+                rt.stepLag = 0.0f;
                 rt.grounded = false;
             }
 
@@ -270,54 +278,43 @@ namespace DXEngine
             if (eyes.IsValid())
                 XMStoreFloat4(&eyes.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(rt.pitch, 0.0f, 0.0f));
 
-            // ---- walk: along the ground, in the direction the body faces
+            // ---- walk, jump and fall: physics says where that leads
             float mx = std::clamp(in.moveX, -1.0f, 1.0f), mz = std::clamp(in.moveZ, -1.0f, 1.0f);
             const float amount = std::sqrt(mx * mx + mz * mz);
             if (amount > 1.0f) { mx /= amount; mz /= amount; }          // diagonals are not faster
-            const float speed = (in.run ? c->runSpeed : c->walkSpeed) * dt;
+            const float speed = in.run ? c->runSpeed : c->walkSpeed;
             const float s = std::sin(rt.yaw), co = std::cos(rt.yaw);
             // forward = (sin yaw, 0, cos yaw); right = up x forward = (cos yaw, 0, -sin yaw)
-            t->position.x += (s * mz + co * mx) * speed;
-            t->position.z += (co * mz - s * mx) * speed;
-
-            // ---- fall and jump
-            float ground = rt.startHeight;
-            TerrainQuery::HeightAt(scene, t->position.x, t->position.z, ground);    // (no terrain here: the floor it started on)
-            const bool wasGrounded = rt.grounded;
-            bool jumped = false;
-            if (rt.grounded && in.jump) { rt.verticalSpeed = (std::max)(c->jumpSpeed, 0.0f); rt.grounded = false; jumped = true; }
-            rt.verticalSpeed -= (std::max)(c->gravity, 0.0f) * dt;
-            t->position.y += rt.verticalSpeed * dt;
-
-            if (t->position.y <= ground)
-            {
-                t->position.y = ground;                 // landed (or walked into a rise): stand on it
-                rt.verticalSpeed = 0.0f;
-                rt.grounded = true;
-            }
-            else if (wasGrounded && !jumped && t->position.y - ground <= kGroundSnap)
-            {
-                t->position.y = ground;                 // walking downhill: stay on the slope
-                rt.verticalSpeed = 0.0f;
-                rt.grounded = true;
-            }
-            else
-                rt.grounded = false;
+            CharacterMove move;
+            move.walk = { (s * mz + co * mx) * speed, 0.0f, (co * mz - s * mx) * speed };
+            move.jumpSpeed = in.jump ? (std::max)(c->jumpSpeed, 0.0f) : 0.0f;
+            move.gravity = (std::max)(c->gravity, 0.0f);
+            const XMFLOAT3 feet{ t->position.x, t->position.y + rt.stepLag, t->position.z };
+            const CharacterState now = physics.MoveCharacter(character, { c->radius, c->height, c->stepHeight, c->maxSlope }, feet, move, dt);
+            rt.verticalSpeed = now.verticalSpeed;
+            rt.grounded = now.grounded;
+            // a step puts the feet up at once; what one sees glides after them
+            const float most = (std::max)(c->stepHeight, 0.0f);
+            rt.stepLag = std::clamp((rt.stepLag + now.stepped) * std::exp(-kStepGlide * dt), -most, most);
+            if (std::fabs(rt.stepLag) < 1e-4f) rt.stepLag = 0.0f;
+            t->position = { now.feet.x, now.feet.y - rt.stepLag, now.feet.z };
         }
 
         std::unique_ptr<IGameSystem> MakeMoverSystem() { return std::make_unique<MoverSystem>(); }
         std::unique_ptr<IGameSystem> MakeRotatorSystem() { return std::make_unique<RotatorSystem>(); }
-        std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input)
+        std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics)
         {
-            return std::make_unique<CharacterControllerSystem>(std::move(input));
+            return std::make_unique<CharacterControllerSystem>(std::move(input), std::move(physics));
         }
 
         void RegisterBuiltIn(GameRuntime& runtime, PlayerInputSource input)
         {
+            const auto physics = std::make_shared<ScenePhysics>();
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
-            runtime.Add(MakeCharacterControllerSystem(std::move(input)));
-            runtime.Add(MakeSpringArmSystem());             // after the character: the arm follows where it went this frame
+            runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
+            runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
+            runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
         }
     }
 }

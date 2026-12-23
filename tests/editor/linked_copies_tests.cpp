@@ -1,6 +1,7 @@
 // Linked copies (Shift+D; scene/LinkedCopies.h, SceneEditing::DuplicateLinked): one object in several places. They share the mesh, the
 // materials (overrides too), the rock and the other components; each keeps its transform, name and editor marks. No GPU.
 #include "editor/SceneEditing.h"
+#include "physics/ColliderComponent.h"
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
 #include "scene/Scene.h"
@@ -96,6 +97,7 @@ static void TestSyncCarriesTheSharedParts()
     a.Get<MeshRendererComponent>().castsShadows = false;
     a.Get<MeshRendererComponent>().visible = false;                                  // shown or not: each its own
     a.Add<LightComponent>().intensity = 7.0f;
+    a.Add<ColliderComponent>().shape = ColliderShape::Hull;
     a.Get<TransformComponent>().position = { -3, 0, 0 };
 
     CHECK(LinkedCopies::Sync(scene, a) == 1);
@@ -103,6 +105,7 @@ static void TestSyncCarriesTheSharedParts()
     CHECK(!b.Get<MeshRendererComponent>().castsShadows);
     CHECK(b.Get<MeshRendererComponent>().visible);
     CHECK(b.Has<LightComponent>() && b.Get<LightComponent>().intensity == 7.0f);
+    CHECK(b.Has<ColliderComponent>() && b.Get<ColliderComponent>().shape == ColliderShape::Hull);
     CHECK(b.Get<TransformComponent>().position.x == 5.0f);                            // its own place ...
     CHECK(b.Get<NameComponent>().name == "B");                                        // ... name ...
     CHECK(EditorFlags::LockedHere(b) && !EditorFlags::LockedHere(a));                 // ... and marks

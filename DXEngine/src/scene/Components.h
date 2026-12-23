@@ -461,8 +461,8 @@ namespace DXEngine
 
     // ------------------------------------------------------------------
     // A spring arm (Unreal's USpringArmComponent): holds its first child with a camera 'length' metres behind it along its -Z,
-    // moved across and up by 'offset' (over the shoulder). While the game runs the arm pulls in where the ground is between it and
-    // the camera, and the camera may trail the arm ('lagSpeed'). On a child of a CharacterController at shoulder height the
+    // moved across and up by 'offset' (over the shoulder). While the game runs the arm pulls in where something solid (terrain, a
+    // Collider) is between it and the camera, and the camera may trail the arm ('lagSpeed'). On a child of a CharacterController at shoulder height the
     // controller tilts the arm instead of a camera: a third-person view (SceneFactory::CreateThirdPersonPlayer).
     // ------------------------------------------------------------------
     struct SpringArmRuntime
@@ -478,7 +478,7 @@ namespace DXEngine
         DirectX::XMFLOAT3 offset{ 0.5f, 0.3f, 0.0f };   // across (x) and up (y) from the arm's line: over the right shoulder
         float lagSpeed = 12.0f;            // how fast the camera catches up with the arm (1/s); 0 = it does not trail
         float maxLag = 2.0f;               // the farthest it may trail, metres
-        bool  collide = true;              // pull in where the ground is between the arm and the camera
+        bool  collide = true;              // pull in where something solid is between the arm and the camera
         float probeMargin = 0.3f;          // how far the camera stays from what it hits, metres
 
         SpringArmRuntime runtime;          // never saved
@@ -490,10 +490,11 @@ namespace DXEngine
     // duplicate or a scene put back after Play begins afresh.
     // ------------------------------------------------------------------
 
-    // A walking character: WASD moves it over the ground (TerrainQuery::HeightAt), the mouse turns it (yaw) and tilts its child
-    // camera (pitch), Space jumps, Shift runs, gravity pulls it down. Where there is no terrain under it, the height it started at
-    // is the floor. The entity is the character's feet and should be a root (it moves in its parent's space); give it a child with
-    // a CameraComponent at eye height to look through it (SceneFactory::CreatePlayer).
+    // A walking character: WASD moves it over whatever is solid (terrain, Colliders: physics/ScenePhysics.h), the mouse turns it (yaw)
+    // and tilts its child camera (pitch), Space jumps, Shift runs, gravity pulls it down. It is an upright capsule: walls and slopes too
+    // steep stop it, low steps do not. Where nothing solid is under it at any depth, the height it last stood at is the floor.
+    // The entity is the character's feet and should be a root (it moves in its parent's space); give it a child with a
+    // CameraComponent at eye height to look through it (SceneFactory::CreatePlayer).
     struct CharacterRuntime
     {
         bool  started = false;             // the system has read the facing from the transform
@@ -501,11 +502,11 @@ namespace DXEngine
         float pitch = 0.0f;                // radians, the child camera's tilt
         float verticalSpeed = 0.0f;        // metres a second, up positive
         bool  grounded = false;
-        float startHeight = 0.0f;          // where it stood when the game began: the floor where there is no terrain
+        float stepLag = 0.0f;              // metres: how far the entity is still behind its feet after a step (it glides up, it does not jump)
 
         CharacterRuntime() = default;
         CharacterRuntime(const CharacterRuntime&) {}
-        CharacterRuntime& operator=(const CharacterRuntime&) { started = false; yaw = pitch = verticalSpeed = startHeight = 0.0f; grounded = false; return *this; }
+        CharacterRuntime& operator=(const CharacterRuntime&) { started = false; yaw = pitch = verticalSpeed = stepLag = 0.0f; grounded = false; return *this; }
     };
 
     struct CharacterControllerComponent
@@ -516,6 +517,11 @@ namespace DXEngine
         float gravity = 18.0f;             // metres a second squared (more than 9.81 feels right for a game)
         float lookSensitivity = 0.15f;     // degrees per pixel of mouse movement
         float maxPitch = 85.0f;            // degrees, up and down
+        // the capsule (from the feet up, in metres whatever the entity's scale), and what it can walk on
+        float radius = 0.3f;               // metres
+        float height = 1.8f;               // metres
+        float stepHeight = 0.4f;           // metres: a step no higher is walked up
+        float maxSlope = 50.0f;            // degrees: steeper ground is slid down
 
         CharacterRuntime runtime;
     };
