@@ -124,6 +124,10 @@ namespace DXEngine
         // 'blend': Opaque (the default) replaces the target; AlphaBlend lays the pass over it (an outline over the finished picture).
         std::shared_ptr<RHI::IPipeline> GetFullscreenPipeline(const std::shared_ptr<ShaderProgram>& program, RHI::BlendMode blend = RHI::BlendMode::Opaque);
 
+        // Lines over the finished picture (LinesPass): no vertex buffer, laid over it by alpha, never writes depth. 'depthTested': only what is
+        // in front (LessEqual against the scene's depth).
+        std::shared_ptr<RHI::IPipeline> GetLinesPipeline(const std::shared_ptr<ShaderProgram>& program, bool depthTested);
+
         // The highlight mask (SelectionOutlinePass): the colour pass's vertex shader ('program', so a vertex lands on the same depth) with
         // the pixel shader 'mask', which only writes a constant. Never writes depth. 'depthTested': LessEqual against the scene's depth (what
         // is in front); otherwise no test (all of it, also behind other things). Culls like the material, never wireframe.

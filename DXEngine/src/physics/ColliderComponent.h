@@ -12,7 +12,7 @@ namespace DXEngine
     //
     // Hull and Triangles are taken from the meshes of the entity and of everything under it (a model's pieces), except what has a
     // Collider of its own. Automatic picks one of the two: a rock is a hull, everything else its exact triangles.
-    // Terrain is always solid and needs none; a character is its own capsule (CharacterControllerComponent).
+    // A terrain has a switch of its own instead (TerrainComponent::solid); a character is its own capsule (CharacterControllerComponent).
     // ------------------------------------------------------------------
     struct ColliderComponent
     {

@@ -227,6 +227,7 @@ namespace DXEngine
                         g.RangeIn(0, 0, g.Columns() - 1, g.Rows() - 1, lowest, highest);
                         PropertyGrid::Text("Heights", "%.1f m to %.1f m", lowest, highest);
                     }
+                    PropertyGrid::Checkbox("Solid", e.Get<TerrainComponent>().solid, "While the game runs, characters stand on it and cameras stop at it.\nIt costs nothing in a scene without either.");
                     PropertyGrid::End();
                 }
                 // the ground as it is now (not the draft) out to a picture

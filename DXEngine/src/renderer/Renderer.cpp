@@ -17,6 +17,7 @@
 #include "Passes/ShadowPass.h"
 #include "Passes/BloomPass.h"
 #include "Passes/TonemapPass.h"
+#include "Passes/LinesPass.h"
 #include "Passes/SelectionOutlinePass.h"
 #include "Systems/EnvironmentSystem.h"
 #include "Systems/InstanceSystem.h"
@@ -165,6 +166,7 @@ namespace DXEngine
         g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
         g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
+        g.graph.AddPass<LinesPass>("lines");             // after the tone mapping: an editor's lines over the finished picture (collision shapes)
         g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 
         if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
@@ -278,6 +280,7 @@ namespace DXEngine
         std::copy(view.GetClearColor(), view.GetClearColor() + 4, f.clearColor);
         f.highlights = &view.GetHighlights();
         f.outline = view.GetOutline();
+        f.lines = &view.GetLines();
         g.hiddenScratch.clear();
         g.hiddenScratch.insert(view.GetHidden().begin(), view.GetHidden().end());
         f.hidden = g.hiddenScratch.empty() ? nullptr : &g.hiddenScratch;

@@ -1482,6 +1482,26 @@ static void TestOlderTerrainLayersAreRead()
     CHECK(t2 && t2->layers == t->layers);
 }
 
+// A terrain is solid unless it says otherwise; only the exception is written.
+static void TestTerrainSolidSwitch()
+{
+    FakeBridge bridge;
+    const auto text = [](const char* extra)
+    {
+        return std::string(R"({ "format": "dxengine.scene", "version": 1, "entities": [ { "id": "00000000000000b2", "name": "ground", "terrain": { "source": "noise",
+          "columns": 33, "rows": 33, "spacing": 1, "amplitude": 0)") + extra + R"( }, "meshRenderer": { "terrainMesh": true } } ] })";
+    };
+    for (const bool solid : { true, false })
+    {
+        Scene scene, again;
+        CHECK(Load(text(solid ? "" : ", \"solid\": false").c_str(), scene, bridge).ok);
+        CHECK(scene.FindByUuid(Uuid{ 0xb2 }).Get<TerrainComponent>().solid == solid);
+        const auto saved = SceneSerializer::Save(scene, bridge);
+        CHECK(CountOf(saved.text, "\"solid\"") == (solid ? 0 : 1));
+        CHECK(Load(saved.text, again, bridge).ok && again.FindByUuid(Uuid{ 0xb2 }).Get<TerrainComponent>().solid == solid);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ camera and gameplay
 static void TestCameraAndGameplayRoundTrip()
 {
@@ -1626,6 +1646,7 @@ int main()
         { "sculpted terrain: store, revisions, file",     TestSculptedTerrainRoundTrips },
         { "painted terrain: layers, weights, material",   TestPaintedTerrainRoundTrips },
         { "terrain layers from an older scene",          TestOlderTerrainLayersAreRead },
+        { "terrain: solid, unless switched off",          TestTerrainSolidSwitch },
         { "camera and gameplay: saved and loaded back",  TestCameraAndGameplayRoundTrip },
         { "camera and gameplay: bad values are repaired", TestCameraAndGameplayLoadRepairs },
     };

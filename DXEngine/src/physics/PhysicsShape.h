@@ -32,5 +32,9 @@ namespace DXEngine
         // (MeshResource::CreateTerrainChunk), so what one stands on is what one sees.
         PhysicsShapePtr Ground(const std::vector<float>& heights, uint32_t columns, uint32_t rows, float spacingX, float spacingZ,
                                const DirectX::XMFLOAT3& corner);
+
+        // The shape to look at: the edges of what things really bump into, as pairs of points, without the ones that only divide a flat
+        // face. Of a very fine shape only the sharper edges, so that it can be drawn.
+        std::vector<DirectX::XMFLOAT3> Lines(const PhysicsShape& shape);
     }
 }

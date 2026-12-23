@@ -55,6 +55,15 @@ namespace DXEngine
         HighlightStyle style = HighlightStyle::Selected;
     };
 
+    // Lines in the world that a view draws over its finished picture (LinesPass): an editor's collision shapes. Pairs of points; one set
+    // drawn in many places is drawn in one go, so share it. The points must not change once they were handed over.
+    struct DrawnLines
+    {
+        std::shared_ptr<const std::vector<DirectX::XMFLOAT3>> points;
+        DirectX::XMFLOAT4X4 world;
+        DirectX::XMFLOAT4 colour{ 1.0f, 1.0f, 1.0f, 1.0f };      // display colour (sRGB, 0..1); much fainter where something is in front
+    };
+
     // How the outline looks. Colours are display colours (sRGB, 0..1), drawn over the finished picture.
     struct OutlineSettings
     {

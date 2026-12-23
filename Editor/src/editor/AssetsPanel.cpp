@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "editor/ColliderTools.h"
 #include "AssetsPanel.h"
 #include "AssetBrowserWidgets.h"
 #include "EditorContext.h"
@@ -315,6 +316,7 @@ namespace DXEngine
             return;
         }
         ctx.models.NoteInstance(path);
+        ColliderTools::Placed(ctx, root);
         ctx.selection.Set(root);
         ctx.revealSelection = true;
         m_Log.Info("Added " + model->name + " to the scene");

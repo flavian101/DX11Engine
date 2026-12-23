@@ -39,8 +39,8 @@ namespace DXEngine
                     if (!child.Has<ColliderComponent>()) Gather(scene, child, fromWorld, pieces);
             }
 
-            // all corners of the pieces' triangles, three by three; a mirrored piece's turned round so that their fronts stay fronts
-            std::vector<XMFLOAT3> Corners(const std::vector<Piece>& pieces)
+            // a mirrored piece's triangles are turned round, so that their fronts stay fronts
+            std::vector<XMFLOAT3> CornersOf(const std::vector<Piece>& pieces)
             {
                 std::vector<XMFLOAT3> corners;
                 for (const Piece& piece : pieces)
@@ -132,7 +132,7 @@ namespace DXEngine
             Put(key, collider.shape);
             if (collider.shape == ColliderShape::Hull || collider.shape == ColliderShape::Triangles)
             {
-                for (const Piece& piece : pieces) { Put(key, piece.mesh.get()); PutRounded(key, piece.to); }
+                for (const Piece& piece : pieces) { Put(key, piece.mesh.get()); Put(key, piece.mesh->GetDataVersion()); PutRounded(key, piece.to); }
                 return key;
             }
             Put(key, collider.offset); Put(key, collider.size); Put(key, collider.radius); Put(key, collider.height);
@@ -140,21 +140,31 @@ namespace DXEngine
             return key;
         }
 
-        PhysicsShapePtr Make(const Plan& plan)
+        std::vector<XMFLOAT3> Corners(const Plan& plan) { return CornersOf(plan.pieces); }
+
+        Sized SizedOf(const ColliderComponent& c, const XMFLOAT4X4& to)
+        {
+            const XMMATRIX toBody = XMLoadFloat4x4(&to);
+            const float sx = XMVectorGetX(XMVector3Length(toBody.r[0])), sy = XMVectorGetX(XMVector3Length(toBody.r[1])), sz = XMVectorGetX(XMVector3Length(toBody.r[2]));
+            Sized s;
+            XMStoreFloat3(&s.centre, XMVector3TransformCoord(XMLoadFloat3(&c.offset), toBody));
+            s.halfSize = { c.size.x * sx * 0.5f, c.size.y * sy * 0.5f, c.size.z * sz * 0.5f };
+            s.radius = c.radius * (c.shape == ColliderShape::Sphere ? std::max({ sx, sy, sz }) : std::max(sx, sz));
+            s.height = c.height * sy;
+            return s;
+        }
+
+        PhysicsShapePtr Make(const Plan& plan, const std::vector<XMFLOAT3>& corners)
         {
             const ColliderComponent& c = plan.collider;
-            const XMMATRIX toBody = XMLoadFloat4x4(&plan.toBody);
-            XMFLOAT3 centre;
-            XMStoreFloat3(&centre, XMVector3TransformCoord(XMLoadFloat3(&c.offset), toBody));
-            const float sx = XMVectorGetX(XMVector3Length(toBody.r[0])), sy = XMVectorGetX(XMVector3Length(toBody.r[1])), sz = XMVectorGetX(XMVector3Length(toBody.r[2]));
+            const Sized sized = SizedOf(c, plan.toBody);
             switch (c.shape)
             {
-            case ColliderShape::Box:     return PhysicsShapes::Box({ c.size.x * sx * 0.5f, c.size.y * sy * 0.5f, c.size.z * sz * 0.5f }, centre);
-            case ColliderShape::Sphere:  return PhysicsShapes::Sphere(c.radius * std::max({ sx, sy, sz }), centre);
-            case ColliderShape::Capsule: return PhysicsShapes::Capsule(c.radius * std::max(sx, sz), c.height * sy, centre);
+            case ColliderShape::Box:     return PhysicsShapes::Box(sized.halfSize, sized.centre);
+            case ColliderShape::Sphere:  return PhysicsShapes::Sphere(sized.radius, sized.centre);
+            case ColliderShape::Capsule: return PhysicsShapes::Capsule(sized.radius, sized.height, sized.centre);
             default: break;
             }
-            const std::vector<XMFLOAT3> corners = Corners(plan.pieces);
             if (corners.empty()) return nullptr;
             if (c.shape == ColliderShape::Triangles) return PhysicsShapes::Triangles(corners);
             if (PhysicsShapePtr hull = PhysicsShapes::Hull(corners)) return hull;
@@ -167,7 +177,7 @@ namespace DXEngine
         bool Fit(Scene& scene, Entity entity, ColliderComponent& collider)
         {
             XMFLOAT3 lowest, highest;
-            if (!BoxAround(Corners(PiecesOf(scene, entity)), lowest, highest)) return false;
+            if (!BoxAround(CornersOf(PiecesOf(scene, entity)), lowest, highest)) return false;
             collider.offset = { (highest.x + lowest.x) * 0.5f, (highest.y + lowest.y) * 0.5f, (highest.z + lowest.z) * 0.5f };
             collider.size = { highest.x - lowest.x, highest.y - lowest.y, highest.z - lowest.z };
             collider.height = collider.size.y;

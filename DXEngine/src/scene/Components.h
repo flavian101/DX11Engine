@@ -384,6 +384,8 @@ namespace DXEngine
         std::string layerArraysKey;
         // The paint is what the rules gave, with nothing painted by hand since: replacing it loses nothing, so it follows the rules' sliders.
         bool paintFromRules = false;
+        // Characters stand on it and cameras are stopped by it while a game runs (physics/ScenePhysics.h); false: it is only looked at.
+        bool solid = true;
         // The biome preset the layers last came from (TerrainBiomes), empty for none. Editing a layer does not change it.
         std::string biome;
         // Biome blending (TerrainBlend.h): other biomes' layers, each set standing in for the own layers of the same numbers where the MIX

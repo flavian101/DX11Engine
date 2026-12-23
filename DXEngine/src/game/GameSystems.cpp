@@ -90,8 +90,9 @@ namespace DXEngine
             {
             public:
                 explicit PhysicsSystem(std::shared_ptr<ScenePhysics> physics) : m_Physics(std::move(physics)) {}
-                void OnStart(Scene& scene) override { m_Physics->Begin(scene); }
-                void OnUpdate(Scene& scene, float) override { m_Physics->Update(scene); }
+                // Only for a scene that has something to use it (now, or later in the game)
+                void OnStart(Scene& scene) override { if (ScenePhysics::Needed(scene)) m_Physics->Begin(scene); }
+                void OnUpdate(Scene& scene, float) override { if (m_Physics->Running() || ScenePhysics::Needed(scene)) m_Physics->Update(scene); }
                 void OnStop(Scene&) override { m_Physics->End(); }
 
             private:

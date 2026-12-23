@@ -1,6 +1,7 @@
 # Collision and physics: the plan
 
-Status: phase 1 is built (see [Phase 1 as built](#phase-1-as-built)). Phases 2 to 5 are still a plan.
+Status: phases 1 and 2 are built (see [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built)). Phases 3 to 5 are still
+a plan.
 
 ## What it is for
 
@@ -19,6 +20,12 @@ around it: our components, the shapes, and the editor.
 
 ## The design
 
+### A scene asks for physics
+
+This is an engine for any game, and many scenes need no physics. So nothing gets it by itself: placing an object adds no Collider, and Play makes
+no physics world until the scene has something that uses one (a Collider, a character, or a spring arm that stops at things). A scene without
+any pays nothing.
+
 ### Jolt stays behind one door
 
 `DXEngine/src/physics/` holds a `PhysicsWorld` class with an interface of our own: make a body, move it, step, cast a ray or a shape,
@@ -33,13 +40,14 @@ move a character. Only its `.cpp` files include Jolt. Components, scene files an
 
 A Collider without a Rigid body never moves by itself. If a Mover, a Rotator or a parent moves it, it carries and pushes others (a lift, a door).
 
-A terrain is always solid and needs no component. The player's capsule (height, width, step height, steepest slope) is part of the
+A terrain has a **Solid** switch instead of a component. It is on, because ground is nearly always for standing on, and it costs nothing in a scene
+where nobody does. The player's capsule (height, width, step height, steepest slope) is part of the
 Character controller, because a character is moved by its own rules and not by forces.
 
-### Placing something makes it solid
+### Colliders for many things at once
 
-A model, rock or basic shape gets an *Automatic* Collider when it is placed, visible in the Inspector and removable. Scenes saved before this
-stay as they are; **Tools > Add Colliders** adds them to the selection or the whole scene, in one undo step.
+**Tools > Colliders** adds them to the selection or the whole scene, or takes them away, in one undo step. **Add when placing** (off at first, the
+editor remembers it) gives every model, rock and basic shape one as it is placed.
 
 *Automatic* means: a rock gets a hull, a box or sphere gets itself, a model that never moves gets its exact triangles (taken from a coarser level
 of detail when it is heavy), and one with a Rigid body gets a hull, because Jolt's triangle shapes are meant for things that stay put.
@@ -98,8 +106,10 @@ Each is finished, tested and committed before the next one starts.
    triangles, the character on Jolt, and the spring arm. The Collider's Inspector.
    *Done when:* the player climbs a staircase of stones, is stopped by a wall, slides along it, and walks into a cave through a terrain hole.
    **Done.**
-2. **Shapes you can see.** View > Collision, dragging sizes, *Automatic* when placing, Tools > Add Colliders, shapes made on workers and kept.
-   *Done when:* Play is no more than 0.1 s slower the second time in your ship scene.
+2. **Shapes you can see.** View > Collision, dragging sizes, Tools > Colliders, shapes made on workers and kept. Physics only where a scene asks
+   for it.
+   *Done when:* Play is no more than 0.1 s slower the second time in a scene with a heavy model.
+   **Done.**
 3. **Scatter collision.** The item setting, bodies near the player. `samples/Forest` gets solid trees.
    *Done when:* the player cannot walk through a pine, and frame time in the forest rises by less than 0.5 ms in Release.
 4. **Triggers.** The component, "entered" and "left" for game systems, and a first use: a door (Mover) that opens when someone comes near.
@@ -127,10 +137,32 @@ What differs from the plan, or was not in it:
 - **One step of the game is 0.1 s at most** (`GameRuntime::kLongestStep`). After a hitch the game goes on where it was instead of leaping.
 - **After a step up, the view glides** instead of jumping by the height of the step.
 - **The spring arm sweeps a ball** as large as its margin, so the camera also keeps its distance from what it passes.
-- Objects in existing scenes need a Collider added by hand until phase 2.
 
 Measured in Release: a 1025 x 1025 terrain and 500 rocks take about 30 ms at Play and 0.05 ms a frame while nothing moves; one move of the player takes
 0.005 ms (0.007 ms in Debug, where Jolt is built optimised as well). The ground is at most 0.0008 m from the drawn triangles. So AVX stays off.
+
+## Phase 2 as built
+
+| File | What it does |
+|---|---|
+| `physics/ShapeCache` | Keeps the shapes made of meshes, and their lines, between plays. Makes them on workers |
+| `renderer/Passes/LinesPass` | Lines in the world over a view's picture, for anything that wants them (`RenderView::SetLines`) |
+| `editor/CollisionView` | From what is solid in a scene to those lines |
+| `editor/ColliderHandles` | "Edit shape": dots on a box, sphere or capsule to drag |
+| `editor/ColliderTools` | Tools > Colliders, and "Add when placing" |
+
+- **The lines are the shape things really bump into**, taken from Jolt and not from the drawn model. Green stands still, blue moves. Behind
+  something they are faint. Edges that only divide a flat face are left out; of a very fine shape only the sharper edges are drawn.
+- **View > Collision stays on during Play** when it was on before. A selected Collider shows its shape whether it is on or not.
+- **A terrain is not drawn**: it is solid exactly as it looks.
+- **One Collider per object, not per piece.** A model is known by its meshes coming from one file. An empty that holds several objects is looked into,
+  and a piece that a Mover or a Rotator turns gets its own. Animated models get a capsule round them, because their triangles stay as they were
+  modelled while the picture moves.
+- **A shape is forgotten** when its mesh is gone or was changed.
+- Triggers (yellow) come with phase 4.
+
+Measured in Release: Play with a model of 405 600 triangles in 24 pieces takes 377 ms the first time and 0.4 ms the second. Showing 1000 Colliders
+costs 0.9 ms a frame on the processor; not showing them costs nothing.
 
 ## Building Jolt
 

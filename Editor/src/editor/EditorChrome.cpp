@@ -130,6 +130,9 @@ namespace DXEngine
                     ImGui::SetNextItemWidth(120.0f * scale);
                     ImGui::SliderFloat("Outline width", &ctx.outline.width, 1.0f, 6.0f, "%.1f px");
                     ImGui::Checkbox("Bounding boxes", &ctx.showBounds);
+                    ImGui::Checkbox("Collision", &ctx.showCollision);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("What is solid while the game runs. Green: stands still, blue: moves.\nA terrain is not drawn: it is solid as it looks (its Solid switch is in the Inspector).");
                     ImGui::Separator();
                     ImGui::TextDisabled("Icons");
                     ImGui::Checkbox("Lights", &ctx.icons.lights);

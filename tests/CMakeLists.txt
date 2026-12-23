@@ -136,6 +136,7 @@ dx_add_test(core/job_system_tests)              # the worker pool: every index o
 
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select
 dx_add_test(editor/placement_tests EDITOR)    # putting things down on things: drop to ground, moving on surfaces, onto a corner
+dx_add_test(editor/collider_tools_tests EDITOR) # Colliders in the editor: the drag handles' sums, what the collision view draws, many at once
 dx_add_test(editor/measure_tests EDITOR)      # measuring: on the surface of dense and animated models, snapping to what is seen, many measurements at once
 dx_add_test(editor/scatter_surfaces_tests EDITOR) # terrains copied, joined, deleted, their layers moved: the Scatters over them follow
 dx_add_test(editor/linked_copies_tests EDITOR) # Shift+D: linked copies share mesh, materials, rock; Sync, Unlink, saved and loaded
@@ -155,6 +156,7 @@ dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real
 dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the GPU profiler end to end
 dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows in the rendered picture
 dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
+dx_add_test(renderer/lines_tests GPU)                   # lines over the picture (collision shapes): in front, faint behind, whole on a surface
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])

@@ -496,7 +496,9 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * Input actions (named, rebindable) instead of polling keys in layers; `Esc` stops play mode, it does not quit.
 * A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
 * Physics: Jolt, in five phases ([PHYSICS_PLAN.md](PHYSICS_PLAN.md)). Phase 1 is done: terrain (holes included) and Colliders are solid, the player and the
-  spring arm use them. Tests: `physics_world_tests`, `scene_physics_tests` (a staircase of stones, a cave, lifts at 20 to 3000 frames a second). Audio is decided only when a game needs it.
+  spring arm use them. Tests: `physics_world_tests`, `scene_physics_tests` (a staircase of stones, a cave, lifts at 20 to 3000 frames a second). Phase 2 is done:
+  physics only where a scene uses it, View > Collision, sizes dragged in the viewport, Tools > Colliders, shapes kept between plays (`collider_tools_tests`,
+  `lines_tests`). Audio is decided only when a game needs it.
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree

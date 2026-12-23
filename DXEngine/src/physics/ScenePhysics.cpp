@@ -3,6 +3,7 @@
 #include "core/JobSystem.h"
 #include "core/Log.h"
 #include "resources/mesh/Mesh.h"
+#include "physics/ShapeCache.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/Heightfield.h"
 #include <chrono>
@@ -39,15 +40,18 @@ namespace DXEngine
             return apart <= largest * 1e-3f;
         }
 
-        // One shape to make, and the bodies that will have it
-        struct Work
-        {
-            ColliderShapes::Plan plan;
-            std::shared_ptr<const Heightfield> ground;       // a tile of this instead
-            uint32_t tileX = 0, tileZ = 0;
-            PhysicsShapePtr shape;
-        };
-        struct Planned { size_t work; entt::entity owner; bool ground; ColliderShapes::Pose pose; float friction, bounce; };
+        // A body to add: its shape is that of the Collider planned, or of the tile of ground, with this number
+        struct Planned { size_t number; entt::entity owner; bool ground; ColliderShapes::Pose pose; float friction, bounce; };
+        struct Tile { std::shared_ptr<const Heightfield> ground; uint32_t x, z; XMFLOAT4X4 toBody; PhysicsShapePtr shape; };
+    }
+
+    bool ScenePhysics::Needed(const Scene& scene)
+    {
+        const entt::registry& registry = scene.Registry();
+        if (!registry.view<const ColliderComponent>().empty() || !registry.view<const CharacterControllerComponent>().empty()) return true;
+        for (const auto [id, arm] : registry.view<const SpringArmComponent>().each())
+            if (arm.collide) return true;
+        return false;
     }
 
     void ScenePhysics::Begin(Scene& scene)
@@ -97,8 +101,8 @@ namespace DXEngine
             return true;
         });
 
-        std::vector<Work> work;
-        std::unordered_map<std::string, size_t> known;           // Plan::Key -> its place in 'work'
+        std::vector<ColliderShapes::Plan> plans;
+        std::vector<Tile> tiles;
         std::vector<Planned> planned;
 
         // ---- Colliders: new or changed ones are planned, moved ones moved
@@ -128,10 +132,8 @@ namespace DXEngine
             if (ColliderShapes::PoseOf(t.world, pose))
             {
                 solid.toBody = pose.toBody;
-                ColliderShapes::Plan plan = ColliderShapes::PlanFor(scene, e, collider, pose);
-                const auto [place, fresh] = known.try_emplace(plan.Key(), work.size());
-                if (fresh) work.push_back({ std::move(plan) });
-                planned.push_back({ place->second, id, false, pose, collider.friction, collider.bounce });
+                planned.push_back({ plans.size(), id, false, pose, collider.friction, collider.bounce });
+                plans.push_back(ColliderShapes::PlanFor(scene, e, collider, pose));
             }
             m_Solids.emplace(id, std::move(solid));              // (also one no shape can be made of: it is not tried again every frame)
         }
@@ -141,7 +143,7 @@ namespace DXEngine
         {
             const auto found = m_Grounds.find(id);
             ColliderShapes::Pose pose;
-            const bool stands = terrain.heightfield && ColliderShapes::PoseOf(t.world, pose);
+            const bool stands = terrain.solid && terrain.heightfield && ColliderShapes::PoseOf(t.world, pose);
             if (found != m_Grounds.end())
             {
                 Ground& ground = found->second;
@@ -162,11 +164,8 @@ namespace DXEngine
             for (uint32_t z = 0; z * Heightfield::kTile + 1 < terrain.heightfield->Rows(); ++z)
                 for (uint32_t x = 0; x * Heightfield::kTile + 1 < terrain.heightfield->Columns(); ++x)
                 {
-                    Work tile;
-                    tile.plan.toBody = pose.toBody;
-                    tile.ground = terrain.heightfield; tile.tileX = x; tile.tileZ = z;
-                    planned.push_back({ work.size(), id, true, pose, 0.8f, 0.0f });
-                    work.push_back(std::move(tile));
+                    planned.push_back({ tiles.size(), id, true, pose, 0.8f, 0.0f });
+                    tiles.push_back({ terrain.heightfield, x, z, pose.toBody });
                 }
             m_Grounds.emplace(id, std::move(ground));
         }
@@ -174,15 +173,13 @@ namespace DXEngine
 
         // ---- the slow part side by side, then all the bodies at once
         const auto start = std::chrono::steady_clock::now();
-        JobSystem::Get().ParallelFor(work.size(), [&](size_t i)
-        {
-            Work& w = work[i];
-            w.shape = w.ground ? ColliderShapes::GroundTile(*w.ground, w.tileX, w.tileZ, w.plan.toBody) : ColliderShapes::Make(w.plan);
-        });
+        size_t newShapes = 0;
+        const std::vector<PhysicsShapePtr> shapes = ShapeCache::Get().Make(plans, &newShapes);
+        JobSystem::Get().ParallelFor(tiles.size(), [&](size_t i) { tiles[i].shape = ColliderShapes::GroundTile(*tiles[i].ground, tiles[i].x, tiles[i].z, tiles[i].toBody); });
         std::vector<PhysicsWorld::BodyDesc> bodies;
         bodies.reserve(planned.size());
         for (const Planned& p : planned)
-            bodies.push_back({ work[p.work].shape, p.pose.position, p.pose.rotation, p.friction, p.bounce, static_cast<uint64_t>(entt::to_integral(p.owner)) });
+            bodies.push_back({ p.ground ? tiles[p.number].shape : shapes[p.number], p.pose.position, p.pose.rotation, p.friction, p.bounce, static_cast<uint64_t>(entt::to_integral(p.owner)) });
         const std::vector<PhysicsWorld::Body> made = m_World->AddMany(bodies);
         size_t solids = 0;
         for (size_t i = 0; i < planned.size(); ++i)
@@ -197,7 +194,7 @@ namespace DXEngine
         m_World->OptimizeAfterAdding();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         Log::Info("Physics", std::to_string(solids) + " solid things and " + std::to_string(planned.size() - solids) + " pieces of ground, "
-                                 + std::to_string(work.size()) + " shapes, in " + std::to_string(ms) + " ms");
+                                 + std::to_string(newShapes) + " new shapes, in " + std::to_string(ms) + " ms");
     }
 
     bool ScenePhysics::Raycast(const XMFLOAT3& origin, const XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const

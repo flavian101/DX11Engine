@@ -299,6 +299,23 @@ namespace DXEngine {
     };
     static_assert(sizeof(HighlightMaskConstants) == 16, "HighlightMaskConstants must match cbuffer MaskData");
 
+    // Constant buffer b6 (CB_Post_Process) while LinesPass draws. MIRRORED by cbuffer LinesData in Lines.vs.hlsl.
+    struct LinesConstants
+    {
+        uint32_t firstInstance;
+        float alpha;               // times the colour's own
+        float padding[2];
+    };
+    static_assert(sizeof(LinesConstants) == 16, "LinesConstants must match cbuffer LinesData");
+
+    // One element of SRV_LineInstances. MIRRORED by struct LineInstance in Lines.vs.hlsl (the world matrix as rows, like InstanceData).
+    struct LineInstance
+    {
+        DirectX::XMFLOAT4X4 world;
+        DirectX::XMFLOAT4 colour;
+    };
+    static_assert(sizeof(LineInstance) == 80, "LineInstance must match the HLSL struct");
+
     // Constant buffer b6 (CB_Post_Process) while SelectionOutlinePass draws the outline. MIRRORED by cbuffer OutlineData in
     // SelectionOutline.ps.hlsl. Colours are display colours, alpha = how strongly they are laid over the picture.
     struct OutlineConstants
@@ -392,6 +409,8 @@ namespace DXEngine {
         SRV_DisplaceLayers  = 49,   // Texture2DArray<float4>     displaceLayers       the layer colour array, a = height (vertex stage)
         SRV_Bloom           = 50,   // Texture2D<float4>          bloom                BloomPass: the level read (and the finished glow, for TonemapPass)
         SRV_BloomDetail     = 51,   // Texture2D<float4>          bloomDetail          BloomPass, upsampling: the finer level the wider glow is mixed into
+        SRV_LinePoints      = 53,   // StructuredBuffer<float3>   LinePoints           LinesPass: the points of one set of lines, two by two (vertex stage)
+        SRV_LineInstances   = 54,   // StructuredBuffer<LineInstance> LineInstances    LinesPass: where each set stands, and its colour (vertex stage)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

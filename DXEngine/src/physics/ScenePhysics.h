@@ -10,7 +10,10 @@
 // Update notices by itself what was made, removed, changed or moved since the last frame. Characters stepped after it
 // ride along with what moved under their feet (PhysicsWorld::MoveTo).
 //
-// Skipped: Colliders at or under a character (it is its own capsule and must not run into itself).
+// It costs nothing where nothing needs it: Needed says whether a scene has anything that uses physics, and the built-in systems make no
+// world before it does (a terrain by itself does not count: with nobody to stand on it, it is only looked at).
+//
+// Skipped: terrains that are not 'solid', and Colliders at or under a character (it is its own capsule and must not run into itself).
 // ============================================================================
 #include "physics/ColliderShapes.h"
 #include "physics/PhysicsWorld.h"
@@ -24,6 +27,9 @@ namespace DXEngine
     class ScenePhysics
     {
     public:
+        // Something in the scene uses physics: a Collider, a character, or a spring arm that is stopped by things.
+        static bool Needed(const Scene& scene);
+
         void Begin(Scene& scene);
         void Update(Scene& scene);                          // (begins by itself when Begin was not called)
         void End();

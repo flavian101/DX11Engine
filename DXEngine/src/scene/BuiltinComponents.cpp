@@ -606,6 +606,7 @@ namespace DXEngine
             if (!terrain.layers.empty()) t.Set("layers", TerrainLayersToJson(terrain.layers, ctx));
             if (terrain.paintFromRules) t.Set("paintFromRules", true);
             if (terrain.heightBlend != TerrainComponent{}.heightBlend) t.Set("heightBlend", terrain.heightBlend);
+            if (!terrain.solid) t.Set("solid", false);
             if (!terrain.biome.empty()) t.Set("biome", terrain.biome);
             if (!terrain.blends.empty())
             {
@@ -630,6 +631,7 @@ namespace DXEngine
             if (j["terrain"]["layers"].IsArray()) t.layers = TerrainLayersFromJson(j["terrain"]["layers"], ctx);
             t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
             t.heightBlend = std::clamp(j["terrain"]["heightBlend"].AsFloat(t.heightBlend), 0.0f, 1.0f);
+            if (j["terrain"].Has("solid")) t.solid = j["terrain"]["solid"].AsBool();
             t.biome = j["terrain"]["biome"].AsString();
             if (j["terrain"]["blends"].IsArray())
             {

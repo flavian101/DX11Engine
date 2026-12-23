@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <unordered_map>
 
 namespace DXEngine
 {
@@ -151,6 +152,67 @@ namespace DXEngine
             const JPH::Quat back = JPH::Quat::sRotation(JPH::Vec3::sAxisY(), -0.5f * JPH::JPH_PI);
             const JPH::Vec3 origin(corner.x + static_cast<float>(columns - 1) * spacingX, corner.y, corner.z);
             return std::make_shared<const PhysicsShape>(new JPH::RotatedTranslatedShape(origin, back, grid.Get()));
+        }
+
+        std::vector<XMFLOAT3> Lines(const PhysicsShape& shape)
+        {
+            JPH::Shape::GetTrianglesContext walk;
+            shape.shape->GetTrianglesStart(walk, JPH::AABox::sBiggest(), shape.shape->GetCenterOfMass(), JPH::Quat::sIdentity(), JPH::Vec3::sOne());
+            constexpr int kAtOnce = 256;
+            static_assert(kAtOnce >= JPH::Shape::cGetTrianglesMinTrianglesRequested);
+            std::vector<JPH::Float3> batch(kAtOnce * 3);
+            struct Edge { uint32_t a, b; JPH::Vec3 normal; float flat; bool shared; };      // flat: 1 = divides a flat face, less = a bend
+            std::vector<XMFLOAT3> points;
+            std::unordered_map<uint64_t, uint32_t> known;                // a place -> its point
+            std::unordered_map<uint64_t, size_t> places;                 // two points -> their edge
+            std::vector<Edge> edges;
+            const JPH::AABox box = shape.shape->GetLocalBounds();
+            const float grain = std::max(box.GetSize().ReduceMax() * 2e-6f, 1e-6f);
+            const JPH::Vec3 lowest = box.mMin + shape.shape->GetCenterOfMass();
+            const auto point = [&](const JPH::Float3& p)
+            {
+                const auto part = [&](float v, float from) { return static_cast<uint64_t>(std::max(0.0f, std::round((v - from) / grain))) & 0x1FFFFF; };
+                const uint64_t place = part(p.x, lowest.GetX()) | part(p.y, lowest.GetY()) << 21 | part(p.z, lowest.GetZ()) << 42;
+                const auto [found, fresh] = known.try_emplace(place, static_cast<uint32_t>(points.size()));
+                if (fresh) points.push_back({ p.x, p.y, p.z });
+                return found->second;
+            };
+            for (int count; (count = shape.shape->GetTrianglesNext(walk, kAtOnce, batch.data())) > 0;)
+                for (int t = 0; t < count; ++t)
+                {
+                    const JPH::Float3* p = &batch[static_cast<size_t>(t) * 3];
+                    const JPH::Vec3 a(p[0]), b(p[1]), c(p[2]);
+                    const JPH::Vec3 normal = (b - a).Cross(c - a).NormalizedOr(JPH::Vec3::sZero());
+                    const uint32_t corner[3] = { point(p[0]), point(p[1]), point(p[2]) };
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const uint32_t from = std::min(corner[k], corner[(k + 1) % 3]), to = std::max(corner[k], corner[(k + 1) % 3]);
+                        if (from == to) continue;
+                        const auto [found, fresh] = places.try_emplace(static_cast<uint64_t>(from) << 32 | to, edges.size());
+                        if (fresh) { edges.push_back({ from, to, normal, -1.0f, false }); continue; }
+                        Edge& e = edges[found->second];
+                        e.flat = e.shared ? -1.0f : e.normal.Dot(normal);         // (a third triangle there: an edge after all)
+                        e.shared = true;
+                    }
+                }
+            constexpr size_t kMost = 6'000;                                    // more only paint the whole thing over
+            float limit = 0.0f;
+            size_t sharp = 0;
+            for (const float bend : { 0.9999f, 0.99f, 0.94f, 0.82f, 0.64f })   // 1, 8, 20, 35, 50 degrees
+            {
+                const size_t count = static_cast<size_t>(std::count_if(edges.begin(), edges.end(), [&](const Edge& e) { return e.flat <= bend; }));
+                if (sharp > 0 && count < kMost / 6) break;                     // (a smooth thing has no sharp edges to go by)
+                limit = bend;
+                sharp = count;
+                if (sharp <= kMost) break;
+            }
+            const size_t step = sharp / (kMost + 1) + 1;                       // still too many: one in so many
+            std::vector<XMFLOAT3> lines;
+            lines.reserve(sharp / step * 2 + 2);
+            size_t n = 0;
+            for (const Edge& e : edges)
+                if (e.flat <= limit && n++ % step == 0) { lines.push_back(points[e.a]); lines.push_back(points[e.b]); }
+            return lines;
         }
     }
 }

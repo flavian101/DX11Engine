@@ -236,7 +236,8 @@ namespace DXEngine
 
 	std::string ShaderCache::VertexShaderOfPostProgram(const std::string& pixelShaderFile)
 	{
-		// Both draw with no vertex buffer: the vertex shader builds its geometry from SV_VertexID (and SV_InstanceID).
+		// All draw with no vertex buffer: the vertex shader builds its geometry from SV_VertexID (and SV_InstanceID).
+		if (pixelShaderFile == kLinesPixelShader) return "Lines.vs.hlsl";
 		return pixelShaderFile == kParticlePixelShader ? "Particle.vs.hlsl" : "Fullscreen.vs.hlsl";
 	}
 

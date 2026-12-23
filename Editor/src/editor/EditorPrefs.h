@@ -23,6 +23,8 @@ namespace DXEngine
         float outlineWidth = 2.0f;     // viewport Show menu: the selection outline's width in pixels (1 .. 6)
         int   showIcons = 7;           // viewport Show menu: icons of lights (1), cameras (2), particle emitters (4)
         bool  cameraPreview = true;    // viewport Show menu: a selected camera's view in the corner
+        bool  showCollision = false;   // View > Collision
+        bool  solidWhenPlaced = false; // Tools > Colliders > Add when placing
     };
 
     EditorPrefs ParseEditorPrefs(const std::string& text);

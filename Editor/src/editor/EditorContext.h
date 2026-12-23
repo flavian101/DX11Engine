@@ -2,6 +2,7 @@
 #include "renderer/Core/RenderTypes.h"
 #include "ViewportIcons.h"
 #include "EditorSelection.h"
+#include "ColliderHandles.h"
 #include "MeasureTool.h"
 #include "ScatterHand.h"
 #include "GizmoTypes.h"
@@ -50,6 +51,9 @@ namespace DXEngine
         OutlineSettings outline;             // how the selection's outline looks (SelectionOutlinePass; colours, width)
         ViewportIconSettings icons;          // the icons of lights, cameras and emitters in the viewport (Show menu)
         bool            cameraPreview = true;    // a selected camera's view, inset in the viewport's corner (Show menu)
+        bool            showCollision = false;   // what is solid, as lines (View > Collision; CollisionView)
+        ColliderHandles colliderHandles;     // a Collider's size dragged in the viewport ("Edit shape" in its Inspector)
+        bool            solidWhenPlaced = false; // what is put into the scene gets a Collider (Tools > Colliders; ColliderTools)
         std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
 
         // for creating GPU meshes (the Create menu). Set by the editor every frame; null in tests.

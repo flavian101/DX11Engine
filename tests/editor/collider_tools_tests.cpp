@@ -1,0 +1,291 @@
+// Colliders in the editor, without a window: the sums behind the drag handles, what the collision view draws, and Colliders for many
+// things at once.
+#include "editor/ColliderHandles.h"
+#include "editor/ColliderTools.h"
+#include "editor/CollisionView.h"
+#include "editor/EditorContext.h"
+#include "editor/EditorPrefs.h"
+#include "physics/ColliderShapes.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
+#include "scene/SceneFactory.h"
+#include "scene/TransformSystem.h"
+#include "scene/rock/RockComponent.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <thread>
+
+using namespace DXEngine;
+using namespace DirectX;
+
+static int g_failed = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAILED line %d: %s\n", __LINE__, #c); ++g_failed; } } while (0)
+static bool Near(float a, float b, float e = 1e-3f) { return std::fabs(a - b) <= e; }
+static bool Near(const XMFLOAT3& a, const XMFLOAT3& b, float e = 1e-3f) { return Near(a.x, b.x, e) && Near(a.y, b.y, e) && Near(a.z, b.z, e); }
+static std::shared_ptr<Mesh> Cube() { return std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 1.0f)), nullptr); }
+
+static Entity Thing(Scene& scene, const char* name, const std::shared_ptr<Mesh>& mesh, Entity parent = {})
+{
+    Entity e = parent.IsValid() ? scene.CreateEntity(name, parent) : scene.CreateEntity(name);
+    if (mesh) e.Add<MeshRendererComponent>().mesh = mesh;
+    return e;
+}
+
+static void TestHandleSums()
+{
+    Scene scene;
+    Entity e = scene.CreateEntity("e");
+    TransformComponent& t = e.Get<TransformComponent>();
+    t.position = { 5, 1, -2 };
+    t.scale = { 2, 3, 0.5f };
+    t.SetEulerDegrees(20, 70, 10);
+    TransformSystem::Update(scene);
+    const XMFLOAT4X4 world = t.world;
+
+    ColliderComponent c;
+    c.shape = ColliderShape::Box;
+    c.size = { 1, 2, 4 };
+    c.offset = { 0.5f, -1, 0 };
+    const auto before = ColliderHandles::HandlesOf(c, world);
+    CHECK(before.size() == 6);
+    for (int i = 0; i < 6; ++i)
+    {
+        // the dot is on the face of the shape physics makes
+        ColliderShapes::Pose pose;
+        CHECK(ColliderShapes::PoseOf(world, pose));
+        const ColliderShapes::Sized s = ColliderShapes::SizedOf(c, pose.toBody);
+        const float sign = i % 2 == 0 ? 1.0f : -1.0f;
+        XMFLOAT3 local = s.centre, expected;
+        (&local.x)[i / 2] += sign * (&s.halfSize.x)[i / 2];
+        XMStoreFloat3(&expected, XMVectorAdd(XMVector3Rotate(XMLoadFloat3(&local), XMLoadFloat4(&pose.rotation)), XMLoadFloat3(&pose.position)));
+        CHECK(Near(before[i].at, expected));
+
+        // pulled: this face goes 0.7 m along, the opposite one stays, the others keep their size
+        const auto pulled = ColliderHandles::HandlesOf(ColliderHandles::Drag(c, world, i, 0.7f, false), world);
+        const int other = i ^ 1;
+        XMFLOAT3 moved;
+        XMStoreFloat3(&moved, XMVectorMultiplyAdd(XMLoadFloat3(&before[i].outward), XMVectorReplicate(0.7f), XMLoadFloat3(&before[i].at)));
+        CHECK(Near(pulled[i].at, moved) && Near(pulled[other].at, before[other].at));
+        // Alt: both, the middle stays
+        const ColliderComponent both = ColliderHandles::Drag(c, world, i, 0.7f, true);
+        CHECK(Near(both.offset, c.offset) && Near(ColliderHandles::HandlesOf(both, world)[i].at, moved));
+        // pushed through itself: a centimetre is left, and the opposite face has not moved
+        const auto thin = ColliderHandles::HandlesOf(ColliderHandles::Drag(c, world, i, -100.0f, false), world);
+        CHECK(Near(thin[other].at, before[other].at));
+        CHECK(Near(XMVectorGetX(XMVector3Length(XMVectorSubtract(XMLoadFloat3(&thin[i].at), XMLoadFloat3(&thin[other].at)))), 0.01f));
+        const auto untouched = ColliderHandles::HandlesOf(ColliderHandles::Drag(c, world, i, 0.0f, false), world);
+        CHECK(Near(untouched[i].at, before[i].at) && Near(untouched[other].at, before[other].at));
+    }
+
+    ColliderComponent ball;
+    ball.shape = ColliderShape::Sphere;
+    ball.radius = 0.5f;                                                            // 1.5 m: the largest side counts
+    const ColliderComponent bigger = ColliderHandles::Drag(ball, world, 4, 0.3f, false);
+    CHECK(Near(bigger.radius, 0.6f) && Near(bigger.offset, ball.offset));
+    CHECK(ColliderHandles::Drag(ball, world, 0, -9.0f, false).radius > 0.0f);
+
+    ColliderComponent pill;
+    pill.shape = ColliderShape::Capsule;
+    pill.radius = 0.25f; pill.height = 1.0f;                                       // 0.5 m and 3 m
+    CHECK(Near(ColliderHandles::Drag(pill, world, 2, 0.6f, false).height, 1.2f) && Near(ColliderHandles::Drag(pill, world, 2, 0.6f, false).offset.y, 0.1f));
+    CHECK(Near(ColliderHandles::Drag(pill, world, 2, -50.0f, false).height * 3.0f, 1.0f));      // no lower than it is wide
+    CHECK(Near(ColliderHandles::Drag(pill, world, 0, 0.1f, false).radius, 0.3f));
+    CHECK(Near(ColliderHandles::Drag(pill, world, 0, 2.0f, false).height * 3.0f, 5.0f));        // wider than high: it grows with it
+
+    float along = 0.0f;
+    CHECK(ColliderHandles::Along({ 0, 0, 0 }, { 1, 0, 0 }, { 3, 5, 0 }, { 0, -1, 0 }, along) && Near(along, 3.0f));
+    CHECK(ColliderHandles::Along({ 0, 0, 0 }, { 1, 0, 0 }, { 0, 5, 9 }, { 2, -1, 0 }, along) && Near(along, 10.0f));
+    CHECK(!ColliderHandles::Along({ 0, 0, 0 }, { 1, 0, 0 }, { -9, 0, 0 }, { 1, 0, 0 }, along));
+}
+
+static void TestWhatIsDrawn()
+{
+    Scene scene;
+    const std::shared_ptr<Mesh> cube = Cube();
+    EditorSelection selection;
+    CHECK(CollisionView::Collect(scene, selection, true).empty());
+    Entity box = Thing(scene, "box", cube);
+    box.Add<ColliderComponent>().shape = ColliderShape::Box;
+    box.Get<ColliderComponent>().size = { 2, 4, 6 };
+    box.Get<TransformComponent>().position = { 10, 0, 0 };
+    Entity ball = Thing(scene, "ball", cube);
+    ball.Add<ColliderComponent>().shape = ColliderShape::Sphere;
+    Entity lift = Thing(scene, "lift", nullptr);
+    lift.Add<MoverComponent>();
+    Entity plate = Thing(scene, "plate", cube, lift);
+    plate.Add<ColliderComponent>();                                                // exact: its lines come from a worker
+    Entity walker = scene.CreateEntity("walker");
+    walker.Add<CharacterControllerComponent>();
+    walker.Get<TransformComponent>().position = { 0, 3, 0 };
+    Entity body = Thing(scene, "body", cube, walker);
+    body.Add<ColliderComponent>();                                                 // a part of the character: not solid by itself
+    TransformSystem::Update(scene);
+
+    std::vector<DrawnLines> all;
+    const auto from = [&](Entity e)
+    {
+        selection.Set(e);
+        for (int i = 0; i < 500; ++i)
+        {
+            all = CollisionView::Collect(scene, selection, false);
+            if (!all.empty() || i > 100) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        XMVECTOR lo = XMVectorReplicate(1e9f), hi = XMVectorReplicate(-1e9f);
+        for (const DrawnLines& l : all)
+            for (const XMFLOAT3& p : *l.points)
+            {
+                const XMVECTOR w = XMVector3TransformCoord(XMLoadFloat3(&p), XMLoadFloat4x4(&l.world));
+                lo = XMVectorMin(lo, w); hi = XMVectorMax(hi, w);
+            }
+        std::pair<XMFLOAT3, XMFLOAT3> r;
+        XMStoreFloat3(&r.first, lo); XMStoreFloat3(&r.second, hi);
+        return r;
+    };
+    auto [lo, hi] = from(box);
+    CHECK(Near(lo, { 9, -2, -3 }) && Near(hi, { 11, 2, 3 }) && all.size() == 1 && all[0].points->size() == 24);
+    const XMFLOAT4 still = all[0].colour;
+    std::tie(lo, hi) = from(ball);
+    CHECK(Near(lo, { -0.5f, -0.5f, -0.5f }) && Near(hi, { 0.5f, 0.5f, 0.5f }));
+    std::tie(lo, hi) = from(plate);
+    CHECK(all.size() == 1 && Near(lo, { -0.5f, -0.5f, -0.5f }) && Near(hi, { 0.5f, 0.5f, 0.5f }));
+    CHECK(all[0].colour.z > still.z && all[0].colour.y < still.y);                 // carried by a Mover: blue
+    std::tie(lo, hi) = from(walker);
+    CHECK(Near(lo, { -0.3f, 3, -0.3f }) && Near(hi, { 0.3f, 4.8f, 0.3f }) && all[0].colour.z > still.z);
+    from(body);
+    CHECK(all.empty());
+    from(lift);
+    CHECK(all.empty());
+
+    // all of them, a hidden one left out
+    const size_t everything = CollisionView::Collect(scene, selection, true).size();
+    CHECK(everything == 1 + 2 + 1 + 3);
+    box.Add<EditorFlagsComponent>().hiddenInEditor = true;
+    CHECK(CollisionView::Collect(scene, selection, true).size() == everything - 1);
+    CHECK(CollisionView::Collect(scene, selection, true, true).size() == everything);      // (the game does not hide it)
+
+    // what it costs a frame
+    Scene large;
+    const std::shared_ptr<Mesh> stone = Cube();
+    for (int i = 0; i < 1000; ++i)
+    {
+        Entity e = Thing(large, "stone", stone);
+        e.Add<ColliderComponent>();
+        e.Get<TransformComponent>().position = { static_cast<float>(i), 0, 0 };
+    }
+    TransformSystem::Update(large);
+    size_t drawn = 0;
+    for (int i = 0; i < 500 && drawn < 1000; ++i)
+    {
+        drawn = CollisionView::Collect(large, selection, true).size();
+        if (drawn < 1000) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(drawn == 1000);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) CollisionView::Collect(large, selection, true);
+    std::printf("  1000 Colliders: %.2f ms a frame while they are shown\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 20);
+}
+
+static void TestManyAtOnce()
+{
+    Scene scene;
+    std::map<const Mesh*, std::string> models;
+    const auto piece = [&](const char* model) { auto m = Cube(); models[m.get()] = model; return m; };
+    const ColliderTools::ModelOf modelOf = [&](const Mesh& m) { const auto f = models.find(&m); return f == models.end() ? std::string() : f->second; };
+
+    Entity folder = scene.CreateEntity("folder");
+    Entity cube = Thing(scene, "cube", Cube(), folder);
+    Entity onCube = Thing(scene, "on the cube", Cube(), cube);
+    // a model: an empty root, nodes, several meshes
+    Entity ship = scene.CreateEntity("ship", folder);
+    Entity deck = scene.CreateEntity("deck", ship);
+    const auto plank = piece("ship.gltf");
+    Entity p1 = Thing(scene, "p1", plank, deck), p2 = Thing(scene, "p2", piece("ship.gltf"), deck), mast = Thing(scene, "mast", piece("ship.gltf"), ship);
+    // three copies of one model in an empty: three objects
+    Entity crates = scene.CreateEntity("crates");
+    const auto crate = piece("crate.gltf"), lid = piece("crate.gltf");
+    std::vector<Entity> copies;
+    for (int i = 0; i < 3; ++i)
+    {
+        copies.push_back(scene.CreateEntity("crate", crates));
+        Thing(scene, "side", crate, copies.back());
+        Thing(scene, "lid", lid, copies.back());
+    }
+    // a model with a piece that turns by itself: every piece its own
+    Entity mill = scene.CreateEntity("mill");
+    Entity tower = Thing(scene, "tower", piece("mill.gltf"), mill), sails = Thing(scene, "sails", piece("mill.gltf"), mill);
+    sails.Add<RotatorComponent>();
+    // animated
+    Entity dog = scene.CreateEntity("dog");
+    dog.Add<AnimatorComponent>();
+    Thing(scene, "skin", piece("dog.gltf"), dog).Get<TransformComponent>().scale = { 1, 3, 1 };
+    Entity rock = Thing(scene, "rock", Cube());
+    rock.Add<RockComponent>();
+    // left out
+    Entity done = Thing(scene, "solid already", Cube());
+    done.Add<ColliderComponent>().friction = 0.1f;
+    Thing(scene, "under it", Cube(), done);
+    Entity walker = scene.CreateEntity("walker");
+    walker.Add<CharacterControllerComponent>();
+    Entity clothes = Thing(scene, "clothes", Cube(), walker);
+    Entity water = Thing(scene, "water", Cube());
+    water.Add<WaterComponent>();
+    Entity lamp = scene.CreateEntity("lamp");
+    lamp.Add<LightComponent>();
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainSettings{}, nullptr);
+    Entity onGround = Thing(scene, "on the ground", Cube(), ground.IsValid() ? ground : folder);
+
+    std::vector<Entity> roots;
+    for (const entt::entity id : scene.Registry().view<TransformComponent>())
+        if (const Entity e = scene.Wrap(id); !scene.GetParent(e).IsValid()) roots.push_back(e);
+
+    // a selection first: a piece of something solid adds nothing, a child besides its parent counts once
+    CHECK(ColliderTools::Add(scene, { clothes, lamp, water, Entity() }, modelOf) == 0);
+    CHECK(ColliderTools::Without(scene, { folder, cube, ship }, modelOf) == std::vector<Entity>({ cube, ship }));
+
+    const std::vector<Entity> expected{ cube, ship, copies[0], copies[1], copies[2], tower, sails, dog, rock, onGround };
+    CHECK(ColliderTools::Add(scene, roots, modelOf) == expected.size());
+    for (const Entity& e : expected) CHECK(e.Has<ColliderComponent>());
+    CHECK(scene.Registry().view<ColliderComponent>().size() == expected.size() + 1 && done.Get<ColliderComponent>().friction == 0.1f);
+    CHECK(dog.Get<ColliderComponent>().shape == ColliderShape::Capsule && Near(dog.Get<ColliderComponent>().height, 3.0f));
+    CHECK(rock.Get<ColliderComponent>().shape == ColliderShape::Automatic);
+    CHECK(ColliderTools::Add(scene, roots, modelOf) == 0);                         // a second time: nothing left
+    CHECK(ColliderTools::Remove(scene, { folder }) == 2 && !ship.Has<ColliderComponent>() && rock.Has<ColliderComponent>());
+    CHECK(ColliderTools::Remove(scene, roots) == expected.size() - 2 + 1 && scene.Registry().view<ColliderComponent>().empty());
+
+    // placing: nothing by itself, only when it is switched on
+    EditorContext ctx;
+    ctx.scene = &scene;
+    ColliderTools::Placed(ctx, cube);
+    CHECK(!cube.Has<ColliderComponent>());
+    ctx.solidWhenPlaced = true;
+    ColliderTools::Placed(ctx, cube);
+    CHECK(cube.Has<ColliderComponent>() && !onCube.Has<ColliderComponent>());
+    (void)p1; (void)p2; (void)mast;
+
+    EditorPrefs prefs;
+    CHECK(!prefs.showCollision && !prefs.solidWhenPlaced);
+    prefs.showCollision = prefs.solidWhenPlaced = true;
+    const EditorPrefs read = ParseEditorPrefs(FormatEditorPrefs(prefs));
+    CHECK(read.showCollision && read.solidWhenPlaced);
+}
+
+int main()
+{
+    struct Test { const char* name; void (*fn)(); };
+    const Test tests[] = {
+        { "the sums of the drag handles",      TestHandleSums },
+        { "what the collision view draws",     TestWhatIsDrawn },
+        { "Colliders for many things at once", TestManyAtOnce },
+    };
+    for (const Test& t : tests)
+    {
+        const int before = g_failed;
+        t.fn();
+        std::printf("%s  %s\n", g_failed == before ? "ok   " : "FAIL ", t.name);
+    }
+    std::printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
+    return g_failed ? 1 : 0;
+}

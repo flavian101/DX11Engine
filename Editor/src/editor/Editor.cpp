@@ -1,4 +1,6 @@
 #include "dxpch.h"
+#include "editor/ColliderTools.h"
+#include "editor/CollisionView.h"
 #include "core/CpuProfiler.h"
 #include "Editor.h"
 #include "scene/WorldSystems.h"
@@ -48,6 +50,8 @@ namespace DXEngine
         brush.hardness = m_Prefs.brushFalloff;
         brush.Clamp();
         m_Ctx.showBounds = m_Prefs.showBounds;                         // the viewport's Show menu, as it was left
+        m_Ctx.showCollision = m_Prefs.showCollision;
+        m_Ctx.solidWhenPlaced = m_Prefs.solidWhenPlaced;
         m_Ctx.outline.width = m_Prefs.outlineWidth;
         m_Ctx.icons.lights = (m_Prefs.showIcons & 1) != 0;
         m_Ctx.icons.cameras = (m_Prefs.showIcons & 2) != 0;
@@ -667,6 +671,12 @@ namespace DXEngine
 
         { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
         LoadingBar::Draw();                             // work under way in the background (also while playing)
+        {
+            // what is solid, over the next picture: also while playing (a selection only counts in the editor)
+            DX_CPU_SCOPE("Collision shapes");
+            const bool wanted = m_Ctx.scene && (m_Ctx.showCollision || (m_Enabled && m_Ctx.selection.Has()));
+            Renderer::Get().GetMainView().SetLines(wanted ? CollisionView::Collect(*m_Ctx.scene, m_Ctx.selection, m_Ctx.showCollision, IsPlaying()) : std::vector<DrawnLines>{});
+        }
 
         // V-Sync is a renderer setting the panel changes directly: the saved choice is applied once, then the renderer
         // leads and a change is saved (also while playing, where the panel is hidden but a key may change it)
@@ -761,10 +771,13 @@ namespace DXEngine
         }
         const int icons = (m_Ctx.icons.lights ? 1 : 0) | (m_Ctx.icons.cameras ? 2 : 0) | (m_Ctx.icons.particles ? 4 : 0);
         if ((m_Ctx.showBounds != m_Prefs.showBounds || m_Ctx.outline.width != m_Prefs.outlineWidth || icons != m_Prefs.showIcons
+             || m_Ctx.showCollision != m_Prefs.showCollision || m_Ctx.solidWhenPlaced != m_Prefs.solidWhenPlaced
              || m_Ctx.cameraPreview != m_Prefs.cameraPreview) && !ImGui::IsAnyItemActive())
         {
             m_Prefs.showIcons = icons;
             m_Prefs.cameraPreview = m_Ctx.cameraPreview;
+            m_Prefs.showCollision = m_Ctx.showCollision;
+            m_Prefs.solidWhenPlaced = m_Ctx.solidWhenPlaced;
             m_Prefs.showBounds = m_Ctx.showBounds;                 // the viewport's Show menu, remembered once a drag has ended
             m_Prefs.outlineWidth = m_Ctx.outline.width;
             SaveEditorPrefs(m_Prefs);
@@ -937,6 +950,8 @@ namespace DXEngine
             ImGui::MenuItem(SceneBrowser::kWindowTitle, nullptr, &m_ShowScenes);
             ImGui::MenuItem(ConsolePanel::kWindowTitle, nullptr, &m_ShowConsole);
             ImGui::Separator();
+            ImGui::MenuItem("Collision", nullptr, &m_Ctx.showCollision);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("What is solid while the game runs, as lines (also during Play). Green: stands still, blue: moves");
             if (ImGui::BeginMenu("UI scale"))
             {
                 for (float s : EditorTheme::kScales)
@@ -968,6 +983,11 @@ namespace DXEngine
                 ImGui::EndMenu();
             }
             ImGui::Separator();
+            if (ImGui::BeginMenu("Colliders", scene != nullptr))
+            {
+                if (const std::string done = ColliderTools::DrawMenu(m_Ctx); !done.empty()) Notify(done);
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem("Stress test: 1000 point lights", nullptr, m_StressTest.IsValid(), scene != nullptr))
                 ToggleStressTest();
             ImGui::EndMenu();

@@ -2,6 +2,7 @@
 // lifts and doors moved by the gameplay systems, and scenes that change while the game runs.
 #include "game/GameSystems.h"
 #include "physics/ScenePhysics.h"
+#include "physics/ShapeCache.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <thread>
 
 using namespace DXEngine;
 using namespace DirectX;
@@ -393,8 +395,138 @@ static void TestManyAndShared()
     CHECK(physics.SolidCount() == 501);
     const std::vector<LogMessage> log = Log::Since(before);
     bool shared = false;
-    for (const LogMessage& m : log) shared |= m.text.find("258 shapes") != std::string::npos;       // 256 tiles, one hull in two sizes
+    for (const LogMessage& m : log) shared |= m.text.find(" 2 new shapes") != std::string::npos;       // one hull in two sizes
     CHECK(shared);
+}
+
+// Physics is something a scene asks for: with nothing to use it there is no world, and a terrain by itself does not ask.
+static void TestOnlyWhenNeeded()
+{
+    const auto playing = [](Scene& scene, const std::function<void(const ScenePhysics&)>& during)
+    {
+        const auto physics = std::make_shared<ScenePhysics>();
+        const std::unique_ptr<IGameSystem> system = GameSystems::MakePhysicsSystem(physics);
+        system->OnStart(scene);
+        system->OnUpdate(scene, kFrame);
+        during(*physics);
+        system->OnUpdate(scene, kFrame);
+        const bool running = physics->Running();
+        system->OnStop(scene);
+        CHECK(!physics->Running());
+        return running;
+    };
+    const auto nothing = [](const ScenePhysics&) {};
+    Scene plain;
+    Entity ground = Ground(plain);
+    Entity cube = Thing(plain, "cube", { 0, 2, 0 }, { 1, 1, 1 }, false);
+    CHECK(!ScenePhysics::Needed(plain) && !playing(plain, nothing));
+    cube.Add<SpringArmComponent>().collide = false;
+    CHECK(!ScenePhysics::Needed(plain));
+    cube.Get<SpringArmComponent>().collide = true;
+    CHECK(ScenePhysics::Needed(plain) && playing(plain, nothing));
+    cube.Remove<SpringArmComponent>();
+    // asked for in the middle of the game
+    CHECK(playing(plain, [&](const ScenePhysics& p) { CHECK(!p.Running()); cube.Add<ColliderComponent>(); }));
+    cube.Remove<ColliderComponent>();
+    Entity walker = plain.CreateEntity("walker");
+    walker.Add<CharacterControllerComponent>();
+    CHECK(ScenePhysics::Needed(plain) && playing(plain, nothing));
+
+    // the terrain's own switch, also while the game runs
+    ScenePhysics physics;
+    physics.Begin(plain);
+    CHECK(Near(Top(physics, 9, 9), 0.0f));
+    ground.Get<TerrainComponent>().solid = false;
+    physics.Update(plain);
+    CHECK(Top(physics, 9, 9) < -999.0f && physics.SolidCount() == 0);
+    ground.Get<TerrainComponent>().solid = true;
+    physics.Update(plain);
+    CHECK(Near(Top(physics, 9, 9), 0.0f));
+}
+
+// Shapes are kept: the second Play makes none. A changed mesh gets a new one, a gone one is forgotten.
+static void TestShapesAreKept()
+{
+    ShapeCache& cache = ShapeCache::Get();
+    cache.Clear();
+    Scene scene;
+    Entity ship = scene.CreateEntity("ship");
+    ship.Add<ColliderComponent>();
+    std::vector<std::shared_ptr<MeshResource>> hulls;
+    for (int i = 0; i < 24; ++i)                                                       // 24 pieces, about 400 000 triangles
+    {
+        hulls.push_back(std::shared_ptr<MeshResource>(MeshResource::CreateSphere("part", 1.0f + i * 0.01f, 130)));
+        Entity part = scene.CreateEntity("part", ship);
+        part.Get<TransformComponent>().position = { i * 1.5f, 0, 0 };
+        part.Add<MeshRendererComponent>().mesh = std::make_shared<Mesh>(hulls.back(), nullptr);
+    }
+    const auto play = [&]
+    {
+        ScenePhysics physics;
+        const auto start = std::chrono::steady_clock::now();
+        physics.Begin(scene);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        CHECK(Near(Top(physics, 0, 0), 1.0f, 0.02f));
+        return ms;
+    };
+    const double first = play(), second = play();
+    size_t triangles = 0;
+    for (const auto& h : hulls) triangles += h->GetBaseIndexCount() / 3;
+    std::printf("  %zu triangles: Play took %.0f ms, the second time %.1f ms\n", triangles, first, second);
+    CHECK(cache.Count() == 1 && second < 100.0 && second < first * 0.5);
+
+    ship.Get<TransformComponent>().position = { 0, 50, 0 };                            // elsewhere, turned: still the same shape
+    ship.Get<TransformComponent>().SetEulerDegrees(0, 90, 0);
+    { ScenePhysics physics; physics.Begin(scene); CHECK(Near(Top(physics, 0, 0), 51.0f, 0.02f)); }
+    CHECK(cache.Count() == 1);
+
+    // a very fine, smooth thing: still something to look at, and not painted over
+    {
+        ColliderComponent c;
+        c.shape = ColliderShape::Triangles;
+        TransformSystem::Update(scene);
+        ColliderShapes::Pose pose;
+        CHECK(ColliderShapes::PoseOf(ship.Get<TransformComponent>().world, pose));
+        const ColliderShapes::Plan plan = ColliderShapes::PlanFor(scene, ship, c, pose);
+        const PhysicsShapePtr shape = ColliderShapes::Make(plan, ColliderShapes::Corners(plan));
+        const size_t drawn = shape ? PhysicsShapes::Lines(*shape).size() / 2 : 0;
+        CHECK(drawn > 1000 && drawn <= 6000);
+    }
+
+    // two boxes of the same mesh are one shape, and the picture of it is its twelve edges
+    Scene boxes;
+    Entity a = Thing(boxes, "a", { 0, 0, 0 }), b = Thing(boxes, "b", { 5, 0, 0 });
+    TransformSystem::Update(boxes);
+    const auto plan = [&](Entity e)
+    {
+        ColliderShapes::Pose pose;
+        CHECK(ColliderShapes::PoseOf(e.Get<TransformComponent>().world, pose));
+        return ColliderShapes::PlanFor(boxes, e, e.Get<ColliderComponent>(), pose);
+    };
+    size_t made = 0;
+    const std::vector<PhysicsShapePtr> shapes = cache.Make({ plan(a), plan(b) }, &made);
+    CHECK(made == 1 && shapes[0] && shapes[0] == shapes[1]);
+    ShapeCache::Lines lines;
+    for (int i = 0; i < 500 && !lines; ++i) { lines = cache.LinesOf(plan(a)); if (!lines) std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    CHECK(lines && lines->size() == 24 && cache.LinesOf(plan(b)) == lines);
+    if (lines) for (const XMFLOAT3& p : *lines) CHECK(Near(std::fabs(p.x), 0.5f) && Near(std::fabs(p.y), 0.5f) && Near(std::fabs(p.z), 0.5f));
+    // the lines asked for before there is a shape, and never a wait for them
+    a.Get<TransformComponent>().scale = { 3, 1, 1 };
+    TransformSystem::Update(boxes);
+    lines.reset();
+    for (int i = 0; i < 500 && !lines; ++i) { lines = cache.LinesOf(plan(a)); if (!lines) std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    CHECK(lines && lines->size() == 24);
+    cache.Make({ plan(a) }, &made);
+    CHECK(made == 0);
+
+    // the ship is gone: its shape goes with the next one that is made
+    const size_t before = cache.Count();
+    hulls.clear();
+    scene.Clear();
+    b.Get<TransformComponent>().scale = { 1, 7, 1 };
+    TransformSystem::Update(boxes);
+    cache.Make({ plan(b) }, &made);
+    CHECK(made == 1 && cache.Count() == before);
 }
 
 int main()
@@ -411,6 +543,8 @@ int main()
         { "a lift at any frame rate",                         TestLiftAtAnyFrameRate },
         { "a hitch, and a door that shuts",                   TestHitchAndDoor },
         { "a large scene; shapes are shared",                 TestManyAndShared },
+        { "no physics unless something needs it",             TestOnlyWhenNeeded },
+        { "shapes are kept between plays",                    TestShapesAreKept },
     };
     for (const Test& t : tests)
     {

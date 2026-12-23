@@ -59,6 +59,12 @@ namespace DXEngine
                 if (!ctx.scene) return;
                 if (HasASize(c.shape))
                 {
+                    const bool shaping = ctx.colliderHandles.IsOn(ctx);
+                    if (shaping) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                    if (ImGui::SmallButton("Edit shape")) ctx.colliderHandles.Toggle(ctx);
+                    if (shaping) ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag its sides in the viewport");
+                    ImGui::SameLine();
                     if (ImGui::SmallButton("Fit to the model") && ColliderShapes::Fit(*ctx.scene, e, c)) ctx.MarkEdited();
                 }
                 else if (ColliderShapes::PiecesOf(*ctx.scene, e).empty())

@@ -4107,6 +4107,51 @@ static void TestModeButtonShowsToolsTab()
     CHECK(tools->DockNode && tools->DockNode->TabBar->SelectedTabId == tools->TabId);
     TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
 }
+// "Edit shape" on a Collider: dots on its faces instead of the gizmo; one is dragged, a click elsewhere is still a click
+static void TestShapeAColliderByHand()
+{
+    ViewportMultiRig r;
+    ColliderComponent& c = r.middle.Add<ColliderComponent>();
+    c.shape = ColliderShape::Box;
+    c.size = { 2, 2, 2 };
+    r.ctx.selection.Set(r.middle);
+    CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
+    r.ctx.colliderHandles.Toggle(r.ctx);
+    r.Draw();
+    CHECK(r.ctx.colliderHandles.IsOn(r.ctx));
+
+    r.ctx.editsPending = false;
+    r.Box(r.Screen({ 0, 1, 0 }), r.Screen({ 0, 2, 0 }));                          // the top, a metre up
+    CHECK(std::fabs(c.size.y - 3.0f) < 0.05f && std::fabs(c.offset.y - 0.5f) < 0.03f && c.size.x == 2.0f && c.size.z == 2.0f);
+    CHECK(r.ctx.editsPending && r.ctx.selection.Is(r.middle) && r.ctx.selection.Count() == 1);
+    CHECK(r.ctx.colliderHandles.IsOn(r.ctx));
+    const ColliderComponent before = c;
+    r.Box(r.Screen({ 0.4f, 0.4f, 0 }), r.Screen({ 0.45f, 2, 0 }));                // not on a dot
+    CHECK(c == before);
+
+    r.ctx.selection.Set(r.middle);                                                 // (that was a box over nothing: it ended the shaping)
+    r.Draw();
+    CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
+    r.ctx.colliderHandles.Toggle(r.ctx);
+    r.Draw();
+    const bool still = r.ctx.colliderHandles.IsOn(r.ctx);
+    r.Click(r.Screen(r.right));                                                    // another one is picked: it is over
+    CHECK(still && r.ctx.selection.Is(r.right) && !r.ctx.colliderHandles.IsOn(r.ctx));
+    r.Draw();
+    r.ctx.selection.Set(r.middle);
+    r.Draw();
+    CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
+
+    r.ctx.colliderHandles.Toggle(r.ctx);                                           // Esc ends it too, and keeps the selection
+    r.Click(r.Screen({ 0.4f, 0.4f, 1 }));
+    r.IO().AddKeyEvent(ImGuiKey_Escape, true); r.Draw();
+    r.IO().AddKeyEvent(ImGuiKey_Escape, false); r.Draw();
+    CHECK(!r.ctx.colliderHandles.IsOn(r.ctx) && r.ctx.selection.Is(r.middle));
+    c.shape = ColliderShape::Triangles;                                            // nothing to drag on this one
+    r.ctx.colliderHandles.Toggle(r.ctx);
+    CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
@@ -4118,6 +4163,7 @@ int main()
         { "inspector: a mode button shows the Tools tab",   TestModeButtonShowsToolsTab },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
+        { "viewport: a Collider shaped by hand",             TestShapeAColliderByHand },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
         { "landscape mode: biome presets ask before paint", TestTerrainBiomeButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },

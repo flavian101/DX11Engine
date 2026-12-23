@@ -459,6 +459,37 @@ namespace DXEngine
         return pipeline;
     }
 
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetLinesPipeline(const std::shared_ptr<ShaderProgram>& program, bool depthTested)
+    {
+        if (!program || !program->IsValid()) return nullptr;
+        PipelineKey key;
+        key.program    = program.get();
+        key.cullMode   = RHI::CullMode::None;
+        key.blendMode  = RHI::BlendMode::AlphaBlend;
+        key.depthTest  = depthTested ? RHI::DepthTestMode::LessEqual : RHI::DepthTestMode::None;
+        key.topology   = RHI::PrimitiveTopology::LineList;
+        key.depthWrite = false;
+        if (auto it = m_Pipelines.find(key); it != m_Pipelines.end()) return it->second.pipeline;
+
+        RHI::PipelineDesc desc;
+        desc.vertexShader        = program->GetVertexShader();
+        desc.pixelShader         = program->GetPixelShader();
+        desc.rasterizer.cullMode = key.cullMode;
+        desc.depthTest           = key.depthTest;
+        desc.depthWrite          = false;
+        desc.blendMode           = key.blendMode;
+        desc.topology            = key.topology;
+        desc.debugName           = depthTested ? "Pipeline_Lines" : "Pipeline_Lines_Behind";
+        auto pipeline = m_Device->CreatePipeline(desc);
+        if (!pipeline || !pipeline->IsValid())
+        {
+            Log::Error("Renderer", "ResourceCache: the pipeline for lines could not be created");
+            return nullptr;
+        }
+        m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
+        return pipeline;
+    }
+
     RHI::ISampler* ResourceCache::GetLinearClampSampler()
     {
         if (!m_LinearClampSampler)

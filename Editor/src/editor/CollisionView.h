@@ -1,0 +1,26 @@
+#pragma once
+// ============================================================================
+// CollisionView: what is solid, as lines over the viewport's picture (View > Collision), while editing and while the game runs. A selected
+// thing's shape is always shown.
+//
+//   green   stands still
+//   blue    moves: a character, or something a Mover or a Rotator carries
+//
+// The lines are the shape things really bump into (ShapeCache), made on workers: a heavy model's appear a moment later. A terrain is not
+// drawn: it is solid exactly as it looks.
+// ============================================================================
+#include "renderer/Core/RenderTypes.h"
+#include <vector>
+
+namespace DXEngine
+{
+    class Scene;
+    class EditorSelection;
+
+    namespace CollisionView
+    {
+        // For RenderView::SetLines. 'all': everything solid, else only what is selected. Things hidden in the editor are left out, except
+        // while 'playing': the game shows them, and they are in its way.
+        std::vector<DrawnLines> Collect(Scene& scene, const EditorSelection& selection, bool all, bool playing = false);
+    }
+}

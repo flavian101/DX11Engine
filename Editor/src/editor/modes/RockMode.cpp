@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "editor/ColliderTools.h"
 #include "editor/modes/RockMode.h"
 #include "editor/modes/EditorModes.h"
 #include "editor/EditorTheme.h"
@@ -175,6 +176,7 @@ namespace DXEngine
         TransformComponent& t = rock.Get<TransformComponent>();
         t.position = at;
         t.MarkDirty();
+        ColliderTools::Placed(ctx, rock);
         ctx.MarkEdited();
         ctx.selection.Set(rock);
         ctx.revealSelection = true;

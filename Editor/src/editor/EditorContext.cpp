@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "editor/ColliderTools.h"
 #include "EditorContext.h"
 #include "modes/EditorModes.h"
 #include "modes/WaterMode.h"
@@ -42,6 +43,7 @@ namespace DXEngine
         auto place = [&](Entity e)
         {
             if (!e.IsValid()) return;
+            ColliderTools::Placed(ctx, e);
             ctx.MarkEdited();
             // a child appears at its parent's origin; a root where the camera is looking
             if (!underParent)

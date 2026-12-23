@@ -1,8 +1,8 @@
 #pragma once
 // ============================================================================
 // ColliderShapes: from what is in the scene (a Collider, the meshes under it, a terrain) to a PhysicsShape. World matrices must be current
-// (TransformSystem::Update). Planning reads the scene, on its thread; Make does the slow part and may run on a worker, as long as
-// nobody changes the meshes meanwhile.
+// (TransformSystem::Update). Planning reads the scene, on its thread; Make is the slow part and may run on a worker (ShapeCache does that,
+// and keeps what was made).
 // ============================================================================
 #include "physics/ColliderComponent.h"
 #include "physics/PhysicsShape.h"
@@ -47,7 +47,13 @@ namespace DXEngine
             std::string Key() const;
         };
         Plan PlanFor(Scene& scene, Entity entity, const ColliderComponent& collider, const Pose& pose);
-        PhysicsShapePtr Make(const Plan& plan);
+        // The corners of the pieces' triangles in the body's space, three by three. (None for a box, a sphere or a capsule.)
+        std::vector<DirectX::XMFLOAT3> Corners(const Plan& plan);
+        PhysicsShapePtr Make(const Plan& plan, const std::vector<DirectX::XMFLOAT3>& corners);
+
+        // A box, sphere or capsule as it stands in the body's space: its middle there and its size, scale worked in.
+        struct Sized { DirectX::XMFLOAT3 centre, halfSize; float radius, height; };
+        Sized SizedOf(const ColliderComponent& collider, const DirectX::XMFLOAT4X4& toBody);
 
         // Puts a box, sphere or capsule round the entity's meshes. False (nothing changed) when it has none.
         bool Fit(Scene& scene, Entity entity, ColliderComponent& collider);

@@ -509,6 +509,7 @@ static void TestShaderFilesMatchTheTable()
                                          "BloomDownsample.ps.hlsl", "BloomUpsample.ps.hlsl",             // BloomPass's chain
                                          "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
                                          "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass
+                                         "Lines.vs.hlsl", "Lines.ps.hlsl",                               // LinesPass
                                          "SelectionMask.ps.hlsl", "SelectionOutline.ps.hlsl" };          // SelectionOutlinePass
     for (const auto& r : ShadingModels::All())
     {
