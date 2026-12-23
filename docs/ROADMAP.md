@@ -495,7 +495,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * `CameraComponent`; the editor fly camera is a controller, not part of the engine camera.
 * Input actions (named, rebindable) instead of polling keys in layers; `Esc` stops play mode, it does not quit.
 * A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
-* Physics and audio are decided only when a game needs them.
+* Physics: Jolt, planned in [PHYSICS_PLAN.md](PHYSICS_PLAN.md) (not built yet). Audio is decided only when a game needs it.
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
