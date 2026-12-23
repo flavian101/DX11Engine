@@ -57,6 +57,26 @@ static void TestTheChoice()
     CHECK(!c.created && Project::IsProject(c.folder));                                              // and found the next time
 }
 
+static void TestTheStartingScene()
+{
+    const fs::path folder = fs::temp_directory_path() / "dxengine_starting_scene";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    const Project::Opened made = Project::Create(folder, "Start");
+    CHECK(made.ok);
+    CHECK(ProjectStartup::StartingScene(folder, "").empty());                                       // a new project names none
+    ProjectInfo info = made.info;
+    info.startScene = "assets/scenes/first.dxscene";
+    { std::ofstream out(made.file, std::ios::binary); out << Project::ToJson(info); }
+    CHECK(ProjectStartup::StartingScene(folder, "").empty());                                       // named, but not there
+    { std::ofstream out(folder / "assets/scenes/first.dxscene"); out << "{}"; }
+    { std::ofstream out(folder / "assets/scenes/last.dxscene"); out << "{}"; }
+    CHECK(ProjectStartup::StartingScene(folder, "") == info.startScene);                            // the first time: the project's
+    CHECK(ProjectStartup::StartingScene(folder, "assets/scenes/last.dxscene") == "assets/scenes/last.dxscene");
+    CHECK(ProjectStartup::StartingScene(folder, "assets/scenes/gone.dxscene") == info.startScene);  // the last one is gone
+    fs::remove_all(folder, ec);
+}
+
 static void TestCarryOver()
 {
     const fs::path engine = kBase / "engine", project = kBase / "carried";
@@ -84,6 +104,7 @@ int main()
         { "the command line names a project",    TestTheArgument },
         { "the recent list",                     TestTheRecentList },
         { "which project opens",                 TestTheChoice },
+        { "which scene it starts with",          TestTheStartingScene },
         { "the editor's state is carried over",  TestCarryOver },
     };
     for (const auto& t : tests)

@@ -1,0 +1,254 @@
+{
+  "format": "dxengine.scene",
+  "version": 2,
+  "materials": [
+    {
+      "name": "SkyMaterial",
+      "shading": "Sky",
+      "diffuse": [1, 1, 1, 1],
+      "specular": [1, 1, 1, 1],
+      "emissive": [0, 0, 0, 1],
+      "shininess": 32,
+      "metallic": 0,
+      "roughness": 0.5,
+      "alpha": 1,
+      "normalScale": 1,
+      "heightScale": 0.05,
+      "occlusionStrength": 1,
+      "emissiveIntensity": 3,
+      "textureScale": [1, 1],
+      "textureOffset": [0, 0],
+      "detailScale": [8, 8],
+      "detailOffset": [0, 0],
+      "dataChannels": [0, 0, 0, 0],
+      "state": {
+        "blend": "Opaque",
+        "cull": "Front",
+        "depthTest": "LessEqual",
+        "depthWrite": "Auto",
+        "queue": "Background"
+      }
+    },
+    {
+      "name": "Terrain",
+      "shading": "Terrain",
+      "diffuse": [1, 1, 1, 1],
+      "specular": [1, 1, 1, 1],
+      "emissive": [0, 0, 0, 1],
+      "shininess": 32,
+      "metallic": 0,
+      "roughness": 0.9,
+      "alpha": 1,
+      "normalScale": 1,
+      "heightScale": 0.05,
+      "occlusionStrength": 1,
+      "emissiveIntensity": 3,
+      "textureScale": [1, 1],
+      "textureOffset": [0, 0],
+      "detailScale": [8, 8],
+      "detailOffset": [0, 0],
+      "dataChannels": [0, 0, 0, 0],
+      "state": {
+        "blend": "Opaque",
+        "cull": "Back",
+        "depthTest": "Less",
+        "depthWrite": "Auto",
+        "queue": "Auto"
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "e22906a65fe249bc",
+      "name": "Sky",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "skybox": true,
+      "meshRenderer": {
+        "mesh": "primitive/sphere?radius=50&segments=32",
+        "materials": [
+          {
+            "material": 0
+          }
+        ],
+        "visible": true,
+        "castsShadows": false,
+        "receivesShadows": false
+      }
+    },
+    {
+      "id": "078f978454a796c3",
+      "name": "Sun Light",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [-0.17096943, 0.82902044, -0.37423414, -0.3787392],
+        "scale": [1, 1, 1]
+      },
+      "light": {
+        "type": "directional",
+        "color": [1, 0.96, 0.9],
+        "intensity": 3.14159,
+        "range": 10,
+        "innerCone": 20,
+        "outerCone": 30,
+        "castsShadows": true
+      }
+    },
+    {
+      "id": "3f0cedd0eadf4980",
+      "name": "Moon Light",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [-0.37423414, 0.3787392, 0.17096943, 0.82902044],
+        "scale": [1, 1, 1]
+      },
+      "light": {
+        "type": "directional",
+        "color": [0.55, 0.65, 1],
+        "intensity": 0,
+        "range": 10,
+        "innerCone": 20,
+        "outerCone": 30,
+        "castsShadows": false
+      }
+    },
+    {
+      "id": "29e6da8908e2f002",
+      "name": "Terrain",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "terrain": {
+        "source": "noise",
+        "columns": 129,
+        "rows": 129,
+        "spacing": 1.5,
+        "uvRepeat": 1,
+        "seed": 3,
+        "amplitude": 12,
+        "featureSize": 60,
+        "octaves": 4,
+        "heightmap": "",
+        "baseHeight": 0,
+        "heightScale": 50,
+        "layers": [
+          {
+            "name": "Grass",
+            "color": [0.12, 0.25, 0.07],
+            "tile": 4,
+            "albedo": "engine:content/terrain/grass.jpg",
+            "normal": "engine:content/terrain/grass_normal.jpg"
+          }
+        ]
+      },
+      "meshRenderer": {
+        "terrainMesh": true,
+        "materials": [
+          {
+            "material": 1
+          }
+        ],
+        "visible": true,
+        "castsShadows": false,
+        "receivesShadows": true
+      }
+    },
+    {
+      "id": "58b278c0807a32ee",
+      "name": "Trees",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "scatter": {
+        "seed": 42,
+        "surfaces": ["29e6da8908e2f002"],
+        "useArea": false,
+        "area": [40, 40],
+        "nextItem": 2,
+        "items": [
+          {
+            "id": 1,
+            "name": "Pine",
+            "spacing": 9,
+            "density": 1,
+            "minScale": 0.7,
+            "maxScale": 1.4,
+            "turn": 1,
+            "lean": 0,
+            "sink": 0,
+            "viewDistance": 600,
+            "castsShadows": true,
+            "variants": [
+              {
+                "shape": "pine",
+                "weight": 1
+              }
+            ],
+            "rules": [
+              {
+                "type": "slope",
+                "least": 0,
+                "most": 28,
+                "fade": 5
+              },
+              {
+                "type": "water",
+                "above": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "81be525e976928a2",
+      "name": "Player",
+      "transform": {
+        "position": [-8, 8.071243, 14],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "character": {
+        "walkSpeed": 4,
+        "runSpeed": 8,
+        "jumpSpeed": 5,
+        "gravity": 18,
+        "lookSensitivity": 0.15,
+        "maxPitch": 85
+      }
+    },
+    {
+      "id": "af7739b1b1034a32",
+      "name": "Eyes",
+      "parent": "81be525e976928a2",
+      "transform": {
+        "position": [0, 1.7, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "camera": {
+        "fov": 60,
+        "near": 0.1,
+        "far": 2000,
+        "primary": true
+      }
+    }
+  ],
+  "environment": {
+    "sky": {
+      "type": "procedural",
+      "sunElevation": 0.84806377,
+      "sunAzimuth": 0.71372235,
+      "sunRadiance": 60,
+      "brightness": 1
+    },
+    "dayNight": 1
+  }
+}

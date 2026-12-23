@@ -56,8 +56,8 @@ namespace DXEngine
         void SetCamera(std::shared_ptr<EditorCamera> camera);
         void SetGizmo(std::unique_ptr<IGizmo> gizmo);          // default: ImGuizmo (see GizmoTypes.h); null = no gizmo
 
-        // The starting scene: the file last opened or saved (editor_prefs.ini remembers it). True when it was opened; false when there is
-        // none, it is gone or it could not be read (the Assets log says which): the caller then builds its own scene. Call it once,
+        // The starting scene: the file last opened or saved (editor_prefs.ini remembers it), else the project's start scene. True when it was
+        // opened; false when there is none, it is gone or it could not be read (the Assets log says which): the caller then builds its own scene. Call it once,
         // after SetScene, before the first frame.
         bool OpenLastScene();
 

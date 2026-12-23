@@ -95,7 +95,7 @@ static void TestSettingsAreBroughtIntoRange()
 
 static void TestNoiseTerrainIsTheNoiseHeightfield()
 {
-    // the settings that ForestScene used to hard-code give exactly the ground it used to build
+    // the usual settings give exactly the ground their numbers make
     TerrainSettings s;                                            // 129 x 129, 1.5 m, seed 3, 12 m, 60 m, 4 octaves
     std::string error;
     auto field = TerrainBuilder::BuildHeightfield(s, nullptr, &error);

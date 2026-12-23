@@ -90,6 +90,7 @@ dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades:
 
 dx_add_test(game/game_systems_tests)            # scene cameras (primary, view, frustum), character controller on terrain, rotator, mover, input, game.json
 dx_add_test(game/camera_director_tests)         # which camera the game looks through (priority, blends), ortho lens, spring arms
+dx_add_test(game/sample_project_tests)          # samples/Forest: the project Game.exe plays when it is run from the build
 dx_add_test(game/game_build_tests)              # File > Build Game: runtime, shaders, the scene and every file it names copied, names rewritten, loaded from there
 
 dx_add_test(serialization/json_tests)           # the JSON model, writer and parser

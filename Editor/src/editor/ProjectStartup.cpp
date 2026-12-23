@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ProjectStartup.h"
 #include "assets/EngineRoot.h"
+#include "assets/AssetNames.h"
 #include "assets/Project.h"
 #include "core/Log.h"
 #include <algorithm>
@@ -173,6 +174,18 @@ namespace DXEngine::ProjectStartup
         CarryOverEditorState(EngineRoot::Get(), choice.folder, { "editor_layout_v3.ini", "editor_prefs.ini", "editor_views.ini" });
         Log::Info("Project", "opened '" + choice.folder.generic_string() + "' (" + choice.why + ")");
         return choice.folder;
+    }
+
+    std::string StartingScene(const fs::path& project, const std::string& lastScene)
+    {
+        const auto there = [&](const std::string& stored)
+        {
+            std::error_code ec;
+            return !stored.empty() && fs::is_regular_file(AssetNames::FromStoredPath(stored, project.generic_string()), ec);
+        };
+        if (there(lastScene)) return lastScene;
+        const Project::Opened opened = Project::Open(project);
+        return opened.ok && there(opened.info.startScene) ? opened.info.startScene : std::string();
     }
 
     const fs::path& Current() { return g_Current; }

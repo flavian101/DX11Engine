@@ -29,7 +29,7 @@ void EditorLayer::OnAttach()
 	GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Input.Read(); });
 	m_Editor.SetGame(&m_Game);
 
-	// The starting scene is the file last opened or saved; the scene built below is what there is before any file exists (or when
+	// The starting scene is the file last opened or saved, else the project's start scene; the scene built below is what there is before any file exists (or when
 	// the file is gone or unreadable: the Assets log says which).
 	if (!m_Editor.OpenLastScene())
 		BuildDefaultScene();

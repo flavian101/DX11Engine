@@ -499,7 +499,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
-  places: spacing, slope limit, edge margin), `MeshResource / Mesh / SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp`
+  places: spacing, slope limit, edge margin), `MeshResource / Mesh / SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp` (since then a scene: `samples/Forest`)
   (192 m of hills, 250 placeholder trees standing on them, a low sun with shadows; the camera cannot go under the ground).
   A terrain is saved as its settings (see below), so a scene holding one saves, loads, undoes and plays like any other.
 * Next, in this order, each its own step:
@@ -1091,7 +1091,11 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     eyes, standing on the ground. Inspector editors in a new "Gameplay" category.
   * *`Game.exe` plays editor scenes*: it reads `game.json` (`GameProject`: title, start scene) next to the exe or in the working folder,
     loads the scene through `EngineAssetBridge` rooted there, and looks through the primary camera (a fly camera when there is none). No
-    `game.json`: the forest, as before.
+    `game.json`, or a scene that cannot be opened: a box says so and it closes.
+  * *The forest is a scene now* (`samples/Forest`, a project; it was built in C++, `ForestScene.cpp`): hills with grass, a Scatter of pines, the
+    procedural sky with its sun and moon, and a Player. Open it in the editor to change it; building `Game` copies it next to `Game.exe`
+    (`cmake/StageProject.cmake`), so that has something to play. The editor opens a project's start scene when it has no last scene of its own
+    (`ProjectStartup::StartingScene`). Tests: `sample_project_tests`, `project_startup_tests`.
   * *File > Build Game...*: picks a folder (remembered), saves the scene first, and `GameBuild::Build` copies `Game.exe` with its DLLs, the
     shaders, the scene (`scenes/`) and every file it names: textures, cube-map faces, heightmaps, sculpted `terrains/<id>.terrain`, and
     models with the files they name inside them (`.bin`, `.mtl`, textures, found by scanning the model file). A file inside the project

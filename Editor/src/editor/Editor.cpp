@@ -237,15 +237,12 @@ namespace DXEngine
 
     bool Editor::OpenLastScene()
     {
-        if (!m_Ctx.scene || m_Prefs.lastScene.empty()) return false;
-        const std::string path = AssetNames::FromStoredPath(m_Prefs.lastScene, ProjectRoot());
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(path, ec))
-        {
-            LogLine("start-up: the last scene '" + m_Prefs.lastScene + "' is gone, starting with the default scene", true);
-            return false;
-        }
-        return m_SceneFile->OpenFile(m_Ctx, path);          // (a file that cannot be read says so in the log and leaves the scene alone)
+        if (!m_Ctx.scene) return false;
+        const std::string scene = ProjectStartup::StartingScene(ProjectRoot(), m_Prefs.lastScene);
+        if (!m_Prefs.lastScene.empty() && scene != m_Prefs.lastScene)
+            LogLine("start-up: the last scene '" + m_Prefs.lastScene + "' is gone, starting with " + (scene.empty() ? std::string("the default scene") : "'" + scene + "'"), true);
+        if (scene.empty()) return false;
+        return m_SceneFile->OpenFile(m_Ctx, AssetNames::FromStoredPath(scene, ProjectRoot()));          // (a file that cannot be read says so in the log and leaves the scene alone)
     }
 
     // "scene: Loaded ..." goes to the Assets panel's status line and to the Log under "Scene" (the prefix names the category)

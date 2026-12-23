@@ -58,6 +58,10 @@ namespace DXEngine::ProjectStartup
     // The project the editor has open (what EnterAtStartup entered); empty when none.
     const std::filesystem::path& Current();
 
+    // The scene the editor starts with in 'project', as the project stores it: 'lastScene' (opened or saved last; the editor's own memory),
+    // else the project's start scene (ProjectInfo). A file that is gone does not count; "" when there is none.
+    std::string StartingScene(const std::filesystem::path& project, const std::string& lastScene);
+
     // Starts a new editor on 'project'. False when it could not be started (this one should then stay open).
     bool Relaunch(const std::filesystem::path& project, std::string* error = nullptr);
 }

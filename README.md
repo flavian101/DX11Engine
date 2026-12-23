@@ -52,7 +52,8 @@ The Editor watches the shader files (and the files they `#include`) under the en
 within about half a second; a compile error shows in the status bar, in the Console and in Renderer > Shaders, and the old version
 keeps drawing until the file compiles. After a CMake build the engine root is the executable's folder, so edit the copy of a shader
 there (a build copies the original, `DXEngine/assets/shaders`, over it again). A project starts with the scene you last opened or
-saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gone, it builds a small demo scene.
+saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gone, with the start scene its
+`.dxproject` names; without that it builds a small demo scene.
 
 ## Using the editor
 
@@ -104,7 +105,8 @@ Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_a
 | `DXEngine/assets` | engine files every application needs: the HLSL (`shaders/`) and the icon |
 | `Editor/src/editor` | editor panels, GPU-free editor logic and the ImGui layer: the `DXEngineEditor` library (the engine, `DXEngineCore`, does not link ImGui) |
 | `Editor` | the editor application (the sample models and textures are a project outside the repository) |
-| `Game` | the smallest application on the engine: a generated forest (terrain + trees) to fly through, no UI, links `DXEngineCore` only (CMake only) |
+| `Game` | the player: runs a scene made in the editor (`game.json` says which), no UI, links `DXEngineCore` only (CMake only) |
+| `samples/Forest` | a small project to open in the editor (hills, pines, a sky, a player); `Game.exe` plays it when it is run from the build |
 | `tests` | tests, in folders that mirror the source tree (`tests/scene`, `tests/renderer`, ...) |
 | `cmake` | CMake modules: third-party libraries and helper functions |
 

@@ -1,0 +1,7 @@
+{
+  "format": "dxengine.game",
+  "version": 1,
+  "title": "Forest",
+  "startScene": "assets/scenes/forest.dxscene"
+}
+

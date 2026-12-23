@@ -7,7 +7,7 @@
 
 // The editor application: one Scene, one camera, and the Editor (docked panels) that edits them.
 //
-// The starting scene is the file last opened or saved (Editor::OpenLastScene). Before any file exists, BuildDefaultScene builds
+// The starting scene is the file last opened or saved, else the project's start scene (Editor::OpenLastScene). Before any file exists, BuildDefaultScene builds
 // one in code (SceneEditing::CreateDefaultScene): the procedural sky, a sun and moon, and a terrain.
 //
 // F1 switches between editing and playing. Play saves the scene in memory, fills the window with it and runs the game (m_Game:

@@ -1,7 +1,6 @@
 #include "DXEngine.h"
 #include "app/Main.h"
 #include "core/Log.h"
-#include "ForestScene.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "game/CameraDirector.h"
@@ -21,8 +20,9 @@ using namespace DXEngine;
 // The game: plays a scene made in the editor, with no editor code (it links DXEngineCore only; see Game/CMakeLists.txt).
 //
 //   game.json   next to the exe, or in the project root (the working directory Main.h entered): the window title and the start
-//               scene (GameProject). File > Build Game in the editor writes one, with the scene and its files.
-//   no game.json  the forest of ForestScene.cpp, to walk through with a fly camera.
+//               scene (GameProject). File > Build Game in the editor writes one, with the scene and its files. Without one, or when its
+//               scene cannot be opened, a box says so and the game ends.
+//               Run from the build it plays samples/Forest, a project like any other: open it in the editor to change it.
 //
 // The view is the scene's primary CameraComponent (a Player's eyes, say); a scene without one is flown through (W A S D, the mouse
 // while it is held: click). Gameplay is the engine's built-in systems (GameSystems): characters, rotators, movers.
@@ -43,11 +43,7 @@ public:
 
         GameSystems::RegisterBuiltIn(m_Game, [this] { return m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
 
-        if (!OpenGame())
-        {
-            Forest::Build(m_Scene, Renderer::Get().GetDevice());
-            m_Fly->GetCamera()->SetPosition({ 0.0f, GroundAt(0.0f, 0.0f) + kEyeHeight, 0.0f });
-        }
+        if (!OpenGame()) Application::Get().GetWindow().RequestClose();                          // (it has said why)
         TransformSystem::Update(m_Scene);
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last
     }
@@ -64,7 +60,7 @@ public:
         TransformSystem::Update(m_Scene);
         m_World.Update(m_Scene, Renderer::Get().GetDevice());        // seams, plants and water, as in the editor
         ParticleSystem::Update(m_Scene, dt);
-        if (m_SceneFromFile) m_Environment.Update(m_Scene, Renderer::Get());   // the scene's sky and light (the forest keeps the defaults)
+        m_Environment.Update(m_Scene, Renderer::Get());              // the scene's sky and light
 
         std::shared_ptr<Camera> camera;
         m_View->SetAspectRatio(WindowAspect());
@@ -106,7 +102,7 @@ public:
 private:
     static constexpr float kEyeHeight = 1.7f;                       // metres above the ground (the fly camera)
 
-    // game.json -> the start scene. False when there is no game.json (the forest then) or its scene cannot be opened (said in a box).
+    // game.json -> the start scene. False when there is no game.json or its scene cannot be opened: a box has said so.
     bool OpenGame()
     {
         std::vector<std::filesystem::path> folders;
@@ -119,7 +115,14 @@ private:
         const std::optional<FoundGameProject> found = FindGameProject(folders, &error);
         if (!found)
         {
-            if (!error.empty()) Complain("game.json cannot be used: " + error + "\n\nThe sample forest is shown instead.");
+            if (!error.empty()) Complain("game.json cannot be used: " + error);
+            else
+            {
+                std::string looked;
+                for (const std::filesystem::path& folder : folders)
+                    if (looked.find("\n    " + folder.string() + "\n") == std::string::npos) looked += "\n    " + folder.string() + "\n";
+                Complain("There is no game here to play: no game.json was found in\n" + looked + "\nMake one in the editor with File > Build Game.");
+            }
             return false;
         }
         SetWindowTextW(Application::Get().GetWindow().GetHwnd(), Widen(found->project.title).c_str());
@@ -128,7 +131,7 @@ private:
         std::ifstream in(scenePath, std::ios::binary);
         if (!in)
         {
-            Complain("The start scene '" + scenePath.generic_string() + "' cannot be read.\n\nThe sample forest is shown instead.");
+            Complain("The start scene '" + scenePath.generic_string() + "' cannot be read.");
             return false;
         }
         std::ostringstream text;
@@ -142,10 +145,9 @@ private:
         for (const std::string& w : loaded.warnings) Log::Warning("Scene", w);       // (what the importer said is in the Log already: ImportLog)
         if (!loaded.ok)
         {
-            Complain("The start scene '" + scenePath.generic_string() + "' cannot be loaded: " + loaded.error + "\n\nThe sample forest is shown instead.");
+            Complain("The start scene '" + scenePath.generic_string() + "' cannot be loaded: " + loaded.error);
             return false;
         }
-        m_SceneFromFile = true;
 
         // no camera in the scene: fly, from above the middle of it
         TransformSystem::Update(m_Scene);
@@ -198,7 +200,6 @@ private:
     GameInput m_Input;
     WorldSystems m_World;
     EnvironmentSync m_Environment;
-    bool m_SceneFromFile = false;
     ModelLibrary m_Models;
     ModelImporter m_Importer;
     Assets::ImportLog m_Log;
