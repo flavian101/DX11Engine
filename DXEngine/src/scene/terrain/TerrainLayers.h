@@ -32,7 +32,8 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> roughnessMap;     // multiplied by 'roughness' (null = 'roughness' everywhere)
         std::shared_ptr<RHI::ITexture> occlusionMap;     // ambient occlusion: the cracks between stones (null = none)
         std::shared_ptr<RHI::ITexture> heightMap;        // what stands out (white) and what lies low: decides where layers give way to each other
-        float roughness = 0.9f;                          // 0 = a mirror, 1 = fully rough
+        static constexpr float kUsualRoughness = 0.9f;   // (a new material starts with it too, DefaultTerrainColor: both show the same ground)
+        float roughness = kUsualRoughness;               // 0 = a mirror, 1 = fully rough
         // Metres between the height map's black and its white when the ground is DISPLACED by it (0 = not displaced: the height map only
         // decides where layers give way). Mid-grey stays where the ground is, so the ground's own height (picking, foliage, water) is its
         // average. Only with a height map; the GPU terrain adds vertices finer than the samples up close for it (TerrainGpu).

@@ -524,7 +524,12 @@ static void TestLargeScene()
     CHECK(loaded.GetChildren(loaded.FindByUuid(scene.GetUuid(root))).size() == 10000);
     CHECK(SceneSerializer::Save(loaded, bridge).text == saved.text);
     CHECK(bridge.meshResolves >= 1 && bridge.meshResolves <= 2);                    // the cache: one resolve for 10000 users
-    CHECK(saveMs < 2000.0 && loadMs < 2000.0);                                      // generous: a quadratic loop would take minutes
+#ifdef NDEBUG
+    const double most = 2000.0;                                                     // generous (120 ms measured): a quadratic loop would take minutes
+#else
+    const double most = 30000.0;                                                    // unoptimised: 3 to 6 s measured, with other tests beside it
+#endif
+    CHECK(saveMs < most && loadMs < most);
 }
 
 // ------------------------------------------------------------ the environment
@@ -1407,7 +1412,8 @@ static void TestPaintedTerrainRoundTrips()
     if (r && r->materials.size() == 1 && r->materials[0])
     {
         const Material& m = *r->materials[0];
-        CHECK(m.GetTexture(TerrainAlbedoSlot(3)) == f.bridge.textures["textures/rock.png"] && m.GetTexture(TerrainNormalSlot(3)) == f.bridge.textures["textures/rock_n.png"]);
+        CHECK(t->layers[3].albedo && t->layers[3].albedo == f.bridge.textures["textures/rock.png"] && t->layers[3].normal && t->layers[3].normal == f.bridge.textures["textures/rock_n.png"]);
+        CHECK(!m.GetTexture(TerrainAlbedoSlot(3)) && !m.GetTexture(TerrainNormalSlot(3)));  // (they reach the shader as the layer arrays, TerrainLayerArrays)
         CHECK(m.GetTexture(TextureSlot::TerrainSplat0) == nullptr);                       // the editor makes those again from the weights
         CHECK(m.GetProperties().terrainTileA.w == 12.5f && m.GetProperties().terrainTileB.z == 2.0f && m.GetProperties().terrainTileA.x == 4.0f);
     }
@@ -1460,7 +1466,7 @@ static void TestOlderTerrainLayersAreRead()
     CHECK(t->layers[2].albedo == bridge.textures["textures/rock.png"] && t->layers[2].tile == 6.0f);
     CHECK(t->layers[4].rule.enabled && t->layers[4].rule.useMinHeight && t->layers[4].rule.minHeight == 3.0f && !t->layers[3].rule.enabled);
     const Material& m = *e.Get<MeshRendererComponent>().materials[0];                    // and the material shows them
-    CHECK(m.GetProperties().terrainColor[1].y == 0.25f && m.GetTexture(TerrainAlbedoSlot(2)) == bridge.textures["textures/rock.png"]);
+    CHECK(m.GetProperties().terrainColor[1].y == 0.25f && !m.GetTexture(TerrainAlbedoSlot(2)));    // (the images: TerrainLayerArrays)
     CHECK(m.GetProperties().terrainTileA.z == 6.0f);
 
     // saved again: the new form only, and saving what that loads gives the same text

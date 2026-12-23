@@ -313,6 +313,17 @@ static void TestLayersAreDataAndTheMaterialFollows()
     CHECK(TerrainLayers::FromMaterial(*m, rules, {}).size() == 6);                       // a rule names a layer too
     CHECK(TerrainLayers::FromMaterial(*m, TerrainLayerRules{}, "Desert")[0].name == "Sand");
 
+    // a new terrain looks as it will once its layers are written into its material (an undo, F1 or opening the scene does that)
+    {
+        auto fresh = MaterialFactory::CreateTerrainMaterial("fresh");
+        const std::vector<TerrainLayer> own = TerrainLayers::FromMaterial(*fresh, TerrainLayerRules{}, {});
+        const MaterialProperties before = fresh->GetProperties();
+        TerrainLayers::SyncMaterial(own, *fresh);
+        CHECK(std::memcmp(&before, &fresh->GetProperties(), sizeof before) == 0);
+        fresh->SetTerrainRoughness(5, 0.2f);                                             // roughness alone is not a layer of its own
+        CHECK(TerrainLayers::FromMaterial(*fresh, TerrainLayerRules{}, {}).size() == 1);
+    }
+
     // the material shows the layers, and the defaults past the last one
     layers[0].tile = 9.0f;
     layers[1].albedo = image;

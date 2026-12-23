@@ -202,7 +202,7 @@ static void FloatDecode()
     // (sRGB 188/255 is 0.5026 linear; a 2.2 power gives 0.511)
     const uint8_t bmp[] = { 'B', 'M', 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,                          // file header: 58 bytes, pixels at 54
                             40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 4, 0, 0, 0, // 1 x 1, 24 bits
-                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,                           // (the info header is 40 bytes)
                             188, 188, 188, 0 };                                                       // B G R + row padding
     FloatImage ldr = DecodeFloatMemory(bmp, sizeof(bmp), "grey.bmp");
     CHECK(ldr.ok() && !ldr.hdrSource && ldr.width == 1 && ldr.height == 1);

@@ -18,15 +18,20 @@
 #include "scene/SceneFactory.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainLayerArrays.h"
+#include "resources/texture/ImageLoader.h"
 #include "scene/terrain/TerrainSculpt.h"
 #include "scene/TransformSystem.h"
 #include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/WorldSystems.h"
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <windows.h>
 
 using namespace DXEngine;
@@ -72,6 +77,25 @@ namespace
         for (size_t i = 1; i < column.size(); ++i)
             if ((column[i] > middle) != (column[i - 1] > middle)) ++bands;
         return bands;
+    }
+
+    // A picture as a file (.tga), its rows from the top: a terrain layer's images are read from the files its textures were loaded from.
+    std::shared_ptr<RHI::ITexture> LayerImage(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::filesystem::path& path, TextureSlot slot,
+                                              int size, const std::function<std::array<uint8_t, 3>(int)>& row)
+    {
+        std::vector<uint8_t> file(18, 0);
+        file[2] = 2;
+        file[12] = file[14] = uint8_t(size);
+        file[16] = 32;
+        file[17] = 0x28;
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+            {
+                const std::array<uint8_t, 3> c = row(y);
+                file.insert(file.end(), { c[2], c[1], c[0], 255 });
+            }
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
+        return ImageLoader::LoadForSlot(*device, path.string(), slot);
     }
 }
 
@@ -350,17 +374,12 @@ int main()
     // cliffs: a texture keeps its size up a wall instead of being smeared down it. Striped ground, a 20 m wall that rises over 2 m,
     // looked at head on: the stripes have to cross the wall. (Seen only from above, its texture coordinate would hardly change.)
     {
-        std::vector<uint8_t> stripes(4 * 64 * 4, 255);                              // the lower half of the image black
-        for (size_t at = stripes.size() / 2; at < stripes.size(); ++at)
-            if (at % 4 != 3) stripes[at] = 0;
-        RHI::TextureDesc desc;
-        desc.type = RHI::TextureType::Texture2D;
-        desc.format = RHI::TextureFormat::RGBA8_UNORM;
-        desc.width = 4;
-        desc.height = 64;
-        desc.mipLevels = 1;
-        desc.initialData = stripes.data();
-        const std::shared_ptr<RHI::ITexture> striped = device->CreateTexture(desc);
+        const std::filesystem::path folder = std::filesystem::temp_directory_path();
+        const std::filesystem::path files[] = { folder / "dxengine_paint_stripes.tga", folder / "dxengine_paint_up.tga", folder / "dxengine_paint_down.tga" };
+        const auto bump = [](uint8_t green) { return [green](int) { return std::array<uint8_t, 3>{ 128, green, 218 }; }; };
+        const auto striped = LayerImage(device, files[0], TerrainAlbedoSlot(0), 64, [](int y) { const uint8_t v = y < 32 ? 255 : 0; return std::array<uint8_t, 3>{ v, v, v }; });   // the lower half black
+        const auto up = LayerImage(device, files[1], TerrainNormalSlot(0), 4, bump(218)), down = LayerImage(device, files[2], TerrainNormalSlot(0), 4, bump(38));
+        CHECK(striped && up && down);
 
         // the wall faces -z, then +x (both towards the sun); the camera stands 25 m in front of it
         const struct { const char* name; bool alongX; float cameraX, cameraZ, yaw; } walls[] = {
@@ -371,10 +390,14 @@ int main()
         {
             Scene cliffs;
             auto material = MaterialFactory::CreateTerrainMaterial("cliffs");
-            material->SetTexture(TerrainAlbedoSlot(0), striped);
-            material->SetTerrainTiling({ 8.0f, 8.0f, 8.0f, 8.0f }, { 8.0f, 8.0f, 8.0f, 8.0f });
             Entity ground = SceneFactory::CreateTerrain(cliffs, device, "cliff", settings, material);
             TerrainComponent& t = ground.Get<TerrainComponent>();
+            CHECK(!t.layers.empty());
+            if (t.layers.empty()) continue;
+            t.layers[0].albedo = striped;
+            t.layers[0].tile = 8.0f;
+            TerrainLayers::SyncMaterial(t.layers, *material);
+            TerrainLayerArrays::Update(cliffs, device);                             // (what WorldSystems does each frame)
             Heightfield& h = *t.heightfield;
             for (uint32_t row = 0; row < h.Rows(); ++row)
                 for (uint32_t column = 0; column < h.Columns(); ++column)
@@ -396,24 +419,22 @@ int main()
             CHECK(bands >= 2);
 
             // a normal map up there is the right way up: bumps that face up catch more of the sun (which is above) than bumps that face down
-            material->SetTexture(TerrainAlbedoSlot(0), nullptr);
-            const auto litWith = [&](uint8_t green)
+            t.layers[0].albedo = nullptr;
+            const auto litWith = [&](const std::shared_ptr<RHI::ITexture>& normal)
             {
-                const uint8_t texel[4] = { 128, green, 218, 255 };
-                desc.width = desc.height = 1;
-                desc.initialData = texel;
-                material->SetTexture(TerrainNormalSlot(0), device->CreateTexture(desc));
+                t.layers[0].normal = normal;
+                TerrainLayerArrays::Update(cliffs, device);
                 renderer.Render(*view, &cliffs, camera);
                 const Pixel p = Sample(renderer, *view, kCentre);
                 renderer.Present();
                 return p;
             };
-            const Pixel facingUp = litWith(218), facingDown = litWith(38);
+            const Pixel facingUp = litWith(up), facingDown = litWith(down);
             std::printf("%-16s bumps facing up %d, down %d\n", wall.name, facingUp.g, facingDown.g);
             CHECK(facingUp.g > facingDown.g + 15);
-            desc.width = 4;
-            desc.height = 64;
         }
+        std::error_code ignored;
+        for (const std::filesystem::path& file : files) std::filesystem::remove(file, ignored);
     }
 
     // fog: it takes the ground towards its own colour, more with distance, and nothing when it is switched off

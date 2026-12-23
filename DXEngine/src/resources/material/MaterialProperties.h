@@ -9,11 +9,11 @@
 namespace DXEngine
 {
 
-	// A terrain layer's flat colour before anyone chose another (TerrainLayers.h).
+	// A terrain layer's flat colour, and in w its roughness, before anyone chose another (TerrainLayers.h).
 	inline DirectX::XMFLOAT4 DefaultTerrainColor(uint32_t layer)
 	{
 		const TerrainLayers::LayerDefault& d = TerrainLayers::Default(layer);
-		return { d.r, d.g, d.b, 1.0f };
+		return { d.r, d.g, d.b, TerrainLayer::kUsualRoughness };
 	}
 
 	struct MaterialProperties

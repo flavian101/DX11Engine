@@ -847,7 +847,8 @@ static void TestTerrainIsDrawnAsPatches()
     XMStoreFloat4x4(&down.view, XMMatrixLookAtLH(XMVectorSet(0, 300, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
     XMStoreFloat4x4(&down.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
     down.position = { 0, 300, 0 };
-    Result all = Run(scene, down);
+    const SceneExtraction above;                                                 // (it owns the TerrainPatchDraw a draw points at)
+    Result all = Run(scene, down, above);
     CHECK(all.q.opaque.size() == 1);
     if (all.q.opaque.size() == 1)
     {
@@ -871,7 +872,8 @@ static void TestTerrainIsDrawnAsPatches()
 
     // the shadow: the nodes chosen for the camera (not cut to its view), one caster each, the patch's own
     std::vector<ShadowCaster> casters; std::vector<DirectX::BoundingSphere> bounds;
-    SceneExtraction().ExtractShadowCasters(scene, casters, bounds, &low);
+    const SceneExtraction shadows;                                               // (kept: a caster points at its TerrainPatchDraw too)
+    shadows.ExtractShadowCasters(scene, casters, bounds, &low);
     CHECK(!casters.empty() && casters.size() >= side.stats.terrainPatches && bounds.size() == casters.size());
     for (const ShadowCaster& c : casters) CHECK(c.terrainPatch && c.mesh == t.gpu->patch.get() && c.CutoutMaterial() == nullptr);
     ground.Get<MeshRendererComponent>().castsShadows = false;

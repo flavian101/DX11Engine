@@ -578,7 +578,11 @@ static void TestTransformUpdateOf100kEntitiesWithOneMovingParent()
         CHECK(written == 100);                                                     // the group and its 99 parts, nothing else
     }
     CHECK(Near(scene.GetChildren(mover)[98].Get<TransformComponent>().WorldPosition().y, 20 + 98));
-    CHECK(best < 0.005);                                                           // 5 ms
+#ifdef NDEBUG
+    CHECK(best < 0.005);                                                           // 5 ms (0.8 measured)
+#else
+    CHECK(best < 0.1);                                                             // unoptimised: 19 ms measured, updating everything takes a second
+#endif
     std::printf("  (100k entities: first update %.1f ms, one moving parent %.3f ms best of 20)\n", first * 1000, best * 1000);
 }
 

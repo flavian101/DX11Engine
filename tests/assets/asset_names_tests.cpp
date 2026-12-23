@@ -94,12 +94,18 @@ static void TestCubeMaps()
 
 static void TestPaths()
 {
-    CHECK(ToStoredPath("/proj/textures/grass.jpg", "/proj") == "textures/grass.jpg");        // under the root: relative
-    CHECK(ToStoredPath("/proj/a/../textures/./grass.jpg", "/proj") == "textures/grass.jpg"); // normalised
-    CHECK(ToStoredPath("/proj", "/proj").empty() || ToStoredPath("/proj", "/proj") == ".");   // the root itself: nothing useful, never ".."
-    CHECK(ToStoredPath("/elsewhere/x.png", "/proj") == "/elsewhere/x.png");                 // outside: absolute
-    CHECK(ToStoredPath("/proj2/x.png", "/proj") == "/proj2/x.png");                          // a sibling folder with the same prefix is NOT inside
-    CHECK(ToStoredPath("textures\\grass.jpg", "/proj") == "textures/grass.jpg");             // relative and backslashes: kept, as '/'
+#ifdef _WIN32
+    const std::string disk = "C:";                                     // (without a drive a path is not absolute on Windows)
+#else
+    const std::string disk;
+#endif
+    const std::string proj = disk + "/proj";
+    CHECK(ToStoredPath(proj + "/textures/grass.jpg", proj) == "textures/grass.jpg");         // under the root: relative
+    CHECK(ToStoredPath(proj + "/a/../textures/./grass.jpg", proj) == "textures/grass.jpg");  // normalised
+    CHECK(ToStoredPath(proj, proj).empty() || ToStoredPath(proj, proj) == ".");              // the root itself: nothing useful, never ".."
+    CHECK(ToStoredPath(disk + "/elsewhere/x.png", proj) == disk + "/elsewhere/x.png");       // outside: absolute
+    CHECK(ToStoredPath(proj + "2/x.png", proj) == proj + "2/x.png");                         // a sibling folder with the same prefix is NOT inside
+    CHECK(ToStoredPath("textures\\grass.jpg", proj) == "textures/grass.jpg");                // relative and backslashes: kept, as '/'
     CHECK(ToStoredPath("assets/textures/grass.jpg", "") == "assets/textures/grass.jpg");     // no root: as it is
     CHECK(ToStoredPath("", "/proj").empty());
 
@@ -109,8 +115,8 @@ static void TestPaths()
     CHECK(FromStoredPath("../up.png", "/proj/sub") == "/proj/up.png");
     CHECK(FromStoredPath("", "/proj").empty());
     // a round trip lands on the same file
-    CHECK(FromStoredPath(ToStoredPath("/proj/models/h.fbx", "/proj"), "/proj") == "/proj/models/h.fbx");
-    CHECK(FromStoredPath(ToStoredPath("/elsewhere/h.fbx", "/proj"), "/proj") == "/elsewhere/h.fbx");
+    CHECK(FromStoredPath(ToStoredPath(proj + "/models/h.fbx", proj), proj) == proj + "/models/h.fbx");
+    CHECK(FromStoredPath(ToStoredPath(disk + "/elsewhere/h.fbx", proj), proj) == disk + "/elsewhere/h.fbx");
 }
 
 int main()

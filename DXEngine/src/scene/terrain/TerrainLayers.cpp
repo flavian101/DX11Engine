@@ -60,7 +60,7 @@ namespace DXEngine::TerrainLayers
             const auto unit = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback; };
             l.color = { unit(l.color.x, d.r), unit(l.color.y, d.g), unit(l.color.z, d.b) };
             l.tile = std::isfinite(l.tile) ? std::clamp(l.tile, kMinTile, 100000.0f) : 4.0f;
-            l.roughness = unit(l.roughness, 0.9f);
+            l.roughness = unit(l.roughness, TerrainLayer::kUsualRoughness);
             l.displacement = std::isfinite(l.displacement) ? std::clamp(l.displacement, 0.0f, kMaxDisplacement) : 0.0f;
             l.rule.Sanitize();
         }
@@ -78,7 +78,7 @@ namespace DXEngine::TerrainLayers
             if (shown.x != color.x || shown.y != color.y || shown.z != color.z) material.SetTerrainColor(i, color);
             (i < 4 ? (&tileA.x)[i] : (&tileB.x)[i - 4]) = layer ? layer->tile : 4.0f;
 
-            const float roughness = layer ? layer->roughness : 0.9f;
+            const float roughness = layer ? layer->roughness : TerrainLayer::kUsualRoughness;
             if (material.GetProperties().terrainColor[i].w != roughness) material.SetTerrainRoughness(i, roughness);
 
             // The images reach the shader through the layer arrays (TerrainLayerArrays), not one slot each: a material that still has them
@@ -99,7 +99,7 @@ namespace DXEngine::TerrainLayers
         for (uint32_t i = 0; i < kMaxLayers; ++i)
         {
             const DirectX::XMFLOAT4 usual = DefaultTerrainColor(i);
-            const bool coloured = std::memcmp(&p.terrainColor[i], &usual, sizeof usual) != 0;
+            const bool coloured = std::memcmp(&p.terrainColor[i], &usual, sizeof(float) * 3) != 0;     // (not w: layers read from a material have the usual roughness)
             const bool images = material.GetTexture(TerrainAlbedoSlot(i)) || material.GetTexture(TerrainNormalSlot(i));
             const bool tiled = (i < 4 ? (&p.terrainTileA.x)[i] : (&p.terrainTileB.x)[i - 4]) != 4.0f;
             if (coloured || images || tiled || (i > 0 && rules[i].enabled)) count = std::max(count, i + 1);

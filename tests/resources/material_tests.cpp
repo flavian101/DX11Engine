@@ -299,9 +299,7 @@ static void TestMaterialRejectsInvalidSlots()
     m.SetTexture(TextureSlot::Normal, Tex());
     const uint32_t before = m.GetTextureMask();
     m.SetTexture(TextureSlot::Count, Tex());                          // the sentinel is not a slot
-    m.SetTexture(static_cast<TextureSlot>(14), Tex());
-    m.SetTexture(static_cast<TextureSlot>(12), Tex());
-    m.SetTexture(static_cast<TextureSlot>(13), Tex());                // the old, retired Shadow slot (and Irradiance, BRDF_LUT: 12 and 13)
+    m.SetTexture(static_cast<TextureSlot>(kTextureSlotCount + 1), Tex());
     m.SetTexture(static_cast<TextureSlot>(500), Tex());
     CHECK(m.GetTextureMask() == before);
     CHECK(m.GetTexture(static_cast<TextureSlot>(500)) == nullptr && m.GetTexture(TextureSlot::Count) == nullptr);
@@ -509,7 +507,9 @@ static void TestShaderFilesMatchTheTable()
     // caster has), and the fullscreen post-process pair (tone mapping)
     std::set<std::string> referenced = { "ShadowCaster.vs.hlsl", "ShadowCaster.ps.hlsl", "Fullscreen.vs.hlsl", "Tonemap.ps.hlsl",
                                          "BloomDownsample.ps.hlsl", "BloomUpsample.ps.hlsl",             // BloomPass's chain
-                                         "TerrainPatch.vs.hlsl" };      // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
+                                         "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
+                                         "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass
+                                         "SelectionMask.ps.hlsl", "SelectionOutline.ps.hlsl" };          // SelectionOutlinePass
     for (const auto& r : ShadingModels::All())
     {
         referenced.insert(r.vertexShader);
