@@ -9,13 +9,15 @@
 //      numbers come from the seed, the surface, the item and its cell. They depend on the surface's size (a terrain) or shape (a model),
 //      not on where it is or which way it is turned.
 //   2. PLACED: which spots are used (the density and the rules) and how each thing stands. By tile, and only the tiles whose ground,
-//      paint or rules changed since 'before'.
+//      paint or rules changed since 'before'. An item with a rule about others (ScatterRuleType::readsItems) comes after them, and
+//      only its tiles near a thing of theirs that came, went or moved are worked out again.
 //
 // Everything is kept in the surface's own space brought to metres ("metric": its stretch is in it, its turn and its position are not), so a
 // surface that is moved takes its things along without anything being worked out again.
 // ============================================================================
 #include "resources/mesh/MeshBvh.h"
 #include "scene/scatter/ScatterComponent.h"
+#include "scene/scatter/ScatterPoints.h"
 #include <DirectXCollision.h>
 #include <array>
 #include <functional>
@@ -102,6 +104,8 @@ namespace DXEngine
         std::vector<ScatterPatch> patches;
         size_t count = 0;
         size_t tilesMade = 0, tilesKept = 0;             // worked out now / taken over from 'before'
+        // where the things of each item stand that another one follows (ScatterRuleType::readsItems), world
+        std::vector<std::pair<uint32_t, std::shared_ptr<const ScatterPoints>>> points;
     };
 
     namespace ScatterGenerator

@@ -19,6 +19,7 @@
 
 namespace DXEngine
 {
+    class ScatterPoints;
     class Splatmap;
     class WaterSheets;
 
@@ -41,6 +42,7 @@ namespace DXEngine
         uint32_t column = 0, row = 0;                    // ... and the sample nearest to the place
         const WaterSheets* water = nullptr;              // null: no water near
         const std::vector<ScatterBox>* objects = nullptr;          // the ones chosen for the rule that is asked (ScatterRule::objects)
+        const std::vector<const ScatterPoints*>* others = nullptr; // where the items chosen for it stand (ScatterRule::items)
 
         // How much of a texture layer lies here, 0 to 1. On a terrain nobody painted, layer 0 is everywhere; away from terrain there are no
         // layers, and every one of them counts as there (a rule about paint has nothing to say about a rock).
@@ -70,6 +72,10 @@ namespace DXEngine
         float (*likely)(const float* v, const ScatterPlace& place) = nullptr;
         bool readsPaint = false, readsWater = false;     // what has to be handed to it (and worked out again when that changes)
         bool readsObjects = false;                       // it has a list of objects to choose
+        bool readsItems = false;                         // it has a list of other items of the Scatter to choose: those are placed first
+        // of one that readsItems: how far away a thing of theirs can matter, metres (so that one that moves has only the places near it worked
+        // out again). Null: any distance.
+        float (*reach)(const float* v) = nullptr;
     };
 
     namespace ScatterRules
@@ -89,6 +95,7 @@ namespace DXEngine
         bool on = true;
         std::vector<Uuid> objects;                       // of a kind that readsObjects: each stands for everything at and below it
         static constexpr size_t kMaxObjects = 256;
+        std::vector<uint32_t> items;                     // of a kind that readsItems: ScatterItem::id of others of the same Scatter
 
         ScatterRule() = default;
         explicit ScatterRule(const ScatterRuleType& t);           // with the kind's starting values

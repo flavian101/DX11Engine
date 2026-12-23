@@ -17,6 +17,7 @@
 #include "scene/ScenePicking.h"
 #include "scene/SceneSerializer.h"
 
+#include "scene/scatter/ScatterObjectModel.h"
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
@@ -213,7 +214,27 @@ namespace DXEngine
         const bool file = variant.loaded && !variant.model.empty();                  // (else it is drawn as the shape)
 
         Entity made, root;
-        if (file && RockAsset::IsRockFile(variant.model))
+        if (variant.object)
+        {
+            // a copy of that object, with all it has (its lights and so on too)
+            const Entity object = scene.FindByUuid(variant.object);
+            if (!object) return Entity();
+            const bool hidden = ScatterObjectModel::AllHidden(scene, object);
+            const XMFLOAT4X4 own = ScatterObjectModel::Own(object);
+            root = SceneEditing::Duplicate(scene, object);
+            if (!root) return Entity();
+            scene.SetParent(root, Entity());
+            SceneEditing::ApplyWorldMatrix(scene, root, own);
+            root.Get<NameComponent>().name = name;
+            std::vector<Entity> parts{ root };
+            for (size_t i = 0; hidden && i < parts.size(); ++i)
+            {
+                if (MeshRendererComponent* r = parts[i].TryGet<MeshRendererComponent>()) r->visible = true;
+                for (Entity c = scene.FirstChild(parts[i]); c; c = scene.NextSibling(c)) parts.push_back(c);
+            }
+            made = PutAt(scene, root, XMLoadFloat4x4(&own), outer);
+        }
+        else if (file && RockAsset::IsRockFile(variant.model))
         {
             if (!ctx.makeBridge) return Entity();
             RockAsset::Read read = RockAsset::Load(*ctx.makeBridge(), variant.model);

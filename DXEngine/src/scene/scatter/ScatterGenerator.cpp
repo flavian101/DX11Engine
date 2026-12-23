@@ -8,7 +8,10 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <set>
 #include <span>
+#include <tuple>
 #include <unordered_map>
 
 namespace DXEngine
@@ -288,6 +291,7 @@ namespace DXEngine
             const std::vector<Ground>& grounds;
             const ScatterMask* mask = nullptr;           // painted here (null: nothing)
             std::vector<std::vector<ScatterBox>> objects;          // of each rule that measures from some
+            std::vector<std::vector<const ScatterPoints*>> others; // of each rule about other items
         };
 
         using Held = std::vector<std::pair<uint32_t, uint32_t>>;
@@ -375,6 +379,7 @@ namespace DXEngine
                 for (size_t r = 0; r < item.rules.size(); ++r)
                 {
                     place.objects = r < s.objects.size() ? &s.objects[r] : nullptr;
+                    place.others = r < s.others.size() ? &s.others[r] : nullptr;
                     likely *= item.rules[r].Likely(place);
                     if (roll >= likely) break;
                 }
@@ -556,6 +561,148 @@ namespace DXEngine
         }
 
         template<class T> bool Same(const T& a, const T& b) { return std::memcmp(&a, &b, sizeof(T)) == 0; }
+
+        // ---------------------------------------------------------------- 4. items that follow others
+        // The items, each after those its rules name. A rule that would have two items wait for each other is not listened to: 'ignored' has it,
+        // as (item, rule, the item it names).
+        struct Order
+        {
+            std::vector<size_t> items;
+            std::set<std::tuple<uint32_t, size_t, uint32_t>> ignored;
+
+            explicit Order(const std::vector<ScatterItem>& all) : m_All(all), m_State(all.size(), 0) { for (size_t i = 0; i < all.size(); ++i) Visit(i); }
+            bool Listens(uint32_t item, size_t rule, uint32_t to) const { return !ignored.contains({ item, rule, to }); }
+            // the ones of one item
+            std::vector<std::pair<size_t, uint32_t>> IgnoredOf(uint32_t item) const
+            {
+                std::vector<std::pair<size_t, uint32_t>> out;
+                for (const auto& [i, rule, to] : ignored) if (i == item) out.push_back({ rule, to });
+                return out;
+            }
+
+        private:
+            void Visit(size_t i)
+            {
+                m_State[i] = 1;
+                for (size_t r = 0; r < m_All[i].rules.size(); ++r)
+                {
+                    const ScatterRule& rule = m_All[i].rules[r];
+                    if (!rule.on || !rule.type || !rule.type->readsItems) continue;
+                    for (const uint32_t id : rule.items)
+                        for (size_t k = 0; k < m_All.size(); ++k)
+                        {
+                            if (m_All[k].id != id) continue;
+                            if (m_State[k] == 1) ignored.insert({ m_All[i].id, r, id });
+                            else if (m_State[k] == 0) Visit(k);
+                        }
+                }
+                m_State[i] = 2;
+                items.push_back(i);
+            }
+            const std::vector<ScatterItem>& m_All;
+            std::vector<uint8_t> m_State;                // 1: on the way, 2: done
+        };
+
+        // Where the things of an item stand, and where that is not as it was.
+        struct Followed
+        {
+            std::shared_ptr<const ScatterPoints> points;
+            bool all = false;                            // nothing is known about before
+            std::vector<DirectX::BoundingBox> changed;   // round the things that came, went or moved, world
+        };
+
+        struct Foot
+        {
+            uint64_t id; uint32_t byHand; XMFLOAT3 at;
+            auto Key() const { return std::tie(id, byHand, at.x, at.y, at.z); }
+            bool operator<(const Foot& o) const { return Key() < o.Key(); }
+        };
+
+        // The things of a patch, but not those in the tiles of 'except'.
+        void Feet(const ScatterPatch& patch, const XMFLOAT4X4& rigid, const std::set<const ScatterTile*>& except, std::vector<Foot>& out)
+        {
+            const XMMATRIX toWorld = XMLoadFloat4x4(&rigid);
+            for (const bool byHand : { false, true })
+                for (const std::shared_ptr<const ScatterTile>& tile : byHand ? patch.byHand : patch.tiles)
+                {
+                    if (!tile || except.contains(tile.get())) continue;
+                    for (size_t v = 0; v < tile->matrices.size(); ++v)
+                        for (size_t i = 0; i < tile->matrices[v].size(); ++i)
+                        {
+                            const XMFLOAT4X4& m = tile->matrices[v][i];
+                            Foot f{ tile->ids[v][i], byHand ? 1u : 0u, {} };
+                            XMStoreFloat3(&f.at, XMVector3TransformCoord(XMVectorSet(m._41, m._42, m._43, 1.0f), toWorld));
+                            out.push_back(f);
+                        }
+                }
+        }
+
+        const ScatterSurface* SurfaceOf(const ScatterInputs& in, Uuid id)
+        {
+            for (const ScatterSurface& s : in.surfaces) if (s.entity == id) return &s;
+            return nullptr;
+        }
+
+        // 'now': the patches of the item, worked out already (none: it is switched off).
+        Followed Follow(uint32_t item, const std::vector<const ScatterPatch*>& now, const ScatterInputs& in, const ScatterResult* before)
+        {
+            Followed f;
+            f.all = !before;
+            std::shared_ptr<const ScatterPoints> had;
+            if (before)
+            {
+                for (const auto& [id, points] : before->points) if (id == item) had = points;
+                std::vector<Foot> feet, wereFeet;
+                for (const ScatterPatch& was : before->patches)
+                {
+                    if (was.item != item) continue;
+                    const ScatterSurface* wasOn = SurfaceOf(before->inputs, was.surface);
+                    const ScatterPatch* is = nullptr;
+                    for (const ScatterPatch* p : now) if (p->surface == was.surface) is = p;
+                    const ScatterSurface* on = is ? SurfaceOf(in, is->surface) : nullptr;
+                    if (!wasOn) continue;
+                    std::set<const ScatterTile*> both;       // the same tile in the same place: nothing in it changed
+                    if (on && Same(on->rigid, wasOn->rigid))
+                    {
+                        for (const auto& t : was.tiles) if (t) both.insert(t.get());
+                        std::set<const ScatterTile*> kept;
+                        for (const auto& t : is->tiles) if (t && both.contains(t.get())) kept.insert(t.get());
+                        both = std::move(kept);
+                    }
+                    Feet(was, wasOn->rigid, both, wereFeet);
+                    if (on) Feet(*is, on->rigid, both, feet);
+                }
+                for (const ScatterPatch* p : now)
+                    if (std::none_of(before->patches.begin(), before->patches.end(), [&](const ScatterPatch& w) { return w.item == item && w.surface == p->surface; }))
+                        if (const ScatterSurface* on = SurfaceOf(in, p->surface)) Feet(*p, on->rigid, {}, feet);
+                std::sort(feet.begin(), feet.end());
+                std::sort(wereFeet.begin(), wereFeet.end());
+                std::vector<Foot> differ;
+                std::set_symmetric_difference(feet.begin(), feet.end(), wereFeet.begin(), wereFeet.end(), std::back_inserter(differ));
+                std::map<std::array<int32_t, 3>, std::pair<XMFLOAT3, XMFLOAT3>> cells;         // (one box for each few metres, not one for each thing)
+                for (const Foot& d : differ)
+                {
+                    const auto [it, first] = cells.try_emplace({ Cell(d.at.x, 8.0f), Cell(d.at.y, 8.0f), Cell(d.at.z, 8.0f) }, d.at, d.at);
+                    auto& [low, high] = it->second;
+                    low = { std::min(low.x, d.at.x), std::min(low.y, d.at.y), std::min(low.z, d.at.z) };
+                    high = { std::max(high.x, d.at.x), std::max(high.y, d.at.y), std::max(high.z, d.at.z) };
+                }
+                for (const auto& [key, box] : cells)
+                {
+                    DirectX::BoundingBox b;
+                    DirectX::BoundingBox::CreateFromPoints(b, XMLoadFloat3(&box.first), XMLoadFloat3(&box.second));
+                    f.changed.push_back(b);
+                }
+            }
+            if (had && f.changed.empty()) { f.points = std::move(had); return f; }
+            std::vector<Foot> feet;
+            for (const ScatterPatch* p : now) if (const ScatterSurface* on = SurfaceOf(in, p->surface)) Feet(*p, on->rigid, {}, feet);
+            std::vector<XMFLOAT3> points;
+            points.reserve(feet.size());
+            for (const Foot& foot : feet) points.push_back(foot.at);
+            f.points = std::make_shared<const ScatterPoints>(std::move(points));
+            return f;
+        }
     }
 
     XMFLOAT4X4 ScatterGenerator::PlaceOf(const ScatterEdit& e, const Heightfield* ground, const XMFLOAT3X3& stretch)
@@ -682,16 +829,53 @@ namespace DXEngine
 
         size_t done = 0;
         const size_t total = in.surfaces.size() * in.items.size();
-        for (const ScatterSurface& surface : in.surfaces)
-        {
-            const ScatterSurface* wasSurface = nullptr;
-            if (was)
+        std::vector<const ScatterSurface*> wasSurfaces(in.surfaces.size(), nullptr);
+        if (was)
+            for (size_t n = 0; n < in.surfaces.size(); ++n)
                 for (const ScatterSurface& s : was->surfaces)
-                    if (s.entity == surface.entity && (s.ground != nullptr) == (surface.ground != nullptr) && Same(s.stretch, surface.stretch)) wasSurface = &s;
-            double area = -1.0;                          // of a model, worked out once
+                    if (s.entity == in.surfaces[n].entity && (s.ground != nullptr) == (in.surfaces[n].ground != nullptr) && Same(s.stretch, in.surfaces[n].stretch)) wasSurfaces[n] = &s;
+        std::vector<double> areas(in.surfaces.size(), -1.0);           // of the models, each worked out once
+        std::vector<std::optional<ScatterPatch>> patches(total);       // [surface * items + item]
+        const Order order(in.items);
+        const std::optional<Order> wasOrder = was ? std::optional<Order>(std::in_place, was->items) : std::nullopt;
+        std::map<uint32_t, Followed> followed;           // by item, made when the first one that follows it comes
 
-            for (const ScatterItem& item : in.items)
+        for (const size_t itemIndex : order.items)
+        {
+            const ScatterItem& item = in.items[itemIndex];
+
+            // the items its rules are about: they stand already
+            std::vector<std::vector<const ScatterPoints*>> others;
+            struct Near { const Followed* items; float reach; };
+            std::vector<Near> follows;
+            for (size_t r = 0; r < item.rules.size(); ++r)
             {
+                const ScatterRule& rule = item.rules[r];
+                if (!rule.on || !rule.type || !rule.type->readsItems) continue;
+                others.resize(item.rules.size());
+                for (const uint32_t id : rule.items)
+                {
+                    if (id == item.id || !order.Listens(item.id, r, id)) continue;
+                    auto it = followed.find(id);
+                    if (it == followed.end())
+                    {
+                        std::vector<const ScatterPatch*> theirs;
+                        for (size_t k = 0; k < in.items.size(); ++k)
+                            if (in.items[k].id == id)
+                                for (size_t n = 0; n < in.surfaces.size(); ++n) if (const auto& p = patches[n * in.items.size() + k]) theirs.push_back(&*p);
+                        it = followed.emplace(id, Follow(id, theirs, in, before)).first;
+                    }
+                    others[r].push_back(it->second.points.get());
+                    follows.push_back({ &it->second, rule.type->reach ? rule.type->reach(rule.values.data()) : FLT_MAX });
+                }
+            }
+            const bool orderKept = was && order.IgnoredOf(item.id) == wasOrder->IgnoredOf(item.id);
+
+            for (size_t surfaceIndex = 0; surfaceIndex < in.surfaces.size(); ++surfaceIndex)
+            {
+                const ScatterSurface& surface = in.surfaces[surfaceIndex];
+                const ScatterSurface* wasSurface = wasSurfaces[surfaceIndex];
+                double& area = areas[surfaceIndex];
                 if (progress) progress(done, total);
                 ++done;
                 if (!surface.ground && !surface.triangles) continue;
@@ -742,7 +926,7 @@ namespace DXEngine
                 const ScatterMask* mask = in.MaskOf(item.id, surface.entity);
                 std::vector<ScatterMask::Part> repainted;
                 const bool maskKept = was && MaskChanges(was->MaskOf(item.id, surface.entity), mask, repainted);
-                Standing standing{ in, item, surface, grounds, mask, {} };
+                Standing standing{ in, item, surface, grounds, mask, {}, others };
                 bool objectsKept = true;
                 for (size_t r = 0; r < item.rules.size(); ++r)
                 {
@@ -758,8 +942,25 @@ namespace DXEngine
                     }
                 }
                 const bool keep = old && old->spots == patch.spots && wasItem && PlaceAlike(*wasItem, item) && areaKept && Same(wasSurface->rigid, surface.rigid)
-                    && (!readsWater || waterKept) && (surface.ground || groundsKept) && maskKept && objectsKept;
+                    && (!readsWater || waterKept) && (surface.ground || groundsKept) && maskKept && objectsKept && orderKept;
                 const XMMATRIX toOwn = XMMatrixInverse(nullptr, StretchOf(surface));
+
+                // whether something its rules are about came, went or moved near enough to a tile to matter there
+                const auto othersMoved = [&](const std::array<int32_t, 3>& tile)
+                {
+                    if (follows.empty()) return false;
+                    constexpr float half = ScatterGenerator::kTile * 0.5f;
+                    DirectX::BoundingBox box({ tile[0] * ScatterGenerator::kTile + half, surface.ground ? 0.0f : tile[1] * ScatterGenerator::kTile + half, tile[2] * ScatterGenerator::kTile + half },
+                                             { half, surface.ground ? 1.0e6f : half, half });
+                    box.Transform(box, XMLoadFloat4x4(&surface.rigid));
+                    return std::any_of(follows.begin(), follows.end(), [&](const Near& f)
+                    {
+                        if (f.items->all || (f.reach >= FLT_MAX && !f.items->changed.empty())) return true;
+                        DirectX::BoundingBox wide = box;
+                        wide.Extents = { box.Extents.x + f.reach, box.Extents.y + f.reach, box.Extents.z + f.reach };
+                        return std::any_of(f.items->changed.begin(), f.items->changed.end(), [&](const DirectX::BoundingBox& c) { return wide.Intersects(c); });
+                    });
+                };
 
                 patch.held = HoldBack(surface, *patch.spots, patch.spacing, of(taken, item.id, surface.entity), here);
 
@@ -769,7 +970,7 @@ namespace DXEngine
                 JobSystem::Get().ParallelFor(tiles.size(), [&](size_t t)
                 {
                     const auto held = HeldIn(patch.held, t);
-                    if (keep && !Touches(repainted, tiles[t].key, surface.ground != nullptr, toOwn) && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint)))
+                    if (keep && !Touches(repainted, tiles[t].key, surface.ground != nullptr, toOwn) && !othersMoved(tiles[t].key) && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint)))
                     { patch.tiles[t] = old->tiles[t]; return; }
                     patch.tiles[t] = PlaceTile(standing, tiles[t].spots, held);
                     made[t] = 1;
@@ -781,9 +982,11 @@ namespace DXEngine
                 }
                 PutByHand(patch, item, surface, here);
                 out->count += patch.count;
-                out->patches.push_back(std::move(patch));
+                patches[surfaceIndex * in.items.size() + itemIndex] = std::move(patch);
             }
         }
+        for (std::optional<ScatterPatch>& p : patches) if (p) out->patches.push_back(std::move(*p));
+        for (auto& [id, f] : followed) out->points.push_back({ id, std::move(f.points) });
         if (progress) progress(total, total);
         return out;
     }

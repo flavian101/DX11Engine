@@ -2,6 +2,7 @@
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/AssetPicker.h"
 #include "editor/PropertyGrid.h"
+#include "editor/ScatterPresets.h"
 #include "editor/TransformEditing.h"
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/ScatterMode.h"
@@ -10,6 +11,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterObjectModel.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneSerializer.h"
 
@@ -53,7 +55,7 @@ namespace DXEngine
             ComponentCategory Category() const override { return ComponentCategory::World; }
             bool Removable(Entity) const override { return true; }
             void Remove(EditorContext&, Entity e) override { e.Remove<ScatterComponent>(); }
-            void OnSelect(Entity) override { m_Item = 0; m_Problem = nullptr; m_Chosen = {}; m_Euler.Reset(); }
+            void OnSelect(Entity) override { m_Item = 0; m_Problem = nullptr; m_Chosen = {}; m_Euler.Reset(); m_Presets.ClearMessage(); }
 
             bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<ScatterComponent>(); }
             bool AddMenu(EditorContext&, Entity e) override
@@ -92,7 +94,7 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
 
-                Items(ctx, s);
+                Items(ctx, e, s);
                 if (m_Item < s.items.size()) Item(ctx, e, s, s.items[m_Item]);
             }
 
@@ -132,7 +134,7 @@ namespace DXEngine
                         std::vector<std::string> names;
                         std::vector<const char*> labels;
                         for (size_t v = 0; v < item.variants.size(); ++v)
-                            names.push_back(std::to_string(v + 1) + "  " + (item.variants[v].model.empty() ? item.variants[v].shape : FileName(item.variants[v].model)));
+                            names.push_back(std::to_string(v + 1) + "  " + LookOf(*ctx.scene, item.variants[v]));
                         for (const std::string& n : names) labels.push_back(n.c_str());
                         int variant = static_cast<int>(at.variant);
                         if (PropertyGrid::Combo("Variant", variant, labels.data(), static_cast<int>(labels.size()))) ctx.hand.SetVariant(ctx, static_cast<uint32_t>(variant));
@@ -224,18 +226,73 @@ namespace DXEngine
             void Surfaces(EditorContext& ctx, Entity self, ScatterComponent& s)
             {
                 ImGui::SeparatorText("Surfaces");
-                Objects(ctx, self, s.surfaces, { "Nothing to stand on yet: add a terrain, a rock or a model.", "Scatter nothing on it any more.", "Add surface...", true, ScatterComponent::kMaxItems * 1000 });
+                Objects(ctx, self, s.surfaces, { "Nothing to stand on yet: add a terrain, a rock or a model.", "Scatter nothing on it any more.", "Add surface...", For::Surface, ScatterComponent::kMaxItems * 1000 });
             }
 
             // A list of objects of the scene: a row each, a button to choose more, and a place to drop them on.
+            enum class For { Surface, Measure, Model };  // what things can stand on; any object but a terrain; what can be scattered itself
             struct ListLook
             {
                 const char* none; const char* remove; const char* add;
-                bool surfaces;                           // only what things can stand on; else any object but a terrain
+                For what;
                 size_t most;
             };
-            bool Fits(Scene& scene, const ListLook& look, Entity e) const
-            { return look.surfaces ? ScatterSystem::IsSurface(e) || (!e.Has<TerrainComponent>() && ScatterSystem::HasSurface(scene, e)) : !e.Has<TerrainComponent>() && !e.Has<SkyboxComponent>(); }
+            static bool Fits(Scene& scene, For what, Entity e)
+            {
+                if (what == For::Model) return ScatterObjectModel::Possible(scene, e);
+                if (what == For::Surface) return ScatterSystem::IsSurface(e) || (!e.Has<TerrainComponent>() && ScatterSystem::HasSurface(scene, e));
+                return !e.Has<TerrainComponent>() && !e.Has<SkyboxComponent>();
+            }
+
+            // An object dragged here from the Hierarchy onto the last item drawn, when it is one of those. Invalid: none.
+            static Entity Dropped(Scene& scene, For what, Entity self)
+            {
+                Entity out;
+                if (!ImGui::BeginDragDropTarget()) return out;
+                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("DX_ENTITY"); p && p->DataSize == sizeof(uint32_t))      // (HierarchyPanel's)
+                    if (const entt::entity id = static_cast<entt::entity>(*static_cast<const uint32_t*>(p->Data)); scene.Registry().valid(id))
+                        if (Entity e = scene.Wrap(id); e != self && (Fits(scene, what, e) || (what == For::Surface && ScatterSystem::HasSurface(scene, e)))) out = e;
+                ImGui::EndDragDropTarget();
+                return out;
+            }
+
+            // Inside an open popup: the objects of the scene that fit, with a search. Invalid: none chosen in this frame.
+            Entity ChooseObject(Scene& scene, For what, Entity self, const std::vector<Uuid>& leaveOut = {})
+            {
+                if (ImGui::IsWindowAppearing()) { m_Search[0] = 0; ImGui::SetKeyboardFocusHere(); }
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+                ImGui::InputTextWithHint("##search", "Search", m_Search, sizeof m_Search);
+                size_t shown = 0;
+                Entity chosen;
+                for (const bool terrains : { true, false })          // the ground first
+                    for (Entity root = scene.FirstRoot(); root && shown < 200; root = scene.NextRoot(root))
+                        Offer(scene, what, self, leaveOut, root, terrains, shown, chosen);
+                if (shown == 0) ImGui::TextDisabled("Nothing found.");
+                return chosen;
+            }
+
+            // One object of the Hierarchy and those below it, as choices.
+            void Offer(Scene& scene, For what, Entity self, const std::vector<Uuid>& leaveOut, Entity e, bool terrains, size_t& shown, Entity& chosen)
+            {
+                if (e == self || shown >= 200) return;
+                const std::string& name = e.Get<NameComponent>().name;
+                if (e.Has<TerrainComponent>() == terrains && Contains(name, m_Search) && std::find(leaveOut.begin(), leaveOut.end(), scene.GetUuid(e)) == leaveOut.end()
+                    && Fits(scene, what, e))
+                {
+                    ImGui::PushID(static_cast<int>(static_cast<uint32_t>(e.Id())));
+                    if (ImGui::Selectable(name.empty() ? "(no name)" : name.c_str())) chosen = e;
+                    ImGui::PopID();
+                    ++shown;
+                }
+                for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) Offer(scene, what, self, leaveOut, c, terrains, shown, chosen);
+            }
+
+            // What a variant is drawn as, in a word or two.
+            static std::string LookOf(Scene& scene, const ScatterVariant& v)
+            {
+                if (v.object) { Entity e = scene.FindByUuid(v.object); return e ? e.Get<NameComponent>().name : std::string("(no longer in the scene)"); }
+                return v.model.empty() ? v.shape : std::string(FileName(v.model));
+            }
 
             void AddTo(EditorContext& ctx, std::vector<Uuid>& list, const ListLook& look, Entity e)
             {
@@ -258,55 +315,36 @@ namespace DXEngine
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", look.remove);
                     ImGui::SameLine();
                     if (!e) ImGui::TextDisabled("(no longer in the scene)");
-                    else if (look.surfaces && !ScatterSystem::HasSurface(scene, e)) ImGui::TextDisabled("%s  (has no surface)", e.Get<NameComponent>().name.c_str());
+                    else if (look.what == For::Surface && !ScatterSystem::HasSurface(scene, e)) ImGui::TextDisabled("%s  (has no surface)", e.Get<NameComponent>().name.c_str());
                     else ImGui::TextUnformatted(e.Get<NameComponent>().name.c_str());
                     ImGui::PopID();
                     if (take) { list.erase(list.begin() + static_cast<ptrdiff_t>(i)); ctx.MarkEdited(); break; }
                 }
-                if (ImGui::Button(look.add, ImVec2(-FLT_MIN, 0))) { m_Search[0] = 0; ImGui::OpenPopup("addobject"); }
+                if (ImGui::Button(look.add, ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("addobject");
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Or drag objects here from the Hierarchy. An object stands for everything below it.");
                 if (ImGui::BeginPopup("addobject"))
                 {
-                    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-                    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
-                    ImGui::InputTextWithHint("##search", "Search", m_Search, sizeof m_Search);
-                    size_t shown = 0;
-                    for (const bool terrains : { true, false })          // the ground first
-                        for (Entity root = scene.FirstRoot(); root && shown < 200; root = scene.NextRoot(root))
-                            Offer(ctx, list, look, self, root, terrains, shown);
-                    if (shown == 0) ImGui::TextDisabled("Nothing found.");
+                    if (Entity e = ChooseObject(scene, look.what, self, list)) AddTo(ctx, list, look, e);
                     ImGui::EndPopup();
                 }
                 ImGui::EndGroup();
-                if (ImGui::BeginDragDropTarget())
-                {
-                    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("DX_ENTITY"); p && p->DataSize == sizeof(uint32_t))      // (HierarchyPanel's)
-                        if (const entt::entity id = static_cast<entt::entity>(*static_cast<const uint32_t*>(p->Data)); scene.Registry().valid(id))
-                            if (Entity dropped = scene.Wrap(id); dropped != self && (Fits(scene, look, dropped) || (look.surfaces && ScatterSystem::HasSurface(scene, dropped)))) AddTo(ctx, list, look, dropped);
-                    ImGui::EndDragDropTarget();
-                }
+                if (Entity e = Dropped(scene, look.what, self)) AddTo(ctx, list, look, e);
             }
 
-            // One object of the Hierarchy and those below it, as choices.
-            void Offer(EditorContext& ctx, std::vector<Uuid>& list, const ListLook& look, Entity self, Entity e, bool terrains, size_t& shown)
+            // An item that places an object of the scene.
+            void AddObjectItem(EditorContext& ctx, ScatterComponent& s, Entity object)
             {
-                if (e == self || shown >= 200) return;
-                const std::string& name = e.Get<NameComponent>().name;
-                if (Fits(*ctx.scene, look, e) && e.Has<TerrainComponent>() == terrains && Contains(name, m_Search)
-                    && std::find(list.begin(), list.end(), ctx.scene->GetUuid(e)) == list.end())
-                {
-                    ImGui::PushID(static_cast<int>(static_cast<uint32_t>(e.Id())));
-                    if (ImGui::Selectable(name.empty() ? "(no name)" : name.c_str())) AddTo(ctx, list, look, e);
-                    ImGui::PopID();
-                    ++shown;
-                }
-                for (Entity c = ctx.scene->FirstChild(e); c; c = ctx.scene->NextSibling(c)) Offer(ctx, list, look, self, c, terrains, shown);
+                if (!s.AddItem(ScatterObjectModel::ItemOf(*ctx.scene, object))) return;
+                m_Item = s.items.size() - 1;
+                m_Problem = nullptr;
+                ctx.MarkEdited();
             }
 
-            void Items(EditorContext& ctx, ScatterComponent& s)
+            void Items(EditorContext& ctx, Entity self, ScatterComponent& s)
             {
                 ImGui::SeparatorText("Items");
                 if (m_Item >= s.items.size()) m_Item = s.items.empty() ? 0 : s.items.size() - 1;
+                ImGui::BeginGroup();
                 if (!s.items.empty() && ImGui::BeginTable("##items", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
                 {
                     ImGui::TableSetupColumn("on", ImGuiTableColumnFlags_WidthFixed);
@@ -333,12 +371,19 @@ namespace DXEngine
                 ImGui::BeginDisabled(s.items.size() >= ScatterComponent::kMaxItems);
                 if (ImGui::Button("Add item...")) ImGui::OpenPopup("additem");
                 ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Or drag an object here from the Hierarchy to scatter copies of it.");
                 if (ImGui::BeginPopup("additem"))
                 {
                     for (const char* shape : FoliageTypes::kShapes)
                     {
                         const ScatterItem item = ScatterComponent::ItemOf(shape);
                         if (ImGui::MenuItem(item.name.c_str())) { s.AddItem(item); m_Item = s.items.size() - 1; ctx.MarkEdited(); }
+                    }
+                    ImGui::Separator();
+                    if (ImGui::BeginMenu("An object of the scene"))
+                    {
+                        if (Entity e = ChooseObject(*ctx.scene, For::Model, self)) AddObjectItem(ctx, s, e);
+                        ImGui::EndMenu();
                     }
                     ImGui::EndPopup();
                 }
@@ -357,6 +402,35 @@ namespace DXEngine
                     ctx.MarkEdited();
                 }
                 ImGui::EndDisabled();
+                PropertyGrid::SameLineIfFits("Presets...");
+                if (ImGui::Button("Presets...")) ImGui::OpenPopup("presets");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The items and their rules as a file of the project, for other terrains and other scenes.");
+                bool save = false;
+                if (ImGui::BeginPopup("presets"))
+                {
+                    save = ImGui::MenuItem("Save these items...", nullptr, false, !s.items.empty());
+                    if (ImGui::BeginMenu("Add the items of"))
+                    {
+                        const size_t had = s.items.size();
+                        if (m_Presets.Menu(ctx, s, false)) m_Item = had;
+                        ImGui::EndMenu();
+                    }
+                    if (ImGui::BeginMenu("Replace the items with"))
+                    {
+                        if (m_Presets.Menu(ctx, s, true)) m_Item = 0;
+                        ImGui::EndMenu();
+                    }
+                    ImGui::EndPopup();
+                }
+                if (save) ImGui::OpenPopup("savepreset");
+                if (ImGui::BeginPopup("savepreset"))
+                {
+                    m_Presets.SaveForm(ctx, s, self.Get<NameComponent>().name);
+                    ImGui::EndPopup();
+                }
+                ImGui::EndGroup();
+                if (Entity e = Dropped(*ctx.scene, For::Model, self)) AddObjectItem(ctx, s, e);
+                if (!m_Presets.Message().empty()) PropertyGrid::Note("%s", m_Presets.Message().c_str());
             }
 
             void Item(EditorContext& ctx, Entity self, ScatterComponent& s, ScatterItem& item)
@@ -370,7 +444,7 @@ namespace DXEngine
                     for (size_t v = 0; v < item.variants.size(); ++v)
                     {
                         ImGui::PushID(static_cast<int>(v));
-                        const bool removed = Variant(ctx, item, v);
+                        const bool removed = Variant(ctx, self, item, v);
                         ImGui::PopID();
                         if (removed) { s.RemoveVariant(item, v); ctx.MarkEdited(); break; }
                     }
@@ -417,14 +491,14 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
 
-                if (PropertyGrid::Section("Rules")) Rules(ctx, self, item);
+                if (PropertyGrid::Section("Rules")) Rules(ctx, self, s, item);
                 Painted(ctx, self, s, item);
                 ByHand(ctx, s, item);
                 ImGui::PopID();
             }
 
             // One model of the item. True when it is to be removed.
-            bool Variant(EditorContext& ctx, ScatterItem& item, size_t index)
+            bool Variant(EditorContext& ctx, Entity self, ScatterItem& item, size_t index)
             {
                 ScatterVariant& v = item.variants[index];
                 const bool several = item.variants.size() > 1, isRock = RockAsset::IsRockFile(v.model);
@@ -439,13 +513,13 @@ namespace DXEngine
                 }
                 int shape = 0;
                 for (int i = 0; i < static_cast<int>(std::size(FoliageTypes::kShapes)); ++i) if (v.shape == FoliageTypes::kShapes[i]) shape = i;
-                if (v.model.empty() && PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes)))) v.shape = FoliageTypes::kShapes[shape];
+                if (v.model.empty() && !v.object && PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes)))) v.shape = FoliageTypes::kShapes[shape];
 
                 std::string path = isRock ? std::string() : v.model;
                 AssetPicker::Options options;
                 options.kind = AssetPicker::Kind::Model;
                 options.allowClear = !path.empty();
-                options.emptyText = isRock ? "None: the rock file below" : "Built in";
+                options.emptyText = v.object ? "None: the object below" : isRock ? "None: the rock file below" : "Built in";
                 options.tooltip = "Any model the engine imports. Clear it for the built-in shape.";
                 if (AssetPicker::Row("Model", path, options)) Use(ctx, v, path);
 
@@ -456,6 +530,30 @@ namespace DXEngine
                 rocks.allowClear = isRock;
                 rocks.tooltip = "A rock made in Rock mode and saved as a rock file. Editing that rock changes these too.";
                 if (AssetPicker::Row("Rock", rock, rocks)) Use(ctx, v, rock);
+
+                PropertyGrid::Label("Object", "An object of this scene with everything below it, as it looks now: editing it changes these too. Hide the original if only these are to be seen.");
+                const float clear = v.object ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f;
+                if (ImGui::Button((v.object ? LookOf(*ctx.scene, v) + "###object" : std::string("None###object")).c_str(), ImVec2(-(clear + FLT_MIN), 0))) ImGui::OpenPopup("object");
+                Entity object = Dropped(*ctx.scene, For::Model, self);
+                if (v.object)
+                {
+                    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+                    if (ImGui::Button("x##object", ImVec2(ImGui::GetFrameHeight(), 0))) { v.object = {}; v.loaded = nullptr; ctx.MarkEdited(); }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the built-in shape.");
+                }
+                if (ImGui::BeginPopup("object"))
+                {
+                    if (Entity e = ChooseObject(*ctx.scene, For::Model, self)) object = e;
+                    ImGui::EndPopup();
+                }
+                if (object)
+                {
+                    v.object = ctx.scene->GetUuid(object);
+                    v.model.clear();
+                    v.loaded = ScatterObjectModel::Of(*ctx.scene, object);
+                    m_Problem = nullptr;
+                    ctx.MarkEdited();
+                }
 
                 if (several) PropertyGrid::Float("Chance", v.weight, 0.01f, 0.0f, 1000.0f, "%.2f", "How often it is this one, against the others.");
                 return removed;
@@ -482,11 +580,40 @@ namespace DXEngine
                     if (!model) { m_Problem = "That model has nothing to scatter: it needs a mesh that is not animated."; return; }
                 }
                 v.model = path;
+                v.object = {};
                 v.loaded = std::move(model);
                 ctx.MarkEdited();
             }
 
-            void Rules(EditorContext& ctx, Entity self, ScatterItem& item)
+            // The other items of the Scatter that a rule is about.
+            void Others(EditorContext& ctx, const ScatterComponent& s, const ScatterItem& item, ScatterRule& rule)
+            {
+                if (s.items.size() < 2) { PropertyGrid::Note("There is no other item in this Scatter yet."); return; }
+                if (rule.items.empty()) PropertyGrid::Note("Choose the items it is about:");
+                bool circle = false;
+                for (const ScatterItem& other : s.items)
+                {
+                    if (other.id == item.id) continue;
+                    const auto at = std::find(rule.items.begin(), rule.items.end(), other.id);
+                    bool on = at != rule.items.end();
+                    const bool waits = s.Follows(other.id, item.id);       // it is placed after this one: this one cannot also be placed after it
+                    circle |= on && waits;
+                    ImGui::PushID(static_cast<int>(other.id));
+                    ImGui::BeginDisabled(waits && !on);
+                    if (ImGui::Checkbox(((other.name.empty() ? std::string("(no name)") : other.name) + "###other").c_str(), &on))
+                    {
+                        if (on) rule.items.insert(std::lower_bound(rule.items.begin(), rule.items.end(), other.id), other.id);
+                        else rule.items.erase(at);
+                        ctx.MarkEdited();
+                    }
+                    ImGui::EndDisabled();
+                    if (waits && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("It has a rule about this item: the two cannot wait for each other.");
+                    ImGui::PopID();
+                }
+                if (circle) PropertyGrid::Note("Items wait for each other in a circle: one of their rules is not listened to.");
+            }
+
+            void Rules(EditorContext& ctx, Entity self, const ScatterComponent& s, ScatterItem& item)
             {
                 if (item.rules.empty()) PropertyGrid::Note("No rules: it stands anywhere.");
                 for (size_t i = 0; i < item.rules.size(); ++i)
@@ -520,7 +647,8 @@ namespace DXEngine
                         PropertyGrid::End();
                     }
                     if (rule.type->readsObjects)
-                        Objects(ctx, self, rule.objects, { "Choose the objects to measure from.", "Measure from it no more.", "Add object...", false, ScatterRule::kMaxObjects });
+                        Objects(ctx, self, rule.objects, { "Choose the objects to measure from.", "Measure from it no more.", "Add object...", For::Measure, ScatterRule::kMaxObjects });
+                    if (rule.type->readsItems) Others(ctx, s, item, rule);
                     ImGui::EndDisabled();
                     ImGui::PopID();
                     if (removed) { item.rules.erase(item.rules.begin() + static_cast<ptrdiff_t>(i)); ctx.MarkEdited(); break; }
@@ -563,6 +691,7 @@ namespace DXEngine
                 ImGui::EndCombo();
             }
 
+            ScatterPresets m_Presets;
             size_t m_Item = 0;                          // the item whose settings are shown
             ScatterThing m_Chosen;                      // the thing shown last
             TransformEditing::EulerCache m_Euler;       // of the chosen thing (so that a drag past 90 degrees does not flip)

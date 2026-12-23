@@ -34,7 +34,9 @@ namespace DXEngine
         std::string shape = "rock";      // the built-in model (FoliageTypes::kShapes): drawn without a 'model', and the size one in other units is brought to
         std::string model;               // a model file or a rock file (.dxrock), as the project stores paths; empty = the shape
         float weight = 1.0f;             // how often it is chosen, against the item's other variants
-        std::shared_ptr<const FoliageModel> loaded;      // never saved: 'model' as it is drawn (null = the shape)
+        std::shared_ptr<const FoliageModel> loaded;      // never saved: 'model' or 'object' as it is drawn (null = the shape)
+        // An object of the scene, in place of 'model' and 'shape': it is drawn as it looks now (ScatterObjectModel), and nothing is when it is gone.
+        Uuid object{};
     };
 
     struct ScatterItem
@@ -61,7 +63,7 @@ namespace DXEngine
         std::vector<ScatterRule> rules;
 
         void Sanitize();
-        // The model variant 'i' draws: its own, else its built-in shape. Null when 'shapes' is null, or there is no such variant.
+        // The model variant 'i' draws: its own, else its built-in shape. Null when 'shapes' is null, there is no such variant, or its object is gone.
         const FoliageModel* ModelOf(size_t i, const FoliageModels* shapes) const;
     };
 
@@ -110,7 +112,10 @@ namespace DXEngine
         ScatterItem* AddItem(ScatterItem item);
         // One more item like it, with what was painted for it (not what was changed by hand). Null as AddItem.
         ScatterItem* CopyItem(size_t index);
-        // Takes an item away, with its edits and its paint.
+        // Whether an item is placed after another: a rule of it (one that is on) names the other, or one that is itself placed after that. Two
+        // items cannot wait for each other: a rule that would make them is not listened to (ScatterGenerator), and not offered.
+        bool Follows(uint32_t item, uint32_t other) const;
+        // Takes an item away, with its edits and its paint. Rules of others that name it forget it.
         void RemoveItem(size_t index);
         // Takes a variant away; the things set to it by hand become the item's first.
         void RemoveVariant(ScatterItem& item, size_t variant);

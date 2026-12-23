@@ -90,50 +90,100 @@ namespace DXEngine::ScatterJson
         }
     }
 
+    Value ItemToJson(const ScatterItem& item)
+    {
+        Value i = Value::MakeObject();
+        i.Set("id", item.id).Set("name", item.name);
+        if (!item.enabled) i.Set("off", true);
+        if (item.on != ScatterItem::On::Anything) i.Set("on", NameOf(kOn, item.on));
+        for (const auto& f : kFields) i.Set(f.key, item.*f.field);
+        i.Set("castsShadows", item.castsShadows);
+        Value variants = Value::MakeArray();
+        for (const ScatterVariant& v : item.variants)
+        {
+            Value o = Value::MakeObject();
+            o.Set("shape", v.shape);
+            if (v.object) o.Set("object", v.object.ToString());
+            else if (!v.model.empty()) o.Set("model", v.model);
+            o.Set("weight", v.weight);
+            variants.Push(std::move(o));
+        }
+        i.Set("variants", std::move(variants));
+        Value rules = Value::MakeArray();
+        for (const ScatterRule& r : item.rules)
+        {
+            if (!r.type) continue;
+            Value o = Value::MakeObject();
+            o.Set("type", r.type->key);
+            if (!r.on) o.Set("off", true);
+            for (size_t k = 0; k < r.type->fields.size() && k < r.values.size(); ++k)
+                if (r.type->fields[k].kind == ScatterRuleField::Kind::Check) o.Set(r.type->fields[k].key, r.values[k] > 0.5f);
+                else o.Set(r.type->fields[k].key, r.values[k]);
+            if (r.type->readsObjects)
+            {
+                Value objects = Value::MakeArray();
+                for (const Uuid id : r.objects) objects.Push(id.ToString());
+                o.Set("objects", std::move(objects));
+            }
+            if (r.type->readsItems)
+            {
+                Value others = Value::MakeArray();
+                for (const uint32_t id : r.items) others.Push(id);
+                o.Set("items", std::move(others));
+            }
+            rules.Push(std::move(o));
+        }
+        i.Set("rules", std::move(rules));
+        return i;
+    }
+
+    ScatterItem ItemFromJson(ComponentLoadContext& ctx, const Value& i)
+    {
+        ScatterItem item;
+        item.id = Whole(i["id"], 0);
+        if (i["name"].IsString()) item.name = i["name"].AsString();
+        item.enabled = !i["off"].AsBool(false);
+        if (i.Has("on") && !ParseEnum(kOn, i["on"].AsString(), item.on)) ctx.Warn(ctx.who + ": '" + item.name + "' stands on '" + i["on"].AsString() + "', which is nothing known: used anything");
+        for (const auto& f : kFields) ReadClamped(ctx, i, "scatter", f.key, item.*f.field, f.lowest, f.highest);
+        item.castsShadows = i["castsShadows"].AsBool(true);
+        item.variants.clear();
+        for (size_t k = 0; k < i["variants"].Size(); ++k)
+        {
+            const Value& v = i["variants"].At(k);
+            ScatterVariant variant;
+            if (v["shape"].IsString()) variant.shape = v["shape"].AsString();
+            variant.model = v["model"].AsString();
+            if (v.Has("object") && !Uuid::Parse(v["object"].AsString(), variant.object)) ctx.Warn(ctx.who + ": the object a variant of '" + item.name + "' is drawn as is not an id, it was left out");
+            variant.weight = v["weight"].AsFloat(1.0f);
+            item.variants.push_back(std::move(variant));
+        }
+        for (size_t k = 0; k < i["rules"].Size(); ++k)
+        {
+            const Value& r = i["rules"].At(k);
+            const ScatterRuleType* type = ScatterRules::Find(r["type"].AsString());
+            if (!type) { ctx.Warn(ctx.who + ": '" + item.name + "' has a rule of the unknown kind '" + r["type"].AsString() + "', it was left out"); continue; }
+            ScatterRule rule(*type);
+            rule.on = !r["off"].AsBool(false);
+            for (size_t f = 0; f < type->fields.size(); ++f)
+            {
+                const Value& v = r[type->fields[f].key];
+                rule.values[f] = v.IsBool() ? (v.AsBool() ? 1.0f : 0.0f) : v.AsFloat(rule.values[f]);
+            }
+            for (size_t n2 = 0; type->readsObjects && n2 < r["objects"].Size(); ++n2)
+                if (Uuid id; Uuid::Parse(r["objects"].At(n2).AsString(), id)) rule.objects.push_back(id);
+                else ctx.Warn(ctx.who + ": an object of '" + item.name + "'s rule '" + type->name + "' is not an id, it was left out");
+            for (size_t n2 = 0; type->readsItems && n2 < r["items"].Size(); ++n2) rule.items.push_back(Whole(r["items"].At(n2), 0));
+            item.rules.push_back(std::move(rule));
+        }
+        return item;
+    }
+
     Value ToJson(const ScatterComponent& s)
     {
         Value surfaces = Value::MakeArray();
         for (const Uuid id : s.surfaces) surfaces.Push(id.ToString());
         Value items = Value::MakeArray();
-        for (const ScatterItem& item : s.items)
-        {
-            Value i = Value::MakeObject();
-            i.Set("id", item.id).Set("name", item.name);
-            if (!item.enabled) i.Set("off", true);
-            if (item.on != ScatterItem::On::Anything) i.Set("on", NameOf(kOn, item.on));
-            for (const auto& f : kFields) i.Set(f.key, item.*f.field);
-            i.Set("castsShadows", item.castsShadows);
-            Value variants = Value::MakeArray();
-            for (const ScatterVariant& v : item.variants)
-            {
-                Value o = Value::MakeObject();
-                o.Set("shape", v.shape);
-                if (!v.model.empty()) o.Set("model", v.model);
-                o.Set("weight", v.weight);
-                variants.Push(std::move(o));
-            }
-            i.Set("variants", std::move(variants));
-            Value rules = Value::MakeArray();
-            for (const ScatterRule& r : item.rules)
-            {
-                if (!r.type) continue;
-                Value o = Value::MakeObject();
-                o.Set("type", r.type->key);
-                if (!r.on) o.Set("off", true);
-                for (size_t k = 0; k < r.type->fields.size() && k < r.values.size(); ++k)
-                    if (r.type->fields[k].kind == ScatterRuleField::Kind::Check) o.Set(r.type->fields[k].key, r.values[k] > 0.5f);
-                    else o.Set(r.type->fields[k].key, r.values[k]);
-                if (r.type->readsObjects)
-                {
-                    Value objects = Value::MakeArray();
-                    for (const Uuid id : r.objects) objects.Push(id.ToString());
-                    o.Set("objects", std::move(objects));
-                }
-                rules.Push(std::move(o));
-            }
-            i.Set("rules", std::move(rules));
-            items.Push(std::move(i));
-        }
+        for (const ScatterItem& item : s.items) items.Push(ItemToJson(item));
         Value o = Value::MakeObject();
         o.Set("seed", s.seed).Set("surfaces", std::move(surfaces));
         o.Set("useArea", s.useArea).Set("area", Floats(&s.area.x, 2));
@@ -171,42 +221,7 @@ namespace DXEngine::ScatterJson
         for (size_t n = 0; n < j["items"].Size(); ++n)
         {
             if (s.items.size() == ScatterComponent::kMaxItems) { ctx.Warn(ctx.who + ": more items than a scatter can have, the rest were dropped"); break; }
-            const Value& i = j["items"].At(n);
-            ScatterItem item;
-            item.id = Whole(i["id"], 0);
-            if (i["name"].IsString()) item.name = i["name"].AsString();
-            item.enabled = !i["off"].AsBool(false);
-            if (i.Has("on") && !ParseEnum(kOn, i["on"].AsString(), item.on)) ctx.Warn(ctx.who + ": '" + item.name + "' stands on '" + i["on"].AsString() + "', which is nothing known: used anything");
-            for (const auto& f : kFields) ReadClamped(ctx, i, "scatter", f.key, item.*f.field, f.lowest, f.highest);
-            item.castsShadows = i["castsShadows"].AsBool(true);
-            item.variants.clear();
-            for (size_t k = 0; k < i["variants"].Size(); ++k)
-            {
-                const Value& v = i["variants"].At(k);
-                ScatterVariant variant;
-                if (v["shape"].IsString()) variant.shape = v["shape"].AsString();
-                variant.model = v["model"].AsString();
-                variant.weight = v["weight"].AsFloat(1.0f);
-                item.variants.push_back(std::move(variant));
-            }
-            for (size_t k = 0; k < i["rules"].Size(); ++k)
-            {
-                const Value& r = i["rules"].At(k);
-                const ScatterRuleType* type = ScatterRules::Find(r["type"].AsString());
-                if (!type) { ctx.Warn(ctx.who + ": '" + item.name + "' has a rule of the unknown kind '" + r["type"].AsString() + "', it was left out"); continue; }
-                ScatterRule rule(*type);
-                rule.on = !r["off"].AsBool(false);
-                for (size_t f = 0; f < type->fields.size(); ++f)
-                {
-                    const Value& v = r[type->fields[f].key];
-                    rule.values[f] = v.IsBool() ? (v.AsBool() ? 1.0f : 0.0f) : v.AsFloat(rule.values[f]);
-                }
-                for (size_t n2 = 0; type->readsObjects && n2 < r["objects"].Size(); ++n2)
-                    if (Uuid id; Uuid::Parse(r["objects"].At(n2).AsString(), id)) rule.objects.push_back(id);
-                    else ctx.Warn(ctx.who + ": an object of '" + item.name + "'s rule '" + type->name + "' is not an id, it was left out");
-                item.rules.push_back(std::move(rule));
-            }
-            s.items.push_back(std::move(item));
+            s.items.push_back(ItemFromJson(ctx, j["items"].At(n)));
         }
         s.nextEdit = std::max(Whole(j["nextEdit"], 1), 1u);
         size_t broken = 0;

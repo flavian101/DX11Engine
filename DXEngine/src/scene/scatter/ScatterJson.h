@@ -5,7 +5,7 @@
 //         { "id": 1, "name": "Rocks", "spacing": 4, ..., "variants": [ { "shape": "rock", "model": "assets/rocks/a.dxrock", "weight": 1 } ],
 //           "rules": [ { "type": "slope", "least": 0, "most": 35, "fade": 5 } ] } ] }
 //
-// A rule's settings are its kind's (ScatterRuleType::fields). A rule of a kind this engine does not know is left out, and said so.
+// A variant that is an object of the scene has "object": "3f2a..." in place of "model". A rule's settings are its kind's (ScatterRuleType::fields). A rule of a kind this engine does not know is left out, and said so.
 #include "scene/scatter/ScatterComponent.h"
 #include <string>
 
@@ -17,6 +17,9 @@ namespace DXEngine
     namespace ScatterJson
     {
         Json::Value ToJson(const ScatterComponent& scatter);
+        // One item of it (a preset is a list of these: ScatterPreset). Not sanitized yet when read, and without its models.
+        Json::Value ItemToJson(const ScatterItem& item);
+        ScatterItem ItemFromJson(ComponentLoadContext& ctx, const Json::Value& j);
         // The settings alone; LoadModels brings the models the variants name.
         ScatterComponent FromJson(ComponentLoadContext& ctx, const Json::Value& j);
         void LoadModels(ComponentLoadContext& ctx, ScatterComponent& scatter);

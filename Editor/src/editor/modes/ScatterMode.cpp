@@ -9,6 +9,7 @@
 #include "scene/Ray.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterPreset.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainQuery.h"
@@ -316,10 +317,20 @@ namespace DXEngine
             if (chosen) { ctx.selection.Set(e); ctx.revealSelection = true; }
         }
         ImGui::Spacing();
-        const bool make = ImGui::Button("New Scatter", ImVec2(-FLT_MIN, 0));
+        bool make = ImGui::Button("New Scatter", ImVec2(-FLT_MIN, 0));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Over the selected objects, or over the first terrain when none of them has a surface.");
+        ScatterComponent preset;
+        if (ImGui::Button("New Scatter from a preset...", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("preset");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("With the items of a preset: a Scatter's Presets button in the Inspector saves one.");
+        if (ImGui::BeginPopup("preset"))
+        {
+            make |= m_Presets.Menu(ctx, preset, false);
+            ImGui::EndPopup();
+        }
+        if (!m_Presets.Message().empty()) PropertyGrid::Note("%s", m_Presets.Message().c_str());
         if (!make) return false;
         Entity e = SceneEditing::CreateScatter(*ctx.scene, ctx.selection.All());
+        if (!preset.items.empty()) ScatterPreset::Use(e.Get<ScatterComponent>(), preset.items, true);
         ctx.selection.Set(e);
         ctx.revealSelection = true;
         ctx.MarkEdited();

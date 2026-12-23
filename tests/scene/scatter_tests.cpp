@@ -15,7 +15,10 @@
 #include "scene/ScenePicking.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterObjectModel.h"
 #include "scene/scatter/ScatterPainting.h"
+#include "scene/scatter/ScatterPoints.h"
+#include "scene/scatter/ScatterPreset.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
@@ -31,6 +34,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <random>
 #include <set>
 #include <vector>
 
@@ -1004,7 +1008,14 @@ static void TestEditsSavedAndUndone()
     CHECK(before.Restore(scene, project.bridge).ok);
     Settle(scene);
     e = scene.FindByUuid(id);
-    CHECK(PartOf(rules, Things(e)) && Things(e).size() == rules.size() && e.Get<ScatterComponent>().runtime.placed->tilesMade <= 3);
+    CHECK(Things(e).size() == rules.size());
+    CHECK(PartOf(rules, Things(e)));
+    {
+        // (three things, each by its old and its new place, and either may be where tiles meet)
+        const ScatterResult& r = *e.Get<ScatterComponent>().runtime.placed;
+        CHECK(r.tilesMade <= 8 && r.tilesKept > r.tilesMade);
+        if (r.tilesMade > 3) std::printf("    undo made %zu tiles, kept %zu\n", r.tilesMade, r.tilesKept);
+    }
     CHECK(after.Restore(scene, project.bridge).ok);
     Settle(scene);
     e = scene.FindByUuid(id);
@@ -1498,7 +1509,356 @@ static void TestDrawn()
     CHECK(drawn(parts[0].mesh) == 0);
 }
 
-int main()
+// ---------------------------------------------------------------- items that follow others
+static std::map<uint64_t, Thing> OfItem(const std::map<uint64_t, Thing>& things, uint32_t item)
+{
+    std::map<uint64_t, Thing> out;
+    for (const auto& [id, t] : things) if (t.item == item) out[id] = t;
+    return out;
+}
+
+static float NearestOf(const std::map<uint64_t, Thing>& things, const XMFLOAT3& at)
+{
+    float best = FLT_MAX;
+    for (const auto& [id, t] : things) { const XMFLOAT3 p = t.At(); best = std::min(best, std::hypot(p.x - at.x, p.y - at.y, p.z - at.z)); }
+    return best;
+}
+
+// What stands is what the same scene gives when it is worked out from nothing
+static bool AsFromNothing(Scene& scene, Entity scatter)
+{
+    Project p;
+    Scene fresh;
+    if (!SceneSerializer::Load(SceneSerializer::Save(scene, p.bridge).text, fresh, p.bridge).ok) return false;
+    Settle(fresh);
+    const auto now = Things(scatter), want = Things(fresh.FindByUuid(scene.GetUuid(scatter)));
+    return now.size() == want.size() && PartOf(now, want);
+}
+
+static void TestPoints()
+{
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> at(-50.0f, 50.0f);
+    for (const size_t count : { size_t(0), size_t(1), size_t(2), size_t(3), size_t(1000) })
+    {
+        std::vector<XMFLOAT3> points;
+        for (size_t i = 0; i < count; ++i) points.push_back({ at(random), i % 3 ? at(random) : 0.0f, i % 5 ? at(random) : 10.0f });      // (some share a coordinate)
+        const ScatterPoints tree(points);
+        size_t wrong = 0;
+        for (int i = 0; i < 2000; ++i)
+        {
+            const XMFLOAT3 q{ at(random), at(random) * 0.2f, i % 7 ? at(random) : 10.0f };
+            float best = FLT_MAX;
+            for (const XMFLOAT3& p : points) best = std::min(best, std::hypot(p.x - q.x, p.y - q.y, p.z - q.z));
+            wrong += best == FLT_MAX ? tree.Nearest(q) != FLT_MAX : !Near(tree.Nearest(q), best, 1e-3f);
+            if (std::fabs(best - 5.0f) > 1e-3f) wrong += best < 5.0f ? !Near(tree.Nearest(q, 5.0f), best, 1e-3f) : tree.Nearest(q, 5.0f) != FLT_MAX;
+        }
+        CHECK(wrong == 0 && tree.Count() == count);
+    }
+}
+
+static void TestFollowing()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    Entity ball = MakeBall(scene, 6.0f, { 30, 3, 30 });
+    Entity e = MakeScatter(scene, { ground, ball }, Plain(14.0f));
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    s.AddItem(Plain(1.5f));
+    const uint32_t trees = s.items[0].id, mushrooms = s.items[1].id;
+    Settle(scene);
+    const auto all = OfItem(Things(e), mushrooms);
+    CHECK(!all.empty() && !OfItem(Things(e), trees).empty());
+    const auto expect = [&](int line, float least, float most, uint32_t follower, const std::map<uint64_t, Thing>& free, uint32_t followed)
+    {
+        const auto things = Things(e);
+        const auto now = OfItem(things, follower), others = OfItem(things, followed);
+        size_t want = 0, close = 0;
+        for (const auto& [id, t] : free)
+        {
+            const float d = NearestOf(others, t.At());
+            want += d >= least && d <= most;
+            close += std::fabs(d - least) < 1e-3f || std::fabs(d - most) < 1e-3f;        // (either is right)
+        }
+        const size_t off = now.size() > want ? now.size() - want : want - now.size();
+        if (off > close || !PartOf(now, free) || now.empty()) { std::printf("  FAILED line %d: %zu stand, wanted %zu\n", line, now.size(), want); ++g_failed; }
+    };
+
+    ScatterRule follow = ScatterRule::Make("follow", { { "useLeast", 0.0f }, { "most", 4.0f }, { "fade", 0.0f } });
+    s.items[1].rules = { follow };
+    Settle(scene);
+    CHECK(OfItem(Things(e), mushrooms).size() == all.size());        // no item chosen: it says nothing
+    s.items[1].rules[0].items = { trees };
+    Settle(scene);
+    expect(__LINE__, 0.0f, 4.0f, mushrooms, all, trees);
+    s.items[1].rules[0].Set("useLeast", 1.0f);
+    s.items[1].rules[0].Set("least", 2.0f);
+    Settle(scene);
+    expect(__LINE__, 2.0f, 4.0f, mushrooms, all, trees);
+    s.items[1].rules[0].Set("useMost", 0.0f);
+    Settle(scene);
+    expect(__LINE__, 2.0f, FLT_MAX, mushrooms, all, trees);
+    s.items[1].rules[0] = follow;
+    s.items[1].rules[0].items = { trees };
+    s.items[1].rules[0].Set("fade", 2.0f);
+    Settle(scene);
+    CHECK(AsFromNothing(scene, e));
+    s.items[1].rules[0].Set("fade", 0.0f);
+    Settle(scene);
+
+    // the order of the items does not matter
+    std::swap(s.items[0], s.items[1]);
+    Settle(scene);
+    expect(__LINE__, 0.0f, 4.0f, mushrooms, all, trees);
+    std::swap(s.items[0], s.items[1]);
+    Settle(scene);
+
+    // one tree moved by hand: those round it go along, and only the tiles near its old and its new place are made again
+    {
+        const auto things = OfItem(Things(e), trees);
+        ScatterThing thing;
+        for (const auto& [id, t] : things)
+            if (t.surface == scene.GetUuid(ground) && (!thing.id || std::hypot(t.At().x + 30, t.At().z + 30) < std::hypot(things.at(thing.id).At().x + 30, things.at(thing.id).At().z + 30)))
+            { thing.item = t.item; thing.surface = t.surface; thing.id = id; }
+        const XMFLOAT3 stood = things.at(thing.id).At();
+        XMFLOAT4X4 to;
+        XMStoreFloat4x4(&to, XMMatrixTranslation(stood.x + 5.0f, stood.y, stood.z + 1.0f));
+        CHECK(ScatterEditing::Place(scene, s, thing, to));
+        Settle(scene);
+        const size_t made = s.runtime.placed->tilesMade, kept = s.runtime.placed->tilesKept;
+        CHECK(made >= 1 && made <= 10 && kept > made);
+        expect(__LINE__, 0.0f, 4.0f, mushrooms, all, trees);
+        CHECK(AsFromNothing(scene, e));
+        CHECK(ScatterEditing::Remove(scene, s, thing));
+        Settle(scene);
+        expect(__LINE__, 0.0f, 4.0f, mushrooms, all, trees);
+        CHECK(NearestOf(OfItem(Things(e), mushrooms), { stood.x + 5.0f, stood.y, stood.z + 1.0f }) > 0.0f && AsFromNothing(scene, e));
+        s.edits.clear();
+        Settle(scene);
+        expect(__LINE__, 0.0f, 4.0f, mushrooms, all, trees);
+    }
+
+    // the ball moved with what stands on it, and made larger
+    {
+        ball.Get<TransformComponent>().position = { -25, 3, 20 };
+        Settle(scene);
+        CHECK(AsFromNothing(scene, e));
+        ball.Get<TransformComponent>().scale = { 1.5f, 1.5f, 1.5f };
+        Settle(scene);
+        CHECK(AsFromNothing(scene, e));
+    }
+
+    // flies round the mushrooms round the trees; and in a circle, which is not followed for ever
+    s.AddItem(Plain(1.0f));
+    const uint32_t flies = s.items[2].id;
+    Settle(scene);
+    const auto everyFly = OfItem(Things(e), flies);
+    s.items[2].rules = { ScatterRule::Make("follow", { { "useLeast", 0.0f }, { "most", 1.0f }, { "fade", 0.0f } }) };
+    s.items[2].rules[0].items = { mushrooms };
+    Settle(scene);
+    expect(__LINE__, 0.0f, 1.0f, flies, everyFly, mushrooms);
+    CHECK(s.Follows(flies, trees) && s.Follows(flies, mushrooms) && !s.Follows(trees, flies) && !s.Follows(trees, trees));
+    s.seed = 77;
+    Settle(scene);
+    CHECK(AsFromNothing(scene, e));
+    s.items[0].rules = { ScatterRule::Make("follow", { { "most", 5.0f } }) };
+    s.items[0].rules[0].items = { flies };
+    Settle(scene);
+    CHECK(s.Follows(trees, trees) && !Things(e).empty() && AsFromNothing(scene, e));
+    s.items[0].rules[0].on = false;
+    Settle(scene);
+    CHECK(!s.Follows(trees, trees) && AsFromNothing(scene, e));
+    s.items[0].rules.clear();
+    s.seed = 1;
+
+    // none of them there: there is nothing to be near, and all the room to keep away from
+    s.items[0].enabled = false;
+    Settle(scene);
+    CHECK(OfItem(Things(e), mushrooms).empty() && OfItem(Things(e), flies).empty());
+    s.items[1].rules[0].Set("useMost", 0.0f);
+    s.items[1].rules[0].Set("useLeast", 1.0f);
+    Settle(scene);
+    CHECK(!OfItem(Things(e), mushrooms).empty() && AsFromNothing(scene, e));
+    s.items[0].enabled = true;
+    s.items[1].rules[0].Set("useMost", 1.0f);
+    Settle(scene);
+    CHECK(AsFromNothing(scene, e));
+
+    // saved; copied; taken away
+    Project p;
+    Scene again;
+    CHECK(SceneSerializer::Load(SceneSerializer::Save(scene, p.bridge).text, again, p.bridge).ok);
+    CHECK(again.FindByUuid(scene.GetUuid(e)).Get<ScatterComponent>().items[1].rules == s.items[1].rules && s.items[1].rules[0].items == std::vector<uint32_t>{ trees });
+    CHECK(s.CopyItem(1) && s.items.back().rules[0].items == std::vector<uint32_t>{ trees });
+    s.RemoveItem(0);
+    CHECK(s.items[0].rules[0].items.empty() && s.items[1].rules[0].items == std::vector<uint32_t>{ mushrooms } && s.items.back().rules[0].items.empty());
+    s.items[0].rules[0].items = { 999, s.items[0].id, flies };
+    s.Sanitize();
+    CHECK(s.items[0].rules[0].items == std::vector<uint32_t>{ flies });
+}
+
+// ---------------------------------------------------------------- an object of the scene
+static void TestObjectOfTheScene()
+{
+    Project p;
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    // a post with a head, turned and twice the size, somewhere in the air
+    Entity lamp = scene.CreateEntity("Lamp"), post = scene.CreateEntity("Post"), head = scene.CreateEntity("Head");
+    scene.SetParent(post, lamp);
+    scene.SetParent(head, lamp);
+    post.Add<MeshRendererComponent>().mesh = Mesh::CreateCube(nullptr, 1.0f);
+    post.Get<MeshRendererComponent>().materials = { MaterialFactory::CreateLitMaterial("iron") };
+    post.Get<TransformComponent>().scale = { 0.2f, 3.0f, 0.2f };
+    post.Get<TransformComponent>().position = { 0, 1.5f, 0 };
+    head.Add<MeshRendererComponent>().mesh = Mesh::CreateSphere(nullptr, 0.4f, 12);
+    head.Get<MeshRendererComponent>().materials = { MaterialFactory::CreateLitMaterial("glass") };
+    head.Get<TransformComponent>().position = { 0, 3.2f, 0 };
+    head.Add<LightComponent>();
+    lamp.Get<TransformComponent>().position = { 500, 40, -300 };
+    lamp.Get<TransformComponent>().scale = { 2, 2, 2 };
+    XMStoreFloat4(&lamp.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(0, 0.6f, 0));
+    TransformSystem::Update(scene);
+
+    Entity nothing = scene.CreateEntity("Nothing");
+    CHECK(ScatterObjectModel::Possible(scene, lamp) && !ScatterObjectModel::Possible(scene, nothing) && !ScatterObjectModel::Possible(scene, ground) && !ScatterObjectModel::Possible(scene, Entity()));
+    ScatterItem item = ScatterObjectModel::ItemOf(scene, lamp);
+    CHECK(item.name == "Lamp" && item.variants[0].object == scene.GetUuid(lamp) && item.spacing >= 0.5f && item.spacing < 20.0f);
+    item.spacing = 12.0f;
+    item.viewDistance = 1000.0f;
+    item.minScale = item.maxScale = 1.0f;
+    Entity e = MakeScatter(scene, { ground }, item);
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    Settle(scene);
+    CHECK(s.Count() > 0);
+    const std::shared_ptr<const FoliageModel> model = s.items[0].variants[0].loaded;
+    CHECK(model && model->parts.size() == 2 && model->materials.size() == 2 && Near(model->height, 7.2f, 0.05f));
+    CHECK(model && model->parts[0].mesh == post.Get<MeshRendererComponent>().mesh && model->parts[1].material == head.Get<MeshRendererComponent>().materials[0]);
+
+    ExtractionCamera above;
+    XMStoreFloat4x4(&above.view, XMMatrixLookAtLH(XMVectorSet(0, 200, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
+    XMStoreFloat4x4(&above.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
+    above.position = { 0, 200, 0 };
+    SceneExtraction extraction;
+    BatchQueue batches;
+    RenderStatistics stats;
+    const auto drawn = [&](const std::shared_ptr<Mesh>& mesh)
+    {
+        batches = {};
+        extraction.Extract(scene, above, batches, stats);
+        size_t n = 0;
+        for (const DrawItem& d : batches.opaque) if (d.mesh == mesh) n += d.instanceCount;
+        return n;
+    };
+    const std::shared_ptr<Mesh> bulb = head.Get<MeshRendererComponent>().mesh;
+    CHECK(drawn(bulb) == s.Count());                     // (the lamp itself is far out of the picture)
+    // each head over its foot, as high as on the lamp
+    for (const DrawItem& d : batches.opaque)
+        if (d.mesh == bulb)
+            for (uint32_t i = 0; i < d.instanceCount; ++i)
+            {
+                const XMFLOAT4X4& w = batches.instances[d.firstInstance + i].world;
+                CHECK(Near(w._42, 6.4f, 0.02f) && Near(NearestOf(Things(e), { w._41, 0.0f, w._43 }), 0.0f, 0.02f));
+            }
+
+    // looked at every frame, made anew only when it looks different
+    Settle(scene);
+    lamp.Get<TransformComponent>().position = { -700, 90, 1200 };
+    Settle(scene);
+    CHECK(s.items[0].variants[0].loaded == model);
+    const auto placed = s.runtime.placed;
+    head.Get<TransformComponent>().position.y = 5.2f;
+    Settle(scene);
+    CHECK(s.items[0].variants[0].loaded != model && Near(s.items[0].variants[0].loaded->height, 11.2f, 0.05f) && s.runtime.placed == placed);
+    head.Get<MeshRendererComponent>().materials[0] = MaterialFactory::CreateLitMaterial("red glass");
+    Settle(scene);
+    CHECK(s.items[0].variants[0].loaded->parts[1].material == head.Get<MeshRendererComponent>().materials[0]);
+    // one part hidden; all hidden: the original only
+    head.Get<MeshRendererComponent>().visible = false;
+    Settle(scene);
+    CHECK(s.items[0].variants[0].loaded->parts.size() == 1 && !ScatterObjectModel::AllHidden(scene, lamp));
+    post.Get<MeshRendererComponent>().visible = false;
+    Settle(scene);
+    CHECK(s.items[0].variants[0].loaded->parts.size() == 2 && ScatterObjectModel::AllHidden(scene, lamp) && drawn(bulb) == s.Count());
+    post.Get<MeshRendererComponent>().visible = head.Get<MeshRendererComponent>().visible = true;
+
+    // saved by its id, undone, gone and brought back
+    const Uuid id = scene.GetUuid(e), lampId = scene.GetUuid(lamp);
+    Scene again;
+    CHECK(SceneSerializer::Load(SceneSerializer::Save(scene, p.bridge).text, again, p.bridge).ok);
+    Settle(again);
+    const ScatterVariant& read = again.FindByUuid(id).Get<ScatterComponent>().items[0].variants[0];
+    CHECK(read.object == lampId && read.loaded && read.loaded->parts.size() == 2 && read.loaded->parts[0].mesh == again.FindByUuid(lampId).GetScene()->FindByUuid(scene.GetUuid(post)).Get<MeshRendererComponent>().mesh);
+    SceneSnapshot snapshot;
+    CHECK(snapshot.Take(scene, p.bridge).ok);
+    scene.DestroyEntity(lamp);
+    Settle(scene);
+    CHECK(s.Count() > 0 && !s.items[0].ModelOf(0, s.runtime.shapes.get()) && drawn(bulb) == 0);       // nothing, and not a rock in its place
+    CHECK(snapshot.Restore(scene, p.bridge).ok);
+    Settle(scene);
+    const ScatterComponent& back = scene.FindByUuid(id).Get<ScatterComponent>();
+    CHECK(back.items[0].ModelOf(0, back.runtime.shapes.get()) && back.items[0].variants[0].loaded->parts.size() == 2);
+}
+
+// ---------------------------------------------------------------- presets
+static void TestPresets()
+{
+    Project p;
+    Scene scene;
+    Entity ground = MakeGround(scene), ball = MakeBall(scene, 3.0f, { 0, 3, 0 });
+    ScatterItem pine = ScatterComponent::ItemOf("pine");
+    pine.name = "Old pines";
+    pine.density = 0.6f;
+    Entity e = MakeScatter(scene, { ground }, pine);
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    TransformSystem::Update(scene);
+    s.AddItem(ScatterObjectModel::ItemOf(scene, ball));
+    s.AddItem(ScatterComponent::ItemOf("bush"));
+    ScatterRule follow = ScatterRule::Make("follow", { { "most", 6.0f } }), away = ScatterRule::Make("distance");
+    follow.items = { s.items[0].id, s.items[1].id };
+    away.objects = { scene.GetUuid(ball) };
+    s.items[2].rules = { follow, away };
+    s.items[2].variants.push_back({ "grass", "", 0.5f, nullptr });
+    s.items[2].variants.push_back(s.items[1].variants[0]);
+    Settle(scene);
+
+    const ScatterPreset::Written written = ScatterPreset::ToText(s);
+    CHECK(written.items == 2 && written.leftOut.size() == 4 && s.items.size() == 3);       // the ball, as an item, a variant, to measure from and to follow
+    CHECK(written.text.find(scene.GetUuid(ball).ToString()) == std::string::npos && written.text.find(scene.GetUuid(ground).ToString()) == std::string::npos);
+    const ScatterPreset::Read read = ScatterPreset::FromText(p.bridge, written.text, "forest.dxscatter");
+    CHECK(read.ok && read.warnings.empty() && read.items.size() == 2);
+    if (read.items.size() != 2) return;
+    CHECK(read.items[0].name == "Old pines" && read.items[0].density == 0.6f && read.items[0].rules == s.items[0].rules && read.items[1].variants.size() == 2);
+
+    // into another Scatter that has items: ids of their own, and the rule means the pine that came along
+    Scene other;
+    Entity land = MakeGround(other);
+    Entity to = MakeScatter(other, { land }, Plain(5.0f));
+    ScatterComponent& o = to.Get<ScatterComponent>();
+    o.AddItem(Plain(9.0f));
+    CHECK(ScatterPreset::Use(o, read.items, false) == 2 && o.items.size() == 4);
+    CHECK(o.items[2].id == 3 && o.items[3].id == 4 && o.items[3].rules[0].items == std::vector<uint32_t>{ 3 });
+    Settle(other);
+    CHECK(o.Count(3) > 0 && AsFromNothing(other, to));
+    CHECK(ScatterPreset::Use(o, read.items, true) == 2 && o.items.size() == 2 && o.items[0].id == 5 && o.items[1].rules[0].items == std::vector<uint32_t>{ 5 });
+    CHECK(o.surfaces.size() == 1);
+    while (o.items.size() + 1 < ScatterComponent::kMaxItems) o.AddItem(Plain(50.0f));
+    CHECK(ScatterPreset::Use(o, read.items, false) == 1 && o.items.size() == ScatterComponent::kMaxItems);
+
+    // what is no preset
+    for (const char* text : { "", "{", "[]", "{ \"format\": \"dxengine.rock\", \"version\": 1 }", "{ \"format\": \"dxengine.scatter\", \"version\": 99, \"items\": [ {} ] }",
+                              "{ \"format\": \"dxengine.scatter\", \"version\": 1, \"items\": [] }" })
+    {
+        const ScatterPreset::Read bad = ScatterPreset::FromText(p.bridge, text);
+        CHECK(!bad.ok && !bad.error.empty() && bad.items.empty());
+    }
+    CHECK(!ScatterPreset::Load(p.bridge, "assets/scatter/not there.dxscatter").ok);
+    const ScatterPreset::Read odd = ScatterPreset::FromText(p.bridge, "{ \"format\": \"dxengine.scatter\", \"version\": 1, \"items\": [ { \"spacing\": -3, \"rules\": [ { \"type\": \"moonlight\" } ], \"variants\": [ { \"model\": \"assets/none.fbx\" } ] } ] }");
+    CHECK(odd.ok && odd.warnings.size() >= 2 && odd.items.size() == 1 && odd.items[0].spacing >= 0.1f && odd.items[0].rules.empty());
+}
+
+// With an argument: only the tests whose name has it in it
+int main(int argc, char** argv)
 {
     const struct { const char* name; void (*run)(); } tests[] = {
         { "rules answer how likely a place is; a new kind is one call", TestRules },
@@ -1524,8 +1884,13 @@ int main()
         { "painted on a terrain", TestPaintedOnATerrain },
         { "painted on a model, and one put by hand", TestPaintedOnAModel },
         { "drawn, with shadows, hidden, far away", TestDrawn },
+        { "the nearest of many points", TestPoints },
+        { "items that follow others", TestFollowing },
+        { "an object of the scene as an item", TestObjectOfTheScene },
+        { "presets", TestPresets },
     };
-    for (const auto& t : tests) { std::printf("%s\n", t.name); t.run(); }
+    for (const auto& t : tests)
+        if (argc < 2 || std::string(t.name).find(argv[1]) != std::string::npos) { std::printf("%s\n", t.name); t.run(); }
     std::printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

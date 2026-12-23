@@ -57,6 +57,7 @@ namespace DXEngine::AssetPicker
             case Kind::Model:       return Icon::Mesh;
             case Kind::Environment: return Icon::Sky;
             case Kind::Foliage:     return Icon::File;
+            case Kind::Scatter:     return Icon::File;
             case Kind::Rock:        return Icon::Mesh;
             default:                return Icon::Image;
             }
@@ -71,6 +72,7 @@ namespace DXEngine::AssetPicker
             case Kind::Heightmap:   return "heightmaps";
             case Kind::Foliage:     return "foliage assets";
             case Kind::Rock:        return "rock files";
+            case Kind::Scatter:     return "scatter presets";
             default:                return "textures";
             }
         }
@@ -84,6 +86,7 @@ namespace DXEngine::AssetPicker
             case Kind::Heightmap:   return [] { return PlatformDialogs::OpenHeightmapFile(); };
             case Kind::Foliage:     return [] { return PlatformDialogs::OpenFoliageFile(); };
             case Kind::Rock:        return [] { return PlatformDialogs::OpenRockFile(); };
+            case Kind::Scatter:     return [] { return PlatformDialogs::OpenScatterFile(); };
             default:                return [] { return PlatformDialogs::OpenImageFile(); };
             }
         }
@@ -216,6 +219,7 @@ namespace DXEngine::AssetPicker
         case Kind::Heightmap:   return ext == ".png" || ext == ".r16" || ext == ".raw";
         case Kind::Foliage:     return ext == ".dxfoliage";
         case Kind::Rock:        return ext == ".dxrock";
+        case Kind::Scatter:     return ext == ".dxscatter";
         }
         return false;
     }

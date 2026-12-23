@@ -39,6 +39,8 @@
 #include "scene/rock/RockAsset.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterObjectModel.h"
+#include "scene/scatter/ScatterPreset.h"
 #include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "editor/SceneEditing.h"
@@ -2608,7 +2610,7 @@ static void TestViewportDropAndMoveOnSurfaces()
 
 // Moves the mouse over 'window' until it is on the item with that label, then clicks it. An item inside a tab (or anything else that
 // pushes an id) names that id as its 'scope' (TabScope). An item below the window's bottom is found by scrolling the window down.
-template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label, ImGuiID scope = 0)
+template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const char* label, ImGuiID scope = 0, float step = 24.0f)
 {
     ImGuiIO& io = ImGui::GetIO();
     Frame(draw);
@@ -2624,7 +2626,7 @@ template<typename Fn> static bool ClickItem(Fn& draw, const char* window, const 
             Frame(draw);
         }
         for (float y = w->Pos.y + 4.0f; y < w->Pos.y + w->Size.y; y += 8.0f)
-            for (float x = w->Pos.x + 12.0f; x < w->Pos.x + w->Size.x; x += 24.0f)
+            for (float x = w->Pos.x + 12.0f; x < w->Pos.x + w->Size.x; x += step)
             {
                 io.AddMousePosEvent(x, y);
                 Frame(draw);
@@ -3088,12 +3090,29 @@ static void TestInspectorOneScatteredThing()
     asset->meshes.push_back(crate);
     r.ctx.loadModel = [&](const std::string& path) { return path == "crate.fbx" ? asset : nullptr; };
 
-    for (const std::string& file : { std::string(), std::string("scatter_hand_test.dxrock"), std::string("crate.fbx") })
+    // an object of the scene: two parts, turned, under a parent that is twice the size, and hidden (only what is scattered is to be seen)
+    Entity yard, lamp, head;
+    const auto makeLamp = [&]
+    {
+        yard = r.scene.CreateEntity("Yard"); lamp = r.scene.CreateEntity("Lamp"); head = r.scene.CreateEntity("Head");
+        r.scene.SetParent(lamp, yard);
+        r.scene.SetParent(head, lamp);
+        yard.Get<TransformComponent>().scale = { 2, 2, 2 };
+        yard.Get<TransformComponent>().position = { 300, 5, 0 };
+        lamp.Get<TransformComponent>().position = { 4, 1, 2 };
+        DirectX::XMStoreFloat4(&lamp.Get<TransformComponent>().rotation, DirectX::XMQuaternionRotationRollPitchYaw(0.0f, 0.5f, 0.0f));
+        head.Get<TransformComponent>().position = { 0.5f, 1.5f, 0 };
+        for (Entity e : { lamp, head }) { MeshRendererComponent mr; mr.mesh = MakeCube(); mr.materials = { MaterialFactory::CreateLitMaterial("lamp") }; mr.visible = false; e.Add<MeshRendererComponent>(mr); }
+    };
+
+    for (const std::string& file : { std::string(), std::string("scatter_hand_test.dxrock"), std::string("crate.fbx"), std::string("object") })
         for (const bool stretched : { false, true })
         {
             ScatterVariant& v = r.S().items[0].variants[0];
-            v.model = file;
-            v.loaded = file.empty() ? nullptr : RockAsset::IsRockFile(file) ? RockAsset::FoliageModelOf(stone, nullptr) : FoliageModelFrom(*asset, "pine");
+            if (file == "object" && !lamp) makeLamp();
+            v.model = file == "object" ? std::string() : file;
+            v.object = file == "object" ? r.scene.GetUuid(lamp) : Uuid{};
+            v.loaded = file.empty() || v.object ? nullptr : RockAsset::IsRockFile(file) ? RockAsset::FoliageModelOf(stone, nullptr) : FoliageModelFrom(*asset, "pine");
             r.Draw();
             const size_t count = r.S().Count();
             const ScatterThing thing = r.Near(0, 6, at);
@@ -3111,6 +3130,17 @@ static void TestInspectorOneScatteredThing()
             CHECK(r.S().Count() == count - 1 && r.S().edits.size() == 1 && r.S().edits[0].removed);
             CHECK(made.Has<RockComponent>() == (RockAsset::IsRockFile(file)));
             if (made.Has<RockComponent>()) CHECK(made.Get<RockComponent>().asset == file);
+            if (file == "object")
+            {
+                size_t seen = 0;
+                std::vector<Entity> parts{ made };
+                for (size_t i = 0; i < parts.size(); ++i)
+                {
+                    if (const MeshRendererComponent* mr = parts[i].TryGet<MeshRendererComponent>()) seen += mr->visible;
+                    for (Entity c = r.scene.FirstChild(parts[i]); c; c = r.scene.NextSibling(c)) parts.push_back(c);
+                }
+                CHECK(seen == 2 && !r.scene.GetParent(made).IsValid() && !lamp.Get<MeshRendererComponent>().visible && r.scene.GetParent(lamp) == yard);
+            }
 
             if (file.empty())                            // the shape has a name in a file: saved, and there again
             {
@@ -3156,6 +3186,141 @@ static void TestInspectorOneScatteredThing()
     for (int i = 1; i <= 10; ++i) { io.AddMousePosEvent(480.0f - 38.0f * i, 630.0f - 57.0f * i); Frame(withSource); }        // to the top of the section: its surfaces
     io.AddMouseButtonEvent(0, false); Frame(withSource); Frame(withSource);
     CHECK(r.S().surfaces.size() == 2 && r.S().surfaces.back() == r.scene.GetUuid(block));
+}
+
+// The Scatter section: an object of the scene as an item (from the menu, dropped on the items, and as another item's variant), a rule about
+// another item, and the items saved as a preset and used again there and in Scatter mode.
+static void TestScatterItemsFromElsewhere()
+{
+    ScatterRig r;
+    r.inspector = true;
+    Entity lamp = r.scene.CreateEntity("Lamp");
+    { MeshRendererComponent mr; mr.mesh = MakeCube(); mr.materials = { MaterialFactory::CreateLitMaterial("lamp") }; lamp.Add<MeshRendererComponent>(mr); }
+    r.scene.CreateEntity("Nothing");
+    ModelLibrary models; ModelImporter importer; Assets::ImportLog log;
+    const std::string folder = std::filesystem::current_path().generic_string();
+    r.ctx.makeBridge = [&]() -> std::unique_ptr<IAssetBridge> { return std::make_unique<EngineAssetBridge>(nullptr, models, importer, log, folder); };
+    r.ctx.projectRoot = folder;
+    auto draw = r.Drawing();
+    const auto popup = [] { auto& open = ImGui::GetCurrentContext()->OpenPopupStack; return open.empty() || !open.back().Window ? "" : open.back().Window->Name; };
+    const auto id = [](int n, ImGuiID scope) { return ImHashData(&n, sizeof n, scope); };
+    const auto section = [] { return ImGui::FindWindowByName("Section")->ID; };
+    const auto window = [](const char* name) { ImGuiWindow* w = ImGui::FindWindowByName(name); return w ? w->ID : 0; };
+    const auto top = [&] { ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f); r.Draw(); };
+    const int lampRow = static_cast<int>(static_cast<uint32_t>(lamp.Id()));
+    const Uuid lampId = r.scene.GetUuid(lamp);
+    r.Draw();
+
+    top();
+    r.ctx.editsPending = false;
+    CHECK(ClickItem(draw, "Section", "Add item..."));
+    CHECK(ClickItem(draw, popup(), "An object of the scene"));
+    CHECK(ClickItem(draw, popup(), "Lamp", id(lampRow, window(popup()))));
+    CHECK(r.S().items.size() == 2 && r.S().items[1].variants[0].object == lampId && r.S().items[1].name == "Lamp" && r.ctx.editsPending);
+    r.Draw(); r.Draw();
+    CHECK(r.S().Count(r.S().items[1].id) > 0 && r.S().items[1].ModelOf(0, r.S().runtime.shapes.get())->parts[0].mesh == lamp.Get<MeshRendererComponent>().mesh);
+    if (r.S().items.size() != 2) return;
+    const uint32_t pine = r.S().items[0].id, lamps = r.S().items[1].id;
+
+    // the lamps round the pines. The pines cannot then be told to stand round the lamps
+    r.S().items[1].rules = { ScatterRule::Make("follow") };
+    top();
+    CHECK(ClickItem(draw, "Section", "###other", id(static_cast<int>(pine), id(0, id(static_cast<int>(lamps), section())))));
+    CHECK(r.S().items[1].rules[0].items == std::vector<uint32_t>{ pine });
+    // (the item shown is the second: swapped, so that it is the pine)
+    std::swap(r.S().items[0], r.S().items[1]);
+    r.S().items[1].rules = { ScatterRule::Make("follow") };
+    top();
+    CHECK(!ClickItem(draw, "Section", "###other", id(static_cast<int>(lamps), id(0, id(static_cast<int>(pine), section())))) || r.S().items[1].rules[0].items.empty());
+    CHECK(r.S().items[1].rules[0].items.empty());
+    r.S().items[1].rules.clear();
+
+    // the pine's variant: that object, and back to the shape
+    top();
+    const auto look = [&](int variant) { return id(variant, ImHashStr("look", 0, id(static_cast<int>(pine), section()))); };
+    CHECK(ClickItem(draw, "Section", "###object", look(0)));
+    CHECK(ClickItem(draw, popup(), "Lamp", id(lampRow, window(popup()))));
+    CHECK(r.S().items[1].variants[0].object == lampId && r.S().items[1].variants[0].loaded);
+    top();
+    CHECK(ClickItem(draw, "Section", "x##object", look(0), 10.0f));
+    CHECK(!r.S().items[1].variants[0].object && !r.S().items[1].variants[0].loaded && r.S().items[1].variants[0].shape == "pine");
+    std::swap(r.S().items[0], r.S().items[1]);
+
+    // saved: the lamp only means something here, and is left out
+    ScatterItem bush = ScatterComponent::ItemOf("bush");
+    bush.rules = { ScatterRule::Make("follow") };
+    bush.rules[0].items = { pine };
+    r.S().AddItem(bush);
+    r.scatter.Get<NameComponent>().name = "ui test: preset";
+    const std::string stored = "assets/scatter/ui test_ preset.dxscatter";
+    std::filesystem::remove(stored);
+    top();
+    CHECK(ClickItem(draw, "Section", "Presets..."));
+    CHECK(ClickItem(draw, popup(), "Save these items..."));
+    CHECK(ClickItem(draw, popup(), "Save preset"));
+    CHECK(std::filesystem::exists(stored));
+    {
+        const ScatterPreset::Read read = ScatterPreset::Load(*r.ctx.makeBridge(), stored);
+        CHECK(read.ok && read.items.size() == 2 && read.items[1].rules[0].items.size() == 1);
+    }
+    // the name is taken now: it asks before it writes over it
+    top();
+    CHECK(ClickItem(draw, "Section", "Presets..."));
+    CHECK(ClickItem(draw, popup(), "Save these items..."));
+    CHECK(!ClickItem(draw, popup(), "Save preset") && ClickItem(draw, popup(), "Replace it"));
+
+    struct Source : IAssetSource
+    {
+        std::vector<Assets::AssetEntry> entries;
+        const std::vector<Assets::AssetEntry>& Entries() override { return entries; }
+        std::string FullPath(const Assets::AssetEntry& e) const override { return "assets/" + e.path; }
+        ThumbnailCache::Thumb Thumbnail(const Assets::AssetEntry&) override { return {}; }
+        std::string CopyIntoProject(const std::string&, const std::string&) override { return {}; }
+        void Reveal(const std::string&) override {}
+    } source;
+    Assets::AssetEntry entry;
+    entry.path = "scatter/ui test_ preset.dxscatter";
+    entry.name = "ui test_ preset.dxscatter";
+    entry.folder = "scatter";
+    entry.extension = ".dxscatter";
+    source.entries.push_back(entry);
+    AssetPicker::SetSource(&source);
+    const auto choose = [&] { return ClickItem(draw, popup(), "ui test_ preset", ImHashStr(entry.path.c_str(), 0, window(popup()))); };
+    top();
+    CHECK(ClickItem(draw, "Section", "Presets..."));
+    CHECK(ClickItem(draw, popup(), "Add the items of"));
+    CHECK(choose());
+    CHECK(r.S().items.size() == 5 && r.S().items[4].rules[0].items == std::vector<uint32_t>{ r.S().items[3].id });
+    top();
+    CHECK(ClickItem(draw, "Section", "Presets..."));
+    CHECK(ClickItem(draw, popup(), "Replace the items with"));
+    CHECK(choose());
+    CHECK(r.S().items.size() == 2 && r.S().items[0].variants[0].shape == "pine");
+    r.Draw();
+
+    // a new Scatter of it, in Scatter mode's panel
+    r.ctx.selection.Clear();
+    r.ctx.Modes().Enter(r.ctx, EditorModeId::Scatter);
+    auto panel = [&]
+    {
+        r.Drawing()();
+        ImGui::SetNextWindowPos(ImVec2(400, 60));
+        ImGui::SetNextWindowSize(ImVec2(300, 400));
+        if (ImGui::GetCurrentContext()->OpenPopupStack.empty()) ImGui::SetNextWindowFocus();
+        ImGui::Begin("Mode");
+        r.ctx.Modes().Scatter().DrawPanel(r.ctx);
+        ImGui::End();
+    };
+    const auto scatters = [&] { size_t n = 0; for (auto [e, s] : r.scene.Registry().view<ScatterComponent>().each()) ++n; return n; };
+    const size_t had = scatters();
+    r.ctx.selection.Clear();
+    CHECK(ClickItem(panel, "Mode", "New Scatter from a preset..."));
+    CHECK(ClickItem(panel, popup(), "ui test_ preset", ImHashStr(entry.path.c_str(), 0, window(popup()))));
+    CHECK(scatters() == had + 1 && r.ctx.selection.Get().IsValid() && r.ctx.selection.Get() != r.scatter && r.ctx.selection.Get().Get<ScatterComponent>().items.size() == 2);
+    AssetPicker::SetSource(nullptr);
+    std::filesystem::remove(stored);
+    std::error_code ec;
+    std::filesystem::remove("assets/scatter", ec);       // (only when nothing else is in it)
 }
 
 // Scatter mode: a stroke paints what the ticked items place and is one undo step, Shift erases, "Place one" puts and takes single things,
@@ -3788,6 +3953,7 @@ int main()
         { "a Scatter: made over what is selected, its section in the Inspector", TestScatterSection },
         { "a Scatter: one thing of it in the viewport",     TestViewportOneScatteredThing },
         { "a Scatter: one thing of it in the Inspector, and made an object", TestInspectorOneScatteredThing },
+        { "a Scatter: objects as items, a rule about another item, presets", TestScatterItemsFromElsewhere },
         { "a Scatter: painted in Scatter mode",             TestScatterModeBrush },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },

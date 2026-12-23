@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ScatterSystem.h"
 #include "ScatterGenerator.h"
+#include "ScatterObjectModel.h"
 #include "core/BusyWork.h"
 #include "core/JobSystem.h"
 #include "resources/material/Material.h"
@@ -56,6 +57,7 @@ namespace DXEngine
         {
             if (!FoliageTypes::IsShape(v.shape)) v.shape = "bush";
             limit(v.weight, 0.0f, 1000.0f, 1.0f);
+            if (v.object) v.model.clear();
         }
         std::erase_if(rules, [](const ScatterRule& r) { return !r.type; });
         if (rules.size() > ScatterComponent::kMaxRules) rules.resize(ScatterComponent::kMaxRules);
@@ -65,7 +67,7 @@ namespace DXEngine
     const FoliageModel* ScatterItem::ModelOf(size_t i, const FoliageModels* shapes) const
     {
         if (i >= variants.size()) return nullptr;
-        if (variants[i].loaded) return variants[i].loaded.get();
+        if (variants[i].loaded || variants[i].object) return variants[i].loaded.get();
         return shapes ? shapes->Shape(variants[i].shape) : nullptr;
     }
 
@@ -109,6 +111,7 @@ namespace DXEngine
             i.Sanitize();
             if (i.id == 0 || !ids.insert(i.id).second) { i.id = nextItem++; ids.insert(i.id); }     // (a file edited by hand)
         }
+        for (ScatterItem& i : items) for (ScatterRule& r : i.rules) std::erase_if(r.items, [&](uint32_t id) { return id == i.id || !ids.contains(id); });
 
         std::erase_if(edits, [&](const ScatterEdit& e)
         {
@@ -165,11 +168,28 @@ namespace DXEngine
         return copy;
     }
 
+    bool ScatterComponent::Follows(uint32_t item, uint32_t other) const
+    {
+        std::vector<uint32_t> look{ item };
+        for (size_t n = 0; n < look.size(); ++n)
+            for (const ScatterItem& i : items)
+                if (i.id == look[n])
+                    for (const ScatterRule& r : i.rules)
+                        for (const uint32_t to : r.items)
+                        {
+                            if (!r.on) break;
+                            if (to == other) return true;
+                            if (std::find(look.begin(), look.end(), to) == look.end()) look.push_back(to);
+                        }
+        return false;
+    }
+
     void ScatterComponent::RemoveItem(size_t index)
     {
         if (index >= items.size()) return;
         std::erase_if(masks, [id = items[index].id](const ScatterMask& m) { return m.item == id; });
         std::erase_if(edits, [id = items[index].id](const ScatterEdit& e) { return e.item == id; });
+        for (ScatterItem& i : items) for (ScatterRule& r : i.rules) std::erase(r.items, items[index].id);
         items.erase(items.begin() + static_cast<ptrdiff_t>(index));
     }
 
@@ -495,6 +515,9 @@ namespace DXEngine
                 if (!shapes) shapes = CreateFoliageModels(device);
                 s.runtime.shapes = shapes;
             }
+            for (ScatterItem& item : s.items)
+                for (ScatterVariant& v : item.variants)
+                    if (v.object) v.loaded = item.enabled ? ScatterObjectModel::Of(scene, scene.FindByUuid(v.object), v.loaded) : v.loaded;
             if (!s.runtime.placed && !s.runtime.job)
                 if (const auto k = kept.placed.find(scene.GetUuid(e)); k != kept.placed.end()) s.runtime.placed = k->second;
             UpdateOne(scene, e, s, false);

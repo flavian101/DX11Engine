@@ -28,6 +28,7 @@
 #include "scene/rock/RockComponent.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterObjectModel.h"
 #include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/TerrainEditing.h"
@@ -316,6 +317,58 @@ int main(int argc, char** argv)
             for (const ScatterMask& m : s.masks) tiles += m.TileCount();
             std::printf("    painted over 60 frames: the slowest dab %.2f ms, world part %.1f ms, right %.0f ms after the last; the widest brush over it all %.0f ms, held %.0f ms at most, settled %.0f ms later (%zu mask tiles)\n",
                         dabWorst, frameWorst, strokeMs, allMs, heldWorst, allSettled, tiles);
+        }
+        // grass that follows the pines, one pine dragged; then an object of 200 parts, looked at every frame
+        {
+            ScatterComponent& s = e.Get<ScatterComponent>();
+            s.masks.clear();
+            s.edits.clear();
+            settle(e);
+            const size_t before = s.Count();
+            const uint32_t pines = s.items[1].id;
+            ScatterItem grass = ScatterComponent::ItemOf("grass");
+            grass.spacing = 0.5f;
+            grass.rules = { ScatterRule::Make("follow", { { "most", 4.0f } }) };
+            grass.rules[0].items = { pines };
+            s.AddItem(grass);
+            const auto [followMs, followWorst] = settle(e);
+            const size_t followers = s.Count() - before;
+            ScatterThing pine;
+            for (const ScatterPatch& p : s.runtime.placed->patches)
+                for (const auto& tile : p.tiles)
+                    if (!pine.id && p.item == pines && tile && !tile->ids.empty() && !tile->ids[0].empty()) pine = { p.surface, p.item, tile->ids[0][0], 0 };
+            ScatterEditing::Standing at;
+            double worst = 0.0, lastMs = 0.0;
+            size_t made = 0, kept = 0;
+            if (ScatterEditing::Find(scene, s, pine, at))
+            {
+                for (int i = 0; i < 20; ++i) { at.world._41 += 0.1f; ScatterEditing::Place(scene, s, pine, at.world); worst = std::max(worst, frame().first); }
+                lastMs = settle(e).first;
+                made = s.runtime.placed->tilesMade;
+                kept = s.runtime.placed->tilesKept;
+            }
+            std::printf("    %zu tufts that follow the pines: made in %.0f ms (slowest world part %.1f ms); a pine dragged over 20 frames: world part %.1f ms at most, right %.0f ms after the last (%zu tiles made, %zu kept)\n",
+                        followers, followMs, followWorst, worst, lastMs, made, kept);
+
+            Entity big = scene.CreateEntity("Object");
+            const std::shared_ptr<Mesh> cube = Mesh::CreateCube(device, 0.2f);
+            const std::shared_ptr<Material> paint = MaterialFactory::CreateLitMaterial("object");
+            for (int i = 0; i < 200; ++i)
+            {
+                Entity part = scene.CreateEntity("Part");
+                scene.SetParent(part, big);
+                part.Get<TransformComponent>().position = { 0.2f * (i % 10), 0.2f * (i / 10), 0.0f };
+                MeshRendererComponent& mr = part.Add<MeshRendererComponent>();
+                mr.mesh = cube;
+                mr.materials = { paint };
+            }
+            TransformSystem::Update(scene);
+            std::shared_ptr<const FoliageModel> model = ScatterObjectModel::Of(scene, big);
+            double lookMs = 0.0;
+            for (int i = 0; i < 20; ++i) lookMs += Ms([&] { model = ScatterObjectModel::Of(scene, big, model); }) / 20.0;
+            std::printf("    an object of 200 parts as an item: looked at in %.2f ms a frame\n", lookMs);
+            scene.DestroyEntity(big);
+            s.RemoveItem(s.items.size() - 1);
         }
         SceneSnapshot with;
         const double takeMs = Ms([&] { with.Take(scene, bridge); });

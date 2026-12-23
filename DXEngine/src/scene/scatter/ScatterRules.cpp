@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ScatterRules.h"
+#include "ScatterPoints.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/water/WaterSheets.h"
 #include <algorithm>
@@ -31,6 +32,9 @@ namespace DXEngine
             if (v > most) return 0.0f;
             return fade > 1e-4f ? std::clamp((most - v) / fade, 0.0f, 1.0f) : 1.0f;
         }
+
+        // Between two distances of something 'd' away: { keep away?, at least, only near?, up to, fade }
+        float Between(const float* v, float d) { return (v[0] > 0.5f && v[1] > 0.0f ? UpTo(-d, -v[1], v[4]) : 1.0f) * (v[2] > 0.5f ? UpTo(d, v[3], v[4]) : 1.0f); }
 
         // ---- noise: patches. A smooth random number for every point of space, the same on every machine.
         float Lattice(int32_t x, int32_t y, int32_t z, uint32_t pattern)
@@ -142,8 +146,22 @@ namespace DXEngine
                         if (!p.objects || p.objects->empty()) return 1.0f;           // (none chosen yet: nothing to say)
                         float d = FLT_MAX;
                         for (const ScatterBox& b : *p.objects) d = std::min(d, b.Distance(p.position));
-                        return (v[0] > 0.5f && v[1] > 0.0f ? UpTo(-d, -v[1], v[4]) : 1.0f) * (v[2] > 0.5f ? UpTo(d, v[3], v[4]) : 1.0f);
+                        return Between(v, d);
                     }, false, false, true });
+                t.push_back({ "follow", "Near other items", "Round the things of other items of this Scatter, or away from them: mushrooms round trees, no bushes under them. Where nothing of those items stands, there is nothing to be near.",
+                    { Field{ "useLeast", "Keep away", "", Field::Kind::Check, 1.0f },
+                      Field{ "least", "At least", "Closer than this to one of them there are none. From foot to foot.", Field::Kind::Number, 0.5f, 0.0f, 1000.0f, 0.02f, "%.2f m", 0 },
+                      Field{ "useMost", "Only near them", "", Field::Kind::Check, 1.0f },
+                      Field{ "most", "Up to", "Further from all of them there are none.", Field::Kind::Number, 3.0f, 0.0f, 1000.0f, 0.02f, "%.2f m", 2 },
+                      Field{ "fade", "Fade", "Thins out over this many metres before the limits.", Field::Kind::Number, 1.0f, 0.0f, 1000.0f, 0.02f, "%.2f m" } },
+                    [](const float* v, const ScatterPlace& p)
+                    {
+                        if (!p.others || p.others->empty()) return 1.0f;             // (none chosen yet: nothing to say)
+                        float d = std::max(v[0] > 0.5f ? v[1] + v[4] : 0.0f, v[2] > 0.5f ? v[3] : 0.0f) + 0.001f;
+                        const float most = d;
+                        for (const ScatterPoints* o : *p.others) d = std::min(d, o->Nearest(p.position, d));
+                        return Between(v, d < most ? d : FLT_MAX);
+                    }, false, false, false, true, [](const float* v) { return std::max(v[0] > 0.5f ? v[1] + v[4] : 0.0f, v[2] > 0.5f ? v[3] : 0.0f) + 0.001f; } });
                 return t;
             }();
             return types;
@@ -203,6 +221,10 @@ namespace DXEngine
         if (!type || !type->readsObjects) objects.clear();
         std::erase_if(objects, [](Uuid id) { return !id; });
         if (objects.size() > kMaxObjects) objects.resize(kMaxObjects);
+        if (!type || !type->readsItems) items.clear();
+        std::sort(items.begin(), items.end());
+        items.erase(std::unique(items.begin(), items.end()), items.end());
+        std::erase(items, 0u);
         if (!type) { values.clear(); return; }
         const size_t had = values.size();
         values.resize(type->fields.size());

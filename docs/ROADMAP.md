@@ -572,10 +572,10 @@ needs the one before it):
   four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
   button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
   `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
-* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phases 1 to 3 done): a `ScatterComponent` on any entity places
+* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phases 1 to 4 done): a `ScatterComponent` on any entity places
   things by rules on the surfaces it names: terrains, rocks, models (an object stands for everything below it). *Create > Scatter* makes one over
   what is selected, else over the first terrain. Its items (`ScatterItem`: variants with a chance each, spacing, density, size, turn, lean, sink)
-  each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water, patches, distance to objects) is one `ScatterRules::Register` call, and saving and the
+  each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water, patches, distance to objects, near other items) is one `ScatterRules::Register` call, and saving and the
   Inspector (`ScatterInspector.cpp`) come from its list of settings.
   * *How.* `ScatterGenerator` finds places no closer than the spacing, each with an id made from the seed, the surface, the item and its cell; rules
     only take places away, so thinning moves nothing. It works in 32 m tiles on workers (the loading bar says so) and takes over every tile whose
@@ -603,6 +603,19 @@ needs the one before it):
     was deleted stays away, by its id, or by its place when the id is gone. *Bring back deleted* and *Reset all* are per item. At most 200000.
   * *Measured* (same scene): a ray at one thing 1.8 ms; dragging one 0.3 ms a change; 510 changed by hand: a frame as without them, an undo 129 ms.
   * *Limits.* One thing is chosen at a time. Vertex snap (V) does not work on one.
+  * **Items that follow others.** The rule *Near other items* keeps an item near the things of other items of the same Scatter, or away from them
+    (mushrooms round trees). Those are placed first; a rule that would make two items wait for each other is not offered, and not listened to. It
+    measures to where they really stand, hand edits included (`ScatterPoints`, a tree over them), and when one of them moves only the tiles within
+    reach are made again.
+  * **An object of the scene as an item** (`ScatterObjectModel`): *Add item > An object of the scene*, a variant's *Object* row, or a drag from the
+    Hierarchy. It is drawn as the object looks now, with all meshes below it, sharing them, so editing the object changes every one. Its turn and
+    size count. When the object is hidden the scattered ones stay; when it is deleted they go until it is back. *Make object* gives a copy of it.
+  * **Presets** (`ScatterPreset`, `.dxscatter`, in `assets/scatter/`): *Presets...* in the Inspector saves the items and their rules, adds those of a preset
+    or replaces the items with them; Scatter mode makes a new Scatter of one. Copied, not linked. What only means something in one scene (its objects,
+    surfaces, edits, paint) is left out, and said so.
+  * *Measured* (the same scene, Debug): 55700 tufts that follow the pines made in 0.7 s; dragging one pine 3.1 ms a frame at worst and one or two
+    tiles made again. An object of 200 parts costs 2.5 ms a frame to look at, so scatter objects of few parts.
+  * *Limits.* Of an object only meshes are scattered: no lights, no animated ones. The 400000 places count for followers too, before the rule.
   * Tests: `scatter_tests`, `editor_ui_tests` (its section, one thing in the viewport and in the Inspector), `selection_outline_tests` (GPU).
 * Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Foliage and Water are `IEditorMode`s held by `EditorModes`
   (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the

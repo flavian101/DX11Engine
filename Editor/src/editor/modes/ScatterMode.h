@@ -1,5 +1,6 @@
 #pragma once
 #include "editor/modes/EditorMode.h"
+#include "editor/ScatterPresets.h"
 #include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterThing.h"
 #include "scene/ScenePicking.h"
@@ -62,5 +63,6 @@ namespace DXEngine
         bool m_HasLast = false;
         std::vector<uint32_t> m_Unticked;
         Uuid m_TicksOf;                          // the Scatter they belong to
+        ScatterPresets m_Presets;
     };
 }
