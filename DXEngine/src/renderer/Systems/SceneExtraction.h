@@ -68,6 +68,8 @@ namespace DXEngine
         // The entities whose meshes are also listed in BatchQueue::highlighted (entity id -> style), for the view being extracted;
         // null = none. The map belongs to the caller and must live until Extract returns.
         void SetHighlights(const std::unordered_map<uint32_t, HighlightStyle>* highlights) { m_Highlights = highlights; }
+        // Scattered things listed in BatchQueue::highlighted as well, on the same terms.
+        void SetHighlightedThings(const std::vector<HighlightedThing>* things) { m_HighlightedThings = things; }
         // Entities to leave out of Extract and ExtractShadowCasters (see HiddenSet); null = none. The caller's, as SetHighlights.
         void SetHidden(const HiddenSet* hidden) { m_Hidden = hidden; }
         template<typename Id> bool IsHidden(Id e) const { return m_Hidden && m_Hidden->count(static_cast<uint32_t>(e)) != 0; }   // (an entt::entity)
@@ -124,6 +126,7 @@ namespace DXEngine
 
         ExtractionConfig m_Config;
         const std::unordered_map<uint32_t, HighlightStyle>* m_Highlights = nullptr;
+        const std::vector<HighlightedThing>* m_HighlightedThings = nullptr;
         const HiddenSet* m_Hidden = nullptr;
 
         // Scratch memory reused every call so extraction allocates nothing after warm-up. Not state: Extract and
@@ -153,6 +156,8 @@ namespace DXEngine
         struct ScatteredTile { const std::vector<DirectX::XMFLOAT4X4>* matrices; DirectX::BoundingBox box; };       // the box in the world, models included
         template<typename Use> void ForEachScattered(Scene& scene, Use&& use) const;
         mutable std::vector<ScatteredTile>   m_ScatteredScratch;
+        struct MarkedInstance { const std::vector<DirectX::XMFLOAT4X4>* matrices; uint32_t index; HighlightStyle style; };
+        mutable std::vector<MarkedInstance>  m_MarkedScratch;       // the highlighted things of this view: which matrix of which tile
         // The GPU terrain: what each of this view's terrain draws (and casters) points at. Cleared by Extract; a deque so a pointer stays
         // put while more are added. And the nodes of one terrain, reused.
         mutable std::deque<TerrainPatchDraw>        m_PatchDraws;

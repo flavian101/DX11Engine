@@ -14,6 +14,7 @@ namespace DXEngine
     //   primitive/sphere?radius=1&segments=32
     //   primitive/plane?width=10&depth=10&widthSegments=10&depthSegments=10
     //   primitive/quad?width=1&height=1
+    //   primitive/shape?name=pine&part=1                  one mesh of a built-in rock or plant (FoliageModels)
     //   model/models/horse.fbx#mesh/3                      a mesh / a material of an imported model (path, then index)
     //   model/models/horse.fbx#material/0
     //   cube:a.png|b.png|c.png|d.png|e.png|f.png           a cube map, one path per face
@@ -27,10 +28,11 @@ namespace DXEngine
         // ---- generated meshes
         struct Primitive
         {
-            enum class Kind { Invalid, Quad, Cube, Sphere, Plane };
+            enum class Kind { Invalid, Quad, Cube, Sphere, Plane, Shape };
             Kind     kind = Kind::Invalid;
             float    a = 0.0f, b = 0.0f;           // quad: width, height. cube: size. sphere: radius. plane: width, depth
-            uint32_t n = 0, m = 0;                 // sphere: segments. plane: width segments, depth segments
+            uint32_t n = 0, m = 0;                 // sphere: segments. plane: width segments, depth segments. shape: n = the part
+            std::string name;                      // shape: which
         };
 
         constexpr uint32_t kMaxSegments = 1024;     // per side; a plane is also limited to 1M cells
@@ -39,6 +41,7 @@ namespace DXEngine
         std::string CubeName(float size);
         std::string SphereName(float radius, uint32_t segments);
         std::string PlaneName(float width, float depth, uint32_t widthSegments, uint32_t depthSegments);
+        std::string ShapeName(const std::string& shape, uint32_t part);
         bool ParsePrimitive(const std::string& name, Primitive& out);   // nothing is written on failure
 
         // ---- parts of an imported model

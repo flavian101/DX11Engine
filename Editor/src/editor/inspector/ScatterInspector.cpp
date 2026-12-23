@@ -2,6 +2,7 @@
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/AssetPicker.h"
 #include "editor/PropertyGrid.h"
+#include "editor/TransformEditing.h"
 #include "core/Log.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/foliage/FoliageModels.h"
@@ -18,6 +19,8 @@
 // A Scatter (scene/scatter) in the Inspector: the surfaces it covers, its area, its items (one row each: on or off, its name, how many
 // stand), and of the chosen item what it is drawn with, how many there are, how one stands, and its rules. A rule's controls are made
 // from its kind's list of settings, so a new kind of rule needs nothing here. Everything takes effect while it is dragged.
+// Above it all, while one thing is chosen (a click on it in the viewport: ScatterHand), that thing: where it stands, its variant, and what
+// can be done with it.
 // ============================================================================
 namespace DXEngine
 {
@@ -48,7 +51,7 @@ namespace DXEngine
             ComponentCategory Category() const override { return ComponentCategory::World; }
             bool Removable(Entity) const override { return true; }
             void Remove(EditorContext&, Entity e) override { e.Remove<ScatterComponent>(); }
-            void OnSelect(Entity) override { m_Item = 0; m_Problem = nullptr; }
+            void OnSelect(Entity) override { m_Item = 0; m_Problem = nullptr; m_Chosen = {}; m_Euler.Reset(); }
 
             bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<ScatterComponent>(); }
             bool AddMenu(EditorContext&, Entity e) override
@@ -66,6 +69,7 @@ namespace DXEngine
             {
                 ScatterComponent& s = e.Get<ScatterComponent>();
                 if (!ctx.scene) return;
+                if (Chosen(ctx, e, s)) return;               // (it is gone, and maybe the selection with it)
                 Surfaces(ctx, e, s);
 
                 if (PropertyGrid::Begin("scatter"))
@@ -98,6 +102,103 @@ namespace DXEngine
             }
 
         private:
+            // The one thing that is chosen. True when it was taken away.
+            bool Chosen(EditorContext& ctx, Entity e, ScatterComponent& s)
+            {
+                using namespace DirectX;
+                ScatterEditing::Standing at;
+                if (ctx.hand.Scatter(ctx, &at) != e) { m_Chosen = {}; return false; }
+                const ScatterThing thing = ctx.hand.Thing();
+                size_t index = 0;
+                while (index < s.items.size() && s.items[index].id != thing.item) ++index;
+                if (index == s.items.size()) return false;
+                // (the same place before and after its first edit: one thing)
+                if (!(m_Chosen.id == thing.id && m_Chosen.item == thing.item && m_Chosen.surface == thing.surface)) { m_Item = index; m_Problem = nullptr; m_Euler.Reset(); }
+                m_Chosen = thing;
+                const ScatterItem& item = s.items[index];
+                const ScatterEdit* edit = ScatterEditing::EditOf(s, thing);
+                const bool edited = edit != nullptr, added = edit && edit->added;      // (the edits move when one is made below)
+
+                ImGui::SeparatorText("Chosen thing");
+                ImGui::PushID("chosen");
+                PropertyGrid::Note("%s, %s", item.name.empty() ? "(no name)" : item.name.c_str(),
+                                   !edited ? "as the rules put it." : added ? "added by hand. The rules leave it alone." : "changed by hand. The rules leave it alone.");
+                if (PropertyGrid::Begin("thing"))
+                {
+                    if (item.variants.size() > 1)
+                    {
+                        std::vector<std::string> names;
+                        std::vector<const char*> labels;
+                        for (size_t v = 0; v < item.variants.size(); ++v)
+                            names.push_back(std::to_string(v + 1) + "  " + (item.variants[v].model.empty() ? item.variants[v].shape : FileName(item.variants[v].model)));
+                        for (const std::string& n : names) labels.push_back(n.c_str());
+                        int variant = static_cast<int>(at.variant);
+                        if (PropertyGrid::Combo("Variant", variant, labels.data(), static_cast<int>(labels.size()))) ctx.hand.SetVariant(ctx, static_cast<uint32_t>(variant));
+                    }
+                    XMVECTOR scale, turn, place;
+                    if (XMMatrixDecompose(&scale, &turn, &place, XMLoadFloat4x4(&at.world)))
+                    {
+                        XMFLOAT3 position, size;
+                        XMFLOAT4 rotation;
+                        XMStoreFloat3(&position, place);
+                        XMStoreFloat3(&size, scale);
+                        XMStoreFloat4(&rotation, turn);
+                        XMFLOAT3 euler = m_Euler.Get(rotation);
+                        bool changed = PropertyGrid::Vec3("Position", position, 0.05f);
+                        if (PropertyGrid::Vec3("Rotation", euler, 0.5f, { 0, 0, 0 }, "%.1f")) { rotation = m_Euler.Set(euler); changed = true; }
+                        changed |= PropertyGrid::Vec3("Scale", size, 0.01f, { 1, 1, 1 });
+                        if (changed)
+                        {
+                            XMFLOAT4X4 world;
+                            XMStoreFloat4x4(&world, XMMatrixScaling(size.x, size.y, size.z) * XMMatrixRotationQuaternion(XMLoadFloat4(&rotation))
+                                                    * XMMatrixTranslation(position.x, position.y, position.z));
+                            ctx.hand.Place(ctx, world);
+                        }
+                    }
+                    PropertyGrid::End();
+                }
+                bool gone = false;
+                if (ImGui::Button("Duplicate")) ctx.hand.Duplicate(ctx);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("One more like it, in the same place: move it away.  (Ctrl+D)");
+                PropertyGrid::SameLineIfFits("Drop");
+                if (ImGui::Button("Drop")) ctx.hand.Drop(ctx);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Straight down onto what is under it.  (End)");
+                PropertyGrid::SameLineIfFits("Back to the rules");
+                ImGui::BeginDisabled(!edited || added);
+                if (ImGui::Button("Back to the rules")) { ctx.hand.Reset(ctx); m_Euler.Reset(); }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forget what was changed by hand: it stands where the rules put it.");
+                PropertyGrid::SameLineIfFits("Make object");
+                if (ImGui::Button("Make object")) gone = ctx.hand.MakeObject(ctx).IsValid();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("An ordinary object in its place, with components of its own. The Scatter leaves that place empty.");
+                PropertyGrid::SameLineIfFits("Delete");
+                if (!gone && ImGui::Button("Delete")) gone = ctx.hand.Delete(ctx);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Only this one. Its place stays empty, whatever the rules say.  (Del)");
+                PropertyGrid::SameLineIfFits("Done");
+                if (!gone && ImGui::Button("Done")) ctx.hand.Clear();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the whole Scatter.  (Esc)");
+                ImGui::PopID();
+                return gone;
+            }
+
+            // What was done by hand to things of one item.
+            void ByHand(EditorContext& ctx, ScatterComponent& s, const ScatterItem& item)
+            {
+                const ScatterEditing::Counts n = ScatterEditing::Count(s, item.id);
+                if (!PropertyGrid::Section("By hand")) return;
+                if (n.All() == 0) { PropertyGrid::Note("Click one in the viewport to move, turn, resize or delete just that one."); return; }
+                std::string text;
+                for (const auto& [count, what] : { std::pair{ n.changed, " changed" }, { n.added, " added" }, { n.removed, " deleted" } })
+                    if (count) text += (text.empty() ? "" : ", ") + std::to_string(count) + what;
+                PropertyGrid::Note("%s. They stay as they are when the rules or the seed change.", text.c_str());
+                ImGui::BeginDisabled(n.removed == 0);
+                if (ImGui::Button("Bring back deleted")) { ScatterEditing::ResetAll(s, item.id, ScatterEditing::What::Removed); ctx.MarkEdited(); }
+                ImGui::EndDisabled();
+                PropertyGrid::SameLineIfFits("Reset all");
+                if (ImGui::Button("Reset all")) { ScatterEditing::ResetAll(s, item.id); ctx.MarkEdited(); }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every one of this item back to the rules; what was added goes.");
+            }
+
             void AddSurface(EditorContext& ctx, ScatterComponent& s, Entity surface)
             {
                 const Uuid id = ctx.scene->GetUuid(surface);
@@ -218,7 +319,7 @@ namespace DXEngine
                 PropertyGrid::SameLineIfFits("Remove item");
                 if (ImGui::Button("Remove item") && m_Item < s.items.size())
                 {
-                    s.items.erase(s.items.begin() + static_cast<ptrdiff_t>(m_Item));
+                    s.RemoveItem(m_Item);
                     ctx.MarkEdited();
                 }
                 ImGui::EndDisabled();
@@ -237,7 +338,7 @@ namespace DXEngine
                         ImGui::PushID(static_cast<int>(v));
                         const bool removed = Variant(ctx, item, v);
                         ImGui::PopID();
-                        if (removed) { item.variants.erase(item.variants.begin() + static_cast<ptrdiff_t>(v)); ctx.MarkEdited(); break; }
+                        if (removed) { s.RemoveVariant(item, v); ctx.MarkEdited(); break; }
                     }
                     PropertyGrid::Label("");
                     ImGui::BeginDisabled(item.variants.size() >= ScatterComponent::kMaxVariants);
@@ -283,6 +384,7 @@ namespace DXEngine
                 }
 
                 if (PropertyGrid::Section("Rules")) Rules(ctx, item);
+                ByHand(ctx, s, item);
                 ImGui::PopID();
             }
 
@@ -425,6 +527,8 @@ namespace DXEngine
             }
 
             size_t m_Item = 0;                          // the item whose settings are shown
+            ScatterThing m_Chosen;                      // the thing shown last
+            TransformEditing::EulerCache m_Euler;       // of the chosen thing (so that a drag past 90 degrees does not flip)
             const char* m_Problem = nullptr;            // why the last model chosen was not taken
             char m_Search[64] = {};
         };

@@ -131,6 +131,7 @@ namespace DXEngine::RockAsset
         mesh->GenerateLods();
         model->parts.push_back(FoliagePart{ mesh, RockSystem::NewMaterial() });      // (the identity: it stands where the mesh does)
         model->height = surface->highest.y;
+        model->stand._42 = -sink;
         for (const XMFLOAT3& p : surface->positions)
             model->radius = std::max(model->radius, std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z));
         IndexMaterials(*model);

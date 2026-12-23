@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneExtraction.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainGpu.h"
@@ -528,13 +529,16 @@ namespace DXEngine
             out.instances.push_back(InstanceGPU{ c.world });
         }
 
-        // highlighted: the weakest style first, so where two overlap the stronger one is written last and wins
-        std::stable_sort(out.highlighted.begin(), out.highlighted.end(),
-                         [](const DrawItem& a, const DrawItem& b) { return a.highlight < b.highlight; });
-
         // ---- foliage and scatters: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each model
         // one instanced draw per part of it (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles
         // go near to far, so the tiles of one level are one run of instances (a level never comes back further away).
+        m_MarkedScratch.clear();
+        if (m_HighlightedThings)
+            for (const HighlightedThing& h : *m_HighlightedThings)
+                if (const entt::entity e = static_cast<entt::entity>(h.scatter); reg.valid(e))
+                    if (const ScatterComponent* scatter = reg.try_get<ScatterComponent>(e))
+                        if (const ScatterEditing::Drawn d = ScatterEditing::DrawnAs(*scatter, h.thing); d.tile)
+                            m_MarkedScratch.push_back({ &d.tile->matrices[d.variant], d.index, h.style });
         ForEachScattered(scene, [&](const Scattered& s)
         {
             const XMMATRIX world = XMLoadFloat4x4(&s.world);
@@ -608,10 +612,30 @@ namespace DXEngine
                     item.receivesShadows  = s.receivesShadows;
                     item.noDepthPrepass   = !m_Config.foliageDepthPrepass;
                     (material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+                    // a highlighted one once more by itself: the same level and the same matrix
+                    if (!m_MarkedScratch.empty())
+                        for (size_t k = t; k < u; ++k)
+                            for (const MarkedInstance& m : m_MarkedScratch)
+                                if (m.matrices == m_TileScratch[k].matrices)
+                                {
+                                    DrawItem marked;
+                                    marked.mesh          = part.mesh;
+                                    marked.material      = material;
+                                    marked.submeshIndex  = part.submesh;
+                                    marked.lod           = m_TileLods[t];
+                                    marked.firstInstance = from + m_TileScratch[k].start + m.index;
+                                    marked.instanceCount = 1;
+                                    marked.highlight     = m.style;
+                                    out.highlighted.push_back(std::move(marked));
+                                }
                     t = u;
                 }
             }
         });
+
+        // highlighted: the weakest style first, so where two overlap the stronger one is written last and wins
+        std::stable_sort(out.highlighted.begin(), out.highlighted.end(),
+                         [](const DrawItem& a, const DrawItem& b) { return a.highlight < b.highlight; });
     }
 
     const std::shared_ptr<Material>& SceneExtraction::Scattered::MaterialOf(const FoliagePart& part) const
@@ -662,16 +686,18 @@ namespace DXEngine
                 const ScatterItem& item = scatter.items[draw.item];
                 Scattered s;
                 s.world = draw.world;
-                s.largest = item.maxScale;
                 s.viewDistance = item.viewDistance;
                 s.castsShadows = item.castsShadows;
+                for (const bool byHand : { false, true })          // (what was put by hand has sizes of its own)
                 for (size_t variant = 0; variant < item.variants.size(); ++variant)
                 {
-                    s.model = item.ModelOf(variant, scatter.runtime.shapes.get());
+                    const std::vector<std::shared_ptr<const ScatterTile>>& tiles = byHand ? draw.patch->byHand : draw.patch->tiles;
+                    s.largest = byHand ? draw.patch->largest : item.maxScale;
+                    s.model = tiles.empty() ? nullptr : item.ModelOf(variant, scatter.runtime.shapes.get());
                     if (!s.model) continue;
-                    const float reach = s.model->radius * item.maxScale;
+                    const float reach = s.model->radius * s.largest;
                     m_ScatteredScratch.clear();
-                    for (const std::shared_ptr<const ScatterTile>& tile : draw.patch->tiles)
+                    for (const std::shared_ptr<const ScatterTile>& tile : tiles)
                     {
                         if (!tile || variant >= tile->matrices.size() || tile->matrices[variant].empty()) continue;
                         DirectX::BoundingBox box = tile->box;

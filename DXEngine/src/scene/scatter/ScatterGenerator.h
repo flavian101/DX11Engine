@@ -20,6 +20,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace DXEngine
@@ -53,6 +54,7 @@ namespace DXEngine
         uint64_t waterStamp = 0;                         // WaterSheets::StampOf (0: no water, or no rule asks)
         DirectX::XMFLOAT4 waterArea{};                   // the part of the world 'water' was read for (x0, z0, x1, z1)
         std::shared_ptr<const WaterSheets> water;
+        std::shared_ptr<const std::vector<ScatterEdit>> edits;       // null: none
 
         bool Asks(bool ScatterRuleType::* what) const;   // whether a rule that is on reads that (readsPaint, readsWater)
     };
@@ -70,7 +72,7 @@ namespace DXEngine
         DirectX::BoundingBox box;                        // around the things' feet, metric space
         size_t count = 0;
         std::vector<std::vector<DirectX::XMFLOAT4X4>> matrices;      // [variant]: model -> metric space
-        std::vector<std::vector<uint64_t>> ids;                      // [variant]: the spot each stands on
+        std::vector<std::vector<uint64_t>> ids;                      // [variant]: the spot each stands on (of 'byHand': ScatterEdit::number)
     };
 
     // One item on one surface.
@@ -82,6 +84,9 @@ namespace DXEngine
         std::array<int32_t, 4> cells{};                  // a terrain: the cells looked at (x0, z0, x1, z1)
         std::shared_ptr<const ScatterSpots> spots;
         std::vector<std::shared_ptr<const ScatterTile>> tiles;       // one per tile of 'spots' (null: nothing stands there)
+        std::vector<std::pair<uint32_t, uint32_t>> held;             // the spots kept free because of an edit: (tile, spot), sorted
+        std::vector<std::shared_ptr<const ScatterTile>> byHand;      // what stands where it was put by hand
+        float largest = 0.0f;                            // the largest size among 'byHand'
         size_t count = 0;
         bool limited = false;
     };
@@ -103,6 +108,9 @@ namespace DXEngine
         // 'progress' (may be empty) is told how many of how many patches are done.
         std::shared_ptr<const ScatterResult> Generate(ScatterInputs inputs, const ScatterResult* before = nullptr,
                                                       const std::function<void(size_t, size_t)>& progress = {});
+
+        // Where a thing put there by hand stands: model -> the metric space of the surface it is on ('ground': of a terrain, else null).
+        DirectX::XMFLOAT4X4 PlaceOf(const ScatterEdit& edit, const Heightfield* ground, const DirectX::XMFLOAT3X3& stretch);
 
         // Whether the two items place alike (their names, models, distances and shadows do not matter).
         bool PlaceAlike(const ScatterItem& a, const ScatterItem& b);

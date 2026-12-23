@@ -1,6 +1,7 @@
 #pragma once
 #include "EditorContext.h"
 #include "ViewportMath.h"
+#include "scene/ScenePicking.h"
 #include "imgui.h"
 #include <memory>
 #include <vector>
@@ -30,6 +31,7 @@ namespace DXEngine
     //   camera            right drag + W A S D fly, Alt + left drag orbit, middle drag pan, Alt + right drag dolly (EditorApp captures
     //                     the cursor, ViewportNavigation turns the movement into EditorCamera moves); the wheel zooms toward the
     //                     cursor; a short right click opens the viewport menu; the axes in the corner (and the numpad) give axis views
+    //                     on a scattered thing (a stone of a Scatter) it chooses that one: gizmo and keys are then its own (ScatterHand)
     //   Q W E R           select / move / rotate / scale tool          (while the viewport has focus, not flying)
     //   F                 bring the selection into view
     //   modes             the mode bar (top right of the picture), Shift+1 .. Shift+5, T and Esc switch the editor mode (EditorModes); the
@@ -89,7 +91,7 @@ namespace DXEngine
         bool   m_Boxing = false;                     // the mouse moved far enough from the press: it is a box
         bool   m_PlacingDrag = false;                // this move drag put the selection on surfaces (Surface / Shift / V): see OnImGui
         ImVec2 m_PressPos;
-        Entity m_Hovered;                        // what a click would select now (outlined as Hover)
+        PickResult m_Hovered;                    // what a click would select now (outlined as Hover)
         ImVec2 m_HoverAt{ -1.0f, -1.0f };        // where the cursor was when it was picked (picking again only when it moves)
         std::vector<ViewportIcon> m_Icons;       // this frame's icons (drawn, and asked before meshes when a click picks)
         std::unique_ptr<RenderView> m_Preview;   // a selected camera's view, inset in the corner

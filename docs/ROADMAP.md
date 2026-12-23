@@ -572,7 +572,7 @@ needs the one before it):
   four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
   button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
   `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
-* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phase 1 done): a `ScatterComponent` on any entity places
+* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phases 1 and 2 done): a `ScatterComponent` on any entity places
   things by rules on the surfaces it names: terrains, rocks, models (an object stands for everything below it). *Create > Scatter* makes one over
   what is selected, else over the first terrain. Its items (`ScatterItem`: variants with a chance each, spacing, density, size, turn, lean, sink)
   each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water) is one `ScatterRules::Register` call, and saving and the
@@ -581,11 +581,21 @@ needs the one before it):
     only take places away, so thinning moves nothing. It works in 32 m tiles on workers (the loading bar says so) and takes over every tile whose
     ground, paint, water and settings are the same as before, compared by content, so an undo makes nothing again. Things on a surface that is
     moved go with it the same frame. Only the settings are saved. Foliage and scatters are drawn by one path (`SceneExtraction::ForEachScattered`).
-  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so. Single
-    things cannot be picked or edited yet (phase 2), and there is no brush (phase 3).
+  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so. There
+    is no brush yet (phase 3).
   * *Measured* (`edit_benchmark`, Debug, a 513 x 513 terrain and 10 rocks, 3 items, 16600 things): made in 0.3 s on workers with one frame of 34 ms
     as it starts (the rocks' triangles are read), a slider drag 2.8 ms a frame at worst, an undo 113 ms with it and 110 to 112 ms without.
-  * Tests: `scatter_tests`, `editor_ui_tests` (its section).
+  * **One thing by hand.** A click in the viewport chooses one thing (its own triangles are hit) and outlines it alone. `ScatterHand`
+    (`EditorContext::hand`) keeps which one, by the ids of its Scatter and of the thing, so it survives an undo. The gizmo, Shift or the Surface
+    switch, End, Delete, Ctrl+D, F and Esc are then about it; the Inspector's *Chosen thing* has exact numbers, its variant, *Back to the
+    rules* and *Make object* (a model's entities, a linked rock, or the built-in shape as `primitive/shape?name=pine&part=1`, in the same place).
+    Ctrl+click, a box and a row in the Hierarchy still select the whole Scatter.
+  * *Edits* (`ScatterEdit`, `ScatterEditing.h`) are saved with the Scatter and undone like anything else. What was moved, turned, resized, given
+    another variant or added stands where it was put through every rule and seed change, and what the rules place keeps its distance from it. What
+    was deleted stays away, by its id, or by its place when the id is gone. *Bring back deleted* and *Reset all* are per item. At most 200000.
+  * *Measured* (same scene): a ray at one thing 1.8 ms; dragging one 0.3 ms a change; 510 changed by hand: a frame as without them, an undo 129 ms.
+  * *Limits.* One thing is chosen at a time. Vertex snap (V) does not work on one.
+  * Tests: `scatter_tests`, `editor_ui_tests` (its section, one thing in the viewport and in the Inspector), `selection_outline_tests` (GPU).
 * Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Foliage and Water are `IEditorMode`s held by `EditorModes`
   (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the
   gizmo shows, and draws its tools in the **Tools** window (which replaces the Terrain window). A mode bar sits in the top right of the

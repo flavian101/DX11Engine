@@ -876,8 +876,11 @@ namespace DXEngine
                 m_Hierarchy.BeginRename(m_Ctx.selection.Get());
             if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, hasSelection && scene && SceneEditing::CanDuplicateAny(*scene, m_Ctx.selection.All())))
             {
-                const std::vector<Entity> copies = SceneEditing::DuplicateEntities(*scene, m_Ctx.selection.All());
-                if (!copies.empty()) { m_Ctx.selection.SetMany(copies); m_Ctx.revealSelection = true; }
+                if (!m_Ctx.hand.Duplicate(m_Ctx))            // (the scattered thing that is chosen, when one is)
+                {
+                    const std::vector<Entity> copies = SceneEditing::DuplicateEntities(*scene, m_Ctx.selection.All());
+                    if (!copies.empty()) { m_Ctx.selection.SetMany(copies); m_Ctx.revealSelection = true; }
+                }
                 m_Ctx.MarkEdited();
             }
             if (ImGui::MenuItem("Duplicate linked", "Shift+D", false, hasSelection && scene && SceneEditing::CanDuplicateLinkedAny(*scene, m_Ctx.selection.All())))
@@ -900,7 +903,7 @@ namespace DXEngine
             }
             if (ImGui::MenuItem("Delete", "Del", false, hasSelection && scene))
             {
-                SceneEditing::DestroyEntities(*scene, m_Ctx.selection.All(), m_Ctx.device);
+                if (!m_Ctx.hand.Delete(m_Ctx)) SceneEditing::DestroyEntities(*scene, m_Ctx.selection.All(), m_Ctx.device);
                 m_Ctx.MarkEdited();
             }
             if (ImGui::MenuItem("Drop to ground", "End", false, hasSelection && scene))
@@ -1011,6 +1014,7 @@ namespace DXEngine
                 { "Ctrl + Shift + F", "Align the selection to the view (it goes where the view is, looking where it looks)" },
                 { "Ctrl + Shift + P", "Pilot the selection (moving the view moves it); again: Eject" },
                 { "Left click", "Select the object under the cursor" },
+                { "Left click on a scattered thing", "Choose that one: gizmo, Delete, Ctrl+D and End are about it;  Esc lets go" },
                 { "Ctrl / Shift + click", "Add to the selection (Ctrl: take out); in the hierarchy Shift selects a range" },
                 { "Left drag (viewport)", "Select everything inside the box" },
                 { "Ctrl + A", "Select all" },

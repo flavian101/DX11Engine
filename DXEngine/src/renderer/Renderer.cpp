@@ -324,9 +324,11 @@ namespace DXEngine
                 style = std::max(style, h.style);
             }
             g.extraction.SetHighlights(g.highlightScratch.empty() ? nullptr : &g.highlightScratch);
+            g.extraction.SetHighlightedThings(view.GetHighlightedThings().empty() ? nullptr : &view.GetHighlightedThings());
             g.extraction.SetHidden(f.hidden);
             { DX_CPU_SCOPE("Scene extraction"); g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats); }   // scene -> batches
             g.extraction.SetHighlights(nullptr);
+            g.extraction.SetHighlightedThings(nullptr);
             { DX_CPU_SCOPE("Particle extraction"); g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats, f.hidden); }   // emitters -> one array of particle quads
             { DX_CPU_SCOPE("Shadow planning"); g.shadows.Update(f, g.extraction, ec); }                          // which lights cast, where their tiles are, which casters
             g.extraction.SetHidden(nullptr);

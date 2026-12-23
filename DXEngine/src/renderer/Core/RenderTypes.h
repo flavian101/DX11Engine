@@ -1,4 +1,5 @@
 #pragma once
+#include "scene/scatter/ScatterThing.h"
 #include "ToneMapping.h"
 #include "renderer/ConstantBufferTypes.h"
 #include "scene/SceneEnvironment.h"   // SceneFog: plain data
@@ -44,6 +45,14 @@ namespace DXEngine
     {
         uint32_t       entity = 0xFFFFFFFFu;        // the entt::entity, as an integer (the renderer reads a scene; it marks nothing in it)
         HighlightStyle style  = HighlightStyle::Selected;
+    };
+
+    // One scattered thing to outline: it is no entity of its own.
+    struct HighlightedThing
+    {
+        uint32_t       scatter = 0xFFFFFFFFu;       // the entity that has the ScatterComponent
+        ScatterThing   thing;
+        HighlightStyle style = HighlightStyle::Selected;
     };
 
     // How the outline looks. Colours are display colours (sRGB, 0..1), drawn over the finished picture.

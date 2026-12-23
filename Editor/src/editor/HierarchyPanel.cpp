@@ -62,6 +62,7 @@ namespace DXEngine
 
     void HierarchyPanel::SelectByClick(EditorContext& ctx, Entity clicked)
     {
+        ctx.hand.Clear();                                    // a row is the whole Scatter, not the one thing of it that was chosen
         const ImGuiIO& io = ImGui::GetIO();
         if (io.KeyShift && m_Anchor.IsValid())
         {
@@ -374,6 +375,7 @@ namespace DXEngine
         }
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !ctx.selection.Is(e))      // a right click inside the selection keeps it: the menu acts on all of it
         {
+            ctx.hand.Clear();
             ctx.selection.Set(e);
             m_Anchor = e;
         }

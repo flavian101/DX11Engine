@@ -8,8 +8,12 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
+#include "scene/EditorFlags.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/Ray.h"
+#include "scene/ScenePicking.h"
+#include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
@@ -89,7 +93,8 @@ static std::map<uint64_t, Thing> Things(Entity scatter)
     std::map<uint64_t, Thing> out;
     size_t n = 0;
     for (const auto& draw : scatter.Get<ScatterComponent>().runtime.draws)
-        for (const auto& tile : draw.patch->tiles)
+        for (const auto* tiles : { &draw.patch->tiles, &draw.patch->byHand })
+        for (const auto& tile : *tiles)
             for (size_t v = 0; tile && v < tile->matrices.size(); ++v)
                 for (size_t i = 0; i < tile->matrices[v].size(); ++i, ++n)
                 {
@@ -703,6 +708,392 @@ static void TestChangesWhileItWorks()
     Settle(scene);
 }
 
+// ---- one thing, by hand
+static ScatterThing Named(const std::map<uint64_t, Thing>& things, uint64_t id) { const Thing& t = things.at(id); return { t.surface, t.item, id, 0 }; }
+
+static uint64_t NearestTo(const std::map<uint64_t, Thing>& things, XMFLOAT3 p)
+{
+    uint64_t id = 0;
+    float best = FLT_MAX;
+    for (const auto& [i, t] : things)
+        if (const float d = std::hypot(t.At().x - p.x, t.At().y - p.y, t.At().z - p.z); d < best) { best = d; id = i; }
+    return id;
+}
+
+// How far the nearest thing other than 'self' is, seen from above
+static float Room(const std::map<uint64_t, Thing>& things, XMFLOAT3 p, uint64_t self = 0)
+{
+    float best = FLT_MAX;
+    for (const auto& [i, t] : things) if (i != self) best = std::min(best, std::hypot(t.At().x - p.x, t.At().z - p.z));
+    return best;
+}
+
+static bool SameMatrix(const XMFLOAT4X4& a, const XMFLOAT4X4& b, float e = 2e-3f)
+{
+    for (int i = 0; i < 16; ++i) if (!Near((&a._11)[i], (&b._11)[i], e)) return false;
+    return true;
+}
+
+static void TestEditedOnATerrain()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    Entity e = MakeScatter(scene, { ground }, Plain(4.0f));
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    s.items[0].variants.push_back({ "pine", "", 1.0f, nullptr });
+    Settle(scene);
+    const auto rules = Things(e);
+    CHECK(rules.size() > 400);
+
+    // turned and resized where it stands: it alone changes
+    ScatterThing thing = Named(rules, NearestTo(rules, { 10, 0, 10 }));
+    const XMFLOAT3 stood = rules.at(thing.id).At();
+    ScatterEditing::Standing at;
+    CHECK(ScatterEditing::Find(scene, s, thing, at) && !at.byHand && SameMatrix(at.world, rules.at(thing.id).world) && at.variant == rules.at(thing.id).variant);
+    XMFLOAT4X4 to;
+    XMStoreFloat4x4(&to, XMMatrixScaling(2.0f, 3.0f, 2.5f) * XMMatrixRotationRollPitchYaw(0.3f, 1.0f, 0.1f) * XMMatrixTranslation(stood.x, stood.y + 0.5f, stood.z));
+    CHECK(ScatterEditing::Place(scene, s, thing, to) && thing.edit == 1 && s.edits.size() == 1);
+    CHECK(ScatterEditing::Find(scene, s, thing, at) && at.byHand && SameMatrix(at.world, to));       // at once, before it is shown
+    CHECK(ScatterEditing::DrawnAs(s, thing).tile != nullptr);                                         // (until then: as it was)
+    Settle(scene);
+    auto now = Things(e);
+    CHECK(now.size() == rules.size() && !now.contains(thing.id) && SameMatrix(now.at(thing.edit).world, to));
+    auto others = rules;
+    others.erase(thing.id);
+    CHECK(PartOf(others, now));
+    CHECK(s.runtime.placed->tilesMade <= 1);
+
+    // moved next to another: that one makes room, and comes back when it is moved on
+    const uint64_t neighbour = NearestTo(others, { -20, 0, 5 });
+    const XMFLOAT3 n = rules.at(neighbour).At();
+    XMStoreFloat4x4(&to, XMMatrixTranslation(n.x + 1.0f, 0.0f, n.z));
+    CHECK(ScatterEditing::Place(scene, s, thing, to) && s.edits.size() == 1);
+    Settle(scene);
+    now = Things(e);
+    CHECK(!now.contains(neighbour) && !now.contains(thing.id) && Room(now, { n.x + 1.0f, 0, n.z }, thing.edit) > 3.99f);
+    CHECK(Room(now, stood) > 2.0f);                                                                   // its old place stays empty
+
+    // whatever is done to the rules, it stands there
+    const auto stands = [&](int line)
+    {
+        Settle(scene);
+        const auto all = Things(e);
+        const auto it = all.find(thing.edit);
+        const bool ok = it != all.end() && SameMatrix(it->second.world, to) && Room(all, { to._41, 0, to._43 }, thing.edit) >= s.items[0].spacing * 0.99f;
+        if (!ok) std::printf("  (line %d)\n", line);
+        return ok;
+    };
+    ScatterItem& item = s.items[0];
+    for (const uint32_t seed : { 2u, 77u, 1u }) { s.seed = seed; CHECK(stands(__LINE__)); }
+    for (const float spacing : { 1.5f, 4.1f, 9.0f, 45.0f, 4.0f }) { item.spacing = spacing; CHECK(stands(__LINE__)); }
+    item.density = 0.0f; CHECK(stands(__LINE__) && s.Count() == 1); item.density = 1.0f;
+    item.rules = { ScatterRule::Make("height", { { "useLowest", 1.0f }, { "lowest", 50.0f } }) }; CHECK(stands(__LINE__) && s.Count() == 1); item.rules.clear();
+    item.minScale = item.maxScale = 5.0f; CHECK(stands(__LINE__));
+    item.lean = 1.0f; item.sink = 1.0f; item.turn = 0.0f; CHECK(stands(__LINE__));
+    item.on = ScatterItem::On::Models; CHECK(stands(__LINE__) && s.Count() == 1); item.on = ScatterItem::On::Anything;
+    s.useArea = true; s.area = { 2.0f, 2.0f }; CHECK(stands(__LINE__) && s.Count() <= 3); s.useArea = false;
+    item.variants[0].weight = 0.0f; CHECK(stands(__LINE__));
+
+    // it goes along with its terrain, and with the ground under it
+    ground.Get<TransformComponent>().position = { 5, 3, 0 };
+    ground.Get<TransformComponent>().MarkDirty();
+    to._41 += 5; to._42 += 3;
+    CHECK(stands(__LINE__));
+
+    // back to the rules
+    ground.Get<TransformComponent>().position = {};
+    ground.Get<TransformComponent>().MarkDirty();
+    s.items[0] = Plain(4.0f);
+    s.items[0].id = 1;
+    s.items[0].variants.push_back({ "pine", "", 1.0f, nullptr });
+    CHECK(ScatterEditing::Reset(s, thing) && s.edits.empty() && !ScatterEditing::Reset(s, thing));
+    Settle(scene);
+    CHECK(Things(e).size() == rules.size() && PartOf(rules, Things(e)));
+}
+
+static void TestRemovedAndAdded()
+{
+    Scene scene;
+    Entity e = MakeScatter(scene, { MakeGround(scene) }, Plain(4.0f));
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    Settle(scene);
+    const auto rules = Things(e);
+    ScatterThing thing = Named(rules, NearestTo(rules, { -8, 0, 12 }));
+    const ScatterThing first = thing;
+    const XMFLOAT3 stood = rules.at(thing.id).At();
+    CHECK(ScatterEditing::Remove(scene, s, thing));
+    ScatterEditing::Standing at;
+    CHECK(!ScatterEditing::Find(scene, s, thing, at) && !ScatterEditing::Remove(scene, s, thing));
+    ScatterThing again = first;                                    // still drawn, and clicked once more
+    CHECK(!ScatterEditing::Remove(scene, s, again) && s.edits.size() == 1);
+    Settle(scene);
+    CHECK(Things(e).size() == rules.size() - 1 && !Things(e).contains(first.id));
+
+    // other places: the one nearest to there stays away, no other
+    int nearby = 0;
+    for (uint32_t seed = 2; seed < 14; ++seed)
+        for (const float spacing : { 4.0f, 3.0f })
+        {
+            s.seed = seed;
+            s.items[0].spacing = spacing;
+            const std::vector<ScatterEdit> edits = std::exchange(s.edits, {});
+            Settle(scene);
+            const auto without = Things(e);
+            s.edits = edits;
+            Settle(scene);
+            const auto with = Things(e);
+            CHECK(PartOf(with, without));
+            CHECK(Room(with, stood) > 0.5f * spacing);
+            const bool one = Room(without, stood) <= 0.5f * spacing;
+            CHECK(without.size() - with.size() == (one ? 1u : 0u));
+            nearby += one;
+        }
+    CHECK(nearby > 4);                                             // (the case was there)
+    s.seed = 1;
+    s.items[0].spacing = 4.0f;
+    CHECK(ScatterEditing::ResetAll(s, 0, ScatterEditing::What::Removed) == 1);
+    Settle(scene);
+    CHECK(PartOf(rules, Things(e)));
+
+    // one more of it: beside the first, both stay
+    thing = first;
+    CHECK(ScatterEditing::Duplicate(scene, s, thing) && !(thing == first) && s.edits.back().added);
+    XMFLOAT4X4 to;
+    XMStoreFloat4x4(&to, XMMatrixTranslation(stood.x + 4.5f, 0, stood.z));
+    CHECK(ScatterEditing::Place(scene, s, thing, to) && s.edits.size() == 1);
+    Settle(scene);
+    CHECK(Things(e).contains(first.id) && SameMatrix(Things(e).at(thing.edit).world, to));
+    const ScatterEditing::Counts n = ScatterEditing::Count(s);
+    CHECK(n.added == 1 && n.changed == 0 && n.removed == 0);
+    CHECK(ScatterEditing::Remove(scene, s, thing) && s.edits.empty());      // (nothing to remember)
+
+    // of two items, only the item's own
+    s.AddItem(Plain(6.0f));
+    Settle(scene);
+    for (const uint32_t item : { 1u, 2u })
+    {
+        const auto all = Things(e);
+        for (const auto& [id, t] : all) if (t.item == item) { ScatterThing x = Named(all, id); CHECK(ScatterEditing::Remove(scene, s, x)); break; }
+        Settle(scene);
+    }
+    CHECK(ScatterEditing::Count(s, 1).removed == 1 && ScatterEditing::Count(s, 2).removed == 1);
+    s.RemoveItem(0);
+    CHECK(s.items.size() == 1 && s.edits.size() == 1 && s.edits[0].item == 2);
+    CHECK(ScatterEditing::ResetAll(s, 1) == 0 && ScatterEditing::ResetAll(s, 2) == 1);
+}
+
+static void TestEditedOnAModel()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene), ball = MakeBall(scene, 6.0f, { 0, 10, 0 });
+    ScatterItem item = Plain(1.5f);
+    item.on = ScatterItem::On::Models;
+    Entity e = MakeScatter(scene, { ground, ball }, item);
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    Settle(scene);
+    const auto rules = Things(e);
+    const uint64_t id = NearestTo(rules, { 0, 16, 0 });
+    ScatterThing thing = Named(rules, id);
+    XMFLOAT4X4 to;
+    XMStoreFloat4x4(&to, XMMatrixScaling(1.5f, 1.5f, 1.5f) * XMMatrixRotationZ(-1.5f) * XMMatrixTranslation(6.0f, 10.0f, 0.5f));
+    CHECK(ScatterEditing::Place(scene, s, thing, to));
+    Settle(scene);
+    CHECK(!Things(e).contains(id) && SameMatrix(Things(e).at(thing.edit).world, to));
+
+    // with the ball: moved and turned at once (no work), and twice as big: the place grows, the thing does not
+    const auto turned = [&](XMFLOAT3 at, float y, float size)
+    {
+        TransformComponent& t = ball.Get<TransformComponent>();
+        t.position = at;
+        XMStoreFloat4(&t.rotation, XMQuaternionRotationRollPitchYaw(0.4f, y, 0.0f));
+        t.scale = { size, size, size };
+        t.MarkDirty();
+        TransformSystem::Update(scene);
+    };
+    turned({ 3, 12, 1 }, 0.7f, 1.0f);
+    const XMMATRIX ballWas = XMMatrixTranslation(0, 10, 0);
+    XMFLOAT4X4 want;
+    XMStoreFloat4x4(&want, XMLoadFloat4x4(&to) * XMMatrixInverse(nullptr, ballWas) * ball.Get<TransformComponent>().World());
+    Settle(scene);
+    CHECK(SameMatrix(Things(e).at(thing.edit).world, want));
+    turned({ 3, 12, 1 }, 0.7f, 2.0f);
+    Settle(scene);
+    const XMFLOAT3 grown = Things(e).at(thing.edit).At();
+    CHECK(Near(std::hypot(grown.x - 3, grown.y - 12, grown.z - 1), 2.0f * std::hypot(want._41 - 3, want._42 - 12, want._43 - 1), 0.01f));
+    CHECK(Near(XMVectorGetX(XMVector3Length(XMLoadFloat4x4(&Things(e).at(thing.edit).world).r[0])), 1.5f));
+    turned({ 0, 10, 0 }, 0.0f, 1.0f);
+
+    // from the ball onto the ground, where its rules never put one; it belongs to the ground then
+    XMStoreFloat4x4(&to, XMMatrixTranslation(20, 0, 20));
+    CHECK(ScatterEditing::Place(scene, s, thing, to, scene.GetUuid(ground)) && s.edits.size() == 1);
+    ball.Get<TransformComponent>().position = { 0, 20, 0 };
+    ball.Get<TransformComponent>().MarkDirty();
+    Settle(scene);
+    CHECK(SameMatrix(Things(e).at(thing.edit).world, to) && Things(e).at(thing.edit).surface == scene.GetUuid(ground));
+    CHECK(!Things(e).contains(id));
+    CHECK(ScatterEditing::DrawnAs(s, thing).tile != nullptr);
+    CHECK(!ScatterEditing::Place(scene, s, thing, to, scene.GetUuid(e)) && ScatterEditing::Find(scene, s, thing, *std::make_unique<ScatterEditing::Standing>()));   // no surface: nothing changed
+
+    // another variant; and one taken away under it
+    ScatterItem& i = s.items[0];
+    i.variants.push_back({ "bush", "", 0.0f, nullptr });
+    i.variants.push_back({ "pine", "", 0.0f, nullptr });
+    CHECK(!ScatterEditing::SetVariant(scene, s, thing, 3) && ScatterEditing::SetVariant(scene, s, thing, 2));
+    Settle(scene);
+    CHECK(Things(e).at(thing.edit).variant == 2 && SameMatrix(Things(e).at(thing.edit).world, to));
+    s.RemoveVariant(i, 1);
+    CHECK(s.edits[0].variant == 1 && i.variants[1].shape == "pine");
+    s.RemoveVariant(i, 1);
+    CHECK(s.edits[0].variant == 0);
+    scene.DestroyEntity(ground);
+    ScatterEditing::Standing at;
+    CHECK(!ScatterEditing::Find(scene, s, thing, at));
+    Settle(scene);
+    CHECK(s.edits.size() == 1);                                    // (kept: undoing that brings it back)
+}
+
+static void TestEditsSavedAndUndone()
+{
+    Scene scene;
+    Project project;
+    Entity ground = MakeGround(scene);
+    Entity e = MakeScatter(scene, { ground }, Plain(4.0f));
+    const Uuid id = scene.GetUuid(e);
+    Settle(scene);
+    SceneSnapshot before, after;
+    before.Take(scene, project.bridge);
+    const auto rules = Things(e);
+    {
+        ScatterComponent& s = e.Get<ScatterComponent>();
+        ScatterThing a = Named(rules, NearestTo(rules, { 3, 0, 3 })), b = Named(rules, NearestTo(rules, { -30, 0, 3 })), c = Named(rules, NearestTo(rules, { 30, 0, -9 }));
+        XMFLOAT4X4 to;
+        XMStoreFloat4x4(&to, XMMatrixScaling(0.7f, 1.3f, -0.9f) * XMMatrixRotationRollPitchYaw(0.2f, 2.0f, 0.4f) * XMMatrixTranslation(4.123f, 0.77f, 5.4f));
+        CHECK(ScatterEditing::Place(scene, s, a, to) && ScatterEditing::Remove(scene, s, b) && ScatterEditing::Duplicate(scene, s, c));
+    }
+    Settle(scene);
+    const auto edited = Things(e);
+    const std::vector<ScatterEdit> edits = e.Get<ScatterComponent>().edits;
+    after.Take(scene, project.bridge);
+    CHECK(edits.size() == 3);
+
+    // saved as text and read: the very same edits, and saving again gives the same text
+    const std::string text = SceneSerializer::Save(scene, project.bridge).text;
+    {
+        Scene other;
+        CHECK(SceneSerializer::Load(text, other, project.bridge).ok);
+        Entity o = other.FindByUuid(id);
+        CHECK(o && o.Get<ScatterComponent>().edits == edits && o.Get<ScatterComponent>().nextEdit == 4);
+        Settle(other);
+        CHECK(Things(o).size() == edited.size() && PartOf(edited, Things(o)));
+        CHECK(SceneSerializer::Save(other, project.bridge).text == text);
+    }
+    // broken ones are left out, and said so
+    {
+        std::string bad = text;
+        const size_t at = bad.find("\"removed\"");
+        CHECK(at != std::string::npos);
+        bad.replace(at, 9, "\"vanished\"");
+        Scene other;
+        const auto read = SceneSerializer::Load(bad, other, project.bridge);
+        CHECK(read.ok && other.FindByUuid(id).Get<ScatterComponent>().edits.size() == 2);
+        CHECK(std::any_of(read.warnings.begin(), read.warnings.end(), [](const std::string& w) { return w.find("by hand") != std::string::npos; }));
+    }
+
+    // undo and redo: only the tiles that differ are made again
+    CHECK(before.Restore(scene, project.bridge).ok);
+    Settle(scene);
+    e = scene.FindByUuid(id);
+    CHECK(PartOf(rules, Things(e)) && Things(e).size() == rules.size() && e.Get<ScatterComponent>().runtime.placed->tilesMade <= 3);
+    CHECK(after.Restore(scene, project.bridge).ok);
+    Settle(scene);
+    e = scene.FindByUuid(id);
+    CHECK(PartOf(edited, Things(e)) && Things(e).size() == edited.size());
+
+    // what makes no sense is put right
+    ScatterComponent odd;
+    odd.AddItem(Plain(4.0f));
+    ScatterEdit good;
+    good.item = 1; good.surface = good.on = scene.GetUuid(ground); good.id = 9;
+    good.turn = { 0, 0, 0, 2 }; good.scale = { 0, -5000, 1 };
+    ScatterEdit lost = good, broken = good, nowhere = good;
+    lost.item = 7; broken.at.x = NAN; nowhere.on = {};
+    odd.edits = { good, good, lost, broken, nowhere };
+    odd.Sanitize();
+    CHECK(odd.edits.size() == 2 && odd.edits[0].number != 0 && odd.edits[0].number != odd.edits[1].number && odd.nextEdit == 3);
+    CHECK(Near(odd.edits[0].turn.w, 1) && odd.edits[0].scale.x == 0.001f && odd.edits[0].scale.y == -1000.0f);
+}
+
+static void TestPickedAndOutlined()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    ScatterItem item = ScatterComponent::ItemOf("pine");
+    item.rules.clear();
+    item.spacing = 6.0f;
+    item.minScale = item.maxScale = 1.0f;
+    Entity e = MakeScatter(scene, { ground }, item);
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    Settle(scene);
+    const auto rules = Things(e);
+    const uint64_t id = NearestTo(rules, { 5, 0, 5 });
+    const XMFLOAT3 at = rules.at(id).At();
+
+    // a pine is a trunk (0.2 m) under needles (1.35 m): the ray decides by the triangles
+    const auto along = [&](float y, float aside) { return ScenePicking::Raycast(scene, Ray(XMVectorSet(at.x + aside, y, at.z - 2.0f, 1), XMVectorSet(0, 0, 1, 0)), PickFilter::Visible, {}, true); };
+    PickResult hit = along(1.5f, 0.0f);
+    CHECK(hit && hit.entity == e && hit.thing.id == id && hit.thing.surface == scene.GetUuid(ground) && hit.thing.edit == 0);
+    CHECK(hit.distance > 0.7f && hit.distance < 2.0f && hit.normal.z < 0.0f && Near(hit.point.z, at.z - 2.0f + hit.distance));
+    hit = along(0.5f, 0.0f);
+    CHECK(hit.thing.id == id && hit.distance > 1.75f && hit.distance < 2.0f);
+    CHECK(along(0.5f, 0.6f).thing.id != id && along(1.2f, 0.6f).thing.id == id);
+    const Ray down(XMVectorSet(at.x + 0.9f, 30, at.z, 1), XMVectorSet(0, -1, 0, 0));
+    CHECK(ScenePicking::Raycast(scene, down).thing.id == id);
+    CHECK(ScenePicking::Raycast(scene, Ray(XMVectorSet(at.x, 30, at.z, 1), XMVectorSet(0, 1, 0, 0))).entity == Entity());
+
+    // locked: a click goes through to the ground; hidden, or passed over: nothing is there
+    EditorFlags::SetLocked(e, true);
+    CHECK(ScenePicking::Raycast(scene, down).entity == e && ScenePicking::Raycast(scene, down, PickFilter::Selectable).entity == ground);
+    EditorFlags::SetLocked(e, false);
+    EditorFlags::SetHidden(e, true);
+    CHECK(ScenePicking::Raycast(scene, down).entity == ground);
+    EditorFlags::SetHidden(e, false);
+    CHECK(ScenePicking::Raycast(scene, down, PickFilter::Visible, [&](entt::entity x) { return x != e.Id(); }).entity == ground);
+    s.items[0].viewDistance = 10.0f;                               // not drawn from up there
+    CHECK(ScenePicking::Raycast(scene, down).entity == ground);
+    s.items[0].viewDistance = 300.0f;
+
+    // ten times as big, and lying down: hit where it is now
+    ScatterThing thing = Named(rules, id);
+    XMFLOAT4X4 to;
+    XMStoreFloat4x4(&to, XMMatrixScaling(10, 10, 10) * XMMatrixRotationX(XM_PIDIV2) * XMMatrixTranslation(at.x, 10.0f, at.z));
+    CHECK(ScatterEditing::Place(scene, s, thing, to));
+    Settle(scene);
+    hit = ScenePicking::Raycast(scene, Ray(XMVectorSet(at.x, 60, at.z + 45, 1), XMVectorSet(0, -1, 0, 0)));
+    CHECK(hit.thing == thing && hit.point.y > 9.5f && hit.point.y < 14.0f);
+
+    // outlined: its two parts, once more, with the matrices they are drawn with
+    ExtractionCamera camera;
+    XMStoreFloat4x4(&camera.view, XMMatrixLookAtLH(XMVectorSet(at.x, 60, at.z - 60, 1), XMVectorSet(at.x, 0, at.z, 1), XMVectorSet(0, 1, 0, 0)));
+    XMStoreFloat4x4(&camera.projection, XMMatrixPerspectiveFovLH(1.0f, 1.6f, 0.1f, 1000.0f));
+    camera.position = { at.x, 60, at.z - 60 };
+    camera.viewportHeight = 720.0f;
+    SceneExtraction extraction;
+    BatchQueue out;
+    RenderStatistics stats;
+    const uint64_t other = NearestTo(rules, { at.x + 6, 0, at.z });
+    const std::vector<HighlightedThing> marked{ { static_cast<uint32_t>(e.Id()), thing, HighlightStyle::Primary }, { static_cast<uint32_t>(e.Id()), Named(rules, other), HighlightStyle::Hover } };
+    extraction.SetHighlightedThings(&marked);
+    extraction.Extract(scene, camera, out, stats);
+    CHECK(out.highlighted.size() == 4 && out.highlighted[0].highlight == HighlightStyle::Hover && out.highlighted[3].highlight == HighlightStyle::Primary);
+    for (const DrawItem& d : out.highlighted)
+        CHECK(d.instanceCount == 1 && SameMatrix(out.instances[d.firstInstance].world, d.highlight == HighlightStyle::Primary ? to : rules.at(other).world, 1e-2f));
+    CHECK(out.highlighted.size() < 4 || (out.highlighted[2].mesh != out.highlighted[3].mesh));
+    out.Clear();
+    extraction.SetHighlightedThings(nullptr);
+    extraction.Extract(scene, camera, out, stats);
+    CHECK(out.highlighted.empty());
+}
+
 static void TestDrawn()
 {
     Scene scene;
@@ -786,6 +1177,11 @@ int main()
         { "saved and loaded", TestSavedAndLoaded },
         { "undo works out nothing again", TestUndoWorksOutNothingAgain },
         { "changes while it works", TestChangesWhileItWorks },
+        { "one thing moved by hand stays put, whatever the rules", TestEditedOnATerrain },
+        { "taken away, and one more", TestRemovedAndAdded },
+        { "by hand on a model, and from there to the ground", TestEditedOnAModel },
+        { "edits saved, undone and redone", TestEditsSavedAndUndone },
+        { "one thing under the mouse, and its outline", TestPickedAndOutlined },
         { "drawn, with shadows, hidden, far away", TestDrawn },
     };
     for (const auto& t : tests) { std::printf("%s\n", t.name); t.run(); }

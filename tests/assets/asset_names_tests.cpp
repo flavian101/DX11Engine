@@ -19,6 +19,8 @@ static void TestPrimitiveRoundTrip()
     CHECK(ParsePrimitive(SphereName(0.1f, 32), p) && p.kind == Primitive::Kind::Sphere && p.a == 0.1f && p.n == 32);   // 0.1f exactly
     CHECK(SphereName(0.1f, 32) == "primitive/sphere?radius=0.1&segments=32");
     CHECK(ParsePrimitive(PlaneName(10.0f, 7.5f, 10, 4), p) && p.kind == Primitive::Kind::Plane && p.a == 10.0f && p.b == 7.5f && p.n == 10 && p.m == 4);
+    CHECK(ShapeName("pine", 1) == "primitive/shape?name=pine&part=1");
+    CHECK(ParsePrimitive(ShapeName("pine", 1), p) && p.kind == Primitive::Kind::Shape && p.name == "pine" && p.n == 1);
     CHECK(ParsePrimitive(QuadName(1.0f, 3.0f), p) && p.kind == Primitive::Kind::Quad && p.a == 1.0f && p.b == 3.0f);
 
     const float awkward[] = { 1.0f / 3.0f, 123456.789f, 1e-5f, 0.001f, 999999.0f };
@@ -43,6 +45,7 @@ static void TestPrimitiveRejects()
         "primitive/plane?width=1&depth=1&widthSegments=0&depthSegments=1", "primitive/plane?width=1&depth=1&widthSegments=1025&depthSegments=1",
         "primitive/plane?width=1&depth=1&widthSegments=1024&depthSegments=1025", "primitive/plane?width=1&depth=1&widthSegments=2",
         "primitive/quad?width=1", "primitive/quad?width=1&height=0",
+        "primitive/shape?name=pine", "primitive/shape?name=&part=0", "primitive/shape?name=pine&part=16", "primitive/shape?name=pine&part=-1",
     };
     for (const char* name : bad)
     {

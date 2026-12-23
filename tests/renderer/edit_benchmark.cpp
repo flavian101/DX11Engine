@@ -26,6 +26,8 @@
 #include "scene/SceneSnapshot.h"
 #include "scene/foliage/FoliageComponent.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/scatter/ScatterEditing.h"
+#include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
@@ -248,6 +250,43 @@ int main(int argc, char** argv)
         for (int i = 0; i < 20; ++i) { e.Get<ScatterComponent>().items[0].density = 0.3f + 0.02f * i; dragWorst = std::max(dragWorst, frame().first); }
         const auto [dragMs, unused] = settle(e);
         std::printf("    a slider dragged over 20 frames: the slowest world part %.1f ms, right %.0f ms after the last\n", dragWorst, dragMs);
+        // one thing: pointed at, dragged, and a thousand changed by hand
+        {
+            ScatterComponent& s = e.Get<ScatterComponent>();
+            std::vector<ScatterThing> some;
+            for (const ScatterPatch& p : s.runtime.placed->patches)
+                for (const auto& tile : p.tiles)
+                    if (tile && some.size() < 1000 && !tile->ids.empty() && !tile->ids[0].empty()) some.push_back({ p.surface, p.item, tile->ids[0][0], 0 });
+            if (!some.empty())
+            {
+                ScatterThing one = some[some.size() / 2];
+                ScatterEditing::Standing at;
+                ScatterEditing::Find(scene, s, one, at);
+                const XMVECTOR to = XMVectorSet(at.world._41, at.world._42 + 0.1f, at.world._43, 1.0f), from = XMVectorAdd(to, XMVectorSet(6.0f, 9.0f, 8.0f, 0.0f));
+                PickResult hit;
+                ScenePicking::Raycast(scene, Ray(from, XMVector3Normalize(XMVectorSubtract(to, from))));                  // (its picking trees are made)
+                const double pickMs = Ms([&] { hit = ScenePicking::Raycast(scene, Ray(from, XMVector3Normalize(XMVectorSubtract(to, from)))); });
+                double placeWorst = 0.0, frameWorst = 0.0;
+                for (int i = 0; i < 20; ++i)
+                {
+                    at.world._41 += 0.05f;
+                    placeWorst = std::max(placeWorst, Ms([&] { ScatterEditing::Place(scene, s, one, at.world); }));
+                    frameWorst = std::max(frameWorst, frame().first);
+                }
+                const auto [oneMs, w] = settle(e);
+                std::printf("    one thing: a ray at it %.2f ms (%s); dragged over 20 frames: the slowest change %.2f ms, world part %.1f ms, right %.0f ms after the last\n",
+                            pickMs, hit.thing ? "hit a thing" : hit ? "hit something else" : "MISSED", placeWorst, frameWorst, oneMs);
+                const double manyMs = Ms([&]
+                {
+                    for (ScatterThing& t : some) if (ScatterEditing::Find(scene, s, t, at)) { at.world._42 += 0.2f; ScatterEditing::Place(scene, s, t, at.world); }
+                });
+                const auto [settled, manyWorst] = settle(e);
+                for (int i = 0; i < 3; ++i) frame();
+                const auto [w3, r3] = frame();
+                std::printf("    %zu things changed by hand: made in %.0f ms, settled %.0f ms later (slowest world part %.1f ms), a frame: world %.1f + render %.1f ms\n",
+                            s.edits.size(), manyMs, settled, manyWorst, w3, r3);
+            }
+        }
         SceneSnapshot with;
         const double takeMs = Ms([&] { with.Take(scene, bridge); });
         const double backMs = Ms([&] { with.Restore(scene, bridge); });

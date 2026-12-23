@@ -34,6 +34,9 @@ namespace DXEngine
         float radius = 0.0f;             // of a sphere around the foot that holds it, at scale 1
         float height = 0.0f;             // metres at scale 1, after 'fitted'
         float fitted = 1.0f;             // not 1: the file's units were far off for its shape (centimetres ...) and it was resized
+        // The asset's own space -> this model (its foot in the middle, resized, a rock sunk a little): where the asset itself has to be put to
+        // look as the model does (one scattered thing made an object). The identity for a built-in shape.
+        DirectX::XMFLOAT4X4 stand{ 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
         // Its distinct materials, in the order the parts first use them: what a foliage type can override (FoliageType::materials).
         // Filled by IndexMaterials, which every maker of a model calls last.
         std::vector<std::shared_ptr<Material>> materials;

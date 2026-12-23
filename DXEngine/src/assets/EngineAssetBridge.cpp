@@ -2,6 +2,7 @@
 #include "EngineAssetBridge.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/Scene.h"
+#include "scene/foliage/FoliageModels.h"
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
 #include "RHI/GraphicsDevice.h"
@@ -143,6 +144,12 @@ namespace DXEngine
             case AssetNames::Primitive::Kind::Quad:   return Mesh::CreateQuad(m_Device, p.a, p.b);
             case AssetNames::Primitive::Kind::Sphere: return Mesh::CreateSphere(m_Device, p.a, p.n);
             case AssetNames::Primitive::Kind::Plane:  return Mesh::CreatePlane(m_Device, p.a, p.b, p.n, p.m);
+            case AssetNames::Primitive::Kind::Shape:
+                if (FoliageTypes::IsShape(p.name))
+                    if (const std::shared_ptr<const FoliageModels> shapes = CreateFoliageModels(m_Device); p.n < shapes->Shape(p.name)->parts.size())
+                        return shapes->Shape(p.name)->parts[p.n].mesh;
+                m_Log.Warning("scene: there is no built-in shape for the mesh name '" + name + "'");
+                break;
             default: break;
             }
             return nullptr;

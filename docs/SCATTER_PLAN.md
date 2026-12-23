@@ -1,6 +1,7 @@
 # Scatter system: the plan
 
-Status: phase 1 is built (`scene/scatter/`, `ScatterInspector.cpp`, tests in `scatter_tests` and `editor_ui_tests`). Phases 2 to 5 are not.
+Status: phases 1 and 2 are built (`scene/scatter/`, `ScatterInspector.cpp`, `ScatterHand.cpp`, tests in `scatter_tests`, `editor_ui_tests` and
+`selection_outline_tests`). Phases 3 to 5 are not.
 
 ## What it is for
 

@@ -109,6 +109,47 @@ namespace DXEngine
             i.Sanitize();
             if (i.id == 0 || !ids.insert(i.id).second) { i.id = nextItem++; ids.insert(i.id); }     // (a file edited by hand)
         }
+
+        std::erase_if(edits, [&](const ScatterEdit& e)
+        {
+            const float* v[] = { &e.from.x, &e.at.x, &e.scale.x };
+            for (const float* p : v) for (int k = 0; k < 3; ++k) if (!std::isfinite(p[k])) return true;
+            const float turn = XMVectorGetX(XMVector4Length(XMLoadFloat4(&e.turn)));
+            return !ids.contains(e.item) || !std::isfinite(turn) || turn < 1e-6f || (e.added && e.removed) || (!e.added && !e.surface) || (!e.removed && !e.on);
+        });
+        if (edits.size() > kMaxEdits) edits.resize(kMaxEdits);
+        std::unordered_set<uint32_t> numbers;
+        for (const ScatterEdit& e : edits) nextEdit = std::max(nextEdit, e.number + 1);
+        for (ScatterEdit& e : edits)
+        {
+            if (e.number == 0 || !numbers.insert(e.number).second) { e.number = nextEdit++; numbers.insert(e.number); }
+            const float turn = XMVectorGetX(XMVector4LengthSq(XMLoadFloat4(&e.turn)));
+            if (std::fabs(turn - 1.0f) > 1e-5f) XMStoreFloat4(&e.turn, XMQuaternionNormalize(XMLoadFloat4(&e.turn)));      // (else as it is: it must not creep)
+            for (float* s : { &e.scale.x, &e.scale.y, &e.scale.z })
+                *s = std::copysign(std::clamp(std::fabs(*s), 0.001f, 1000.0f), *s);
+        }
+    }
+
+    bool ScatterEdit::operator==(const ScatterEdit& o) const
+    {
+        const auto same = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+        return number == o.number && item == o.item && removed == o.removed && added == o.added && surface == o.surface && id == o.id && on == o.on
+            && variant == o.variant && same(from, o.from) && same(at, o.at) && same(turn, o.turn) && same(scale, o.scale);
+    }
+
+    void ScatterComponent::RemoveItem(size_t index)
+    {
+        if (index >= items.size()) return;
+        std::erase_if(edits, [id = items[index].id](const ScatterEdit& e) { return e.item == id; });
+        items.erase(items.begin() + static_cast<ptrdiff_t>(index));
+    }
+
+    void ScatterComponent::RemoveVariant(ScatterItem& item, size_t variant)
+    {
+        if (variant >= item.variants.size() || item.variants.size() < 2) return;
+        item.variants.erase(item.variants.begin() + static_cast<ptrdiff_t>(variant));
+        for (ScatterEdit& e : edits)
+            if (e.item == item.id && e.variant >= variant) e.variant = e.variant == variant ? 0 : e.variant - 1;
     }
 
     size_t ScatterComponent::Count() const { return runtime.placed ? runtime.placed->count : 0; }
@@ -175,6 +216,12 @@ namespace DXEngine
             changed = !last || last->seed != in.seed || last->useArea != in.useArea || last->items.size() != in.items.size()
                 || (in.useArea && (std::memcmp(&last->toArea, &in.toArea, sizeof in.toArea) != 0 || std::memcmp(&last->area, &in.area, sizeof in.area) != 0));
             for (size_t i = 0; i < in.items.size() && !changed; ++i) changed = !ScatterGenerator::PlaceAlike(last->items[i], in.items[i]);
+            if (last && (last->edits ? *last->edits == s.edits : s.edits.empty())) in.edits = last->edits;
+            else
+            {
+                if (!s.edits.empty()) in.edits = std::make_shared<const std::vector<ScatterEdit>>(s.edits);
+                changed = true;
+            }
 
             const bool paint = in.Asks(&ScatterRuleType::readsPaint);
             std::vector<Entity> surfaces;

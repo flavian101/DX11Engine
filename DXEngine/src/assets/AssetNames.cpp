@@ -77,6 +77,8 @@ namespace DXEngine
             return "primitive/plane?width=" + Num(width) + "&depth=" + Num(depth) + "&widthSegments=" + std::to_string(ws) + "&depthSegments=" + std::to_string(ds);
         }
 
+        std::string ShapeName(const std::string& shape, uint32_t part) { return "primitive/shape?name=" + shape + "&part=" + std::to_string(part); }
+
         bool ParsePrimitive(const std::string& name, Primitive& out)
         {
             static const std::string kPrefix = "primitive/";
@@ -112,6 +114,13 @@ namespace DXEngine
                 if (args.size() != 4 || !f("width", p.a) || !f("depth", p.b) || !u("widthSegments", p.n) || !u("depthSegments", p.m)) return false;
                 if (!Size(p.a) || !Size(p.b) || !segs(p.n) || !segs(p.m) || static_cast<uint64_t>(p.n) * p.m > 1024u * 1024u) return false;
                 p.kind = Primitive::Kind::Plane;
+            }
+            else if (kind == "shape")
+            {
+                const auto name = args.find("name");
+                if (args.size() != 2 || name == args.end() || name->second.empty() || !u("part", p.n) || p.n > 15) return false;
+                p.name = name->second;
+                p.kind = Primitive::Kind::Shape;
             }
             else return false;
             out = p;

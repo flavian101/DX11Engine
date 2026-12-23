@@ -34,6 +34,10 @@
 #include "editor/InspectorPanel.h"
 #include "editor/inspector/ParticlesInspector.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/rock/RockAsset.h"
+#include "scene/scatter/ScatterEditing.h"
+#include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "editor/SceneEditing.h"
 #include "scene/LinkedCopies.h"
@@ -2742,6 +2746,405 @@ static void TestScatterSection()
     TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
 }
 
+// A viewport over a flat ground with one Scatter of pines, looked at from the side.
+struct ScatterRig
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx;
+    ViewportPanel panel;
+    bool open = true;
+    Entity ground, scatter;
+    std::unique_ptr<IComponentEditor> editor = MakeScatterEditor();
+    bool inspector = false;
+
+    ScatterRig()
+    {
+        static NoInput noInput;
+        Input::Init(&noInput);
+        ctx.scene = &scene;
+        ctx.gizmo = std::make_unique<ImGuizmoGizmo>();
+        ctx.camera = std::make_shared<EditorCamera>();
+        // an id of its own choosing: where things stand comes from it, so that every run has the same pines in the same places
+        Entity made = SceneFactory::CreateTerrain(scene, nullptr, "Ground", TerrainEditing::FlatSettings(65, 65, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+        ground = scene.CreateEntityWithUuid("Ground", Uuid{ 0x5ca77e5 });
+        ground.Add<TerrainComponent>(TerrainComponent(made.Get<TerrainComponent>()));
+        ground.Add<MeshRendererComponent>(MeshRendererComponent(made.Get<MeshRendererComponent>()));
+        scene.DestroyEntity(made);
+        scatter = SceneEditing::CreateScatter(scene, { ground });
+        S().items.clear();
+        ScatterItem pine = ScatterComponent::ItemOf("pine");
+        pine.rules.clear();
+        pine.spacing = 8.0f;
+        pine.minScale = pine.maxScale = 1.0f;
+        pine.variants.push_back({ "bush", "", 0.0f, nullptr });
+        S().AddItem(pine);
+        Camera& camera = *ctx.camera->GetCamera();
+        camera.SetPosition({ 0, 14, 34 });
+        camera.SetRotation({ -0.4f, 0.0f, 0.0f });
+        if (camera.GetForwardVector().z > 0.0f) camera.SetRotation({ -0.4f, 3.14159265f, 0.0f });
+        editor->OnSelect(scatter);
+        for (int i = 0; i < 3; ++i) Draw();
+    }
+    ~ScatterRig() { TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId); }
+    ScatterComponent& S() { return scatter.Get<ScatterComponent>(); }
+
+    void Draw()
+    {
+        auto draw = Drawing();
+        Frame(draw);
+    }
+    std::function<void()> Drawing()
+    {
+        return [this]
+        {
+            ImGui::SetNextWindowPos(ImVec2(400, 60));
+            ImGui::SetNextWindowSize(ImVec2(800, 500));
+            panel.OnImGui(ctx, &open);
+            if (inspector)
+            {
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2(390, 700));
+                if (ImGui::Begin("Section") && scatter.IsValid()) editor->Draw(ctx, scatter);
+                ImGui::End();
+            }
+            TransformSystem::Update(scene);
+            ScatterSystem::Finish(scene);
+        };
+    }
+    ImGuiIO& IO() { return ImGui::GetIO(); }
+    ImVec2 Screen(DirectX::XMFLOAT3 p)
+    {
+        const ViewportPanel::Rect img = panel.ImageRect();
+        Camera& camera = *ctx.camera->GetCamera();
+        DirectX::XMFLOAT2 s{ -1000, -1000 };
+        ViewportMath::ProjectToViewport(p, camera.GetViewMatrix4X4(), camera.GetProjection4X4(), img.width, img.height, s);
+        return ImVec2(img.x + s.x, img.y + s.y);
+    }
+    void MouseTo(ImVec2 at) { IO().AddMousePosEvent(at.x, at.y); Draw(); Draw(); }
+    void Click(ImVec2 at)
+    {
+        MouseTo(at);
+        IO().AddMouseButtonEvent(0, true); Draw();
+        IO().AddMouseButtonEvent(0, false); Draw(); Draw();
+    }
+    void Drag(ImVec2 from, ImVec2 to)
+    {
+        MouseTo(from);
+        IO().AddMouseButtonEvent(0, true); Draw();
+        for (int i = 1; i <= 8; ++i) { IO().AddMousePosEvent(from.x + (to.x - from.x) * i / 8.0f, from.y + (to.y - from.y) * i / 8.0f); Draw(); }
+        IO().AddMouseButtonEvent(0, false); Draw(); Draw();
+    }
+    void Key(ImGuiKey key, ImGuiKey mod = ImGuiKey_None)
+    {
+        if (mod != ImGuiKey_None) IO().AddKeyEvent(mod, true);
+        IO().AddKeyEvent(key, true); Draw();
+        IO().AddKeyEvent(key, false);
+        if (mod != ImGuiKey_None) IO().AddKeyEvent(mod, false);
+        Draw();
+    }
+    // the pine nearest to a place
+    ScatterThing Near(float x, float z, DirectX::XMFLOAT3& at)
+    {
+        ScatterThing best;
+        float nearest = FLT_MAX;
+        for (const ScatterPatch& p : S().runtime.placed->patches)
+            for (const auto* tiles : { &p.tiles, &p.byHand })
+                for (const auto& tile : *tiles)
+                    for (size_t v = 0; tile && v < tile->ids.size(); ++v)
+                        for (size_t i = 0; i < tile->ids[v].size(); ++i)
+                        {
+                            const DirectX::XMFLOAT4X4& m = tile->matrices[v][i];
+                            if (const float d = std::hypot(m._41 - x, m._43 - z); d < nearest) { nearest = d; at = { m._41, m._42, m._43 }; best = { p.surface, p.item, tile->ids[v][i], 0 }; }
+                        }
+        return best;
+    }
+    DirectX::XMFLOAT3 At()
+    {
+        ScatterEditing::Standing s;
+        CHECK(ctx.hand.Scatter(ctx, &s).IsValid());
+        return { s.world._41, s.world._42, s.world._43 };
+    }
+};
+
+// One thing of a Scatter in the viewport: a click on its needles chooses it, the gizmo drags it, the keys are about it and never about the
+// whole Scatter.
+static void TestViewportOneScatteredThing()
+{
+    ScatterRig r;
+    DirectX::XMFLOAT3 at;
+    const ScatterThing pine = r.Near(0, 6, at);
+    const size_t all = r.S().Count();
+    const auto needles = [&] { return r.Screen({ at.x, at.y + 3.0f, at.z }); };
+    CHECK(all > 20);
+
+    // pointed at: outlined thinly; chosen: strongly
+    r.MouseTo(needles());
+    std::vector<HighlightedThing> marked = Renderer::Get().GetMainView().GetHighlightedThings();
+    CHECK(marked.size() == 1 && marked[0].thing == pine && marked[0].style == HighlightStyle::Hover);
+    r.Click(needles());
+    CHECK(r.ctx.selection.Get() == r.scatter && r.ctx.hand.Has(r.ctx) && r.ctx.hand.Thing() == pine);
+    marked = Renderer::Get().GetMainView().GetHighlightedThings();
+    CHECK(marked.size() == 1 && marked[0].style == HighlightStyle::Primary);
+    CHECK(!r.ctx.editsPending && r.S().edits.empty());                       // (looking changes nothing)
+
+    // the gizmo stands on its foot: along x
+    r.ctx.gizmoSettings.operation = GizmoOperation::Translate;
+    r.ctx.gizmoSettings.space = GizmoSpace::World;
+    r.Draw();
+    const auto dragX = [&](float pixels)
+    {
+        const DirectX::XMFLOAT3 foot = r.At();
+        const ImVec2 o = r.Screen(foot), t = r.Screen({ foot.x + 1.0f, foot.y, foot.z });
+        const float len = std::hypot(t.x - o.x, t.y - o.y);
+        const ImVec2 d((t.x - o.x) / len, (t.y - o.y) / len);
+        r.Drag(ImVec2(o.x + d.x * 40.0f, o.y + d.y * 40.0f), ImVec2(o.x + d.x * (40.0f + pixels), o.y + d.y * (40.0f + pixels)));
+    };
+    dragX(50.0f);
+    CHECK(r.At().x > at.x + 0.5f && std::fabs(r.At().z - at.z) < 0.05f && std::fabs(r.At().y - at.y) < 0.05f);
+    CHECK(r.S().edits.size() == 1 && r.ctx.editsPending && r.ctx.hand.Has(r.ctx));
+    CHECK(r.scatter.Get<TransformComponent>().position.x == 0.0f);           // not the Scatter
+    const ImVec2 look = r.Screen({ r.At().x, 3.0f, r.At().z });
+    r.MouseTo(look);
+    marked = Renderer::Get().GetMainView().GetHighlightedThings();
+    CHECK(marked.size() == 1 && marked[0].style == HighlightStyle::Primary); // (the one pointed at is the chosen one)
+
+    // Shift: over the ground, to where the mouse is
+    {
+        const DirectX::XMFLOAT3 foot = r.At();
+        const ImVec2 o = r.Screen(foot), t = r.Screen({ foot.x + 1.0f, foot.y, foot.z });
+        const float len = std::hypot(t.x - o.x, t.y - o.y);
+        r.IO().AddKeyEvent(ImGuiMod_Shift, true);
+        const ImVec2 to = r.Screen({ foot.x + 6.0f, 0.0f, foot.z + 5.0f });
+        r.Drag(ImVec2(o.x + (t.x - o.x) / len * 40.0f, o.y + (t.y - o.y) / len * 40.0f), to);
+        r.IO().AddKeyEvent(ImGuiMod_Shift, false);
+        r.Draw();
+        CHECK(std::hypot(r.At().x - foot.x - 6.0f, r.At().z - foot.z - 5.0f) < 0.3f && std::fabs(r.At().y) < 0.01f);
+    }
+
+    // F frames it, not the Scatter
+    const DirectX::XMFLOAT3 pivot = r.panel.OrbitPivot(r.ctx);
+    CHECK(std::fabs(pivot.x - r.At().x) < 0.01f && pivot.y > 1.0f && std::fabs(pivot.z - r.At().z) < 0.01f);
+
+    // put up in the air, End brings it down
+    DirectX::XMFLOAT4X4 up;
+    DirectX::XMStoreFloat4x4(&up, DirectX::XMMatrixTranslation(r.At().x, 7.0f, r.At().z));
+    CHECK(r.ctx.hand.Place(r.ctx, up) && r.At().y > 6.9f);
+    r.Draw();
+    r.MouseTo(look);                                                         // (the keys go where the mouse is)
+    r.Key(ImGuiKey_End);
+    CHECK(std::fabs(r.At().y) < 0.01f);
+
+    // Ctrl+D: one more; Esc lets go of it and leaves the Scatter selected
+    r.Key(ImGuiKey_D, ImGuiMod_Ctrl);
+    CHECK(r.S().edits.size() == 2 && r.S().edits[1].added && r.ctx.hand.Thing().edit == r.S().edits[1].number && r.scene.EntityCount() == 2);
+    r.Key(ImGuiKey_Escape);
+    CHECK(!r.ctx.hand.Has(r.ctx) && r.ctx.selection.Get() == r.scatter && r.S().edits.size() == 2);
+
+    // Delete takes the one, and pressed again nothing
+    const size_t before = r.S().Count();
+    DirectX::XMFLOAT3 other;
+    const ScatterThing second = r.Near(-12, 6, other);
+    r.Click(r.Screen({ other.x, 3.0f, other.z }));
+    CHECK(r.ctx.hand.Thing() == second);
+    r.Key(ImGuiKey_Delete);
+    CHECK(r.scatter.IsValid() && r.S().Count() == before - 1 && !r.ctx.selection.Has());
+    r.Key(ImGuiKey_Delete);
+    CHECK(r.scatter.IsValid() && r.S().Count() == before - 1);
+
+    // chosen, and then a rule takes it away: Delete does not take the Scatter in its place
+    ScatterEditing::ResetAll(r.S(), 0);                                      // (one put by hand would stay)
+    r.Draw();
+    r.Click(r.Screen({ r.Near(12, 0, other).item ? other.x : 0.0f, 3.0f, other.z }));
+    CHECK(r.ctx.hand.Has(r.ctx));
+    r.S().items[0].density = 0.0f;
+    r.Draw();
+    CHECK(!r.ctx.hand.Has(r.ctx) && r.ctx.selection.Get() == r.scatter);
+    r.Key(ImGuiKey_Delete);
+    CHECK(r.scatter.IsValid());
+    r.S().items[0].density = 1.0f;
+    r.Draw();
+
+    // locked, a click goes through to the ground; Ctrl adds the Scatter itself
+    EditorFlags::SetLocked(r.scatter, true);
+    r.Click(r.Screen({ other.x, 3.0f, other.z }));
+    CHECK(r.ctx.selection.Get() == r.ground && !r.ctx.hand.Has(r.ctx));
+    EditorFlags::SetLocked(r.scatter, false);
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    r.Click(r.Screen({ other.x, 3.0f, other.z }));
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    r.Draw();
+    CHECK(r.ctx.selection.Count() == 2 && r.ctx.selection.Is(r.scatter) && !r.ctx.hand.Has(r.ctx));
+
+    // the area is drawn while the Scatter is selected
+    r.ctx.selection.Set(r.scatter);
+    r.Draw();
+    const int without = ImGui::FindWindowByName("Viewport")->DrawList->VtxBuffer.Size;
+    r.S().useArea = true;
+    r.S().area = { 20.0f, 12.0f };
+    r.Draw();
+    CHECK(ImGui::FindWindowByName("Viewport")->DrawList->VtxBuffer.Size >= without + 24 * 4);
+}
+
+// The Inspector's part about the chosen thing, and an object made of it: a shape, a rock file, a model.
+static void TestInspectorOneScatteredThing()
+{
+    ScatterRig r;
+    r.inspector = true;
+    r.Draw();
+    DirectX::XMFLOAT3 at;
+    const ScatterThing pine = r.Near(0, 6, at);
+    r.ctx.hand.Choose(r.ctx, r.scatter, pine);
+    r.Draw(); r.Draw();
+    auto draw = r.Drawing();
+    const auto scope = [] { ImGuiWindow* w = ImGui::FindWindowByName("Section"); return w ? ImHashStr("chosen", 0, w->ID) : 0; };
+    const auto top = [&] { ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f); r.Draw(); };
+
+    CHECK(r.ctx.hand.SetVariant(r.ctx, 1));
+    r.Draw();
+    ScatterEditing::Standing now;
+    CHECK(r.ctx.hand.Scatter(r.ctx, &now) && now.variant == 1 && now.byHand);
+    top();
+    CHECK(ClickItem(draw, "Section", "Back to the rules", scope()));
+    CHECK(r.S().edits.empty() && r.ctx.hand.Scatter(r.ctx, &now) && now.variant == 0);
+    top();
+    CHECK(ClickItem(draw, "Section", "Duplicate", scope()));
+    CHECK(r.S().edits.size() == 1 && r.S().edits[0].added);
+    top();
+    CHECK(ClickItem(draw, "Section", "Delete", scope()));
+    CHECK(r.S().edits.empty() && r.scatter.IsValid() && !r.ctx.selection.Has());
+
+    // two away, and brought back
+    const size_t all = r.S().Count();
+    for (int i = 0; i < 2; ++i)
+    {
+        r.ctx.hand.Choose(r.ctx, r.scatter, r.Near(0, 6, at));
+        CHECK(r.ctx.hand.Delete(r.ctx));
+        r.Draw();
+    }
+    CHECK(r.S().Count() == all - 2);
+    ImGuiWindow* section = ImGui::FindWindowByName("Section");
+    const int item = static_cast<int>(r.S().items[0].id);
+    top();
+    CHECK(ClickItem(draw, "Section", "Bring back deleted", ImHashData(&item, sizeof item, section->ID)));
+    r.Draw();
+    CHECK(r.S().Count() == all && r.S().edits.empty());
+
+    // Make object: what stood there is an object that looks the same, and the place stays empty
+    const auto box = [&](Entity e) { TransformSystem::Update(r.scene); DirectX::XMFLOAT3 lo, hi; CHECK(ComputeSubtreeBox(e, lo, hi)); return std::pair{ lo, hi }; };
+    const auto expect = [&](const DirectX::XMFLOAT4X4& world, const FoliageModel& model)
+    {
+        DirectX::XMFLOAT3 lo{ FLT_MAX, FLT_MAX, FLT_MAX }, hi{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+        for (const FoliagePart& p : model.parts)
+        {
+            const auto& b = p.mesh->GetBoundingBox();
+            for (int c = 0; c < 8; ++c)
+            {
+                DirectX::XMFLOAT3 q{ c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y, c & 4 ? b.max.z : b.min.z };
+                DirectX::XMStoreFloat3(&q, DirectX::XMVector3TransformCoord(DirectX::XMLoadFloat3(&q), DirectX::XMLoadFloat4x4(&p.local) * DirectX::XMLoadFloat4x4(&world)));
+                lo = { std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z) };
+                hi = { std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z) };
+            }
+        }
+        return std::pair{ lo, hi };
+    };
+    const auto alike = [](const auto& a, const auto& b)
+    {
+        const float* x = &a.first.x; const float* y = &b.first.x;
+        const float* u = &a.second.x; const float* v = &b.second.x;
+        for (int i = 0; i < 3; ++i) if (std::fabs(x[i] - y[i]) > 0.02f || std::fabs(u[i] - v[i]) > 0.02f) return false;
+        return true;
+    };
+    ModelLibrary models; ModelImporter importer; Assets::ImportLog log;
+    const std::string folder = std::filesystem::current_path().generic_string();
+    r.ctx.makeBridge = [&]() -> std::unique_ptr<IAssetBridge> { return std::make_unique<EngineAssetBridge>(nullptr, models, importer, log, folder); };
+    RockComponent stone;
+    { std::ofstream file("scatter_hand_test.dxrock", std::ios::binary); file << RockAsset::ToText(stone); }
+
+    // a model whose one node is turned and small, off its own middle
+    auto asset = std::make_shared<ModelAsset>();
+    ModelNode node;
+    node.name = "crate";
+    node.position = { 3, 1, 0 };
+    DirectX::XMStoreFloat4(&node.rotation, DirectX::XMQuaternionRotationRollPitchYaw(0.0f, 0.6f, 0.3f));
+    node.scale = { 0.5f, 0.5f, 0.5f };
+    node.meshes = { 0 };
+    asset->nodes.push_back(node);
+    ModelMesh crate;
+    crate.mesh = MakeCube();
+    crate.mesh->SetMaterial(MaterialFactory::CreateLitMaterial("crate"));
+    asset->meshes.push_back(crate);
+    r.ctx.loadModel = [&](const std::string& path) { return path == "crate.fbx" ? asset : nullptr; };
+
+    for (const std::string& file : { std::string(), std::string("scatter_hand_test.dxrock"), std::string("crate.fbx") })
+        for (const bool stretched : { false, true })
+        {
+            ScatterVariant& v = r.S().items[0].variants[0];
+            v.model = file;
+            v.loaded = file.empty() ? nullptr : RockAsset::IsRockFile(file) ? RockAsset::FoliageModelOf(stone, nullptr) : FoliageModelFrom(*asset, "pine");
+            r.Draw();
+            const size_t count = r.S().Count();
+            const ScatterThing thing = r.Near(0, 6, at);
+            r.ctx.hand.Choose(r.ctx, r.scatter, thing);
+            DirectX::XMFLOAT4X4 world;
+            DirectX::XMStoreFloat4x4(&world, DirectX::XMMatrixScaling(1.5f, stretched ? 3.0f : 1.5f, 1.5f) * DirectX::XMMatrixRotationRollPitchYaw(0.2f, 0.9f, 0.0f) * DirectX::XMMatrixTranslation(at.x, 0.5f, at.z));
+            CHECK(r.ctx.hand.Place(r.ctx, world));
+            const auto want = expect(world, *r.S().items[0].ModelOf(0, r.S().runtime.shapes.get()));
+            Entity made = r.ctx.hand.MakeObject(r.ctx);
+            CHECK(made.IsValid() && r.ctx.selection.Get() == made && !r.ctx.hand.Has(r.ctx));
+            if (!made) continue;
+            CHECK(alike(box(made), want) || (std::printf("    '%s' %d: x %.2f..%.2f y %.2f..%.2f, wanted x %.2f..%.2f y %.2f..%.2f\n", file.c_str(), int(stretched), box(made).first.x, box(made).second.x,
+                                                         box(made).first.y, box(made).second.y, want.first.x, want.second.x, want.first.y, want.second.y), false));
+            r.Draw();
+            CHECK(r.S().Count() == count - 1 && r.S().edits.size() == 1 && r.S().edits[0].removed);
+            CHECK(made.Has<RockComponent>() == (RockAsset::IsRockFile(file)));
+            if (made.Has<RockComponent>()) CHECK(made.Get<RockComponent>().asset == file);
+
+            if (file.empty())                            // the shape has a name in a file: saved, and there again
+            {
+                const auto bridge = r.ctx.makeBridge();
+                const SceneSerializer::SaveResult saved = SceneSerializer::Save(r.scene, *bridge);
+                Scene again;
+                CHECK(saved.warnings.empty() && SceneSerializer::Load(saved.text, again, *bridge).ok);
+                size_t meshes = 0;
+                for (auto [id, mr] : again.Registry().view<MeshRendererComponent>().each()) if (mr.mesh) ++meshes;
+                CHECK(meshes == 2);                      // the trunk and the needles
+            }
+            SceneEditing::DestroyEntities(r.scene, { made }, nullptr);
+            ScatterEditing::ResetAll(r.S(), 0);
+            r.Draw();
+        }
+    std::filesystem::remove("scatter_hand_test.dxrock");
+
+    // a surface dragged in from the Hierarchy
+    Entity block = r.scene.CreateEntity("Block");
+    { MeshRendererComponent mr; mr.mesh = MakeCube(); block.Add<MeshRendererComponent>(mr); }
+    r.ctx.hand.Clear();
+    r.ctx.selection.Set(r.scatter);
+    auto withSource = [&]
+    {
+        r.Drawing()();
+        ImGui::SetNextWindowPos(ImVec2(400, 580));
+        ImGui::SetNextWindowSize(ImVec2(200, 80));
+        ImGui::Begin("Rows");
+        ImGui::Button("Block row", ImVec2(180, 40));
+        if (ImGui::BeginDragDropSource())
+        {
+            const uint32_t id = static_cast<uint32_t>(block.Id());
+            ImGui::SetDragDropPayload("DX_ENTITY", &id, sizeof id);
+            ImGui::EndDragDropSource();
+        }
+        ImGui::End();
+    };
+    top();
+    Frame(withSource); Frame(withSource);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(480, 630); Frame(withSource); Frame(withSource);
+    io.AddMouseButtonEvent(0, true); Frame(withSource);
+    for (int i = 1; i <= 10; ++i) { io.AddMousePosEvent(480.0f - 38.0f * i, 630.0f - 57.0f * i); Frame(withSource); }        // to the top of the section: its surfaces
+    io.AddMouseButtonEvent(0, false); Frame(withSource); Frame(withSource);
+    CHECK(r.S().surfaces.size() == 2 && r.S().surfaces.back() == r.scene.GetUuid(block));
+}
+
 // Modes: Shift+2 enters Landscape; its number keys pick the tools of the tab, Ctrl + wheel sizes the brush, and a left drag over the
 // selected terrain sculpts it instead of selecting, as one undo step, while
 // the world systems are told the ground is being reshaped. Shift+3: Foliage paints two ticked types in one stroke. Esc, Q W E R, T,
@@ -3237,6 +3640,8 @@ int main()
         { "viewport: drop to ground and moving on surfaces", TestViewportDropAndMoveOnSurfaces },
         { "viewport: Shift+D linked copy, the Inspector's link row", TestViewportShiftDAndTheInspectorLinkRow },
         { "a Scatter: made over what is selected, its section in the Inspector", TestScatterSection },
+        { "a Scatter: one thing of it in the viewport",     TestViewportOneScatteredThing },
+        { "a Scatter: one thing of it in the Inspector, and made an object", TestInspectorOneScatteredThing },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },

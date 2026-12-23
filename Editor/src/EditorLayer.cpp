@@ -85,5 +85,6 @@ void EditorLayer::OnEvent(DXEngine::Event& event)
 
 bool EditorLayer::UsesEscape()
 {
-	return m_Editor.Context().Modes().Active() != DXEngine::EditorModeId::Select || m_Editor.Context().measure.IsActive();   // Esc puts the measuring tool away
+	DXEngine::EditorContext& ctx = m_Editor.Context();
+	return ctx.Modes().Active() != DXEngine::EditorModeId::Select || ctx.measure.IsActive() || ctx.hand.Has(ctx);   // Esc puts the measuring tool away, lets go of a scattered thing
 }

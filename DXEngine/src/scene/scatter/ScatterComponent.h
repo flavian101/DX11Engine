@@ -64,9 +64,33 @@ namespace DXEngine
         const FoliageModel* ModelOf(size_t i, const FoliageModels* shapes) const;
     };
 
+    // What was done to one thing by hand (ScatterEditing makes these). It outlives every change of the rules and the seed, because it is
+    // remembered by the place's id AND by where that place was: when no place has the id any more, the one nearest to there is meant.
+    struct ScatterEdit
+    {
+        uint32_t number = 0;             // its own, never given to another edit of the Scatter
+        uint32_t item = 0;               // ScatterItem::id
+        bool removed = false;            // nothing stands there; else it stands as 'at' .. 'scale' say, whatever the rules say
+
+        // the rules' place it took over, which stays empty
+        bool added = false;              // none: a thing the rules did not place
+        Uuid surface;
+        uint64_t id = 0;
+        DirectX::XMFLOAT3 from{};        // in the surface's own space
+
+        // how it stands
+        Uuid on;                         // the surface it goes along with
+        uint32_t variant = 0;
+        DirectX::XMFLOAT3 at{};          // in the space of 'on'; over a terrain y counts from the ground, so it follows the sculpting
+        DirectX::XMFLOAT4 turn{ 0.0f, 0.0f, 0.0f, 1.0f };       // a quaternion, relative to the turn of 'on'
+        DirectX::XMFLOAT3 scale{ 1.0f, 1.0f, 1.0f };
+
+        bool operator==(const ScatterEdit& o) const;
+    };
+
     struct ScatterComponent
     {
-        static constexpr size_t kMaxItems = 64, kMaxVariants = 16, kMaxRules = 16;
+        static constexpr size_t kMaxItems = 64, kMaxVariants = 16, kMaxRules = 16, kMaxEdits = 200000;
 
         uint32_t seed = 1;
         std::vector<Uuid> surfaces;      // entities; each stands for everything at and below it that has a surface (a terrain, a mesh). One that
@@ -75,9 +99,15 @@ namespace DXEngine
         DirectX::XMFLOAT2 area{ 40.0f, 40.0f };
         std::vector<ScatterItem> items;
         uint32_t nextItem = 1;           // the id the next item gets
+        std::vector<ScatterEdit> edits;  // by hand
+        uint32_t nextEdit = 1;           // the number the next edit gets
 
         // Adds an item (its id is given here). Null when there are as many as there can be.
         ScatterItem* AddItem(ScatterItem item);
+        // Takes an item away, with its edits.
+        void RemoveItem(size_t index);
+        // Takes a variant away; the things set to it by hand become the item's first.
+        void RemoveVariant(ScatterItem& item, size_t variant);
         // An item as a built-in shape usually stands: "rock" lies on the slope, "pine" stands straight and keeps out of water ...
         static ScatterItem ItemOf(std::string_view shape);
         void Sanitize();

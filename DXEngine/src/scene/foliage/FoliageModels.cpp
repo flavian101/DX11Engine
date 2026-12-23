@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "assets/AssetNames.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/foliage/FoliageComponent.h"
 #include "assets/model/ModelAsset.h"
@@ -217,6 +218,7 @@ namespace DXEngine
 
         const XMMATRIX stand = XMMatrixTranslation(-0.5f * (lowest.x + highest.x), -lowest.y, -0.5f * (lowest.z + highest.z))
                              * XMMatrixScaling(model->fitted, model->fitted, model->fitted);
+        XMStoreFloat4x4(&model->stand, stand);
         for (FoliagePart& part : model->parts)
         {
             XMStoreFloat4x4(&part.local, XMLoadFloat4x4(&part.local) * stand);
@@ -238,6 +240,7 @@ namespace DXEngine
             std::shared_ptr<FoliageModel>& model = made[shape];
             if (!model) { model = std::make_shared<FoliageModel>(); model->height = FoliageTypes::UsualHeight(shape); }
             model->parts.push_back(FoliagePart{ triangles.Build(shape, device), std::move(material) });
+            model->parts.back().mesh->SetSourceName(AssetNames::ShapeName(shape, static_cast<uint32_t>(model->parts.size() - 1)));     // so that an object made of it can be saved
             model->radius = std::max(model->radius, triangles.Radius());
         };
 

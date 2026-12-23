@@ -181,6 +181,7 @@ namespace DXEngine
             ViewportIcons::Draw(dl, m_Icons);
             dl->PopClipRect();
         }
+        ctx.hand.Follow(ctx);
         IEditorMode& mode = ctx.Modes().Current();
         const ViewportInput input{ imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size };
         // the mode bar comes first: a press on it switches the mode, and nothing under it (a gizmo handle, the picture) gets the press
@@ -199,6 +200,9 @@ namespace DXEngine
                 view.x = imageMin.x; view.y = imageMin.y; view.width = imageSize.x; view.height = imageSize.y;
                 view.interactive = !overBar && !ctx.measure.IsActive();     // measuring: a click is a point, not a drag of a handle
 
+                if (ctx.hand.Has(ctx)) gizmoBusy = ctx.hand.OnGizmo(ctx, input, view);          // one scattered thing is chosen: the gizmo is its own
+                else
+                {
                 const DirectX::XMFLOAT4X4 before = selected.Get<TransformComponent>().world;
                 DirectX::XMFLOAT4X4 world = before;
                 const bool changed = ctx.gizmo->Manipulate(view, ctx.gizmoSettings, world);
@@ -223,6 +227,7 @@ namespace DXEngine
                 }
                 if (!ctx.gizmo->IsUsing()) m_PlacingDrag = false;
                 gizmoBusy = ctx.gizmo->IsUsing() || ctx.gizmo->IsOver();
+                }
             }
         }
         DrawFlyHud(ctx, imageMin.x, imageMin.y, imageSize.x);
@@ -278,7 +283,7 @@ namespace DXEngine
                               && !ImGui::IsAnyMouseDown() && !ctx.measure.IsActive();
         if (!mayHover)
         {
-            m_Hovered = Entity();
+            m_Hovered = {};
             m_HoverAt = ImVec2(-1.0f, -1.0f);
         }
         else
@@ -288,9 +293,10 @@ namespace DXEngine
             {
                 m_HoverAt = mouse;
                 float x = 0, y = 0;
-                m_Hovered = ViewportIcons::HitTest(m_Icons, mouse);          // an icon first: it is drawn over everything
-                if (!m_Hovered.IsValid() && ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size.width, m_Size.height, x, y))
-                    m_Hovered = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height).entity;
+                m_Hovered = {};
+                m_Hovered.entity = ViewportIcons::HitTest(m_Icons, mouse);   // an icon first: it is drawn over everything
+                if (!m_Hovered && ViewportMath::ScreenToTarget(mouse.x, mouse.y, imageMin.x, imageMin.y, imageSize.x, imageSize.y, m_Size.width, m_Size.height, x, y))
+                    m_Hovered = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height);
             }
         }
 
@@ -354,7 +360,8 @@ namespace DXEngine
         // ---- the outline (drawn by the renderer into the next picture): the selection's subtrees and the hovered one
         RenderView& mainView = Renderer::Get().GetMainView();
         mainView.SetOutline(ctx.outline);
-        mainView.SetHighlights(ctx.scene ? SelectionHighlights::Build(*ctx.scene, ctx.selection, m_Hovered) : std::vector<Highlight>{});
+        mainView.SetHighlights(ctx.scene ? SelectionHighlights::Build(*ctx.scene, ctx.selection, m_Hovered.entity) : std::vector<Highlight>{});
+        mainView.SetHighlightedThings(ctx.scene ? ctx.hand.Highlights(ctx, m_Hovered) : std::vector<HighlightedThing>{});
         mainView.SetHidden(ctx.scene ? EditorFlags::HiddenEntities(*ctx.scene) : std::vector<uint32_t>{});    // the hierarchy's eye
 
         // The viewport's keys work while it has the keyboard, and also while the mouse is over it: picking a tool in the Tools window
@@ -393,18 +400,23 @@ namespace DXEngine
 
         // a click: what is under the press (an icon first: it is drawn over the meshes)
         Entity hit = ViewportIcons::HitTest(m_Icons, m_PressPos);
+        ScatterThing thing;
         float x = 0, y = 0;
         if (!hit.IsValid())
         {
             if (!ViewportMath::ScreenToTarget(m_PressPos.x, m_PressPos.y, imageX, imageY, imageW, imageH, m_Size.width, m_Size.height, x, y))
                 return;
-            hit = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height).entity;
+            const PickResult under = ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height);
+            hit = under.entity;
+            thing = under.thing;
         }
-        if (hit.IsValid())
+        if (hit.IsValid() && thing && !adding)
+            ctx.hand.Choose(ctx, hit, thing);                // one stone of a Scatter
+        else if (hit.IsValid())
         {
             if (io.KeyCtrl)       ctx.selection.Toggle(hit);
             else if (io.KeyShift) ctx.selection.Add(hit);
-            else                  ctx.selection.Set(hit);
+            else                  { ctx.selection.Set(hit); ctx.hand.Clear(); }
             ctx.revealSelection = true;
         }
         else if (!adding)
@@ -573,7 +585,7 @@ namespace DXEngine
                 const ImU32 faint = (outline & 0x00FFFFFFu) | (110u << 24);
                 for (size_t i = 0; i + 1 < shape.faint.size(); i += 2) line(shape.faint[i], shape.faint[i + 1], faint, 1.0f);
             }
-            else if (!e.Has<CameraComponent>())                    // no mesh, no icon: axes at the position
+            else if (!e.Has<CameraComponent>() && !ctx.hand.Has(ctx))      // no mesh, no icon: axes at the position (not while one of its things is chosen)
             {
                 const XMFLOAT3 c = bounds.center;
                 const float len = bounds.radius;
@@ -597,6 +609,8 @@ namespace DXEngine
     {
         // the measuring tool first: its Esc puts it away before a mode would take Esc as "back to Select"
         if (ctx.measure.HandleKeys()) return;
+        // then the scattered thing that is chosen: Delete, Ctrl+D, End and Esc are about it, not about its Scatter
+        if (ctx.hand.HandleKeys(ctx)) return;
         if (ImGui::IsKeyPressed(ImGuiKey_M, false) && !ImGui::GetIO().KeyCtrl) ctx.measure.Toggle();
         if (ImGui::IsKeyPressed(ImGuiKey_G, false) && !ImGui::GetIO().KeyCtrl) ctx.metreGrid = !ctx.metreGrid;
 
@@ -658,6 +672,7 @@ namespace DXEngine
     bool ViewportPanel::DropToGround(EditorContext& ctx)
     {
         if (!ctx.scene || !ctx.selection.Has()) return false;
+        if (ctx.hand.Has(ctx)) return ctx.hand.Drop(ctx);
         ScenePlacement::DropOptions options;
         options.align = ctx.gizmoSettings.alignToSurface;
         if (ScenePlacement::Drop(*ctx.scene, ctx.selection.All(), options) == 0) return false;
@@ -668,6 +683,9 @@ namespace DXEngine
     void ViewportPanel::FrameSelection(EditorContext& ctx, float glideSeconds)
     {
         if (!ctx.camera || !ctx.selection.Has()) return;
+        DirectX::XMFLOAT3 centre;
+        float radius;
+        if (ctx.hand.Bounds(ctx, centre, radius)) { ctx.camera->Frame(centre, radius, glideSeconds); return; }
         // all of it, not just the primary; the camera keeps the way it looks and glides back until it fits (EditorCamera::Frame)
         const EntityBounds b = ComputeSelectionBounds(ctx.selection.All());
         ctx.camera->Frame(b.center, b.radius, glideSeconds);
@@ -705,8 +723,10 @@ namespace DXEngine
     DirectX::XMFLOAT3 ViewportPanel::OrbitPivot(EditorContext& ctx) const
     {
         // what is selected (Unity and Unreal orbit the selection), else what is under the cursor, else where the camera already turns
-        if (ctx.selection.Has()) return ComputeSelectionBounds(ctx.selection.All()).center;
         DirectX::XMFLOAT3 point;
+        float radius;
+        if (ctx.hand.Bounds(ctx, point, radius)) return point;
+        if (ctx.selection.Has()) return ComputeSelectionBounds(ctx.selection.All()).center;
         if (PointUnderCursor(ctx, ImGui::GetIO().MousePos, point)) return point;
         return ctx.camera ? ctx.camera->GetPivot() : DirectX::XMFLOAT3{ 0.0f, 0.0f, 0.0f };
     }
@@ -716,6 +736,17 @@ namespace DXEngine
         const bool hasSelection = ctx.selection.Has();
         if (ImGui::MenuItem("Frame selected", "F", false, hasSelection)) FrameSelection(ctx);
         ViewAlignment::DrawMenuItems(ctx);
+        if (ctx.hand.Has(ctx))                               // one scattered thing is chosen
+        {
+            ImGui::Separator();
+            const bool edited = ScatterEditing::EditOf(ctx.selection.Get().Get<ScatterComponent>(), ctx.hand.Thing()) != nullptr;
+            if (ImGui::MenuItem("Duplicate thing", "Ctrl+D")) ctx.hand.Duplicate(ctx);
+            if (ImGui::MenuItem("Drop thing to ground", "End")) ctx.hand.Drop(ctx);
+            if (ImGui::MenuItem("Back to the rules", nullptr, false, edited)) ctx.hand.Reset(ctx);
+            if (ImGui::MenuItem("Make object")) ctx.hand.MakeObject(ctx);
+            if (ImGui::MenuItem("Delete thing", "Del")) ctx.hand.Delete(ctx);
+            ImGui::Separator();
+        }
         if (ImGui::BeginMenu("Create"))
         {
             DrawCreateMenu(ctx, Entity());

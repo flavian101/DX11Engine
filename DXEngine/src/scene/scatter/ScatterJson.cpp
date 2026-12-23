@@ -22,6 +22,44 @@ namespace DXEngine::ScatterJson
             { "turn", &ScatterItem::turn, 0.0f, 1.0f }, { "lean", &ScatterItem::lean, 0.0f, 1.0f }, { "sink", &ScatterItem::sink, -100.0f, 100.0f },
             { "viewDistance", &ScatterItem::viewDistance, 1.0f, 10000.0f } };
 
+        // Edits are many: each is an array, [number, item, what, surface, id, from x y z] and, unless it is a removal, [on, variant, at x y z,
+        // turn x y z w, scale x y z]. The id has 64 bits, more than a number in a file keeps: it is written as an entity's id is.
+        Value EditToJson(const ScatterEdit& e)
+        {
+            Value v = Value::MakeArray();
+            v.Reserve(e.removed ? 8 : 20);
+            v.Push(e.number); v.Push(e.item); v.Push(e.removed ? "removed" : e.added ? "added" : "changed");
+            v.Push(e.surface.ToString()); v.Push(Uuid{ e.id }.ToString());
+            for (const float f : { e.from.x, e.from.y, e.from.z }) v.Push(f);
+            if (e.removed) return v;
+            v.Push(e.on.ToString()); v.Push(e.variant);
+            for (const float f : { e.at.x, e.at.y, e.at.z, e.turn.x, e.turn.y, e.turn.z, e.turn.w, e.scale.x, e.scale.y, e.scale.z }) v.Push(f);
+            return v;
+        }
+        uint32_t Whole(const Value& v, uint32_t fallback);
+        bool EditFromJson(const Value& v, ScatterEdit& e)
+        {
+            if (v.Size() < 8) return false;
+            e.number = Whole(v.At(0), 0);
+            e.item = Whole(v.At(1), 0);
+            const std::string what = v.At(2).AsString();
+            e.removed = what == "removed";
+            e.added = what == "added";
+            Uuid id;
+            if (!(e.removed || e.added || what == "changed") || !Uuid::Parse(v.At(3).AsString(), e.surface) || !Uuid::Parse(v.At(4).AsString(), id)) return false;
+            e.id = id.value;
+            const auto read = [&](size_t first, std::initializer_list<float*> to)
+            {
+                for (float* f : to) { if (!v.At(first).IsNumber()) return false; *f = v.At(first++).AsFloat(0.0f); }
+                return true;
+            };
+            if (!read(5, { &e.from.x, &e.from.y, &e.from.z })) return false;
+            if (e.removed) return true;
+            if (v.Size() < 20 || !Uuid::Parse(v.At(8).AsString(), e.on)) return false;
+            e.variant = Whole(v.At(9), 0);
+            return read(10, { &e.at.x, &e.at.y, &e.at.z, &e.turn.x, &e.turn.y, &e.turn.z, &e.turn.w, &e.scale.x, &e.scale.y, &e.scale.z });
+        }
+
         // (32 bits do not all fit an int)
         uint32_t Whole(const Value& v, uint32_t fallback)
         {
@@ -72,6 +110,14 @@ namespace DXEngine::ScatterJson
         o.Set("seed", s.seed).Set("surfaces", std::move(surfaces));
         o.Set("useArea", s.useArea).Set("area", Floats(&s.area.x, 2));
         o.Set("nextItem", s.nextItem).Set("items", std::move(items));
+        if (!s.edits.empty())
+        {
+            Value edits = Value::MakeArray();
+            edits.Reserve(s.edits.size());
+            for (const ScatterEdit& e : s.edits) edits.Push(EditToJson(e));
+            o.Set("edits", std::move(edits));
+        }
+        if (s.nextEdit > 1) o.Set("nextEdit", s.nextEdit);
         return o;
     }
 
@@ -125,6 +171,15 @@ namespace DXEngine::ScatterJson
             }
             s.items.push_back(std::move(item));
         }
+        s.nextEdit = std::max(Whole(j["nextEdit"], 1), 1u);
+        size_t broken = 0;
+        for (size_t n = 0; n < j["edits"].Size(); ++n)
+        {
+            ScatterEdit e;
+            if (EditFromJson(j["edits"].At(n), e)) s.edits.push_back(e);
+            else ++broken;
+        }
+        if (broken) ctx.Warn(ctx.who + ": " + std::to_string(broken) + " change(s) made by hand in the scatter could not be read, they were left out");
         s.Sanitize();
         return s;
     }

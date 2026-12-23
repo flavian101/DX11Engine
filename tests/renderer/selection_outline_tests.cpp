@@ -4,6 +4,7 @@
 //   - the pixels just outside the selected cube turn the outline colour; the cube itself and the rest are untouched (no tint: a material
 //     being edited shows its true colours)
 //   - where a wall hides part of the cube, the outline is still there, but fainter
+//   - one thing of a Scatter is outlined alone: not its neighbours, which are drawn in the same instanced draw
 //   - Hover is a different colour; a view without highlights is the plain picture; a highlight of an entity with no mesh draws nothing
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand (ctest -L gpu).
@@ -18,6 +19,10 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterEditing.h"
+#include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterSystem.h"
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -228,6 +233,81 @@ int main()
         CHECK(waterChanged == 0);
         scene.DestroyEntity(water);
         cube.Get<MeshRendererComponent>().visible = true;
+    }
+
+    // ---- one thing of a Scatter: a ring round it and nowhere else
+    {
+        cube.Get<MeshRendererComponent>().visible = false;
+        Entity floor = SceneFactory::CreateCube(scene, device, "Floor", 1.0f, MaterialFactory::CreateLitMaterial("Floor"));
+        floor.Get<TransformComponent>().scale = { 30.0f, 0.2f, 30.0f };
+        floor.Get<TransformComponent>().position = { 0.0f, -2.0f, -8.0f };
+        TransformSystem::Update(scene);
+        Entity scatter = scene.CreateEntity("Scatter");
+        ScatterItem bush = ScatterComponent::ItemOf("bush");
+        bush.rules.clear();
+        bush.spacing = 3.0f;
+        ScatterComponent made;
+        made.surfaces = { scene.GetUuid(floor) };
+        made.AddItem(bush);
+        scatter.Add<ScatterComponent>(std::move(made));
+        std::shared_ptr<const FoliageModels> shapes;
+        ScatterSystem::Finish(scene, shapes, device);
+        const ScatterComponent& s = scatter.Get<ScatterComponent>();
+        // the one nearest to the middle of the picture
+        ScatterThing chosen;
+        float best = FLT_MAX;
+        size_t all = 0;
+        if (s.runtime.placed)
+            for (const ScatterPatch& p : s.runtime.placed->patches)
+                for (const auto& tile : p.tiles)
+                    for (size_t i = 0; tile && !tile->ids.empty() && i < tile->ids[0].size(); ++i, ++all)
+                    {
+                        const DirectX::XMFLOAT4X4& m = tile->matrices[0][i];
+                        const float d = std::hypot(m._41, m._43 + 3.0f);
+                        if (d < best) { best = d; chosen = { p.surface, p.item, tile->ids[0][i], 0 }; }
+                    }
+        CHECK(all > 20 && chosen);
+        const auto things = [&](HighlightStyle style) { return std::vector<HighlightedThing>{ { static_cast<uint32_t>(scatter.Id()), chosen, style } }; };
+        view->SetHighlights({});
+        const Picture plain = Draw(renderer, *view, scene, camera);
+        view->SetHighlightedThings(things(HighlightStyle::Primary));
+        const Picture one = Draw(renderer, *view, scene, camera);
+        view->SetHighlightedThings({});
+        const Picture after = Draw(renderer, *view, scene, camera);
+        // the thing's box in the picture and the outline's width more
+        ScatterEditing::Standing stands;
+        CHECK(ScatterEditing::Find(scene, s, chosen, stands));
+        const DirectX::XMFLOAT4X4 lookView = camera->GetViewMatrix4X4(), lookProjection = camera->GetProjection4X4();
+        float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+        for (const FoliagePart& part : shapes->Shape("bush")->parts)
+        {
+            const auto& b = part.mesh->GetBoundingBox();
+            for (int c = 0; c < 8; ++c)
+            {
+                DirectX::XMFLOAT3 q{ c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y, c & 4 ? b.max.z : b.min.z };
+                DirectX::XMStoreFloat3(&q, DirectX::XMVector3TransformCoord(DirectX::XMLoadFloat3(&q), DirectX::XMLoadFloat4x4(&part.local) * DirectX::XMLoadFloat4x4(&stands.world)
+                                                                                  * DirectX::XMLoadFloat4x4(&lookView) * DirectX::XMLoadFloat4x4(&lookProjection)));
+                const float px = (q.x * 0.5f + 0.5f) * kSize, py = (0.5f - q.y * 0.5f) * kSize;
+                x0 = std::min(x0, px); x1 = std::max(x1, px);
+                y0 = std::min(y0, py); y1 = std::max(y1, py);
+            }
+        }
+        CHECK(x1 - x0 < kSize / 2 && y1 - y0 < kSize / 2);          // (not the whole picture: 'elsewhere' means something)
+        int ring = 0, elsewhere = 0, left = 0;
+        for (uint32_t y = 0; y < kSize; ++y)
+            for (uint32_t x = 0; x < kSize; ++x)
+            {
+                if (after.Difference(plain, x, y) > 6) ++left;
+                if (one.Difference(plain, x, y) <= 6) continue;
+                if (x + 4.0f >= x0 && x <= x1 + 4.0f && y + 4.0f >= y0 && y <= y1 + 4.0f) ring += Orange(one, plain, x, y) > 60 ? 1 : 0;
+                else ++elsewhere;
+            }
+        std::printf("one of %zu scattered things: %d outline pixels round it, %d elsewhere\n", all, ring, elsewhere);
+        CHECK(ring > 20);
+        CHECK(elsewhere == 0);
+        CHECK(left == 0);                                            // no longer chosen: the plain picture
+        scene.DestroyEntity(scatter);
+        scene.DestroyEntity(floor);
     }
 
     std::printf(fails ? "selection_outline_tests: %d check(s) failed\n" : "selection_outline_tests: all passed\n", fails);

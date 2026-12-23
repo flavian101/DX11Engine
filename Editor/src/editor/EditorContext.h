@@ -3,6 +3,7 @@
 #include "ViewportIcons.h"
 #include "EditorSelection.h"
 #include "MeasureTool.h"
+#include "ScatterHand.h"
 #include "GizmoTypes.h"
 #include "camera/Camera.h"
 #include "EditorCamera.h"
@@ -42,6 +43,7 @@ namespace DXEngine
 
         EditorSelection selection;
         GizmoSettings   gizmoSettings;
+        ScatterHand     hand;                // the one scattered thing that is chosen (a stone of a Scatter), when one is
         MeasureTool     measure;             // the measuring tool (toolbar ruler, M): while on, it takes the left button in the viewport
         bool            metreGrid = false;   // the metre grid over the viewport (toolbar grid button, G)
         bool            showBounds = false;  // the selection's bounding boxes as well as its outline (Show menu)

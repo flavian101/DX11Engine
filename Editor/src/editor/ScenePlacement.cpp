@@ -154,7 +154,7 @@ namespace DXEngine
             entt::registry& registry = scene.Registry();
             return ScenePicking::Raycast(scene, ray, PickFilter::Visible, [&](entt::entity e)
             {
-                return !ignore.count(e) && !registry.all_of<WaterComponent>(e);
+                return !ignore.count(e) && !registry.any_of<WaterComponent, ScatterComponent>(e);
             });
         }
 

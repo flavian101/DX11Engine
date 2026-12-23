@@ -2,6 +2,7 @@
 #include "ScenePicking.h"
 #include "EditorFlags.h"
 #include "Ray.h"
+#include "scene/scatter/ScatterEditing.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainRaycast.h"
 #include "resources/mesh/Mesh.h"
@@ -213,6 +214,20 @@ namespace DXEngine
                     terrain.heightfield->NormalAt(XMVectorGetX(at), XMVectorGetZ(at), nx, ny, nz);
                     bestNormal = worldNormal(XMVectorSet(nx, ny, nz, 0.0f), inverse, direction);
                 }
+            }
+            // ---- 4. scattered things, which are no entities
+            const auto passOver = [&](entt::entity e)              // a Scatter, or what its things stand on
+            {
+                if (!reg.valid(e)) return true;
+                return reg.all_of<ScatterComponent>(e) ? skip(e) : EditorFlags::IsHidden(scene, scene.Wrap(e));
+            };
+            if (const ScatterEditing::Hit h = ScatterEditing::Raycast(scene, worldRay, best.distance, passOver, waitForTriangles))
+            {
+                best.entity = h.scatter;
+                best.thing = h.thing;
+                best.distance = h.distance;
+                best.exact = true;
+                bestNormal = XMLoadFloat3(&h.normal);
             }
             if (best)
             {

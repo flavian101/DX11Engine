@@ -66,6 +66,9 @@ namespace DXEngine
         // A Highlight names ONE entity: an editor that wants a parent's subtree outlined lists the subtree. Kept until set again.
         void SetHighlights(std::vector<Highlight> highlights) { m_Highlights = std::move(highlights); }
         const std::vector<Highlight>& GetHighlights() const { return m_Highlights; }
+        // The same for single scattered things (a handful: each is looked up every frame).
+        void SetHighlightedThings(std::vector<HighlightedThing> things) { m_HighlightedThings = std::move(things); }
+        const std::vector<HighlightedThing>& GetHighlightedThings() const { return m_HighlightedThings; }
         void SetOutline(const OutlineSettings& outline) { m_Outline = outline; }
         const OutlineSettings& GetOutline() const { return m_Outline; }
         // Entities this view does not draw at all (see HiddenSet), by entity. A hidden parent does not hide its children: list them.
@@ -100,6 +103,7 @@ namespace DXEngine
         float m_Clear[4] = { 0.01f, 0.01f, 0.01f, 1.0f };   // linear light: a very dark grey
         RenderStatistics m_Stats;
         std::vector<Highlight> m_Highlights;
+        std::vector<HighlightedThing> m_HighlightedThings;
         OutlineSettings m_Outline;
         std::vector<uint32_t> m_Hidden;
     };

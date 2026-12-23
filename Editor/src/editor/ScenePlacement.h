@@ -5,7 +5,7 @@
 //
 // The pieces:
 //   * Cast: a ray against what an object may rest on: visible models and terrains, but never the objects being placed (they would land
-//     on themselves) and never water (a stone dropped into a river goes to the riverbed).
+//     on themselves), never water (a stone dropped into a river goes to the riverbed) and never scattered things (grass holds nothing up).
 //   * Clearance: how far a group can travel in a direction before it touches something. It is measured from the group's own lowest
 //     points (the lowest vertex in each cell of a grid laid across it), not from its box, so a round stone touches with its belly and a
 //     stone on a stone settles where they meet. Negative: it is sunk in that far (moving by it brings it out).
