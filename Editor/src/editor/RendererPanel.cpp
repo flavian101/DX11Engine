@@ -273,9 +273,8 @@ namespace DXEngine
         void SkyStatus(const EnvironmentSync* sync)
         {
             if (!sync) return;
-            if (sync->IsBuilding())
-                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-FLT_MIN, 0.0f), "Updating sky...");
-            else if (sync->StatusIsError())
+            // (while it is being baked the editor's loading bar says so: BusyWork)
+            if (!sync->IsBuilding() && sync->StatusIsError())
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors().danger);
                 ImGui::TextWrapped("%s", sync->Status().c_str());

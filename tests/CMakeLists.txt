@@ -124,6 +124,7 @@ dx_add_test(rhi/rhi_tests)                      # RHI rules that need no device 
 
 dx_add_test(resources/material_tests)           # texture slot table, Material's derived texture mask, colour-space aware mips; reads the HLSL (SHADER_DIR)
 dx_add_test(resources/mesh_optimizer_tests)     # the wrapper around meshoptimizer, against the real library
+dx_add_test(resources/mesh_bvh_tests)          # rays through a mesh's tree of boxes: the same triangle as testing all, sides, dropped on change, built on a worker; the loading bar's registry
 dx_add_test(resources/image_decode_tests)       # image files -> 8-bit pixels (stb_image, Radiance HDR, OpenEXR through tinyexr)
 dx_add_test(resources/texture_cache_tests)      # cooked textures: decoded once, read back after; names change with the file and the settings; BC7 (CPU)
 dx_add_test(core/job_system_tests)              # the worker pool: every index once, pools of any size, nested ParallelFor, Submit
@@ -149,6 +150,7 @@ dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows i
 dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
+dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
 
 # 'dx_tests' builds every test:  cmake --build build --target dx_tests

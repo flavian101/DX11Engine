@@ -6,6 +6,7 @@
 #include "scene/terrain/TerrainRaycast.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
+#include "resources/mesh/MeshBvh.h"
 #include "resources/material/Material.h"
 #include <algorithm>
 #include <cmath>
@@ -67,77 +68,6 @@ namespace DXEngine
             case RHI::CullMode::Front: return Facing::BackOnly;
             default:                   return Facing::Any;
             }
-        }
-
-        // Moller-Trumbore. Returns the distance t (same parameter as the local ray's) or a negative number.
-        float HitTriangle(const LocalRay& ray, FXMVECTOR v0, FXMVECTOR v1, FXMVECTOR v2, Facing facing, bool mirrored)
-        {
-            const XMVECTOR e1 = v1 - v0, e2 = v2 - v0;
-            const XMVECTOR h = XMVector3Cross(ray.direction, e2);
-            const float a = XMVectorGetX(XMVector3Dot(e1, h));
-            if (std::fabs(a) < 1e-14f) return -1.0f;                 // parallel to the triangle (or degenerate)
-
-            if (facing != Facing::Any)
-            {
-                // a > 0 <=> dot(cross(e1, e2), direction) < 0 <=> the triangle faces the viewer (before any mirroring)
-                bool front = a > 0.0f;
-                if (mirrored) front = !front;                        // a negative scale flips the winding
-                if ((facing == Facing::FrontOnly) != front) return -1.0f;
-            }
-
-            const float f = 1.0f / a;
-            const XMVECTOR s = ray.origin - v0;
-            // A hair of slack on the edges: a click that lands exactly on the edge two triangles share (the diagonal through the middle
-            // of every quad) must hit one of them, and with exact bounds rounding can reject both.
-            constexpr float kEdge = 1e-5f;
-            const float u = f * XMVectorGetX(XMVector3Dot(s, h));
-            if (u < -kEdge || u > 1.0f + kEdge) return -1.0f;
-            const XMVECTOR q = XMVector3Cross(s, e1);
-            const float v = f * XMVectorGetX(XMVector3Dot(ray.direction, q));
-            if (v < -kEdge || u + v > 1.0f + kEdge) return -1.0f;
-            const float t = f * XMVectorGetX(XMVector3Dot(e2, q));
-            return t > 1e-6f ? t : -1.0f;
-        }
-
-        // The nearest triangle of one index range [first, first + count), or a negative number.
-        float NearestTriangle(const MeshResource& mesh, uint32_t first, uint32_t count, const LocalRay& ray, Facing facing, bool mirrored,
-                              XMVECTOR* normal = nullptr)
-        {
-            const VertexData* vertices = mesh.GetVertexData();
-            const IndexData* indices = mesh.GetIndexData();
-            const size_t vertexCount = vertices->GetVertexCount();
-            float best = -1.0f;
-
-            auto position = [&](size_t i)
-            {
-                const XMFLOAT3 p = vertices->GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Position);
-                return XMLoadFloat3(&p);
-            };
-            auto consider = [&](size_t i0, size_t i1, size_t i2)
-            {
-                if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount) return;
-                const XMVECTOR p0 = position(i0), p1 = position(i1), p2 = position(i2);
-                const float t = HitTriangle(ray, p0, p1, p2, facing, mirrored);
-                if (t >= 0.0f && (best < 0.0f || t < best))
-                {
-                    best = t;
-                    if (normal) *normal = XMVector3Cross(p1 - p0, p2 - p0);          // (its own space; made a unit and turned later)
-                }
-            };
-
-            if (indices && indices->GetIndexCount() > 0)
-            {
-                const size_t end = std::min<size_t>(size_t(first) + count, indices->GetIndexCount());
-                for (size_t i = first; i + 2 < end; i += 3)
-                    consider(indices->GetIndex(i), indices->GetIndex(i + 1), indices->GetIndex(i + 2));
-            }
-            else
-            {
-                const size_t end = std::min<size_t>(size_t(first) + count, vertexCount);
-                for (size_t i = first; i + 2 < end; i += 3)
-                    consider(i, i + 1, i + 2);
-            }
-            return best;
         }
 
         struct Candidate
@@ -226,30 +156,29 @@ namespace DXEngine
                         return FacingFor(material ? material->GetCullMode() : RHI::CullMode::Back);
                     };
 
-                    const size_t submeshCount = resource.GetSubMeshCount();
-                    if (submeshCount == 0)
+                    // the mesh's triangles sorted into boxes (MeshBvh, built the first time): a ray opens a few dozen boxes, not every
+                    // triangle. A big mesh's is built on a worker: until it is there, its box is what the ray meets (as for a skinned
+                    // mesh), so the cursor passing over a model of a million triangles never stops the editor.
+                    // Which sides of each submesh may be hit: what the renderer draws of it (a negative scale flips the winding).
+                    const std::shared_ptr<const MeshBvh> bvh = resource.PrepareBvh();
+                    if (!bvh && resource.IsBvhBuilding()) hit = c.entry;
+                    const size_t submeshCount = std::max<size_t>(1, resource.GetSubMeshCount());
+                    uint8_t sidesSmall[16];
+                    std::vector<uint8_t> sidesLarge;
+                    uint8_t* sides = sidesSmall;
+                    if (submeshCount > 16) { sidesLarge.resize(submeshCount); sides = sidesLarge.data(); }
+                    for (size_t si = 0; si < submeshCount; ++si)
                     {
-                        const IndexData* indices = resource.GetIndexData();
-                        const uint32_t count = indices && indices->GetIndexCount() > 0 ? uint32_t(resource.GetBaseIndexCount())
-                                                                                        : uint32_t(resource.GetVertexData()->GetVertexCount());
-                        XMVECTOR n;
-                        hit = NearestTriangle(resource, 0, count, local, cullOf(0), mirrored, &n);
-                        if (hit >= 0.0f) hitNormal = worldNormal(n, inverse, direction);
+                        const Facing f = cullOf(si);
+                        sides[si] = f == Facing::Any ? 3 : (f == Facing::FrontOnly) != mirrored ? 1 : 2;
                     }
-                    else
+                    MeshBvh::Hit h;
+                    if (bvh && bvh->Raycast(local.origin, local.direction, best.distance, sides, submeshCount, h))
                     {
-                        for (size_t si = 0; si < submeshCount; ++si)
-                        {
-                            const SubMesh& sm = resource.GetSubMesh(si);
-                            // the submesh's own box first: a model of many parts only has its triangles tested where the ray passes
-                            const float entry = EnterBox(local, sm.bounds.min, sm.bounds.max);
-                            const bool boundsKnown = sm.bounds.min.x <= sm.bounds.max.x;
-                            if (boundsKnown && (entry < 0.0f || (hit >= 0.0f && entry >= hit))) continue;
-
-                            XMVECTOR n;
-                            const float t = NearestTriangle(resource, sm.indexStart, sm.indexCount, local, cullOf(si), mirrored, &n);
-                            if (t >= 0.0f && (hit < 0.0f || t < hit)) { hit = t; hitNormal = worldNormal(n, inverse, direction); }
-                        }
+                        hit = h.t;
+                        const MeshBvh::Triangle& tri = bvh->TriangleAt(h.triangle);
+                        const XMVECTOR a = XMLoadFloat3(&tri.a);
+                        hitNormal = worldNormal(XMVector3Cross(XMLoadFloat3(&tri.b) - a, XMLoadFloat3(&tri.c) - a), inverse, direction);
                     }
                 }
 

@@ -42,6 +42,13 @@ namespace DXEngine
         // One rock, now (a brush stroke shows each dab at once). True when its mesh was built again.
         bool Build(Entity rock, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
+        // Before 'alive' is replaced by a copy of itself read from text (undo, redo, leaving the game: SceneSnapshot), its built rocks
+        // are kept: the next Update gives each rock of the new scene that has the same stone (shape, look and sculpt: the same entity
+        // first, then any) the mesh already made, instead of making it again (a tenth of a second or more a rock). What is not taken
+        // is let go by that Update.
+        void KeepBuilt(Scene& alive);
+        size_t KeptCount(const Scene& scene);           // (tests) rocks kept for 'scene', not yet taken
+
         // The material a new rock is drawn with: white (the rock's colours are in its mesh), rough.
         std::shared_ptr<Material> NewMaterial();
 

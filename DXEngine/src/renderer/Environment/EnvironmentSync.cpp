@@ -3,6 +3,8 @@
 #include "EnvironmentMap.h"
 #include "renderer/Renderer.h"
 #include "scene/Scene.h"
+#include "core/BusyWork.h"
+#include "core/LoadProgress.h"
 #include <chrono>
 
 namespace DXEngine
@@ -76,13 +78,20 @@ namespace DXEngine
                 };
                 if (first)                  // start-up: the first picture has its sky
                 {
+                    const LoadProgress::Scope loading("preparing the sky");
                     Show(*bake(), renderer);
                     m_Sky = wanted;
                 }
                 else
                 {
                     m_JobSky = wanted;
-                    m_Job = std::async(std::launch::async, bake);
+                    // the loading bar shows it while the bake runs (the job holds the task and lets it go when it is done)
+                    m_Job = std::async(std::launch::async, [bake, busy = BusyWork::Start("Updating the sky")]() mutable
+                    {
+                        auto job = bake();
+                        busy.reset();
+                        return job;
+                    });
                 }
             }
         }

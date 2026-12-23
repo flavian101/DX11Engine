@@ -388,6 +388,45 @@ static void TestARockIsSavedWithTheScene()
     for (auto [id, r] : scene.Registry().view<MeshRendererComponent>().each()) CHECK(r.mesh != nullptr);
 }
 
+// Undo / leaving the game puts the scene back from text: a rock that is the same stone takes back the mesh already made instead of
+// being made again (a tenth of a second or more each); one that is not the same is made again.
+static void TestUndoTakesBackTheMeshesMade()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    const std::string root = std::filesystem::current_path().generic_string();
+    EngineAssetBridge bridge(nullptr, models, importer, log, root);
+
+    Scene scene;
+    Entity a = RockSystem::Create(scene, nullptr, "Boulder", 11);
+    Entity b = RockSystem::Create(scene, nullptr, "Boulder", 12);
+    const Uuid idA = scene.GetUuid(a), idB = scene.GetUuid(b);
+    const std::shared_ptr<Mesh> meshA = a.Get<MeshRendererComponent>().mesh, meshB = b.Get<MeshRendererComponent>().mesh;
+    CHECK(meshA && meshB && meshA != meshB);
+
+    SceneSnapshot snapshot;
+    CHECK(snapshot.Take(scene, bridge).ok);
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    CHECK(RockSystem::KeptCount(scene) == 2);
+    CHECK(!RockSystem::Update(scene, nullptr));                       // nothing made
+    CHECK(RockSystem::KeptCount(scene) == 0);                         // and nothing kept any longer
+    CHECK(scene.FindByUuid(idA).Get<MeshRendererComponent>().mesh == meshA);
+    CHECK(scene.FindByUuid(idB).Get<MeshRendererComponent>().mesh == meshB);
+
+    // the first rock changed after the snapshot: put back, it is the old stone again, not the one built since
+    Entity changed = scene.FindByUuid(idA);
+    changed.Get<RockComponent>().shape.seed = 99;
+    CHECK(RockSystem::Update(scene, nullptr));
+    const std::shared_ptr<Mesh> meshChanged = changed.Get<MeshRendererComponent>().mesh;
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    CHECK(RockSystem::Update(scene, nullptr));                        // the first one made again
+    Entity backA = scene.FindByUuid(idA);
+    CHECK(backA.Get<RockComponent>().shape.seed == 11);
+    CHECK(backA.Get<MeshRendererComponent>().mesh && backA.Get<MeshRendererComponent>().mesh != meshChanged);
+    CHECK(scene.FindByUuid(idB).Get<MeshRendererComponent>().mesh == meshB);
+}
+
 int main()
 {
     const struct { const char* name; void (*fn)(); } tests[] = {
@@ -398,6 +437,7 @@ int main()
         { "rock: the component",                  TestTheComponent },
         { "rock: json",                           TestJson },
         { "rock: saved with the scene",           TestARockIsSavedWithTheScene },
+        { "rock: undo takes back the meshes made", TestUndoTakesBackTheMeshesMade },
     };
     for (auto& t : tests)
     {

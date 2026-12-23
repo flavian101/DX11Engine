@@ -935,6 +935,32 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
     on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),
     `editor_ui_tests` "measure: points, snapping, keys, grid, size".
+  * *Responsive editing, and one loading bar* (measured with `edit_benchmark`, Debug, a 257 x 257 terrain with 74 000 plants,
+    a lake, 20 rocks, 500 boxes):
+    * **Undo, redo and leaving the game (F1)** put the scene back from text, and every rock, the plants' matrices and the water
+      were then made again on the next frame: about 0.15 s per rock (10 s for 60), plus 0.16 s for plants and 0.05 s per lake.
+      Now the scene about to be replaced hands over what it made (`KeepBuiltWorld`, called by `SceneSnapshot::RestoreText`):
+      a rock of the same stone takes back its mesh (`RockSystem::KeepBuilt`), a terrain takes back its plants' matrices and only
+      the tiles over ground that differs are placed again (`FoliageSystem::KeepBuilt`), and a lake or sea over the same ground at
+      the same place takes back its mesh (`TerrainWater::KeepBuilt`; what each mesh was made from is recorded when it is made).
+      Rivers are still made again. The first frame after a restore went from 0.2 to 10 s down to under 1 ms.
+    * **Writing and reading the scene** (each undo step, Play, Stop) is about twice as fast: a JSON number or bool no longer
+      allocates (a Debug build allocates for every string and vector, even empty), numbers are read in place, strings in runs.
+      Writing went from 164 to 101 ms, reading from 220 to 105 ms.
+    * **Hover and click over a big model**: picking tested every triangle, and when the exact ray missed, 36 more rays round the
+      cursor. Over a 360 000-triangle model a hover took 1 s on it and 40 s beside it. Now each mesh has a tree of boxes
+      (`MeshBvh`, `MeshResource::GetBvh`/`PrepareBvh`): 0.1 ms on it, 0.6 ms beside it. A big mesh's tree is built on a worker
+      (about 1 s in Debug for 360 000 triangles), and until then the mesh's box is what picking meets.
+    * **One loading bar** at the bottom of the window. Work in the background (`BusyWork`: the sky being baked, a model being
+      prepared for picking) is drawn by the editor (`LoadingBar`). A load that holds the main thread (`LoadProgress`: a model, its
+      textures, a scene, the first sky) is drawn the same way by a little window with a thread of its own (`LoadingOverlay`), so
+      it keeps moving through a step that reports nothing for seconds. Loads are nested (`LoadProgress::Scope`): a model inside a
+      scene does not end the scene's bar. Work quicker than a quarter of a second never shows. The sky's own bar in the Renderer
+      panel and the progress in the window title are gone.
+    * *Limit:* an undo step still writes the whole scene (about 0.1 s for 500 objects in Debug); an edit that changes one object
+      does not yet write only that object.
+    * Tests: `mesh_bvh_tests`, `rock_tests` "undo takes back the meshes made", `terrain_foliage_tests` "undo takes back the plants
+      placed", `terrain_water_tests` "undo takes back the water made", `json_tests` "copies are deep", "numbers and long strings".
 * **C. Fast loading** (done). Measured before: `ship.dxscene` took about 80 s to open (Debug) and 2.4 GB, almost all of it the 4K
   textures decoded, mipmapped and uploaded uncompressed on the main thread, one after another. Changed:
   * *A cooked texture cache* (`TextureCache`, in `<working folder>/.cache/textures`, set by `Application`). A texture is decoded, capped,

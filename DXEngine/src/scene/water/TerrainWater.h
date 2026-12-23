@@ -46,6 +46,12 @@ namespace DXEngine
         // (The ground under a place or a ray: TerrainQuery.)
 
         WaterSurface Build(Scene& scene, Entity water);
+
+        // Before 'alive' is replaced by a copy of itself read from text (undo, leaving the game: SceneSnapshot), the meshes of its lakes
+        // and seas are kept: the next WaterBodies::Update gives each one of the new scene (the same entity, at the same place, over
+        // the same ground) its mesh back instead of making it again. Rivers are made again. What is not taken is let go then.
+        void KeepBuilt(Scene& alive);
+        size_t KeptCount(const Scene& scene);           // (tests)
         // The river as it would be on the land as it is without its own bed.
         RiverShape ShapeOf(Scene& scene, Entity river);
 

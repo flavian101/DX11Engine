@@ -12,6 +12,7 @@ namespace DXEngine
                 static Listener listener;
                 return listener;
             }
+            int s_Depth = 0;                              // open Scopes (the main thread)
         }
 
         void SetListener(Listener listener) { TheListener() = std::move(listener); }
@@ -23,7 +24,18 @@ namespace DXEngine
 
         void Finished()
         {
-            if (TheListener()) TheListener()(std::string(), 0, 0);
+            if (s_Depth == 0 && TheListener()) TheListener()(std::string(), 0, 0);
+        }
+
+        Scope::Scope(const std::string& what)
+        {
+            ++s_Depth;
+            Report(what, 0, 0);
+        }
+
+        Scope::~Scope()
+        {
+            if (--s_Depth == 0) Finished();
         }
     }
 }

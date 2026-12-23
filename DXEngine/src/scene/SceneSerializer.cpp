@@ -4,6 +4,7 @@
 #include "ComponentSerialization.h"
 #include "Scene.h"
 #include "serialization/Json.h"
+#include "core/LoadProgress.h"
 #include "renderer/Core/ColorTemperature.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
@@ -170,7 +171,7 @@ namespace DXEngine
                 for (const std::string& unknown : types.Unregistered(scene, e.Id()))
                     ctx.warnings.push_back(ctx.who + " has a component of type " + unknown + " that is not registered (ComponentRegistry): it was not saved");
 
-                entities.Push(o);
+                entities.Push(std::move(o));
 
                 // children in their order, so loading appends them in the same order
                 for (Entity c = scene.FirstChild(e); c.IsValid(); )
@@ -633,6 +634,7 @@ namespace DXEngine
         LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options)
         {
             LoadResult result;
+            const LoadProgress::Scope loading("loading the scene");
             const Json::ParseResult parsed = Json::Parse(text);
             if (!parsed.ok) { result.error = "not a valid scene file: " + parsed.error; return result; }
 
@@ -674,8 +676,11 @@ namespace DXEngine
 
             // pass 2: parents, transforms, components
             for (size_t i = 0; i < entities.Size(); ++i)
+            {
+                if (i % 64 == 0) LoadProgress::Report("loading the scene", i, entities.Size());
                 if (created[i].IsValid())
                     ApplyEntity(fresh, created[i], entities.At(i), byId, ctx);
+            }
 
             // a file without an environment has the default one: loading a scene replaces the whole picture, not just the entities
             fresh.SetEnvironment(root.Has("environment") ? EnvironmentFromJson(root["environment"], result.warnings) : SceneEnvironment());

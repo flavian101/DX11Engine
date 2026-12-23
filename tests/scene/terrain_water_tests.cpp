@@ -320,6 +320,59 @@ static void TestWaterIsSavedAndBuiltAgain()
     CHECK(SameGround(land, before));
 }
 
+// Undo / leaving the game puts the scene back from text: a lake over the same ground, at the same place, takes back the mesh already
+// made; one whose ground or place differs is made again.
+static void TestUndoTakesBackTheWaterMade()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    EngineAssetBridge bridge(nullptr, models, importer, log, std::filesystem::current_path().generic_string());
+
+    Scene scene;
+    Entity land = MakeGround(scene, TwoHollows);
+    {
+        // the heights written are made the terrain's next revision, as a stroke's are (a snapshot names the revision)
+        const Heightfield& h = *land.Get<TerrainComponent>().heightfield;
+        SampleRect all;
+        all.column0 = 0; all.row0 = 0; all.column1 = h.Columns() - 1; all.row1 = h.Rows() - 1;
+        TerrainEditing::Publish(scene, land, all, nullptr);
+    }
+    Entity lake = TerrainWater::CreateLake(scene, 30.0f, 0.0f, 0.5f, nullptr);
+    const Uuid id = scene.GetUuid(lake);
+    TransformSystem::Update(scene);
+    WaterBodies bodies;
+    bodies.Update(scene, nullptr);
+    const std::shared_ptr<Mesh> made = lake.Get<MeshRendererComponent>().mesh;
+    CHECK(made != nullptr);
+
+    SceneSnapshot snapshot;
+    CHECK(snapshot.Take(scene, bridge).ok);
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    CHECK(TerrainWater::KeptCount(scene) == 1);
+    CHECK(!bodies.Update(scene, nullptr));                            // nothing made
+    CHECK(TerrainWater::KeptCount(scene) == 0);
+    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh == made);
+    CHECK(!bodies.Update(scene, nullptr));
+
+    // put back, then the ground under it changed before the next update: made again
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    for (auto [e, terrain] : scene.Registry().view<TerrainComponent>().each())
+        terrain.heightfield->At(terrain.heightfield->Columns() / 2, terrain.heightfield->Rows() / 2) += 1.0f;
+    CHECK(bodies.Update(scene, nullptr));
+    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh != made);
+
+    // moved after the snapshot: put back where it was, it is made again for that place
+    Entity moved = scene.FindByUuid(id);
+    const std::shared_ptr<Mesh> here = moved.Get<MeshRendererComponent>().mesh;
+    moved.Get<TransformComponent>().position.x = -30.0f;
+    TransformSystem::Update(scene);
+    CHECK(bodies.Update(scene, nullptr));
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    CHECK(bodies.Update(scene, nullptr));
+    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh != here);
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -333,6 +386,8 @@ int main()
     TestARiverRunsDownAndFalls();
     std::printf("TestWaterIsSavedAndBuiltAgain\n");
     TestWaterIsSavedAndBuiltAgain();
+    std::printf("TestUndoTakesBackTheWaterMade\n");
+    TestUndoTakesBackTheWaterMade();
     if (g_failed) { std::printf("%d check(s) failed\n", g_failed); return 1; }
     std::printf("all passed\n");
     return 0;

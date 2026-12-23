@@ -357,7 +357,7 @@ namespace DXEngine
             const TransformComponent& t = e.Get<TransformComponent>();
             Value tj = Value::MakeObject();
             tj.Set("position", Floats(&t.position.x, 3)).Set("rotation", Floats(&t.rotation.x, 4)).Set("scale", Floats(&t.scale.x, 3));
-            o.Set("transform", tj);
+            o.Set("transform", std::move(tj));
         }
 
         void LoadTransform(ComponentLoadContext& ctx, Entity e, const Value& j)
@@ -876,7 +876,7 @@ namespace DXEngine
             rj.Set("materials", waterMesh ? Value::MakeArray() : MaterialListToJson(ctx, r.materials));
             rj.Set("visible", r.visible).Set("castsShadows", r.castsShadows).Set("receivesShadows", r.receivesShadows);
             if (r.lodBias != 0) rj.Set("lodBias", r.lodBias);          // only when set: files without it read the same
-            o.Set("meshRenderer", rj);
+            o.Set("meshRenderer", std::move(rj));
         }
 
         void LoadMeshRenderer(ComponentLoadContext& ctx, Entity e, const Value& j)

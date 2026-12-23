@@ -16,7 +16,15 @@ namespace DXEngine
     {
         void Update(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         void Update(Scene& scene);          // without a GPU (tests, tools): the shapes have their triangles only
+        // Before 'alive' is replaced by a copy of itself read from text (undo, leaving the game: SceneSnapshot), the plants' matrices
+        // are kept: the next Update gives each terrain of the new scene (the same entity, its ground the same size) the matrices
+        // already worked out, and works out again only the tiles whose plants or ground differ. What is not taken is let go then.
+        void KeepBuilt(Scene& alive);
+        size_t KeptCount(const Scene& scene);       // (tests)
     }
+
+    // Everything the world systems keep across a scene put back from text (SceneSnapshot calls it just before loading).
+    void KeepBuiltWorld(Scene& alive);
 
     // ==================================================================
     // WorldSystems: what the world derives from its terrains once a frame, after TransformSystem and before the scene is drawn. The editor and

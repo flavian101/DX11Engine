@@ -91,14 +91,13 @@ namespace DXEngine
         auto seconds = [](Clock::time_point from) { return std::chrono::duration<double>(Clock::now() - from).count(); };
         const Clock::time_point start = Clock::now();
         const std::string fileName = std::filesystem::path(filePath).filename().string();
-        LoadProgress::Report("reading " + fileName, 0, 1);
+        const LoadProgress::Scope loading("reading " + fileName);      // (inside a scene's load: that load's bar goes on after it)
 
         const aiScene* scene = m_Importer->ReadFile(filePath, ProcessingFlags(options));
         if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode)
         {
             m_LastError = m_Importer->GetErrorString();
             if (m_LastError.empty()) m_LastError = "the file could not be read";
-            LoadProgress::Finished();
             return nullptr;
         }
         const double readTime = seconds(start);
@@ -139,7 +138,6 @@ namespace DXEngine
         asset->loadTimes.total = seconds(start);
         asset->loadTimes.textureCount = static_cast<uint32_t>(textureCount);
 
-        LoadProgress::Finished();
         m_Loaded[key] = asset;
         return asset;
     }

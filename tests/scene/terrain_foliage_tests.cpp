@@ -760,6 +760,63 @@ static void TestLayersMoveWithTheirPaint()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
     TerrainDataStore::Instance().Forget(b.settings.dataId);
 }
+// Undo / leaving the game puts the scene back from text: the plants' matrices already worked out are taken back, and only the tiles
+// whose ground differs are placed again (the plants stand on the ground that was put back, not on the one they were placed on).
+static void TestUndoTakesBackThePlantsPlaced()
+{
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    EngineAssetBridge bridge(nullptr, models, importer, log, std::filesystem::current_path().generic_string());
+
+    Scene scene;
+    Entity ground = MakeFlatTerrain(scene);
+    const Uuid id = scene.GetUuid(ground);
+    TerrainEditing::ScatterStroke stroke(scene, ground, kPine, Brush(10.0f), false, nullptr);
+    for (int i = 0; i < 30; ++i) stroke.Move(0.0f, 0.0f, 0.05f);
+    CHECK(stroke.Finish());
+    FoliageSystem::Update(scene);
+    // (a raw pointer: holding the cache would make it look shared, and a shared cache is never taken over)
+    FoliageCache* cache = ground.Get<FoliageComponent>().runtime.cache.get();
+    CHECK(cache && !cache->cells.empty());
+    if (!cache || cache->cells.empty()) return;
+    const XMFLOAT4X4* placed = cache->cells.begin()->second.matrices[kPine].data();
+    const auto heights = [&](const FoliageCache& c)
+    {
+        std::vector<float> out;
+        for (const auto& [key, cell] : c.cells)
+            for (const auto& m : cell.matrices[kPine]) out.push_back(m._42);
+        return out;
+    };
+
+    SceneSnapshot snapshot;
+    CHECK(snapshot.Take(scene, bridge).ok);
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    CHECK(FoliageSystem::KeptCount(scene) == 1);
+    FoliageSystem::Update(scene);
+    CHECK(FoliageSystem::KeptCount(scene) == 0);
+    Entity back = scene.FindByUuid(id);
+    const bool taken = back.Get<FoliageComponent>().runtime.cache.get() == cache;
+    CHECK(taken);
+    if (taken) CHECK(cache->cells.begin()->second.matrices[kPine].data() == placed);       // not worked out again (else 'cache' is gone)
+
+    // the ground raised after the snapshot, the plants with it; put back, they stand on the flat ground again
+    TerrainEditing::Stroke raise(scene, back, TerrainTool::Raise, Brush(30.0f), 0, 0, nullptr);
+    for (int i = 0; i < 4; ++i) raise.Move(0.0f, 0.0f, 0.25f);
+    raise.Finish();
+    FoliageSystem::Update(scene);
+    float highest = 0.0f;
+    for (const float y : heights(*back.Get<FoliageComponent>().runtime.cache)) highest = std::max(highest, y);
+    CHECK(highest > 1.0f);
+    CHECK(snapshot.Restore(scene, bridge).ok);
+    FoliageSystem::Update(scene);
+    back = scene.FindByUuid(id);
+    const FoliageCache* again = back.Get<FoliageComponent>().runtime.cache.get();
+    CHECK(again && heights(*again).size() == back.Get<TerrainComponent>().foliage->Count());
+    if (again) for (const float y : heights(*again)) CHECK(Near(y, 0.0f));
+    TerrainDataStore::Instance().Forget(back.Get<TerrainComponent>().settings.dataId);
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -781,6 +838,7 @@ int main()
         { "foliage: the file keeps the types",                      TestTheFileKeepsTheTypes },
         { "foliage: one stroke scatters several types",             TestOneStrokeScattersSeveralTypes },
         { "layers: taken away or moved, the paint goes with them",  TestLayersMoveWithTheirPaint },
+        { "foliage: undo takes back the plants placed",             TestUndoTakesBackThePlantsPlaced },
     };
     for (auto& t : tests)
     {

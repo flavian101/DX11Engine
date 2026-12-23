@@ -134,6 +134,7 @@ namespace DXEngine
         inline Value Floats(const float* v, size_t n)
         {
             Value a = Value::MakeArray();
+            a.Reserve(n);
             for (size_t i = 0; i < n; ++i) a.Push(v[i]);
             return a;
         }

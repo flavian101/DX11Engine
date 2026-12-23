@@ -12,6 +12,45 @@ namespace DXEngine
         // ------------------------------------------------------------------ Value
         static const Value kNull;
 
+        const std::string& Value::EmptyString() { static const std::string kEmpty; return kEmpty; }
+
+        const std::vector<Value>& Value::Items() const
+        {
+            static const std::vector<Value> kNone;
+            return m_Members ? m_Members->items : kNone;
+        }
+
+        const std::vector<std::string>& Value::Keys() const
+        {
+            static const std::vector<std::string> kNone;
+            return IsObject() && m_Members ? m_Members->keys : kNone;
+        }
+
+        Value::Value(const Value& other)
+            : m_Type(other.m_Type), m_Bool(other.m_Bool), m_Number(other.m_Number), m_IsFloat(other.m_IsFloat),
+              m_Text(other.m_Text ? std::make_unique<std::string>(*other.m_Text) : nullptr),
+              m_Members(other.m_Members ? std::make_unique<Members>(*other.m_Members) : nullptr)
+        {
+        }
+
+        Value& Value::operator=(const Value& other)
+        {
+            if (this != &other)
+            {
+                Value copy(other);
+                *this = std::move(copy);
+            }
+            return *this;
+        }
+
+        void Value::Reserve(size_t n)
+        {
+            if (!IsArray() && !IsObject()) return;
+            Members& m = Own();
+            m.items.reserve(n);
+            if (IsObject()) m.keys.reserve(n);
+        }
+
         int Value::AsInt(int fallback) const
         {
             if (!IsNumber() || !std::isfinite(m_Number)) return fallback;
@@ -21,28 +60,28 @@ namespace DXEngine
 
         const Value& Value::At(size_t index) const
         {
-            return (IsArray() && index < m_Items.size()) ? m_Items[index] : kNull;
+            return (IsArray() && index < Items().size()) ? Items()[index] : kNull;
         }
 
         Value& Value::Push(Value v)
         {
             if (IsNull()) m_Type = Type::Array;
-            if (IsArray()) m_Items.push_back(std::move(v));      // misuse (a scalar or an object): nothing happens
+            if (IsArray()) Own().items.push_back(std::move(v));  // misuse (a scalar or an object): nothing happens
             return *this;
         }
 
         bool Value::Has(const std::string& key) const
         {
             if (!IsObject()) return false;
-            for (const std::string& k : m_Keys) if (k == key) return true;
+            for (const std::string& k : Keys()) if (k == key) return true;
             return false;
         }
 
         const Value& Value::operator[](const std::string& key) const
         {
-            if (IsObject())
-                for (size_t i = 0; i < m_Keys.size(); ++i)
-                    if (m_Keys[i] == key) return m_Items[i];
+            if (IsObject() && m_Members)
+                for (size_t i = 0; i < m_Members->keys.size(); ++i)
+                    if (m_Members->keys[i] == key) return m_Members->items[i];
             return kNull;
         }
 
@@ -50,10 +89,11 @@ namespace DXEngine
         {
             if (IsNull()) m_Type = Type::Object;
             if (!IsObject()) return *this;                       // misuse (a scalar or an array): nothing happens
-            for (size_t i = 0; i < m_Keys.size(); ++i)
-                if (m_Keys[i] == key) { m_Items[i] = std::move(v); return *this; }
-            m_Keys.push_back(key);
-            m_Items.push_back(std::move(v));
+            Members& m = Own();
+            for (size_t i = 0; i < m.keys.size(); ++i)
+                if (m.keys[i] == key) { m.items[i] = std::move(v); return *this; }
+            m.keys.push_back(key);
+            m.items.push_back(std::move(v));
             return *this;
         }
 
@@ -94,8 +134,8 @@ namespace DXEngine
 
             static bool Flat(const Value& v)       // an array of a few scalars: one line
             {
-                if (!v.IsArray() || v.m_Items.size() > 16) return false;
-                for (const Value& e : v.m_Items) if (e.IsArray() || e.IsObject()) return false;
+                if (!v.IsArray() || v.Items().size() > 16) return false;
+                for (const Value& e : v.Items()) if (e.IsArray() || e.IsObject()) return false;
                 return true;
             }
 
@@ -107,33 +147,33 @@ namespace DXEngine
                 case Value::Type::Null:   out += "null"; break;
                 case Value::Type::Bool:   out += v.m_Bool ? "true" : "false"; break;
                 case Value::Type::Number: Number(v, out); break;
-                case Value::Type::String: Escape(v.m_String, out); break;
+                case Value::Type::String: Escape(v.AsString(), out); break;
                 case Value::Type::Array:
-                    if (v.m_Items.empty()) { out += "[]"; break; }
+                    if (v.Items().empty()) { out += "[]"; break; }
                     if (Flat(v) || indent <= 0)
                     {
                         out += '[';
-                        for (size_t i = 0; i < v.m_Items.size(); ++i) { if (i) out += indent > 0 ? ", " : ","; Write(v.m_Items[i], indent, level + 1, out); }
+                        for (size_t i = 0; i < v.Items().size(); ++i) { if (i) out += indent > 0 ? ", " : ","; Write(v.Items()[i], indent, level + 1, out); }
                         out += ']';
                         break;
                     }
                     out += "[\n";
-                    for (size_t i = 0; i < v.m_Items.size(); ++i)
+                    for (size_t i = 0; i < v.Items().size(); ++i)
                     {
-                        pad(level + 1); Write(v.m_Items[i], indent, level + 1, out);
-                        out += (i + 1 < v.m_Items.size()) ? ",\n" : "\n";
+                        pad(level + 1); Write(v.Items()[i], indent, level + 1, out);
+                        out += (i + 1 < v.Items().size()) ? ",\n" : "\n";
                     }
                     pad(level); out += ']';
                     break;
                 case Value::Type::Object:
-                    if (v.m_Keys.empty()) { out += "{}"; break; }
+                    if (v.Keys().empty()) { out += "{}"; break; }
                     out += indent > 0 ? "{\n" : "{";
-                    for (size_t i = 0; i < v.m_Keys.size(); ++i)
+                    for (size_t i = 0; i < v.Keys().size(); ++i)
                     {
                         if (indent > 0) pad(level + 1);
-                        Escape(v.m_Keys[i], out); out += indent > 0 ? ": " : ":";
-                        Write(v.m_Items[i], indent, level + 1, out);
-                        if (i + 1 < v.m_Keys.size()) out += indent > 0 ? ",\n" : ",";
+                        Escape(v.Keys()[i], out); out += indent > 0 ? ": " : ":";
+                        Write(v.Items()[i], indent, level + 1, out);
+                        if (i + 1 < v.Keys().size()) out += indent > 0 ? ",\n" : ",";
                         else if (indent > 0) out += '\n';
                     }
                     if (indent > 0) pad(level);
@@ -229,6 +269,16 @@ namespace DXEngine
                     out.clear();
                     while (!End())
                     {
+                        // the plain characters up to the next quote, escape or control character, in one go
+                        size_t run = m_Pos;
+                        while (run < m_Text.size())
+                        {
+                            const unsigned char p = static_cast<unsigned char>(m_Text[run]);
+                            if (p == '"' || p == '\\' || p < 0x20) break;
+                            ++run;
+                        }
+                        if (run > m_Pos) { out.append(m_Text, m_Pos, run - m_Pos); m_Pos = run; continue; }
+
                         const unsigned char c = static_cast<unsigned char>(m_Text[m_Pos]);
                         if (c == '"') { ++m_Pos; return true; }
                         if (c < 0x20) return Fail("a control character inside a string");
@@ -278,8 +328,13 @@ namespace DXEngine
                         if (!End() && (m_Text[m_Pos] == '+' || m_Text[m_Pos] == '-')) ++m_Pos;
                         if (digits() == 0) return Fail("digits are needed in the exponent");
                     }
-                    const std::string token = m_Text.substr(start, m_Pos - start);
-                    out = Value(std::strtod(token.c_str(), nullptr));
+                    // read in place (no copy of the token); a number too big or too small for a double reads as strtod reads it
+                    double number = 0.0;
+                    const char* first = m_Text.data() + start;
+                    const char* last = m_Text.data() + m_Pos;
+                    if (std::from_chars(first, last, number).ec != std::errc())
+                        number = std::strtod(std::string(first, last).c_str(), nullptr);
+                    out = Value(number);
                     return true;
                 }
 

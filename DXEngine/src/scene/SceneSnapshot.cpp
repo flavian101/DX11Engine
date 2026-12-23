@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "SceneSnapshot.h"
 #include "TransformSystem.h"
+#include "WorldSystems.h"
 
 namespace DXEngine
 {
@@ -32,6 +33,7 @@ namespace DXEngine
         // The scene about to be replaced is still alive while the snapshot loads (Load builds the new one on the side), so the
         // bridge can hand out what that scene holds instead of reading the same files again.
         bridge.Reuse(scene);
+        KeepBuiltWorld(scene);                              // and what its world systems made (rocks, plants): the same things take it back
 
         SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge, { .snapshot = true });     // a linked rock is put back as it was
         if (!loaded.ok) { result.error = std::move(loaded.error); return result; }       // the scene is untouched

@@ -157,6 +157,42 @@ static void TestMisuseIsHarmless()
     CHECK(arr.Size() == 0 && arr.IsArray());
 }
 
+// A copy is its own: changing it leaves the original alone (values keep their strings and members apart since a number allocates nothing).
+static void TestCopiesAreDeepAndMovesLeaveEmpty()
+{
+    Json::Value a = Json::Value::MakeObject();
+    a.Set("name", "rock").Set("list", Json::Value::MakeArray().Push(1).Push("two"));
+    Json::Value b = a;
+    b.Set("name", "stone");
+    Json::Value list = b["list"];
+    list.Push(3);
+    b.Set("list", list);
+    CHECK(a["name"].AsString() == "rock" && a["list"].Size() == 2 && a["list"].At(1).AsString() == "two");
+    CHECK(b["name"].AsString() == "stone" && b["list"].Size() == 3);
+    a = b;
+    CHECK(a["list"].Size() == 3 && a.Keys().size() == 2);
+    Json::Value c = std::move(a);
+    CHECK(c["list"].Size() == 3 && a.Size() == 0 && a["name"].IsNull());          // the moved-from one is empty, never broken
+    Json::Value arr = Json::Value::MakeArray();
+    arr.Reserve(4);
+    CHECK(arr.IsArray() && arr.Size() == 0 && arr.Keys().empty());
+    Json::Value number(2.5);
+    number.Reserve(3);                                                              // misuse: nothing happens
+    CHECK(number.IsNumber() && number.Size() == 0);
+}
+
+// Numbers are read in place; one too big for a double reads as the standard library reads it (infinity), and long strings with
+// escapes in them come through whole.
+static void TestNumbersAndLongStrings()
+{
+    const Json::ParseResult r = Json::Parse(R"({"a": -0.125, "b": 1e3, "c": 1e400, "d": 12345678901234567890, "s": "abc\"def\u00e9ghi\nend"})");
+    CHECK(r.ok);
+    CHECK(r.value["a"].AsNumber() == -0.125 && r.value["b"].AsNumber() == 1000.0);
+    CHECK(std::isinf(r.value["c"].AsNumber()));
+    CHECK(std::fabs(r.value["d"].AsNumber() - 12345678901234567890.0) < 1e5);
+    CHECK(r.value["s"].AsString() == "abc\"def\xC3\xA9ghi\nend");
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -172,6 +208,8 @@ int main()
         { "parse rejects bad JSON with a position", TestParseRejectsWithPosition },
         { "nesting depth is limited",              TestDepthIsLimited },
         { "misuse is harmless",                    TestMisuseIsHarmless },
+        { "copies are deep, moves leave empty",    TestCopiesAreDeepAndMovesLeaveEmpty },
+        { "numbers and long strings",              TestNumbersAndLongStrings },
     };
     for (const Test& t : tests)
     {

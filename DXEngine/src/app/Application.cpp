@@ -4,6 +4,7 @@
 #include "events/Event.h"
 #include "input/Input.h"
 #include "core/LoadProgress.h"
+#include "app/LoadingOverlay.h"
 #include "core/Log.h"
 #include "resources/texture/TextureCache.h"
 #include "renderer/Renderer.h"
@@ -50,15 +51,13 @@ namespace DXEngine {
 		std::error_code ec;
 		TextureCache::SetDirectory((std::filesystem::current_path(ec) / ".cache" / "textures").generic_string());
 		HWND hwnd = m_Window->GetHwnd();
-		LoadProgress::SetListener([hwnd, shown = std::chrono::steady_clock::time_point()](const std::string& what, size_t done, size_t total) mutable
+		// A load that holds the main thread shows the loading bar (LoadingOverlay: a window with a thread of its own, so it moves while
+		// the load runs). The editor draws the same bar for work in the background (BusyWork).
+		auto overlay = std::make_shared<LoadingOverlay>(hwnd);
+		LoadProgress::SetListener([overlay](const std::string& what, size_t done, size_t total)
 		{
-			if (what.empty() && total == 0) { SetWindowTextW(hwnd, L"DXEngine"); return; }      // finished
-			const auto now = std::chrono::steady_clock::now();
-			if (done != 0 && done != total && now - shown < std::chrono::milliseconds(100)) return;   // at most ten a second
-			shown = now;
-			std::string title = "DXEngine - " + what;
-			if (total > 1) title += " (" + std::to_string(done) + " of " + std::to_string(total) + ")";
-			SetWindowTextA(hwnd, title.c_str());
+			if (what.empty() && total == 0) { overlay->Finished(); return; }
+			overlay->Report(what, done, total);
 			// Windows marks a window "Not responding" when its thread has not looked at its messages for 5 s. Looking (not taking:
 			// nothing is handled in the middle of a load) is enough.
 			MSG msg;

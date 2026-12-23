@@ -27,6 +27,7 @@
 #include "input/Input.h"
 #include <chrono>
 #include "scene/LinkedCopies.h"
+#include "LoadingBar.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderCache.h"
 
@@ -668,6 +669,7 @@ namespace DXEngine
         }
 
         { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
+        LoadingBar::Draw();                             // work under way in the background (also while playing)
 
         // V-Sync is a renderer setting the panel changes directly: the saved choice is applied once, then the renderer
         // leads and a change is saved (also while playing, where the panel is hidden but a key may change it)

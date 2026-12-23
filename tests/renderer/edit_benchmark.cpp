@@ -1,0 +1,226 @@
+// ============================================================================
+// edit_benchmark: how long the editor's slow moments take, on the main thread, in a scene like one being built: undo (a scene put back from
+// its text), leaving the game (the same), recording an undo step, Shift+D on a rock, and the hover pick over a model with many triangles.
+// Not a pass/fail test: it prints the times, so a change can be compared before and after on the same machine.
+//
+//   edit_benchmark [terrain samples] [rocks] [sphere segments]       (defaults: 513 x 513 at 1 m, 60 rocks, a sphere of 600 segments)
+//
+// Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand.
+// ============================================================================
+#include "assets/EngineAssetBridge.h"
+#include "camera/Camera.h"
+#include "core/CpuProfiler.h"
+#include "editor/SceneEditing.h"
+#include "renderer/Renderer.h"
+#include "RHI/GraphicsDevice.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
+#include "scene/Components.h"
+#include "scene/SceneSerializer.h"
+#include "serialization/Json.h"
+#include "scene/Ray.h"
+#include "scene/Scene.h"
+#include "scene/SceneFactory.h"
+#include "scene/ScenePicking.h"
+#include "scene/SceneSnapshot.h"
+#include "scene/foliage/FoliageComponent.h"
+#include "scene/rock/RockComponent.h"
+#include "scene/terrain/TerrainEditing.h"
+#include "scene/terrain/TerrainQuery.h"
+#include "scene/TransformSystem.h"
+#include "scene/water/TerrainWater.h"
+#include "scene/WorldSystems.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <windows.h>
+
+using namespace DXEngine;
+using namespace DirectX;
+
+static double Ms(const std::function<void()>& f)
+{
+    const auto t = std::chrono::steady_clock::now();
+    f();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
+
+int main(int argc, char** argv)
+{
+    std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());   // .../Editor
+    const uint32_t samples = argc > 1 ? static_cast<uint32_t>(std::clamp(std::atoi(argv[1]), 65, 1025)) : 513u;
+    const int rocks = argc > 2 ? std::max(1, std::atoi(argv[2])) : 60;
+    const uint32_t segments = argc > 3 ? static_cast<uint32_t>(std::max(16, std::atoi(argv[3]))) : 600u;
+
+    constexpr int kWidth = 1280, kHeight = 720;
+    HWND window = CreateWindowExA(0, "STATIC", "edit benchmark", WS_OVERLAPPEDWINDOW, 0, 0, kWidth, kHeight, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+    Renderer renderer;
+    if (!window || !renderer.Init(window, kWidth, kHeight)) { std::printf("SKIPPED: no D3D11 device\n"); return 0; }
+    const auto device = renderer.GetDevice();
+    renderer.SetVSync(false);
+
+    // ---- the scene: ground with plants and rocks on it, a lake, rock entities, boxes
+    Scene scene;
+    TerrainSettings settings;
+    settings.columns = settings.rows = samples;
+    settings.spacing = 1.0f;
+    settings.amplitude = 30.0f;
+    settings.featureSize = 200.0f;
+    Entity terrain = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, MaterialFactory::CreateTerrainMaterial("Terrain"));
+    TerrainEditing::UseFoliage(terrain);
+    size_t plants = 0;
+    for (uint32_t type = 0; type < terrain.Get<FoliageComponent>().types.size(); ++type)
+        plants += TerrainEditing::FillFoliage(scene, terrain, type, 7);
+    const float half = 0.5f * static_cast<float>(samples - 1) * settings.spacing;
+    float lakeY = 0.0f;
+    TerrainQuery::HeightAt(scene, 0.0f, 0.0f, lakeY);
+    TerrainWater::CreateLake(scene, 0.0f, 0.0f, lakeY + 1.0f, device);
+
+    std::vector<Entity> rockEntities;
+    double rockMs = Ms([&]
+    {
+        for (int i = 0; i < rocks; ++i)
+        {
+            Entity r = RockSystem::Create(scene, device, i % 2 ? "Boulder" : "Cliff", static_cast<uint32_t>(i + 1));
+            const float x = std::fmod(static_cast<float>(i) * 37.13f, half) - half * 0.5f, z = std::fmod(static_cast<float>(i) * 91.71f, half) - half * 0.5f;
+            float y = 0.0f;
+            TerrainQuery::HeightAt(scene, x, z, y);
+            r.Get<TransformComponent>().position = { x, y, z };
+            rockEntities.push_back(r);
+        }
+    });
+    auto boxMaterial = std::make_shared<Material>("Box");
+    for (int i = 0; i < 500; ++i)
+    {
+        Entity e = SceneFactory::CreateCube(scene, device, "Box", 2.0f, boxMaterial);
+        e.Get<TransformComponent>().position = { std::fmod(i * 13.7f, half) - half * 0.5f, 5.0f, std::fmod(i * 29.3f, half) - half * 0.5f };
+    }
+    TransformSystem::Update(scene);
+    WorldSystems world;
+    world.Update(scene, device);
+    std::printf("scene: %u x %u terrain, %zu plants and rocks on it, a lake, %d rocks (built in %.0f ms, %.1f ms each), 500 boxes\n",
+                samples, samples, plants, rocks, rockMs, rockMs / rocks);
+
+    auto camera = std::make_shared<Camera>();
+    camera->SetProjectionParams(1.2f, static_cast<float>(kWidth) / kHeight, 0.1f, 3000.0f);
+    camera->SetPosition({ 0.0f, 60.0f, -half * 0.5f });
+    camera->SetRotation({ 0.4f, 0.0f, 0.0f });
+    auto view = renderer.CreateView("benchmark");
+    view->SetSize(kWidth, kHeight);
+    auto frame = [&]
+    {
+        TransformSystem::Update(scene);
+        const double w = Ms([&] { world.Update(scene, device); });
+        const double r = Ms([&] { renderer.Render(*view, &scene, camera); renderer.Present(); });
+        MSG msg;
+        while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+        return std::pair<double, double>(w, r);
+    };
+    for (int i = 0; i < 20; ++i) frame();
+    const auto [steadyWorld, steadyRender] = frame();
+    std::printf("a frame as it runs: world %.1f ms, render %.1f ms\n\n", steadyWorld, steadyRender);
+
+    ModelLibrary models;
+    ModelImporter importer;
+    Assets::ImportLog log;
+    EngineAssetBridge bridge(device, models, importer, log, std::filesystem::current_path().generic_string());
+
+    // ---- recording an undo step (and starting the game): the scene written to text
+    SceneSnapshot snapshot;
+    SceneSnapshot::TakeResult taken;
+    const double saveMs = Ms([&] { taken = snapshot.Take(scene, bridge); });
+    std::printf("write the scene (each undo step, Play):  %8.1f ms  (%zu KB%s)\n", saveMs, snapshot.Text().size() / 1024,
+                taken.ok ? "" : ", REFUSED");
+    for (const std::string& w : taken.warnings) std::printf("    %s\n", w.c_str());
+
+    // where the writing's time goes: the same for the parts alone, and the JSON text itself
+    {
+        Scene boxes, bare, stones, empty;
+        for (int i = 0; i < 500; ++i) SceneFactory::CreateCube(boxes, device, "Box", 2.0f, boxMaterial);
+        for (int i = 0; i < 500; ++i) bare.CreateEntity("Box");
+        for (int i = 0; i < 10; ++i) RockSystem::Create(stones, device, "Boulder", static_cast<uint32_t>(i + 1));
+        const std::string text = SceneSerializer::Save(boxes, bridge).text;
+        Json::ParseResult parsed;
+        const double parseMs = Ms([&] { parsed = Json::Parse(text); });
+        const double dumpMs = Ms([&] { (void)parsed.value.Dump(2); });
+        std::printf("    of which: 500 boxes %.1f ms (500 bare entities %.1f ms), 10 rocks %.1f ms, an empty scene %.1f ms\n",
+                    Ms([&] { SceneSerializer::Save(boxes, bridge); }), Ms([&] { SceneSerializer::Save(bare, bridge); }),
+                    Ms([&] { SceneSerializer::Save(stones, bridge); }), Ms([&] { SceneSerializer::Save(empty, bridge); }));
+        std::printf("    the JSON of 500 boxes (%zu KB): read %.1f ms, written %.1f ms\n", text.size() / 1024, parseMs, dumpMs);
+    }
+
+    // ---- undo / leaving the game: the scene put back from the text, then the frames after it
+    for (int round = 0; round < 2; ++round)
+    {
+        SceneSnapshot::RestoreResult back;
+        const double restoreMs = Ms([&] { back = snapshot.Restore(scene, bridge); });
+        const size_t kept = RockSystem::KeptCount(scene);
+        const double rocksMs = Ms([&] { RockSystem::Update(scene, device); });
+        std::printf("    the rocks (%zu kept): %.1f ms\n", kept, rocksMs);
+        CpuProfiler::SetEnabled(true);
+        CpuProfiler::BeginFrame();
+        const auto [w1, r1] = frame();
+        CpuProfiler::BeginFrame();
+        std::string slow;
+        for (const CpuProfiler::Entry& e : CpuProfiler::Frame())
+            if (e.ms >= 5.0) slow += std::string(" ") + e.name + " " + std::to_string(static_cast<int>(e.ms)) + " ms,";
+        std::printf("    frame 1's slow parts:%s\n", slow.c_str());
+        CpuProfiler::SetEnabled(false);
+        const auto [w2, r2] = frame();
+        std::printf("put the scene back (undo, Stop) #%d:      %8.1f ms load, then frame 1: world %.1f + render %.1f ms, frame 2: world %.1f + render %.1f ms%s\n",
+                    round + 1, restoreMs, w1, r1, w2, r2, back.ok ? "" : "  FAILED");
+        for (const std::string& w : back.warnings) std::printf("    %s\n", w.c_str());
+    }
+
+    // ---- Shift+D on a rock, and the undo step it records
+    Entity aRock;
+    for (auto [id, rock] : scene.Registry().view<RockComponent>().each()) { aRock = scene.Wrap(id); break; }
+    Entity copy;
+    const double linkMs = Ms([&] { copy = SceneEditing::DuplicateLinked(scene, aRock); });
+    const auto [wd, rd] = frame();
+    SceneSnapshot step;
+    const double recordMs = Ms([&] { step.Take(scene, bridge); });
+    std::printf("Shift+D on a rock:                        %8.1f ms, then frame: world %.1f + render %.1f ms, the undo step %.1f ms\n",
+                linkMs, wd, rd, recordMs);
+    const double plainMs = Ms([&] { SceneEditing::Duplicate(scene, aRock); });
+    const auto [wp, rp] = frame();
+    std::printf("Ctrl+D on a rock:                         %8.1f ms, then frame: world %.1f + render %.1f ms\n", plainMs, wp, rp);
+
+    // ---- the hover pick over a model with many triangles: on it, and in its box beside it (the miss looks around the cursor too)
+    {
+        Scene picking;
+        Entity ball = picking.CreateEntity("Ball");
+        auto& mr = ball.Add<MeshRendererComponent>();
+        mr.mesh = std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateSphere("ball", 5.0f, segments)), nullptr);
+        TransformSystem::Update(picking);
+        const size_t triangles = mr.mesh->GetResource()->GetIndexData() ? mr.mesh->GetResource()->GetIndexData()->GetIndexCount() / 3 : 0;
+        Camera eye;
+        eye.SetProjectionParams(1.0f, static_cast<float>(kWidth) / kHeight, 0.1f, 1000.0f);
+        eye.SetPosition({ 0.0f, 0.0f, 20.0f });
+        const XMFLOAT4X4 v = eye.GetViewMatrix4X4(), p = eye.GetProjection4X4();
+        PickResult on, beside;
+        PickResult first;
+        const double firstMs = Ms([&] { first = ScenePicking::Pick(picking, eye, kWidth * 0.5f, kHeight * 0.5f, kWidth, kHeight); });
+        const double buildMs = Ms([&] { mr.mesh->GetResource()->GetBvh(); });
+        std::printf("the first hover over a %zu-triangle model: %7.1f ms (%s), its picking tree ready %.0f ms later on a worker\n",
+                    triangles, firstMs, first ? "hit" : "MISSED", buildMs);
+        const double onMs = Ms([&] { on = ScenePicking::Pick(picking, eye, kWidth * 0.5f, kHeight * 0.5f, kWidth, kHeight); });
+        // the corner of its box, on screen: inside the box, outside the ball
+        XMFLOAT2 corner;
+        {
+            const XMVECTOR c = XMVector3TransformCoord(XMVectorSet(4.6f, 4.6f, 4.6f, 1.0f), XMMatrixMultiply(XMLoadFloat4x4(&v), XMLoadFloat4x4(&p)));
+            corner = { (XMVectorGetX(c) * 0.5f + 0.5f) * kWidth, (0.5f - XMVectorGetY(c) * 0.5f) * kHeight };
+        }
+        const double besideMs = Ms([&] { beside = ScenePicking::Pick(picking, eye, corner.x, corner.y, kWidth, kHeight); });
+        std::printf("hover over a %zu-triangle model:          %8.1f ms on it%s, %.1f ms beside it in its box%s\n",
+                    triangles, onMs, on ? "" : " (MISSED)", besideMs, beside ? " (hit)" : "");
+    }
+
+    renderer.Shutdown();
+    return 0;
+}

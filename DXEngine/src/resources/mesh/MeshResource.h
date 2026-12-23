@@ -14,6 +14,7 @@ namespace DXEngine
 {
 
 	class Heightfield;
+	class MeshBvh;
 	struct TerrainChunk;
 
 	struct BoundingBox
@@ -166,6 +167,16 @@ namespace DXEngine
 		// The indices of level 0 (the mesh's own triangles): the levels' triangles follow them in the buffer.
 		size_t GetBaseIndexCount() const;
 
+		// The triangles sorted for rays (MeshBvh): built the first time it is asked for, dropped when the vertices, the indices or the
+		// submeshes change. Null when the mesh has no positions. Call them on the thread that changes the mesh (the main one).
+		// GetBvh builds it now (or waits for the build PrepareBvh started). PrepareBvh never makes the caller wait for a big mesh: it
+		// returns the tree when it is there, and otherwise starts building it on a worker (JobSystem) and returns null; a mesh of
+		// fewer than kBvhInlineTriangles triangles is built at once, which takes about a millisecond.
+		static constexpr size_t kBvhInlineTriangles = 20000;
+		std::shared_ptr<const MeshBvh> GetBvh() const;
+		std::shared_ptr<const MeshBvh> PrepareBvh() const;
+		bool IsBvhBuilding() const;
+
 		// Debug/Statistics
 		size_t GetMemoryUsage() const;
 		std::string GetDebugInfo() const;
@@ -219,6 +230,11 @@ namespace DXEngine
 		BoundingBox m_BoundingBox;
 		BoundingSphere m_BoundingSphere;
 		mutable bool m_BoundsDirty = true;
+
+		// The tree, or the build of it under way. A build left behind by a change of the mesh finishes into a slot nobody reads.
+		struct BvhSlot;
+		mutable std::shared_ptr<BvhSlot> m_Bvh;
+		void DropBvh() { m_Bvh.reset(); }
 
 	};
 

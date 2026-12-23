@@ -1,6 +1,11 @@
 #include "dxpch.h"
 #include "MeshResource.h"
 #include "TangentMath.h"
+#include "MeshBvh.h"
+#include "core/BusyWork.h"
+#include "core/JobSystem.h"
+#include <condition_variable>
+#include <mutex>
 #include "MeshOptimizer.h"
 #include <algorithm>
 #include <cmath>
@@ -130,8 +135,67 @@ namespace DXEngine
     }
 
     // MeshResource Implementation
+    struct MeshResource::BvhSlot
+    {
+        std::mutex mutex;
+        std::condition_variable done;
+        bool building = false;
+        bool ready = false;
+        std::shared_ptr<const MeshBvh> tree;
+    };
+
+    std::shared_ptr<const MeshBvh> MeshResource::PrepareBvh() const
+    {
+        if (m_Bvh)
+        {
+            std::lock_guard<std::mutex> lock(m_Bvh->mutex);
+            return m_Bvh->ready ? m_Bvh->tree : nullptr;
+        }
+        m_Bvh = std::make_shared<BvhSlot>();
+        std::vector<MeshBvh::Triangle> triangles = MeshBvh::Gather(*this);           // read here: the mesh may change after this call
+        if (triangles.empty() || triangles.size() < kBvhInlineTriangles)
+        {
+            m_Bvh->tree = triangles.empty() ? nullptr : MeshBvh::Build(std::move(triangles));
+            m_Bvh->ready = true;
+            return m_Bvh->tree;
+        }
+        m_Bvh->building = true;
+        auto slot = m_Bvh;
+        auto shared = std::make_shared<std::vector<MeshBvh::Triangle>>(std::move(triangles));
+        auto busy = BusyWork::Start("Preparing " + (m_Name.empty() ? std::string("a model") : m_Name) + " for picking");
+        JobSystem::Get().Submit([slot, shared, busy]() mutable
+        {
+            std::shared_ptr<const MeshBvh> tree = MeshBvh::Build(std::move(*shared));
+            busy.reset();
+            {
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                slot->tree = std::move(tree);
+                slot->ready = true;
+                slot->building = false;
+            }
+            slot->done.notify_all();
+        });
+        return nullptr;
+    }
+
+    std::shared_ptr<const MeshBvh> MeshResource::GetBvh() const
+    {
+        if (std::shared_ptr<const MeshBvh> tree = PrepareBvh()) return tree;
+        std::unique_lock<std::mutex> lock(m_Bvh->mutex);
+        m_Bvh->done.wait(lock, [&] { return m_Bvh->ready; });
+        return m_Bvh->tree;
+    }
+
+    bool MeshResource::IsBvhBuilding() const
+    {
+        if (!m_Bvh) return false;
+        std::lock_guard<std::mutex> lock(m_Bvh->mutex);
+        return m_Bvh->building;
+    }
+
     void MeshResource::SetVertexData(std::unique_ptr<VertexData> vertexData)
     {
+        DropBvh();
         m_VertexData = std::move(vertexData);
         // Recompute the bounds NOW. They used to be only invalidated, and nothing recomputed them for the
         // procedural meshes (cube, sphere, plane, quad, cylinder): an empty box and a radius-0 sphere, so
@@ -143,6 +207,7 @@ namespace DXEngine
 
     void MeshResource::SetIndexData(std::unique_ptr<IndexData> indexData)
     {
+        DropBvh();
         m_Lods.clear();                          // they were ranges of the old buffer
         m_BaseIndexCount = 0;
         m_IndexData = std::move(indexData);
@@ -151,6 +216,7 @@ namespace DXEngine
 
     void MeshResource::AddSubMesh(const SubMesh& submesh)
     {
+        DropBvh();
         m_SubMeshes.push_back(submesh);
     }
 

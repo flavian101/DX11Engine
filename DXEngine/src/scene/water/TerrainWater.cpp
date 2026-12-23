@@ -819,12 +819,131 @@ namespace DXEngine
         }
     }
 
+    namespace
+    {
+        struct KeptLand
+        {
+            std::shared_ptr<const Heightfield> ground;
+            float x, y, z;
+        };
+        struct KeptWater
+        {
+            uint64_t shape = 0;                          // what the body is (kind, reach, place): BodyKey
+            std::vector<KeptLand> land;                  // what it lay on
+            std::shared_ptr<Mesh> mesh;
+            bool spills = false;
+        };
+        // per scene (a snapshot is loaded into the same Scene object), then per body; main thread only
+        std::unordered_map<const Scene*, std::unordered_map<Uuid, KeptWater>>& KeptWaterMeshes()
+        {
+            static std::unordered_map<const Scene*, std::unordered_map<Uuid, KeptWater>> kept;
+            return kept;
+        }
+
+        // What each lake or sea mesh was made from, recorded when it is made (the ground may change after, before the next build):
+        // only a mesh found here can be kept. Main thread only.
+        struct MadeFrom
+        {
+            std::weak_ptr<Mesh> mesh;
+            uint64_t shape = 0;
+            std::vector<KeptLand> land;
+        };
+        std::unordered_map<const Mesh*, MadeFrom>& WaterMeshesMade()
+        {
+            static std::unordered_map<const Mesh*, MadeFrom> made;
+            return made;
+        }
+
+        // A lake or sea as it stands, without what it is made over (0 for a river: rivers are not kept).
+        uint64_t BodyKey(Entity e)
+        {
+            const SeaComponent* sea = e.TryGet<SeaComponent>();
+            const LakeComponent* lake = e.TryGet<LakeComponent>();
+            if (!sea && !lake) return 0;
+            const XMFLOAT3 at = e.Get<TransformComponent>().WorldPosition();
+            Hash h;
+            h.Mix(static_cast<uint64_t>(lake ? 3 : 4));
+            h.Mix(sea ? sea->reach : lake->reach);
+            h.Mix(at.x); h.Mix(at.y); h.Mix(at.z);
+            return h.value == 0 ? 1 : h.value;
+        }
+
+        // The land under the water. 'record': copies of the heights (they share every tile with the ground, so a later write to the
+        // ground gives it a tile of its own, which SameLand then sees), for what a mesh was made from.
+        std::vector<KeptLand> LandOf(Scene& scene, bool record)
+        {
+            std::vector<KeptLand> kept;
+            for (const Land& l : AllLand(scene))
+                if (const TerrainComponent* t = l.entity.TryGet<TerrainComponent>(); t && t->heightfield)
+                    kept.push_back({ record ? std::make_shared<const Heightfield>(*t->heightfield) : std::shared_ptr<const Heightfield>(t->heightfield), l.x, l.y, l.z });
+            return kept;
+        }
+
+        // The same ground: as many terrains, each at the same place with every tile of its heights the same tile object.
+        bool SameLand(const std::vector<KeptLand>& was, const std::vector<KeptLand>& now)
+        {
+            if (was.size() != now.size()) return false;
+            for (const KeptLand& n : now)
+            {
+                const auto match = std::find_if(was.begin(), was.end(), [&](const KeptLand& w)
+                {
+                    if (w.x != n.x || w.y != n.y || w.z != n.z) return false;
+                    const Heightfield& a = *w.ground;
+                    const Heightfield& b = *n.ground;
+                    if (a.Columns() != b.Columns() || a.Rows() != b.Rows() || a.Spacing() != b.Spacing()) return false;
+                    if (&a == &b) return true;
+                    for (uint32_t row = 0; row < b.Rows(); row += Heightfield::kTile)
+                        for (uint32_t column = 0; column < b.Columns(); column += Heightfield::kTile)
+                            if (!b.SharesTileWith(a, column, row)) return false;
+                    return true;
+                });
+                if (match == was.end()) return false;
+            }
+            return true;
+        }
+    }
+
+    void TerrainWater::KeepBuilt(Scene& alive)
+    {
+        auto& kept = KeptWaterMeshes()[&alive];
+        kept.clear();
+        for (const auto id : alive.Registry().view<WaterComponent, TransformComponent, MeshRendererComponent>())
+        {
+            Entity e = alive.Wrap(id);
+            const std::shared_ptr<Mesh>& mesh = e.Get<MeshRendererComponent>().mesh;
+            if (!mesh || BodyKey(e) == 0) continue;
+            const auto made = WaterMeshesMade().find(mesh.get());
+            if (made == WaterMeshesMade().end() || made->second.mesh.lock() != mesh) continue;     // not made by WaterBodies (or a stale entry)
+            const LakeComponent* lake = e.TryGet<LakeComponent>();
+            kept[alive.GetUuid(e)] = { made->second.shape, made->second.land, mesh, lake && lake->spills };
+        }
+        if (kept.empty()) KeptWaterMeshes().erase(&alive);
+    }
+
+    size_t TerrainWater::KeptCount(const Scene& scene)
+    {
+        const auto it = KeptWaterMeshes().find(&scene);
+        return it == KeptWaterMeshes().end() ? 0 : it->second.size();
+    }
+
     bool WaterBodies::Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool stroking)
     {
         if (stroking) return false;
         std::vector<Entity> bodies;
         for (const auto id : scene.Registry().view<WaterComponent, TransformComponent, MeshRendererComponent>()) bodies.push_back(scene.Wrap(id));
+
+        std::unordered_map<Uuid, KeptWater> kept;
+        if (const auto it = KeptWaterMeshes().find(&scene); it != KeptWaterMeshes().end())
+        {
+            kept = std::move(it->second);
+            KeptWaterMeshes().erase(it);
+        }
+        // (forget what the meshes that are gone were made from)
+        for (auto it = WaterMeshesMade().begin(); it != WaterMeshesMade().end(); )
+            it = it->second.mesh.expired() ? WaterMeshesMade().erase(it) : std::next(it);
         if (bodies.empty()) { m_Built.clear(); m_Looks.clear(); return false; }
+        std::vector<KeptLand> landNow, landRecord;
+        bool landRead = false, landMade = false;
 
         Hash ground;
         for (const Land& l : AllLand(scene))
@@ -870,10 +989,30 @@ namespace DXEngine
             const auto withMesh = [&] { Hash h = shape; h.Mix(static_cast<const void*>(e.Get<MeshRendererComponent>().mesh.get())); return h.value; };
             if (const auto it = m_Built.find(key); it != m_Built.end() && it->second == withMesh()) continue;
 
+            // the mesh it had before the scene was put back from text, when it is the same body over the same ground
+            if (!kept.empty())
+                if (const auto k = kept.find(scene.GetUuid(e)); k != kept.end() && k->second.shape == BodyKey(e))
+                {
+                    if (!landRead) { landNow = LandOf(scene, false); landRead = true; }
+                    if (SameLand(k->second.land, landNow))
+                    {
+                        if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = k->second.spills;
+                        e.Get<MeshRendererComponent>().mesh = k->second.mesh;
+                        m_Built[key] = withMesh();
+                        continue;
+                    }
+                }
+
             if (!river && !mapped) { map = MapGround(AllLand(scene)); mapped = true; }
             const WaterSurface surface = SurfaceOf(scene, e, river ? nullptr : &map);
             if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = surface.spills;
             e.Get<MeshRendererComponent>().mesh = MeshOf(surface, river != nullptr, device);
+            if (!river && e.Get<MeshRendererComponent>().mesh)
+            {
+                if (!landMade) { landRecord = LandOf(scene, true); landMade = true; }
+                const std::shared_ptr<Mesh>& made = e.Get<MeshRendererComponent>().mesh;
+                WaterMeshesMade()[made.get()] = { made, BodyKey(e), landRecord };
+            }
             m_Built[key] = withMesh();                  // with the new mesh in it
             built = true;
         }
