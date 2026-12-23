@@ -19,7 +19,8 @@ namespace DXEngine
         ChevronLeft, ChevronRight, ChevronDown,               // navigation
         Info, Warning, Error, Check, Cloud,                   // status (Cloud: a remote source, e.g. Poly Haven)
         Ruler,                                                // the measuring tool
-        Lock, Unlock, Filter                                  // the hierarchy: locked / not, filter by type
+        Lock, Unlock, Filter,                                 // the hierarchy: locked / not, filter by type
+        Trigger                                               // an area that notices who walks in
     };
 
     namespace EditorIcons

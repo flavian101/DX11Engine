@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "GameSystems.h"
+#include "game/Triggers.h"
 #include "scene/Scene.h"
 #include "physics/ScenePhysics.h"
 #include <algorithm>
@@ -27,10 +28,18 @@ namespace DXEngine
                         TransformComponent& t = view.get<TransformComponent>(id);
                         MoverRuntime& rt = m.runtime;
                         if (!rt.started) { rt.started = true; rt.origin = t.position; rt.time = 0.0f; }
-                        rt.time += (std::max)(dt, 0.0f);
+                        const float seconds = (std::max)(dt, 0.0f);
 
                         float f = 1.0f;
-                        if (m.duration > 1e-4f)
+                        if (m.trigger)
+                        {
+                            // goes for somebody in the Trigger, and turns back from wherever it is
+                            if (Triggers::Occupied(scene, m.trigger)) { rt.out = true; rt.alone = 0.0f; }
+                            else if (rt.out && m.pingPong && (rt.alone += seconds) >= m.stay) rt.out = false;
+                            rt.time = std::clamp(rt.time + (rt.out ? seconds : -seconds), 0.0f, (std::max)(m.duration, 0.0f));
+                            f = m.duration > 1e-4f ? rt.time / m.duration : rt.out ? 1.0f : 0.0f;
+                        }
+                        else if (rt.time += seconds; m.duration > 1e-4f)
                         {
                             const float legs = rt.time / m.duration;
                             if (m.pingPong)
@@ -97,6 +106,17 @@ namespace DXEngine
 
             private:
                 std::shared_ptr<ScenePhysics> m_Physics;
+            };
+
+            class TriggerSystem final : public IGameSystem
+            {
+            public:
+                void OnStart(Scene& scene) override { m_Watch.Reset(scene); }
+                void OnUpdate(Scene& scene, float) override { m_Watch.Update(scene); }
+                void OnStop(Scene& scene) override { m_Watch.Reset(scene); }
+
+            private:
+                TriggerWatch m_Watch;
             };
 
             class SpringArmSystem final : public IGameSystem
@@ -242,6 +262,7 @@ namespace DXEngine
         }
 
         std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<PhysicsSystem>(std::move(physics)); }
+        std::unique_ptr<IGameSystem> MakeTriggerSystem() { return std::make_unique<TriggerSystem>(); }
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<SpringArmSystem>(std::move(physics)); }
 
         void StepCharacter(Scene& scene, ScenePhysics& physics, Entity character, const PlayerInput& in, float dt)
@@ -316,6 +337,7 @@ namespace DXEngine
             runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
             runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
+            runtime.Add(MakeTriggerSystem());                      // last: a game's own systems, added after these, see who entered in this frame
         }
     }
 }

@@ -1,7 +1,7 @@
 # Collision and physics: the plan
 
-Status: phases 1 to 3 are built (see [Phase 1](#phase-1-as-built), [Phase 2](#phase-2-as-built) and [Phase 3 as built](#phase-3-as-built)).
-Phases 4 and 5 are still a plan.
+Status: phases 1 to 4 are built (see [Phase 1](#phase-1-as-built), [Phase 2](#phase-2-as-built), [Phase 3](#phase-3-as-built) and
+[Phase 4 as built](#phase-4-as-built)). Phase 5 is still a plan.
 
 ## What it is for
 
@@ -116,6 +116,7 @@ Each is finished, tested and committed before the next one starts.
    **Done.**
 4. **Triggers.** The component, "entered" and "left" for game systems, and a first use: a door (Mover) that opens when someone comes near.
    *Done when:* switching scenes can be built on it, which is the next feature after this plan.
+   **Done.**
 5. **Falling and pushing.** Rigid body, the player pushes things, lifts carry them, and **Drop to rest** in the editor: let the selected things
    fall, then keep where they end up, as one undo step. Useful for a pile of stones.
    *Done when:* a stack of ten boxes stands still for a minute, and a stone pile settles without shaking.
@@ -161,7 +162,6 @@ Measured in Release: a 1025 x 1025 terrain and 500 rocks take about 30 ms at Pla
   and a piece that a Mover or a Rotator turns gets its own. Animated models get a capsule round them, because their triangles stay as they were
   modelled while the picture moves.
 - **A shape is forgotten** when its mesh is gone or was changed.
-- Triggers (yellow) come with phase 4.
 
 Measured in Release: Play with a model of 405 600 triangles in 24 pieces takes 377 ms the first time and 0.4 ms the second. Showing 1000 Colliders
 costs 0.9 ms a frame on the processor; not showing them costs nothing.
@@ -186,6 +186,29 @@ costs 0.9 ms a frame on the processor; not showing them costs nothing.
 
 Measured in Release: in `samples/Forest` a frame of physics takes 0.008 ms, 0.003 ms more than with trees that are not solid. Walking through 24 000 trees with
 about 390 of them solid at a time takes 0.007 ms a frame on average and 0.5 ms at most.
+
+## Phase 4 as built
+
+| File | What it does |
+|---|---|
+| `physics/TriggerComponent.h` | A box, sphere or capsule, and who is `inside`, who `entered` and who `left` in this frame |
+| `game/Triggers` | Finds that out once a frame, after the characters have moved |
+| `MoverComponent::trigger`, `stay` | The Trigger a Mover waits for, and how long it stays at the end after the last one left |
+
+- **A game reads it in its own system**: `for (entt::entity who : trigger.runtime.entered)`. Systems added after the built-in ones see somebody enter in
+  the same frame, and each entering and leaving is seen in exactly one.
+- **It notices characters.** Things that fall and roll come with the Rigid body (phase 5). A character does not set off a Trigger that hangs on itself.
+- **Quick ones are not missed**: the way since the last frame is looked at too. More than 5 m in one frame counts as put elsewhere, not walked.
+- **Somebody who is removed from the scene has left.** Somebody who starts inside has entered.
+- **It starts no physics.** A character's capsule is held against the shapes near it, without a physics world.
+- **A door is a Mover that waits.** *Goes back* on: it shuts again when nobody is there. Off: it opens once. If somebody comes while it is shutting,
+  it turns round where it is. Several Movers can wait for one Trigger (two halves of a gate).
+- **In the Inspector** a Mover has *Waits for* (a list, or a Trigger dropped from the Hierarchy) and *Move when somebody comes near*, which puts a
+  Trigger round the object, beside it and not under it: it must not move along with the door.
+- **Copies.** Duplicate a door together with its Trigger and the copy waits for the copied one. Linked copies each keep their own.
+- **View > Collision** draws a Trigger yellow, and orange while somebody is in it. A selected Mover shows the one it waits for.
+
+Measured in Release: 1000 Triggers and one character take 0.10 ms a frame.
 
 ## Building Jolt
 
@@ -222,7 +245,7 @@ Build Game puts Jolt's license text beside the game.
 ## Tests
 
 `physics_world_tests` (no window or graphics card): falling, resting, rays, shapes at odd sizes, terrain against our own heights, holes exactly one
-square wide. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
+square wide. `trigger_tests`: entering and leaving, quick characters, and a door that opens, waits and shuts. `character_physics_tests`: walls, slopes, steps of 0.3 and 0.6 m, ceilings, lifts. `scene_serializer_tests` and `linked_copies_tests`
 for the new components. `editor_ui_tests` for the Inspector and the menus. `sample_project_tests`: the forest's trees are solid.
 
 ## Left out on purpose

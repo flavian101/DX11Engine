@@ -146,6 +146,8 @@ namespace DXEngine
             ctx.revealSelection = true;
         }
 
+        if (IconItem(Icon::Trigger, pal.kindTrigger, "Trigger (notices who walks in)")) place(SceneEditing::CreateTrigger(scene, parent));
+
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));
         if (IconItem(Icon::Particles, pal.kindParticles, "Smoke"))           place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Smoke, parent));

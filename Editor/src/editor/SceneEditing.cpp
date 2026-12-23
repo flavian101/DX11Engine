@@ -5,6 +5,9 @@
 #include "assets/AssetNames.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
+#include "game/Triggers.h"
+#include "physics/ColliderShapes.h"
+#include "physics/TriggerComponent.h"
 #include "scene/scatter/ScatterSurfaces.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
@@ -68,15 +71,28 @@ namespace DXEngine
             return entity.IsValid() && entity.GetScene() == &scene && SubtreeAllows(scene, entity);
         }
 
+        namespace
+        {
+            // 'all' gets each original and its copy
+            Entity DuplicateOne(Scene& scene, Entity entity, std::vector<std::pair<Entity, Entity>>& all)
+            {
+                if (!CanDuplicate(scene, entity)) return Entity();
+                std::vector<std::pair<Entity, Entity>> pairs;
+                Entity copy = CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name), pairs);
+                ScatterSurfaces::Copied(scene, pairs);
+                // right after the original among its siblings (it was made last)
+                const Entity next = scene.GetParent(entity).IsValid() ? scene.NextSibling(entity) : scene.NextRoot(entity);
+                if (next != copy) scene.MoveSibling(copy, next);
+                all.insert(all.end(), pairs.begin(), pairs.end());
+                return copy;
+            }
+        }
+
         Entity Duplicate(Scene& scene, Entity entity)
         {
-            if (!CanDuplicate(scene, entity)) return Entity();
-            std::vector<std::pair<Entity, Entity>> pairs;           // each original and its copy
-            Entity copy = CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name), pairs);
-            ScatterSurfaces::Copied(scene, pairs);
-            // right after the original among its siblings (it was made last)
-            const Entity next = scene.GetParent(entity).IsValid() ? scene.NextSibling(entity) : scene.NextRoot(entity);
-            if (next != copy) scene.MoveSibling(copy, next);
+            std::vector<std::pair<Entity, Entity>> pairs;
+            const Entity copy = DuplicateOne(scene, entity, pairs);
+            Triggers::Copied(scene, pairs);
             return copy;
         }
 
@@ -154,11 +170,13 @@ namespace DXEngine
         std::vector<Entity> DuplicateEntities(Scene& scene, const std::vector<Entity>& entities)
         {
             std::vector<Entity> copies;
+            std::vector<std::pair<Entity, Entity>> pairs;               // of all of them: a door may wait for a Trigger that is copied beside it
             for (Entity e : Roots(scene, entities))
             {
-                Entity copy = Duplicate(scene, e);
+                Entity copy = DuplicateOne(scene, e, pairs);
                 if (copy.IsValid()) copies.push_back(copy);
             }
+            Triggers::Copied(scene, pairs);
             return copies;
         }
 
@@ -191,22 +209,35 @@ namespace DXEngine
             return false;
         }
 
+        namespace
+        {
+            Entity DuplicateOneLinked(Scene& scene, Entity entity, std::vector<std::pair<Entity, Entity>>& pairs)
+            {
+                if (!CanDuplicateLinked(scene, entity)) return Entity();
+                Entity copy = DuplicateOne(scene, entity, pairs);
+                if (copy.IsValid()) LinkSubtrees(scene, entity, copy);
+                return copy;
+            }
+        }
+
         Entity DuplicateLinked(Scene& scene, Entity entity)
         {
-            if (!CanDuplicateLinked(scene, entity)) return Entity();
-            Entity copy = Duplicate(scene, entity);
-            if (copy.IsValid()) LinkSubtrees(scene, entity, copy);
+            std::vector<std::pair<Entity, Entity>> pairs;
+            const Entity copy = DuplicateOneLinked(scene, entity, pairs);
+            Triggers::Copied(scene, pairs);
             return copy;
         }
 
         std::vector<Entity> DuplicateLinkedEntities(Scene& scene, const std::vector<Entity>& entities)
         {
             std::vector<Entity> copies;
+            std::vector<std::pair<Entity, Entity>> pairs;
             for (Entity e : Roots(scene, entities))
             {
-                Entity copy = DuplicateLinked(scene, e);
+                Entity copy = DuplicateOneLinked(scene, e, pairs);
                 if (copy.IsValid()) copies.push_back(copy);
             }
+            Triggers::Copied(scene, pairs);
             return copies;
         }
 
@@ -531,6 +562,35 @@ namespace DXEngine
             s.AddItem(ScatterComponent::ItemOf("rock"));
             Entity e = CreateEmpty(scene, "Scatter", parent);
             e.Add<ScatterComponent>(std::move(s));
+            return e;
+        }
+
+        Entity CreateTrigger(Scene& scene, Entity parent)
+        {
+            Entity e = CreateEmpty(scene, "Trigger", parent);
+            e.Add<TriggerComponent>();
+            return e;
+        }
+
+        Entity CreateTriggerFor(Scene& scene, Entity mover)
+        {
+            if (!mover.IsValid() || mover.GetScene() != &scene) return Entity();
+            constexpr float kNear = 1.5f;                               // metres
+            TransformSystem::Update(scene);
+            const TransformComponent t = mover.Get<TransformComponent>();
+            ColliderComponent round;                                    // the object, in its own space
+            round.shape = ColliderShape::Box;
+            if (!ColliderShapes::Fit(scene, mover, round)) { round.offset = { 0.0f, 0.0f, 0.0f }; round.size = { 0.0f, 0.0f, 0.0f }; }
+
+            Entity e = CreateEmpty(scene, mover.Get<NameComponent>().name + " Trigger", scene.GetParent(mover));
+            TransformComponent& at = e.Get<TransformComponent>();
+            at.position = t.position;
+            at.rotation = t.rotation;
+            at.MarkDirty();
+            TriggerComponent trigger;
+            trigger.offset = { round.offset.x * t.scale.x, round.offset.y * t.scale.y, round.offset.z * t.scale.z };
+            trigger.size = { std::fabs(round.size.x * t.scale.x) + 2.0f * kNear, std::max(std::fabs(round.size.y * t.scale.y), 2.0f), std::fabs(round.size.z * t.scale.z) + 2.0f * kNear };
+            e.Add<TriggerComponent>(std::move(trigger));
             return e;
         }
 

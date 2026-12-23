@@ -5,6 +5,7 @@
 //
 //   green   stands still
 //   blue    moves: a character, or something a Mover or a Rotator carries
+//   yellow  a Trigger: not solid, it notices who walks in; orange while somebody is in it. A selected Mover shows the one it waits for
 //
 // The lines are the shape things really bump into (ShapeCache), made on workers: a heavy model's appear a moment later. A terrain is not
 // drawn: it is solid exactly as it looks. Of what a Scatter places only the solid things near the camera are shown.

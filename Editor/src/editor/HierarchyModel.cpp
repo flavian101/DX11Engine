@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "HierarchyModel.h"
+#include "physics/TriggerComponent.h"
 #include "scene/EditorFlags.h"
 #include <algorithm>
 #include <cctype>
@@ -19,7 +20,7 @@ namespace DXEngine
     // ---------------------------------------------------------------- the search box
     const std::vector<const char*>& HierarchyTypes()
     {
-        static const std::vector<const char*> types = { "mesh", "light", "camera", "terrain", "water", "particles", "animator", "player", "empty", "sky" };
+        static const std::vector<const char*> types = { "mesh", "light", "camera", "terrain", "water", "particles", "animator", "player", "trigger", "empty", "sky" };
         return types;
     }
 
@@ -33,12 +34,13 @@ namespace DXEngine
         if (type == "particles" || type == "emitter" || type == "fx") return e.Has<ParticleEmitterComponent>();
         if (type == "animator" || type == "animated")  return e.Has<AnimatorComponent>();
         if (type == "player" || type == "character")   return e.Has<CharacterControllerComponent>();
+        if (type == "trigger" || type == "triggers")   return e.Has<TriggerComponent>();
         if (type == "sky")                             return e.Has<SkyboxComponent>();
         if (type == "mesh" || type == "meshes" || type == "model")
             return e.Has<MeshRendererComponent>() && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>();
         if (type == "empty")
             return !e.Has<MeshRendererComponent>() && !e.Has<LightComponent>() && !e.Has<CameraComponent>() && !e.Has<ParticleEmitterComponent>()
-                && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>();
+                && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>() && !e.Has<TriggerComponent>();
         return false;
     }
 

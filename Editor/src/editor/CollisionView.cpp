@@ -4,6 +4,7 @@
 #include "physics/ColliderShapes.h"
 #include "physics/ScatterSolids.h"
 #include "physics/ShapeCache.h"
+#include "physics/TriggerComponent.h"
 #include "scene/Components.h"
 #include "scene/EditorFlags.h"
 #include "scene/foliage/FoliageModels.h"
@@ -81,6 +82,27 @@ namespace DXEngine
             if (half > 0.0f) Put(lines, Sides(), XMMatrixScaling(radius, half, radius) * at(0.0f), colour);
         }
 
+        XMMATRIX StandsAt(const ColliderShapes::Pose& pose)
+        {
+            return XMMatrixRotationQuaternion(XMLoadFloat4(&pose.rotation)) * XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
+        }
+
+        // A box, a sphere or a capsule; false for any other shape
+        bool PutSized(std::vector<DrawnLines>& lines, const ColliderComponent& collider, const ColliderShapes::Pose& pose, const XMFLOAT4& colour)
+        {
+            const XMMATRIX stands = StandsAt(pose);
+            const ColliderShapes::Sized s = ColliderShapes::SizedOf(collider, pose.toBody);
+            switch (collider.shape)
+            {
+            case ColliderShape::Box:
+                Put(lines, Cube(), XMMatrixScaling(s.halfSize.x, s.halfSize.y, s.halfSize.z) * XMMatrixTranslation(s.centre.x, s.centre.y, s.centre.z) * stands, colour);
+                return true;
+            case ColliderShape::Sphere:  PutCapsule(lines, s.centre, s.radius, 0.0f, stands, colour); return true;
+            case ColliderShape::Capsule: PutCapsule(lines, s.centre, s.radius, s.height, stands, colour); return true;
+            default: return false;
+            }
+        }
+
         // It or something it hangs on moves by itself; 'character': it is (part of) one, which is its capsule and nothing else
         bool Moves(Scene& scene, Entity e, bool& character)
         {
@@ -132,8 +154,7 @@ namespace DXEngine
                                 XMStoreFloat4x4(&stands, world);
                                 if (!ColliderShapes::PoseOf(stands, pose)) continue;
                                 const ScatterSolids::Post post = ScatterSolids::PostOf(shape.trunk, { pose.toBody._11, pose.toBody._22, pose.toBody._33 });
-                                PutCapsule(lines, post.centre, post.radius, post.height,
-                                           XMMatrixRotationQuaternion(XMLoadFloat4(&pose.rotation)) * XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z), colour);
+                                PutCapsule(lines, post.centre, post.radius, post.height, StandsAt(pose), colour);
                             }
                         }
                 }
@@ -149,6 +170,13 @@ namespace DXEngine
         if (!playing)
             for (const uint32_t id : EditorFlags::HiddenEntities(scene)) hidden.insert(id);
 
+        const auto showTrigger = [&](Entity e)
+        {
+            const TriggerComponent* trigger = e.IsValid() && e.Has<TransformComponent>() ? e.TryGet<TriggerComponent>() : nullptr;
+            ColliderShapes::Pose pose;
+            if (!trigger || hidden.contains(static_cast<uint32_t>(e.Id())) || !ColliderShapes::PoseOf(e.Get<TransformComponent>().world, pose)) return;
+            PutSized(lines, trigger->AsCollider(), pose, trigger->runtime.inside.empty() ? XMFLOAT4{ 1.0f, 0.86f, 0.25f, 0.95f } : XMFLOAT4{ 1.0f, 0.50f, 0.15f, 1.0f });
+        };
         const auto show = [&](Entity e)
         {
             if (hidden.contains(static_cast<uint32_t>(e.Id()))) return;
@@ -166,19 +194,9 @@ namespace DXEngine
             if (!collider || e.Has<TerrainComponent>() || !ColliderShapes::PoseOf(t.world, pose)) return;
             const XMFLOAT4& colour = Moves(scene, e, character) ? moving : still;
             if (character) return;
-            const XMMATRIX stands = XMMatrixRotationQuaternion(XMLoadFloat4(&pose.rotation)) * XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z);
-            const ColliderShapes::Sized s = ColliderShapes::SizedOf(*collider, pose.toBody);
-            switch (collider->shape)
-            {
-            case ColliderShape::Box:
-                Put(lines, Cube(), XMMatrixScaling(s.halfSize.x, s.halfSize.y, s.halfSize.z) * XMMatrixTranslation(s.centre.x, s.centre.y, s.centre.z) * stands, colour);
-                break;
-            case ColliderShape::Sphere:  PutCapsule(lines, s.centre, s.radius, 0.0f, stands, colour); break;
-            case ColliderShape::Capsule: PutCapsule(lines, s.centre, s.radius, s.height, stands, colour); break;
-            default:
-                if (const ShapeCache::Lines made = ShapeCache::Get().LinesOf(ColliderShapes::PlanFor(scene, e, *collider, pose)); made && !made->empty())
-                    Put(lines, made, stands, colour);
-            }
+            if (PutSized(lines, *collider, pose, colour)) return;
+            if (const ShapeCache::Lines made = ShapeCache::Get().LinesOf(ColliderShapes::PlanFor(scene, e, *collider, pose)); made && !made->empty())
+                Put(lines, made, StandsAt(pose), colour);
         };
 
         size_t room = kMostScattered;
@@ -192,6 +210,9 @@ namespace DXEngine
             for (const Entity& e : selection.All())
             {
                 if (e.Has<TransformComponent>()) show(e);
+                showTrigger(e);
+                if (const MoverComponent* mover = e.TryGet<MoverComponent>(); mover && mover->trigger)
+                    if (Entity trigger = scene.FindByUuid(mover->trigger); trigger.IsValid() && !selection.Is(trigger)) showTrigger(trigger);
                 scattered(e);
             }
             return lines;
@@ -199,6 +220,7 @@ namespace DXEngine
         entt::registry& registry = scene.Registry();
         for (const entt::entity id : registry.view<ColliderComponent, TransformComponent>()) show(scene.Wrap(id));
         for (const entt::entity id : registry.view<CharacterControllerComponent, TransformComponent>(entt::exclude<ColliderComponent>)) show(scene.Wrap(id));
+        for (const entt::entity id : registry.view<TriggerComponent, TransformComponent>()) showTrigger(scene.Wrap(id));
         for (const entt::entity id : registry.view<ScatterComponent>()) scattered(scene.Wrap(id));
         return lines;
     }

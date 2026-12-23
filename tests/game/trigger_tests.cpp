@@ -1,0 +1,289 @@
+// Areas that notice who enters and leaves (physics/TriggerComponent, game/Triggers), and a Mover that waits for one: a door that opens when
+// somebody comes near, stays, and shuts again. No GPU, no window.
+#include "game/GameSystems.h"
+#include "game/Triggers.h"
+#include "physics/ScenePhysics.h"
+#include "physics/TriggerComponent.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
+#include "scene/Components.h"
+#include "scene/Scene.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+using namespace DXEngine;
+using namespace DirectX;
+
+static int g_failed = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAILED line %d: %s\n", __LINE__, #c); ++g_failed; } } while (0)
+static bool Near(float a, float b, float e = 1e-3f) { return std::fabs(a - b) <= e; }
+
+static Entity Somebody(Scene& scene, const XMFLOAT3& at, const char* name = "somebody")
+{
+    Entity e = scene.CreateEntity(name);
+    e.Add<CharacterControllerComponent>();
+    e.Get<TransformComponent>().position = at;
+    return e;
+}
+
+static Entity Area(Scene& scene, const XMFLOAT3& at, ColliderShape shape = ColliderShape::Box, Entity parent = {})
+{
+    Entity e = parent.IsValid() ? scene.CreateEntity("area", parent) : scene.CreateEntity("area");
+    e.Get<TransformComponent>().position = at;
+    e.Add<TriggerComponent>().shape = shape;
+    return e;
+}
+
+static const TriggerRuntime& Of(Entity area) { return area.Get<TriggerComponent>().runtime; }
+
+static void TestWhereItReaches()
+{
+    Scene scene;
+    Entity who = Somebody(scene, { 0, 0, 0 });                 // 0.3 m round, 1.8 m high
+    Entity area = Area(scene, { 0, 0, 0 });
+    TriggerWatch watch;
+    const auto in = [&](const XMFLOAT3& feet)
+    {
+        watch.Reset(scene);
+        who.Get<TransformComponent>().position = feet;
+        watch.Update(scene);
+        return !Of(area).inside.empty();
+    };
+    TriggerComponent& t = area.Get<TriggerComponent>();
+    TransformComponent& at = area.Get<TransformComponent>();
+    // a box of 2 m that stands on the entity
+    CHECK(in({ 0, 0, 0 }) && in({ 1.28f, 0, 0 }) && !in({ 1.33f, 0, 0 }) && in({ 0, 1.98f, 0 }) && !in({ 0, 2.03f, 0 }) && in({ 0, -1.78f, 0 }) && !in({ 0, -1.83f, 0 }));
+    // larger, turned, elsewhere, under a parent
+    at.scale = { 3, 1, 1 };
+    CHECK(in({ 3.28f, 0, 0 }) && !in({ 0, 0, 1.33f }));
+    at.SetEulerDegrees(0, 90, 0);
+    CHECK(in({ 0, 0, 3.28f }) && !in({ 1.33f, 0, 0 }));
+    Entity parent = scene.CreateEntity("parent");
+    parent.Get<TransformComponent>().position = { 100, 5, 0 };
+    scene.SetParent(area, parent);
+    CHECK(in({ 100, 5, 3.28f }) && !in({ 0, 0, 0 }));
+    scene.SetParent(area, Entity());
+    at.scale = { 1, 1, 1 }; at.SetEulerDegrees(0, 0, 0);
+
+    t.shape = ColliderShape::Sphere; t.offset = { 0, 0, 0 }; t.radius = 4.0f;
+    CHECK(in({ 0, 0, 0 }) && in({ 0, 3.9f, 0 }) && in({ 4.2f, -0.9f, 0 }) && !in({ 4.35f, -0.9f, 0 }) && !in({ 3.6f, 2.8f, 0 }));      // round, not a box
+    t.shape = ColliderShape::Capsule; t.radius = 1.0f; t.height = 6.0f;
+    CHECK(in({ 0, 2.9f, 0 }) && !in({ 0, 3.1f, 0 }) && in({ 1.25f, 0, 0 }) && !in({ 1.35f, 0, 0 }));
+    // a small one inside a large body, and one without a size
+    t.shape = ColliderShape::Box; t.offset = { 0, 0.9f, 0 }; t.size = { 0.05f, 0.05f, 0.05f };
+    CHECK(in({ 0, 0, 0 }) && in({ 0.3f, 0, 0 }) && !in({ 0.4f, 0, 0 }));
+    at.scale = { 0, 1, 1 };
+    CHECK(!in({ 0, 0, 0 }));
+}
+
+static void TestEnteredAndLeft()
+{
+    Scene scene;
+    Entity area = Area(scene, { 0, 0, 0 }), one = Somebody(scene, { -5, 0, 0 }), two = Somebody(scene, { 0.5f, 0, 0 }, "two");
+    TriggerWatch watch;
+    watch.Reset(scene);
+    const auto frame = [&](float x) { one.Get<TransformComponent>().position.x = x; watch.Update(scene); };
+    const auto only = [](const std::vector<entt::entity>& list, Entity e) { return list.size() == 1 && list[0] == e.Id(); };
+
+    frame(-5.0f);                                              // somebody who starts in it enters it
+    CHECK(only(Of(area).inside, two) && only(Of(area).entered, two) && Of(area).left.empty());
+    frame(-4.9f);
+    CHECK(only(Of(area).inside, two) && Of(area).entered.empty() && Of(area).left.empty());
+    int entered = 0, left = 0;
+    for (float x = -4.9f; x < 5.0f; x += 0.1f) { frame(x); entered += only(Of(area).entered, one); left += only(Of(area).left, one); if (x > -1.0f && x < 1.0f) CHECK(Of(area).inside.size() == 2); }
+    CHECK(entered == 1 && left == 1 && only(Of(area).inside, two));
+
+    // the ways of not being there any more
+    frame(0.0f);
+    CHECK(only(Of(area).entered, one));
+    const entt::entity gone = one.Id();
+    scene.DestroyEntity(one);
+    watch.Update(scene);
+    CHECK(Of(area).left == std::vector<entt::entity>{ gone } && only(Of(area).inside, two));
+    two.Remove<CharacterControllerComponent>();
+    watch.Update(scene);
+    CHECK(only(Of(area).left, two) && Of(area).inside.empty());
+    watch.Update(scene);
+    CHECK(Of(area).left.empty());
+
+    // the game ends: nothing is left standing in it
+    two.Add<CharacterControllerComponent>();
+    watch.Update(scene);
+    CHECK(!Of(area).inside.empty());
+    const TriggerComponent copy = area.Get<TriggerComponent>();
+    CHECK(copy.runtime.inside.empty());
+    watch.Reset(scene);
+    CHECK(Of(area).inside.empty() && Of(area).entered.empty());
+}
+
+static void TestQuickAndCarried()
+{
+    Scene scene;
+    Entity gate = Area(scene, { 0, 0, 0 });
+    gate.Get<TriggerComponent>().size = { 0.05f, 3, 3 };         // thinner than one goes in a frame
+    Entity who = Somebody(scene, { -1.2f, 0, 0 });
+    Entity carried = Area(scene, { 0, 0, 0 }, ColliderShape::Sphere, who);      // an area it has round itself
+    TriggerWatch watch;
+    watch.Reset(scene);
+    watch.Update(scene);
+    who.Get<TransformComponent>().position.x = 1.2f;
+    watch.Update(scene);
+    CHECK(Of(gate).inside.empty() && Of(gate).entered.size() == 1 && Of(gate).left.size() == 1);
+    watch.Update(scene);
+    CHECK(Of(gate).entered.empty() && Of(gate).left.empty());
+    who.Get<TransformComponent>().position.x = -30.0f;           // put elsewhere: it was not in between
+    watch.Update(scene);
+    CHECK(Of(gate).entered.empty());
+    CHECK(Of(carried).inside.empty());
+    Entity other = Somebody(scene, { -30.5f, 0, 0 }, "other");
+    watch.Update(scene);
+    CHECK(Of(carried).inside.size() == 1 && Of(carried).inside[0] == other.Id());
+}
+
+static void TestAMoverThatWaits()
+{
+    Scene scene;
+    Entity area = Area(scene, { 0, 0, 0 }), who = Somebody(scene, { 10, 0, 0 });
+    const auto door = [&](bool back, float metres)
+    {
+        Entity e = scene.CreateEntity("door");
+        MoverComponent m;
+        m.offset = { metres, 0, 0 }; m.duration = 1.0f; m.smooth = false; m.pingPong = back; m.trigger = scene.GetUuid(area); m.stay = 0.5f;
+        e.Add<MoverComponent>(m);
+        return e;
+    };
+    Entity left = door(true, -1.0f), right = door(true, 1.0f), once = door(false, 1.0f), lost = door(true, 1.0f);
+    lost.Get<MoverComponent>().trigger = Uuid::Generate();
+    GameRuntime game;
+    game.Add(GameSystems::MakeMoverSystem());
+    game.Add(GameSystems::MakeTriggerSystem());
+    CHECK(game.Start(scene));
+    const auto run = [&](float seconds) { for (int i = 0; i < static_cast<int>(std::lround(seconds * 20.0f)); ++i) game.Update(scene, 0.05f); };
+    const auto x = [](Entity e) { return e.Get<TransformComponent>().position.x; };
+    run(2.0f);
+    CHECK(x(left) == 0.0f && x(right) == 0.0f && x(once) == 0.0f);
+    who.Get<TransformComponent>().position.x = 0.0f;
+    run(0.55f);                                                  // (seen at the end of the first frame)
+    CHECK(Near(x(right), 0.5f) && Near(x(left), -0.5f) && Near(x(once), 0.5f));
+    run(3.0f);                                                   // there, and waiting, for as long as somebody is
+    CHECK(Near(x(right), 1.0f) && Near(x(left), -1.0f));
+    who.Get<TransformComponent>().position.x = 10.0f;
+    run(0.45f);
+    CHECK(Near(x(right), 1.0f));                                 // stays half a second
+    run(0.55f);
+    const float half = x(right);
+    CHECK(half > 0.4f && half < 0.6f);
+    who.Get<TransformComponent>().position.x = 0.0f;             // back again: it turns round where it is, without a jump
+    float before = half;
+    for (int i = 0; i < 4; ++i) { run(0.05f); CHECK(std::fabs(x(right) - before) < 0.051f); before = x(right); }
+    CHECK(before > half);
+    who.Get<TransformComponent>().position.x = 10.0f;
+    run(4.0f);
+    CHECK(x(right) == 0.0f && x(left) == 0.0f && Near(x(once), 1.0f) && x(lost) == 0.0f);
+
+    // at once
+    right.Get<MoverComponent>().duration = 0.0f;
+    who.Get<TransformComponent>().position.x = 0.0f;
+    run(0.1f);
+    CHECK(x(right) == 1.0f);
+    game.Stop(scene);
+    CHECK(Of(area).inside.empty());
+}
+
+// The whole of it: a wall with a door in it, and somebody who walks at it with the keys.
+static void TestThroughTheDoor()
+{
+    for (const bool opens : { false, true })
+    {
+        Scene scene;
+        const auto cube = std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 1.0f)), nullptr);
+        const auto block = [&](const char* name, const XMFLOAT3& at, const XMFLOAT3& size)
+        {
+            Entity e = scene.CreateEntity(name);
+            e.Get<TransformComponent>().position = at;
+            e.Get<TransformComponent>().scale = size;
+            e.Add<MeshRendererComponent>().mesh = cube;
+            e.Add<ColliderComponent>();
+            return e;
+        };
+        block("floor", { 0, -0.5f, 0 }, { 40, 1, 40 });
+        block("wall", { -5.6f, 1.5f, 0 }, { 10, 3, 0.4f });
+        block("wall", { 5.6f, 1.5f, 0 }, { 10, 3, 0.4f });
+        Entity door = block("door", { 0, 1.5f, 0 }, { 1.2f, 3, 0.2f });
+        Entity area = Area(scene, { 0, 0, 0 });
+        area.Get<TriggerComponent>().size = { 2, 2, 5 };
+        MoverComponent slide;
+        slide.offset = { 0, 3.2f, 0 }; slide.duration = 0.5f;
+        slide.trigger = opens ? scene.GetUuid(area) : Uuid::Generate();
+        door.Add<MoverComponent>(slide);
+        Entity who = Somebody(scene, { 0, 0, -6 });
+
+        GameRuntime game;
+        PlayerInput keys;
+        keys.moveZ = 1.0f;
+        GameSystems::RegisterBuiltIn(game, [&] { return keys; });
+        int entered = 0, left = 0;
+        struct Counter final : IGameSystem                       // a game's own system, after the built-in ones
+        {
+            Entity area; int& entered; int& left;
+            Counter(Entity a, int& e, int& l) : area(a), entered(e), left(l) {}
+            void OnUpdate(Scene&, float) override { entered += static_cast<int>(Of(area).entered.size()); left += static_cast<int>(Of(area).left.size()); }
+        };
+        game.Add(std::make_unique<Counter>(area, entered, left));
+        CHECK(game.Start(scene));
+        float opened = 0.0f;
+        for (int i = 0; i < 240; ++i) { CHECK(game.Update(scene, 1.0f / 60.0f)); opened = std::max(opened, door.Get<TransformComponent>().position.y); }     // four seconds
+        const float z = who.Get<TransformComponent>().position.z;
+        CHECK(opens ? z > 5.0f && opened > 4.6f : z < -0.3f && z > -0.6f && opened == 1.5f);
+        CHECK(entered == 1 && left == (opens ? 1 : 0));
+        for (int i = 0; i < 120; ++i) game.Update(scene, 1.0f / 60.0f);
+        CHECK(Near(door.Get<TransformComponent>().position.y, 1.5f));               // shut again behind them
+        game.Stop(scene);
+    }
+}
+
+static void TestManyCostLittle()
+{
+    Scene scene;
+    for (int i = 0; i < 1000; ++i) Area(scene, { static_cast<float>(i % 40) * 5.0f, 0, static_cast<float>(i / 40) * 5.0f });
+    Entity who = Somebody(scene, { 0, 0, 0 });
+    TriggerWatch watch;
+    watch.Reset(scene);
+    CHECK(!ScenePhysics::Needed(scene) || who.Has<CharacterControllerComponent>());
+    int entered = 0;
+    const auto start = std::chrono::steady_clock::now();
+    constexpr int kFrames = 2000;
+    for (int i = 0; i < kFrames; ++i)
+    {
+        who.Get<TransformComponent>().position.x = i * 0.1f;
+        watch.Update(scene);
+        for (auto [id, t] : scene.Registry().view<TriggerComponent>().each()) entered += static_cast<int>(t.runtime.entered.size());
+    }
+    CHECK(entered == 40);
+    std::printf("  1000 areas, one character: %.3f ms a frame\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / kFrames);
+    // an area alone asks for no physics
+    who.Remove<CharacterControllerComponent>();
+    CHECK(!ScenePhysics::Needed(scene));
+}
+
+int main()
+{
+    struct Test { const char* name; void (*fn)(); };
+    const Test tests[] = {
+        { "how far an area reaches",          TestWhereItReaches },
+        { "entered and left, once each",      TestEnteredAndLeft },
+        { "a quick one, and one's own area",  TestQuickAndCarried },
+        { "a Mover that waits",               TestAMoverThatWaits },
+        { "through a door that opens",        TestThroughTheDoor },
+        { "many areas",                       TestManyCostLittle },
+    };
+    for (const Test& t : tests)
+    {
+        const int before = g_failed;
+        t.fn();
+        std::printf("%s  %s\n", g_failed == before ? "ok   " : "FAIL ", t.name);
+    }
+    std::printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
+    return g_failed ? 1 : 0;
+}

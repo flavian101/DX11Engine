@@ -19,6 +19,7 @@
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
 #include "physics/ColliderComponent.h"
+#include "physics/TriggerComponent.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
@@ -47,6 +48,8 @@ namespace DXEngine
 
         const EnumName<ColliderShape> kColliderShapes[] = { { ColliderShape::Automatic, "automatic" }, { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" },
             { ColliderShape::Capsule, "capsule" }, { ColliderShape::Hull, "hull" }, { ColliderShape::Triangles, "triangles" } };
+
+        const EnumName<ColliderShape> kTriggerShapes[] = { { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" }, { ColliderShape::Capsule, "capsule" } };
 
         const NumberField<ColliderComponent> kColliderFields[] = {
             { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
@@ -425,6 +428,16 @@ namespace DXEngine
             toScene.Registry().emplace_or_replace<T>(to, std::move(value));
         }
 
+        // which Trigger a Mover waits for is about where it is: each linked copy keeps its own
+        void ShareMover(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const MoverComponent* own = toScene.Registry().try_get<MoverComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid trigger = had ? own->trigger : Uuid();
+            ShareKeepingRuntime<MoverComponent>(fromScene, from, toScene, to);
+            if (had) toScene.Registry().get<MoverComponent>(to).trigger = trigger;
+        }
+
         // one primary camera: a linked copy keeps whether it is the one
         void ShareCamera(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
@@ -552,6 +565,7 @@ namespace DXEngine
             const MoverComponent& m = e.Get<MoverComponent>();
             Value mj = Value::MakeObject();
             mj.Set("offset", Floats(&m.offset.x, 3)).Set("duration", m.duration).Set("pingPong", m.pingPong).Set("smooth", m.smooth);
+            if (m.trigger) mj.Set("trigger", m.trigger.ToString()).Set("stay", m.stay);
             o.Set("mover", std::move(mj));
         }
 
@@ -564,6 +578,8 @@ namespace DXEngine
             ReadClamped(ctx, mj, "mover", "duration", m.duration, 0.0f, 3600.0f);
             m.pingPong = mj["pingPong"].AsBool(m.pingPong);
             m.smooth = mj["smooth"].AsBool(m.smooth);
+            if (mj.Has("trigger") && !Uuid::Parse(mj["trigger"].AsString(), m.trigger)) ctx.Warn(ctx.who + ": the trigger the mover waits for is not an id, it moves by itself");
+            ReadClamped(ctx, mj, "mover", "stay", m.stay, 0.0f, 3600.0f);
             e.Add<MoverComponent>(m);
         }
 
@@ -586,6 +602,27 @@ namespace DXEngine
             if (cj.Has("size") && !ReadFloats(cj["size"], &c.size.x, 3)) ctx.Warn(ctx.who + ": collider size is not 3 numbers, kept the default");
             for (const auto& field : kColliderFields) ReadClamped(ctx, cj, "collider", field.key, c.*field.field, field.lowest, field.highest);
             e.Add<ColliderComponent>(c);
+        }
+
+        void SaveTrigger(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const TriggerComponent& t = e.Get<TriggerComponent>();
+            Value tj = Value::MakeObject();
+            tj.Set("shape", NameOf(kTriggerShapes, t.shape)).Set("offset", Floats(&t.offset.x, 3)).Set("size", Floats(&t.size.x, 3)).Set("radius", t.radius).Set("height", t.height);
+            o.Set("trigger", std::move(tj));
+        }
+
+        void LoadTrigger(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["trigger"].IsObject()) return;
+            const Value& tj = j["trigger"];
+            TriggerComponent t;
+            if (tj.Has("shape") && !ParseEnum(kTriggerShapes, tj["shape"].AsString(), t.shape)) ctx.Warn(ctx.who + ": unknown trigger shape, used a box");
+            if (tj.Has("offset") && !ReadFloats(tj["offset"], &t.offset.x, 3)) ctx.Warn(ctx.who + ": trigger offset is not 3 numbers, kept the default");
+            if (tj.Has("size") && !ReadFloats(tj["size"], &t.size.x, 3)) ctx.Warn(ctx.who + ": trigger size is not 3 numbers, kept the default");
+            ReadClamped(ctx, tj, "trigger", "radius", t.radius, 0.0f, 10000.0f);
+            ReadClamped(ctx, tj, "trigger", "height", t.height, 0.0f, 10000.0f);
+            e.Add<TriggerComponent>(std::move(t));
         }
 
         // ---- tags
@@ -945,10 +982,13 @@ namespace DXEngine
         t->save = SaveRotator; t->load = LoadRotator;
 
         t = &registry.Register<MoverComponent>("Mover", "mover");
-        t->save = SaveMover; t->load = LoadMover; t->share = ShareKeepingRuntime<MoverComponent>;
+        t->save = SaveMover; t->load = LoadMover; t->share = ShareMover;
 
         t = &registry.Register<ColliderComponent>("Collider", "collider");
         t->save = SaveCollider; t->load = LoadCollider;
+
+        t = &registry.Register<TriggerComponent>("Trigger", "trigger");
+        t->save = SaveTrigger; t->load = LoadTrigger; t->share = ShareKeepingRuntime<TriggerComponent>;
 
         RegisterTag<SkyboxComponent>(registry, "Skybox", "skybox", NotDuplicated);     // there is one sky
         RegisterTag<SkinnedMeshComponent>(registry, "Skinned mesh", "skinned", None);

@@ -2,6 +2,9 @@
 #include "JoltCommon.h"
 #include "core/Log.h"
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
@@ -161,6 +164,21 @@ namespace DXEngine
             const JPH::Quat back = JPH::Quat::sRotation(JPH::Vec3::sAxisY(), -0.5f * JPH::JPH_PI);
             const JPH::Vec3 origin(corner.x + static_cast<float>(columns - 1) * spacingX, corner.y, corner.z);
             return std::make_shared<const PhysicsShape>(new JPH::RotatedTranslatedShape(origin, back, grid.Get()));
+        }
+
+        bool Touch(const PhysicsShape& a, const XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA, const PhysicsShape& b, const XMFLOAT3& positionB, const DirectX::XMFLOAT4& rotationB)
+        {
+            if (!Finite(positionA) || !Finite(positionB)) return false;
+            const auto stands = [](const PhysicsShape& s, const XMFLOAT3& position, const DirectX::XMFLOAT4& rotation)
+            {
+                return JPH::Mat44::sRotationTranslation(ToJolt(rotation), ToJolt(position)).PreTranslated(s.shape->GetCenterOfMass());
+            };
+            const JPH::Mat44 atA = stands(a, positionA, rotationA), atB = stands(b, positionB, rotationB);
+            const JPH::Vec3 one = JPH::Vec3::sOne();
+            if (!a.shape->GetWorldSpaceBounds(atA, one).Overlaps(b.shape->GetWorldSpaceBounds(atB, one))) return false;
+            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+            JPH::CollisionDispatch::sCollideShapeVsShape(a.shape, b.shape, one, one, atA, atB, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), JPH::CollideShapeSettings(), hit);
+            return hit.HadHit();
         }
 
         std::vector<XMFLOAT3> Lines(const PhysicsShape& shape)

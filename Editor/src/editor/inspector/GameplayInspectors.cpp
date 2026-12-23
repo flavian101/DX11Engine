@@ -1,7 +1,9 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/PropertyGrid.h"
+#include "editor/SceneEditing.h"
 #include "game/GameSystems.h"
+#include "physics/TriggerComponent.h"
 #include "scene/SceneFactory.h"
 
 #include "imgui.h"
@@ -161,15 +163,73 @@ namespace DXEngine
                 return true;
             }
 
-            void Draw(EditorContext&, Entity e) override
+            void Draw(EditorContext& ctx, Entity e) override
             {
                 MoverComponent& m = e.Get<MoverComponent>();
                 if (!PropertyGrid::Begin("mover")) return;
                 PropertyGrid::Vec3("Offset", m.offset, 0.05f, { 0.0f, 2.0f, 0.0f });
                 PropertyGrid::Float("Duration", m.duration, 0.05f, 0.0f, 3600.0f, "%.2f s", "Seconds for one way");
-                PropertyGrid::Checkbox("Back and forth", m.pingPong, "Off: it goes once and stays at the end");
+                if (ctx.scene) WaitsFor(ctx, m);
+                if (!m.trigger) PropertyGrid::Checkbox("Back and forth", m.pingPong, "Off: it goes once and stays at the end");
+                else
+                {
+                    PropertyGrid::Checkbox("Goes back", m.pingPong, "When nobody is in there any more. Off: it goes once and stays at the end.");
+                    if (m.pingPong) PropertyGrid::Float("Stays", m.stay, 0.05f, 0.0f, 3600.0f, "%.2f s", "How long it waits at the end, once the last one has left");
+                }
                 PropertyGrid::Checkbox("Ease", m.smooth, "Slows down at the ends");
                 PropertyGrid::End();
+
+                if (!ctx.scene) return;
+                if (!m.trigger)
+                {
+                    if (ImGui::SmallButton("Move when somebody comes near"))
+                    {
+                        m.trigger = ctx.scene->GetUuid(SceneEditing::CreateTriggerFor(*ctx.scene, e));
+                        ctx.MarkEdited();
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Trigger round it, and waits for that");
+                }
+                else if (!TriggerOf(*ctx.scene, m).IsValid())
+                    PropertyGrid::Note("There is no such Trigger any more: it stands still.");
+            }
+
+        private:
+            static Entity TriggerOf(Scene& scene, const MoverComponent& m)
+            {
+                Entity e = m.trigger ? scene.FindByUuid(m.trigger) : Entity();
+                return e.IsValid() && e.Has<TriggerComponent>() ? e : Entity();
+            }
+
+            // Which Trigger it waits for: chosen from the scene's, or dropped here from the Hierarchy
+            static void WaitsFor(EditorContext& ctx, MoverComponent& m)
+            {
+                Scene& scene = *ctx.scene;
+                const Entity now = TriggerOf(scene, m);
+                const std::string text = !m.trigger ? "Nothing" : now.IsValid() ? scene.Registry().get<NameComponent>(now.Id()).name : "(missing)";
+                PropertyGrid::Label("Waits for", "A Trigger: it moves while somebody is in there. Nothing: it moves all the time.");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##waits", text.c_str()))
+                {
+                    if (ImGui::Selectable("Nothing", !m.trigger)) { m.trigger = Uuid(); ctx.MarkEdited(); }
+                    for (const auto [id, trigger, name] : scene.Registry().view<TriggerComponent, NameComponent>().each())
+                    {
+                        const Uuid uuid = scene.GetUuid(scene.Wrap(id));
+                        ImGui::PushID(static_cast<int>(static_cast<uint32_t>(id)));
+                        if (ImGui::Selectable(name.name.empty() ? "(no name)" : name.name.c_str(), uuid == m.trigger)) { m.trigger = uuid; ctx.MarkEdited(); }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::BeginDragDropTarget())
+                {
+                    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("DX_ENTITY"); p && p->DataSize == sizeof(uint32_t))      // (HierarchyPanel's)
+                        if (const entt::entity id = static_cast<entt::entity>(*static_cast<const uint32_t*>(p->Data)); scene.Registry().valid(id) && scene.Registry().all_of<TriggerComponent>(id))
+                        {
+                            m.trigger = scene.GetUuid(scene.Wrap(id));
+                            ctx.MarkEdited();
+                        }
+                    ImGui::EndDragDropTarget();
+                }
             }
         };
     }

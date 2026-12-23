@@ -536,16 +536,18 @@ namespace DXEngine
         bool  localAxis = true;            // the axis turns with the entity (false: a world axis)
     };
 
-    // Moves its entity from where it stands to 'offset' further on and, with pingPong, back again (a door, a lift, a platform).
+    // Moves its entity from where it stands to 'offset' further on and, with pingPong, back again (a door, a lift, a platform); by itself, or when somebody comes.
     struct MoverRuntime
     {
         bool started = false;
         DirectX::XMFLOAT3 origin{ 0.0f, 0.0f, 0.0f };   // the local position when the game started
-        float time = 0.0f;
+        float time = 0.0f;                              // with a trigger: seconds of the way it has gone
+        bool  out = false;                              // with a trigger: on its way to the end, or there
+        float alone = 0.0f;                             // with a trigger: seconds since the last one left it
 
         MoverRuntime() = default;
         MoverRuntime(const MoverRuntime&) {}
-        MoverRuntime& operator=(const MoverRuntime&) { started = false; origin = { 0.0f, 0.0f, 0.0f }; time = 0.0f; return *this; }
+        MoverRuntime& operator=(const MoverRuntime&) { started = false; origin = { 0.0f, 0.0f, 0.0f }; time = 0.0f; out = false; alone = 0.0f; return *this; }
     };
 
     struct MoverComponent
@@ -554,6 +556,12 @@ namespace DXEngine
         float duration = 2.0f;             // seconds for one way
         bool  pingPong = true;             // back and forth for ever (false: once, then it stays at the end)
         bool  smooth = true;               // eases in and out at the ends
+
+        // An entity with a TriggerComponent (null: it moves by itself, always). It goes when somebody is in it and, with pingPong, back
+        // again 'stay' seconds after the last one left; without pingPong it goes once and stays. Several Movers may wait for one Trigger.
+        // While there is no such Trigger it stands still.
+        Uuid  trigger{};
+        float stay = 1.0f;
 
         MoverRuntime runtime;
     };

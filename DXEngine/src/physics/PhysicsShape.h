@@ -35,6 +35,10 @@ namespace DXEngine
         PhysicsShapePtr Ground(const std::vector<float>& heights, uint32_t columns, uint32_t rows, float spacingX, float spacingZ,
                                const DirectX::XMFLOAT3& corner);
 
+        // Whether the two overlap, where they stand. (Not for Triangles or Ground against each other.)
+        bool Touch(const PhysicsShape& a, const DirectX::XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA,
+                   const PhysicsShape& b, const DirectX::XMFLOAT3& positionB, const DirectX::XMFLOAT4& rotationB);
+
         // The shape to look at: the edges of what things really bump into, as pairs of points, without the ones that only divide a flat
         // face. Of a very fine shape only the sharper edges, so that it can be drawn.
         std::vector<DirectX::XMFLOAT3> Lines(const PhysicsShape& shape);

@@ -5,11 +5,14 @@
 #include "editor/CollisionView.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorPrefs.h"
+#include "editor/SceneEditing.h"
 #include "physics/ColliderShapes.h"
+#include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/EditorFlags.h"
+#include "scene/LinkedCopies.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainEditing.h"
@@ -234,6 +237,74 @@ static void TestScatteredThings()
     CHECK(shown(true).empty());
 }
 
+// A Trigger in the editor: its shape is dragged like a Collider's, its lines are yellow, a Mover's new one goes round the object, and what is
+// copied waits for the copy.
+static void TestTriggers()
+{
+    Scene scene;
+    EditorSelection selection;
+    Entity room = scene.CreateEntity("room");
+    room.Get<TransformComponent>().position = { 20, 0, 0 };
+    Entity door = Thing(scene, "door", Cube(), room);
+    door.Get<TransformComponent>().position = { 0, 1.5f, 0 };
+    door.Get<TransformComponent>().scale = { 1.2f, 3.0f, 0.2f };
+    door.Get<TransformComponent>().SetEulerDegrees(0, 90, 0);
+    MoverComponent& mover = door.Add<MoverComponent>();
+    Entity area = SceneEditing::CreateTriggerFor(scene, door);
+    CHECK(area.IsValid() && scene.GetParent(area) == room && area.Get<NameComponent>().name == "door Trigger");
+    mover.trigger = scene.GetUuid(area);
+    TransformSystem::Update(scene);
+    const TriggerComponent& t = area.Get<TriggerComponent>();
+    CHECK(Near(t.size, { 4.2f, 3.0f, 3.2f }) && Near(t.offset, { 0, 0, 0 }) && area.Get<TransformComponent>().scale.x == 1.0f);
+
+    // yellow, orange with somebody in it; a selected Mover shows the one it waits for, once
+    std::vector<DrawnLines> lines = CollisionView::Collect(scene, selection, true);
+    CHECK(lines.size() == 1 && lines[0].colour.x == 1.0f && lines[0].colour.y > 0.8f && lines[0].colour.z < 0.4f);
+    CHECK(lines.size() == 1 && Near(lines[0].world._41, 20.0f) && Near(std::hypot(lines[0].world._11, lines[0].world._13), 2.1f) && Near(lines[0].world._11, 0.0f));
+    area.Get<TriggerComponent>().runtime.inside.push_back(door.Id());
+    lines = CollisionView::Collect(scene, selection, true);
+    CHECK(lines.size() == 1 && lines[0].colour.y < 0.6f);
+    area.Get<TriggerComponent>().runtime = {};
+    selection.Set(door);
+    CHECK(CollisionView::Collect(scene, selection, false).size() == 1);
+    selection.Add(area);
+    CHECK(CollisionView::Collect(scene, selection, false).size() == 1);
+    EditorFlags::SetHidden(area, true);
+    CHECK(CollisionView::Collect(scene, selection, true).empty());
+    EditorFlags::SetHidden(area, false);
+
+    // copies: together (one below the other, or side by side) the copy waits for the copy; the door alone for the same one
+    const auto waitsFor = [&](Entity e) { return scene.FindByUuid(e.Get<MoverComponent>().trigger); };
+    for (const bool linked : { false, true })
+    {
+        Entity second = linked ? SceneEditing::DuplicateLinked(scene, room) : SceneEditing::Duplicate(scene, room);
+        const std::vector<Entity> parts = scene.GetChildren(second);
+        CHECK(parts.size() == 2 && waitsFor(parts[0]) == parts[1]);
+        std::vector<Entity> both = linked ? SceneEditing::DuplicateLinkedEntities(scene, { door, area }) : SceneEditing::DuplicateEntities(scene, { door, area });
+        CHECK(both.size() == 2 && waitsFor(both[0]) == both[1]);
+        Entity alone = linked ? SceneEditing::DuplicateLinked(scene, door) : SceneEditing::Duplicate(scene, door);
+        CHECK(waitsFor(alone) == area && waitsFor(door) == area);
+        if (!linked)
+        {
+            for (Entity e : { second, both[0], both[1], alone }) scene.DestroyEntity(e);
+            CHECK(scene.GetChildren(room).size() == 2);           // the room as it was, for the linked ones
+            continue;
+        }
+        door.Get<MoverComponent>().duration = 7.0f;               // an edit of one: the others follow, but each keeps its own Trigger
+        LinkedCopies::Sync(scene, door);
+        CHECK(both[0].Get<MoverComponent>().duration == 7.0f && waitsFor(both[0]) == both[1] && waitsFor(parts[0]) == parts[1]);
+    }
+
+    // something without a mesh: still an area to walk into
+    Entity empty = scene.CreateEntity("lift");
+    Entity round = SceneEditing::CreateTriggerFor(scene, empty);
+    CHECK(Near(round.Get<TriggerComponent>().size, { 3, 2, 3 }));
+    CHECK(ColliderHandles::CanShape(round, ColliderHandles::Of::Trigger) && !ColliderHandles::CanShape(round));
+
+    EditorPrefs prefs;
+    CHECK(prefs.triggerIcons);
+}
+
 static void TestManyAtOnce()
 {
     Scene scene;
@@ -325,6 +396,7 @@ int main()
         { "the sums of the drag handles",      TestHandleSums },
         { "what the collision view draws",     TestWhatIsDrawn },
         { "scattered things near the camera",  TestScatteredThings },
+        { "Triggers",                          TestTriggers },
         { "Colliders for many things at once", TestManyAtOnce },
     };
     for (const Test& t : tests)

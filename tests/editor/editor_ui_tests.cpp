@@ -38,6 +38,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/Ray.h"
 #include "scene/rock/RockAsset.h"
+#include "physics/TriggerComponent.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterObjectModel.h"
@@ -4164,6 +4165,69 @@ static void TestShapeAColliderByHand()
     CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
 }
 
+// A Mover's section: a Trigger is made for it, taken away, chosen from the scene's; the Trigger's own section says who waits, and its
+// shape is dragged in the viewport.
+static void TestMoverWaitsForATrigger()
+{
+    {
+        UiEnv env;
+        Scene scene; EditorContext ctx; ctx.scene = &scene;
+        Entity door = scene.CreateEntity("Door"), other = scene.CreateEntity("Hall");
+        door.Add<MoverComponent>();
+        other.Add<TriggerComponent>();
+        InspectorPanel panel;
+        bool open = true;
+        auto draw = [&]
+        {
+            ImGui::SetNextWindowPos(ImVec2(40, 20));
+            ImGui::SetNextWindowSize(ImVec2(440, 680));
+            panel.OnImGui(ctx, &open);
+        };
+        const auto popup = [] { auto& p = ImGui::GetCurrentContext()->OpenPopupStack; return p.empty() || !p.back().Window ? "" : p.back().Window->Name; };
+        const auto scope = [](const char* section) { ImGuiWindow* w = ImGui::FindWindowByName("Inspector"); return w ? ImHashStr(section, 0, ImHashStr(section, 0, w->ID)) : 0; };
+        const auto waits = [&] { return scene.FindByUuid(door.Get<MoverComponent>().trigger); };
+        ctx.selection.Set(door);
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        ctx.editsPending = false;
+        CHECK(ClickItem(draw, "Inspector", "Move when somebody comes near", scope("Mover")));
+        Entity made = waits();
+        CHECK(ctx.editsPending && made.IsValid() && made.Has<TriggerComponent>() && made.Get<NameComponent>().name == "Door Trigger" && ctx.selection.Is(door));
+
+        // the list: another one, then nothing
+        const ImGuiID table = ImHashStr("mover", 0, scope("Mover"));
+        const auto choose = [&](const char* what, Entity e)
+        {
+            Frame(draw);
+            if (!ClickItem(draw, "Inspector", "##waits", table)) return false;
+            ImGuiWindow* w = ImGui::FindWindowByName(popup());
+            const int id = e.IsValid() ? static_cast<int>(static_cast<uint32_t>(e.Id())) : 0;
+            return w && ClickItem(draw, w->Name, what, e.IsValid() ? ImHashData(&id, sizeof id, w->ID) : 0);
+        };
+        CHECK(choose("Hall", other) && waits() == other);
+        CHECK(choose("Nothing", Entity()) && !door.Get<MoverComponent>().trigger);
+        door.Get<MoverComponent>().trigger = scene.GetUuid(made);
+        scene.DestroyEntity(made);                                                 // named, and no longer there
+        for (int i = 0; i < 2; ++i) Frame(draw);
+        CHECK(door.Get<MoverComponent>().trigger);
+        door.Get<MoverComponent>().trigger = scene.GetUuid(other);
+        ctx.selection.Set(other);                                                  // its own section, with who waits for it
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        CHECK(ClickItem(draw, "Inspector", "Edit shape", scope("Trigger")));
+        CHECK(ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Trigger) && !ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Collider));
+    }
+    ViewportMultiRig r;
+    TriggerComponent& t = r.middle.Add<TriggerComponent>();
+    t.offset = { 0, 0, 0 };
+    r.ctx.selection.Set(r.middle);
+    r.ctx.colliderHandles.Toggle(r.ctx);                                           // it has no Collider
+    CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
+    r.ctx.colliderHandles.Toggle(r.ctx, ColliderHandles::Of::Trigger);
+    r.Draw();
+    r.ctx.editsPending = false;
+    r.Box(r.Screen({ 0, 1, 0 }), r.Screen({ 0, 2, 0 }));                          // the top, a metre up
+    CHECK(std::fabs(t.size.y - 3.0f) < 0.05f && std::fabs(t.offset.y - 0.5f) < 0.03f && t.size.x == 2.0f && r.ctx.editsPending);
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
@@ -4172,6 +4236,7 @@ int main()
         { "inspector panel: every entity kind",             TestInspectorPanel },
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "inspector: world sections, add and remove",      TestInspectorWorldSections },
+        { "a Mover waits for a Trigger",                   TestMoverWaitsForATrigger },
         { "inspector: a mode button shows the Tools tab",   TestModeButtonShowsToolsTab },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },

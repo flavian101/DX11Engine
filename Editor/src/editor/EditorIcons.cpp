@@ -342,6 +342,15 @@ namespace DXEngine
                 if (icon == Icon::Lock) l->AddLine(sp(0.19f, -0.10f), sp(0.19f, -0.02f), col, th * 1.2f);
                 break;
             }
+            case Icon::Trigger:      // the corners of an area, somebody in it
+                for (const float x : { -1.0f, 1.0f })
+                    for (const float y : { -1.0f, 1.0f })
+                    {
+                        l->AddLine(sp(x * 0.40f, y * 0.40f), sp(x * 0.16f, y * 0.40f), col, th);
+                        l->AddLine(sp(x * 0.40f, y * 0.40f), sp(x * 0.40f, y * 0.16f), col, th);
+                    }
+                l->AddCircleFilled(sp(0.0f, 0.0f), size * 0.12f, col);
+                break;
             case Icon::Filter:       // a funnel
                 l->AddLine(sp(-0.40f, -0.32f), sp(0.40f, -0.32f), col, th);
                 l->AddLine(sp(-0.40f, -0.32f), sp(-0.08f, 0.04f), col, th);

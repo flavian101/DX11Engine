@@ -59,7 +59,7 @@ namespace DXEngine
                 if (!ctx.scene) return;
                 if (HasASize(c.shape))
                 {
-                    const bool shaping = ctx.colliderHandles.IsOn(ctx);
+                    const bool shaping = ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Collider);
                     if (shaping) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
                     if (ImGui::SmallButton("Edit shape")) ctx.colliderHandles.Toggle(ctx);
                     if (shaping) ImGui::PopStyleColor();

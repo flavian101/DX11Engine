@@ -56,6 +56,7 @@ namespace DXEngine
         m_Ctx.icons.lights = (m_Prefs.showIcons & 1) != 0;
         m_Ctx.icons.cameras = (m_Prefs.showIcons & 2) != 0;
         m_Ctx.icons.particles = (m_Prefs.showIcons & 4) != 0;
+        m_Ctx.icons.triggers = m_Prefs.triggerIcons;
         m_Ctx.cameraPreview = m_Prefs.cameraPreview;
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
         m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }));
@@ -774,9 +775,10 @@ namespace DXEngine
         const int icons = (m_Ctx.icons.lights ? 1 : 0) | (m_Ctx.icons.cameras ? 2 : 0) | (m_Ctx.icons.particles ? 4 : 0);
         if ((m_Ctx.showBounds != m_Prefs.showBounds || m_Ctx.outline.width != m_Prefs.outlineWidth || icons != m_Prefs.showIcons
              || m_Ctx.showCollision != m_Prefs.showCollision || m_Ctx.solidWhenPlaced != m_Prefs.solidWhenPlaced
-             || m_Ctx.cameraPreview != m_Prefs.cameraPreview) && !ImGui::IsAnyItemActive())
+             || m_Ctx.icons.triggers != m_Prefs.triggerIcons || m_Ctx.cameraPreview != m_Prefs.cameraPreview) && !ImGui::IsAnyItemActive())
         {
             m_Prefs.showIcons = icons;
+            m_Prefs.triggerIcons = m_Ctx.icons.triggers;
             m_Prefs.cameraPreview = m_Ctx.cameraPreview;
             m_Prefs.showCollision = m_Ctx.showCollision;
             m_Prefs.solidWhenPlaced = m_Ctx.solidWhenPlaced;

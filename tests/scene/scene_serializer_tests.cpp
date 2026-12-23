@@ -2,6 +2,7 @@
 #include "assets/model/ModelAsset.h"
 #include "particles/ParticleDemoEffects.h"
 #include "physics/ColliderComponent.h"
+#include "physics/TriggerComponent.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
@@ -1530,6 +1531,14 @@ static void TestCameraAndGameplayRoundTrip()
     solid.shape = ColliderShape::Capsule; solid.offset = { 0.0f, 1.5f, 0.25f }; solid.size = { 1.0f, 2.0f, 3.0f };
     solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f;
     lift.Add<ColliderComponent>(solid);
+    Entity area = scene.CreateEntity("Area");
+    TriggerComponent near_;
+    near_.shape = ColliderShape::Capsule; near_.offset = { 0.5f, 2.0f, -1.0f }; near_.size = { 3.0f, 4.0f, 5.0f }; near_.radius = 1.25f; near_.height = 6.5f;
+    near_.runtime.inside.push_back(player.Id());                          // runtime: never saved
+    area.Add<TriggerComponent>(near_);
+    Entity door = scene.CreateEntity("Door");
+    MoverComponent waits; waits.trigger = scene.GetUuid(area); waits.stay = 2.5f;
+    door.Add<MoverComponent>(waits);
 
     const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
     CHECK(saved.warnings.empty());
@@ -1573,6 +1582,10 @@ static void TestCameraAndGameplayRoundTrip()
         CHECK(!bm.runtime.started && bm.runtime.time == 0.0f);
     }
     CHECK(l.Has<ColliderComponent>() && l.Get<ColliderComponent>() == solid);
+    CHECK(CountOf(saved.text, "\"trigger\": \"") == 1 && CountOf(saved.text, "\"stay\"") == 1);      // only of a Mover that waits
+    Entity a = back.FindByName("Area"), d = back.FindByName("Door");
+    CHECK(a.Has<TriggerComponent>() && a.Get<TriggerComponent>().AsCollider() == near_.AsCollider() && a.Get<TriggerComponent>().runtime.inside.empty());
+    CHECK(d.Has<MoverComponent>() && d.Get<MoverComponent>().trigger == back.GetUuid(a) && d.Get<MoverComponent>().stay == 2.5f);
 
     // saved again: the same text (nothing is lost or added on the way)
     CHECK(SceneSerializer::Save(back, bridge).text == saved.text);
@@ -1585,12 +1598,13 @@ static void TestCameraAndGameplayLoadRepairs()
         { "id": "0000000000000001", "name": "Cam", "camera": { "fov": 500, "near": "x", "far": 0.0001, "primary": false } },
         { "id": "0000000000000002", "name": "Walker", "character": { "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
         { "id": "0000000000000003", "name": "Spin", "rotator": { "axis": [1, 2], "degreesPerSecond": 30 } },
-        { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1 }, "collider": { "shape": "blob", "size": 3, "bounce": 7 } }
+        { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1, "trigger": "nonsense!", "stay": -4 }, "collider": { "shape": "blob", "size": 3, "bounce": 7 },
+          "trigger": { "shape": "hull", "size": 1, "radius": -2 } }
     ] })";
     Scene scene;
     const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
     CHECK(loaded.ok);
-    CHECK(loaded.warnings.size() >= 8);
+    CHECK(loaded.warnings.size() >= 13);
     const CameraComponent& c = scene.FindByName("Cam").Get<CameraComponent>();
     CHECK(c.fieldOfView == 170.0f && c.nearPlane == CameraComponent{}.nearPlane && c.farPlane > c.nearPlane && !c.primary);
     const CharacterControllerComponent& w = scene.FindByName("Walker").Get<CharacterControllerComponent>();
@@ -1598,7 +1612,9 @@ static void TestCameraAndGameplayLoadRepairs()
     const RotatorComponent& r = scene.FindByName("Spin").Get<RotatorComponent>();
     CHECK(r.axis.y == 1.0f && r.axis.x == 0.0f && r.degreesPerSecond == 30.0f);
     const MoverComponent& m = scene.FindByName("Door").Get<MoverComponent>();
-    CHECK(m.offset.y == MoverComponent{}.offset.y && m.duration == 0.0f);
+    CHECK(m.offset.y == MoverComponent{}.offset.y && m.duration == 0.0f && !m.trigger && m.stay == 0.0f);
+    const TriggerComponent& area = scene.FindByName("Door").Get<TriggerComponent>();
+    CHECK(area.shape == ColliderShape::Box && area.size.x == 2.0f && area.radius == 0.0f);
     const ColliderComponent& s = scene.FindByName("Door").Get<ColliderComponent>();
     CHECK(s.shape == ColliderShape::Automatic && s.size.x == 1.0f && s.bounce == 1.0f);
 }

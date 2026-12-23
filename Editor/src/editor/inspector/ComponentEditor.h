@@ -121,5 +121,6 @@ namespace DXEngine
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterEditors();      // river, lake, sea, the look, and an older flat sheet
     std::unique_ptr<IComponentEditor> MakeCameraEditor();
     std::unique_ptr<IComponentEditor> MakeColliderEditor();
+    std::unique_ptr<IComponentEditor> MakeTriggerEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeGameplayEditors();   // character controller, rotator, mover
 }

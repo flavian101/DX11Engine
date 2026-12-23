@@ -83,6 +83,11 @@ namespace DXEngine
         // scene's first terrain.
         Entity CreateScatter(Scene& scene, const std::vector<Entity>& on, Entity parent = Entity());
 
+        // A Trigger (physics/TriggerComponent.h) of 2 m that stands on the entity.
+        Entity CreateTrigger(Scene& scene, Entity parent = Entity());
+        // One round 'mover' and a metre and a half further on every side, beside it in the hierarchy (it must not move along).
+        Entity CreateTriggerFor(Scene& scene, Entity mover);
+
         // A particle emitter: an entity with a ParticleEmitterComponent at the origin of its parent (the caller places it). The presets are
         // ready-made settings (ParticleDemoEffects.h); Empty is the default EmitterSettings, a small fountain of soft dots.
         enum class EmitterPreset { Empty, Campfire, Smoke };

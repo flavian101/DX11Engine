@@ -17,13 +17,14 @@ namespace DXEngine
     //     GameRuntime game;
     //     GameSystems::RegisterBuiltIn(game, [&input] { return input.Read(); });    // GameInput, or a script in a test
     //
-    //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on
+    //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on, always or for who is in a Trigger
     //   Rotator               RotatorComponent: turns at a constant rate
     //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share. No world is
     //                         made for a scene that has nothing to use it
     //   CharacterController   CharacterControllerComponent: walks on and is stopped by what is solid, gravity, jump, WASD,
     //                         mouse look (the entity turns, its child camera or spring arm tilts)
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
+    //   Trigger               TriggerComponent: who is in it, who entered and who left (game/Triggers.h)
     //
     // They run in that order, before animation and transforms are derived (GameRuntime). Each one only writes the components of the
     // entities it acts on; the editor puts the scene back after Play, so none of them undoes anything.
@@ -49,6 +50,7 @@ namespace DXEngine
         // first with a CameraComponent (first person). Invalid when there is neither.
         Entity LookPivot(Scene& scene, Entity character);
 
+        std::unique_ptr<IGameSystem> MakeTriggerSystem();
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics);
 
         // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide'), trailing ('lagSpeed').

@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// ViewportIcons: the icons that show where the things without a mesh are (lights, cameras, particle emitters), drawn over the viewport
+// ViewportIcons: the icons that show where the things without a mesh are (lights, cameras, particle emitters, triggers), drawn over the viewport
 // the way Unreal's sprite components and Unity's gizmo icons are: a constant size on screen, tinted by what they are (a light by its
 // colour), faded with distance, the selected ones in the selection's colour, and clickable: a click on an icon selects its entity
 // (ViewportPanel asks HitTest before it picks meshes).
@@ -21,6 +21,7 @@ namespace DXEngine
         bool  lights = true;
         bool  cameras = true;
         bool  particles = true;
+        bool  triggers = true;
         float size = 28.0f;              // pixels (times the UI scale)
         float maxDistance = 250.0f;      // metres: beyond it an icon is not drawn
         float fadeFrom = 0.6f;           // of maxDistance: from there it fades out

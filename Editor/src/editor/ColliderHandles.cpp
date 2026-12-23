@@ -5,6 +5,7 @@
 #include "camera/Camera.h"
 #include "modes/EditorMode.h"
 #include "modes/EditorModes.h"
+#include "physics/TriggerComponent.h"
 #include "scene/EditorFlags.h"
 
 #include "imgui.h"
@@ -40,24 +41,39 @@ namespace DXEngine
         }
 
         constexpr float kSmallest = 0.01f;                    // metres from side to side
+
+        bool ShapeOf(Entity e, ColliderHandles::Of of, ColliderComponent& shape)
+        {
+            if (!e.IsValid()) return false;
+            if (of == ColliderHandles::Of::Trigger)
+            {
+                const TriggerComponent* t = e.TryGet<TriggerComponent>();
+                if (t) shape = t->AsCollider();
+                return t != nullptr;
+            }
+            const ColliderComponent* c = e.TryGet<ColliderComponent>();
+            if (c) shape = *c;
+            return c != nullptr;
+        }
     }
 
-    bool ColliderHandles::CanShape(Entity e)
+    bool ColliderHandles::CanShape(Entity e, Of of)
     {
-        const ColliderComponent* c = e.IsValid() ? e.TryGet<ColliderComponent>() : nullptr;
-        return c && e.Has<TransformComponent>() && (c->shape == ColliderShape::Box || c->shape == ColliderShape::Sphere || c->shape == ColliderShape::Capsule);
+        ColliderComponent c;
+        return ShapeOf(e, of, c) && e.Has<TransformComponent>() && (c.shape == ColliderShape::Box || c.shape == ColliderShape::Sphere || c.shape == ColliderShape::Capsule);
     }
 
     bool ColliderHandles::IsOn(const EditorContext& ctx) const
     {
-        return m_Entity.IsValid() && ctx.scene && ctx.selection.Get() == m_Entity && CanShape(m_Entity);
+        return m_Entity.IsValid() && ctx.scene && ctx.selection.Get() == m_Entity && CanShape(m_Entity, m_Of);
     }
 
-    void ColliderHandles::Toggle(EditorContext& ctx)
+    void ColliderHandles::Toggle(EditorContext& ctx, Of of)
     {
-        const bool on = IsOn(ctx);
+        const bool on = IsOn(ctx, of);
         End();
-        if (on || !CanShape(ctx.selection.Get())) return;
+        if (on || !CanShape(ctx.selection.Get(), of)) return;
+        m_Of = of;
         ctx.Modes().Enter(ctx, EditorModeId::Select);         // a brush would want the same mouse
         ctx.measure.SetActive(false);
         m_Entity = ctx.selection.Get();
@@ -114,7 +130,8 @@ namespace DXEngine
         if (!IsOn(ctx) || !ctx.camera) { End(); return false; }
         if (EditorFlags::IsLocked(*ctx.scene, m_Entity)) interactive = false;
         const XMFLOAT4X4 world = m_Entity.Get<TransformComponent>().world;
-        ColliderComponent& collider = m_Entity.Get<ColliderComponent>();
+        ColliderComponent collider;
+        ShapeOf(m_Entity, m_Of, collider);
         XMFLOAT3 origin, direction;
         const bool ray = input.MouseRay(ctx, origin, direction);
         const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -123,7 +140,13 @@ namespace DXEngine
         if (float along = 0.0f; m_Held >= 0 && ray && Along(m_From.at, m_From.outward, origin, direction, along))
         {
             const ColliderComponent next = Drag(m_Start, world, m_Held, along - m_GrabbedAt, ImGui::GetIO().KeyAlt);
-            if (!(next == collider)) { collider = next; ctx.MarkEdited(); }          // (the step is recorded when the drag ends)
+            if (!(next == collider))
+            {
+                collider = next;
+                if (m_Of == Of::Trigger) m_Entity.Get<TriggerComponent>().TakeShape(next);
+                else                     m_Entity.Get<ColliderComponent>() = next;
+                ctx.MarkEdited();                             // (the step is recorded when the drag ends)
+            }
         }
 
         // ---- the dots, and the one under the mouse

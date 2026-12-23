@@ -3,6 +3,7 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "SceneEditing.h"
+#include "physics/TriggerComponent.h"
 #include "scene/EditorFlags.h"
 #include "scene/LinkedCopies.h"
 
@@ -25,6 +26,7 @@ namespace DXEngine
             if (e.Has<SkyboxComponent>())       return { Icon::Sky, p.kindSky };
             if (e.Has<MeshRendererComponent>()) return { Icon::Mesh, p.kindMesh };
             if (e.Has<ScatterComponent>())      return { Icon::Grid, p.kindTexture };
+            if (e.Has<TriggerComponent>())      return { Icon::Trigger, p.kindTrigger };
             return { Icon::Entity, p.kindEmpty };
         }
 
