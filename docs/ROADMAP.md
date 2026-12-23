@@ -572,17 +572,16 @@ needs the one before it):
   four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
   button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
   `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
-* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phases 1 and 2 done): a `ScatterComponent` on any entity places
+* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phases 1 to 3 done): a `ScatterComponent` on any entity places
   things by rules on the surfaces it names: terrains, rocks, models (an object stands for everything below it). *Create > Scatter* makes one over
   what is selected, else over the first terrain. Its items (`ScatterItem`: variants with a chance each, spacing, density, size, turn, lean, sink)
-  each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water) is one `ScatterRules::Register` call, and saving and the
+  each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water, patches, distance to objects) is one `ScatterRules::Register` call, and saving and the
   Inspector (`ScatterInspector.cpp`) come from its list of settings.
   * *How.* `ScatterGenerator` finds places no closer than the spacing, each with an id made from the seed, the surface, the item and its cell; rules
     only take places away, so thinning moves nothing. It works in 32 m tiles on workers (the loading bar says so) and takes over every tile whose
     ground, paint, water and settings are the same as before, compared by content, so an undo makes nothing again. Things on a surface that is
     moved go with it the same frame. Only the settings are saved. Foliage and scatters are drawn by one path (`SceneExtraction::ForEachScattered`).
-  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so. There
-    is no brush yet (phase 3).
+  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so.
   * *Measured* (`edit_benchmark`, Debug, a 513 x 513 terrain and 10 rocks, 3 items, 16600 things): made in 0.3 s on workers with one frame of 34 ms
     as it starts (the rocks' triangles are read), a slider drag 2.8 ms a frame at worst, an undo 113 ms with it and 110 to 112 ms without.
   * **One thing by hand.** A click in the viewport chooses one thing (its own triangles are hit) and outlines it alone. `ScatterHand`
@@ -590,6 +589,15 @@ needs the one before it):
     switch, End, Delete, Ctrl+D, F and Esc are then about it; the Inspector's *Chosen thing* has exact numbers, its variant, *Back to the
     rules* and *Make object* (a model's entities, a linked rock, or the built-in shape as `primitive/shape?name=pine&part=1`, in the same place).
     Ctrl+click, a box and a row in the Hierarchy still select the whole Scatter.
+  * **The brush.** *Scatter mode* (Shift+6, `modes/ScatterMode.h`): Paint, Erase, Reset and Place one, for the ticked items, on every surface the
+    Scatter covers; Shift is the other way, Ctrl+click covers the object under the mouse, a stroke is one undo step. It writes a `ScatterMask` per
+    item and surface (`ScatterPainting`): -1 to 1 in the surface's own space, so it goes along when a rock is moved, turned or resized. It changes
+    the density and the rules are asked afterwards. An item with density 0 stands only where it is painted. Samples are 1 m apart on a terrain
+    (more on one over 4 km), on a model a 64th of its longest side but no finer than 10 cm unless it is small. Only the tiles of places a stroke
+    reached are made again. The mask is saved in the scene, packed (about a byte a sample where it is smooth).
+  * *Patches* is noise that covers the share it says; *Distance to objects* measures to the boxes of the meshes of the chosen objects and follows them.
+  * *Measured* (the same scene): a dab of a 10 m brush 3.3 ms at worst with all 3 items, the widest brush (200 m) held over everything 87 ms a
+    dab; with all of it painted an undo loads in 275 ms.
   * *Edits* (`ScatterEdit`, `ScatterEditing.h`) are saved with the Scatter and undone like anything else. What was moved, turned, resized, given
     another variant or added stands where it was put through every rule and seed change, and what the rules place keeps its distance from it. What
     was deleted stays away, by its id, or by its place when the id is gone. *Bring back deleted* and *Reset all* are per item. At most 200000.

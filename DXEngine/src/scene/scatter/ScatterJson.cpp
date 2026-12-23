@@ -5,6 +5,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
 #include "scene/scatter/ScatterSystem.h"
+#include <algorithm>
 #include <cstdlib>
 
 namespace DXEngine::ScatterJson
@@ -60,6 +61,27 @@ namespace DXEngine::ScatterJson
             return read(10, { &e.at.x, &e.at.y, &e.at.z, &e.turn.x, &e.turn.y, &e.turn.z, &e.turn.w, &e.scale.x, &e.scale.y, &e.scale.z });
         }
 
+        // A mask: { item, surface, flat, cell, tiles: ScatterMask::Pack as base64 }.
+        Value MaskToJson(const ScatterMask& m)
+        {
+            const std::vector<uint32_t> tiles = m.Pack();
+            Value o = Value::MakeObject();
+            o.Set("item", m.item).Set("surface", m.surface.ToString()).Set("flat", m.Flat()).Set("cell", Floats(&m.Cell().x, 3));
+            o.Set("tiles", ToBase64(tiles.data(), tiles.size() * sizeof(uint32_t)));
+            return o;
+        }
+        // What can be read is kept; 'broken' counts the masks something was missing from.
+        bool MaskFromJson(const Value& j, ScatterMask& out, size_t& broken)
+        {
+            Uuid surface;
+            DirectX::XMFLOAT3 cell{};
+            if (!Uuid::Parse(j["surface"].AsString(), surface) || !ReadFloats(j["cell"], &cell.x, 3)) return false;
+            out = ScatterMask(Whole(j["item"], 0), surface, j["flat"].AsBool(true), cell);
+            if (!out.Valid()) return false;
+            if (!out.Unpack(FromBase64<uint32_t>(j["tiles"].AsString()))) ++broken;
+            return true;
+        }
+
         // (32 bits do not all fit an int)
         uint32_t Whole(const Value& v, uint32_t fallback)
         {
@@ -101,6 +123,12 @@ namespace DXEngine::ScatterJson
                 for (size_t k = 0; k < r.type->fields.size() && k < r.values.size(); ++k)
                     if (r.type->fields[k].kind == ScatterRuleField::Kind::Check) o.Set(r.type->fields[k].key, r.values[k] > 0.5f);
                     else o.Set(r.type->fields[k].key, r.values[k]);
+                if (r.type->readsObjects)
+                {
+                    Value objects = Value::MakeArray();
+                    for (const Uuid id : r.objects) objects.Push(id.ToString());
+                    o.Set("objects", std::move(objects));
+                }
                 rules.Push(std::move(o));
             }
             i.Set("rules", std::move(rules));
@@ -118,6 +146,12 @@ namespace DXEngine::ScatterJson
             o.Set("edits", std::move(edits));
         }
         if (s.nextEdit > 1) o.Set("nextEdit", s.nextEdit);
+        if (!s.masks.empty())
+        {
+            Value masks = Value::MakeArray();
+            for (const ScatterMask& m : s.masks) if (!m.Empty()) masks.Push(MaskToJson(m));
+            o.Set("painted", std::move(masks));
+        }
         return o;
     }
 
@@ -167,6 +201,9 @@ namespace DXEngine::ScatterJson
                     const Value& v = r[type->fields[f].key];
                     rule.values[f] = v.IsBool() ? (v.AsBool() ? 1.0f : 0.0f) : v.AsFloat(rule.values[f]);
                 }
+                for (size_t n2 = 0; type->readsObjects && n2 < r["objects"].Size(); ++n2)
+                    if (Uuid id; Uuid::Parse(r["objects"].At(n2).AsString(), id)) rule.objects.push_back(id);
+                    else ctx.Warn(ctx.who + ": an object of '" + item.name + "'s rule '" + type->name + "' is not an id, it was left out");
                 item.rules.push_back(std::move(rule));
             }
             s.items.push_back(std::move(item));
@@ -180,6 +217,14 @@ namespace DXEngine::ScatterJson
             else ++broken;
         }
         if (broken) ctx.Warn(ctx.who + ": " + std::to_string(broken) + " change(s) made by hand in the scatter could not be read, they were left out");
+        broken = 0;
+        for (size_t n = 0; n < j["painted"].Size(); ++n)
+        {
+            ScatterMask mask;
+            if (MaskFromJson(j["painted"].At(n), mask, broken)) s.masks.push_back(std::move(mask));
+            else ++broken;
+        }
+        if (broken) ctx.Warn(ctx.who + ": " + std::to_string(broken) + " part(s) of what was painted for the scatter could not be read, they were left out");
         s.Sanitize();
         return s;
     }

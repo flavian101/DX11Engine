@@ -11,6 +11,7 @@
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
 #include "editor/modes/FoliageMode.h"
+#include "editor/modes/ScatterMode.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/terrain/TerrainData.h"
@@ -38,6 +39,7 @@
 #include "scene/rock/RockAsset.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "editor/SceneEditing.h"
 #include "scene/LinkedCopies.h"
@@ -2734,6 +2736,17 @@ static void TestScatterSection()
     CHECK(ClickItem(draw, "Section", "Add rule...", pushed("Section", static_cast<int>(s.items[1].id))));      // of the item just added: it is the one shown
     CHECK(ClickItem(draw, popup(), ScatterRules::Find("layer")->name));
     CHECK(s.items[1].rules.size() == rules + 1 && s.items[1].rules.back().type == ScatterRules::Find("layer"));
+    // a rule that measures from objects: chosen from the scene, the terrain not among them
+    s.items[1].rules = { ScatterRule::Make("distance") };
+    {
+        const int id = static_cast<int>(s.items[1].id), first = 0;
+        const ImGuiID row = ImHashData(&first, sizeof first, pushed("Section", id));
+        ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);
+        CHECK(ClickItem(draw, "Section", "Add object...", row));
+        CHECK(ClickItem(draw, popup(), "Lamp", pushed(popup(), static_cast<int>(static_cast<uint32_t>(lamp.Id())))));
+        CHECK(s.items[1].rules[0].objects == std::vector<Uuid>{ scene.GetUuid(lamp) });
+        ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);
+    }
     CHECK(ClickItem(draw, "Section", "Add variant", ImHashStr("look", 0, pushed("Section", static_cast<int>(s.items[1].id)))));
     CHECK(s.items[1].variants.size() == 2);
     for (const float w : { 200.0f, 300.0f, 420.0f }) { width = w; Frame(draw); Frame(draw); }
@@ -3143,6 +3156,139 @@ static void TestInspectorOneScatteredThing()
     for (int i = 1; i <= 10; ++i) { io.AddMousePosEvent(480.0f - 38.0f * i, 630.0f - 57.0f * i); Frame(withSource); }        // to the top of the section: its surfaces
     io.AddMouseButtonEvent(0, false); Frame(withSource); Frame(withSource);
     CHECK(r.S().surfaces.size() == 2 && r.S().surfaces.back() == r.scene.GetUuid(block));
+}
+
+// Scatter mode: a stroke paints what the ticked items place and is one undo step, Shift erases, "Place one" puts and takes single things,
+// Ctrl+click covers another object, and nothing of it selects or deletes the Scatter.
+static void TestScatterModeBrush()
+{
+    ScatterRig r;
+    ScatterMode& mode = r.ctx.Modes().Scatter();
+    r.S().items[0].density = 0.0f;
+    r.S().items[0].spacing = 1.5f;
+    r.S().items[0].variants.resize(1);
+    ScatterItem other = ScatterComponent::ItemOf("bush");
+    other.density = 0.0f;
+    other.rules.clear();
+    r.S().AddItem(other);
+    const uint32_t pine = r.S().items[0].id, bush = r.S().items[1].id;
+    r.ctx.selection.Set(r.ground);
+    r.Draw();
+    CHECK(r.S().Count() == 0);
+
+    // Shift+6: it takes the Scatter over the ground that was selected
+    r.MouseTo(r.Screen({ 0, 0, 4 }));
+    r.Key(ImGuiKey_6, ImGuiMod_Shift);
+    CHECK(r.ctx.Modes().Active() == EditorModeId::Scatter && r.ctx.selection.Get() == r.scatter);
+    mode.TickOnly(r.scene.GetUuid(r.scatter), r.S(), pine);
+    mode.radius = 5.0f;
+    mode.strength = 1.0f;
+    r.ctx.editsPending = false;
+
+    const auto hold = [&](DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, int frames)
+    {
+        r.MouseTo(r.Screen(from));
+        r.IO().AddMouseButtonEvent(0, true); r.Draw();
+        for (int i = 1; i <= frames; ++i)
+        {
+            const float t = static_cast<float>(i) / static_cast<float>(frames);
+            const ImVec2 at = r.Screen({ from.x + (to.x - from.x) * t, 0, from.z + (to.z - from.z) * t });
+            r.IO().AddMousePosEvent(at.x, at.y); r.Draw();
+        }
+    };
+    const auto release = [&] { r.IO().AddMouseButtonEvent(0, false); r.Draw(); r.Draw(); };
+    hold({ -6, 0, 4 }, { 6, 0, 4 }, 40);
+    CHECK(r.S().Count(pine) > 10 && !r.ctx.editsPending);                    // there while the button is still down, and no undo step yet
+    release();
+    CHECK(r.ctx.editsPending && r.S().Count(bush) == 0 && r.S().edits.empty());
+    CHECK(r.ctx.selection.Get() == r.scatter && r.ctx.selection.Count() == 1 && !r.ctx.hand.Has(r.ctx));
+    for (const ScatterPatch& p : r.S().runtime.placed->patches)
+        for (const auto& tile : p.tiles)
+            for (size_t i = 0; tile && i < tile->matrices[0].size(); ++i)
+                if (const auto& m = tile->matrices[0][i]; std::fabs(m._41) > 12.0f || std::fabs(m._43 - 4.0f) > 6.0f) { CHECK(!"near the stroke"); break; }
+
+    // Shift erases part of it; both are one step each
+    const size_t painted = r.S().Count();
+    r.ctx.editsPending = false;
+    r.IO().AddKeyEvent(ImGuiMod_Shift, true);
+    hold({ -6, 0, 4 }, { -5, 0, 4 }, 60);
+    release();
+    r.IO().AddKeyEvent(ImGuiMod_Shift, false);
+    r.Draw();
+    CHECK(r.S().Count() < painted && r.S().Count() > 0 && r.ctx.editsPending);
+
+    // 4: one, exactly there; Shift+click takes it away again
+    r.Key(ImGuiKey_4);
+    CHECK(mode.tool == ScatterMode::Tool::One);
+    const size_t before = r.S().Count();
+    r.Click(r.Screen({ 14, 0, 0 }));
+    CHECK(r.S().edits.size() == 1 && r.S().edits[0].added && r.S().edits[0].item == pine && r.S().Count() == before + 1);
+    if (!r.S().edits.empty()) CHECK(std::hypot(r.S().edits[0].at.x - 14.0f, r.S().edits[0].at.z) < 0.2f);
+    r.IO().AddKeyEvent(ImGuiMod_Shift, true);
+    r.Click(r.Screen({ 14, 1.5f, 0 }));
+    r.IO().AddKeyEvent(ImGuiMod_Shift, false);
+    r.Draw();
+    CHECK(r.S().edits.empty() && r.S().Count() == before);
+
+    // a block that is no surface: the brush leaves it alone until Ctrl+click
+    Entity block = SceneFactory::CreateCube(r.scene, nullptr, "Block", 6.0f, MaterialFactory::CreateLitMaterial("stone"));
+    block.Get<TransformComponent>().position = { -16, 3, -4 };
+    r.Draw();
+    r.Key(ImGuiKey_1);
+    hold({ -16, 0, -1 }, { -16, 0, -1 }, 1);         // (its front side is in front of that place)
+    release();
+    const size_t surfaces = r.S().surfaces.size();
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    r.Click(r.Screen({ -16, 3, -1 }));
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    r.Draw();
+    CHECK(r.S().surfaces.size() == surfaces + 1 && r.S().surfaces.back() == r.scene.GetUuid(block));
+    mode.radius = 2.0f;
+    r.MouseTo(r.Screen({ -16, 3, -1 }));
+    r.IO().AddMouseButtonEvent(0, true);
+    for (int i = 0; i < 40; ++i) r.Draw();
+    release();
+    size_t onBlock = 0;
+    for (const ScatterPatch& p : r.S().runtime.placed->patches) if (p.surface == r.scene.GetUuid(block)) onBlock += p.count;
+    CHECK(onBlock > 0);
+
+    // Delete takes nothing; [ ] sizes; Esc is back to Select with the Scatter still selected
+    r.Key(ImGuiKey_Delete);
+    CHECK(r.scatter.IsValid());
+    r.Key(ImGuiKey_RightBracket);
+    CHECK(mode.radius > 2.0f);
+
+    // the panel: tools, ticks, taking the paint off, the density note
+    auto tools = [&] { ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ImVec2(390, 640)); r.Drawing()(); bool open = true; r.ctx.Modes().DrawWindow(r.ctx, &open); };
+    Frame(tools); Frame(tools);
+    ImGui::SetWindowPos("Tools", ImVec2(0, 0));
+    ImGui::SetWindowSize("Tools", ImVec2(390, 640));
+    Frame(tools);
+    CHECK(ClickItem(tools, "Tools", "Erase") && mode.tool == ScatterMode::Tool::Erase);
+    CHECK(ClickItem(tools, "Tools", "Paint") && mode.tool == ScatterMode::Tool::Paint);
+    ImGuiWindow* w = ImGui::FindWindowByName("Tools");
+    const auto row = [&](uint32_t item) { const int id = static_cast<int>(item); return ImHashData(&id, sizeof id, w->ID); };
+    CHECK(mode.Ticked(r.S()) == std::vector<uint32_t>{ pine });
+    CHECK(ClickItem(tools, "Tools", "###tick", row(bush)));
+    CHECK(mode.Ticked(r.S()).size() == 2);
+    CHECK(ClickItem(tools, "Tools", "Clear", row(pine)));
+    CHECK(!ScatterPainting::Painted(r.S(), pine));
+    r.S().items[0].density = 1.0f;
+    Frame(tools);
+    CHECK(ClickItem(tools, "Tools", "Only where painted") && r.S().items[0].density == 0.0f);
+
+    r.MouseTo(r.Screen({ 0, 0, 4 }));
+    r.Key(ImGuiKey_Escape);
+    CHECK(r.ctx.Modes().Active() == EditorModeId::Select && r.ctx.selection.Get() == r.scatter);
+
+    // with none selected: the scene's Scatters to choose from, and a new one over the selection
+    r.ctx.selection.Set(block);
+    r.ctx.Modes().Enter(r.ctx, EditorModeId::Scatter);
+    CHECK(r.ctx.selection.Get() == r.scatter);                               // (it covers the block)
+    r.ctx.selection.Set(block);
+    Frame(tools);
+    CHECK(ClickItem(tools, "Tools", "New Scatter"));
+    CHECK(r.ctx.selection.Get().Has<ScatterComponent>() && r.ctx.selection.Get() != r.scatter && r.ctx.selection.Get().Get<ScatterComponent>().surfaces == std::vector<Uuid>{ r.scene.GetUuid(block) });
 }
 
 // Modes: Shift+2 enters Landscape; its number keys pick the tools of the tab, Ctrl + wheel sizes the brush, and a left drag over the
@@ -3642,6 +3788,7 @@ int main()
         { "a Scatter: made over what is selected, its section in the Inspector", TestScatterSection },
         { "a Scatter: one thing of it in the viewport",     TestViewportOneScatteredThing },
         { "a Scatter: one thing of it in the Inspector, and made an object", TestInspectorOneScatteredThing },
+        { "a Scatter: painted in Scatter mode",             TestScatterModeBrush },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },

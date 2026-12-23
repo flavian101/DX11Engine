@@ -9,6 +9,13 @@
 
 namespace DXEngine
 {
+    float ScatterBox::Distance(const DirectX::XMFLOAT3& world) const
+    {
+        using namespace DirectX;
+        const XMVECTOR p = XMVector3TransformCoord(XMLoadFloat3(&world), XMLoadFloat4x4(&toBox));
+        return XMVectorGetX(XMVector3Length(XMVectorMax(XMVectorAbs(p - XMLoadFloat3(&centre)) - XMLoadFloat3(&extents), XMVectorZero())));
+    }
+
     float ScatterPlace::LayerShare(uint32_t layer) const
     {
         if (!onTerrain) return 1.0f;
@@ -23,6 +30,48 @@ namespace DXEngine
         {
             if (v > most) return 0.0f;
             return fade > 1e-4f ? std::clamp((most - v) / fade, 0.0f, 1.0f) : 1.0f;
+        }
+
+        // ---- noise: patches. A smooth random number for every point of space, the same on every machine.
+        float Lattice(int32_t x, int32_t y, int32_t z, uint32_t pattern)
+        {
+            uint32_t h = static_cast<uint32_t>(x) * 0x8DA6B343u ^ static_cast<uint32_t>(y) * 0xD8163841u ^ static_cast<uint32_t>(z) * 0xCB1AB31Fu ^ pattern * 0x9E3779B1u;
+            h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
+            return static_cast<float>(h >> 8) / 16777216.0f;
+        }
+        float Smooth(float x, float y, float z, uint32_t pattern)
+        {
+            const float fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
+            const auto ease = [](float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); };
+            const float tx = ease(x - fx), ty = ease(y - fy), tz = ease(z - fz);
+            const int32_t ix = static_cast<int32_t>(fx), iy = static_cast<int32_t>(fy), iz = static_cast<int32_t>(fz);
+            float v = 0.0f;
+            for (int k = 0; k < 8; ++k)
+                v += Lattice(ix + (k & 1), iy + (k >> 1 & 1), iz + (k >> 2), pattern) * (k & 1 ? tx : 1.0f - tx) * (k & 2 ? ty : 1.0f - ty) * (k & 4 ? tz : 1.0f - tz);
+            return v;
+        }
+        float Patches(float x, float y, float z, uint32_t pattern)
+        {
+            return Smooth(x, y, z, pattern) * 0.7f + Smooth(x * 2.17f + 31.4f, y * 2.17f + 7.7f, z * 2.17f + 53.1f, pattern + 0x5bd1u) * 0.3f;
+        }
+        // Which share of space has less than this, so that "covers half" is half of it (the numbers themselves crowd round the middle).
+        float ShareBelow(float v)
+        {
+            static const std::vector<float> table = []
+            {
+                std::vector<float> all;
+                all.reserve(32768);
+                for (int i = 0; i < 32768; ++i) all.push_back(Patches(i * 0.7131f, i * 0.3719f + 0.5f, i * 0.5477f + 0.25f, 0));
+                std::sort(all.begin(), all.end());
+                std::vector<float> t;
+                for (size_t i = 0; i <= 256; ++i) t.push_back(all[std::min<size_t>(i * 128, all.size() - 1)]);
+                return t;
+            }();
+            const auto next = std::upper_bound(table.begin(), table.end(), v);
+            if (next == table.begin()) return 0.0f;
+            if (next == table.end()) return 1.0f;
+            const float below = *(next - 1);
+            return (static_cast<float>(next - 1 - table.begin()) + (v - below) / std::max(*next - below, 1e-9f)) / 256.0f;
         }
 
         using Field = ScatterRuleField;
@@ -64,6 +113,37 @@ namespace DXEngine
                         float level;
                         return p.water && p.water->LevelAt(p.position.x, p.position.z, level) && p.position.y < level + v[0] ? 0.0f : 1.0f;
                     }, false, true });
+                t.push_back({ "noise", "Patches", "In patches of no particular shape, with bare ground between them.",
+                    { Field{ "size", "Size", "About how large a patch is.", Field::Kind::Number, 15.0f, 0.1f, 5000.0f, 0.1f, "%.1f m" },
+                      Field{ "cover", "Covers", "How much of the ground the patches cover.", Field::Kind::Number, 0.5f, 0.0f, 1.0f, 0.005f, "%.2f" },
+                      Field{ "soft", "Soft edge", "0: a patch ends at a line. More: it thins out towards its edge.", Field::Kind::Number, 0.2f, 0.0f, 1.0f, 0.005f, "%.2f" },
+                      Field{ "pattern", "Pattern", "Another number puts the patches elsewhere. Two items with the same size and pattern share their patches.", Field::Kind::Number, 1.0f, 0.0f, 9999.0f, 0.1f, "%.0f" } },
+                    [](const float* v, const ScatterPlace& p)
+                    {
+                        const float scale = 0.5f / v[0];             // (a patch is a hill of the noise and half of what lies round it)
+                        const float share = ShareBelow(Patches(p.position.x * scale, p.position.y * scale, p.position.z * scale, static_cast<uint32_t>(v[3] + 0.5f)));
+                        const float cover = v[1], soft = v[2];
+                        if (cover <= 0.0f) return 0.0f;
+                        if (cover >= 1.0f) return 1.0f;
+                        if (soft < 1e-4f) return share < cover ? 1.0f : 0.0f;
+                        // where the middle of the fading edge has to be for 'cover' to be covered altogether, also when a part of it falls off either end
+                        const float edge = cover < soft * 0.5f ? std::sqrt(2.0f * soft * cover) - soft * 0.5f
+                                         : cover > 1.0f - soft * 0.5f ? 1.0f + soft * 0.5f - std::sqrt(2.0f * soft * (1.0f - cover)) : cover;
+                        return std::clamp((edge - share) / soft + 0.5f, 0.0f, 1.0f);
+                    } });
+                t.push_back({ "distance", "Distance to objects", "Not too close to some objects, or only near them: a clearing round a house, stones along a wall. Measured from the box round each mesh.",
+                    { Field{ "useLeast", "Keep away", "", Field::Kind::Check, 1.0f },
+                      Field{ "least", "At least", "Closer than this there are none.", Field::Kind::Number, 3.0f, 0.0f, 10000.0f, 0.05f, "%.1f m", 0 },
+                      Field{ "useMost", "Only near them", "", Field::Kind::Check, 0.0f },
+                      Field{ "most", "Up to", "Further away there are none.", Field::Kind::Number, 20.0f, 0.0f, 10000.0f, 0.05f, "%.1f m", 2 },
+                      Field{ "fade", "Fade", "Thins out over this many metres before the limits.", Field::Kind::Number, 1.0f, 0.0f, 1000.0f, 0.05f, "%.1f m" } },
+                    [](const float* v, const ScatterPlace& p)
+                    {
+                        if (!p.objects || p.objects->empty()) return 1.0f;           // (none chosen yet: nothing to say)
+                        float d = FLT_MAX;
+                        for (const ScatterBox& b : *p.objects) d = std::min(d, b.Distance(p.position));
+                        return (v[0] > 0.5f && v[1] > 0.0f ? UpTo(-d, -v[1], v[4]) : 1.0f) * (v[2] > 0.5f ? UpTo(d, v[3], v[4]) : 1.0f);
+                    }, false, false, true });
                 return t;
             }();
             return types;
@@ -120,6 +200,9 @@ namespace DXEngine
 
     void ScatterRule::Sanitize()
     {
+        if (!type || !type->readsObjects) objects.clear();
+        std::erase_if(objects, [](Uuid id) { return !id; });
+        if (objects.size() > kMaxObjects) objects.resize(kMaxObjects);
         if (!type) { values.clear(); return; }
         const size_t had = values.size();
         values.resize(type->fields.size());

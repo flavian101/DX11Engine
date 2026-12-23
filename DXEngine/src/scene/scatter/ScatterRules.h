@@ -10,6 +10,7 @@
 //
 // The questions are asked on worker threads: a rule reads the place it is given and nothing else.
 // ============================================================================
+#include "scene/Uuid.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <string>
@@ -21,6 +22,14 @@ namespace DXEngine
     class Splatmap;
     class WaterSheets;
 
+    // An object a rule measures from: the box round a mesh, turned with it.
+    struct ScatterBox
+    {
+        DirectX::XMFLOAT4X4 toBox{};                     // world -> the box's space (distances stay as they are)
+        DirectX::XMFLOAT3 centre{}, extents{};
+        float Distance(const DirectX::XMFLOAT3& world) const;      // 0 inside it
+    };
+
     // A place something may stand, as the rules see it.
     struct ScatterPlace
     {
@@ -31,6 +40,7 @@ namespace DXEngine
         const Splatmap* paint = nullptr;                 // the terrain's texture layers (null: never painted, or no terrain) ...
         uint32_t column = 0, row = 0;                    // ... and the sample nearest to the place
         const WaterSheets* water = nullptr;              // null: no water near
+        const std::vector<ScatterBox>* objects = nullptr;          // the ones chosen for the rule that is asked (ScatterRule::objects)
 
         // How much of a texture layer lies here, 0 to 1. On a terrain nobody painted, layer 0 is everywhere; away from terrain there are no
         // layers, and every one of them counts as there (a rule about paint has nothing to say about a rock).
@@ -59,6 +69,7 @@ namespace DXEngine
         // The question: 'v' has one number per field, inside its limits. 0 = never here, 1 = nothing against it.
         float (*likely)(const float* v, const ScatterPlace& place) = nullptr;
         bool readsPaint = false, readsWater = false;     // what has to be handed to it (and worked out again when that changes)
+        bool readsObjects = false;                       // it has a list of objects to choose
     };
 
     namespace ScatterRules
@@ -76,6 +87,8 @@ namespace DXEngine
         const ScatterRuleType* type = nullptr;
         std::vector<float> values;                       // one per field of the type
         bool on = true;
+        std::vector<Uuid> objects;                       // of a kind that readsObjects: each stands for everything at and below it
+        static constexpr size_t kMaxObjects = 256;
 
         ScatterRule() = default;
         explicit ScatterRule(const ScatterRuleType& t);           // with the kind's starting values

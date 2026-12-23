@@ -28,6 +28,7 @@
 #include "scene/rock/RockComponent.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
@@ -286,6 +287,35 @@ int main(int argc, char** argv)
                 std::printf("    %zu things changed by hand: made in %.0f ms, settled %.0f ms later (slowest world part %.1f ms), a frame: world %.1f + render %.1f ms\n",
                             s.edits.size(), manyMs, settled, manyWorst, w3, r3);
             }
+        }
+        // painted: a stroke of a brush 20 m wide across the terrain, then all of it
+        {
+            ScatterComponent& s = e.Get<ScatterComponent>();
+            std::vector<uint32_t> ids;
+            for (const ScatterItem& i : s.items) ids.push_back(i.id);
+            ScatterPainting::Dab dab;
+            dab.radius = 10.0f;
+            dab.amount = 0.2f;
+            dab.tool = ScatterPainting::Tool::Erase;
+            double dabWorst = 0.0, frameWorst = 0.0;
+            for (int i = 0; i < 60; ++i)
+            {
+                dab.point = { -60.0f + 2.0f * i, 0.0f, 0.0f };
+                dabWorst = std::max(dabWorst, Ms([&] { ScatterPainting::Apply(scene, s, ids, dab); }));
+                frameWorst = std::max(frameWorst, frame().first);
+            }
+            const auto [strokeMs, w] = settle(e);
+            dab.radius = 200.0f;                         // (the widest there is)
+            dab.amount = 0.1f;
+            dab.point = {};
+            const double allMs = Ms([&] { ScatterPainting::Apply(scene, s, ids, dab); });
+            double heldWorst = 0.0;
+            for (int i = 0; i < 10; ++i) heldWorst = std::max(heldWorst, Ms([&] { ScatterPainting::Apply(scene, s, ids, dab); }));
+            const auto [allSettled, allWorst] = settle(e);
+            size_t tiles = 0;
+            for (const ScatterMask& m : s.masks) tiles += m.TileCount();
+            std::printf("    painted over 60 frames: the slowest dab %.2f ms, world part %.1f ms, right %.0f ms after the last; the widest brush over it all %.0f ms, held %.0f ms at most, settled %.0f ms later (%zu mask tiles)\n",
+                        dabWorst, frameWorst, strokeMs, allMs, heldWorst, allSettled, tiles);
         }
         SceneSnapshot with;
         const double takeMs = Ms([&] { with.Take(scene, bridge); });

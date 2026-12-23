@@ -59,6 +59,10 @@ namespace DXEngine
         // One more, standing where it does; 'thing' names the new one.
         bool Duplicate(Scene& scene, ScatterComponent& scatter, ScatterThing& thing);
 
+        // One where the rules did not put it, on a surface of the Scatter, standing as the item's things do. 'point', 'normal': of the surface,
+        // world. 'thing' names it.
+        bool Add(Scene& scene, ScatterComponent& scatter, uint32_t item, Uuid surface, const DirectX::XMFLOAT3& point, const DirectX::XMFLOAT3& normal, ScatterThing& thing);
+
         // ---- back to the rules (what was added goes)
         bool Reset(ScatterComponent& scatter, const ScatterThing& thing);
         enum class What : uint8_t { All, Removed };

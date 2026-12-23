@@ -23,6 +23,12 @@ namespace DXEngine
         return false;
     }
 
+    const ScatterMask* ScatterInputs::MaskOf(uint32_t item, Uuid surface) const
+    {
+        if (masks) for (const ScatterMask& m : *masks) if (m.item == item && m.surface == surface) return &m;
+        return nullptr;
+    }
+
     namespace
     {
         constexpr float kPi = 3.14159265f;
@@ -280,7 +286,8 @@ namespace DXEngine
             const ScatterItem& item;
             const ScatterSurface& surface;
             const std::vector<Ground>& grounds;
-            float weights = 0.0f;                        // of the variants, together
+            const ScatterMask* mask = nullptr;           // painted here (null: nothing)
+            std::vector<std::vector<ScatterBox>> objects;          // of each rule that measures from some
         };
 
         using Held = std::vector<std::pair<uint32_t, uint32_t>>;
@@ -306,7 +313,7 @@ namespace DXEngine
                 XMStoreFloat4x4(&back, XMMatrixTranspose(turn));
             }
             const XMMATRIX toMetric = XMLoadFloat4x4(&back), toArea = XMLoadFloat4x4(&s.in.toArea);
-            const XMVECTOR up = XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
+            const XMMATRIX toOwn = XMMatrixInverse(nullptr, StretchOf(s.surface));
 
             auto tile = std::make_shared<ScatterTile>();
             tile->matrices.resize(item.variants.size());
@@ -319,7 +326,13 @@ namespace DXEngine
                 const ScatterSpots::Spot& spot = spots[i];
                 const float roll = ScatterGenerator::Unit(spot.id, kKeep);
                 float likely = item.density;
-                if (roll >= likely) continue;            // (first: it costs nothing)
+                if (s.mask)
+                {
+                    XMFLOAT3 own;
+                    XMStoreFloat3(&own, XMVector3TransformNormal(XMLoadFloat3(&spot.at), toOwn));
+                    likely = ScatterMask::Density(likely, s.mask->At(own));
+                }
+                if (roll >= likely) continue;            // (first: it costs next to nothing)
 
                 XMVECTOR at = XMLoadFloat3(&spot.at), normal = XMLoadFloat3(&spot.normal);
                 ScatterPlace place;
@@ -359,37 +372,22 @@ namespace DXEngine
                     })) continue;                        // the part of the rock that is under the ground
                 place.slope = std::acos(std::clamp(place.normal.y, -1.0f, 1.0f)) * 180.0f / kPi;
                 place.water = s.in.water.get();
-                for (const ScatterRule& rule : item.rules)
+                for (size_t r = 0; r < item.rules.size(); ++r)
                 {
-                    likely *= rule.Likely(place);
+                    place.objects = r < s.objects.size() ? &s.objects[r] : nullptr;
+                    likely *= item.rules[r].Likely(place);
                     if (roll >= likely) break;
                 }
                 if (roll >= likely) continue;
 
-                // how it stands: its size and turn about the world's up, tipped towards the surface, a little into it
-                const float size = item.minScale + (item.maxScale - item.minScale) * ScatterGenerator::Unit(spot.id, kSize);
-                XMMATRIX m = XMMatrixScaling(size, size, size) * XMMatrixRotationY((ScatterGenerator::Unit(spot.id, kTurn) - 0.5f) * 2.0f * kPi * item.turn);
-                XMVECTOR stands = up;
-                if (item.lean > 0.0f)
-                {
-                    const XMVECTOR towards = XMVectorLerp(up, facing, item.lean);
-                    stands = XMVectorGetX(XMVector3LengthSq(towards)) > 1e-8f ? XMVector3Normalize(towards) : facing;
-                    const XMVECTOR axis = XMVector3Cross(up, stands);
-                    if (XMVectorGetX(XMVector3LengthSq(axis)) > 1e-10f)
-                        m = m * XMMatrixRotationAxis(axis, std::acos(std::clamp(XMVectorGetY(stands), -1.0f, 1.0f)));
-                    else if (XMVectorGetY(stands) < 0.0f)
-                        m = m * XMMatrixRotationX(kPi);  // straight down: any way over will do
-                }
-                m = m * toMetric;
-                at = at - XMVectorScale(XMVector3TransformNormal(stands, toMetric), item.sink * size);
+                // how it stands
+                XMFLOAT3 sink;
+                const XMFLOAT4X4 stands = ScatterGenerator::Stand(item, spot.id, place.normal, &sink);
+                XMMATRIX m = XMLoadFloat4x4(&stands) * toMetric;
+                at = at + XMVector3TransformNormal(XMLoadFloat3(&sink), toMetric);
                 m.r[3] = XMVectorSetW(at, 1.0f);
 
-                size_t variant = 0;
-                if (item.variants.size() > 1 && s.weights > 0.0f)
-                {
-                    float left = ScatterGenerator::Unit(spot.id, kVariant) * s.weights;
-                    while (variant + 1 < item.variants.size() && left >= item.variants[variant].weight) left -= item.variants[variant++].weight;
-                }
+                const size_t variant = ScatterGenerator::VariantOf(item, spot.id);
                 XMFLOAT4X4 stored;
                 XMStoreFloat4x4(&stored, m);
                 tile->matrices[variant].push_back(stored);
@@ -519,6 +517,44 @@ namespace DXEngine
             return true;
         }
 
+        // The parts of the surface's own space where what is painted changed. False: all of it may have.
+        bool MaskChanges(const ScatterMask* was, const ScatterMask* now, std::vector<ScatterMask::Part>& parts)
+        {
+            if (!was && !now) return true;
+            const ScatterMask& either = now ? *now : *was;
+            const ScatterMask blank(either.item, either.surface, either.Flat(), either.Cell());
+            const ScatterMask& a = was ? *was : blank;
+            const ScatterMask& b = now ? *now : blank;
+            if (!a.SameGrid(b)) return false;
+            parts = ScatterMask::Differences(a, b);
+            return true;
+        }
+
+        // Whether one of the parts reaches into a tile of spots.
+        bool Touches(const std::vector<ScatterMask::Part>& parts, const std::array<int32_t, 3>& tile, bool flat, const XMMATRIX& toOwn)
+        {
+            if (parts.empty()) return false;
+            XMVECTOR low = XMVectorReplicate(FLT_MAX), high = XMVectorReplicate(-FLT_MAX);
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                const auto at = [&](int axis) { return static_cast<float>(tile[static_cast<size_t>(axis)] + (corner >> axis & 1)) * ScatterGenerator::kTile; };
+                const XMVECTOR p = XMVector3TransformNormal(XMVectorSet(at(0), at(1), at(2), 0.0f), toOwn);
+                low = XMVectorMin(low, p);
+                high = XMVectorMax(high, p);
+            }
+            XMFLOAT3 l, h;
+            XMStoreFloat3(&l, low);
+            XMStoreFloat3(&h, high);
+            return std::any_of(parts.begin(), parts.end(), [&](const ScatterMask::Part& p)
+            { return p.first.x <= h.x && p.second.x >= l.x && p.first.z <= h.z && p.second.z >= l.z && (flat || (p.first.y <= h.y && p.second.y >= l.y)); });
+        }
+
+        const std::vector<ScatterBox>* BoxesOf(const ScatterInputs& in, Uuid object)
+        {
+            for (const ScatterInputs::Object& o : in.objects) if (o.entity == object) return &o.boxes;
+            return nullptr;
+        }
+
         template<class T> bool Same(const T& a, const T& b) { return std::memcmp(&a, &b, sizeof(T)) == 0; }
     }
 
@@ -534,6 +570,41 @@ namespace DXEngine
     }
 
     float ScatterGenerator::Unit(uint64_t id, uint32_t which) { return ToUnit(Mix(id, which)); }
+    uint64_t ScatterGenerator::MixIds(uint64_t a, uint64_t b) { return Mix(a, b); }
+
+    XMFLOAT4X4 ScatterGenerator::Stand(const ScatterItem& item, uint64_t id, const XMFLOAT3& normal, XMFLOAT3* sink)
+    {
+        // its size and turn about the world's up, tipped towards the surface, a little into it
+        const XMVECTOR up = XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), facing = XMLoadFloat3(&normal);
+        const float size = item.minScale + (item.maxScale - item.minScale) * Unit(id, kSize);
+        XMMATRIX m = XMMatrixScaling(size, size, size) * XMMatrixRotationY((Unit(id, kTurn) - 0.5f) * 2.0f * kPi * item.turn);
+        XMVECTOR stands = up;
+        if (item.lean > 0.0f)
+        {
+            const XMVECTOR towards = XMVectorLerp(up, facing, item.lean);
+            stands = XMVectorGetX(XMVector3LengthSq(towards)) > 1e-8f ? XMVector3Normalize(towards) : facing;
+            const XMVECTOR axis = XMVector3Cross(up, stands);
+            if (XMVectorGetX(XMVector3LengthSq(axis)) > 1e-10f)
+                m = m * XMMatrixRotationAxis(axis, std::acos(std::clamp(XMVectorGetY(stands), -1.0f, 1.0f)));
+            else if (XMVectorGetY(stands) < 0.0f)
+                m = m * XMMatrixRotationX(kPi);          // straight down: any way over will do
+        }
+        if (sink) XMStoreFloat3(sink, XMVectorScale(stands, -item.sink * size));
+        XMFLOAT4X4 out;
+        XMStoreFloat4x4(&out, m);
+        return out;
+    }
+
+    size_t ScatterGenerator::VariantOf(const ScatterItem& item, uint64_t id)
+    {
+        float weights = 0.0f;
+        for (const ScatterVariant& v : item.variants) weights += v.weight;
+        if (item.variants.size() < 2 || !(weights > 0.0f)) return 0;
+        size_t variant = 0;
+        float left = Unit(id, kVariant) * weights;
+        while (variant + 1 < item.variants.size() && left >= item.variants[variant].weight) left -= item.variants[variant++].weight;
+        return variant;
+    }
 
     bool ScatterGenerator::PlaceAlike(const ScatterItem& a, const ScatterItem& b)
     {
@@ -668,10 +739,27 @@ namespace DXEngine
                 // The tiles. One is taken over when its spots, how the item stands, where the surface is and everything its rules read are as before.
                 bool readsWater = false, readsPaint = false;
                 for (const ScatterRule& r : item.rules) if (r.on && r.type) { readsWater |= r.type->readsWater; readsPaint |= r.type->readsPaint; }
+                const ScatterMask* mask = in.MaskOf(item.id, surface.entity);
+                std::vector<ScatterMask::Part> repainted;
+                const bool maskKept = was && MaskChanges(was->MaskOf(item.id, surface.entity), mask, repainted);
+                Standing standing{ in, item, surface, grounds, mask, {} };
+                bool objectsKept = true;
+                for (size_t r = 0; r < item.rules.size(); ++r)
+                {
+                    const ScatterRule& rule = item.rules[r];
+                    if (!rule.on || !rule.type || !rule.type->readsObjects) continue;
+                    standing.objects.resize(item.rules.size());
+                    for (const Uuid id : rule.objects)
+                    {
+                        const std::vector<ScatterBox>* now = BoxesOf(in, id);
+                        const std::vector<ScatterBox>* then = was ? BoxesOf(*was, id) : nullptr;
+                        objectsKept &= (now == nullptr) == (then == nullptr) && (!now || std::equal(now->begin(), now->end(), then->begin(), then->end(), [](const ScatterBox& a, const ScatterBox& b) { return Same(a, b); }));
+                        if (now) standing.objects[r].insert(standing.objects[r].end(), now->begin(), now->end());
+                    }
+                }
                 const bool keep = old && old->spots == patch.spots && wasItem && PlaceAlike(*wasItem, item) && areaKept && Same(wasSurface->rigid, surface.rigid)
-                    && (!readsWater || waterKept) && (surface.ground || groundsKept);
-                Standing standing{ in, item, surface, grounds };
-                for (const ScatterVariant& v : item.variants) standing.weights += v.weight;
+                    && (!readsWater || waterKept) && (surface.ground || groundsKept) && maskKept && objectsKept;
+                const XMMATRIX toOwn = XMMatrixInverse(nullptr, StretchOf(surface));
 
                 patch.held = HoldBack(surface, *patch.spots, patch.spacing, of(taken, item.id, surface.entity), here);
 
@@ -681,7 +769,7 @@ namespace DXEngine
                 JobSystem::Get().ParallelFor(tiles.size(), [&](size_t t)
                 {
                     const auto held = HeldIn(patch.held, t);
-                    if (keep && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint)))
+                    if (keep && !Touches(repainted, tiles[t].key, surface.ground != nullptr, toOwn) && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint)))
                     { patch.tiles[t] = old->tiles[t]; return; }
                     patch.tiles[t] = PlaceTile(standing, tiles[t].spots, held);
                     made[t] = 1;

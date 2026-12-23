@@ -4,6 +4,7 @@
 #include "editor/modes/FoliageMode.h"
 #include "editor/modes/WaterMode.h"
 #include "editor/modes/RockMode.h"
+#include "editor/modes/ScatterMode.h"
 #include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
 #include "camera/Camera.h"
@@ -48,7 +49,7 @@ namespace DXEngine
             {
                 PropertyGrid::Note("Click an entity in the viewport to select it; drag over empty space for a box. Ctrl / Shift add to the selection.");
                 PropertyGrid::Note("W E R move, rotate and scale it with the gizmo, Q hides the gizmo, F frames the selection.");
-                PropertyGrid::Note("Landscape shapes and paints a terrain, Foliage scatters rocks and plants on it, Water makes rivers, lakes and seas, Rock makes and sculpts a rock.");
+                PropertyGrid::Note("Landscape shapes and paints a terrain, Foliage scatters rocks and plants on it, Water makes rivers, lakes and seas, Rock makes and sculpts a rock, Scatter paints what a Scatter places.");
                 return false;
             }
         };
@@ -58,7 +59,7 @@ namespace DXEngine
     EditorModes::EditorModes()
         : m_Select(std::make_unique<SelectMode>()), m_Landscape(std::make_unique<LandscapeMode>(m_Brush)),
           m_Foliage(std::make_unique<FoliageMode>(m_Brush)), m_Water(std::make_unique<WaterMode>()),
-          m_Rock(std::make_unique<RockMode>())
+          m_Rock(std::make_unique<RockMode>()), m_Scatter(std::make_unique<ScatterMode>())
     {
     }
 
@@ -72,6 +73,7 @@ namespace DXEngine
         case EditorModeId::Foliage:   return *m_Foliage;
         case EditorModeId::Water:     return *m_Water;
         case EditorModeId::Rock:      return *m_Rock;
+        case EditorModeId::Scatter:   return *m_Scatter;
         case EditorModeId::Select:    break;
         }
         return *m_Select;
@@ -82,6 +84,7 @@ namespace DXEngine
     FoliageMode& EditorModes::Foliage() { return *m_Foliage; }
     WaterMode& EditorModes::Water() { return *m_Water; }
     RockMode& EditorModes::Rock() { return *m_Rock; }
+    ScatterMode& EditorModes::Scatter() { return *m_Scatter; }
     bool EditorModes::ShapingGround() const { return Get(m_Active).ShapingGround(); }
 
     void EditorModes::Enter(EditorContext& ctx, EditorModeId id)
@@ -123,11 +126,16 @@ namespace DXEngine
 
         // one button a mode, the active one lit
         const float count = static_cast<float>(std::size(kAll));
-        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (count - 1.0f)) / count;
+        float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (count - 1.0f)) / count;
+        float widest = 0.0f;
+        for (const EditorModeId id : kAll) widest = std::max(widest, ImGui::CalcTextSize(Get(id).Name()).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+        const bool oneRow = width >= widest;                 // else each as wide as its name, on as many rows as it takes
+        if (!oneRow) width = 0.0f;
         for (size_t i = 0; i < std::size(kAll); ++i)
         {
-            if (i) ImGui::SameLine();
             IEditorMode& mode = Get(kAll[i]);
+            if (i && oneRow) ImGui::SameLine();
+            else if (i) PropertyGrid::SameLineIfFits(mode.Name());
             const bool current = kAll[i] == m_Active;
             if (current) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::Colors().accent);
             char label[48];
@@ -206,6 +214,7 @@ namespace DXEngine
             if (ImGui::IsKeyPressed(ImGuiKey_3, false)) Enter(ctx, EditorModeId::Foliage);
             if (ImGui::IsKeyPressed(ImGuiKey_4, false)) Enter(ctx, EditorModeId::Water);
             if (ImGui::IsKeyPressed(ImGuiKey_5, false)) Enter(ctx, EditorModeId::Rock);
+            if (ImGui::IsKeyPressed(ImGuiKey_6, false)) Enter(ctx, EditorModeId::Scatter);
         }
         if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false))
         {

@@ -11,6 +11,7 @@
 // The things are not entities: they are drawn instanced, by tile, the way foliage is.
 // ============================================================================
 #include "scene/Uuid.h"
+#include "scene/scatter/ScatterMask.h"
 #include "scene/scatter/ScatterRules.h"
 #include <DirectXMath.h>
 #include <cstdint>
@@ -85,12 +86,14 @@ namespace DXEngine
         DirectX::XMFLOAT4 turn{ 0.0f, 0.0f, 0.0f, 1.0f };       // a quaternion, relative to the turn of 'on'
         DirectX::XMFLOAT3 scale{ 1.0f, 1.0f, 1.0f };
 
+        // The same place left empty (how it stood no longer matters).
+        ScatterEdit Gone() const;
         bool operator==(const ScatterEdit& o) const;
     };
 
     struct ScatterComponent
     {
-        static constexpr size_t kMaxItems = 64, kMaxVariants = 16, kMaxRules = 16, kMaxEdits = 200000;
+        static constexpr size_t kMaxItems = 64, kMaxVariants = 16, kMaxRules = 16, kMaxEdits = 200000, kMaxMasks = 4096;
 
         uint32_t seed = 1;
         std::vector<Uuid> surfaces;      // entities; each stands for everything at and below it that has a surface (a terrain, a mesh). One that
@@ -101,10 +104,13 @@ namespace DXEngine
         uint32_t nextItem = 1;           // the id the next item gets
         std::vector<ScatterEdit> edits;  // by hand
         uint32_t nextEdit = 1;           // the number the next edit gets
+        std::vector<ScatterMask> masks;  // painted (ScatterPainting): at most one for each item on each surface
 
         // Adds an item (its id is given here). Null when there are as many as there can be.
         ScatterItem* AddItem(ScatterItem item);
-        // Takes an item away, with its edits.
+        // One more item like it, with what was painted for it (not what was changed by hand). Null as AddItem.
+        ScatterItem* CopyItem(size_t index);
+        // Takes an item away, with its edits and its paint.
         void RemoveItem(size_t index);
         // Takes a variant away; the things set to it by hand become the item's first.
         void RemoveVariant(ScatterItem& item, size_t variant);

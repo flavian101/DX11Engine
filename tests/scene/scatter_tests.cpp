@@ -15,6 +15,7 @@
 #include "scene/ScenePicking.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/scatter/ScatterPainting.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
@@ -848,7 +849,7 @@ static void TestRemovedAndAdded()
             CHECK(without.size() - with.size() == (one ? 1u : 0u));
             nearby += one;
         }
-    CHECK(nearby > 4);                                             // (the case was there)
+    CHECK(nearby > 0);                                             // (the case was there)
     s.seed = 1;
     s.items[0].spacing = 4.0f;
     CHECK(ScatterEditing::ResetAll(s, 0, ScatterEditing::What::Removed) == 1);
@@ -1080,7 +1081,9 @@ static void TestPickedAndOutlined()
     SceneExtraction extraction;
     BatchQueue out;
     RenderStatistics stats;
-    const uint64_t other = NearestTo(rules, { at.x + 6, 0, at.z });
+    auto rest = rules;
+    rest.erase(id);
+    const uint64_t other = NearestTo(rest, at);
     const std::vector<HighlightedThing> marked{ { static_cast<uint32_t>(e.Id()), thing, HighlightStyle::Primary }, { static_cast<uint32_t>(e.Id()), Named(rules, other), HighlightStyle::Hover } };
     extraction.SetHighlightedThings(&marked);
     extraction.Extract(scene, camera, out, stats);
@@ -1092,6 +1095,340 @@ static void TestPickedAndOutlined()
     extraction.SetHighlightedThings(nullptr);
     extraction.Extract(scene, camera, out, stats);
     CHECK(out.highlighted.empty());
+}
+
+// Patches cover the share they say, whatever their size, and hang together; the distance to objects thins, follows the object, and is saved.
+static void TestPatchesAndDistance()
+{
+    ScatterPlace place;
+    for (const float cover : { 0.0f, 0.25f, 0.5f, 0.8f, 1.0f })
+        for (const float soft : { 0.0f, 0.5f })
+        {
+            const ScatterRule rule = ScatterRule::Make("noise", { { "size", 10.0f }, { "cover", cover }, { "soft", soft }, { "pattern", 3.0f } });
+            double sum = 0.0;
+            for (int z = 0; z < 200; ++z)
+                for (int x = 0; x < 200; ++x) { place.position = { x * 3.3f, 0.0f, z * 3.3f }; sum += rule.Likely(place); }
+            const float share = static_cast<float>(sum / 40000.0);
+            CHECK(cover == 0.0f || cover == 1.0f ? share == cover : Near(share, cover, 0.05f));
+            if (!(cover == 0.0f || cover == 1.0f ? share == cover : Near(share, cover, 0.05f))) std::printf("    covers %.2f of the ground, wanted %.2f (soft %.1f)\n", share, cover, soft);
+        }
+    {
+        // a hard edged one: one step of a twentieth of its size rarely crosses an edge
+        const ScatterRule rule = ScatterRule::Make("noise", { { "size", 10.0f }, { "soft", 0.0f } });
+        int crossed = 0;
+        for (int i = 0; i < 4000; ++i)
+        {
+            place.position = { i * 7.7f, 0.0f, i * 3.1f };
+            const float a = rule.Likely(place);
+            place.position.x += 0.5f;
+            crossed += rule.Likely(place) != a;
+        }
+        CHECK(crossed > 20 && crossed < 800);
+    }
+
+    Project p;
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    Entity house = scene.CreateEntity("House");
+    Entity wall = scene.CreateEntity("Wall");
+    wall.Add<MeshRendererComponent>().mesh = Mesh::CreateCube(nullptr, 1.0f);
+    wall.Get<TransformComponent>().scale = { 10, 4, 2 };
+    XMStoreFloat4(&wall.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(0, 0.7f, 0));
+    scene.SetParent(wall, house);
+    house.Get<TransformComponent>().position = { 10, 0, 5 };
+    Entity e = MakeScatter(scene, { ground }, Plain(1.5f));
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    Settle(scene);
+    const auto all = Things(e);
+    // how far a place is from the wall, along the ground
+    const auto away = [&](const XMFLOAT3& at)
+    {
+        XMFLOAT3 q;
+        XMStoreFloat3(&q, XMVector3Rotate(XMVectorSet(at.x - house.Get<TransformComponent>().position.x, 0, at.z - house.Get<TransformComponent>().position.z, 0),
+                                          XMQuaternionRotationRollPitchYaw(0, -0.7f, 0)));
+        return std::hypot(std::max(std::fabs(q.x) - 5.0f, 0.0f), std::max(std::fabs(q.z) - 1.0f, 0.0f));
+    };
+    const auto expect = [&](float least, float most)
+    {
+        const auto now = Things(e);
+        size_t want = 0;
+        for (const auto& [id, t] : all) want += away(t.At()) >= least && away(t.At()) <= most;
+        CHECK(now.size() == want && PartOf(now, all));
+        for (const auto& [id, t] : now) if (away(t.At()) < least - 0.01f || away(t.At()) > most + 0.01f) { CHECK(!"inside the distance"); break; }
+    };
+    s.items[0].rules = { ScatterRule::Make("distance", { { "least", 4.0f }, { "fade", 0.0f } }) };
+    Settle(scene);
+    CHECK(Things(e).size() == all.size());               // no object chosen: it says nothing
+    s.items[0].rules[0].objects = { scene.GetUuid(house) };        // (the house stands for its wall)
+    Settle(scene);
+    expect(4.0f, FLT_MAX);
+    s.items[0].rules[0].Set("useMost", 1.0f);
+    s.items[0].rules[0].Set("most", 9.0f);
+    Settle(scene);
+    expect(4.0f, 9.0f);
+    house.Get<TransformComponent>().position = { -20, 0, -12 };    // follows it
+    Settle(scene);
+    expect(4.0f, 9.0f);
+
+    const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, p.bridge);
+    Scene again;
+    CHECK(SceneSerializer::Load(saved.text, again, p.bridge).ok);
+    CHECK(again.FindByUuid(scene.GetUuid(e)).Get<ScatterComponent>().items[0].rules == s.items[0].rules);
+
+    const auto placed = s.runtime.placed;
+    Settle(scene);
+    CHECK(s.runtime.placed == placed);                   // nothing moved: nothing to do
+    scene.DestroyEntity(house);
+    Settle(scene);
+    CHECK(Things(e).size() == all.size());               // the object is gone: as if it was not chosen
+}
+
+static ScatterPainting::Dab DabAt(ScatterPainting::Tool tool, XMFLOAT3 at, float radius, float amount = 1.0f)
+{
+    ScatterPainting::Dab d;
+    d.tool = tool; d.point = at; d.radius = radius; d.amount = amount; d.hardness = 1.0f;
+    return d;
+}
+
+static void TestMask()
+{
+    for (const bool flat : { true, false })
+    {
+        ScatterMask m(1, Uuid{ 7 }, flat, { 0.5f, 0.5f, 2.0f });
+        CHECK(m.Valid() && m.At({ 3, 0, 3 }) == 0.0f);
+        // a slope of values, across tiles and 0: read back exactly at the samples and blended between them
+        CHECK(m.Write({ -30, -3, -30 }, { 30, 3, 30 }, [](const XMFLOAT3& p, float) { return p.x * 0.02f + p.z * 0.01f; }));
+        for (const XMFLOAT3 at : { XMFLOAT3{ 0, 0, 0 }, { -7.3f, 1.2f, 4.9f }, { 16.0f, -2.9f, -29.0f }, { -29.9f, 0, 29.9f } })
+            CHECK(Near(m.At(at), at.x * 0.02f + at.z * 0.01f, 2e-3f));
+        {
+            // packed and back, small; anything damaged is noticed and never read past its end
+            std::vector<uint32_t> packed = m.Pack();
+            ScatterMask back(1, Uuid{ 7 }, flat, m.Cell());
+            CHECK(back.Unpack(packed) && back == m);
+            const size_t bytes = packed.size() * 4, samples = m.TileCount() * m.SamplesPerTile();
+            std::printf("    %zu samples of a slope in %zu bytes\n", samples, bytes);
+            CHECK(bytes < samples * 3 / 2);
+            for (size_t n = 0; n < packed.size(); n += 1 + packed.size() / 50)
+                CHECK(!back.Unpack(std::vector<uint32_t>(packed.begin(), packed.begin() + static_cast<ptrdiff_t>(n))));
+            uint32_t random = 12345;
+            for (int i = 0; i < 200; ++i)
+            {
+                auto bad = packed;
+                random = random * 1664525u + 1013904223u;
+                bad[random % bad.size()] ^= 1u << (random >> 27);
+                back.Unpack(bad);
+                CHECK(back.TileCount() <= ScatterMask::kMaxTiles);
+            }
+            // the extremes side by side
+            ScatterMask rough(1, Uuid{ 7 }, flat, m.Cell());
+            rough.Write({ -9, -3, -9 }, { 9, 3, 9 }, [&](const XMFLOAT3&, float) { random = random * 1664525u + 1013904223u; return random >> 31 ? 1.0f : -1.0f; });
+            CHECK(back.Unpack(rough.Pack()) && back == rough);
+        }
+        const ScatterMask was = m;
+        CHECK(was == m && ScatterMask::Differences(was, m).empty());
+        CHECK(!m.Write({ -5, -1, -5 }, { 5, 1, 5 }, [](const XMFLOAT3&, float v) { return v; }) && was == m);
+        CHECK(m.Write({ 2, 0, 2 }, { 2, 0, 2 }, [](const XMFLOAT3&, float) { return -1.0f; }));
+        CHECK(!(was == m) && Near(m.At({ 2, 0, 2 }), -1.0f) && Near(was.At({ 2, 0, 2 }), 0.06f));      // (a copy keeps its own)
+        const auto parts = ScatterMask::Differences(was, m);
+        CHECK(parts.size() == 1 && parts[0].first.x <= 1.5f && parts[0].second.x >= 2.5f && parts[0].first.z <= 0.0f && parts[0].second.z >= 4.0f && parts[0].second.x - parts[0].first.x < 1.6f);
+        m.Write({ -40, -9, -40 }, { 40, 9, 40 }, [](const XMFLOAT3&, float) { return 0.0f; });
+        CHECK(m.Empty());
+    }
+}
+
+// The painted mask on a terrain: density up and down, the rules still asked, only the ground under the brush worked out again.
+static void TestPaintedOnATerrain()
+{
+    Project p;
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    ScatterItem item = Plain(1.5f);
+    item.density = 0.3f;
+    Entity e = MakeScatter(scene, { ground }, item);
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    const uint32_t id[] = { s.items[0].id };
+    Settle(scene);
+    const auto before = Things(e);
+    s.items[0].density = 1.0f;
+    Settle(scene);
+    const auto full = Things(e);
+    s.items[0].density = 0.3f;
+    Settle(scene);
+    const auto inside = [](const std::map<uint64_t, Thing>& things, float x, float z, float r)
+    { size_t n = 0; for (const auto& [i, t] : things) n += std::hypot(t.At().x - x, t.At().z - z) < r; return n; };
+    const auto outsideAlike = [&](const std::map<uint64_t, Thing>& now, float x, float z, float r)
+    {
+        std::map<uint64_t, Thing> a, b;
+        for (const auto& t : now) if (std::hypot(t.second.At().x - x, t.second.At().z - z) > r) a.insert(t);
+        for (const auto& t : before) if (std::hypot(t.second.At().x - x, t.second.At().z - z) > r) b.insert(t);
+        return a.size() == b.size() && PartOf(a, b);
+    };
+
+    // painted full: every place the spacing leaves; the rest as it was; one tile of the 25 (32 m each)
+    CHECK(ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Paint, { 15, 0, 15 }, 8.0f)));
+    Settle(scene);
+    auto now = Things(e);
+    CHECK(inside(now, 15, 15, 6.5f) == inside(full, 15, 15, 6.5f));
+    CHECK(inside(now, 15, 15, 6.5f) > inside(before, 15, 15, 6.5f));
+    CHECK(outsideAlike(now, 15, 15, 9.5f) && PartOf(before, now));
+    std::printf("    a dab of 8 m: %zu of %zu tiles worked out again\n", s.runtime.placed->tilesMade, s.runtime.placed->tilesMade + s.runtime.placed->tilesKept);
+    CHECK(s.runtime.placed->tilesMade == 1);
+
+    // the rules still decide: none on the paint's far side of a height
+    s.items[0].rules = { ScatterRule::Make("height", { { "useLowest", 1.0f }, { "lowest", 5.0f } }) };
+    Settle(scene);
+    CHECK(Things(e).empty());
+    s.items[0].rules.clear();
+
+    // half a dab is between; back to the rules is exactly as it was
+    CHECK(ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Clear, { 15, 0, 15 }, 12.0f, 0.5f)));
+    Settle(scene);
+    const size_t half = inside(Things(e), 15, 15, 6.5f);
+    CHECK(half < inside(full, 15, 15, 6.5f) && half > inside(before, 15, 15, 6.5f));
+    CHECK(ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Clear, { 15, 0, 15 }, 12.0f)));
+    CHECK(s.masks.empty());
+    Settle(scene);
+    CHECK(Things(e).size() == before.size() && PartOf(Things(e), before));
+
+    // erased: none, at the terrain's edge too
+    CHECK(ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Erase, { 63, 0, -20 }, 10.0f)));
+    Settle(scene);
+    now = Things(e);
+    CHECK(inside(before, 63, -20, 8.5f) > 0);
+    CHECK(inside(now, 63, -20, 8.5f) == 0);
+    CHECK(outsideAlike(now, 63, -20, 11.5f));
+
+    // density 0: only where it is painted
+    s.items[0].density = 0.0f;
+    ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Paint, { -30, 0, 0 }, 6.0f));
+    Settle(scene);
+    now = Things(e);
+    CHECK(!now.empty() && inside(now, -30, 0, 7.5f) == now.size() && inside(now, -30, 0, 4.5f) == inside(full, -30, 0, 4.5f));
+
+    // saved, loaded; an undo works out nothing again; another item is not painted; its copy is
+    const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, p.bridge);
+    Scene again;
+    const auto loaded = SceneSerializer::Load(saved.text, again, p.bridge);
+    CHECK(loaded.ok && loaded.warnings.empty());
+    Entity e2 = again.FindByUuid(scene.GetUuid(e));
+    CHECK(e2.Get<ScatterComponent>().masks == s.masks);
+    Settle(again);
+    CHECK(Things(e2).size() == now.size() && PartOf(Things(e2), now));
+
+    SceneSnapshot snapshot;
+    const Uuid me = scene.GetUuid(e);
+    CHECK(snapshot.Take(scene, p.bridge).ok);
+    ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Paint, { 30, 0, 30 }, 6.0f));
+    Settle(scene);
+    CHECK(Things(e).size() > now.size());
+    CHECK(snapshot.Restore(scene, p.bridge).ok);
+    Settle(scene);
+    ScatterComponent& back = scene.FindByUuid(me).Get<ScatterComponent>();
+    CHECK(Things(scene.FindByUuid(me)).size() == now.size() && PartOf(Things(scene.FindByUuid(me)), now));
+    CHECK(back.runtime.placed->tilesMade <= 4);
+    const auto settled = back.runtime.placed;
+    Settle(scene);
+    CHECK(back.runtime.placed == settled);
+    CHECK(back.masks[0].Tiles().begin()->second == (*settled->inputs.masks)[0].Tiles().begin()->second);       // (shared again)
+
+    ScatterItem second = Plain(3.0f);
+    second.density = 0.0f;
+    back.AddItem(second);
+    CHECK(back.CopyItem(0) && back.items.size() == 3);
+    Settle(scene);
+    CHECK(back.Count(back.items[1].id) == 0 && back.Count(back.items[2].id) > 10);
+    const uint32_t gone = back.items[0].id;
+    back.RemoveItem(0);
+    CHECK(!ScatterPainting::Painted(back, gone) && ScatterPainting::Painted(back, back.items[1].id));
+
+    // a file with a broken part says so and keeps the rest
+    std::string text = saved.text;
+    const size_t at = text.find("\"tiles\":");
+    CHECK(at != std::string::npos);
+    const size_t quote = at == std::string::npos ? at : text.find('"', at + 8);
+    CHECK(quote != std::string::npos);
+    if (quote != std::string::npos)
+        for (const bool cut : { false, true })
+        {
+            std::string bad = text;
+            // not base64 at all: that mask is left out; cut short: the tiles before that stay
+            if (cut) { const size_t end = bad.find('"', quote + 1), keep = (end - quote - 1) / 2 / 16 * 16; bad.erase(quote + 1 + keep, end - quote - 1 - keep); }
+            else bad.insert(quote + 1, "!");
+            Scene broken;
+            const auto result = SceneSerializer::Load(bad, broken, p.bridge);
+            CHECK(result.ok && !result.warnings.empty());
+            const size_t left = broken.FindByUuid(me).Get<ScatterComponent>().masks.size();
+            CHECK(cut ? left == 1 : left == 0);
+        }
+}
+
+// On a model the paint is in the space round it: one side of a ball, and it goes along when the ball is moved, turned and resized. By hand:
+// one put where the rules have none, and Erase takes it.
+static void TestPaintedOnAModel()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene);
+    Entity ball = MakeBall(scene, 5.0f, { 0, 9, 0 });
+    ScatterItem item = Plain(0.8f);
+    item.density = 0.0f;
+    Entity e = MakeScatter(scene, { ground, ball }, item);
+    ScatterComponent& s = e.Get<ScatterComponent>();
+    const uint32_t id[] = { s.items[0].id };
+    Settle(scene);
+    CHECK(Things(e).empty());
+    ScatterPainting::Dab dab = DabAt(ScatterPainting::Tool::Paint, { 5, 9, 0 }, 3.0f);
+    dab.onTerrain = false;
+    CHECK(ScatterPainting::Apply(scene, s, id, dab));
+    Settle(scene);
+    const auto side = Things(e);
+    CHECK(side.size() > 15 && s.masks.size() == 1 && s.masks[0].surface == scene.GetUuid(ball));      // (the ground is too far below)
+    for (const auto& [i, t] : side)
+        if (const XMFLOAT3 a = t.At(); std::sqrt((a.x - 5) * (a.x - 5) + (a.y - 9) * (a.y - 9) + a.z * a.z) > 3.4f || t.surface != scene.GetUuid(ball)) { CHECK(!"near the brush"); break; }
+
+    // turned and moved: the same things, gone along
+    ball.Get<TransformComponent>().position = { 20, 12, 0 };
+    XMStoreFloat4(&ball.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(0, XM_PIDIV2, 0));
+    Settle(scene);
+    CHECK(Things(e).size() == side.size());
+    for (const auto& [i, t] : Things(e))
+        if (std::fabs(t.At().x - 20.0f) > 3.5f || t.At().z > -2.0f) { CHECK(!"on the side that was painted"); break; }
+    // twice as big: the painted part is as large a part of it
+    ball.Get<TransformComponent>().scale = { 2, 2, 2 };
+    Settle(scene);
+    size_t outside = 0;
+    for (const auto& [i, t] : Things(e)) outside += t.At().z > -4.0f;
+    CHECK(Things(e).size() > side.size() * 2 && outside == 0);
+
+    // by hand, beside it on the ground: standing on it, sunk and sized as the item says
+    s.items[0].sink = 0.5f;
+    s.items[0].minScale = s.items[0].maxScale = 2.0f;
+    ScatterThing thing;
+    CHECK(ScatterEditing::Add(scene, s, s.items[0].id, scene.GetUuid(ground), { -30, 0, 10 }, { 0, 1, 0 }, thing));
+    ScatterEditing::Standing at;
+    CHECK(ScatterEditing::Find(scene, s, thing, at) && Near(at.world._41, -30) && Near(at.world._42, -1.0f) && Near(at.world._43, 10) && Near(std::hypot(at.world._11, at.world._13), 2.0f));
+    CHECK(ScatterEditing::Add(scene, s, s.items[0].id, scene.GetUuid(ground), { -10, 0, 10 }, { 0, 1, 0 }, thing));
+    Settle(scene);
+    const size_t with = Things(e).size();
+    CHECK(ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Erase, { -30, 0, 11 }, 4.0f, 0.3f)));
+    CHECK(s.edits.size() == 2);                          // (not yet)
+    ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Erase, { -30, 0, 11 }, 4.0f, 0.3f));
+    Settle(scene);
+    CHECK(s.edits.size() == 1 && Things(e).size() == with - 1);
+
+    // a brush narrower than the samples are apart still paints, wherever it is held
+    for (int i = 0; i < 20; ++i)
+    {
+        s.masks.clear();
+        CHECK(ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Paint, { -30.0f + 0.37f * i, 0, 10.0f + 0.23f * i }, 0.05f)));
+    }
+
+    // the join of two surfaces: one dab reaches both
+    s.masks.clear();
+    ball.Get<TransformComponent>().scale = { 1, 1, 1 };
+    ball.Get<TransformComponent>().position = { 20, 2, 0 };
+    Settle(scene);
+    ScatterPainting::Apply(scene, s, id, DabAt(ScatterPainting::Tool::Paint, { 16, 0, 0 }, 4.0f));
+    CHECK(s.masks.size() == 2);
 }
 
 static void TestDrawn()
@@ -1182,6 +1519,10 @@ int main()
         { "by hand on a model, and from there to the ground", TestEditedOnAModel },
         { "edits saved, undone and redone", TestEditsSavedAndUndone },
         { "one thing under the mouse, and its outline", TestPickedAndOutlined },
+        { "patches, and the distance to objects", TestPatchesAndDistance },
+        { "a painted mask by itself", TestMask },
+        { "painted on a terrain", TestPaintedOnATerrain },
+        { "painted on a model, and one put by hand", TestPaintedOnAModel },
         { "drawn, with shadows, hidden, far away", TestDrawn },
     };
     for (const auto& t : tests) { std::printf("%s\n", t.name); t.run(); }

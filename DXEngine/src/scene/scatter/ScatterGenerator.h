@@ -55,6 +55,11 @@ namespace DXEngine
         DirectX::XMFLOAT4 waterArea{};                   // the part of the world 'water' was read for (x0, z0, x1, z1)
         std::shared_ptr<const WaterSheets> water;
         std::shared_ptr<const std::vector<ScatterEdit>> edits;       // null: none
+        std::shared_ptr<const std::vector<ScatterMask>> masks;       // null: nothing painted
+        // what the rules that are on measure from, as it is now
+        struct Object { Uuid entity; std::vector<ScatterBox> boxes; };
+        std::vector<Object> objects;
+        const ScatterMask* MaskOf(uint32_t item, Uuid surface) const;
 
         bool Asks(bool ScatterRuleType::* what) const;   // whether a rule that is on reads that (readsPaint, readsWater)
     };
@@ -112,6 +117,12 @@ namespace DXEngine
         // Where a thing put there by hand stands: model -> the metric space of the surface it is on ('ground': of a terrain, else null).
         DirectX::XMFLOAT4X4 PlaceOf(const ScatterEdit& edit, const Heightfield* ground, const DirectX::XMFLOAT3X3& stretch);
 
+        // How a thing of an item stands on a surface that faces 'normal' (world, unit): its size, turn and lean, without a place. 'id' gives it
+        // its random numbers. 'sink': what to add to the place it stands at, for how deep it is in the surface.
+        DirectX::XMFLOAT4X4 Stand(const ScatterItem& item, uint64_t id, const DirectX::XMFLOAT3& normal, DirectX::XMFLOAT3* sink = nullptr);
+        // Which of the item's variants it is.
+        size_t VariantOf(const ScatterItem& item, uint64_t id);
+
         // Whether the two items place alike (their names, models, distances and shadows do not matter).
         bool PlaceAlike(const ScatterItem& a, const ScatterItem& b);
 
@@ -119,5 +130,6 @@ namespace DXEngine
         void Split(const DirectX::XMFLOAT4X4& world, DirectX::XMFLOAT4X4& rigid, DirectX::XMFLOAT3X3& stretch);
         // A number in [0, 1) of a spot's own; 'which' tells its uses apart.
         float Unit(uint64_t id, uint32_t which);
+        uint64_t MixIds(uint64_t a, uint64_t b);         // a new well spread number from two
     }
 }

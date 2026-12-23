@@ -289,13 +289,7 @@ namespace DXEngine::ScatterEditing
         ScatterEdit* e = Take(scene, s, thing);
         if (!e) return false;
         if (e->added) s.edits.erase(s.edits.begin() + (e - s.edits.data()));
-        else
-        {
-            ScatterEdit gone;                                // (how it stood no longer matters)
-            gone.number = e->number; gone.item = e->item; gone.surface = e->surface; gone.id = e->id; gone.from = e->from;
-            gone.removed = true;
-            *e = gone;
-        }
+        else *e = e->Gone();
         return true;
     }
 
@@ -311,6 +305,31 @@ namespace DXEngine::ScatterEditing
         e.id = e.number;                                     // (its own: it has no place of the rules)
         e.variant = now.variant;
         if (!Write(scene, e, now.world, now.on)) return false;
+        ++s.nextEdit;
+        s.edits.push_back(e);
+        thing = { e.surface, e.item, e.id, e.number };
+        return true;
+    }
+
+    bool Add(Scene& scene, ScatterComponent& s, uint32_t itemId, Uuid surface, const XMFLOAT3& point, const XMFLOAT3& normal, ScatterThing& thing)
+    {
+        const ScatterItem* item = ItemOf(s, itemId);
+        if (!item || s.edits.size() >= ScatterComponent::kMaxEdits) return false;
+        ScatterEdit e;
+        e.number = s.nextEdit;
+        e.item = itemId;
+        e.added = true;
+        e.surface = surface;
+        e.id = e.number;
+        const uint64_t own = ScatterGenerator::MixIds(ScatterGenerator::MixIds(s.seed, 0x68616E64u), e.number);      // its random numbers
+        e.variant = static_cast<uint32_t>(ScatterGenerator::VariantOf(*item, own));
+        XMFLOAT3 sink;
+        const XMFLOAT4X4 stands = ScatterGenerator::Stand(*item, own, normal, &sink);
+        XMMATRIX m = XMLoadFloat4x4(&stands);
+        m.r[3] = XMVectorSetW(XMLoadFloat3(&point) + XMLoadFloat3(&sink), 1.0f);
+        XMFLOAT4X4 world;
+        XMStoreFloat4x4(&world, m);
+        if (!Write(scene, e, world, surface)) return false;
         ++s.nextEdit;
         s.edits.push_back(e);
         thing = { e.surface, e.item, e.id, e.number };

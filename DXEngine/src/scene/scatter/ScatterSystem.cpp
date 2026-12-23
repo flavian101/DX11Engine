@@ -118,6 +118,15 @@ namespace DXEngine
             return !ids.contains(e.item) || !std::isfinite(turn) || turn < 1e-6f || (e.added && e.removed) || (!e.added && !e.surface) || (!e.removed && !e.on);
         });
         if (edits.size() > kMaxEdits) edits.resize(kMaxEdits);
+        std::vector<std::pair<uint32_t, Uuid>> painted;
+        std::erase_if(masks, [&](const ScatterMask& m)
+        {
+            const std::pair<uint32_t, Uuid> of{ m.item, m.surface };
+            if (!m.Valid() || m.Empty() || !ids.contains(m.item) || std::find(painted.begin(), painted.end(), of) != painted.end()) return true;
+            painted.push_back(of);
+            return false;
+        });
+        if (masks.size() > kMaxMasks) masks.resize(kMaxMasks);
         std::unordered_set<uint32_t> numbers;
         for (const ScatterEdit& e : edits) nextEdit = std::max(nextEdit, e.number + 1);
         for (ScatterEdit& e : edits)
@@ -137,9 +146,29 @@ namespace DXEngine
             && variant == o.variant && same(from, o.from) && same(at, o.at) && same(turn, o.turn) && same(scale, o.scale);
     }
 
+    ScatterEdit ScatterEdit::Gone() const
+    {
+        ScatterEdit gone;
+        gone.number = number; gone.item = item; gone.surface = surface; gone.id = id; gone.from = from;
+        gone.removed = true;
+        return gone;
+    }
+
+    ScatterItem* ScatterComponent::CopyItem(size_t index)
+    {
+        if (index >= items.size()) return nullptr;
+        const uint32_t from = items[index].id;
+        ScatterItem* copy = AddItem(ScatterItem(items[index]));
+        if (!copy) return nullptr;
+        for (size_t i = 0, n = masks.size(); i < n && masks.size() < kMaxMasks; ++i)
+            if (masks[i].item == from) { ScatterMask mask = masks[i]; mask.item = copy->id; masks.push_back(std::move(mask)); }
+        return copy;
+    }
+
     void ScatterComponent::RemoveItem(size_t index)
     {
         if (index >= items.size()) return;
+        std::erase_if(masks, [id = items[index].id](const ScatterMask& m) { return m.item == id; });
         std::erase_if(edits, [id = items[index].id](const ScatterEdit& e) { return e.item == id; });
         items.erase(items.begin() + static_cast<ptrdiff_t>(index));
     }
@@ -191,9 +220,61 @@ namespace DXEngine
             return true;
         }
 
+        // What a rule measures from when an object is chosen: a box round each mesh at and below it. One without any is a point (an empty
+        // object as a marker).
+        void Boxes(Scene& scene, Entity e, std::vector<ScatterBox>& out)
+        {
+            if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>(); r && r->mesh && !e.Has<SkyboxComponent>() && !e.Has<TerrainComponent>())
+            {
+                XMFLOAT4X4 rigid;
+                XMFLOAT3X3 stretch;
+                ScatterGenerator::Split(e.Get<TransformComponent>().world, rigid, stretch);
+                const auto& own = r->mesh->GetBoundingBox();
+                DirectX::BoundingBox box;
+                DirectX::BoundingBox({ (own.min.x + own.max.x) * 0.5f, (own.min.y + own.max.y) * 0.5f, (own.min.z + own.max.z) * 0.5f },
+                            { (own.max.x - own.min.x) * 0.5f, (own.max.y - own.min.y) * 0.5f, (own.max.z - own.min.z) * 0.5f }).Transform(box, XMLoadFloat3x3(&stretch));
+                ScatterBox b;
+                XMStoreFloat4x4(&b.toBox, XMMatrixInverse(nullptr, XMLoadFloat4x4(&rigid)));
+                b.centre = box.Center;
+                b.extents = box.Extents;
+                out.push_back(b);
+            }
+            for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) Boxes(scene, c, out);
+        }
+
+        void GatherObjects(Scene& scene, ScatterInputs& in)
+        {
+            for (const ScatterItem& item : in.items)
+                for (const ScatterRule& rule : item.rules)
+                {
+                    if (!rule.on || !rule.type || !rule.type->readsObjects) continue;
+                    for (const Uuid id : rule.objects)
+                    {
+                        if (std::any_of(in.objects.begin(), in.objects.end(), [&](const ScatterInputs::Object& o) { return o.entity == id; })) continue;
+                        Entity e = scene.FindByUuid(id);
+                        if (!e) continue;                    // (gone: it does not count, until an undo brings it back)
+                        ScatterInputs::Object object{ id, {} };
+                        Boxes(scene, e, object.boxes);
+                        if (object.boxes.empty() && !e.Has<TerrainComponent>())
+                        {
+                            ScatterBox point;
+                            XMStoreFloat4x4(&point.toBox, XMMatrixIdentity());
+                            point.centre = e.Get<TransformComponent>().WorldPosition();
+                            object.boxes.push_back(point);
+                        }
+                        in.objects.push_back(std::move(object));
+                    }
+                }
+        }
+        bool SameObjects(const ScatterInputs& a, const ScatterInputs& b)
+        {
+            return std::equal(a.objects.begin(), a.objects.end(), b.objects.begin(), b.objects.end(), [](const ScatterInputs::Object& x, const ScatterInputs::Object& y)
+            { return x.entity == y.entity && x.boxes.size() == y.boxes.size() && (x.boxes.empty() || std::memcmp(x.boxes.data(), y.boxes.data(), x.boxes.size() * sizeof(ScatterBox)) == 0); });
+        }
+
         // The Scatter as it is now, for the generator. What did not change since 'last' (may be null) is taken from it, so nothing big is
         // copied for nothing; 'changed' says whether anything did.
-        ScatterInputs Gather(Scene& scene, Entity entity, const ScatterComponent& s, const ScatterInputs* last, bool& changed)
+        ScatterInputs Gather(Scene& scene, Entity entity, ScatterComponent& s, const ScatterInputs* last, bool& changed)
         {
             ScatterInputs in;
             in.seed = s.seed;
@@ -222,6 +303,20 @@ namespace DXEngine
                 if (!s.edits.empty()) in.edits = std::make_shared<const std::vector<ScatterEdit>>(s.edits);
                 changed = true;
             }
+
+            if (last && (last->masks ? *last->masks == s.masks : s.masks.empty()))
+            {
+                in.masks = last->masks;
+                // (read again after an undo, they are alike but not shared: from now on they are, and comparing them costs nothing)
+                if (in.masks) s.masks = *in.masks;
+            }
+            else
+            {
+                if (!s.masks.empty()) in.masks = std::make_shared<const std::vector<ScatterMask>>(s.masks);
+                changed = true;
+            }
+            GatherObjects(scene, in);
+            changed |= !last || !SameObjects(*last, in);
 
             const bool paint = in.Asks(&ScatterRuleType::readsPaint);
             std::vector<Entity> surfaces;
