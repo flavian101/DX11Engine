@@ -13,10 +13,14 @@
 // It costs nothing where nothing needs it: Needed says whether a scene has anything that uses physics, and the built-in systems make no
 // world before it does (a terrain by itself does not count: with nobody to stand on it, it is only looked at).
 //
+// The things of a Scatter whose items are solid are there near characters and near the spring arms that stop at things, not everywhere
+// (ScatterPhysics). They do not ask for physics either.
+//
 // Skipped: terrains that are not 'solid', and Colliders at or under a character (it is its own capsule and must not run into itself).
 // ============================================================================
 #include "physics/ColliderShapes.h"
 #include "physics/PhysicsWorld.h"
+#include "physics/ScatterPhysics.h"
 #include "scene/Scene.h"
 #include <memory>
 #include <unordered_map>
@@ -37,6 +41,8 @@ namespace DXEngine
 
         // How many entities are solid, terrains included.
         size_t SolidCount() const { return m_Solids.size() + m_Grounds.size(); }
+        // How many scattered things are solid right now.
+        size_t ScatteredCount() const { return m_Scattered.Count(); }
 
         // The nearest solid thing along a line, or for a sphere (see PhysicsWorld). Nothing is hit while it does not run.
         bool Raycast(const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, float maxDistance, PhysicsHit& hit) const;
@@ -70,5 +76,6 @@ namespace DXEngine
         std::unordered_map<entt::entity, Solid> m_Solids;
         std::unordered_map<entt::entity, Ground> m_Grounds;
         std::unordered_map<entt::entity, Walker> m_Walkers;
+        ScatterPhysics m_Scattered;
     };
 }

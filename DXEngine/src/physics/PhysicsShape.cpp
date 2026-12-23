@@ -100,6 +100,15 @@ namespace DXEngine
             return half > kSmallest ? At(new JPH::CapsuleShape(half, radius), centre) : Sphere(radius, centre);
         }
 
+        PhysicsShapePtr Scaled(const PhysicsShapePtr& shape, const XMFLOAT3& scale)
+        {
+            if (!shape || !Finite(scale)) return nullptr;
+            if (scale.x == 1.0f && scale.y == 1.0f && scale.z == 1.0f) return shape;
+            const JPH::Vec3 wanted = shape->shape->MakeScaleValid(ToJolt(scale));
+            const JPH::ShapeSettings::ShapeResult made = shape->shape->ScaleShape(wanted);
+            return made.HasError() ? nullptr : std::make_shared<const PhysicsShape>(made.Get().GetPtr());
+        }
+
         PhysicsShapePtr Hull(const std::vector<XMFLOAT3>& points)
         {
             StartJolt();

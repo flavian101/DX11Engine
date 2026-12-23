@@ -675,7 +675,9 @@ namespace DXEngine
             // what is solid, over the next picture: also while playing (a selection only counts in the editor)
             DX_CPU_SCOPE("Collision shapes");
             const bool wanted = m_Ctx.scene && (m_Ctx.showCollision || (m_Enabled && m_Ctx.selection.Has()));
-            Renderer::Get().GetMainView().SetLines(wanted ? CollisionView::Collect(*m_Ctx.scene, m_Ctx.selection, m_Ctx.showCollision, IsPlaying()) : std::vector<DrawnLines>{});
+            const std::shared_ptr<Camera> eye = wanted ? ViewCamera() : nullptr;
+            const DirectX::XMFLOAT3 at = eye ? eye->GetPositionFloat3() : DirectX::XMFLOAT3{};
+            Renderer::Get().GetMainView().SetLines(wanted ? CollisionView::Collect(*m_Ctx.scene, m_Ctx.selection, m_Ctx.showCollision, IsPlaying(), eye ? &at : nullptr) : std::vector<DrawnLines>{});
         }
 
         // V-Sync is a renderer setting the panel changes directly: the saved choice is applied once, then the renderer

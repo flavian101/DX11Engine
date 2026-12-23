@@ -2,6 +2,7 @@
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/inspector/MaterialEditor.h"
 #include "editor/AssetPicker.h"
+#include "editor/ColliderTools.h"
 #include "editor/PropertyGrid.h"
 #include "editor/ScatterPresets.h"
 #include "editor/TransformEditing.h"
@@ -9,9 +10,11 @@
 #include "editor/modes/ScatterMode.h"
 #include "core/Log.h"
 #include "assets/model/ModelAsset.h"
+#include "physics/ScatterSolids.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
+#include "scene/rock/RockComponent.h"
 #include "scene/scatter/ScatterFromFoliage.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterObjectModel.h"
@@ -61,13 +64,14 @@ namespace DXEngine
             void OnSelect(Entity) override { m_Item = 0; m_Problem = nullptr; m_Chosen = {}; m_Euler.Reset(); m_Presets.ClearMessage(); }
 
             bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<ScatterComponent>(); }
-            bool AddMenu(EditorContext&, Entity e) override
+            bool AddMenu(EditorContext& ctx, Entity e) override
             {
                 if (!ImGui::MenuItem(Name())) return false;
                 ScatterComponent s;
                 // on a thing that has a surface: scattered over that
                 if (e.GetScene() && ScatterSystem::HasSurface(*e.GetScene(), e)) s.surfaces.push_back(e.GetScene()->GetUuid(e));
                 s.AddItem(ScatterComponent::ItemOf("rock"));
+                ColliderTools::Placed(ctx, s.items[0]);
                 e.Add<ScatterComponent>(std::move(s));
                 return true;
             }
@@ -337,7 +341,9 @@ namespace DXEngine
             // An item that places an object of the scene.
             void AddObjectItem(EditorContext& ctx, ScatterComponent& s, Entity object)
             {
-                if (!s.AddItem(ScatterObjectModel::ItemOf(*ctx.scene, object))) return;
+                ScatterItem item = ScatterObjectModel::ItemOf(*ctx.scene, object);
+                if (ctx.solidWhenPlaced && object.Has<RockComponent>()) item.solid = ScatterItem::Solid::Hull;       // (of anything else nobody can tell)
+                if (!s.AddItem(std::move(item))) return;
                 m_Item = s.items.size() - 1;
                 m_Problem = nullptr;
                 ctx.MarkEdited();
@@ -374,6 +380,7 @@ namespace DXEngine
                 if (!model.empty() && !Use(ctx, item.variants[0], model) && !foliage) return;          // (an asset without its model: the built-in shape)
                 item.variants[0].materials = std::move(materials);
                 const char* problem = m_Problem;
+                ColliderTools::Placed(ctx, item);
                 if (!s.AddItem(std::move(item))) return;
                 m_Item = s.items.size() - 1;
                 m_Problem = problem;
@@ -416,8 +423,8 @@ namespace DXEngine
                 {
                     for (const char* shape : FoliageTypes::kShapes)
                     {
-                        const ScatterItem item = ScatterComponent::ItemOf(shape);
-                        if (ImGui::MenuItem(item.name.c_str())) { s.AddItem(item); m_Item = s.items.size() - 1; ctx.MarkEdited(); }
+                        ScatterItem item = ScatterComponent::ItemOf(shape);
+                        if (ImGui::MenuItem(item.name.c_str())) { ColliderTools::Placed(ctx, item); s.AddItem(item); m_Item = s.items.size() - 1; ctx.MarkEdited(); }
                     }
                     ImGui::Separator();
                     if (ImGui::BeginMenu("An object of the scene"))
@@ -543,10 +550,32 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
 
+                if (PropertyGrid::Section("Collision") && PropertyGrid::Begin("collision")) { Collision(ctx, s, item); PropertyGrid::End(); }
+                if (item.solid == ScatterItem::Solid::Exact)
+                    PropertyGrid::Note("Every triangle counts, leaves too. Its trunk or its hull is quicker.");
                 if (PropertyGrid::Section("Rules")) Rules(ctx, self, s, item);
                 Painted(ctx, self, s, item);
                 ByHand(ctx, s, item);
                 ImGui::PopID();
+            }
+
+            // What it is to somebody who walks into it.
+            void Collision(EditorContext& ctx, const ScatterComponent& s, ScatterItem& item)
+            {
+                int solid = static_cast<int>(item.solid);
+                const char* const kinds[] = { "No", "Its trunk", "Its hull", "Exactly as it looks" };
+                if (PropertyGrid::Combo("Solid", solid, kinds, 4)) { item.solid = static_cast<ScatterItem::Solid>(solid); ctx.MarkEdited(); }
+                if (item.solid != ScatterItem::Solid::Trunk) return;
+                // the model's own size until another is given
+                const FoliageModel* model = item.ModelOf(0, s.runtime.shapes.get());
+                const ScatterSolids::Trunk own = model ? ScatterSolids::TrunkOf(*model) : ScatterSolids::Trunk{};
+                float width = item.trunkWidth > 0.0f ? item.trunkWidth : own.radius * 2.0f, height = item.trunkHeight > 0.0f ? item.trunkHeight : own.height;
+                if (PropertyGrid::Float("Width", width, 0.005f, 0.01f, 100.0f, "%.2f m", "Of a thing of size 1. View > Collision shows it.")) item.trunkWidth = width;
+                if (PropertyGrid::Float("Height", height, 0.02f, 0.01f, 1000.0f, "%.2f m", "Of a thing of size 1.")) item.trunkHeight = height;
+                PropertyGrid::Label("");
+                ImGui::BeginDisabled(item.trunkWidth <= 0.0f && item.trunkHeight <= 0.0f);
+                if (ImGui::Button("As the model is", ImVec2(-FLT_MIN, 0))) { item.trunkWidth = item.trunkHeight = 0.0f; ctx.MarkEdited(); }
+                ImGui::EndDisabled();
             }
 
             // What each variant's model is painted with: the model's own materials until one is edited.

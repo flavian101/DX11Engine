@@ -185,6 +185,7 @@
             "sink": 0,
             "viewDistance": 600,
             "castsShadows": true,
+            "solid": "trunk",
             "variants": [
               {
                 "shape": "pine",

@@ -17,6 +17,9 @@ namespace DXEngine::ScatterJson
     {
         const EnumName<ScatterItem::On> kOn[] = { { ScatterItem::On::Anything, "anything" }, { ScatterItem::On::Terrain, "terrain" }, { ScatterItem::On::Models, "models" } };
 
+        const EnumName<ScatterItem::Solid> kSolid[] = { { ScatterItem::Solid::No, "no" }, { ScatterItem::Solid::Trunk, "trunk" }, { ScatterItem::Solid::Hull, "hull" },
+            { ScatterItem::Solid::Exact, "exact" } };
+
         const NumberField<ScatterItem> kFields[] = {
             { "spacing", &ScatterItem::spacing, 0.1f, 1000.0f }, { "density", &ScatterItem::density, 0.0f, 1.0f },
             { "minScale", &ScatterItem::minScale, 0.01f, 100.0f }, { "maxScale", &ScatterItem::maxScale, 0.01f, 100.0f },
@@ -121,6 +124,9 @@ namespace DXEngine::ScatterJson
         if (item.on != ScatterItem::On::Anything) i.Set("on", NameOf(kOn, item.on));
         for (const auto& f : kFields) i.Set(f.key, item.*f.field);
         i.Set("castsShadows", item.castsShadows);
+        if (item.solid != ScatterItem::Solid::No) i.Set("solid", NameOf(kSolid, item.solid));
+        if (item.trunkWidth > 0.0f) i.Set("trunkWidth", item.trunkWidth);
+        if (item.trunkHeight > 0.0f) i.Set("trunkHeight", item.trunkHeight);
         Value variants = Value::MakeArray();
         for (const ScatterVariant& v : item.variants)
         {
@@ -170,6 +176,9 @@ namespace DXEngine::ScatterJson
         if (i.Has("on") && !ParseEnum(kOn, i["on"].AsString(), item.on)) ctx.Warn(ctx.who + ": '" + item.name + "' stands on '" + i["on"].AsString() + "', which is nothing known: used anything");
         for (const auto& f : kFields) ReadClamped(ctx, i, "scatter", f.key, item.*f.field, f.lowest, f.highest);
         item.castsShadows = i["castsShadows"].AsBool(true);
+        if (i.Has("solid") && !ParseEnum(kSolid, i["solid"].AsString(), item.solid)) ctx.Warn(ctx.who + ": '" + item.name + "' is solid as '" + i["solid"].AsString() + "', which is nothing known: it is not solid");
+        ReadClamped(ctx, i, "scatter", "trunkWidth", item.trunkWidth, 0.0f, 100.0f);
+        ReadClamped(ctx, i, "scatter", "trunkHeight", item.trunkHeight, 0.0f, 1000.0f);
         item.variants.clear();
         for (size_t k = 0; k < i["variants"].Size(); ++k)
         {

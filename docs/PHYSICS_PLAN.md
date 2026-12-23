@@ -1,7 +1,7 @@
 # Collision and physics: the plan
 
-Status: phases 1 and 2 are built (see [Phase 1 as built](#phase-1-as-built) and [Phase 2 as built](#phase-2-as-built)). Phases 3 to 5 are still
-a plan.
+Status: phases 1 to 3 are built (see [Phase 1](#phase-1-as-built), [Phase 2](#phase-2-as-built) and [Phase 3 as built](#phase-3-as-built)).
+Phases 4 and 5 are still a plan.
 
 ## What it is for
 
@@ -86,7 +86,8 @@ triangles instead, and all others use the fast grid.
 ### Scattered things
 
 A tree needs a capsule round its trunk, not its leaves. Each Scatter item gets a **Collision** setting: none, trunk (a capsule with a width and
-height), hull, or exact. New items start sensibly: trees a trunk, rocks a hull, grass and flowers none.
+height), hull, or exact. Like everything else it is none until asked for. With **Add when placing** on, new items start sensibly: trees a trunk,
+rocks a hull, bushes and grass none.
 
 Bodies are made per 32 m scatter tile, only near the player and near moving bodies, in one batch, and removed again with some slack so that walking
 along a border does not make and drop them over and over. All trees of a kind share one shape.
@@ -112,6 +113,7 @@ Each is finished, tested and committed before the next one starts.
    **Done.**
 3. **Scatter collision.** The item setting, bodies near the player. `samples/Forest` gets solid trees.
    *Done when:* the player cannot walk through a pine, and frame time in the forest rises by less than 0.5 ms in Release.
+   **Done.**
 4. **Triggers.** The component, "entered" and "left" for game systems, and a first use: a door (Mover) that opens when someone comes near.
    *Done when:* switching scenes can be built on it, which is the next feature after this plan.
 5. **Falling and pushing.** Rigid body, the player pushes things, lifts carry them, and **Drop to rest** in the editor: let the selected things
@@ -163,6 +165,27 @@ Measured in Release: a 1025 x 1025 terrain and 500 rocks take about 30 ms at Pla
 
 Measured in Release: Play with a model of 405 600 triangles in 24 pieces takes 377 ms the first time and 0.4 ms the second. Showing 1000 Colliders
 costs 0.9 ms a frame on the processor; not showing them costs nothing.
+
+## Phase 3 as built
+
+| File | What it does |
+|---|---|
+| `ScatterItem::solid`, `trunkWidth`, `trunkHeight` | The setting, saved with the Scatter only when it is used |
+| `physics/ScatterSolids` | What a scattered thing is: its trunk (measured from the model), its hull, its triangles |
+| `physics/ScatterPhysics` | Bodies for the things near somebody, by the Scatter's tiles |
+
+- **A trunk is measured from the model**, close above the ground, so leaves and branches do not count. A width and a height of one's own can be given
+  in the Inspector (Collision section).
+- **Near** means within 40 m of a character, or of a spring arm that stops at things. They go again past 56 m. The nearest come first; about
+  1000 things at most come in one frame, whole tiles at a time.
+- **All of a kind share one hull or one set of triangles**, whatever their sizes. A trunk is a capsule, which costs nothing to make.
+- **It follows what changes while the game runs**: the setting, the rules, a surface that moves (its things carry who stands on them).
+- **Solid scattered things alone do not start physics.** Somebody has to be there who could walk into them.
+- **View > Collision** shows those within 60 m of the camera, 2000 at most.
+- What a ray hits is told as the Scatter, not as the single thing.
+
+Measured in Release: in `samples/Forest` a frame of physics takes 0.008 ms, 0.003 ms more than with trees that are not solid. Walking through 24 000 trees with
+about 390 of them solid at a time takes 0.007 ms a frame on average and 0.5 ms at most.
 
 ## Building Jolt
 

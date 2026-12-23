@@ -66,6 +66,7 @@ namespace DXEngine
         m_Solids.clear();
         m_Grounds.clear();
         m_Walkers.clear();
+        m_Scattered.Reset();
         m_World.reset();
     }
 
@@ -100,6 +101,14 @@ namespace DXEngine
             m_World->RemoveCharacter(kept.second.character);
             return true;
         });
+
+        // ---- scattered things, where somebody is
+        std::vector<XMFLOAT3> around;
+        for (const auto [id, character, t] : registry.view<CharacterControllerComponent, TransformComponent>().each()) around.push_back({ t.world._41, t.world._42, t.world._43 });
+        for (const auto [id, arm, t] : registry.view<SpringArmComponent, TransformComponent>().each())
+            if (arm.collide) around.push_back({ t.world._41, t.world._42, t.world._43 });
+        // (the world is sorted anew each time: it also gives back the room of what went)
+        if (m_Scattered.Update(scene, *m_World, around)) m_World->OptimizeAfterAdding();
 
         std::vector<ColliderShapes::Plan> plans;
         std::vector<Tile> tiles;

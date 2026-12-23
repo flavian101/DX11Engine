@@ -60,6 +60,7 @@ endfunction()
 # ---- no GPU, no window --------------------------------------------------------------------------------------------------
 dx_add_test(physics/physics_world_tests)        # solid bodies: rays, the ground as it is drawn, characters on steps, slopes, lifts and over borders
 dx_add_test(physics/scene_physics_tests)        # what is solid in a scene: Colliders, terrain and its holes, a staircase of stones, a cave, lifts
+dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge

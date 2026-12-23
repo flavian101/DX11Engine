@@ -63,6 +63,12 @@ namespace DXEngine
 
         float viewDistance = 300.0f;     // metres
         bool  castsShadows = true;
+
+        // What it is to someone who walks into it while the game runs (physics/ScatterSolids.h). Nothing, unless it is asked for.
+        enum class Solid : uint8_t { No, Trunk, Hull, Exact };       // Trunk: an upright post. Hull: wrapped tightly. Exact: its triangles
+        Solid solid = Solid::No;
+        float trunkWidth = 0.0f;         // metres at size 1; 0 = as thick as the model's trunk is
+        float trunkHeight = 0.0f;        // metres at size 1; 0 = most of the model's height
         std::vector<ScatterRule> rules;
 
         void Sanitize();

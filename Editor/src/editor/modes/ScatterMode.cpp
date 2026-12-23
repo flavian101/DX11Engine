@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "editor/ColliderTools.h"
 #include "editor/modes/ScatterMode.h"
 #include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
@@ -367,6 +368,7 @@ namespace DXEngine
         if (!m_Presets.Message().empty()) PropertyGrid::Note("%s", m_Presets.Message().c_str());
         if (!make) return false;
         Entity e = SceneEditing::CreateScatter(*ctx.scene, ctx.selection.All());
+        if (preset.items.empty()) ColliderTools::Placed(ctx, e);         // (a preset says itself what is solid)
         if (!preset.items.empty()) ScatterPreset::Use(e.Get<ScatterComponent>(), preset.items, true);
         ctx.selection.Set(e);
         ctx.revealSelection = true;

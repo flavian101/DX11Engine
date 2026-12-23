@@ -17,6 +17,7 @@ namespace DXEngine
 {
     class Mesh;
     struct EditorContext;
+    struct ScatterItem;
 
     namespace ColliderTools
     {
@@ -33,5 +34,8 @@ namespace DXEngine
         // ---- in the editor
         std::string DrawMenu(EditorContext& ctx);             // the items of Tools > Colliders; what was done, to be shown ("" = nothing)
         void Placed(EditorContext& ctx, Entity object);       // something new stands in the scene (EditorContext::solidWhenPlaced)
+        // The same for a new item of a Scatter: what suits it (ScatterSolids::Suggest), unless it says already. A new Scatter given to
+        // the one above has it done for each of its items.
+        void Placed(const EditorContext& ctx, ScatterItem& item);
     }
 }

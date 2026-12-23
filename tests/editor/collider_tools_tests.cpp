@@ -6,9 +6,13 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorPrefs.h"
 #include "physics/ColliderShapes.h"
+#include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
+#include "scene/EditorFlags.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
+#include "scene/terrain/TerrainEditing.h"
 #include "scene/TransformSystem.h"
 #include "scene/rock/RockComponent.h"
 #include <chrono>
@@ -188,6 +192,48 @@ static void TestWhatIsDrawn()
     std::printf("  1000 Colliders: %.2f ms a frame while they are shown\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 20);
 }
 
+// What a Scatter places: near the camera, when it is solid, and not too much of it.
+static void TestScatteredThings()
+{
+    Scene scene;
+    EditorSelection selection;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(257, 257, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+    EditorContext ctx;
+    ctx.scene = &scene;
+    Entity e = scene.CreateEntity("wood");
+    ScatterComponent& s = e.Add<ScatterComponent>();
+    s.surfaces.push_back(scene.GetUuid(ground));
+    s.AddItem(ScatterComponent::ItemOf("pine"));
+    s.items[0].spacing = 5.0f;
+    TransformSystem::Update(scene);
+    ScatterSystem::Finish(scene);
+    const XMFLOAT3 eye{ 0, 2, 0 };
+    const auto shown = [&](bool all) { return CollisionView::Collect(scene, selection, all, false, &eye); };
+    CHECK(shown(true).empty());
+    ColliderTools::Placed(ctx, e);
+    CHECK(s.items[0].solid == ScatterItem::Solid::No);
+    ctx.solidWhenPlaced = true;
+    ColliderTools::Placed(ctx, e);
+    CHECK(s.items[0].solid == ScatterItem::Solid::Trunk);
+
+    const std::vector<DrawnLines> trunks = shown(true);
+    CHECK(trunks.size() > 100 && trunks.size() % 3 == 0 && trunks.size() / 3 < s.Count());
+    for (const DrawnLines& l : trunks) CHECK(std::hypot(l.world._41, l.world._43) < CollisionView::kScatteredWithin + 1.0f);
+    CHECK(shown(false).empty() && CollisionView::Collect(scene, selection, true).empty());
+    selection.Set(e);
+    CHECK(shown(false).size() == trunks.size());
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) shown(true);
+    std::printf("  %zu trunks: %.2f ms a frame while they are shown\n", trunks.size() / 3, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 20);
+
+    s.items[0].solid = ScatterItem::Solid::Hull;                                   // (made by a worker: a moment later)
+    size_t hulls = 0;
+    for (int i = 0; i < 500 && hulls == 0; ++i) { hulls = shown(true).size(); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    CHECK(hulls == trunks.size() / 3);
+    EditorFlags::SetHidden(ground, true);
+    CHECK(shown(true).empty());
+}
+
 static void TestManyAtOnce()
 {
     Scene scene;
@@ -278,6 +324,7 @@ int main()
     const Test tests[] = {
         { "the sums of the drag handles",      TestHandleSums },
         { "what the collision view draws",     TestWhatIsDrawn },
+        { "scattered things near the camera",  TestScatteredThings },
         { "Colliders for many things at once", TestManyAtOnce },
     };
     for (const Test& t : tests)

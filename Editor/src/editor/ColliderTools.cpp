@@ -3,6 +3,7 @@
 #include "EditorContext.h"
 #include "assets/AssetNames.h"
 #include "physics/ColliderShapes.h"
+#include "physics/ScatterSolids.h"
 #include "scene/SceneSerializer.h"
 #include "scene/TransformSystem.h"
 
@@ -192,6 +193,14 @@ namespace DXEngine
 
     void ColliderTools::Placed(EditorContext& ctx, Entity object)
     {
-        if (ctx.solidWhenPlaced && ctx.scene && object.IsValid()) Add(*ctx.scene, { object }, FromBridge(ctx));
+        if (!ctx.solidWhenPlaced || !ctx.scene || !object.IsValid()) return;
+        Add(*ctx.scene, { object }, FromBridge(ctx));
+        if (ScatterComponent* scatter = object.TryGet<ScatterComponent>())
+            for (ScatterItem& item : scatter->items) Placed(ctx, item);
+    }
+
+    void ColliderTools::Placed(const EditorContext& ctx, ScatterItem& item)
+    {
+        if (ctx.solidWhenPlaced && item.solid == ScatterItem::Solid::No) item.solid = ScatterSolids::Suggest(item);
     }
 }

@@ -6,6 +6,7 @@
 #include "assets/EngineRoot.h"
 #include "assets/Project.h"
 #include "game/GameProject.h"
+#include "physics/ScenePhysics.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneCamera.h"
@@ -15,6 +16,8 @@
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/TransformSystem.h"
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -109,6 +112,56 @@ int main()
     int primary = 0;
     for (auto [id, camera] : scene.Registry().view<CameraComponent>().each()) primary += camera.primary;
     CHECK(players == 1 && primary == 1);
+
+    // the player cannot walk through a pine, and the trees cost next to nothing
+    ScatterItem* pine = nullptr;
+    for (auto [id, s] : scene.Registry().view<ScatterComponent>().each()) if (!s.items.empty()) pine = &s.items[0];
+    CHECK(pine && pine->solid == ScatterItem::Solid::Trunk);
+    if (pine && players == 1)
+    {
+        Entity player = scene.Wrap(*scene.Registry().view<CharacterControllerComponent>().begin());
+        const DirectX::XMFLOAT3 home = player.Get<TransformComponent>().position;
+        DirectX::XMFLOAT3 tree{};
+        float least = 1e30f;
+        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
+            for (const ScatterPatch& patch : s.runtime.placed->patches)
+                for (const auto& tile : patch.tiles)
+                    if (tile)
+                        for (const auto& m : tile->matrices[0])
+                            if (const float d = std::hypot(m._41 - home.x, m._43 - home.z); d < least) { least = d; tree = { m._41, m._42, m._43 }; }
+        // straight at the nearest one and on for as far again; how near its middle that came
+        const auto walk = [&](double& ms)
+        {
+            ScenePhysics physics;
+            Entity who = player;
+            physics.Begin(scene);
+            DirectX::XMFLOAT3 at = home;
+            const float dx = (tree.x - home.x) / least * 3.0f, dz = (tree.z - home.z) / least * 3.0f;
+            float nearest = 1e30f;
+            const int frames = static_cast<int>(least * 2.0f / 3.0f * 60.0f);
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < frames; ++i)
+            {
+                physics.Update(scene);
+                at = physics.MoveCharacter(who, CharacterShape{}, at, { .walk = { dx, 0, dz } }, 1.0f / 60.0f).feet;
+                who.Get<TransformComponent>().position = at;
+                who.Get<TransformComponent>().MarkDirty();
+                TransformSystem::Update(scene);
+                nearest = std::min(nearest, std::hypot(at.x - tree.x, at.z - tree.z));
+            }
+            ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / std::max(frames, 1);
+            who.Get<TransformComponent>().position = home;
+            who.Get<TransformComponent>().MarkDirty();
+            TransformSystem::Update(scene);
+            return nearest;
+        };
+        double with = 0.0, without = 0.0;
+        CHECK(walk(with) > 0.35f);
+        pine->solid = ScatterItem::Solid::No;
+        CHECK(walk(without) < 0.1f);                                         // (so it was the tree that stopped the player)
+        std::printf("  the nearest pine is %.1f m away; a frame of physics: %.4f ms with solid trees, %.4f ms without\n", least, with, without);
+        CHECK(with - without < 0.5);
+    }
 
     std::printf(g_failed ? "\n%d check(s) FAILED\n" : "\nThe sample project is fine\n", g_failed);
     return g_failed ? 1 : 0;

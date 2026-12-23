@@ -27,6 +27,8 @@ namespace DXEngine
         // Exactly these triangles, three corners each; only for what is not pushed about. The front of one is the side
         // cross(b - a, c - a) points to.
         PhysicsShapePtr Triangles(const std::vector<DirectX::XMFLOAT3>& corners);
+        // The same shape in another size (it is not made again: a thousand rocks of one kind share one). Null for null.
+        PhysicsShapePtr Scaled(const PhysicsShapePtr& shape, const DirectX::XMFLOAT3& scale);
         // Ground: columns x rows heights, row by row (at [row * columns + column]), one every 'spacingX' metres along +X
         // (columns) and 'spacingZ' along +Z (rows) from 'corner'. Its squares are split into triangles the way the terrain's drawn mesh is
         // (MeshResource::CreateTerrainChunk), so what one stands on is what one sees.

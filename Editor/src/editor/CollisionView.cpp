@@ -2,9 +2,12 @@
 #include "CollisionView.h"
 #include "EditorSelection.h"
 #include "physics/ColliderShapes.h"
+#include "physics/ScatterSolids.h"
 #include "physics/ShapeCache.h"
 #include "scene/Components.h"
 #include "scene/EditorFlags.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterGenerator.h"
 #include "scene/Scene.h"
 #include <cmath>
 #include <unordered_set>
@@ -89,9 +92,56 @@ namespace DXEngine
             }
             return moves;
         }
+
+        // The solid things of a Scatter within reach of 'eye'; 'room' is how many more may be shown.
+        void PutScattered(std::vector<DrawnLines>& lines, Scene& scene, const ScatterComponent& scatter, const std::unordered_set<uint32_t>& hidden, const XMFLOAT3& eye,
+                          const XMFLOAT4& still, const XMFLOAT4& moving, size_t& room)
+        {
+            const FoliageModels* shapes = scatter.runtime.shapes.get();
+            for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
+            {
+                if (draw.item >= scatter.items.size() || scatter.items[draw.item].solid == ScatterItem::Solid::No || hidden.contains(draw.surface)) continue;
+                const ScatterItem& item = scatter.items[draw.item];
+                bool character = false;
+                const XMFLOAT4& colour = Moves(scene, scene.Wrap(static_cast<entt::entity>(draw.surface)), character) ? moving : still;
+                if (character) continue;
+                const XMMATRIX rigid = XMLoadFloat4x4(&draw.world);
+                XMFLOAT3 at;                                     // the eye, in the space the things are in
+                XMStoreFloat3(&at, XMVector3Transform(XMLoadFloat3(&eye), XMMatrixInverse(nullptr, rigid)));
+                const BoundingSphere reach(at, CollisionView::kScatteredWithin);
+                for (size_t v = 0; v < item.variants.size(); ++v)
+                {
+                    const ScatterSolids::Shape shape = ScatterSolids::ShapeOf(item, v, shapes);
+                    if (shape.solid == ScatterItem::Solid::No) continue;
+                    ShapeCache::Lines made;
+                    if (shape.solid != ScatterItem::Solid::Trunk && (!(made = ShapeCache::Get().LinesOf(shape.plan)) || made->empty())) continue;
+                    for (const ScatterPatch::Tiles* list : draw.patch->All())
+                        for (const std::shared_ptr<const ScatterTile>& tile : *list)
+                        {
+                            if (!tile || v >= tile->matrices.size() || !reach.Intersects(tile->box)) continue;
+                            for (const XMFLOAT4X4& m : tile->matrices[v])
+                            {
+                                const XMVECTOR off = XMVectorSet(m._41, m._42, m._43, 0.0f) - XMLoadFloat3(&at);
+                                if (XMVectorGetX(XMVector3LengthSq(off)) > CollisionView::kScatteredWithin * CollisionView::kScatteredWithin) continue;
+                                if (room == 0) return;
+                                --room;
+                                const XMMATRIX world = XMLoadFloat4x4(&m) * rigid;
+                                if (made) { Put(lines, made, world, colour); continue; }
+                                XMFLOAT4X4 stands;
+                                ColliderShapes::Pose pose;
+                                XMStoreFloat4x4(&stands, world);
+                                if (!ColliderShapes::PoseOf(stands, pose)) continue;
+                                const ScatterSolids::Post post = ScatterSolids::PostOf(shape.trunk, { pose.toBody._11, pose.toBody._22, pose.toBody._33 });
+                                PutCapsule(lines, post.centre, post.radius, post.height,
+                                           XMMatrixRotationQuaternion(XMLoadFloat4(&pose.rotation)) * XMMatrixTranslation(pose.position.x, pose.position.y, pose.position.z), colour);
+                            }
+                        }
+                }
+            }
+        }
     }
 
-    std::vector<DrawnLines> CollisionView::Collect(Scene& scene, const EditorSelection& selection, bool all, bool playing)
+    std::vector<DrawnLines> CollisionView::Collect(Scene& scene, const EditorSelection& selection, bool all, bool playing, const XMFLOAT3* eye)
     {
         std::vector<DrawnLines> lines;
         const XMFLOAT4 still{ 0.35f, 0.95f, 0.45f, 0.9f }, moving{ 0.40f, 0.70f, 1.0f, 0.95f };
@@ -131,15 +181,25 @@ namespace DXEngine
             }
         };
 
+        size_t room = kMostScattered;
+        const auto scattered = [&](Entity e)
+        {
+            if (const ScatterComponent* scatter = eye ? e.TryGet<ScatterComponent>() : nullptr; scatter && !hidden.contains(static_cast<uint32_t>(e.Id())))
+                PutScattered(lines, scene, *scatter, hidden, *eye, still, moving, room);
+        };
         if (!all)
         {
             for (const Entity& e : selection.All())
+            {
                 if (e.Has<TransformComponent>()) show(e);
+                scattered(e);
+            }
             return lines;
         }
         entt::registry& registry = scene.Registry();
         for (const entt::entity id : registry.view<ColliderComponent, TransformComponent>()) show(scene.Wrap(id));
         for (const entt::entity id : registry.view<CharacterControllerComponent, TransformComponent>(entt::exclude<ColliderComponent>)) show(scene.Wrap(id));
+        for (const entt::entity id : registry.view<ScatterComponent>()) scattered(scene.Wrap(id));
         return lines;
     }
 }

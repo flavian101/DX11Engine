@@ -498,7 +498,8 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 * Physics: Jolt, in five phases ([PHYSICS_PLAN.md](PHYSICS_PLAN.md)). Phase 1 is done: terrain (holes included) and Colliders are solid, the player and the
   spring arm use them. Tests: `physics_world_tests`, `scene_physics_tests` (a staircase of stones, a cave, lifts at 20 to 3000 frames a second). Phase 2 is done:
   physics only where a scene uses it, View > Collision, sizes dragged in the viewport, Tools > Colliders, shapes kept between plays (`collider_tools_tests`,
-  `lines_tests`). Audio is decided only when a game needs it.
+  `lines_tests`). Phase 3 is done: a Scatter's items can be solid (their trunk, their hull or exactly), near characters only; the trees of `samples/Forest` are
+  (`scatter_physics_tests`, `sample_project_tests`). Audio is decided only when a game needs it.
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree

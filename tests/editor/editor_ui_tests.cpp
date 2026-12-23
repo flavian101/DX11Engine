@@ -2732,9 +2732,21 @@ static void TestScatterSection()
     ScatterSystem::Finish(scene);
     CHECK(s.Count() > 0);
 
+    ctx.solidWhenPlaced = true;                          // a new item is as solid as suits it, but only when that is switched on
     CHECK(ClickItem(draw, "Section", "Add item..."));
     CHECK(ClickItem(draw, popup(), ScatterComponent::ItemOf("pine").name.c_str()));
     CHECK(s.items.size() == 2 && s.items[1].variants[0].shape == "pine");
+    CHECK(s.items[0].solid == ScatterItem::Solid::No && s.items[1].solid == ScatterItem::Solid::Trunk);
+    {
+        const ImGuiID own = ImHashStr("collision", 0, pushed("Section", static_cast<int>(s.items[1].id)));
+        s.items[1].trunkWidth = 0.6f;
+        CHECK(ClickItem(draw, "Section", "As the model is", own) && s.items[1].trunkWidth == 0.0f);
+        ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);
+        CHECK(ClickItem(draw, "Section", "##v", ImHashStr("Solid", 0, own)));
+        CHECK(ClickItem(draw, popup(), "Exactly as it looks", pushed(popup(), 3)) && s.items[1].solid == ScatterItem::Solid::Exact);
+        Frame(draw);
+        ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);
+    }
     const size_t rules = s.items[1].rules.size();
     CHECK(ClickItem(draw, "Section", "Add rule...", pushed("Section", static_cast<int>(s.items[1].id))));      // of the item just added: it is the one shown
     CHECK(ClickItem(draw, popup(), ScatterRules::Find("layer")->name));
