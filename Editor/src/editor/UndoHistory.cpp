@@ -7,7 +7,7 @@ namespace DXEngine
     {
         Clear();
         Outcome out;
-        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
+        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge, { .snapshot = true });
         if (!saved.warnings.empty())
         {
             out.error = "the scene cannot be written back completely";
@@ -26,7 +26,7 @@ namespace DXEngine
         Outcome out;
         if (!IsActive()) { out.error = "there is no history"; return out; }
 
-        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
+        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge, { .snapshot = true });
         if (!saved.warnings.empty())
         {
             Clear();                                        // an undo could not bring everything back: better none than a lossy one

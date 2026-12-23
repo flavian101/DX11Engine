@@ -13,7 +13,7 @@ namespace DXEngine
     class ModelAsset;
     namespace RHI { class IGraphicsDevice; }
 
-    // The rock, pine, bush and grass tuft (FoliageTypes::kShapes) a foliage type draws when it has no model of its own: made here from
+    // The rock, pine, bush and grass tuft (FoliageTypes::kShapes) a Scatter's item draws when it has no model of its own: made here from
     // triangles, so a new project needs no asset. Each stands with its foot at y = 0 (a little below, so it does not float on a slope).
     // A model is one or more parts, a part being a mesh with one material (a pine is a trunk and its needles), and every part of an
     // instance has the same matrix.
@@ -27,7 +27,7 @@ namespace DXEngine
         uint32_t slot = 0;               // which of the model's materials (FoliageModel::materials) 'material' is
     };
 
-    // What one foliage type draws.
+    // What one variant of a Scatter's item draws.
     struct FoliageModel
     {
         std::vector<FoliagePart> parts;
@@ -37,7 +37,7 @@ namespace DXEngine
         // The asset's own space -> this model (its foot in the middle, resized, a rock sunk a little): where the asset itself has to be put to
         // look as the model does (one scattered thing made an object). The identity for a built-in shape.
         DirectX::XMFLOAT4X4 stand{ 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-        // Its distinct materials, in the order the parts first use them: what a foliage type can override (FoliageType::materials).
+        // Its distinct materials, in the order the parts first use them: what an item can override (ScatterVariant::materials).
         // Filled by IndexMaterials, which every maker of a model calls last.
         std::vector<std::shared_ptr<Material>> materials;
     };

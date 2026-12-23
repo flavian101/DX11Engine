@@ -5,6 +5,7 @@
 #include "assets/AssetNames.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
+#include "scene/scatter/ScatterSurfaces.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainEditing.h"
@@ -47,14 +48,15 @@ namespace DXEngine
             // Copies 'source' under 'parent' (invalid = a root) and recurses into its children. Every registered component is copied
             // the way its ComponentType says (a fresh runtime, an own material override, a camera that is not primary, ...); the
             // ones marked NotDuplicated (the editor's marks) stay with the original.
-            Entity CloneSubtree(Scene& scene, Entity source, Entity parent, const std::string& name)
+            Entity CloneSubtree(Scene& scene, Entity source, Entity parent, const std::string& name, std::vector<std::pair<Entity, Entity>>& pairs)
             {
                 const std::vector<Entity> children = scene.GetChildren(source);
                 Entity copy = scene.CreateEntity(name, parent);
                 ComponentRegistry::Get().CopyComponents(scene, source.Id(), scene, copy.Id());
+                pairs.push_back({ source, copy });
 
                 for (Entity child : children)
-                    CloneSubtree(scene, child, copy, child.Get<NameComponent>().name);
+                    CloneSubtree(scene, child, copy, child.Get<NameComponent>().name, pairs);
                 return copy;
             }
         }
@@ -69,7 +71,9 @@ namespace DXEngine
         Entity Duplicate(Scene& scene, Entity entity)
         {
             if (!CanDuplicate(scene, entity)) return Entity();
-            Entity copy = CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name));
+            std::vector<std::pair<Entity, Entity>> pairs;           // each original and its copy
+            Entity copy = CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name), pairs);
+            ScatterSurfaces::Copied(scene, pairs);
             // right after the original among its siblings (it was made last)
             const Entity next = scene.GetParent(entity).IsValid() ? scene.NextSibling(entity) : scene.NextRoot(entity);
             if (next != copy) scene.MoveSibling(copy, next);
@@ -132,6 +136,10 @@ namespace DXEngine
         {
             const std::vector<Entity> roots = Roots(scene, entities);
             for (Entity e : roots) HealRivers(scene, e, device);
+            std::vector<Entity> going = roots;
+            for (size_t i = 0; i < going.size(); ++i)
+                for (Entity child : scene.GetChildren(going[i])) going.push_back(child);
+            ScatterSurfaces::Forget(scene, going);
             for (Entity e : roots) scene.DestroyEntity(e);           // its descendants go with it
             return roots.size();
         }

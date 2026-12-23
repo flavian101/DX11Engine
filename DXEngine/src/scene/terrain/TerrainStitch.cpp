@@ -3,6 +3,7 @@
 #include "scene/Components.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/SceneFactory.h"
+#include "scene/scatter/ScatterSurfaces.h"
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
@@ -355,9 +356,6 @@ namespace DXEngine
             if (look && !look->materials.empty() && look->materials[0] && look->materials[0]->GetShadingModel() == ShadingModel::Terrain)
                 material->CopyValuesFrom(*look->materials[0]);
             const std::vector<TerrainLayer> layers = source.terrain->layers;
-            const FoliageComponent* plants = terrain.TryGet<FoliageComponent>();       // the same foliage types (and models), no plants yet
-            std::optional<FoliageComponent> foliage;
-            if (plants) { foliage.emplace(); foliage->types = plants->types; foliage->runtime.models = plants->runtime.models; }
             const std::string biome = source.terrain->biome;
 
             Entity made = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, material);      // (adds components: 'source.terrain' may move)
@@ -368,7 +366,7 @@ namespace DXEngine
                 made.Get<TerrainComponent>().layers = layers;
                 TerrainLayers::SyncMaterial(layers, *material);
             }
-            if (foliage) made.Add<FoliageComponent>(std::move(*foliage));
+            ScatterSurfaces::AddBeside(scene, terrain, made);     // what is scattered on the one goes on over the other
             made.Get<TerrainComponent>().biome = biome;
             const Heightfield& shape = *made.Get<TerrainComponent>().heightfield;
             made.Get<TransformComponent>().position = { wanted.x0 + shape.Width() * 0.5f, source.y, wanted.z0 + shape.Depth() * 0.5f };
@@ -492,8 +490,6 @@ namespace DXEngine
             if (terrain.heightfield.use_count() > 1)         // a duplicate still shares the object: the apron is this one's alone
                 terrain.heightfield = std::make_shared<Heightfield>(*terrain.heightfield);
             terrain.heightfield->SetApron(next);
-            for (const SampleRect& rect : changed)
-                TerrainEditing::MarkReshaped(terrain, rect);
             // the rules' slope at those edges looks into the neighbour now too: paint that follows the rules follows the join
             TerrainEditing::RulesFollowJoin(scene, self.entity, changed, device);
             rebuilt = true;

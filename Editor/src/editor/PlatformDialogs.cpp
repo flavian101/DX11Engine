@@ -85,7 +85,7 @@ namespace DXEngine::PlatformDialogs
         };
 
         constexpr FileKind kScene   { L"Scene files", L"dxscene", L"Open scene", L"Save scene" };
-        constexpr FileKind kFoliage { L"Foliage assets", L"dxfoliage", L"Use a foliage asset", L"Save the type as a foliage asset" };
+        constexpr FileKind kFoliage { L"Foliage assets", L"dxfoliage", L"Use a foliage asset", L"" };
         constexpr FileKind kScatter { L"Scatter presets", L"dxscatter", L"Use a scatter preset", L"Save the items as a scatter preset" };
         constexpr FileKind kRock    { L"Rock files", L"dxrock", L"Use a rock file", L"Save the rock as a file" };
 
@@ -181,7 +181,6 @@ namespace DXEngine::PlatformDialogs
     std::string OpenSceneFile() { return OpenFileOfKind(kScene); }
     std::string SaveSceneFile(const std::string& suggested) { return SaveFileOfKind(kScene, suggested); }
     std::string OpenFoliageFile() { return OpenFileOfKind(kFoliage); }
-    std::string SaveFoliageFile(const std::string& suggested) { return SaveFileOfKind(kFoliage, suggested); }
     std::string OpenRockFile() { return OpenFileOfKind(kRock); }
     std::string OpenScatterFile() { return OpenFileOfKind(kScatter); }
 

@@ -89,6 +89,7 @@ namespace DXEngine
         if (tile.use_count() > 1) tile = std::make_shared<Tile>(*tile);
         tile->holes[(row % kTile) * kTile + column % kTile] = hole;
         m_Holes += hole ? 1 : -1;
+        ++m_HoleVersion;
         return true;
     }
 

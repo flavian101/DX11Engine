@@ -4,8 +4,9 @@
 // floor set up once.
 //
 //     { "format": "dxengine.scatter", "version": 1, "items": [ ... ] }              the items as a scene has them (ScatterJson)
+//     and "materials": [ ... ], as a scene's, when an item has some of its own
 //
-// The file holds what is scattered and by which rules, never where: no surfaces, nothing done by hand, nothing painted. An object of the
+// The file holds what is scattered and by which rules, never where: no surfaces, nothing done by hand, painted or planted. An object of the
 // scene (as a model, or to measure from) means nothing in another scene: it is left out, and said so.
 // Using a preset copies its items: they are the Scatter's own from then on, and changing them or the file does not change the other.
 // ============================================================================
@@ -28,8 +29,10 @@ namespace DXEngine
             std::string text;
             size_t items = 0;                         // how many it has: with none there is nothing to save
             std::vector<std::string> leftOut;         // what only means something in this scene
+            std::vector<std::string> warnings;
         };
-        Written ToText(const ScatterComponent& scatter);
+        // 'warnings' of the result: materials that could not be written.
+        Written ToText(const ScatterComponent& scatter, IAssetBridge& bridge);
 
         struct Read
         {

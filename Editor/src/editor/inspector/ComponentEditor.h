@@ -116,7 +116,6 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeSkinnedMeshEditor();
     std::unique_ptr<IComponentEditor> MakeSkyboxEditor();
     std::unique_ptr<IComponentEditor> MakeTerrainEditor();
-    std::unique_ptr<IComponentEditor> MakeFoliageEditor();
     std::unique_ptr<IComponentEditor> MakeRockEditor();
     std::unique_ptr<IComponentEditor> MakeScatterEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterEditors();      // river, lake, sea, the look, and an older flat sheet

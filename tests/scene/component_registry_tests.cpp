@@ -49,7 +49,7 @@ static void TestEveryEngineComponentIsRegistered()
     e.Add<SkyboxComponent>();
     e.Add<SkinnedMeshComponent>();
     e.Add<TerrainComponent>();
-    e.Add<FoliageComponent>();
+    e.Add<ScatterComponent>();
     e.Add<WaterComponent>();
     e.Add<RiverComponent>();
     e.Add<LakeComponent>();
@@ -82,7 +82,6 @@ static void TestOrderPutsWhatIsReadFirst()
 {
     const ComponentRegistry& types = ComponentRegistry::Get();
     const auto at = [&](const ComponentType* t) { return t ? static_cast<size_t>(t - types.All().data()) : SIZE_MAX; };
-    CHECK(at(types.Find<TerrainComponent>()) < at(types.Find<FoliageComponent>()));
     CHECK(at(types.Find<TerrainComponent>()) < at(types.Find<MeshRendererComponent>()));
     CHECK(at(types.Find<WaterComponent>()) < at(types.Find<MeshRendererComponent>()));
     CHECK(at(types.Find<WaterComponent>()) < at(types.Find<RiverComponent>()));

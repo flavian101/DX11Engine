@@ -83,7 +83,6 @@ namespace DXEngine
             terrain->foliage = build.foliage;
             terrain->mix = build.mix;
             terrain->mixTexture = build.mixTexture;
-            if (FoliageComponent* foliage = entity.TryGet<FoliageComponent>()) foliage->runtime.cache.reset();     // placed on the old ground
             return true;
         }
 

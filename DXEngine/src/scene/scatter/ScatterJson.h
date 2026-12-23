@@ -12,13 +12,14 @@
 namespace DXEngine
 {
     struct ComponentLoadContext;
+    struct ComponentSaveContext;
     namespace Json { class Value; }
 
     namespace ScatterJson
     {
-        Json::Value ToJson(const ScatterComponent& scatter);
+        Json::Value ToJson(ComponentSaveContext& ctx, const ScatterComponent& scatter);
         // One item of it (a preset is a list of these: ScatterPreset). Not sanitized yet when read, and without its models.
-        Json::Value ItemToJson(const ScatterItem& item);
+        Json::Value ItemToJson(ComponentSaveContext& ctx, const ScatterItem& item);
         ScatterItem ItemFromJson(ComponentLoadContext& ctx, const Json::Value& j);
         // The settings alone; LoadModels brings the models the variants name.
         ScatterComponent FromJson(ComponentLoadContext& ctx, const Json::Value& j);

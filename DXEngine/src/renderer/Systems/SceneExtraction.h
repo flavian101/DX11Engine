@@ -39,7 +39,7 @@ namespace DXEngine
         // An object whose bounding sphere covers less than this share of the screen's height is not drawn at all (0 = never). Its
         // shadow stays: a small rock far away still darkens the ground under it.
         float minScreenSize = 0.0f;
-        // Foliage in the depth pre-pass. Off: plants are drawn once, by the colour pass with the usual depth test, behind the ground the
+        // Scattered things in the depth pre-pass. Off: plants are drawn once, by the colour pass with the usual depth test, behind the ground the
         // pre-pass laid down. (Thousands of small instances cost their vertices twice in the pre-pass and save little shading.)
         bool foliageDepthPrepass = false;
         // Terrain detail: how far the finest level of the terrain's quadtree reaches, in patches (32 samples each): 4 = 128 m on a 1 m
@@ -138,11 +138,10 @@ namespace DXEngine
         {
             const std::vector<DirectX::XMFLOAT4X4>* matrices;
             float    distance;
-            uint32_t start;                     // where its instances begin, counted from the type's first
+            uint32_t start;                     // where its instances begin, counted from the model's first
         };
         mutable std::vector<FoliageTile>     m_TileScratch;
-        // One model scattered over something (ForEachScattered): what foliage and scatters have in common, so one piece of code draws both and
-        // one casts their shadows.
+        // One model scattered over something (ForEachScattered): one piece of code finds them, for drawing and for their shadows.
         struct Scattered
         {
             DirectX::XMFLOAT4X4 world{};        // of what it stands on: the tiles' matrices are within that

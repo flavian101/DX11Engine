@@ -73,17 +73,18 @@ dx_add_test(scene/terrain_hole_tests)           # cells cut out of the ground: m
 dx_add_test(scene/terrain_query_tests)          # the ground of the whole scene: rays and heights over every terrain, any transform, holes
 dx_add_test(scene/terrain_stitch_tests)        # terrains side by side: neighbours, closing the joins, the slope across them, sculpting over two
 dx_add_test(scene/terrain_quadtree_tests)       # the GPU terrain's level of detail (CDLOD): every cell once, neighbours one level apart, no cracks
-dx_add_test(scene/terrain_foliage_tests)        # foliage types, the brush and the fill: spacing, rules, undo versions, the .terrain file, instanced draws
-dx_add_test(scene/foliage_asset_tests)          # foliage types as files of the project (.dxfoliage): the file, terrains that share one, a missing one
+dx_add_test(scene/older_foliage_tests)          # what is still read of terrains' foliage: the plants in .terrain files, .dxfoliage files, scenes that name them
+dx_add_test(scene/scatter_model_tests)           # an item drawn with a model file: stood on its foot, instanced draws, saved
+dx_add_test(scene/scatter_selection_tests)       # many scattered things at once: which, move, turn, resize, remove, reapply, replace, fill, clear
 dx_add_test(scene/scatter_tests)                 # things placed by rules on terrain and models: spacing, ids, rules, sculpting, areas, saving, undo, instanced draws
-dx_add_test(scene/foliage_edit_tests)           # editing what stands there: changed by value, picking, one revision an edit, single, reapply, replace, the brushes
+dx_add_test(scene/scatter_planted_tests)         # things planted in a Scatter: a terrain's older foliage becomes one, every plant where it was; editing, erasing, undo
 dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two texture arrays: the slices, the masks, the key, resizing
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene
 dx_add_test(scene/terrain_blend_tests)          # biome blending: the mix, the rules mixed, joined biomes blending and agreeing, the brush, saved
 dx_add_test(scene/rock_tests)                   # rocks from settings: the ball, the shape, sculpting, the mesh and colours, the component, saved
-dx_add_test(scene/rock_asset_tests)             # rock files (.dxrock): the file, as a foliage model, terrains scattering one, a missing one, a linked rock
+dx_add_test(scene/rock_asset_tests)             # rock files (.dxrock): the file, as a scattered model, Scatters that place one, a missing one, a linked rock
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 
@@ -133,6 +134,7 @@ dx_add_test(core/job_system_tests)              # the worker pool: every index o
 dx_add_test(editor/multi_select_tests EDITOR)   # multi-selection: the selection set, delete / duplicate / reparent / move the roots, box select
 dx_add_test(editor/placement_tests EDITOR)    # putting things down on things: drop to ground, moving on surfaces, onto a corner
 dx_add_test(editor/measure_tests EDITOR)      # measuring: on the surface of dense and animated models, snapping to what is seen, many measurements at once
+dx_add_test(editor/scatter_surfaces_tests EDITOR) # terrains copied, joined, deleted, their layers moved: the Scatters over them follow
 dx_add_test(editor/linked_copies_tests EDITOR) # Shift+D: linked copies share mesh, materials, rock; Sync, Unlink, saved and loaded
 dx_add_test(editor/viewport_icons_tests EDITOR) # the icons of lights, cameras, emitters (where, which, clicks) and a selected light's shape
 dx_add_test(editor/editor_camera_tests EDITOR)  # the editor camera (fly, orbit, pan, zoom, F, axis views), the drags, the game's fly camera

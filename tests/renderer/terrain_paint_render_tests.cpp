@@ -20,6 +20,8 @@
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainSculpt.h"
 #include "scene/TransformSystem.h"
+#include "scene/scatter/ScatterPainting.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/WorldSystems.h"
 #include <algorithm>
 #include <cmath>
@@ -103,7 +105,7 @@ int main()
     std::shared_ptr<const FoliageModels> shapes;             // the built-in rocks and plants, made on this GPU the first time
     const auto draw = [&](uint32_t column)
     {
-        FoliageSystem::Update(scene, shapes, device);                   // (what WorldSystems does each frame)
+        ScatterSystem::Finish(scene, shapes, device);                   // (what WorldSystems does each frame, and waits for it)
         renderer.Render(*view, &scene, camera);
         const Pixel p = Sample(renderer, *view, column);
         renderer.Present();
@@ -190,7 +192,7 @@ int main()
         CHECK(Difference(draw(kOutside), grassOutside) < 8);
     }
 
-    // foliage: rocks scattered under the camera are in the picture, come back from the play session, and undo takes them away
+    // a Scatter: rocks painted under the camera are in the picture, come back from the play session, and undo takes them away
     {
         Entity ground;
         for (auto [id, component] : scene.Registry().view<TerrainComponent>().each()) ground = scene.Wrap(id);
@@ -203,13 +205,21 @@ int main()
         CHECK(before.Take(scene, take).ok);
 
         const Pixel bare = draw(kCentre);
-        TerrainEditing::UseFoliage(ground);
-        FoliageRule& boulder = ground.Get<FoliageComponent>().types[0].rule;
-        boulder.minScale = boulder.maxScale = 5.0f;                              // boulders, so that one is under any pixel
-        boulder.spacing = 1.0f;
-        TerrainEditing::ScatterStroke rocks(scene, ground, 0, brush, false, device);
-        for (int i = 0; i < 120; ++i) rocks.Move(0.0f, 0.0f, 1.0f / 30.0f);
-        CHECK(rocks.Finish());
+        Entity cover = scene.CreateEntity("rocks");
+        {
+            ScatterComponent& s = cover.Add<ScatterComponent>();
+            s.surfaces.push_back(scene.GetUuid(ground));
+            ScatterItem boulder = ScatterComponent::ItemOf("rock");
+            boulder.minScale = boulder.maxScale = 5.0f;                          // boulders, so that one is under any pixel
+            boulder.spacing = 1.0f;
+            boulder.density = 0.0f;
+            const uint32_t item = s.AddItem(boulder)->id;
+            ScatterPainting::Dab dab;                                           // only where the brush was
+            dab.radius = brush.radius;
+            TransformSystem::Update(scene);
+            ScatterSystem::Finish(scene, shapes, device);                       // (what it covers)
+            CHECK(ScatterPainting::Apply(scene, s, std::vector<uint32_t>{ item }, dab));
+        }
         const Pixel rocky = draw(kCentre);
         Print("rocks", rocky);
         CHECK(Difference(rocky, bare) > 20);
@@ -221,15 +231,13 @@ int main()
         CHECK(scattered.Restore(scene, play).ok);
         TransformSystem::Update(scene);
         CHECK(Difference(draw(kCentre), rocky) < 8);
-        size_t withFoliage = 0;
-        for (auto [id, component, foliage] : scene.Registry().view<TerrainComponent, FoliageComponent>().each())
+        size_t scatters = 0;
+        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
         {
-            CHECK(component.foliage && !component.foliage->Empty());
-            CHECK(foliage.types[0].rule.maxScale == 5.0f);                     // the rules are saved with the scene
-            ++withFoliage;
+            CHECK(s.Count() > 0 && s.items[0].maxScale == 5.0f && !s.masks.empty());      // the rules and the paint are saved with the scene
+            ++scatters;
         }
-
-        CHECK(withFoliage == 1);
+        CHECK(scatters == 1);
         EngineAssetBridge back(device, models, importer, log, root);
         CHECK(before.Restore(scene, back).ok);
         TransformSystem::Update(scene);
@@ -374,7 +382,6 @@ int main()
                     const float into = wall.alongX ? 2.0f - h.SampleX(column) : h.SampleZ(row);
                     h.At(column, row) = 10.0f * std::clamp(into, 0.0f, 2.0f);
                 }
-            TerrainEditing::MarkReshaped(t, SampleRect{ 0, 0, h.Columns() - 1, h.Rows() - 1 });
             SceneFactory::CreateDirectionalLight(cliffs, "Sun", { -0.3f, -0.6f, 0.5f }, { 1.0f, 1.0f, 1.0f }, 3.0f);
             TransformSystem::Update(cliffs);
 

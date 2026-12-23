@@ -60,28 +60,6 @@ static void TestFirstStrokeMakesTheTerrainSculptedData()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
-static void TestAStrokeMarksWhereTheGroundChanged()
-{
-    Scene scene;
-    Entity ground = MakeFlatTerrain(scene);
-    TerrainComponent& t = ground.Get<TerrainComponent>();
-    t.reshaped.clear();
-
-    TerrainEditing::Stroke stroke(scene, ground, TerrainTool::Raise, Brush(10.0f), 0, 0, nullptr);
-    stroke.Move(0.0f, 0.0f, kFrame);
-
-    // what stands there is placed again (FoliageSystem): the area the brush reached, a sample wider, and no more
-    CHECK(t.reshaped.size() == 1);
-    if (!t.reshaped.empty())
-    {
-        const DirectX::XMFLOAT4 r = t.reshaped[0];
-        CHECK(r.x <= -10.0f && r.y <= -10.0f && r.z >= 10.0f && r.w >= 10.0f);
-        CHECK(r.x >= -13.0f && r.y >= -13.0f && r.z <= 13.0f && r.w <= 13.0f);
-    }
-    stroke.Finish();
-    TerrainDataStore::Instance().Forget(t.settings.dataId);
-}
-
 static void TestAStrokeThatChangesNothingPublishesNothing()
 {
     Scene scene;
@@ -424,7 +402,6 @@ int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
         { "edit: the first stroke makes the terrain sculpted data", TestFirstStrokeMakesTheTerrainSculptedData },
-        { "edit: a stroke marks where the ground changed",       TestAStrokeMarksWhereTheGroundChanged },
         { "edit: a stroke that changes nothing publishes nothing",TestAStrokeThatChangesNothingPublishesNothing },
         { "edit: undo and redo can rebuild every revision",       TestUndoAndRedoCanRebuildEveryRevision },
         { "edit: sculpting a duplicate forks its ground",         TestADuplicateGetsItsOwnGroundWhenSculpted },

@@ -30,7 +30,6 @@ namespace DXEngine
         editors.Add(MakeAnimatorEditor());
         editors.Add(MakeSkinnedMeshEditor());
         editors.Add(MakeTerrainEditor());
-        editors.Add(MakeFoliageEditor());
         for (auto& water : MakeWaterEditors()) editors.Add(std::move(water));
         editors.Add(MakeRockEditor());
         editors.Add(MakeScatterEditor());

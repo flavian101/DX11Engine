@@ -8,7 +8,7 @@ namespace DXEngine
     SceneSnapshot::TakeResult SceneSnapshot::Take(Scene& scene, IAssetBridge& bridge)
     {
         TakeResult result;
-        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
+        SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge, { .snapshot = true });
         if (!saved.warnings.empty())
         {
             result.error = "the scene cannot be written back completely";

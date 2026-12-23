@@ -7,7 +7,7 @@
 // --save makes the folder a project (when it is none) and writes the scene there as assets/scenes/benchmark.dxscene, with its ground,
 // so the editor can open the same scene and be measured in turn.
 //
-// The scene: one noise terrain with the four built-in foliage types filled over it, 2000 boxes, 64 point lights, a sun with
+// The scene: one noise terrain with a Scatter of the four built-in rocks and plants over it, 2000 boxes, 64 point lights, a sun with
 // shadows. The camera flies a slow circle over the ground, looking out across it, at 1280 x 720.
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand.
@@ -25,7 +25,8 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
-#include "scene/foliage/FoliageComponent.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/TransformSystem.h"
@@ -79,10 +80,17 @@ int main(int argc, char** argv)
     settings.featureSize = 300.0f;
     Entity terrain = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, MaterialFactory::CreateTerrainMaterial("Terrain"));
     if (!terrain.IsValid()) { std::printf("FAIL: no terrain\n"); return 1; }
-    TerrainEditing::UseFoliage(terrain);
-    size_t plants = 0;
-    for (uint32_t type = 0; type < terrain.Get<FoliageComponent>().types.size(); ++type)
-        plants += TerrainEditing::FillFoliage(scene, terrain, type, 7);
+    // the four built-in rocks and plants all over it
+    Entity cover = scene.CreateEntity("Scatter");
+    {
+        ScatterComponent& s = cover.Add<ScatterComponent>();
+        s.surfaces.push_back(scene.GetUuid(terrain));
+        for (const char* shape : FoliageTypes::kShapes) s.AddItem(ScatterComponent::ItemOf(shape));
+    }
+    TransformSystem::Update(scene);
+    std::shared_ptr<const FoliageModels> shapes;
+    ScatterSystem::Finish(scene, shapes, device);
+    const size_t plants = cover.Get<ScatterComponent>().Count();
 
     const float half = 0.5f * static_cast<float>(samples - 1) * settings.spacing;
     auto boxMaterial = std::make_shared<Material>("Box");

@@ -32,6 +32,12 @@ namespace DXEngine
         return nullptr;
     }
 
+    const ScatterPlanted* ScatterInputs::PlantedOf(uint32_t item, Uuid surface) const
+    {
+        if (planted) for (const ScatterPlanted& p : *planted) if (p.item == item && p.surface == surface) return &p;
+        return nullptr;
+    }
+
     namespace
     {
         constexpr float kPi = 3.14159265f;
@@ -294,6 +300,26 @@ namespace DXEngine
             std::vector<std::vector<const ScatterPoints*>> others; // of each rule about other items
         };
 
+        std::vector<Ground> GroundsOf(const ScatterInputs& in)
+        {
+            std::vector<Ground> grounds;
+            for (const ScatterSurface& s : in.surfaces)
+                if (s.ground)
+                {
+                    Ground g{ s.ground.get(), {} };
+                    XMStoreFloat4x4(&g.toLocal, XMMatrixInverse(nullptr, StretchOf(s) * XMLoadFloat4x4(&s.rigid)));
+                    grounds.push_back(g);
+                }
+            return grounds;
+        }
+
+        // How big a thing's model is drawn at most, against the model's own size.
+        float SizeOf(const XMFLOAT4X4& m)
+        {
+            const XMMATRIX w = XMLoadFloat4x4(&m);
+            return std::max({ XMVectorGetX(XMVector3Length(w.r[0])), XMVectorGetX(XMVector3Length(w.r[1])), XMVectorGetX(XMVector3Length(w.r[2])) });
+        }
+
         using Held = std::vector<std::pair<uint32_t, uint32_t>>;
         std::span<const Held::value_type> HeldIn(const Held& held, size_t tile)
         {
@@ -302,22 +328,84 @@ namespace DXEngine
             return { first, std::lower_bound(first, held.end(), Held::value_type{ t + 1, 0u }) };
         }
 
+        // What does not change from place to place on a surface.
+        struct Frame
+        {
+            XMMATRIX rigid, toMetric, toArea, toOwn;     // toMetric: world directions -> metric space (the turn undone)
+            const Splatmap* paint = nullptr;
+            explicit Frame(const Standing& s)
+            {
+                rigid = XMLoadFloat4x4(&s.surface.rigid);
+                XMMATRIX turn = rigid;
+                turn.r[3] = XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f);
+                toMetric = XMMatrixTranspose(turn);
+                toArea = XMLoadFloat4x4(&s.in.toArea);
+                toOwn = XMMatrixInverse(nullptr, StretchOf(s.surface));
+                const Heightfield* ground = s.surface.ground.get();
+                if (ground && s.surface.paint && s.surface.paint->Columns() == ground->Columns() && s.surface.paint->Rows() == ground->Rows()) paint = s.surface.paint.get();
+            }
+        };
+
+        // A place of the surface as the rules see it. 'at': metric; on a terrain it comes back on the ground. False where nothing can stand,
+        // whatever the rules: a hole, outside the area, under the ground.
+        bool PlaceAt(const Standing& s, const Frame& f, XMVECTOR& at, XMVECTOR normal, ScatterPlace& place)
+        {
+            if (const Heightfield* ground = s.surface.ground.get())
+            {
+                const float x = XMVectorGetX(at) / s.surface.stretch._11, z = XMVectorGetZ(at) / s.surface.stretch._33;
+                if (ground->HoleAt(x, z)) return false;
+                at = XMVectorSetY(at, ground->HeightAt(x, z) * s.surface.stretch._22);
+                float nx, ny, nz;
+                ground->NormalAt(x, z, nx, ny, nz);
+                normal = XMVector3Normalize(XMVectorSet(nx / s.surface.stretch._11, ny / s.surface.stretch._22, nz / s.surface.stretch._33, 0.0f));
+                place.onTerrain = true;
+                place.paint = f.paint;
+                if (f.paint)
+                {
+                    const auto sample = [&](float v, float half, uint32_t count)
+                    { return static_cast<uint32_t>(std::clamp(std::lround((v + half) / f.paint->Spacing()), 0l, static_cast<long>(count - 1))); };
+                    place.column = sample(x, ground->Width() * 0.5f, f.paint->Columns());
+                    place.row = sample(z, ground->Depth() * 0.5f, f.paint->Rows());
+                }
+            }
+            const XMVECTOR world = XMVector3TransformCoord(at, f.rigid), facing = XMVector3TransformNormal(normal, f.rigid);
+            XMStoreFloat3(&place.position, world);
+            XMStoreFloat3(&place.normal, facing);
+            if (s.in.useArea)
+            {
+                XMFLOAT3 p;
+                XMStoreFloat3(&p, XMVector3TransformCoord(world, f.toArea));
+                if (std::fabs(p.x) > s.in.area.x * 0.5f || std::fabs(p.z) > s.in.area.y * 0.5f) return false;
+            }
+            if (!s.surface.ground && std::any_of(s.grounds.begin(), s.grounds.end(), [&](const Ground& g)
+                {
+                    XMFLOAT3 p;
+                    XMStoreFloat3(&p, XMVector3TransformCoord(world, XMLoadFloat4x4(&g.toLocal)));
+                    return std::fabs(p.x) <= g.field->Width() * 0.5f && std::fabs(p.z) <= g.field->Depth() * 0.5f
+                        && p.y < g.field->HeightAt(p.x, p.z) && !g.field->HoleAt(p.x, p.z);
+                })) return false;                        // the part of the rock that is under the ground
+            place.slope = std::acos(std::clamp(place.normal.y, -1.0f, 1.0f)) * 180.0f / kPi;
+            place.water = s.in.water.get();
+            return true;
+        }
+
+        // 'likely' times what the item's rules say; it stops as soon as that is no more than 'enough'.
+        float AskRules(const Standing& s, ScatterPlace& place, float likely, float enough)
+        {
+            for (size_t r = 0; r < s.item.rules.size() && likely > enough; ++r)
+            {
+                place.objects = r < s.objects.size() ? &s.objects[r] : nullptr;
+                place.others = r < s.others.size() ? &s.others[r] : nullptr;
+                likely *= s.item.rules[r].Likely(place);
+            }
+            return likely;
+        }
+
         // 'held': of this tile, sorted
         std::shared_ptr<const ScatterTile> PlaceTile(const Standing& s, const std::vector<ScatterSpots::Spot>& spots, std::span<const Held::value_type> held)
         {
             const ScatterItem& item = s.item;
-            const Heightfield* ground = s.surface.ground.get();
-            const Splatmap* paint = ground && s.surface.paint && s.surface.paint->Columns() == ground->Columns() && s.surface.paint->Rows() == ground->Rows()
-                ? s.surface.paint.get() : nullptr;
-            const XMMATRIX rigid = XMLoadFloat4x4(&s.surface.rigid);
-            XMFLOAT4X4 back;                             // world directions -> metric space (the turn undone)
-            {
-                XMMATRIX turn = rigid;
-                turn.r[3] = XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f);
-                XMStoreFloat4x4(&back, XMMatrixTranspose(turn));
-            }
-            const XMMATRIX toMetric = XMLoadFloat4x4(&back), toArea = XMLoadFloat4x4(&s.in.toArea);
-            const XMMATRIX toOwn = XMMatrixInverse(nullptr, StretchOf(s.surface));
+            const Frame frame(s);
 
             auto tile = std::make_shared<ScatterTile>();
             tile->matrices.resize(item.variants.size());
@@ -333,63 +421,20 @@ namespace DXEngine
                 if (s.mask)
                 {
                     XMFLOAT3 own;
-                    XMStoreFloat3(&own, XMVector3TransformNormal(XMLoadFloat3(&spot.at), toOwn));
+                    XMStoreFloat3(&own, XMVector3TransformNormal(XMLoadFloat3(&spot.at), frame.toOwn));
                     likely = ScatterMask::Density(likely, s.mask->At(own));
                 }
                 if (roll >= likely) continue;            // (first: it costs next to nothing)
 
-                XMVECTOR at = XMLoadFloat3(&spot.at), normal = XMLoadFloat3(&spot.normal);
+                XMVECTOR at = XMLoadFloat3(&spot.at);
                 ScatterPlace place;
-                if (ground)
-                {
-                    const float x = spot.at.x / s.surface.stretch._11, z = spot.at.z / s.surface.stretch._33;
-                    if (ground->HoleAt(x, z)) continue;
-                    at = XMVectorSetY(at, ground->HeightAt(x, z) * s.surface.stretch._22);
-                    float nx, ny, nz;
-                    ground->NormalAt(x, z, nx, ny, nz);
-                    normal = XMVector3Normalize(XMVectorSet(nx / s.surface.stretch._11, ny / s.surface.stretch._22, nz / s.surface.stretch._33, 0.0f));
-                    place.onTerrain = true;
-                    place.paint = paint;
-                    if (paint)
-                    {
-                        const auto sample = [&](float v, float half, uint32_t count)
-                        { return static_cast<uint32_t>(std::clamp(std::lround((v + half) / paint->Spacing()), 0l, static_cast<long>(count - 1))); };
-                        place.column = sample(x, ground->Width() * 0.5f, paint->Columns());
-                        place.row = sample(z, ground->Depth() * 0.5f, paint->Rows());
-                    }
-                }
-                const XMVECTOR world = XMVector3TransformCoord(at, rigid), facing = XMVector3TransformNormal(normal, rigid);
-                XMStoreFloat3(&place.position, world);
-                XMStoreFloat3(&place.normal, facing);
-                if (s.in.useArea)
-                {
-                    XMFLOAT3 p;
-                    XMStoreFloat3(&p, XMVector3TransformCoord(world, toArea));
-                    if (std::fabs(p.x) > s.in.area.x * 0.5f || std::fabs(p.z) > s.in.area.y * 0.5f) continue;
-                }
-                if (!ground && std::any_of(s.grounds.begin(), s.grounds.end(), [&](const Ground& g)
-                    {
-                        XMFLOAT3 p;
-                        XMStoreFloat3(&p, XMVector3TransformCoord(world, XMLoadFloat4x4(&g.toLocal)));
-                        return std::fabs(p.x) <= g.field->Width() * 0.5f && std::fabs(p.z) <= g.field->Depth() * 0.5f
-                            && p.y < g.field->HeightAt(p.x, p.z) && !g.field->HoleAt(p.x, p.z);
-                    })) continue;                        // the part of the rock that is under the ground
-                place.slope = std::acos(std::clamp(place.normal.y, -1.0f, 1.0f)) * 180.0f / kPi;
-                place.water = s.in.water.get();
-                for (size_t r = 0; r < item.rules.size(); ++r)
-                {
-                    place.objects = r < s.objects.size() ? &s.objects[r] : nullptr;
-                    place.others = r < s.others.size() ? &s.others[r] : nullptr;
-                    likely *= item.rules[r].Likely(place);
-                    if (roll >= likely) break;
-                }
-                if (roll >= likely) continue;
+                if (!PlaceAt(s, frame, at, XMLoadFloat3(&spot.normal), place) || roll >= AskRules(s, place, likely, roll)) continue;
 
                 // how it stands
                 XMFLOAT3 sink;
                 const XMFLOAT4X4 stands = ScatterGenerator::Stand(item, spot.id, place.normal, &sink);
-                XMMATRIX m = XMLoadFloat4x4(&stands) * toMetric;
-                at = at + XMVector3TransformNormal(XMLoadFloat3(&sink), toMetric);
+                XMMATRIX m = XMLoadFloat4x4(&stands) * frame.toMetric;
+                at = at + XMVector3TransformNormal(XMLoadFloat3(&sink), frame.toMetric);
                 m.r[3] = XMVectorSetW(at, 1.0f);
 
                 const size_t variant = ScatterGenerator::VariantOf(item, spot.id);
@@ -397,6 +442,7 @@ namespace DXEngine
                 XMStoreFloat4x4(&stored, m);
                 tile->matrices[variant].push_back(stored);
                 tile->ids[variant].push_back(spot.id);
+                tile->largest = std::max(tile->largest, SizeOf(stored));
                 low = XMVectorMin(low, at);
                 high = XMVectorMax(high, at);
                 ++tile->count;
@@ -450,6 +496,7 @@ namespace DXEngine
             };
             for (const ScatterEdit* e : taken)
             {
+                if (ScatterPlanted::IsId(e->id)) continue;           // (it stood on no spot)
                 // its own place, if it is still about there (another spacing gives the id to a place far away); else the one that is there now
                 Held::value_type own, nearest;
                 bool isOwn = false;
@@ -489,7 +536,7 @@ namespace DXEngine
                 tile->ids[variant].push_back(e->number);
                 DirectX::BoundingBox::CreateMerged(tile->box, tile->box, DirectX::BoundingBox(at, { 0.0f, 0.0f, 0.0f }));
                 ++tile->count;
-                patch.largest = std::max({ patch.largest, std::fabs(e->scale.x), std::fabs(e->scale.y), std::fabs(e->scale.z) });
+                tile->largest = std::max(tile->largest, SizeOf(m));
             }
             for (auto& [key, tile] : tiles) patch.byHand.push_back(std::move(tile));
             patch.count += put.size();
@@ -497,7 +544,8 @@ namespace DXEngine
 
         // Whether nothing a tile's things read from the terrain changed: the heights and holes under it (and one sample round it, for the
         // slope) and the paint.
-        bool GroundAlike(const ScatterSurface& was, const ScatterSurface& now, const std::array<int32_t, 3>& tile, bool paint)
+        // 'stretchX', 'stretchZ': of the space the tile is one of, over the terrain's own.
+        bool GroundAlike(const ScatterSurface& was, const ScatterSurface& now, const std::array<int32_t, 3>& tile, bool paint, float stretchX, float stretchZ)
         {
             const Heightfield& a = *was.ground;
             const Heightfield& b = *now.ground;
@@ -512,8 +560,8 @@ namespace DXEngine
                 last = static_cast<uint32_t>(std::min<int64_t>(sample(std::max(v0, v1)) + 3, count - 1));
             };
             uint32_t c0, c1, r0, r1;
-            range(tile[0], now.stretch._11, b.Width() * 0.5f, b.Columns(), c0, c1);
-            range(tile[2], now.stretch._33, b.Depth() * 0.5f, b.Rows(), r0, r1);
+            range(tile[0], stretchX, b.Width() * 0.5f, b.Columns(), c0, c1);
+            range(tile[2], stretchZ, b.Depth() * 0.5f, b.Rows(), r0, r1);
             if (was.ground != now.ground && !b.SameIn(a, c0, r0, c1, r1)) return false;
             if (!paint || was.paint == now.paint) return true;
             for (uint32_t r = r0 / Splatmap::kTile; r <= r1 / Splatmap::kTile; ++r)
@@ -552,6 +600,133 @@ namespace DXEngine
             XMStoreFloat3(&h, high);
             return std::any_of(parts.begin(), parts.end(), [&](const ScatterMask::Part& p)
             { return p.first.x <= h.x && p.second.x >= l.x && p.first.z <= h.z && p.second.z >= l.z && (flat || (p.first.y <= h.y && p.second.y >= l.y)); });
+        }
+
+        // ---------------------------------------------------------------- 3. what was planted
+        // The planted things of a patch, and which spots they leave no room for ('asks': whether any spot could be used at all). What stands
+        // on the same ground as before, and was not touched, is taken over from 'old' (may be null; its item was 'wasItem').
+        void PutPlanted(ScatterPatch& patch, const ScatterItem& item, const ScatterSurface& surface, const ScatterPlanted* planted, const Edits& taken, bool asks,
+                        const ScatterPatch* old, const ScatterItem* wasItem, const ScatterSurface* wasSurface, size_t& made, size_t& kept)
+        {
+            using Key = ScatterPlanted::Key;
+            for (const ScatterEdit* e : taken) if (ScatterPlanted::IsId(e->id)) patch.plantedTaken.push_back(static_cast<uint32_t>(e->id));
+            std::sort(patch.plantedTaken.begin(), patch.plantedTaken.end());
+            if (planted) for (const auto& [key, tile] : planted->GetTiles()) patch.plantedOf.push_back({ key, tile });
+            if (patch.plantedOf.empty() && (!old || old->plantedOf.empty())) return;
+            const auto isTaken = [](const ScatterPatch& p, uint32_t number) { return std::binary_search(p.plantedTaken.begin(), p.plantedTaken.end(), number); };
+
+            // which of the tiles hold what they held
+            const size_t count = patch.plantedOf.size();
+            std::vector<size_t> from(count, SIZE_MAX);               // the one of 'old' it is the same as
+            std::set<Key> changed;
+            if (old)
+            {
+                size_t o = 0;
+                for (size_t i = 0; i < count; ++i)
+                {
+                    const auto& [key, tile] = patch.plantedOf[i];
+                    while (o < old->plantedOf.size() && old->plantedOf[o].first < key) changed.insert(old->plantedOf[o++].first);
+                    if (o < old->plantedOf.size() && old->plantedOf[o].first == key)
+                    {
+                        const auto& was = old->plantedOf[o].second;
+                        const bool same = (was == tile || *was == *tile) && (patch.plantedTaken == old->plantedTaken
+                            || std::none_of(tile->begin(), tile->end(), [&](const ScatterPlant& p) { return isTaken(patch, p.number) != isTaken(*old, p.number); }));
+                        if (same) from[i] = o; else changed.insert(key);
+                        ++o;
+                    }
+                    else changed.insert(key);
+                }
+                for (; o < old->plantedOf.size(); ++o) changed.insert(old->plantedOf[o].first);
+            }
+
+            const Heightfield& ground = *surface.ground;
+            const bool alike = old && wasItem && wasSurface && wasItem->lean == item.lean && wasItem->sink == item.sink && wasItem->variants.size() == item.variants.size()
+                && std::equal(item.variants.begin(), item.variants.end(), wasItem->variants.begin(), [](const ScatterVariant& a, const ScatterVariant& b) { return a.weight == b.weight; });
+            patch.planted.resize(count);
+            std::vector<uint8_t> again(count, 0);
+            JobSystem::Get().ParallelFor(count, [&](size_t i)
+            {
+                const auto& [key, things] = patch.plantedOf[i];
+                if (alike && from[i] != SIZE_MAX && GroundAlike(*wasSurface, surface, { key.second, 0, key.first }, false, 1.0f, 1.0f)) { patch.planted[i] = old->planted[from[i]]; return; }
+                again[i] = 1;
+                auto tile = std::make_shared<ScatterTile>();
+                tile->matrices.resize(item.variants.size());
+                tile->ids.resize(item.variants.size());
+                XMVECTOR low = XMVectorReplicate(FLT_MAX), high = XMVectorReplicate(-FLT_MAX);
+                for (const ScatterPlant& p : *things)
+                {
+                    if (isTaken(patch, p.number) || ground.HoleAt(p.x, p.z)) continue;
+                    const XMFLOAT4X4 m = ScatterGenerator::PlantOf(item, p, ground, surface.stretch);
+                    const uint64_t id = ScatterPlanted::IdOf(p.number);
+                    const size_t variant = ScatterGenerator::VariantOf(item, id);
+                    tile->matrices[variant].push_back(m);
+                    tile->ids[variant].push_back(id);
+                    tile->largest = std::max(tile->largest, SizeOf(m));
+                    const XMVECTOR at = XMVectorSet(m._41, m._42, m._43, 1.0f);
+                    low = XMVectorMin(low, at);
+                    high = XMVectorMax(high, at);
+                    ++tile->count;
+                }
+                if (tile->count == 0) return;
+                DirectX::BoundingBox::CreateFromPoints(tile->box, low, high);
+                patch.planted[i] = std::move(tile);
+            });
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (patch.planted[i]) patch.count += patch.planted[i]->count;
+                ++(again[i] ? made : kept);
+            }
+
+            // the spots that are too close to one
+            const std::vector<ScatterSpots::Tile>& tiles = patch.spots->tiles;
+            if (!asks || tiles.empty() || count == 0) return;
+            patch.crowded.resize(tiles.size());
+            const float sx = surface.stretch._11, sz = surface.stretch._33, reach = patch.spacing * 0.999f;
+            const bool sameSpots = old && old->spots == patch.spots && old->spacing == patch.spacing && old->crowded.size() == tiles.size();
+            JobSystem::Get().ParallelFor(tiles.size(), [&](size_t t)
+            {
+                constexpr float size = ScatterGenerator::kTile;
+                const float x0 = static_cast<float>(tiles[t].key[0]) * size - reach, z0 = static_cast<float>(tiles[t].key[2]) * size - reach;
+                const float wide = size + 2.0f * reach;
+                const Key a = ScatterPlanted::KeyOf(x0 / sx, z0 / sz), b = ScatterPlanted::KeyOf((x0 + wide) / sx, (z0 + wide) / sz);
+                const Key low{ std::min(a.first, b.first), std::min(a.second, b.second) }, high{ std::max(a.first, b.first), std::max(a.second, b.second) };
+                const auto within = [&](const Key& k) { return k.first >= low.first && k.first <= high.first && k.second >= low.second && k.second <= high.second; };
+                if (sameSpots && std::none_of(changed.begin(), changed.end(), within)) { patch.crowded[t] = old->crowded[t]; return; }
+                // sorted into squares at least as wide as the distance asked for, so only a spot's own and those round it matter
+                const float cell = std::max(reach, 1.0f);
+                const int side = static_cast<int>(wide / cell) + 1;
+                std::vector<std::vector<XMFLOAT2>> squares;
+                for (auto it = std::lower_bound(patch.plantedOf.begin(), patch.plantedOf.end(), low, [](const auto& p, const Key& k) { return p.first < k; });
+                     it != patch.plantedOf.end() && it->first.first <= high.first; ++it)
+                {
+                    if (!within(it->first)) continue;
+                    for (const ScatterPlant& p : *it->second)
+                    {
+                        const XMFLOAT2 at{ p.x * sx, p.z * sz };
+                        const int c = static_cast<int>(std::floor((at.x - x0) / cell)), r = static_cast<int>(std::floor((at.y - z0) / cell));
+                        if (c < 0 || r < 0 || c >= side || r >= side || isTaken(patch, p.number)) continue;
+                        if (squares.empty()) squares.resize(static_cast<size_t>(side) * side);
+                        squares[static_cast<size_t>(r) * side + c].push_back(at);
+                    }
+                }
+                if (squares.empty()) return;
+                for (size_t i = 0; i < tiles[t].spots.size(); ++i)
+                {
+                    const XMFLOAT3& s = tiles[t].spots[i].at;
+                    const int c = static_cast<int>(std::floor((s.x - x0) / cell)), r = static_cast<int>(std::floor((s.z - z0) / cell));
+                    bool close = false;
+                    for (int nr = std::max(r - 1, 0); nr <= std::min(r + 1, side - 1) && !close; ++nr)
+                        for (int nc = std::max(c - 1, 0); nc <= std::min(c + 1, side - 1) && !close; ++nc)
+                            for (const XMFLOAT2& p : squares[static_cast<size_t>(nr) * side + nc])
+                                if ((p.x - s.x) * (p.x - s.x) + (p.y - s.z) * (p.y - s.z) < reach * reach) { close = true; break; }
+                    if (close) patch.crowded[t].push_back(static_cast<uint32_t>(i));
+                }
+            });
+            const size_t had = patch.held.size();
+            for (size_t t = 0; t < patch.crowded.size(); ++t) for (const uint32_t i : patch.crowded[t]) patch.held.push_back({ static_cast<uint32_t>(t), i });
+            if (had == 0) return;                        // (in order already)
+            std::sort(patch.held.begin(), patch.held.end());
+            patch.held.erase(std::unique(patch.held.begin(), patch.held.end()), patch.held.end());
         }
 
         const std::vector<ScatterBox>* BoxesOf(const ScatterInputs& in, Uuid object)
@@ -622,9 +797,10 @@ namespace DXEngine
         void Feet(const ScatterPatch& patch, const XMFLOAT4X4& rigid, const std::set<const ScatterTile*>& except, std::vector<Foot>& out)
         {
             const XMMATRIX toWorld = XMLoadFloat4x4(&rigid);
-            for (const bool byHand : { false, true })
-                for (const std::shared_ptr<const ScatterTile>& tile : byHand ? patch.byHand : patch.tiles)
+            for (const ScatterPatch::Tiles* tiles : patch.All())
+                for (const std::shared_ptr<const ScatterTile>& tile : *tiles)
                 {
+                    const bool byHand = tiles == &patch.byHand;
                     if (!tile || except.contains(tile.get())) continue;
                     for (size_t v = 0; v < tile->matrices.size(); ++v)
                         for (size_t i = 0; i < tile->matrices[v].size(); ++i)
@@ -664,9 +840,9 @@ namespace DXEngine
                     std::set<const ScatterTile*> both;       // the same tile in the same place: nothing in it changed
                     if (on && Same(on->rigid, wasOn->rigid))
                     {
-                        for (const auto& t : was.tiles) if (t) both.insert(t.get());
+                        for (const ScatterPatch::Tiles* tiles : { &was.tiles, &was.planted }) for (const auto& t : *tiles) if (t) both.insert(t.get());
                         std::set<const ScatterTile*> kept;
-                        for (const auto& t : is->tiles) if (t && both.contains(t.get())) kept.insert(t.get());
+                        for (const ScatterPatch::Tiles* tiles : { &is->tiles, &is->planted }) for (const auto& t : *tiles) if (t && both.contains(t.get())) kept.insert(t.get());
                         both = std::move(kept);
                     }
                     Feet(was, wasOn->rigid, both, wereFeet);
@@ -714,6 +890,60 @@ namespace DXEngine
         XMFLOAT4X4 out;
         XMStoreFloat4x4(&out, m);
         return out;
+    }
+
+    XMFLOAT4X4 ScatterGenerator::PlantOf(const ScatterItem& item, const ScatterPlant& p, const Heightfield& ground, const XMFLOAT3X3& stretch)
+    {
+        // (in the terrain's own space, and only then stretched: exactly how a terrain's foliage stood)
+        const XMVECTOR up = XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
+        XMMATRIX m = XMMatrixScaling(p.scale, p.scale, p.scale) * XMMatrixRotationY(p.yaw);
+        XMVECTOR stands = up;
+        if (item.lean > 0.0f)
+        {
+            float nx, ny, nz;
+            ground.NormalAt(p.x, p.z, nx, ny, nz);
+            stands = XMVector3Normalize(XMVectorLerp(up, XMVectorSet(nx, ny, nz, 0.0f), item.lean));
+            const XMVECTOR axis = XMVector3Cross(up, stands);
+            if (XMVectorGetX(XMVector3LengthSq(axis)) > 1e-8f)
+                m = m * XMMatrixRotationAxis(axis, std::acos(std::clamp(XMVectorGetX(XMVector3Dot(up, stands)), -1.0f, 1.0f)));
+        }
+        m.r[3] = XMVectorSetW(XMVectorSet(p.x, ground.HeightAt(p.x, p.z), p.z, 1.0f) - XMVectorScale(stands, item.sink * p.scale), 1.0f);
+        XMFLOAT4X4 out;
+        XMStoreFloat4x4(&out, m * XMLoadFloat3x3(&stretch));
+        return out;
+    }
+
+    std::function<float(const XMFLOAT3&, const XMFLOAT3&)> ScatterGenerator::Judge(const std::shared_ptr<const ScatterResult>& result, uint32_t itemId, Uuid entity)
+    {
+        const ScatterItem* item = nullptr;
+        if (result) for (const ScatterItem& i : result->inputs.items) if (i.id == itemId) item = &i;
+        const ScatterSurface* surface = result ? SurfaceOf(result->inputs, entity) : nullptr;
+        if (!item || !surface) return {};
+        const ScatterInputs& in = result->inputs;
+        const auto grounds = std::make_shared<const std::vector<Ground>>(GroundsOf(in));
+        auto standing = std::make_shared<Standing>(Standing{ in, *item, *surface, *grounds, nullptr, {}, {} });
+        standing->objects.resize(item->rules.size());
+        standing->others.resize(item->rules.size());
+        const Order order(in.items);
+        for (size_t r = 0; r < item->rules.size(); ++r)
+        {
+            const ScatterRule& rule = item->rules[r];
+            if (!rule.on || !rule.type) continue;
+            if (rule.type->readsObjects)
+                for (const Uuid id : rule.objects)
+                    if (const std::vector<ScatterBox>* boxes = BoxesOf(in, id)) standing->objects[r].insert(standing->objects[r].end(), boxes->begin(), boxes->end());
+            if (rule.type->readsItems)
+                for (const uint32_t id : rule.items)
+                    if (id != item->id && order.Listens(item->id, r, id))
+                        for (const auto& [of, points] : result->points) if (of == id) standing->others[r].push_back(points.get());
+        }
+        return [result, grounds, standing](const XMFLOAT3& at, const XMFLOAT3& normal)
+        {
+            const Frame frame(*standing);
+            XMVECTOR where = XMLoadFloat3(&at);
+            ScatterPlace place;
+            return PlaceAt(*standing, frame, where, XMLoadFloat3(&normal), place) ? AskRules(*standing, place, 1.0f, 0.0f) : 0.0f;
+        };
     }
 
     float ScatterGenerator::Unit(uint64_t id, uint32_t which) { return ToUnit(Mix(id, which)); }
@@ -788,14 +1018,7 @@ namespace DXEngine
         const ScatterInputs& in = out->inputs;
         const ScatterInputs* was = before ? &before->inputs : nullptr;
 
-        std::vector<Ground> grounds;
-        for (const ScatterSurface& s : in.surfaces)
-            if (s.ground)
-            {
-                Ground g{ s.ground.get(), {} };
-                XMStoreFloat4x4(&g.toLocal, XMMatrixInverse(nullptr, StretchOf(s) * XMLoadFloat4x4(&s.rigid)));
-                grounds.push_back(g);
-            }
+        const std::vector<Ground> grounds = GroundsOf(in);
         // what bears on every place of a model: the terrains it may be buried under
         const auto sameGrounds = [&]
         {
@@ -881,7 +1104,8 @@ namespace DXEngine
                 if (!surface.ground && !surface.triangles) continue;
                 const Edits& here = of(put, item.id, surface.entity);
                 const bool stands = item.on == ScatterItem::On::Anything || (item.on == ScatterItem::On::Terrain) == (surface.ground != nullptr);
-                if (!stands && here.empty()) continue;
+                const ScatterPlanted* planted = surface.ground ? in.PlantedOf(item.id, surface.entity) : nullptr;
+                if (!stands && here.empty() && !planted) continue;
 
                 const ScatterPatch* old = nullptr;
                 const ScatterItem* wasItem = nullptr;
@@ -963,6 +1187,8 @@ namespace DXEngine
                 };
 
                 patch.held = HoldBack(surface, *patch.spots, patch.spacing, of(taken, item.id, surface.entity), here);
+                if (planted || (old && !old->plantedOf.empty()))
+                    PutPlanted(patch, item, surface, planted, of(taken, item.id, surface.entity), item.density > 0.0f || mask, old, wasItem, wasSurface, out->tilesMade, out->tilesKept);
 
                 const std::vector<ScatterSpots::Tile>& tiles = patch.spots->tiles;
                 patch.tiles.resize(tiles.size());
@@ -970,7 +1196,7 @@ namespace DXEngine
                 JobSystem::Get().ParallelFor(tiles.size(), [&](size_t t)
                 {
                     const auto held = HeldIn(patch.held, t);
-                    if (keep && !Touches(repainted, tiles[t].key, surface.ground != nullptr, toOwn) && !othersMoved(tiles[t].key) && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint)))
+                    if (keep && !Touches(repainted, tiles[t].key, surface.ground != nullptr, toOwn) && !othersMoved(tiles[t].key) && std::ranges::equal(held, HeldIn(old->held, t)) && (!surface.ground || GroundAlike(*wasSurface, surface, tiles[t].key, readsPaint, surface.stretch._11, surface.stretch._33)))
                     { patch.tiles[t] = old->tiles[t]; return; }
                     patch.tiles[t] = PlaceTile(standing, tiles[t].spots, held);
                     made[t] = 1;

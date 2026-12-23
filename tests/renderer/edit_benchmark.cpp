@@ -24,7 +24,8 @@
 #include "scene/SceneFactory.h"
 #include "scene/ScenePicking.h"
 #include "scene/SceneSnapshot.h"
-#include "scene/foliage/FoliageComponent.h"
+#include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/rock/RockComponent.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
@@ -77,10 +78,17 @@ int main(int argc, char** argv)
     settings.amplitude = 30.0f;
     settings.featureSize = 200.0f;
     Entity terrain = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, MaterialFactory::CreateTerrainMaterial("Terrain"));
-    TerrainEditing::UseFoliage(terrain);
-    size_t plants = 0;
-    for (uint32_t type = 0; type < terrain.Get<FoliageComponent>().types.size(); ++type)
-        plants += TerrainEditing::FillFoliage(scene, terrain, type, 7);
+    // the four built-in rocks and plants all over it
+    Entity cover = scene.CreateEntity("Scatter");
+    {
+        ScatterComponent& s = cover.Add<ScatterComponent>();
+        s.surfaces.push_back(scene.GetUuid(terrain));
+        for (const char* shape : FoliageTypes::kShapes) s.AddItem(ScatterComponent::ItemOf(shape));
+    }
+    TransformSystem::Update(scene);
+    std::shared_ptr<const FoliageModels> shapes;
+    ScatterSystem::Finish(scene, shapes, device);
+    const size_t plants = cover.Get<ScatterComponent>().Count();
     const float half = 0.5f * static_cast<float>(samples - 1) * settings.spacing;
     float lakeY = 0.0f;
     TerrainQuery::HeightAt(scene, 0.0f, 0.0f, lakeY);

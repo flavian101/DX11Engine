@@ -14,7 +14,7 @@ namespace DXEngine
         float flySpeed = 20.0f;        // WASD speed of the camera (0.5 .. 400)
         bool  vsync = false;           // Renderer > Display > V-Sync (the renderer's own default is off: unchanged behaviour)
         std::string lastScene;         // the scene file last opened or saved (stored relative to the project root); "" = none. It is the starting scene.
-        float brushSize = 15.0f;       // the Landscape and Foliage brush (TerrainBrush: radius, strength, hardness), as last left
+        float brushSize = 15.0f;       // the Landscape brush (TerrainBrush: radius, strength, hardness), as last left
         float brushStrength = 0.5f;
         float brushFalloff = 0.3f;
         bool  playFromEditorView = false;  // Tools > Play from: false = the scene's primary camera, true = the editor's view

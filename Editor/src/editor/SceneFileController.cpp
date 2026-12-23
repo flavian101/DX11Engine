@@ -16,7 +16,7 @@ namespace DXEngine
     {
         if (!ctx.scene || !m_Hooks.makeBridge) return {};
         auto bridge = m_Hooks.makeBridge();
-        return bridge ? SceneSerializer::Save(*ctx.scene, *bridge).text : std::string();
+        return bridge ? SceneSerializer::Save(*ctx.scene, *bridge, { .snapshot = true }).text : std::string();     // (only to compare)
     }
 
     void SceneFileController::RememberBaseline(EditorContext& ctx)
@@ -207,9 +207,7 @@ namespace DXEngine
 
         for (const std::string& w : saved.warnings) Report("save: " + w, true);
         m_Path = path;
-        m_Baseline = saved.text;
-        m_HasBaseline = true;
-        ++m_BaselineVersion;
+        RememberBaseline(ctx);
         PathChanged();
         Report("saved " + std::to_string(ctx.scene->EntityCount()) + " entities to '" + path + "'" +
                (saved.warnings.empty() ? std::string() : " (" + std::to_string(saved.warnings.size()) + " warning" + (saved.warnings.size() == 1 ? "" : "s") + ")"), false);

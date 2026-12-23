@@ -51,7 +51,11 @@ namespace DXEngine
         // Its edit, or null.
         const ScatterEdit* EditOf(const ScatterComponent& scatter, const ScatterThing& thing);
 
+        // A world matrix written into an edit: how it stands on the surface 'on'. False when it is no place for a thing (flattened).
+        bool Write(Scene& scene, ScatterEdit& edit, const DirectX::XMFLOAT4X4& world, Uuid on);
+
         // ---- changing it. False (and nothing changed) when it does not stand; 'thing' goes on naming it.
+        // (One that was planted and is removed is gone for good: no edit remembers it.)
         // Puts it at 'world'. 'on' (may be null: the one it is on): the surface it goes along with from now on, one that is the Scatter's.
         bool Place(Scene& scene, ScatterComponent& scatter, ScatterThing& thing, const DirectX::XMFLOAT4X4& world, Uuid on = {});
         bool SetVariant(Scene& scene, ScatterComponent& scatter, ScatterThing& thing, uint32_t variant);
@@ -63,7 +67,7 @@ namespace DXEngine
         // world. 'thing' names it.
         bool Add(Scene& scene, ScatterComponent& scatter, uint32_t item, Uuid surface, const DirectX::XMFLOAT3& point, const DirectX::XMFLOAT3& normal, ScatterThing& thing);
 
-        // ---- back to the rules (what was added goes)
+        // ---- back to the rules, one that was planted (ScatterPlanted) to where that was (what was added goes)
         bool Reset(ScatterComponent& scatter, const ScatterThing& thing);
         enum class What : uint8_t { All, Removed };
         size_t ResetAll(ScatterComponent& scatter, uint32_t item, What what = What::All);        // item 0: every item. How many edits went.

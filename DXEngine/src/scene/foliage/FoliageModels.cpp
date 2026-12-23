@@ -1,7 +1,6 @@
 #include "dxpch.h"
 #include "assets/AssetNames.h"
 #include "scene/foliage/FoliageModels.h"
-#include "scene/foliage/FoliageComponent.h"
 #include "assets/model/ModelAsset.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
@@ -287,21 +286,5 @@ namespace DXEngine
             part.slot = static_cast<uint32_t>(at - model.materials.begin());
             if (at == model.materials.end()) model.materials.push_back(part.material);
         }
-    }
-
-    const std::shared_ptr<Material>& FoliageComponent::MaterialOf(size_t i, const FoliagePart& part) const
-    {
-        if (i < types.size() && part.slot < types[i].materials.size() && types[i].materials[part.slot]) return types[i].materials[part.slot];
-        return part.material;
-    }
-}
-
-namespace DXEngine
-{
-    const FoliageModel* FoliageComponent::ModelOf(size_t i) const
-    {
-        if (i >= types.size()) return nullptr;
-        if (i < runtime.models.size() && runtime.models[i]) return runtime.models[i].get();
-        return runtime.shapes ? runtime.shapes->Shape(types[i].shape) : nullptr;
     }
 }

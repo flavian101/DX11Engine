@@ -10,7 +10,6 @@
 #include "editor/SecondViewPanel.h"
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
-#include "editor/modes/FoliageMode.h"
 #include "editor/modes/ScatterMode.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Splatmap.h"
@@ -36,6 +35,7 @@
 #include "editor/inspector/ParticlesInspector.h"
 #include "editor/inspector/ComponentEditor.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/Ray.h"
 #include "scene/rock/RockAsset.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
@@ -3341,9 +3341,9 @@ static void TestScatterModeBrush()
     r.Draw();
     CHECK(r.S().Count() == 0);
 
-    // Shift+6: it takes the Scatter over the ground that was selected
+    // Shift+3: it takes the Scatter over the ground that was selected
     r.MouseTo(r.Screen({ 0, 0, 4 }));
-    r.Key(ImGuiKey_6, ImGuiMod_Shift);
+    r.Key(ImGuiKey_3, ImGuiMod_Shift);
     CHECK(r.ctx.Modes().Active() == EditorModeId::Scatter && r.ctx.selection.Get() == r.scatter);
     mode.TickOnly(r.scene.GetUuid(r.scatter), r.S(), pine);
     mode.radius = 5.0f;
@@ -3456,9 +3456,221 @@ static void TestScatterModeBrush()
     CHECK(r.ctx.selection.Get().Has<ScatterComponent>() && r.ctx.selection.Get() != r.scatter && r.ctx.selection.Get().Get<ScatterComponent>().surfaces == std::vector<Uuid>{ r.scene.GetUuid(block) });
 }
 
+// Scatter mode's Select, Reapply and Replace: a click takes the thing under the mouse, a drag from elsewhere those it passes over, a drag of
+// a selected one moves them all; keys and buttons work on the selection, and each of it is one undo step.
+static void TestScatterModeSelects()
+{
+    ScatterRig r;
+    ScatterMode& mode = r.ctx.Modes().Scatter();
+    ScatterSelectTool& select = mode.Selecting();
+    r.S().items[0].variants.resize(1);
+    ScatterItem other = ScatterComponent::ItemOf("bush");
+    other.density = 0.0f;
+    other.rules.clear();
+    other.minScale = other.maxScale = 2.0f;
+    r.S().AddItem(other);
+    const uint32_t pine = r.S().items[0].id, bush = r.S().items[1].id;
+    r.ctx.selection.Set(r.scatter);
+    r.Draw();
+    r.MouseTo(r.Screen({ 0, 0, 4 }));
+    r.Key(ImGuiKey_3, ImGuiMod_Shift);
+    r.Key(ImGuiKey_5);
+    CHECK(mode.tool == ScatterMode::Tool::Select && select.Selection().empty());
+    mode.radius = 3.0f;
+    const size_t all = r.S().Count();
+    r.ctx.editsPending = false;
+
+    // a click on its needles
+    DirectX::XMFLOAT3 at;
+    const ScatterThing one = r.Near(0, 6, at);
+    r.Click(r.Screen({ at.x, at.y + 3.0f, at.z }));
+    CHECK(select.Selection().size() == 1 && select.Selection().contains(one) && !r.ctx.editsPending && r.S().edits.empty());
+    CHECK(r.ctx.selection.Get() == r.scatter && !r.ctx.hand.Has(r.ctx));
+    // dragged: it goes along, still selected, one undo step when the button is let go
+    const ImVec2 from = r.Screen({ at.x, at.y + 3.0f, at.z });
+    r.MouseTo(from);
+    r.IO().AddMouseButtonEvent(0, true); r.Draw();
+    for (int i = 1; i <= 8; ++i) { r.IO().AddMousePosEvent(from.x + 10.0f * i, from.y); r.Draw(); }
+    CHECK(!r.ctx.editsPending && r.S().edits.size() == 1);
+    r.IO().AddMouseButtonEvent(0, false); r.Draw(); r.Draw();
+    CHECK(r.ctx.editsPending && r.S().edits.size() == 1 && select.Selection().size() == 1);
+    if (!r.S().edits.empty())
+    {
+        const ScatterEdit& e = r.S().edits[0];
+        CHECK(e.id == one.id && std::fabs(e.at.x - at.x) > 1.0f && std::fabs(e.at.z - at.z) < 0.5f && std::fabs(e.at.y) < 0.01f);
+        at = { e.at.x, 0.0f, e.at.z };
+    }
+
+    // over the ground: those the brush meets; Shift takes some out again, Ctrl keeps what there was
+    r.ctx.editsPending = false;
+    r.MouseTo(r.Screen({ -20, 0, 12 }));
+    const auto drag = [&](DirectX::XMFLOAT3 a, DirectX::XMFLOAT3 b) { r.Drag(r.Screen(a), r.Screen(b)); };
+    // (from a place with nothing in front of it)
+    const auto bare = [&](float x, float z)
+    {
+        for (int i = 0; i < 40; ++i)
+        {
+            const DirectX::XMFLOAT3 p{ x + 0.7f * static_cast<float>(i % 8), 0.0f, z + 0.7f * static_cast<float>(i / 8) };
+            const DirectX::XMFLOAT3 eye = r.ctx.camera->GetCamera()->GetPositionFloat3();
+            const DirectX::XMVECTOR direction = DirectX::XMVector3Normalize(DirectX::XMVectorSet(p.x - eye.x, p.y - eye.y, p.z - eye.z, 0));
+            if (!ScatterEditing::Raycast(r.scene, Ray(DirectX::XMVectorSet(eye.x, eye.y, eye.z, 1), direction), FLT_MAX, {}, true)) return p;
+        }
+        CHECK(!"a bare place");
+        return DirectX::XMFLOAT3{ x, 0, z };
+    };
+    mode.radius = 12.0f;
+    const DirectX::XMFLOAT3 start = bare(-6, 6);
+    drag(start, { start.x + 8, 0, start.z });
+    const size_t swept = select.Selection().size();
+    CHECK(swept > 3 && swept < all && !r.ctx.editsPending);
+    r.IO().AddKeyEvent(ImGuiMod_Shift, true);
+    mode.radius = 6.0f;
+    drag(start, { start.x + 1, 0, start.z });
+    r.IO().AddKeyEvent(ImGuiMod_Shift, false);
+    r.Draw();
+    const size_t fewer = select.Selection().size();
+    CHECK(fewer < swept && fewer > 0);
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    mode.radius = 12.0f;
+    drag(start, { start.x + 8, 0, start.z });
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    r.Draw();
+    CHECK(select.Selection().size() >= swept && r.S().Count() == r.S().Count(pine));
+
+    // Delete: them, not the Scatter
+    const size_t before = r.S().Count(), going = select.Selection().size();
+    r.ctx.editsPending = false;
+    r.Key(ImGuiKey_Delete);
+    CHECK(r.scatter.IsValid() && r.ctx.editsPending && select.Selection().empty() && r.S().Count() < before && r.S().Count() >= before - going);
+    const size_t left = r.S().Count();                  // (the rules put some where the moved one had kept them away)
+
+    // the buttons
+    auto tools = [&] { r.Drawing()(); bool open = true; ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ImVec2(390, 700)); r.ctx.Modes().DrawWindow(r.ctx, &open); };
+    for (int i = 0; i < 3; ++i) Frame(tools);
+    CHECK(ClickItem(tools, "Tools", "Select all") && select.Selection().size() == left);
+    const auto sizes = [&]
+    {
+        float least = FLT_MAX, most = 0.0f;
+        for (const ScatterSelection::Where& w : ScatterSelection::All(r.scene, r.S())) { const float n = std::sqrt(w.world._11 * w.world._11 + w.world._12 * w.world._12 + w.world._13 * w.world._13); least = std::min(least, n); most = std::max(most, n); }
+        return std::pair(least, most);
+    };
+    r.ctx.editsPending = false;
+    CHECK(ClickItem(tools, "Tools", "Bigger") && r.ctx.editsPending);
+    CHECK(std::fabs(sizes().first - 1.15f) < 1e-3f && std::fabs(sizes().second - 1.15f) < 1e-3f && select.Selection().size() == left);
+    CHECK(ClickItem(tools, "Tools", "Reapply##selected") && std::fabs(sizes().second - 1.0f) < 1e-3f);        // (the pine's own size)
+    mode.replaceWith = bush;
+    CHECK(ClickItem(tools, "Tools", "Change item") && r.S().Count(pine) == 0 && r.S().Count(bush) == left && std::fabs(sizes().first - 2.0f) < 1e-3f);
+    CHECK(select.Selection().size() == left);
+    CHECK(ClickItem(tools, "Tools", "Select none") && select.Selection().empty());
+
+    // 7: a stroke of Replace turns some back into pines, 6: Reapply gives them their size
+    mode.TickOnly(r.scene.GetUuid(r.scatter), r.S(), bush);
+    r.MouseTo(r.Screen({ 0, 0, 4 }));
+    r.Key(ImGuiKey_7);
+    CHECK(mode.tool == ScatterMode::Tool::Replace);
+    mode.replaceWith = pine;
+    mode.radius = 14.0f;
+    r.ctx.editsPending = false;
+    const size_t bushes = r.S().Count(bush);
+    drag({ 0, 0, 2 }, { 4, 0, 2 });
+    const size_t pines = r.S().Count(pine);
+    CHECK(r.ctx.editsPending && pines > 0 && pines < bushes && pines + r.S().Count(bush) == bushes);
+    r.S().items[0].minScale = r.S().items[0].maxScale = 3.0f;
+    mode.TickOnly(r.scene.GetUuid(r.scatter), r.S(), pine);
+    r.Draw();
+    r.MouseTo(r.Screen({ 0, 0, 4 }));
+    r.Key(ImGuiKey_6);
+    CHECK(mode.tool == ScatterMode::Tool::Reapply);
+    r.ctx.editsPending = false;
+    CHECK(ClickItem(tools, "Tools", "Reapply everywhere") && r.ctx.editsPending);
+    for (const ScatterSelection::Where& w : ScatterSelection::All(r.scene, r.S(), std::vector<uint32_t>{ pine })) CHECK(std::fabs(std::hypot(w.world._11, w.world._13) - 3.0f) < 1e-3f);
+    CHECK(r.S().Count(pine) == pines);
+
+    // 1: everything goes, and as many as there can be
+    r.MouseTo(r.Screen({ 0, 0, 4 }));
+    r.Key(ImGuiKey_1);
+    CHECK(ClickItem(tools, "Tools", "Remove all") && r.S().Count(pine) == 0 && r.S().Count(bush) == bushes - pines);
+    CHECK(ClickItem(tools, "Tools", "Fill") && r.S().items[0].density == 1.0f && r.S().Count(pine) > 10);
+}
+
+// The Scatter section: a model, a rock file and a foliage asset of the project as items, and an item's materials edited for it alone.
+static void TestScatterItemsFromFiles()
+{
+    ScatterRig r;
+    r.inspector = true;
+    ModelLibrary models; ModelImporter importer; Assets::ImportLog log;
+    const std::string folder = std::filesystem::current_path().generic_string();
+    r.ctx.makeBridge = [&]() -> std::unique_ptr<IAssetBridge> { return std::make_unique<EngineAssetBridge>(nullptr, models, importer, log, folder); };
+    r.ctx.projectRoot = folder;
+    const std::shared_ptr<ModelAsset> asset = std::make_shared<ModelAsset>();
+    const auto crateMesh = MakeCube();
+    crateMesh->SetMaterial(MaterialFactory::CreateLitMaterial("crate"));
+    asset->AttachMesh(asset->AddNode(ModelNode{}), asset->AddMesh("crate", crateMesh));
+    r.ctx.loadModel = [&](const std::string& path) { return path == "assets/ui_test_crate.fbx" ? asset : nullptr; };
+    std::filesystem::create_directories("assets");
+    std::ofstream("assets/ui_test_stone.dxrock", std::ios::binary) << RockAsset::ToText(RockComponent{});
+    std::ofstream("assets/ui_test_fir.dxfoliage", std::ios::binary) <<
+        R"({ "format": "dxengine.foliage", "version": 1, "type": { "name": "Old fir", "shape": "pine", "rule": { "spacing": 7, "maxSlope": 25 },
+             "materials": [ null, { "material": 0 } ] }, "materials": [ { "name": "red", "shading": "Lit", "diffuse": [1, 0, 0, 1] } ] })";
+    std::ofstream("assets/ui_test_bad.dxfoliage", std::ios::binary) << "nonsense";
+
+    struct Source : IAssetSource
+    {
+        std::vector<Assets::AssetEntry> entries;
+        const std::vector<Assets::AssetEntry>& Entries() override { return entries; }
+        std::string FullPath(const Assets::AssetEntry& e) const override { return "assets/" + e.path; }
+        ThumbnailCache::Thumb Thumbnail(const Assets::AssetEntry&) override { return {}; }
+        std::string CopyIntoProject(const std::string&, const std::string&) override { return {}; }
+        void Reveal(const std::string&) override {}
+    } source;
+    for (const char* name : { "ui_test_crate.fbx", "ui_test_stone.dxrock", "ui_test_fir.dxfoliage", "ui_test_bad.dxfoliage" })
+    {
+        Assets::AssetEntry e;
+        e.path = e.name = name;
+        e.extension = e.name.substr(e.name.find_last_of('.'));
+        source.entries.push_back(e);
+    }
+    AssetPicker::SetSource(&source);
+    auto draw = r.Drawing();
+    const auto popup = [] { auto& open = ImGui::GetCurrentContext()->OpenPopupStack; return open.empty() || !open.back().Window ? "" : open.back().Window->Name; };
+    const auto add = [&](const char* kind, const char* file, const char* stem)
+    {
+        ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);
+        r.Draw();
+        return ClickItem(draw, "Section", "Add item...") && ClickItem(draw, popup(), kind) && ClickItem(draw, popup(), stem, ImHashStr(file, 0, ImGui::FindWindowByName(popup())->ID));
+    };
+    r.S().items.clear();
+    r.Draw();
+    r.ctx.editsPending = false;
+    CHECK(add("A foliage asset", "ui_test_bad.dxfoliage", "ui_test_bad"));
+    CHECK(r.S().items.empty() && !r.ctx.editsPending);
+
+    CHECK(add("A model", "ui_test_crate.fbx", "ui_test_crate"));
+    CHECK(r.S().items.size() == 1 && r.ctx.editsPending);
+    CHECK(add("A rock file", "ui_test_stone.dxrock", "ui_test_stone"));
+    CHECK(add("A foliage asset", "ui_test_fir.dxfoliage", "ui_test_fir"));
+    CHECK(r.S().items.size() == 3);
+    if (r.S().items.size() == 3)
+    {
+        const ScatterItem &crate = r.S().items[0], &stone = r.S().items[1], &fir = r.S().items[2];
+        CHECK(crate.name == "ui_test_crate" && crate.variants[0].model == "assets/ui_test_crate.fbx" && crate.variants[0].loaded);
+        CHECK(stone.name == "ui_test_stone" && stone.variants[0].model == "assets/ui_test_stone.dxrock" && stone.variants[0].loaded);
+        CHECK(fir.name == "Old fir" && fir.variants[0].shape == "pine" && fir.variants[0].model.empty() && fir.spacing == 7.0f && fir.density == 1.0f && !fir.rules.empty());
+        CHECK(fir.variants[0].materials.size() == 2 && fir.variants[0].materials[1] && fir.variants[0].materials[1]->GetProperties().diffuseColor.y == 0.0f);
+        // its materials are shown
+        const ImGuiID item = [&] { const int n = static_cast<int>(fir.id); return ImHashData(&n, sizeof n, ImGui::FindWindowByName("Section")->ID); }();
+        CHECK(ClickItem(draw, "Section", "Materials", item));
+        r.Draw(); r.Draw();
+    }
+    AssetPicker::SetSource(nullptr);
+    for (const char* name : { "ui_test_stone.dxrock", "ui_test_fir.dxfoliage", "ui_test_bad.dxfoliage" }) std::filesystem::remove(std::string("assets/") + name);
+    std::error_code ec;
+    std::filesystem::remove("assets", ec);               // (only when nothing else is in it)
+}
+
 // Modes: Shift+2 enters Landscape; its number keys pick the tools of the tab, Ctrl + wheel sizes the brush, and a left drag over the
 // selected terrain sculpts it instead of selecting, as one undo step, while
-// the world systems are told the ground is being reshaped. Shift+3: Foliage paints two ticked types in one stroke. Esc, Q W E R, T,
+// the world systems are told the ground is being reshaped. Shift+3 is Scatter (TestScatterModeBrush). Esc, Q W E R, T,
 // Shift+4 and the mode bar switch modes.
 static void TestViewportModesAndAStroke()
 {
@@ -3554,41 +3766,8 @@ static void TestViewportModesAndAStroke()
     key(ImGuiKey_T);
     CHECK(modes.Active() == EditorModeId::Select);
 
-    key(ImGuiKey_3, true);                                  // Shift+3: Foliage, on the selected terrain
-    CHECK(modes.Active() == EditorModeId::Foliage && !modes.Current().ShowsGizmo(ctx));
-    CHECK(TerrainEditing::UseFoliage(ground));              // (what its "Add foliage" button does)
-    FoliageMode& foliage = modes.Foliage();
-    foliage.painting = { 0, 3 };                            // rock and grass, ticked together
-    ctx.editsPending = false;
-    move(screen(10.0f, 0.0f, 10.0f));
-    button(true);
-    for (int i = 0; i < 20; ++i) Frame(draw);
-    button(false);
-    Frame(draw);
-    const FoliageMap* placed = ground.Get<TerrainComponent>().foliage.get();
-    CHECK(placed && placed->Count(0) > 0 && placed->Count(3) > placed->Count(0) && placed->Count(1) == 0);
-    CHECK(ctx.editsPending);                                // one stroke, one undo step
-
-    // Select: every one of the ticked types; Delete then takes them away, not the terrain (the selected entity)
-    foliage.tool = FoliageMode::Tool::Select;
-    Frame(draw);
-    const size_t ticked = placed->Count(0) + placed->Count(3);
-    CHECK(foliage.SelectAll(ground) == ticked && ticked > 0);
-    ctx.editsPending = false;
-    key(ImGuiKey_Delete);
-    CHECK(scene.Registry().valid(ground.Id()) && ctx.selection.Get().Id() == ground.Id());
-    const FoliageMap* left = ground.Get<TerrainComponent>().foliage.get();
-    CHECK(left && left->Count(0) == 0 && left->Count(3) == 0 && foliage.Selection().empty() && ctx.editsPending);
-    // Single: a click places one of the chosen type there
-    foliage.tool = FoliageMode::Tool::Single;
-    foliage.chosen = 1;
-    ctx.editsPending = false;
-    click(screen(10.0f, 0.0f, 10.0f));
-    CHECK(ground.Get<TerrainComponent>().foliage->Count(1) == 1 && ctx.editsPending);
-    foliage.tool = FoliageMode::Tool::Paint;
-
-    key(ImGuiKey_2);                                        // 2: only the second type
-    CHECK(foliage.painting.size() == 1 && foliage.painting[0] == 1 && foliage.chosen == 1);
+    key(ImGuiKey_3, true);                                  // Shift+3: Scatter; none in the scene, so the gizmo stays
+    CHECK(modes.Active() == EditorModeId::Scatter && modes.Current().ShowsGizmo(ctx) && ctx.selection.Get().Id() == ground.Id());
     key(ImGuiKey_4, true);                                  // Shift+4: Water; with no river selected the gizmo stays
     CHECK(modes.Active() == EditorModeId::Water && modes.Current().ShowsGizmo(ctx));
     key(ImGuiKey_W);                                        // a gizmo key leaves any mode
@@ -3766,7 +3945,7 @@ template<typename Fn> static bool ClickRemove(Fn& draw, const char* section)
 
 // The Inspector is built from one editor per kind of component (ComponentEditors). Every world entity draws all its sections (ImGui's
 // assertions are the oracle); Add Component offers what an entity may still have; a close button removes the component as one undo
-// step (foliage takes its rocks and plants along); a water look is recognised as its preset field by field.
+// step; a water look is recognised as its preset field by field.
 static void TestInspectorWorldSections()
 {
     UiEnv env;
@@ -3783,8 +3962,7 @@ static void TestInspectorWorldSections()
     Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f),
                                                 MaterialFactory::CreateLitMaterial("grass"));
     TerrainEditing::UseLayers(scene, ground, nullptr);
-    TerrainEditing::UseFoliage(ground);
-    CHECK(TerrainEditing::FillFoliage(scene, ground, 0, 7) > 0);
+    Entity cover = SceneEditing::CreateScatter(scene, { ground });
     Entity river = TerrainWater::CreateRiver(scene, { { -20.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } }, nullptr);
     Entity lake = TerrainWater::CreateLake(scene, 0.0f, 0.0f, 1.0f, nullptr);
     Entity sea = SceneEditing::CreateWater(scene, nullptr);
@@ -3800,12 +3978,12 @@ static void TestInspectorWorldSections()
     // every entity, every section drawn
     const ComponentEditors& editors = panel.Editors();
     const auto shows = [&](Entity e, const char* name) { const IComponentEditor* ed = editors.Find(name); return ed && ed->Has(e); };
-    for (Entity e : { ground, river, lake, sea, sheet, bare })
+    for (Entity e : { ground, cover, river, lake, sea, sheet, bare })
     {
         ctx.selection.Set(e);
         for (int i = 0; i < 3; ++i) Frame(draw);
     }
-    CHECK(shows(ground, "Terrain") && shows(ground, "Foliage") && shows(ground, "Mesh renderer") && shows(ground, "Transform"));
+    CHECK(shows(ground, "Terrain") && !shows(ground, "Scatter") && shows(cover, "Scatter") && shows(ground, "Mesh renderer") && shows(ground, "Transform"));
     CHECK(shows(river, "River") && shows(river, "Water") && !shows(river, "Mesh renderer"));    // (water's renderer is its shape's)
     CHECK(shows(lake, "Lake / pond") && shows(sea, "Sea / ocean") && shows(sheet, "Water sheet") && !shows(sheet, "Water"));
 
@@ -3814,10 +3992,10 @@ static void TestInspectorWorldSections()
         for (const auto& b : editors.All())
             CHECK(a.get() == b.get() || std::strcmp(a->Name(), b->Name()) != 0);
 
-    // what Add Component offers: foliage only on a terrain without it, water only on what is not a body or a terrain
+    // what Add Component offers: water only on what is not a body or a terrain
     const auto offers = [&](Entity e, const char* name) { const IComponentEditor* ed = editors.Find(name); return ed && ed->CanAdd(ctx, e); };
-    CHECK(!offers(ground, "Foliage") && !offers(ground, "Water") && offers(ground, "Light") && !offers(ground, "Mesh renderer"));
-    CHECK(offers(bare, "Water") && offers(bare, "Light") && offers(bare, "Mesh renderer") && offers(bare, "Particle emitter") && !offers(bare, "Foliage"));
+    CHECK(!offers(ground, "Water") && offers(ground, "Light") && !offers(ground, "Mesh renderer"));
+    CHECK(offers(bare, "Water") && offers(bare, "Light") && offers(bare, "Mesh renderer") && offers(bare, "Particle emitter"));
     CHECK(!offers(river, "Water") && !offers(lake, "Water"));
     CHECK(!editors.Find("Mesh renderer")->Removable(ground) && editors.Find("Mesh renderer")->Removable(sheet));
 
@@ -3828,12 +4006,11 @@ static void TestInspectorWorldSections()
     CHECK(ClickRemove(draw, "Light"));
     CHECK(!bare.Has<LightComponent>() && ctx.editsPending);
 
-    // foliage goes with its rocks and plants
-    ctx.selection.Set(ground);
+    // a Scatter goes with everything it placed
+    ctx.selection.Set(cover);
     ctx.editsPending = false;
-    CHECK(ClickRemove(draw, "Foliage"));
-    CHECK(!ground.Has<FoliageComponent>() && ground.Get<TerrainComponent>().foliage->Count() == 0 && ctx.editsPending);
-    CHECK(offers(ground, "Foliage"));
+    CHECK(ClickRemove(draw, "Scatter"));
+    CHECK(!cover.Has<ScatterComponent>() && ctx.editsPending && offers(cover, "Scatter"));
 
     // a body of water goes whole
     ctx.selection.Set(lake);
@@ -3955,6 +4132,8 @@ int main()
         { "a Scatter: one thing of it in the Inspector, and made an object", TestInspectorOneScatteredThing },
         { "a Scatter: objects as items, a rule about another item, presets", TestScatterItemsFromElsewhere },
         { "a Scatter: painted in Scatter mode",             TestScatterModeBrush },
+        { "a Scatter: many things selected at once",        TestScatterModeSelects },
+        { "a Scatter: items from files",                    TestScatterItemsFromFiles },
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },

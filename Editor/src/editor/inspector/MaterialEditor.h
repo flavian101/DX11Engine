@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
-// MaterialEditor: the material panel, for anything that draws with materials. The Mesh renderer's Inspector section and the Foliage
-// tool's types use the same one.
+// MaterialEditor: the material panel, for anything that draws with materials. The Mesh renderer's Inspector section and a Scatter's
+// items use the same one.
 //
 // An asset's materials (a model's) are SHARED by everything made from it, so they are never written to: the first change of one gives
 // the owner an OVERRIDE (MaterialFactory::CreateOverride, copy on write) and edits that; Reset drops it again. The scene file saves an

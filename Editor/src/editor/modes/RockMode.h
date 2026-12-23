@@ -21,7 +21,7 @@ namespace DXEngine
     //   [ ]  or  Ctrl + wheel  brush size
     //
     // A rock can be saved as a rock file (.dxrock, RockAsset) of the project: then placed again (here, with no rock selected) and scattered
-    // over terrains by foliage types (Foliage mode, a type's Rock). Edits to a linked rock are written to its file when each one ends, and
+    // by Scatters (an item's rock file). Edits to a linked rock are written to its file when each one ends, and
     // every rock and terrain in the scene that uses the file shows them.
     // ==================================================================
     class RockMode final : public IEditorMode

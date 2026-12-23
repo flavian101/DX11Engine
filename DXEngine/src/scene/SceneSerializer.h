@@ -68,11 +68,11 @@ namespace DXEngine
             return none;
         }
 
-        // The bytes of a file of the project, by its stored name (a foliage asset, see FoliageAsset). False when there is no such file, or
+        // The bytes of a file of the project, by its stored name (a rock file, see RockAsset). False when there is no such file, or
         // the bridge has no project to read from.
         virtual bool ReadProjectFile(const std::string& name, std::string& bytes) { (void)name; (void)bytes; return false; }
 
-        // The device meshes made while loading are drawn with (a rock file a foliage type scatters is made into a mesh then). Null: the
+        // The device meshes made while loading are drawn with (a rock file a Scatter places is made into a mesh then). Null: the
         // meshes are made without one (tests, tools), with their triangles but nothing on a GPU.
         virtual std::shared_ptr<RHI::IGraphicsDevice> Device() { return nullptr; }
 
@@ -104,7 +104,8 @@ namespace DXEngine
     // ==================================================================
     namespace SceneSerializer
     {
-        constexpr int kVersion = 1;
+        // 2: a terrain no longer has foliage of its own (ScatterFromFoliage changes the older ones when they are loaded)
+        constexpr int kVersion = 2;
 
         struct SaveResult
         {
@@ -112,8 +113,15 @@ namespace DXEngine
             std::vector<std::string> warnings;     // things that could not be written (a mesh without a name, ...)
         };
 
+        struct SaveOptions
+        {
+            // The text is the program's own, to be loaded again by this same run (undo, a play session; with LoadOptions::snapshot), never a
+            // file: what is big and still in memory is only named in it (a Scatter's planted things). Such a text is quick to make and
+            // compare, and changes whenever the scene does.
+            bool snapshot = false;
+        };
         // The caller's scene is only read. World matrices are not needed.
-        SaveResult Save(Scene& scene, IAssetBridge& bridge);
+        SaveResult Save(Scene& scene, IAssetBridge& bridge, const SaveOptions& options = {});
 
         struct LoadResult
         {
@@ -135,7 +143,7 @@ namespace DXEngine
 
         // A file's MATERIAL TABLE: the materials written by value (a material of the file's own, an override as "the model's material + what
         // differs"), which its entries name by index ({ "material": i }). A scene has one, and so does any asset file that holds materials the
-        // same way (a foliage asset). To JSON: the materials ctx.InlineMaterial collected; from JSON: into ctx.materials, in file order.
+        // same way (a Scatter preset). To JSON: the materials ctx.InlineMaterial collected; from JSON: into ctx.materials, in file order.
         Json::Value MaterialTableToJson(ComponentSaveContext& ctx);
         void MaterialTableFromJson(const Json::Value& table, ComponentLoadContext& ctx);
     }

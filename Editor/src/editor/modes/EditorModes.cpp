@@ -1,7 +1,6 @@
 #include "dxpch.h"
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
-#include "editor/modes/FoliageMode.h"
 #include "editor/modes/WaterMode.h"
 #include "editor/modes/RockMode.h"
 #include "editor/modes/ScatterMode.h"
@@ -49,7 +48,7 @@ namespace DXEngine
             {
                 PropertyGrid::Note("Click an entity in the viewport to select it; drag over empty space for a box. Ctrl / Shift add to the selection.");
                 PropertyGrid::Note("W E R move, rotate and scale it with the gizmo, Q hides the gizmo, F frames the selection.");
-                PropertyGrid::Note("Landscape shapes and paints a terrain, Foliage scatters rocks and plants on it, Water makes rivers, lakes and seas, Rock makes and sculpts a rock, Scatter paints what a Scatter places.");
+                PropertyGrid::Note("Landscape shapes and paints a terrain, Scatter places rocks, plants and models by rules and by brush, Water makes rivers, lakes and seas, Rock makes and sculpts a rock.");
                 return false;
             }
         };
@@ -58,7 +57,7 @@ namespace DXEngine
     // ---------------------------------------------------------------- the modes
     EditorModes::EditorModes()
         : m_Select(std::make_unique<SelectMode>()), m_Landscape(std::make_unique<LandscapeMode>(m_Brush)),
-          m_Foliage(std::make_unique<FoliageMode>(m_Brush)), m_Water(std::make_unique<WaterMode>()),
+          m_Water(std::make_unique<WaterMode>()),
           m_Rock(std::make_unique<RockMode>()), m_Scatter(std::make_unique<ScatterMode>())
     {
     }
@@ -70,7 +69,6 @@ namespace DXEngine
         switch (id)
         {
         case EditorModeId::Landscape: return *m_Landscape;
-        case EditorModeId::Foliage:   return *m_Foliage;
         case EditorModeId::Water:     return *m_Water;
         case EditorModeId::Rock:      return *m_Rock;
         case EditorModeId::Scatter:   return *m_Scatter;
@@ -81,7 +79,6 @@ namespace DXEngine
 
     IEditorMode& EditorModes::Current() { return Get(m_Active); }
     LandscapeMode& EditorModes::Landscape() { return *m_Landscape; }
-    FoliageMode& EditorModes::Foliage() { return *m_Foliage; }
     WaterMode& EditorModes::Water() { return *m_Water; }
     RockMode& EditorModes::Rock() { return *m_Rock; }
     ScatterMode& EditorModes::Scatter() { return *m_Scatter; }
@@ -211,10 +208,9 @@ namespace DXEngine
         {
             if (ImGui::IsKeyPressed(ImGuiKey_1, false)) Enter(ctx, EditorModeId::Select);
             if (ImGui::IsKeyPressed(ImGuiKey_2, false)) Enter(ctx, EditorModeId::Landscape);
-            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) Enter(ctx, EditorModeId::Foliage);
+            if (ImGui::IsKeyPressed(ImGuiKey_3, false)) Enter(ctx, EditorModeId::Scatter);
             if (ImGui::IsKeyPressed(ImGuiKey_4, false)) Enter(ctx, EditorModeId::Water);
             if (ImGui::IsKeyPressed(ImGuiKey_5, false)) Enter(ctx, EditorModeId::Rock);
-            if (ImGui::IsKeyPressed(ImGuiKey_6, false)) Enter(ctx, EditorModeId::Scatter);
         }
         if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false))
         {

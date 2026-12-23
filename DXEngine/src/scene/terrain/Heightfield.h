@@ -82,6 +82,8 @@ namespace DXEngine
 
         // Changes whenever a height may have been written (and differs between grounds made apart): for caches built from the heights.
         uint64_t Version() const { return m_Version; }
+        // The same for its holes: changes with every cell cut or filled.
+        uint64_t HoleVersion() const { return m_HoleVersion; }
 
         // Not part of the ground: nothing saves it and a kept version does not have it.
         void SetApron(std::shared_ptr<const TerrainApron> apron) { m_Apron = std::move(apron); }
@@ -140,6 +142,7 @@ namespace DXEngine
         float m_Spacing;
         uint32_t m_Holes = 0;
         uint64_t m_Version = NextStamp();
+        uint64_t m_HoleVersion = 0;
         std::shared_ptr<const TerrainApron> m_Apron;
 
         static uint64_t NextStamp()

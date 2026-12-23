@@ -6,7 +6,7 @@
 // The material lists components and asset files share (see ComponentSerialization.h).
 namespace DXEngine::SceneJson
 {
-    // A list of material choices, one per slot (a mesh's submeshes, a foliage model's materials): null = the asset's own; a material the
+    // A list of material choices, one per slot (a mesh's submeshes, a scattered model's materials): null = the asset's own; a material the
     // bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the scene's own) by its index in the
     // scene's material table ({ "material": i }), which writes an override as "the model's material + what differs".
     Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list)

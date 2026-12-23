@@ -1,7 +1,6 @@
 #pragma once
 #include "scene/Scene.h"
 #include "scene/terrain/TerrainBiomes.h"
-#include "scene/foliage/FoliageEdit.h"
 #include "resources/material/MaterialSlots.h"
 #include "scene/terrain/TerrainPaint.h"
 #include "scene/terrain/TerrainSculpt.h"
@@ -12,7 +11,6 @@
 namespace DXEngine
 {
     class ModelAsset;
-    struct FoliageModel;
     class Material;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
@@ -33,9 +31,6 @@ namespace DXEngine
         // is no terrain. The scene's text changes when this converts (the source), so call it only when a stroke is really starting.
         bool MakeSculptable(Scene& scene, Entity terrain);
 
-        // The samples 'changed' were reshaped: what stands there is placed again (TerrainComponent::reshaped, grown by one sample: a
-        // normal looks at its neighbours). The drawn ground follows by itself (TerrainGpu uploads the tiles that differ).
-        void MarkReshaped(TerrainComponent& terrain, const SampleRect& changed);
 
         // Settings for a flat terrain: 'columns' x 'rows' samples (brought inside TerrainSettings' limits), 'spacing' metres apart, the
         // ground at height 0. (Noise with no amplitude: the first stroke turns it into sculpted data, like any other terrain.)
@@ -73,7 +68,7 @@ namespace DXEngine
 
         // Takes texture layers away or puts them in another order: old layer i becomes layer newIndex[i] (-1: taken away; the new places
         // must be 0 .. n-1 with none left empty). The paint goes with its layer (where only removed layers were, the new first layer shows),
-        // foliage kept to a layer follows it (to no layer when it is removed), the material is derived again, and the result is a new
+        // what Scatters keep to a layer follows it (ScatterSurfaces::LayersMoved), the material is derived again, and the result is a new
         // revision: one undo step. The biome name is dropped (the layers are no longer the preset's). False when nothing would change.
         bool RemapLayers(Scene& scene, Entity terrain, const std::vector<int>& newIndex, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         // The two everyday cases: take layer 'index' away (never the last one left), or move layer 'from' to place 'to'.
@@ -119,35 +114,6 @@ namespace DXEngine
         // it (HeightRange), with its images loaded by 'load'.
         TerrainBlendSet PresetBlendSet(Scene& scene, Entity terrain, const TerrainBiome& biome, const TextureLoader& load = {});
 
-        // ---- foliage (the terrain's FoliageComponent: its types; the rocks and plants are the terrain's data, versioned with the ground)
-
-        // The terrain gets foliage: a FoliageComponent with the built-in four types (rock, pine, bush, grass) when it has none. True when
-        // it was added; false when it had one already or the entity is no terrain.
-        bool UseFoliage(Entity terrain);
-
-        // Adds a type at the end of the list (UseFoliage first). Its index, or -1 when the list is full or the entity is no terrain.
-        int AddFoliageType(Entity terrain, const FoliageType& type);
-
-        // Takes type 'index' out of the list: its rocks or plants go too (a new revision, one undo step), and the types after it move down
-        // one place. False when there is no such type.
-        bool RemoveFoliageType(Entity terrain, uint32_t index);
-
-        // Scatter 'asset' (imported from 'path') as type 'index' from now on, what is there already included; an empty path goes back to
-        // its built-in shape. False, and nothing changed, when the model has nothing that can be scattered (or there is no such type).
-        bool SetFoliageModel(Entity terrain, uint32_t index, const std::string& path, const ModelAsset* asset);
-        // The same with the model made already (a rock file's, RockAsset::FoliageModelOf): 'model' null with an empty path, else not null.
-        bool SetFoliageModel(Entity terrain, uint32_t index, const std::string& path, std::shared_ptr<const FoliageModel> model);
-        // Every type on every terrain of the scene that scatters the file 'path' draws 'model' from now on (a rock file was written again).
-        // How many types changed.
-        size_t ReplaceFoliageModel(Scene& scene, const std::string& path, const std::shared_ptr<const FoliageModel>& model);
-
-        // Takes every rock or plant of one type off the terrain, as one new revision. False when there was none.
-        bool ClearFoliage(Entity terrain, uint32_t index);
-
-        // Fills the whole terrain with type 'index' by its rule (FoliageFill: up to its spacing, where its rule lets it stand, not under
-        // water unless the rule says so), as one new revision. How many were added (0: nothing changed).
-        size_t FillFoliage(Scene& scene, Entity terrain, uint32_t index, uint32_t seed = 1);
-
         // The ground of 'terrain' changed inside 'changed' by other means than a brush stroke: its meshes, its next revision (one
         // undo step) and its paint, where that follows the rules.
         void Publish(Scene& scene, Entity terrain, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device);
@@ -174,24 +140,20 @@ namespace DXEngine
         // What a brush does, as one value: the stroke it makes is chosen in one place (BeginStroke).
         struct BrushAction
         {
-            enum class Kind : uint8_t { Sculpt, Paint, Foliage, Hole, Blend };
+            enum class Kind : uint8_t { Sculpt, Paint, Hole, Blend };
             Kind        kind = Kind::Sculpt;
             TerrainTool tool = TerrainTool::Raise;       // Sculpt
             uint32_t    layer = 0;                       // Paint; Blend: the biome (0 = the terrain's own, s = TerrainComponent::blends[s - 1])
-            std::vector<uint16_t> foliage;               // Foliage: the types (their indices in the FoliageComponent), painted together
-            bool        erase = false;                   // Foliage: take away; Hole: fill back
+            bool        erase = false;                   // Hole: fill back
 
             static BrushAction Sculpt(TerrainTool t)          { BrushAction a; a.kind = Kind::Sculpt; a.tool = t; return a; }
             static BrushAction Paint(uint32_t layer)          { BrushAction a; a.kind = Kind::Paint; a.layer = layer; return a; }
-            static BrushAction Scatter(uint16_t type, bool e) { return Scatter(std::vector<uint16_t>{ type }, e); }
-            static BrushAction Scatter(std::vector<uint16_t> types, bool e) { BrushAction a; a.kind = Kind::Foliage; a.foliage = std::move(types); a.erase = e; return a; }
             static BrushAction Hole(bool fill)                { BrushAction a; a.kind = Kind::Hole; a.erase = fill; return a; }
             static BrushAction Blend(uint32_t set)            { BrushAction a; a.kind = Kind::Blend; a.layer = set; return a; }
         };
 
         // Begins a stroke of 'action' on 'terrain' at (startX, startZ) (its own space). A sculpt stroke also works over the joined neighbours
-        // (SeamStroke); painting first gives the terrain texture layers (UseLayers), foliage a FoliageComponent (UseFoliage), and
-        // 'materialChanged' then says so (the scene changed even if the stroke paints nothing). Null when there is nothing to edit.
+        // (SeamStroke); painting first gives the terrain texture layers (UseLayers), and 'materialChanged' then says so (the scene changed even if the stroke paints nothing). Null when there is nothing to edit.
         std::unique_ptr<ITerrainStroke> BeginStroke(Scene& scene, Entity terrain, const BrushAction& action, const TerrainBrush& brush,
                                                     float startX, float startZ, const std::shared_ptr<RHI::IGraphicsDevice>& device,
                                                     bool* materialChanged = nullptr);
@@ -266,101 +228,6 @@ namespace DXEngine
 
         // While a Stroke shapes ground whose paint follows the layer rules (PaintFollowsRules, with a rule switched on), the paint
         // follows as the mouse moves, and Finish keeps both in the one revision.
-
-        // A stroke of the FOLIAGE brush: the same life again. It scatters one or more types of rock or plant under the brush, each by its rule
-        // (FoliageComponent; each type keeps its own spacing), or with 'erase' takes those types away. One stroke is one undo step. Types the
-        // terrain does not have are left out; with none left the stroke is not valid.
-        class ScatterStroke : public ITerrainStroke
-        {
-        public:
-            ScatterStroke(Scene& scene, Entity terrain, const std::vector<uint16_t>& types, const TerrainBrush& brush, bool erase,
-                          const std::shared_ptr<RHI::IGraphicsDevice>& device);
-            ScatterStroke(Scene& scene, Entity terrain, uint16_t type, const TerrainBrush& brush, bool erase,
-                          const std::shared_ptr<RHI::IGraphicsDevice>& device);
-            ~ScatterStroke();
-
-            bool valid() const override { return m_Terrain != nullptr; }
-            // The brush is at (x, z) (the terrain's own space) and 'dt' seconds passed. True when something was placed or removed.
-            bool Move(float x, float z, float dt) override;
-            // Ends the stroke: true when it changed anything (the result is a new revision named in the settings).
-            bool Finish() override;
-            bool changed() const override { return m_Changed; }
-
-        private:
-            TerrainComponent* m_Terrain = nullptr;
-            std::vector<std::unique_ptr<FoliageStroke>> m_Strokes;
-            bool m_Changed = false;
-        };
-
-        // ------------------------------------------------------------------
-        // HAND EDITS of what stands on a terrain already (Foliage mode's Single, Select, Reapply and Replace; FoliageEdit). An instance is
-        // found by its value. Each edit, however many frames it takes (a drag that moves the selection), is one revision: one undo step.
-        // ------------------------------------------------------------------
-        class FoliageChange
-        {
-        public:
-            // The terrain gets its own copy of its map (a duplicate, an older revision may share the tiles until one is written), changed in
-            // place and drawn as it changes.
-            FoliageChange(Scene& scene, Entity terrain);
-            ~FoliageChange() { Finish(); }
-            FoliageChange(const FoliageChange&) = delete;
-            FoliageChange& operator=(const FoliageChange&) = delete;
-
-            bool valid() const { return m_Terrain != nullptr; }
-            FoliageMap& Map() { return *m_Terrain->foliage; }
-            const TerrainComponent& Terrain() const { return *m_Terrain; }
-            // Ends it: a new revision when the map is not what it began as (true: one undo step); else the map it began with is put back.
-            bool Finish();
-
-        private:
-            TerrainComponent* m_Terrain = nullptr;
-            std::shared_ptr<FoliageMap> m_Before;
-        };
-
-        // The instances 'which' of 'terrain' changed by 'edit' (FoliageMap::Change: false takes one away), as one revision. The new values of
-        // those kept; 'changed' says whether anything did.
-        std::vector<FoliageInstance> EditFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
-                                                 const std::function<bool(size_t, FoliageInstance&)>& edit, bool* changed = nullptr);
-        // SINGLE: one of type 'type' at (x, z) (the terrain's space), its turn and size rolled from its rule by 'seed'. Its rule is not asked
-        // (you put it there), but the ground is: false outside it, in a hole, where one of the type stands closer than a tenth of its
-        // spacing, or when the map is full.
-        bool PlaceFoliage(Scene& scene, Entity terrain, uint16_t type, float x, float z, uint32_t seed, FoliageInstance* placed = nullptr);
-        // REAPPLY and REPLACE on 'which' at once (a selection; every one of some types), as one revision. The new values of those kept.
-        std::vector<FoliageInstance> ReapplyFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
-                                                    const FoliageEdit::Reapply& what, uint32_t seed, bool* changed = nullptr);
-        std::vector<FoliageInstance> ReplaceFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which, uint16_t to,
-                                                    uint32_t seed, bool* changed = nullptr);
-
-        // A stroke of the REAPPLY or REPLACE brush: under the brush, each instance of 'types' once a stroke (the brush's strength and
-        // falloff play no part). Replace leaves 'to' itself alone. One stroke is one undo step.
-        class FoliageToolStroke : public ITerrainStroke
-        {
-        public:
-            struct Settings
-            {
-                bool replace = false;                   // false: Reapply
-                std::vector<uint16_t> types;            // what it works on
-                uint16_t to = 0;                        // Replace: what they become
-                FoliageEdit::Reapply reapply;           // Reapply: what is set again
-                uint32_t seed = 1;
-            };
-            FoliageToolStroke(Scene& scene, Entity terrain, const Settings& settings, const TerrainBrush& brush);
-            ~FoliageToolStroke();
-
-            bool valid() const override { return m_Change && m_Change->valid(); }
-            bool Move(float x, float z, float dt) override;
-            bool Finish() override;
-            bool changed() const override { return m_Changed; }
-
-        private:
-            std::unique_ptr<FoliageChange> m_Change;
-            Settings m_Settings;
-            float m_Radius = 1.0f;
-            std::vector<FoliageRule> m_Rules;           // [type]
-            std::function<bool(float, float, float)> m_Water;
-            FoliageEdit::Set m_Done;                    // what this stroke made: not done twice
-            bool m_Changed = false;
-        };
 
         // A stroke of the HOLE brush: cuts the grid cells under the brush out of the ground (the way into a cave), or with 'fill' puts
         // them back. A cell is taken when its middle is inside the brush, and always the one under the brush's middle, so the smallest

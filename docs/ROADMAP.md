@@ -555,9 +555,9 @@ needs the one before it):
   touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
   and the Create menu use it. Test: `terrain_query_tests`.
 * Every brush stroke is a `TerrainEditing::ITerrainStroke` (`Move`, `Finish`), made by `TerrainEditing::BeginStroke` from a `BrushAction` (sculpt,
-  paint, foliage, hole): the choice of stroke is made in one place, and the viewport holds one stroke.
-* `WorldSystems` (`scene/WorldSystems.h`) derives from the terrains once a frame, after `TransformSystem`: seams, `FoliageSystem` (the instance
-  matrices of rocks and plants; the renderer only reads them now) and water meshes. The editor and the Game run the same one. `WorldSystems::Settle`
+  paint, hole): the choice of stroke is made in one place, and the viewport holds one stroke.
+* `WorldSystems` (`scene/WorldSystems.h`) derives from the terrains once a frame, after `TransformSystem`: seams, `ScatterSystem`
+  (what the Scatters place; the renderer only reads it) and water meshes. The editor and the Game run the same one. `WorldSystems::Settle`
   (rivers dig for their new course) changes scene data, so the editor calls it just before recording an undo step: a river edit and its digging
   are one step.
 * Texture layers are data on the terrain: `TerrainComponent::layers`, a list of `TerrainLayer` (`scene/terrain/TerrainLayers.h`: name, flat
@@ -566,13 +566,9 @@ needs the one before it):
   images. A biome preset gives a layer list (`TerrainBiomes::Layers`). Scenes save `"layers"` on the terrain and leave those fields out of the
   material; a scene from before (layers in the material, rules as `{ "layer": i }`) is read into layers (`TerrainLayers::FromMaterial`) and saved
   in the new form. Tests: `terrain_edit_tests` (layers are data), `scene_serializer_tests` (terrain layers from an older scene), `terrain_biome_tests`.
-* Foliage is its own component (`FoliageComponent`, `scene/foliage/FoliageComponent.h`) on a terrain entity: an open list of
-  `FoliageType` (name, built-in shape, optional model, rule: spacing, scale, slope, lean, under water, lowest / highest height, paint layer,
-  draw distance, shadows). The instances stay in the terrain's data (`.terrain`, one type number each; an older file's four kinds are the
-  four built-in types, so no new version). `FoliageFill` fills the ground (or an area) by a rule: `TerrainEditing::FillFoliage`, the Fill
-  button, and the Game's forest (`ScatterOnTerrain` is gone). Older scenes' foliage rules load as the four built-in types; saving writes
-  `"foliage": { "types": [...] }`. Tests: `terrain_foliage_tests`, `scene_serializer_tests` (foliage rules from an older scene).
-* **Scatter** (`scene/scatter/`; the plan and its later phases: `docs/SCATTER_PLAN.md`; phases 1 to 4 done): a `ScatterComponent` on any entity places
+* Foliage was a component of its own on a terrain; it is a **Scatter** now (below). `scene/foliage/` keeps the built-in rock, pine, bush and grass
+  (`FoliageModels`) and reads what was saved before: the plants in a `.terrain` file, a scene's foliage types and `.dxfoliage` files.
+* **Scatter** (`scene/scatter/`; the plan: `docs/SCATTER_PLAN.md`; all five phases done): a `ScatterComponent` on any entity places
   things by rules on the surfaces it names: terrains, rocks, models (an object stands for everything below it). *Create > Scatter* makes one over
   what is selected, else over the first terrain. Its items (`ScatterItem`: variants with a chance each, spacing, density, size, turn, lean, sink)
   each have a list of `ScatterRule`s; a kind of rule (slope, height, paint layer, water, patches, distance to objects, near other items) is one `ScatterRules::Register` call, and saving and the
@@ -580,8 +576,9 @@ needs the one before it):
   * *How.* `ScatterGenerator` finds places no closer than the spacing, each with an id made from the seed, the surface, the item and its cell; rules
     only take places away, so thinning moves nothing. It works in 32 m tiles on workers (the loading bar says so) and takes over every tile whose
     ground, paint, water and settings are the same as before, compared by content, so an undo makes nothing again. Things on a surface that is
-    moved go with it the same frame. Only the settings are saved. Foliage and scatters are drawn by one path (`SceneExtraction::ForEachScattered`).
-  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so.
+    moved go with it the same frame. Only the settings are saved. All of it is drawn by one path (`SceneExtraction::ForEachScattered`).
+  * *Limits.* At most 400000 places per item and surface (100000 on a model): beyond that the spacing is widened and the Inspector says so. The
+    spacing is kept on each surface by itself: across the join of two terrains two things can stand closer.
   * *Measured* (`edit_benchmark`, Debug, a 513 x 513 terrain and 10 rocks, 3 items, 16600 things): made in 0.3 s on workers with one frame of 34 ms
     as it starts (the rocks' triangles are read), a slider drag 2.8 ms a frame at worst, an undo 113 ms with it and 110 to 112 ms without.
   * **One thing by hand.** A click in the viewport chooses one thing (its own triangles are hit) and outlines it alone. `ScatterHand`
@@ -589,7 +586,7 @@ needs the one before it):
     switch, End, Delete, Ctrl+D, F and Esc are then about it; the Inspector's *Chosen thing* has exact numbers, its variant, *Back to the
     rules* and *Make object* (a model's entities, a linked rock, or the built-in shape as `primitive/shape?name=pine&part=1`, in the same place).
     Ctrl+click, a box and a row in the Hierarchy still select the whole Scatter.
-  * **The brush.** *Scatter mode* (Shift+6, `modes/ScatterMode.h`): Paint, Erase, Reset and Place one, for the ticked items, on every surface the
+  * **The brush.** *Scatter mode* (Shift+3, `modes/ScatterMode.h`): Paint, Erase, Reset and Place one, for the ticked items, on every surface the
     Scatter covers; Shift is the other way, Ctrl+click covers the object under the mouse, a stroke is one undo step. It writes a `ScatterMask` per
     item and surface (`ScatterPainting`): -1 to 1 in the surface's own space, so it goes along when a rock is moved, turned or resized. It changes
     the density and the rules are asked afterwards. An item with density 0 stands only where it is painted. Samples are 1 m apart on a terrain
@@ -616,31 +613,44 @@ needs the one before it):
   * *Measured* (the same scene, Debug): 55700 tufts that follow the pines made in 0.7 s; dragging one pine 3.1 ms a frame at worst and one or two
     tiles made again. An object of 200 parts costs 2.5 ms a frame to look at, so scatter objects of few parts.
   * *Limits.* Of an object only meshes are scattered: no lights, no animated ones. The 400000 places count for followers too, before the rule.
-  * Tests: `scatter_tests`, `editor_ui_tests` (its section, one thing in the viewport and in the Inspector), `selection_outline_tests` (GPU).
-* Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Foliage and Water are `IEditorMode`s held by `EditorModes`
+  * **Many at once** (`ScatterSelection`, `modes/ScatterSelectTool`). Scatter mode's *Select* (5) takes the thing under the mouse or those a drag
+    passes over (Ctrl more, Shift fewer); a drag of a selected one moves them all along the surface and over to the next terrain; the panel turns,
+    resizes, reapplies, deletes them or makes them another item. *Reapply* (6) gives what was planted or changed by hand its item's settings
+    again, *Replace* (7) makes the ticked items another one, under the brush or everywhere; *Fill* and *Remove all* are for whole items. Each is
+    one undo step. Reapply asks a model which way it faces at the thing itself, so a thin wall is judged by the side it stands on.
+  * **Older foliage** (`ScatterFromFoliage`, scene file version 2). A scene of version 1 gets a Scatter over its terrains when it is read, one for
+    joined terrains with the same types; every plant is *planted* (`ScatterPlanted`): it stands exactly where it was, whatever the rules, and what
+    the rules place leaves it room. Tested against the matrices they had: 3000 plants on each of two terrains, off by 0. A type that named a
+    `.dxfoliage` file becomes an item with what the file says now, no longer linked to it. An older build of the engine cannot open a scene saved
+    since. The editor no longer writes `.dxfoliage` files; *Add item > A foliage asset* still reads them.
+  * **What it covers changes** (`ScatterSurfaces`). A copied terrain joins the Scatters over the original with its plants, paint and hand edits; one
+    added beside it joins by the rules alone; a deleted one is let go of (undo brings all of it back); a rule about a paint layer follows the layer.
+    Cutting a hole takes away what stood there, and filling it brings it back.
+  * *Measured* (`frame_benchmark`, Release): 379 000 plants on a 1025 x 1025 terrain at 62 fps; the foliage before drew 200 000, its most, at 65.
+  * Tests: `scatter_tests`, `scatter_model_tests`, `scatter_planted_tests`, `scatter_selection_tests`, `scatter_surfaces_tests`, `older_foliage_tests`,
+    `editor_ui_tests` (its section, one thing in the viewport and in the Inspector, the brush, many at once, items from files),
+    `selection_outline_tests` and `terrain_paint_render_tests` (GPU).
+* Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Scatter, Water and Rock are `IEditorMode`s held by `EditorModes`
   (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the
   gizmo shows, and draws its tools in the **Tools** window (which replaces the Terrain window). A mode bar sits in the top right of the
-  picture; Shift+1 .. 4, T and Esc switch, and Q W E R go back to Select. Landscape mode holds the brush, the stroke and what the old
+  picture; Shift+1 .. 5, T and Esc switch, and Q W E R go back to Select. Landscape mode holds the brush, the stroke and what the old
   Terrain window kept in globals; Water mode holds the river-course and lake tools (once `WaterViewportTool`). A brush stroke reshaping the
   ground is reported to `WorldSystems` through the modes. Test: `editor_ui_tests` (modes: switching, and a stroke in Landscape).
 * Mode tools (Phase 5). One brush part, `modes/TerrainBrushTool` (the ray onto the ground, the ring, the stroke, Ctrl + wheel for the
-  size, and the settings with a picture of the falloff), is held by Landscape and Foliage mode; the brush itself is shared and kept in
+  size, and the settings with a picture of the falloff), is held by Landscape mode; the brush itself is shared and kept in
   `editor_prefs.ini`. **Landscape** has three tabs: *Manage* (the ground, new terrains, neighbours; the gizmo moves the terrain), *Sculpt*
   (keys 1 .. 7: Raise, Lower, Smooth, Flatten, Roughen, Erode, Hole; Shift the other way) and *Paint* (biome presets, a layer palette with
   Add / Up / Down / Remove, the chosen layer and its rule; keys 1 .. 8 choose the layer). Removing or moving a layer takes its paint and
-  the foliage kept to it along, as one undo step (`TerrainEditing::RemapLayers / RemoveLayer / MoveLayer`). **Foliage** mode (Shift+3)
-  has a palette of the terrain's types with a box each: one stroke scatters every ticked type by its own rule (`ScatterStroke` with
-  several types), Fill and Clear act on them, "Add type" offers the shapes or a model file. **Water** mode's Sea is placed by a click
+  what is scattered on it along, as one undo step (`TerrainEditing::RemapLayers / RemoveLayer / MoveLayer`). **Water** mode's Sea is placed by a click
   where the shore should be. Esc quits the editor only in Select mode (elsewhere it goes back to Select). Help > Keyboard shortcuts lists
-  the mode keys. Tests: `terrain_foliage_tests` (several types, layers moved), `editor_ui_tests`, `editor_tests` (brush prefs).
+  the mode keys. Tests: `scatter_surfaces_tests` (layers moved), `editor_ui_tests`, `editor_tests` (brush prefs).
 * Inspector (Phase 6): one `IComponentEditor` per kind of component (`Editor/src/editor/inspector/`: Transform, Mesh renderer, Light,
-  Particle emitter, Animator, Skinned mesh, Skybox, Terrain, Foliage, River, Lake, Sea, Water, an older Water sheet), listed in
+  Particle emitter, Animator, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, an older Water sheet), listed in
   `ComponentEditors`. The Inspector draws a section for each editor whose component the entity has, with a close button when it can be
   removed (carried out after the sections are drawn, one undo step), and builds Add Component from the same list: a search field, then
   what this entity may still have by category (Rendering, Lighting, Effects, World). The Terrain section shows the ground's source
   (draft and Apply as before), its layers (read only) and its data (version, heightmap export), with buttons into Landscape mode's
-  Sculpt and Paint tabs; the Foliage section lists the types and their counts and opens Foliage mode; removing foliage takes its rocks
-  and plants away. Water presets are recognised field by field (`WaterComponent::operator==`, no `memcmp`), and the material rows take
+  Sculpt and Paint tabs. Water presets are recognised field by field (`WaterComponent::operator==`, no `memcmp`), and the material rows take
   the device from the editor, not `Renderer::PrimaryDevice()`. Test: `editor_ui_tests` (inspector: world sections, add and remove).
 * Lake limit: `LakeComponent::reach` (250 m for a new lake; 0 = no limit, which is what a lake saved as `"lake": true` before it
   gets) is the furthest the water spreads from its place, so a level above the rim of its hollow, or a lake on a slope, no longer floods
@@ -737,7 +747,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     button is let go.
   * *Limits.* Levels change without blending (a small pop). The border keeps full detail, so a far chunk still has a few hundred triangles. About
     half again as much vertex memory, and a longer load for large terrains (not timed). Chunks are still one draw each. The setting is not saved.
-  **Foliage brush** (done; **checked on a real device, not yet judged by eye in the editor**). Foliage mode (once the Terrain window's sixth tool, *Scatter*),
+  **Foliage brush** (done, and **replaced by Scatter**, which reads its scenes: this and the two below are how it was). Foliage mode (once the Terrain window's sixth tool, *Scatter*),
   places rocks, pines, bushes or grass under the brush up to a spacing, off slopes that are too steep; Shift-drag (or *Erase*) takes the chosen
   kind away. The four models are made in code (`FoliageModels`), so no asset is needed. They are not entities: each terrain keeps their places in
   32 m tiles (`FoliageMap`), saved in the `.terrain` file (version 3) with the same per-stroke versions as sculpting and paint, so undo, F1 and
@@ -805,7 +815,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   The sculpt brush works across a join and keeps it
   closed, as one undo step. The slope at an edge looks into the neighbour (`TerrainSeams`, each frame, nothing saved), so there is no lighting line;
   coarse levels of detail keep every border sample, so no cracks. Tests: `terrain_stitch_tests`.
-  * *Limits.* The paint, foliage and hole brushes stay on the selected terrain. Paint, rocks and holes are not matched across a join. Dragging a
+  * *Limits.* The paint and hole brushes stay on the selected terrain. Paint, rocks and holes are not matched across a join. Dragging a
     terrain by hand does not snap it to the grid (the button lines it up afterwards). A step too large for the terrain's size is still steep. The new terrain's material is a copy: a later change to one's layers does not change the other's.
     A join opened by moving a terrain, or by rebuilding it from new numbers, stays open until joined again.
   **Rule paint across a join** (done; **tested without a screen**). The layer rules give two joined terrains the paint they would give one terrain
@@ -819,7 +829,7 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   world noise), both writing the same band so they agree where they meet (`TerrainEditing::BlendJoins`, on *Join* and when a preset is put on a
   terrain). The Paint tab's *Biome blend* brush paints where another biome's layers fill the ground. The mix is kept with each revision and in
   the `.terrain` file (version 5, only when a terrain blends). Tests: `terrain_blend_tests`.
-  * *Limits.* Four biomes on one terrain at most (its own and three). Foliage does not follow the blend yet. Joined terrains on different
+  * *Limits.* Four biomes on one terrain at most (its own and three). What is scattered does not follow the blend yet. Joined terrains on different
     grids do not blend.
   **Rocks** (started; **tested without a screen, not yet tried by hand in the editor**). A *Rock* component (`scene/rock/RockComponent.h`) makes
   a stone from settings (`scene/rock/Rock.h`): a ball of triangles pushed into shape by lumps, flat broken faces, cracks, layered ledges, a taper,
@@ -830,15 +840,14 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   stroke is one undo step) and Look. *Create > Rock* makes one on the ground. Tests: `rock_tests`.
   * *Rock files* (`.dxrock`, `scene/rock/RockAsset.h`). *Save as rock file* (Rock mode) writes the stone (settings, sculpting, colours: no
     material) to `assets/rocks`; the rock is then linked: each edit is written to the file when it ends, and the other rocks linked to it and
-    every foliage type that scatters it change with it. Rock mode with nothing selected places a rock file again; *Make local* unlinks. A foliage
-    type scatters a rock file in place of a model (Foliage mode: the type's *Rock* row, or *Add type > From a rock file*): one mesh per file for
-    every terrain, sunk a tenth of its height, with levels of detail. A scene stores the link and a copy: opening it loads the file (the copy
+    every Scatter that places it change with it. Rock mode with nothing selected places a rock file again; *Make local* unlinks. A Scatter's
+    item places a rock file in place of a model (its *Rock* row, or *Add item > A rock file*): one mesh per file for
+    every Scatter, sunk a tenth of its height, with levels of detail. A scene stores the link and a copy: opening it loads the file (the copy
     when the file is gone, said in the warnings), while an undo step or the end of a play session puts back the copy
     (`SceneSerializer::LoadOptions::snapshot`). Tests: `rock_asset_tests`.
-  * *Limits.* A foliage type scatters one rock: no variants yet (the instances differ only in turn, size and lean), so for variety add a
-    type per file. Writing a file is not undone (as with foliage assets); an undo step on a linked rock writes the file again. A texture
+  * *Limits.* Writing a file is not undone; an undo step on a linked rock writes the file again. A texture
     on the material is box mapped (a seam where the side it is laid from changes). In a Debug build a rock of detail 5 takes about 0.3 s to
-    build, so dragging a Shape slider stutters there (about 15 ms in Release), and a linked rock scattered by foliage is built again at the
+    build, so dragging a Shape slider stutters there (about 15 ms in Release), and a linked rock that is scattered is built again at the
     end of each edit.
 
 ### Models, loading, cameras and the game runtime (its own series, phases A to E)
@@ -993,7 +1002,7 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
       were then made again on the next frame: about 0.15 s per rock (10 s for 60), plus 0.16 s for plants and 0.05 s per lake.
       Now the scene about to be replaced hands over what it made (`KeepBuiltWorld`, called by `SceneSnapshot::RestoreText`):
       a rock of the same stone takes back its mesh (`RockSystem::KeepBuilt`), a terrain takes back its plants' matrices and only
-      the tiles over ground that differs are placed again (`FoliageSystem::KeepBuilt`), and a lake or sea over the same ground at
+      the tiles over ground that differs are placed again (`ScatterSystem::KeepBuilt` now), and a lake or sea over the same ground at
       the same place takes back its mesh (`TerrainWater::KeepBuilt`; what each mesh was made from is recorded when it is made).
       Rivers are still made again. The first frame after a restore went from 0.2 to 10 s down to under 1 ms.
     * **Writing and reading the scene** (each undo step, Play, Stop) is about twice as fast: a JSON number or bool no longer
@@ -1011,8 +1020,7 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
       panel and the progress in the window title are gone.
     * *Limit:* an undo step still writes the whole scene (about 0.1 s for 500 objects in Debug); an edit that changes one object
       does not yet write only that object.
-    * Tests: `mesh_bvh_tests`, `rock_tests` "undo takes back the meshes made", `terrain_foliage_tests` "undo takes back the plants
-      placed", `terrain_water_tests` "undo takes back the water made", `json_tests` "copies are deep", "numbers and long strings".
+    * Tests: `mesh_bvh_tests`, `rock_tests` "undo takes back the meshes made", `scatter_tests` (undo makes nothing again), `terrain_water_tests` "undo takes back the water made", `json_tests` "copies are deep", "numbers and long strings".
 * **C. Fast loading** (done). Measured before: `ship.dxscene` took about 80 s to open (Debug) and 2.4 GB, almost all of it the 4K
   textures decoded, mipmapped and uploaded uncompressed on the main thread, one after another. Changed:
   * *A cooked texture cache* (`TextureCache`, in `<working folder>/.cache/textures`, set by `Application`). A texture is decoded, capped,
@@ -1204,11 +1212,10 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * The **Scenes** window (View > Scenes, under the Hierarchy): every scene of the project (`ProjectScenes`: assets/ and the project
     folder itself), the open one marked; New / Save / Save As; Open, Rename (the open scene follows: `FileMoved`), Duplicate, Show in
     the Content Browser or Explorer, Delete (to the Recycle Bin; not the open scene).
-  * Asset fields (`AssetPicker`): a texture of a material or a terrain layer, a foliage model, a heightmap and the sky's HDR image are
+  * Asset fields (`AssetPicker`): a texture of a material or a terrain layer, a Scatter's model, a heightmap and the sky's HDR image are
     chosen from the project's assets (a list with pictures and a search box), dropped from the Content Browser, or imported from disk,
     which copies the file into the project first, so a scene never names a file outside it. Models are read where they are. The
-    Content Browser is the `IAssetSource` (its scan and thumbnails). "Add type" lists the project's models and foliage assets;
-    "Save as asset" writes assets/foliage/<name>.dxfoliage without a dialog. A single HDRI in the Content Browser can be the sky now.
+    Content Browser is the `IAssetSource` (its scan and thumbnails). A single HDRI in the Content Browser can be the sky now.
   * The viewport's right-click menu opens where the click was: the cursor is parked in the window's centre during a camera drag,
     and ImGui was told only after the next mouse move.
   * Tests: `project_scenes_tests` (listing, folders, names, rename, duplicate), `editor_ui_tests` (the name asked in the editor

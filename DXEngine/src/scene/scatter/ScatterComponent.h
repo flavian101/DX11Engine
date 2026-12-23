@@ -8,10 +8,11 @@
 // surface it is. Rules only decide which places are used. So thinning an item takes some away and leaves the others exactly where they
 // were, and reshaping one hill changes nothing elsewhere.
 //
-// The things are not entities: they are drawn instanced, by tile, the way foliage is.
+// The things are not entities: they are drawn instanced, by tile.
 // ============================================================================
 #include "scene/Uuid.h"
 #include "scene/scatter/ScatterMask.h"
+#include "scene/scatter/ScatterPlanted.h"
 #include "scene/scatter/ScatterRules.h"
 #include <DirectXMath.h>
 #include <cstdint>
@@ -22,6 +23,7 @@
 
 namespace DXEngine
 {
+    class Material;
     struct FoliageModel;
     struct FoliageModels;
     struct ScatterResult;
@@ -37,6 +39,7 @@ namespace DXEngine
         std::shared_ptr<const FoliageModel> loaded;      // never saved: 'model' or 'object' as it is drawn (null = the shape)
         // An object of the scene, in place of 'model' and 'shape': it is drawn as it looks now (ScatterObjectModel), and nothing is when it is gone.
         Uuid object{};
+        std::vector<std::shared_ptr<Material>> materials{};        // in place of the model's own, by its slots (null or not there: the model's)
     };
 
     struct ScatterItem
@@ -107,15 +110,19 @@ namespace DXEngine
         std::vector<ScatterEdit> edits;  // by hand
         uint32_t nextEdit = 1;           // the number the next edit gets
         std::vector<ScatterMask> masks;  // painted (ScatterPainting): at most one for each item on each surface
+        std::vector<ScatterPlanted> planted;     // things that stand where they were put, whatever the rules: at most one list for each item on each terrain
 
         // Adds an item (its id is given here). Null when there are as many as there can be.
         ScatterItem* AddItem(ScatterItem item);
-        // One more item like it, with what was painted for it (not what was changed by hand). Null as AddItem.
+        // One more item like it, with what was painted for it (not what was changed by hand or planted). Null as AddItem.
         ScatterItem* CopyItem(size_t index);
         // Whether an item is placed after another: a rule of it (one that is on) names the other, or one that is itself placed after that. Two
         // items cannot wait for each other: a rule that would make them is not listened to (ScatterGenerator), and not offered.
         bool Follows(uint32_t item, uint32_t other) const;
-        // Takes an item away, with its edits and its paint. Rules of others that name it forget it.
+        // The things of an item planted on a terrain, or null; 'make': with an empty list when there is none yet.
+        ScatterPlanted* PlantedOf(uint32_t item, Uuid surface, bool make = false);
+        const ScatterPlanted* PlantedOf(uint32_t item, Uuid surface) const { return const_cast<ScatterComponent*>(this)->PlantedOf(item, surface); }
+        // Takes an item away, with its edits, its paint and what was planted. Rules of others that name it forget it.
         void RemoveItem(size_t index);
         // Takes a variant away; the things set to it by hand become the item's first.
         void RemoveVariant(ScatterItem& item, size_t variant);

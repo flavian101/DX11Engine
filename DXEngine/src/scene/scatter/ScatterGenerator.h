@@ -58,10 +58,12 @@ namespace DXEngine
         std::shared_ptr<const WaterSheets> water;
         std::shared_ptr<const std::vector<ScatterEdit>> edits;       // null: none
         std::shared_ptr<const std::vector<ScatterMask>> masks;       // null: nothing painted
+        std::shared_ptr<const std::vector<ScatterPlanted>> planted;  // null: none
         // what the rules that are on measure from, as it is now
         struct Object { Uuid entity; std::vector<ScatterBox> boxes; };
         std::vector<Object> objects;
         const ScatterMask* MaskOf(uint32_t item, Uuid surface) const;
+        const ScatterPlanted* PlantedOf(uint32_t item, Uuid surface) const;
 
         bool Asks(bool ScatterRuleType::* what) const;   // whether a rule that is on reads that (readsPaint, readsWater)
     };
@@ -78,24 +80,34 @@ namespace DXEngine
     {
         DirectX::BoundingBox box;                        // around the things' feet, metric space
         size_t count = 0;
+        float largest = 0.0f;                            // the largest size among them: how far a model reaches past 'box'
         std::vector<std::vector<DirectX::XMFLOAT4X4>> matrices;      // [variant]: model -> metric space
-        std::vector<std::vector<uint64_t>> ids;                      // [variant]: the spot each stands on (of 'byHand': ScatterEdit::number)
+        std::vector<std::vector<uint64_t>> ids;                      // [variant]: the spot each stands on (of 'planted': ScatterPlanted::IdOf; of 'byHand': ScatterEdit::number)
     };
 
     // One item on one surface.
     struct ScatterPatch
     {
+        using Tiles = std::vector<std::shared_ptr<const ScatterTile>>;
+
         Uuid surface;
         uint32_t item = 0;                               // ScatterItem::id
         float spacing = 0.0f;                            // the item's, or wider when that would have been too many (Limited)
         std::array<int32_t, 4> cells{};                  // a terrain: the cells looked at (x0, z0, x1, z1)
         std::shared_ptr<const ScatterSpots> spots;
-        std::vector<std::shared_ptr<const ScatterTile>> tiles;       // one per tile of 'spots' (null: nothing stands there)
-        std::vector<std::pair<uint32_t, uint32_t>> held;             // the spots kept free because of an edit: (tile, spot), sorted
-        std::vector<std::shared_ptr<const ScatterTile>> byHand;      // what stands where it was put by hand
-        float largest = 0.0f;                            // the largest size among 'byHand'
+        Tiles tiles;                                     // one per tile of 'spots' (null: nothing stands there)
+        std::vector<std::pair<uint32_t, uint32_t>> held; // the spots kept free because of an edit or a planted thing: (tile, spot), sorted
+        Tiles byHand;                                    // what stands where it was put by hand
+        // what was planted there (ScatterPlanted): one for each of its tiles (null: nothing of it stands)
+        Tiles planted;
+        std::vector<std::pair<ScatterPlanted::Key, std::shared_ptr<const ScatterPlanted::Tile>>> plantedOf;    // made from these
+        std::vector<uint32_t> plantedTaken;              // the numbers of those an edit took over, sorted
+        std::vector<std::vector<uint32_t>> crowded;      // [tile of 'spots']: the spots too close to a planted one. Empty: not asked, no spot can be used
         size_t count = 0;
         bool limited = false;
+
+        // everything that stands
+        std::array<const Tiles*, 3> All() const { return { &tiles, &planted, &byHand }; }
     };
 
     struct ScatterResult
@@ -121,11 +133,19 @@ namespace DXEngine
         // Where a thing put there by hand stands: model -> the metric space of the surface it is on ('ground': of a terrain, else null).
         DirectX::XMFLOAT4X4 PlaceOf(const ScatterEdit& edit, const Heightfield* ground, const DirectX::XMFLOAT3X3& stretch);
 
+        // Where a planted one stands: model -> the metric space of its terrain.
+        DirectX::XMFLOAT4X4 PlantOf(const ScatterItem& item, const ScatterPlant& plant, const Heightfield& ground, const DirectX::XMFLOAT3X3& stretch);
+
         // How a thing of an item stands on a surface that faces 'normal' (world, unit): its size, turn and lean, without a place. 'id' gives it
         // its random numbers. 'sink': what to add to the place it stands at, for how deep it is in the surface.
         DirectX::XMFLOAT4X4 Stand(const ScatterItem& item, uint64_t id, const DirectX::XMFLOAT3& normal, DirectX::XMFLOAT3* sink = nullptr);
         // Which of the item's variants it is.
         size_t VariantOf(const ScatterItem& item, uint64_t id);
+
+        // The rules of an item as a question about any place of a surface: how likely they let something stand there, 0 to 1 (its density, its
+        // paint and its spacing do not count). (at, normal): metric; on a terrain only x and z of 'at' matter. Empty when 'result' does not
+        // have the item or the surface. It asks what 'result' was made from.
+        std::function<float(const DirectX::XMFLOAT3&, const DirectX::XMFLOAT3&)> Judge(const std::shared_ptr<const ScatterResult>& result, uint32_t item, Uuid surface);
 
         // Whether the two items place alike (their names, models, distances and shadows do not matter).
         bool PlaceAlike(const ScatterItem& a, const ScatterItem& b);

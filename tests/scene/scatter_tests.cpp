@@ -98,7 +98,7 @@ static std::map<uint64_t, Thing> Things(Entity scatter)
     std::map<uint64_t, Thing> out;
     size_t n = 0;
     for (const auto& draw : scatter.Get<ScatterComponent>().runtime.draws)
-        for (const auto* tiles : { &draw.patch->tiles, &draw.patch->byHand })
+        for (const auto* tiles : draw.patch->All())
         for (const auto& tile : *tiles)
             for (size_t v = 0; tile && v < tile->matrices.size(); ++v)
                 for (size_t i = 0; i < tile->matrices[v].size(); ++i, ++n)
@@ -360,7 +360,6 @@ static void TestRulesOnAHill()
 
     // a hole in the ground: nothing hangs over it
     for (uint32_t r = 60; r < 68; ++r) for (uint32_t c = 20; c < 40; ++c) t.heightfield->SetHole(c, r, true);
-    t.heightfield->At(0, 0) = t.heightfield->At(0, 0);   // (a hole is written with the ground: a new version)
     Settle(scene);
     CHECK(Things(e).size() < before.size());
     for (const auto& [id, thing] : Things(e)) CHECK(!t.heightfield->HoleAt(thing.At().x, thing.At().z));
@@ -1822,7 +1821,7 @@ static void TestPresets()
     s.items[2].variants.push_back(s.items[1].variants[0]);
     Settle(scene);
 
-    const ScatterPreset::Written written = ScatterPreset::ToText(s);
+    const ScatterPreset::Written written = ScatterPreset::ToText(s, p.bridge);
     CHECK(written.items == 2 && written.leftOut.size() == 4 && s.items.size() == 3);       // the ball, as an item, a variant, to measure from and to follow
     CHECK(written.text.find(scene.GetUuid(ball).ToString()) == std::string::npos && written.text.find(scene.GetUuid(ground).ToString()) == std::string::npos);
     const ScatterPreset::Read read = ScatterPreset::FromText(p.bridge, written.text, "forest.dxscatter");

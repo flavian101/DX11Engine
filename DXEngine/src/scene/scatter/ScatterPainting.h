@@ -30,8 +30,8 @@ namespace DXEngine
             float amount = 1.0f;                         // how far this dab goes, in the middle: 1 = all the way
         };
 
-        // One dab, for the items with these ids. True when it changed something. Erase also takes away what was put there by hand, once the
-        // paint there says less than half.
+        // One dab, for the items with these ids. True when it changed something. Erase also takes away what was put there by hand or
+        // planted, once the paint there says less than half.
         bool Apply(Scene& scene, ScatterComponent& scatter, std::span<const uint32_t> items, const Dab& dab);
 
         // Whether the Scatter covers this entity itself (as last worked out).

@@ -54,7 +54,9 @@ namespace DXEngine
     bool ScatterPresets::Save(EditorContext& ctx, const ScatterComponent& s, const std::string& stored)
     {
         m_Message.clear();
-        const ScatterPreset::Written written = ScatterPreset::ToText(s);
+        if (!ctx.makeBridge) return false;
+        const ScatterPreset::Written written = ScatterPreset::ToText(s, *ctx.makeBridge());
+        for (const std::string& w : written.warnings) Log::Warning("Scatter", w);
         if (written.items == 0) { m_Message = "There is nothing to save: every item is an object of this scene."; return false; }
         const std::filesystem::path file = FileOf(ctx, stored);
         std::error_code ec;

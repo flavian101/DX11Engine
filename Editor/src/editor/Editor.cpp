@@ -42,7 +42,7 @@ namespace DXEngine
         m_Prefs = LoadEditorPrefs();
         m_Views = EditorViews::Load();
         m_Play.SetView(m_Prefs.playFromEditorView ? PlayMode::View::EditorView : PlayMode::View::SceneCamera);
-        TerrainBrush& brush = m_Ctx.Modes().Brush();                   // the Landscape and Foliage brush, as it was left
+        TerrainBrush& brush = m_Ctx.Modes().Brush();                   // the Landscape brush, as it was left
         brush.radius = m_Prefs.brushSize;
         brush.strength = m_Prefs.brushStrength;
         brush.hardness = m_Prefs.brushFalloff;
@@ -1019,12 +1019,11 @@ namespace DXEngine
                 { "Left drag (viewport)", "Select everything inside the box" },
                 { "Ctrl + A", "Select all" },
                 { "Q  W  E  R", "Select / move / rotate / scale tool (and back to Select mode)" },
-                { "Shift + 1  2  3  4  5  6", "Select / Landscape / Foliage / Water / Rock / Scatter mode (or the mode bar over the viewport)" },
+                { "Shift + 1  2  3  4  5", "Select / Landscape / Scatter / Water / Rock mode (or the mode bar over the viewport)" },
                 { "T", "Landscape mode on / off (a terrain is selected)" },
                 { "1 .. 7  (Landscape, Sculpt)", "Raise, Lower, Smooth, Flatten, Roughen, Erode, Hole;  Shift: the other way" },
                 { "1 .. 8  (Landscape, Paint)", "The texture layer the brush paints" },
-                { "1 .. 9  (Foliage)", "Paint only that type;  Shift: erase" },
-                { "1 .. 4  (Scatter)", "Paint, Erase, Reset, Place one;  Shift: the other way;  Ctrl + click: cover that object too" },
+                { "1 .. 7  (Scatter)", "Paint, Erase, Reset, Place one, Select, Reapply, Replace;  Shift: the other way;  Ctrl + click: cover that object too" },
                 { "[ ]  or  Ctrl + wheel", "Brush smaller / bigger;  in Water mode: lake depth, river width" },
                 { "Enter  (Water)", "Done with a river's course;  Del removes its chosen point" },
                 { "F", "Frame the selection" },

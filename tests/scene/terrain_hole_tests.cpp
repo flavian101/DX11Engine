@@ -12,6 +12,8 @@
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainRaycast.h"
 #include "scene/TransformSystem.h"
+#include "scene/scatter/ScatterComponent.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/WorldSystems.h"
 #include <cstdio>
 #include <vector>
@@ -123,26 +125,26 @@ static void TestNothingGrowsInAHole()
     Scene scene;
     Entity ground = MakeFlatTerrain(scene);
     TerrainComponent& t = ground.Get<TerrainComponent>();
-    TerrainEditing::UseFoliage(ground);
-    TerrainEditing::ScatterStroke rocks(scene, ground, 0, Brush(12.0f), false, nullptr);
-    for (int i = 0; i < 100; ++i) rocks.Move(0.0f, 0.0f, 0.05f);
-    CHECK(rocks.Finish());
-    const size_t placed = t.foliage->Count();
+    Entity scatter = scene.CreateEntity("scatter");
+    {
+        ScatterComponent& s = scatter.Add<ScatterComponent>();
+        s.surfaces.push_back(scene.GetUuid(ground));
+        s.AddItem(ScatterComponent::ItemOf("rock"))->density = 0.0f;
+        ScatterPlanted& rocks = *s.PlantedOf(s.items[0].id, s.surfaces[0], true);
+        for (int row = -12; row <= 12; ++row) for (int column = -12; column <= 12; ++column) rocks.Add({ column + 0.3f, row + 0.3f, 0.0f, 1.0f });
+    }
+    const size_t placed = 25 * 25;
     const auto drawn = [&]
     {
-        FoliageSystem::Update(scene);                                         // (what WorldSystems does each frame)
-        const FoliageCache* cache = ground.Get<FoliageComponent>().runtime.cache.get();
-        if (!cache) return size_t(0);
-        size_t n = 0;
-        for (const auto& [key, cell] : cache->cells)
-            for (const auto& list : cell.matrices) n += list.size();
-        return n;
+        TransformSystem::Update(scene);
+        ScatterSystem::Finish(scene);
+        return scatter.Get<ScatterComponent>().Count();
     };
     CHECK(drawn() == placed);
 
     TerrainEditing::HoleStroke cut(scene, ground, Brush(6.0f), false, nullptr);
     CHECK(cut.Move(0.0f, 0.0f) && cut.Finish());
-    CHECK(drawn() < placed && t.foliage->Count() == placed);               // hidden, not thrown away
+    CHECK(drawn() < placed && scatter.Get<ScatterComponent>().planted[0].Count() == placed);               // hidden, not thrown away
 
     TerrainEditing::HoleStroke fill(scene, ground, Brush(20.0f), true, nullptr);
     CHECK(fill.Move(0.0f, 0.0f) && fill.Finish());

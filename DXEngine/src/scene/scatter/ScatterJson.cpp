@@ -82,6 +82,29 @@ namespace DXEngine::ScatterJson
             return true;
         }
 
+        // What was planted: { item, surface, things: ScatterPlanted::Pack as base64 }, or in an undo step only which version of it: { ..., kept }.
+        Value PlantedToJson(const ComponentSaveContext& ctx, const ScatterPlanted& p)
+        {
+            Value o = Value::MakeObject();
+            o.Set("item", p.item).Set("surface", p.surface.ToString());
+            if (ctx.snapshot) { o.Set("kept", static_cast<double>(p.Keep())); return o; }
+            const std::vector<uint32_t> things = p.Pack();
+            o.Set("things", ToBase64(things.data(), things.size() * sizeof(uint32_t)));
+            return o;
+        }
+        bool PlantedFromJson(const Value& j, ScatterPlanted& out)
+        {
+            Uuid surface;
+            if (!Uuid::Parse(j["surface"].AsString(), surface)) return false;
+            const uint32_t item = Whole(j["item"], 0);
+            bool whole;
+            if (j.Has("kept")) whole = ScatterPlanted::Kept(static_cast<uint64_t>(std::max(j["kept"].AsNumber(0.0), 0.0)), out);
+            else whole = out.Unpack(FromBase64<uint32_t>(j["things"].AsString()));
+            out.item = item;
+            out.surface = surface;
+            return whole;
+        }
+
         // (32 bits do not all fit an int)
         uint32_t Whole(const Value& v, uint32_t fallback)
         {
@@ -90,7 +113,7 @@ namespace DXEngine::ScatterJson
         }
     }
 
-    Value ItemToJson(const ScatterItem& item)
+    Value ItemToJson(ComponentSaveContext& ctx, const ScatterItem& item)
     {
         Value i = Value::MakeObject();
         i.Set("id", item.id).Set("name", item.name);
@@ -106,6 +129,7 @@ namespace DXEngine::ScatterJson
             if (v.object) o.Set("object", v.object.ToString());
             else if (!v.model.empty()) o.Set("model", v.model);
             o.Set("weight", v.weight);
+            if (AnyMaterial(v.materials)) o.Set("materials", MaterialListToJson(ctx, v.materials));
             variants.Push(std::move(o));
         }
         i.Set("variants", std::move(variants));
@@ -155,6 +179,7 @@ namespace DXEngine::ScatterJson
             variant.model = v["model"].AsString();
             if (v.Has("object") && !Uuid::Parse(v["object"].AsString(), variant.object)) ctx.Warn(ctx.who + ": the object a variant of '" + item.name + "' is drawn as is not an id, it was left out");
             variant.weight = v["weight"].AsFloat(1.0f);
+            variant.materials = MaterialListFromJson(ctx, v["materials"], "the model's");
             item.variants.push_back(std::move(variant));
         }
         for (size_t k = 0; k < i["rules"].Size(); ++k)
@@ -178,12 +203,12 @@ namespace DXEngine::ScatterJson
         return item;
     }
 
-    Value ToJson(const ScatterComponent& s)
+    Value ToJson(ComponentSaveContext& ctx, const ScatterComponent& s)
     {
         Value surfaces = Value::MakeArray();
         for (const Uuid id : s.surfaces) surfaces.Push(id.ToString());
         Value items = Value::MakeArray();
-        for (const ScatterItem& item : s.items) items.Push(ItemToJson(item));
+        for (const ScatterItem& item : s.items) items.Push(ItemToJson(ctx, item));
         Value o = Value::MakeObject();
         o.Set("seed", s.seed).Set("surfaces", std::move(surfaces));
         o.Set("useArea", s.useArea).Set("area", Floats(&s.area.x, 2));
@@ -201,6 +226,12 @@ namespace DXEngine::ScatterJson
             Value masks = Value::MakeArray();
             for (const ScatterMask& m : s.masks) if (!m.Empty()) masks.Push(MaskToJson(m));
             o.Set("painted", std::move(masks));
+        }
+        if (!s.planted.empty())
+        {
+            Value planted = Value::MakeArray();
+            for (const ScatterPlanted& p : s.planted) if (!p.Empty()) planted.Push(PlantedToJson(ctx, p));
+            o.Set("planted", std::move(planted));
         }
         return o;
     }
@@ -240,6 +271,14 @@ namespace DXEngine::ScatterJson
             else ++broken;
         }
         if (broken) ctx.Warn(ctx.who + ": " + std::to_string(broken) + " part(s) of what was painted for the scatter could not be read, they were left out");
+        broken = 0;
+        for (size_t n = 0; n < j["planted"].Size(); ++n)
+        {
+            ScatterPlanted planted;
+            broken += !PlantedFromJson(j["planted"].At(n), planted);
+            s.planted.push_back(std::move(planted));
+        }
+        if (broken) ctx.Warn(ctx.who + ": some of what was planted in " + std::to_string(broken) + " part(s) of the scatter could not be read, it was left out");
         s.Sanitize();
         return s;
     }

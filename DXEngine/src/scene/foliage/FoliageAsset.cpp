@@ -10,24 +10,6 @@ namespace DXEngine::FoliageAsset
     using Json::Value;
     using namespace SceneJson;
 
-    Value TypeToJson(ComponentSaveContext& ctx, const FoliageType& t)
-    {
-        const FoliageRule& r = t.rule;
-        Value rule = Value::MakeObject();
-        rule.Set("spacing", r.spacing).Set("minScale", r.minScale).Set("maxScale", r.maxScale).Set("maxSlope", r.maxSlope)
-            .Set("lean", r.lean).Set("underWater", r.underWater);
-        if (r.useMinHeight) rule.Set("minHeight", r.minHeight);
-        if (r.useMaxHeight) rule.Set("maxHeight", r.maxHeight);
-        if (r.layer >= 0) rule.Set("layer", static_cast<double>(r.layer));
-        rule.Set("viewDistance", r.viewDistance).Set("castsShadows", r.castsShadows);
-        Value o = Value::MakeObject();
-        o.Set("name", t.name).Set("shape", t.shape);
-        if (!t.model.empty()) o.Set("model", t.model);
-        o.Set("rule", std::move(rule));
-        if (AnyMaterial(t.materials)) o.Set("materials", MaterialListToJson(ctx, t.materials));    // only when it has any: older files read the same
-        return o;
-    }
-
     void ReadRule(const Value& j, FoliageRule& r)
     {
         r.spacing = j["spacing"].AsFloat(r.spacing);
@@ -52,20 +34,6 @@ namespace DXEngine::FoliageAsset
         ReadRule(j["rule"], t.rule);
         t.materials = MaterialListFromJson(ctx, j["materials"], "the model's");
         return t;
-    }
-
-    Written ToText(const FoliageType& type, IAssetBridge& bridge)
-    {
-        Written out;
-        ComponentSaveContext ctx(bridge, out.warnings);
-        ctx.who = "foliage '" + type.name + "'";
-        const Value t = TypeToJson(ctx, type);
-        const Value materials = SceneSerializer::MaterialTableToJson(ctx);     // after the type: it fills the table
-        Value doc = Value::MakeObject();
-        doc.Set("format", kFormat).Set("version", kVersion).Set("type", t);
-        if (materials.Size() > 0) doc.Set("materials", materials);
-        out.text = doc.Dump(2) + "\n";
-        return out;
     }
 
     Read FromText(const std::string& text, IAssetBridge& bridge, const std::string& fileName)

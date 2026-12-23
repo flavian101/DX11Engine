@@ -26,14 +26,17 @@ namespace DXEngine
     {
         constexpr float kPerSecond = 4.0f;               // how far a second of the brush goes at full strength (1 = all the way)
         constexpr size_t kMostDots = 1500;
-        const ImGuiKey kNumbers[] = { ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4 };
+        const ImGuiKey kNumbers[] = { ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5, ImGuiKey_6, ImGuiKey_7 };
 
         struct ToolInfo { const char* name; const char* tip; };
         const ToolInfo kTools[] = {
             { "Paint", "More of the ticked items under the brush, up to all their spacing and rules allow.  (1;  Shift: erase)" },
             { "Erase", "Fewer of them, down to none. What was put there by hand goes too.  (2;  Shift: paint)" },
             { "Reset", "Back to what the rules say: what was painted there fades.  (3)" },
-            { "Place one", "A click puts one exactly there, whatever the rules say. Shift + click takes the one under the mouse away.  (4)" } };
+            { "Place one", "A click puts one exactly there, whatever the rules say. Shift + click takes the one under the mouse away.  (4)" },
+            { "Select", "Many at once: click one, or drag over them (Ctrl: more, Shift: fewer). Drag a selected one to move them all.  (5)" },
+            { "Reapply", "What was planted or changed by hand takes its item's settings again: a new size and turn, and gone where the rules let nothing stand.  (6)" },
+            { "Replace", "The ticked items under the brush become another item.  (7)" } };
 
         Entity SelectedScatter(const EditorContext& ctx)
         {
@@ -49,6 +52,7 @@ namespace DXEngine
             return pressed;
         }
 
+        bool Paints(ScatterMode::Tool t) { return t == ScatterMode::Tool::Paint || t == ScatterMode::Tool::Erase || t == ScatterMode::Tool::Reset; }
         bool OnTerrain(const PickResult& hit) { return hit.entity.IsValid() && hit.entity.Has<TerrainComponent>(); }
     }
 
@@ -100,6 +104,28 @@ namespace DXEngine
         m_Stroking = m_Changed = m_HasLast = false;
     }
 
+    void ScatterMode::Choose(EditorContext& ctx, Tool now)
+    {
+        EndStroke(ctx);
+        m_Select.End(ctx);
+        m_Message.clear();
+        tool = now;
+    }
+
+    bool ScatterMode::Again(EditorContext& ctx, Entity e, const PickResult* at, uint32_t seed)
+    {
+        ScatterComponent& s = e.Get<ScatterComponent>();
+        std::vector<uint32_t> items = Ticked(s);
+        if (tool == Tool::Replace) std::erase(items, replaceWith);
+        if (items.empty()) return false;                 // (an empty list would mean every item)
+        const ScatterSelection::Set which = ScatterSelection::SetOf(at ? ScatterSelection::Within(*ctx.scene, s, items, at->point, radius, OnTerrain(*at))
+                                                                       : ScatterSelection::All(*ctx.scene, s, items));
+        const ScatterSelection::Result r = tool == Tool::Replace ? ScatterSelection::Replace(*ctx.scene, s, which, replaceWith, seed)
+                                                                 : ScatterSelection::Reapply(*ctx.scene, s, which, again, seed);
+        m_Message = ScatterSelectTool::RoomNote(r);
+        return r.changed > 0;
+    }
+
     // ---------------------------------------------------------------- the viewport
     bool ScatterMode::OnViewport(EditorContext& ctx, const ViewportInput& in)
     {
@@ -107,6 +133,7 @@ namespace DXEngine
         if (!e.IsValid() || ctx.flying || !ctx.camera || !ctx.scene)
         {
             EndStroke(ctx);
+            m_Select.End(ctx);
             if (!ctx.flying && !e.IsValid()) in.Hint(ImGui::GetWindowDrawList(), "Scatter: choose one in the Tools window, or make one over what is selected   |   Esc: Select");
             return false;
         }
@@ -129,7 +156,9 @@ namespace DXEngine
         const Tool now = io.KeyShift && tool == Tool::Paint ? Tool::Erase : io.KeyShift && tool == Tool::Erase ? Tool::Paint : tool;
         const std::vector<uint32_t> ticked = Ticked(s);
 
-        if (io.KeyCtrl)
+        if (tool != Tool::Select) m_Select.End(ctx);
+        if (tool == Tool::Select) m_Stroking = m_Select.Update(ctx, in, e, mouse, hit, ticked, radius);
+        else if (io.KeyCtrl)
         {
             if (clicked && !m_Stroking && hit && !covered && ScatterSystem::HasSurface(scene, hit.entity))
             {
@@ -160,8 +189,9 @@ namespace DXEngine
         }
         else
         {
-            if (clicked && covered && !ticked.empty()) { m_Stroking = true; m_Changed = m_HasLast = false; m_StrokeOn = self; }
-            if (m_Stroking && covered)
+            if (clicked && covered && !ticked.empty()) { m_Stroking = true; m_Changed = m_HasLast = false; m_StrokeOn = self; m_StrokeSeed = m_Select.NextSeed(); }
+            if (m_Stroking && covered && (tool == Tool::Reapply || tool == Tool::Replace)) m_Changed |= Again(ctx, e, &hit, m_StrokeSeed);
+            else if (m_Stroking && covered)
             {
                 ScatterPainting::Dab dab;
                 dab.tool = now == Tool::Paint ? ScatterPainting::Tool::Paint : now == Tool::Erase ? ScatterPainting::Tool::Erase : ScatterPainting::Tool::Clear;
@@ -186,13 +216,18 @@ namespace DXEngine
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->PushClipRect(ImVec2(in.imageX, in.imageY), ImVec2(in.imageX + in.imageW, in.imageY + in.imageH), true);
         if (hit) DrawBrush(ctx, in, s, hit, covered, now);
+        if (tool == Tool::Select) m_Select.Draw(ctx, in, e);
         dl->PopClipRect();
         if (s.items.empty()) in.Hint(dl, "Scatter: it has no items yet, add one in the Inspector");
         else if (ticked.empty()) in.Hint(dl, "Scatter: tick an item in the Tools window to paint it");
+        else if (tool == Tool::Select)
+            in.Hint(dl, ("Scatter: click or drag to select   |   Ctrl: more   |   Shift: fewer   |   drag a selected one: move   |   Del: remove (" + std::to_string(m_Select.Selection().size()) + ")   |   Esc: Select mode").c_str());
         else if (hit && !covered && ScatterSystem::HasSurface(scene, hit.entity))
             in.Hint(dl, ("'" + hit.entity.Get<NameComponent>().name + "' is not one of its surfaces: Ctrl+click adds it   |   Esc: Select").c_str());
-        else if (tool == Tool::One) in.Hint(dl, "Scatter: click puts one there   |   Shift+click: take one away   |   1 .. 4: tools   |   Esc: Select");
-        else in.Hint(dl, "Scatter: drag to paint   |   Shift: the other way   |   [ ]  Ctrl+wheel: size   |   1 .. 4: tools   |   Esc: Select");
+        else if (tool == Tool::One) in.Hint(dl, "Scatter: click puts one there   |   Shift+click: take one away   |   1 .. 7: tools   |   Esc: Select");
+        else if (tool == Tool::Reapply || tool == Tool::Replace) in.Hint(dl, tool == Tool::Reapply ? "Scatter: drag over them to give them their item's settings again   |   [ ]  Ctrl+wheel: size   |   Esc: Select"
+                                                                                                    : "Scatter: drag over them to change them into the other item   |   [ ]  Ctrl+wheel: size   |   Esc: Select");
+        else in.Hint(dl, "Scatter: drag to paint   |   Shift: the other way   |   [ ]  Ctrl+wheel: size   |   1 .. 7: tools   |   Esc: Select");
         return over || m_Stroking;
     }
 
@@ -209,7 +244,7 @@ namespace DXEngine
             out = ImVec2(in.imageX + at.x, in.imageY + at.y);
             return true;
         };
-        const ImU32 color = !covered ? IM_COL32(150, 150, 150, 200) : now == Tool::Erase ? IM_COL32(255, 110, 90, 235) : now == Tool::Reset ? IM_COL32(235, 235, 235, 235) : IM_COL32(120, 230, 120, 235);
+        const ImU32 color = !covered ? IM_COL32(150, 150, 150, 200) : now == Tool::Erase ? IM_COL32(255, 110, 90, 235) : now == Tool::Reset ? IM_COL32(235, 235, 235, 235) : now == Tool::Select ? IM_COL32(120, 200, 255, 235) : now == Tool::Reapply || now == Tool::Replace ? IM_COL32(255, 210, 120, 235) : IM_COL32(120, 230, 120, 235);
         ImVec2 middle;
         if (toScreen(hit.point, middle)) dl->AddCircleFilled(middle, 3.0f, color);
         if (tool == Tool::One) return;
@@ -221,7 +256,7 @@ namespace DXEngine
         const XMVECTOR other = XMVector3Cross(normal, side);
         for (const float r : { radius, radius * hardness })
         {
-            if (r < radius * 0.02f) continue;
+            if (r < radius * 0.02f || (r != radius && !Paints(now))) continue;
             ImVec2 previous;
             bool have = false;
             for (int i = 0; i <= 64; ++i)
@@ -239,7 +274,7 @@ namespace DXEngine
         }
 
         // the places round it
-        if (!showPlaces || !s.runtime.placed) return;
+        if (!showPlaces || !Paints(now) || !s.runtime.placed) return;
         const float reach = radius * 1.4f;
         const std::vector<uint32_t> ticked = Ticked(s);
         const XMFLOAT3 eye = camera.GetPositionFloat3();
@@ -291,11 +326,13 @@ namespace DXEngine
 
     bool ScatterMode::HandleKeys(EditorContext& ctx)
     {
-        if (!SelectedScatter(ctx).IsValid()) return false;
+        Entity e = SelectedScatter(ctx);
+        if (!e.IsValid()) return false;
+        if (tool == Tool::Select && ctx.scene && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) m_Select.Delete(ctx, e);
         const ImGuiIO& io = ImGui::GetIO();
         if (!io.KeyShift && !io.KeyCtrl)
             for (size_t i = 0; i < std::size(kNumbers); ++i)
-                if (ImGui::IsKeyPressed(kNumbers[i], false)) { EndStroke(ctx); tool = static_cast<Tool>(i); }
+                if (ImGui::IsKeyPressed(kNumbers[i], false)) Choose(ctx, static_cast<Tool>(i));
         if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true))  radius = std::max(radius * 0.9f, kLeast);
         if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) radius = std::min(radius * 1.1f, kMost);
         return true;                                     // Delete: with a brush in the hand it does not take the whole Scatter away
@@ -348,21 +385,24 @@ namespace DXEngine
         for (size_t i = 0; i < static_cast<size_t>(Tool::Count); ++i)
         {
             if (i) PropertyGrid::SameLineIfFits(kTools[i].name);
-            if (Toggle(kTools[i].name, tool == static_cast<Tool>(i))) { EndStroke(ctx); tool = static_cast<Tool>(i); }
+            if (Toggle(kTools[i].name, tool == static_cast<Tool>(i))) Choose(ctx, static_cast<Tool>(i));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kTools[i].tip);
         }
         if (tool != Tool::One && PropertyGrid::Section("Brush") && PropertyGrid::Begin("brush"))
         {
             PropertyGrid::Float("Size", radius, radius * 0.01f, kLeast, kMost, "%.2f m", "The brush radius.  [ ]  or  Ctrl + mouse wheel  in the viewport.");
-            PropertyGrid::Slider("Strength", strength, 0.01f, 1.0f, "%.2f");
-            PropertyGrid::Slider("Falloff", hardness, 0.0f, 1.0f, "%.2f");
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("How much of the brush is full strength: 0 a soft dome, 1 a flat disc.");
-            PropertyGrid::Checkbox("Show places", showPlaces, "The places the spacing leaves, round the brush: green where more was painted, red where less.");
+            if (Paints(tool))
+            {
+                PropertyGrid::Slider("Strength", strength, 0.01f, 1.0f, "%.2f");
+                PropertyGrid::Slider("Falloff", hardness, 0.0f, 1.0f, "%.2f");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("How much of the brush is full strength: 0 a soft dome, 1 a flat disc.");
+                PropertyGrid::Checkbox("Show places", showPlaces, "The places the spacing leaves, round the brush: green where more was painted, red where less.");
+            }
             PropertyGrid::End();
         }
 
         bool changed = false;
-        ImGui::SeparatorText(tool == Tool::One ? "Place" : "Paint");
+        ImGui::SeparatorText(tool == Tool::One ? "Place" : Paints(tool) ? "Paint" : "Items");
         if (s.items.empty()) PropertyGrid::Note("It has no items yet: add one in the Inspector.");
         for (const ScatterItem& item : s.items)
         {
@@ -383,6 +423,46 @@ namespace DXEngine
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Takes off everything painted for it, on every surface.");
             }
             ImGui::PopID();
+        }
+        const std::vector<uint32_t> ticked = Ticked(s);
+        if (tool == Tool::Select)
+        {
+            ImGui::SeparatorText("Selected");
+            changed |= m_Select.DrawPanel(ctx, e, ticked, replaceWith, again);
+        }
+        if (tool == Tool::Reapply || tool == Tool::Replace)
+        {
+            const bool replaces = tool == Tool::Replace;
+            ImGui::SeparatorText(kTools[static_cast<size_t>(tool)].name);
+            if (replaces && PropertyGrid::Begin("replace"))
+            {
+                PropertyGrid::Label("They become", "What the ticked items turn into. Place and turn stay, the size is the new item's.");
+                ScatterSelectTool::ItemCombo("##with", s, replaceWith, 1.0f);
+                PropertyGrid::End();
+            }
+            else if (!replaces && PropertyGrid::Begin("reapply"))
+            {
+                PropertyGrid::Checkbox("New size", again.size, "Between the item's Smallest and Biggest.");
+                PropertyGrid::Checkbox("New turn", again.turn, "About the upright, as far as the item's Random turn says.");
+                PropertyGrid::Checkbox("Where it stands", again.ground, "Take away those that stand where the item's rules let nothing stand.");
+                PropertyGrid::End();
+            }
+            ImGui::BeginDisabled(ticked.empty() || m_Stroking);
+            if (ImGui::Button(replaces ? "Replace everywhere" : "Reapply everywhere", ImVec2(-FLT_MIN, 0)) && Again(ctx, e, nullptr, m_Select.NextSeed())) { ctx.MarkEdited(); changed = true; }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Every one of the ticked items at once. Ctrl+Z takes it back.");
+            if (!replaces) PropertyGrid::Note("For things that were planted or changed by hand. What stands as the rules put it follows them by itself.");
+        }
+        if (!m_Message.empty()) PropertyGrid::Note("%s", m_Message.c_str());
+        if (Paints(tool) && !s.items.empty())
+        {
+            ImGui::BeginDisabled(ticked.empty() || m_Stroking);
+            if (ImGui::Button("Fill") && ScatterSelection::Fill(s, ticked)) { ctx.MarkEdited(); changed = true; }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("The ticked items everywhere, as many as their spacing and rules allow: density 1, and what was painted for them is forgotten.");
+            PropertyGrid::SameLineIfFits("Remove all");
+            if (ImGui::Button("Remove all") && ScatterSelection::Clear(s, ticked)) { ctx.MarkEdited(); changed = true; }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Every one of the ticked items goes, planted and placed by hand too: density 0. The brush puts new ones. Ctrl+Z brings them back.");
+            ImGui::EndDisabled();
         }
         for (const ScatterItem& item : s.items)
             if (item.enabled && item.density >= 1.0f && tool == Tool::Paint && !ScatterPainting::Painted(s, item.id) && std::find(m_Unticked.begin(), m_Unticked.end(), item.id) == m_Unticked.end())

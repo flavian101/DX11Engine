@@ -10,7 +10,7 @@
 #include "core/Log.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/SceneSerializer.h"
-#include "scene/foliage/FoliageComponent.h"
+#include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
 #include "scene/rock/RockComponent.h"
 #include "scene/terrain/TerrainEditing.h"
@@ -109,8 +109,8 @@ namespace DXEngine
             return AssetNames::ToStoredPath(file.generic_string(), ctx.projectRoot);
         }
 
-        // The rest of the scene that uses the file 'stored' takes 'rock' as it now is: the other rocks linked to it, and the foliage types
-        // that scatter it. True when a rock changed (the scene did: an undo step).
+        // The rest of the scene that uses the file 'stored' takes 'rock' as it now is: the other rocks linked to it, and the Scatters
+        // that place it. True when a rock changed (the scene did: an undo step).
         bool Spread(EditorContext& ctx, Entity from, const RockComponent& rock, const std::string& stored)
         {
             bool changedRock = false, scattered = false;
@@ -125,15 +125,12 @@ namespace DXEngine
                 other.preset = rock.preset;
                 changedRock = true;
             }
-            for (auto [id, foliage] : ctx.scene->Registry().view<FoliageComponent>().each())
-                for (const FoliageType& type : foliage.types) scattered |= type.model == stored;
             for (auto [id, scatter] : ctx.scene->Registry().view<ScatterComponent>().each())
                 for (const ScatterItem& item : scatter.items)
                     for (const ScatterVariant& v : item.variants) scattered |= v.model == stored;
             if (scattered)
                 if (const std::shared_ptr<const FoliageModel> model = RockAsset::FoliageModelOf(rock, ctx.device))
                 {
-                    TerrainEditing::ReplaceFoliageModel(*ctx.scene, stored, model);
                     ScatterSystem::ReplaceModel(*ctx.scene, stored, model);
                 }
             return changedRock;
@@ -226,7 +223,7 @@ namespace DXEngine
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Saves it to assets/rocks in the project: place it again in any scene, and scatter it over a terrain\n"
-                                  "(Foliage mode: a type's Rock). Edits to it then change the file, and everything that uses it.");
+                                  "(a Scatter's item: \"A rock file\"). Edits to it then change the file, and everything that uses it.");
             if (!save) return false;
             const std::string stored = NewRockFile(ctx, rock.Get<NameComponent>().name);
             if (!WriteRockFile(ctx, r, stored)) { m_FileProblem = "The file could not be written (the Console says why)."; return false; }

@@ -118,7 +118,7 @@ namespace DXEngine
 
         void EnableWireframe(bool enable);
         void EnableFrustumCulling(bool enable);
-        // Foliage in the depth pre-pass (ExtractionConfig::foliageDepthPrepass; off by default)
+        // Scattered things in the depth pre-pass (ExtractionConfig::foliageDepthPrepass; off by default)
         void SetFoliageDepthPrepass(bool enabled);
         bool GetFoliageDepthPrepass() const;
         // Terrain detail (ExtractionConfig::terrainDetail): how far the finest level of a terrain reaches, in patches of 32 samples.

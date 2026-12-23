@@ -94,7 +94,7 @@ namespace DXEngine
         bool  receivesShadows  = true;           // MeshRendererComponent::receivesShadows: skips the shadow lookup when false
         bool  depthPrepassed   = false;          // written by DepthPrepass when it drew this item: the forward pass then only
                                                  // shades the pixels that stayed visible (depth test LessEqual, no depth write)
-        bool  noDepthPrepass   = false;          // set by the extraction: the pre-pass leaves it out (foliage: many small instances cost
+        bool  noDepthPrepass   = false;          // set by the extraction: the pre-pass leaves it out (scattered plants: many small instances cost
                                                  // their vertices twice and hide little; drawn with the usual depth test instead)
         // The GPU terrain: every instance is one quadtree node of the patch (its matrix carries the node), placed by this. Null for everything else.
         const TerrainPatchDraw* terrainPatch = nullptr;
@@ -139,8 +139,8 @@ namespace DXEngine
         DirectX::XMFLOAT4X4       world;         // NOT transposed
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices = nullptr;   // non-owning, valid for the frame
 
-        // A GROUP of casters (foliage: one part of one type over one tile of ground): it stands for these matrices, in the space of
-        // 'world' (the terrain's), each drawn at [partLocal *] matrix * world ('partLocal' only when 'partMoved'). Non-owning, valid for
+        // A GROUP of casters (a Scatter: one part of one model over one tile): it stands for these matrices, in the space of
+        // 'world' (what they stand on), each drawn at [partLocal *] matrix * world ('partLocal' only when 'partMoved'). Non-owning, valid for
         // the frame. Null: one caster, drawn at 'world'. A group is culled as a whole against each shadow view, by its tile's bounds,
         // so a ground full of plants costs per tile, not per plant.
         const std::vector<DirectX::XMFLOAT4X4>* instances = nullptr;

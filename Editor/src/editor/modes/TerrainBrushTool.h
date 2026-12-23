@@ -9,7 +9,7 @@
 namespace DXEngine
 {
     // ==================================================================
-    // A brush over a terrain in the viewport, as a part any mode can hold (Landscape: sculpt, paint, holes; Foliage: scatter):
+    // A brush over a terrain in the viewport, as a part any mode can hold (Landscape: sculpt, paint, holes):
     //   * where the mouse ray meets the selected terrain (or, for a stroke that reaches across joins, one joined to it),
     //   * the ring on the ground at the brush's size and where its full strength ends,
     //   * the stroke under the left button: begun by a click on the ground, moved while held, finished (one undo step) on release,

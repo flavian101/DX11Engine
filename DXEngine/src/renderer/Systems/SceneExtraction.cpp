@@ -218,25 +218,6 @@ namespace DXEngine
             return skin;
         }
 
-        // The terrain's foliage placed on its ground, as FoliageSystem::Update (WorldSystems) left it this frame. Null when it has none.
-        // (Read only: the renderer never builds what it draws.)
-        const FoliageCache* PlacedFoliage(const TerrainComponent& terrain, const FoliageComponent& foliage)
-        {
-            if (!terrain.foliage || terrain.foliage->Empty() || !foliage.runtime.shapes) return nullptr;
-            return foliage.runtime.cache.get();
-        }
-
-        // The box around one tile of foliage, in the world: the tile and the heights under it, grown by how far a model reaches.
-        DirectX::BoundingBox FoliageBox(const FoliageMap::Key& key, const FoliageCache::Cell& cell, float reach, const XMFLOAT4X4& world)
-        {
-            const float half = FoliageMap::kTileSize * 0.5f;
-            DirectX::BoundingBox box(
-                XMFLOAT3(key.second * FoliageMap::kTileSize + half, (cell.minY + cell.maxY) * 0.5f, key.first * FoliageMap::kTileSize + half),
-                XMFLOAT3(half + reach, (cell.maxY - cell.minY) * 0.5f + reach, half + reach));
-            box.Transform(box, XMLoadFloat4x4(&world));
-            return box;
-        }
-
         float DistanceTo(const DirectX::BoundingBox& box, const XMFLOAT3& p)
         {
             const float dx = std::max(std::fabs(p.x - box.Center.x) - box.Extents.x, 0.0f);
@@ -529,7 +510,7 @@ namespace DXEngine
             out.instances.push_back(InstanceGPU{ c.world });
         }
 
-        // ---- foliage and scatters: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each model
+        // ---- scatters: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each model
         // one instanced draw per part of it (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles
         // go near to far, so the tiles of one level are one run of instances (a level never comes back further away).
         m_MarkedScratch.clear();
@@ -643,40 +624,12 @@ namespace DXEngine
         return own && part.slot < own->size() && (*own)[part.slot] ? (*own)[part.slot] : part.material;
     }
 
-    // Every model scattered in the scene, wherever it comes from: a terrain's foliage type, or a variant of a Scatter's item on one surface.
+    // Every model scattered in the scene: a variant of a Scatter's item on one surface.
     // Its tiles are in m_ScatteredScratch while 'use' runs.
     template<typename Use>
     void SceneExtraction::ForEachScattered(Scene& scene, Use&& use) const
     {
         entt::registry& reg = scene.Registry();
-        for (auto [entity, transform, renderer, terrain, foliage] : reg.view<TransformComponent, MeshRendererComponent, TerrainComponent, FoliageComponent>().each())
-        {
-            if (!renderer.visible || renderer.mesh || IsHidden(entity)) continue;
-            const FoliageCache* placed = PlacedFoliage(terrain, foliage);
-            if (!placed) continue;
-            Scattered s;
-            s.world = transform.world;
-            const float entityScale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13),
-                                                 AxisLength(transform.world._21, transform.world._22, transform.world._23),
-                                                 AxisLength(transform.world._31, transform.world._32, transform.world._33) });
-            for (uint32_t type = 0; type < foliage.types.size(); ++type)
-            {
-                const FoliageRule& rule = foliage.types[type].rule;
-                s.model = foliage.ModelOf(type);
-                if (!s.model) continue;
-                s.own = &foliage.types[type].materials;
-                s.largest = entityScale * rule.maxScale;
-                s.viewDistance = rule.viewDistance;
-                s.receivesShadows = renderer.receivesShadows;
-                s.castsShadows = renderer.castsShadows && rule.castsShadows;
-                m_ScatteredScratch.clear();
-                for (const auto& [key, cell] : placed->cells)
-                    if (type < cell.matrices.size() && !cell.matrices[type].empty())
-                        m_ScatteredScratch.push_back({ &cell.matrices[type], FoliageBox(key, cell, s.model->radius * rule.maxScale, transform.world) });
-                if (!m_ScatteredScratch.empty()) use(s);
-            }
-        }
-
         for (auto [entity, scatter] : reg.view<ScatterComponent>().each())
         {
             if (IsHidden(entity)) continue;
@@ -688,18 +641,20 @@ namespace DXEngine
                 s.world = draw.world;
                 s.viewDistance = item.viewDistance;
                 s.castsShadows = item.castsShadows;
-                for (const bool byHand : { false, true })          // (what was put by hand has sizes of its own)
+                for (const ScatterPatch::Tiles* list : draw.patch->All())
                 for (size_t variant = 0; variant < item.variants.size(); ++variant)
                 {
-                    const std::vector<std::shared_ptr<const ScatterTile>>& tiles = byHand ? draw.patch->byHand : draw.patch->tiles;
-                    s.largest = byHand ? draw.patch->largest : item.maxScale;
+                    const ScatterPatch::Tiles& tiles = *list;
+                    s.own = &item.variants[variant].materials;
+                    s.largest = 0.0f;
+                    for (const std::shared_ptr<const ScatterTile>& tile : tiles) if (tile) s.largest = std::max(s.largest, tile->largest);
                     s.model = tiles.empty() ? nullptr : item.ModelOf(variant, scatter.runtime.shapes.get());
                     if (!s.model) continue;
-                    const float reach = s.model->radius * s.largest;
                     m_ScatteredScratch.clear();
                     for (const std::shared_ptr<const ScatterTile>& tile : tiles)
                     {
                         if (!tile || variant >= tile->matrices.size() || tile->matrices[variant].empty()) continue;
+                        const float reach = s.model->radius * tile->largest;
                         DirectX::BoundingBox box = tile->box;
                         box.Extents = { box.Extents.x + reach, box.Extents.y + reach, box.Extents.z + reach };
                         box.Transform(box, XMLoadFloat4x4(&draw.world));
@@ -804,7 +759,7 @@ namespace DXEngine
             }
         }
 
-        // foliage and scatters: one GROUP caster per tile, model and part (ShadowCaster::instances): the planner culls the tile as a whole against
+        // scatters: one GROUP caster per tile, model and part (ShadowCaster::instances): the planner culls the tile as a whole against
         // each shadow view and writes its matrices only for the views it reaches. (One caster per plant cost a sort and a test per view of
         // every plant: tens of milliseconds for a ground full of them.) Out to the distance the type is drawn at.
         ForEachScattered(scene, [&](const Scattered& s)

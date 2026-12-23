@@ -61,42 +61,48 @@ namespace DXEngine::ScatterEditing
             return false;
         }
 
-        // As the rules place it: the tile, and the spot
-        bool ByRules(const ScatterComponent& s, const ScatterThing& thing, Drawn& out, const ScatterSpots::Spot** spot = nullptr)
+        const ScatterPlant* PlantOf(const ScatterComponent& s, const ScatterThing& thing)
         {
+            const ScatterPlanted* p = ScatterPlanted::IsId(thing.id) ? s.PlantedOf(thing.item, thing.surface) : nullptr;
+            return p ? p->Find(static_cast<uint32_t>(thing.id)) : nullptr;
+        }
+
+        // As the rules place it, or as it was planted: the tile
+        bool ByRules(const ScatterComponent& s, const ScatterThing& thing, Drawn& out)
+        {
+            const ScatterPatch* p = PatchOf(s, thing);
+            if (!p) return false;
+            for (const std::shared_ptr<const ScatterTile>& tile : ScatterPlanted::IsId(thing.id) ? p->planted : p->tiles)
+                if (tile && InTile(*tile, thing.id, out)) return true;
+            return false;
+        }
+
+        // The place it was given: that spot, or where it was planted. In its surface's own space.
+        bool PlaceOf(const ScatterComponent& s, const ScatterThing& thing, const XMFLOAT3X3& stretch, XMFLOAT3& own)
+        {
+            if (ScatterPlanted::IsId(thing.id))
+            {
+                const ScatterPlant* plant = PlantOf(s, thing);
+                if (plant) own = { plant->x, 0.0f, plant->z };
+                return plant != nullptr;
+            }
             const ScatterPatch* p = PatchOf(s, thing);
             if (!p || !p->spots) return false;
             for (size_t t = 0; t < p->tiles.size(); ++t)
             {
-                if (!p->tiles[t] || !InTile(*p->tiles[t], thing.id, out)) continue;
-                if (spot)
-                    for (const ScatterSpots::Spot& at : p->spots->tiles[t].spots) if (at.id == thing.id) *spot = &at;
-                return true;
+                Drawn d;
+                if (!p->tiles[t] || !InTile(*p->tiles[t], thing.id, d)) continue;
+                for (const ScatterSpots::Spot& at : p->spots->tiles[t].spots)
+                    if (at.id == thing.id)
+                    {
+                        XMStoreFloat3(&own, XMVector3Transform(XMLoadFloat3(&at.at), XMMatrixInverse(nullptr, XMLoadFloat3x3(&stretch))));
+                        return true;
+                    }
             }
             return false;
         }
 
         ScatterEdit* EditOf(ScatterComponent& s, const ScatterThing& thing) { return const_cast<ScatterEdit*>(ScatterEditing::EditOf(std::as_const(s), thing)); }
-
-        // 'world' into the edit, on the surface 'on'. False when it is no place for a thing (flattened).
-        bool Write(Scene& scene, ScatterEdit& e, const XMFLOAT4X4& world, Uuid on)
-        {
-            Surface surface;
-            if (!SurfaceOf(scene, on, surface)) return false;
-            const XMMATRIX metric = XMLoadFloat4x4(&world) * XMMatrixInverse(nullptr, XMLoadFloat4x4(&surface.rigid));
-            XMVECTOR scale, turn, at;
-            if (!XMMatrixDecompose(&scale, &turn, &at, metric)) return false;
-            at = XMVector3Transform(at, XMMatrixInverse(nullptr, XMLoadFloat3x3(&surface.stretch)));
-            if (XMVector3IsNaN(at) || XMVector3IsInfinite(at) || XMVector4IsNaN(turn) || XMVector3IsNaN(scale)) return false;
-            const XMVECTOR least = XMVectorReplicate(0.001f), size = XMVectorClamp(XMVectorAbs(scale), least, XMVectorReplicate(1000.0f));
-            scale = XMVectorSelect(size, XMVectorNegate(size), XMVectorLess(scale, XMVectorZero()));
-            e.on = on;
-            XMStoreFloat3(&e.at, at);
-            if (surface.ground) e.at.y -= surface.ground->HeightAt(e.at.x, e.at.z);
-            XMStoreFloat4(&e.turn, XMQuaternionNormalize(turn));
-            XMStoreFloat3(&e.scale, scale);
-            return true;
-        }
 
         // Its edit, made now if it has none: then it stands by hand, exactly where the rules put it. Null when it does not stand.
         ScatterEdit* Take(Scene& scene, ScatterComponent& s, ScatterThing& thing)
@@ -111,11 +117,8 @@ namespace DXEngine::ScatterEditing
             e.surface = thing.surface;
             e.id = thing.id;
             e.variant = now.variant;
-            Drawn drawn;
-            const ScatterSpots::Spot* spot = nullptr;
             Surface surface;
-            if (!ByRules(s, thing, drawn, &spot) || !spot || !SurfaceOf(scene, thing.surface, surface)) return nullptr;
-            XMStoreFloat3(&e.from, XMVector3Transform(XMLoadFloat3(&spot->at), XMMatrixInverse(nullptr, XMLoadFloat3x3(&surface.stretch))));
+            if (!SurfaceOf(scene, thing.surface, surface) || !PlaceOf(s, thing, surface.stretch, e.from)) return nullptr;
             // edited already, and picked again in the frame before that was shown
             for (ScatterEdit& o : s.edits)
                 if (o.id == e.id && o.item == e.item && o.surface == e.surface && !o.added
@@ -130,6 +133,25 @@ namespace DXEngine::ScatterEditing
             s.edits.push_back(e);
             return &s.edits.back();
         }
+    }
+
+    bool Write(Scene& scene, ScatterEdit& e, const XMFLOAT4X4& world, Uuid on)
+    {
+        Surface surface;
+        if (!SurfaceOf(scene, on, surface)) return false;
+        const XMMATRIX metric = XMLoadFloat4x4(&world) * XMMatrixInverse(nullptr, XMLoadFloat4x4(&surface.rigid));
+        XMVECTOR scale, turn, at;
+        if (!XMMatrixDecompose(&scale, &turn, &at, metric)) return false;
+        at = XMVector3Transform(at, XMMatrixInverse(nullptr, XMLoadFloat3x3(&surface.stretch)));
+        if (XMVector3IsNaN(at) || XMVector3IsInfinite(at) || XMVector4IsNaN(turn) || XMVector3IsNaN(scale)) return false;
+        const XMVECTOR least = XMVectorReplicate(0.001f), size = XMVectorClamp(XMVectorAbs(scale), least, XMVectorReplicate(1000.0f));
+        scale = XMVectorSelect(size, XMVectorNegate(size), XMVectorLess(scale, XMVectorZero()));
+        e.on = on;
+        XMStoreFloat3(&e.at, at);
+        if (surface.ground) e.at.y -= surface.ground->HeightAt(e.at.x, e.at.z);
+        XMStoreFloat4(&e.turn, XMQuaternionNormalize(turn));
+        XMStoreFloat3(&e.scale, scale);
+        return true;
     }
 
     const ScatterEdit* EditOf(const ScatterComponent& s, const ScatterThing& thing)
@@ -154,6 +176,17 @@ namespace DXEngine::ScatterEditing
             out.variant = static_cast<uint32_t>(std::min<size_t>(e->variant, item->variants.size() - 1));
             out.on = e->on;
             out.byHand = true;
+            return true;
+        }
+        if (ScatterPlanted::IsId(thing.id))                  // (as it is now: it may have been moved since that was drawn)
+        {
+            const ScatterPlant* plant = PlantOf(s, thing);
+            if (!plant || !SurfaceOf(scene, thing.surface, surface) || !surface.ground || surface.ground->HoleAt(plant->x, plant->z)) return false;
+            const XMFLOAT4X4 m = ScatterGenerator::PlantOf(*item, *plant, *surface.ground, surface.stretch);
+            XMStoreFloat4x4(&out.world, XMLoadFloat4x4(&m) * XMLoadFloat4x4(&surface.rigid));
+            out.variant = static_cast<uint32_t>(ScatterGenerator::VariantOf(*item, thing.id));
+            out.on = thing.surface;
+            out.byHand = false;
             return true;
         }
         Drawn d;
@@ -193,7 +226,7 @@ namespace DXEngine::ScatterEditing
                 const XMMATRIX rigid = XMLoadFloat4x4(&draw.world);
                 const XMMATRIX back = XMMatrixInverse(nullptr, rigid);
                 const XMVECTOR from = XMVector3TransformCoord(origin, back), along = XMVector3Normalize(XMVector3TransformNormal(direction, back));      // metric space: distances as in the world
-                const auto look = [&](const std::vector<std::shared_ptr<const ScatterTile>>& tiles, float largest, bool byHand)
+                const auto look = [&](const ScatterPatch::Tiles& tiles, bool byHand)
                 {
                     for (const std::shared_ptr<const ScatterTile>& tile : tiles)
                     {
@@ -202,7 +235,7 @@ namespace DXEngine::ScatterEditing
                         {
                             const FoliageModel* model = item.ModelOf(v, s.runtime.shapes.get());
                             if (!model || tile->matrices[v].empty()) continue;
-                            const float reach = model->radius * largest;
+                            const float reach = model->radius * tile->largest;
                             DirectX::BoundingBox box = tile->box;
                             box.Extents = { box.Extents.x + reach, box.Extents.y + reach, box.Extents.z + reach };
                             float enter = 0.0f;
@@ -256,8 +289,9 @@ namespace DXEngine::ScatterEditing
                         }
                     }
                 };
-                look(draw.patch->tiles, item.maxScale, false);
-                look(draw.patch->byHand, draw.patch->largest, true);
+                look(draw.patch->tiles, false);
+                look(draw.patch->planted, false);
+                look(draw.patch->byHand, true);
             }
         }
         if (!best.thing) best = {};                          // (nothing, or what was undone a moment ago and is still drawn)
@@ -286,6 +320,20 @@ namespace DXEngine::ScatterEditing
 
     bool Remove(Scene& scene, ScatterComponent& s, ScatterThing& thing)
     {
+        if (ScatterPlanted::IsId(thing.id))
+        {
+            Standing now;
+            if (!Find(scene, s, thing, now)) return false;
+            if (const ScatterEdit* e = std::as_const(s).edits.empty() ? nullptr : EditOf(s, thing)) s.edits.erase(s.edits.begin() + (e - s.edits.data()));
+            if (ScatterPlanted* p = s.PlantedOf(thing.item, thing.surface))
+                if (const ScatterPlant* plant = p->Find(static_cast<uint32_t>(thing.id)))
+                {
+                    const ScatterPlant one = *plant;
+                    p->Change(one.x, one.z, one.x, one.z, [&](ScatterPlant& o) { return o.number != one.number; });
+                }
+            std::erase_if(s.planted, [](const ScatterPlanted& p) { return p.Empty(); });
+            return true;
+        }
         ScatterEdit* e = Take(scene, s, thing);
         if (!e) return false;
         if (e->added) s.edits.erase(s.edits.begin() + (e - s.edits.data()));

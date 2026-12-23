@@ -130,6 +130,14 @@ namespace DXEngine
             return false;
         });
         if (masks.size() > kMaxMasks) masks.resize(kMaxMasks);
+        painted.clear();
+        std::erase_if(planted, [&](const ScatterPlanted& p)
+        {
+            const std::pair<uint32_t, Uuid> of{ p.item, p.surface };
+            if (p.Empty() || !p.surface || !ids.contains(p.item) || std::find(painted.begin(), painted.end(), of) != painted.end()) return true;
+            painted.push_back(of);
+            return false;
+        });
         std::unordered_set<uint32_t> numbers;
         for (const ScatterEdit& e : edits) nextEdit = std::max(nextEdit, e.number + 1);
         for (ScatterEdit& e : edits)
@@ -168,6 +176,12 @@ namespace DXEngine
         return copy;
     }
 
+    ScatterPlanted* ScatterComponent::PlantedOf(uint32_t item, Uuid surface, bool make)
+    {
+        for (ScatterPlanted& p : planted) if (p.item == item && p.surface == surface) return &p;
+        return make ? &planted.emplace_back(item, surface) : nullptr;
+    }
+
     bool ScatterComponent::Follows(uint32_t item, uint32_t other) const
     {
         std::vector<uint32_t> look{ item };
@@ -189,6 +203,7 @@ namespace DXEngine
         if (index >= items.size()) return;
         std::erase_if(masks, [id = items[index].id](const ScatterMask& m) { return m.item == id; });
         std::erase_if(edits, [id = items[index].id](const ScatterEdit& e) { return e.item == id; });
+        std::erase_if(planted, [id = items[index].id](const ScatterPlanted& p) { return p.item == id; });
         for (ScatterItem& i : items) for (ScatterRule& r : i.rules) std::erase(r.items, items[index].id);
         items.erase(items.begin() + static_cast<ptrdiff_t>(index));
     }
@@ -312,7 +327,7 @@ namespace DXEngine
                 {
                     in.items.push_back(item);
                     in.items.back().Sanitize();
-                    for (ScatterVariant& v : in.items.back().variants) v.loaded.reset();      // (not needed to place it: no GPU data on a worker)
+                    for (ScatterVariant& v : in.items.back().variants) { v.loaded.reset(); v.materials.clear(); }      // (not needed to place it: no GPU data on a worker)
                 }
             changed = !last || last->seed != in.seed || last->useArea != in.useArea || last->items.size() != in.items.size()
                 || (in.useArea && (std::memcmp(&last->toArea, &in.toArea, sizeof in.toArea) != 0 || std::memcmp(&last->area, &in.area, sizeof in.area) != 0));
@@ -333,6 +348,12 @@ namespace DXEngine
             else
             {
                 if (!s.masks.empty()) in.masks = std::make_shared<const std::vector<ScatterMask>>(s.masks);
+                changed = true;
+            }
+            if (last && (last->planted ? *last->planted == s.planted : s.planted.empty())) in.planted = last->planted;
+            else
+            {
+                if (!s.planted.empty()) in.planted = std::make_shared<const std::vector<ScatterPlanted>>(s.planted);       // (shares its tiles)
                 changed = true;
             }
             GatherObjects(scene, in);
@@ -368,7 +389,7 @@ namespace DXEngine
                 if (const TerrainComponent* t = e.TryGet<TerrainComponent>(); t && t->heightfield)
                 {
                     const Heightfield& ground = *t->heightfield;
-                    if (was && was->ground && was->ground->Version() == ground.Version() && was->ground->Columns() == ground.Columns()
+                    if (was && was->ground && was->ground->Version() == ground.Version() && was->ground->HoleVersion() == ground.HoleVersion() && was->ground->Columns() == ground.Columns()
                         && was->ground->Rows() == ground.Rows() && was->ground->Apron() == ground.Apron())
                         now.ground = was->ground;
                     else { now.ground = std::make_shared<const Heightfield>(ground); changed = true; }          // (shares its tiles)

@@ -78,7 +78,7 @@ namespace DXEngine
         std::function<TerrainBuild(const TerrainSettings&)> buildTerrain;
         // A model file (as the project stores paths) as an asset, imported when it is not yet; for scattering your own.
         std::function<std::shared_ptr<ModelAsset>(const std::string&)> loadModel;
-        // The bridge scene files use (names and finds assets), for a tool that writes an asset file of its own (a foliage asset). Empty until
+        // The bridge scene files use (names and finds assets), for a tool that writes an asset file of its own (a rock file, a Scatter preset). Empty until
         // the editor is running.
         std::function<std::unique_ptr<IAssetBridge>()> makeBridge;
 

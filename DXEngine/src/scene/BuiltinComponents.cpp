@@ -2,7 +2,7 @@
 // The engine's own components: each registered ONCE, with how it is saved, loaded and copied (see ComponentRegistry.h).
 //
 // The ORDER is the order of the keys in a scene file and the order components are loaded and copied in. Where one component
-// reads another while it is loaded, the one that is read comes first: the terrain (and its foliage) and the water before the
+// reads another while it is loaded, the one that is read comes first: the terrain and the water before the
 // mesh renderer that draws them, the renderer before the terrain's layers are matched to its material (Terrain's afterLoad).
 //
 // A new component: add it to Components.h (or its own header), register it at the end of RegisterBuiltinComponents with its
@@ -273,82 +273,6 @@ namespace DXEngine
             }
             TerrainLayers::Sanitize(layers);
             return layers;
-        }
-
-        // ---------------------------------------------------------------- foliage
-        // A terrain's foliage: { "types": [ ... ] }, one entry per type in its order (the plants name their type by that index). A type of the
-        // terrain's own is written in full (FoliageAsset::TypeToJson: name, shape, model, rule, materials); a type that IS a foliage asset only
-        // names the file: { "asset": "assets/foliage/pine.dxfoliage", "name": "Pine" }. The rocks and plants themselves are the terrain's data
-        // (its .terrain file).
-        Value FoliageToJson(ComponentSaveContext& ctx, const FoliageComponent& foliage)
-        {
-            Value types = Value::MakeArray();
-            for (const FoliageType& t : foliage.types)
-            {
-                if (t.asset.empty()) { types.Push(FoliageAsset::TypeToJson(ctx, t)); continue; }
-                Value o = Value::MakeObject();
-                o.Set("asset", t.asset).Set("name", t.name);      // (the name: what a stand-in is called when the file is gone)
-                types.Push(std::move(o));
-            }
-            Value o = Value::MakeObject();
-            o.Set("types", std::move(types));
-            return o;
-        }
-
-        std::vector<FoliageType> FoliageTypesFromJson(const Value& list, ComponentLoadContext& ctx)
-        {
-            std::vector<FoliageType> types;
-            for (size_t i = 0; i < list.Size(); ++i)
-            {
-                if (types.size() == FoliageTypes::kMaxTypes) { ctx.Warn(ctx.who + ": more foliage types than a terrain can have, the rest were dropped"); break; }
-                const Value& j = list.At(i);
-                types.push_back(j["asset"].IsString() ? FoliageAsset::Resolve(ctx, j["asset"].AsString(), j["name"].AsString())
-                                                      : FoliageAsset::TypeFromJson(ctx, j));
-            }
-            FoliageTypes::Sanitize(types);
-            return types;
-        }
-
-        // The older form, before foliage types were open: the four built-in kinds, and a list of { "kind": k, ... } for the ones whose rule
-        // (or model) somebody changed. They become the four built-in types, in the same order, so the rocks and plants keep their type.
-        std::vector<FoliageType> OlderFoliageTypes(const Value& list, ComponentLoadContext& ctx)
-        {
-            std::vector<FoliageType> types = FoliageTypes::Builtins();
-            for (size_t i = 0; i < list.Size(); ++i)
-            {
-                const Value& j = list.At(i);
-                const int kind = j["kind"].AsInt(-1);
-                if (kind < 0 || kind >= static_cast<int>(types.size()))
-                {
-                    ctx.Warn(ctx.who + ": a foliage rule names no kind, it was dropped");
-                    continue;
-                }
-                FoliageType& t = types[static_cast<size_t>(kind)];
-                FoliageAsset::ReadRule(j, t.rule);
-                t.model = j["model"].AsString();
-            }
-            return types;
-        }
-
-        // Each type's own model, loaded through the bridge (one that cannot be is drawn as its shape, and said so).
-        void LoadFoliageModels(FoliageComponent& foliage, ComponentLoadContext& ctx)
-        {
-            foliage.runtime.models.assign(foliage.types.size(), nullptr);
-            for (size_t i = 0; i < foliage.types.size(); ++i)
-            {
-                const std::string& path = foliage.types[i].model;
-                if (path.empty()) continue;
-                if (RockAsset::IsRockFile(path))                 // a rock made in Rock mode: one mesh for every terrain that scatters it
-                {
-                    std::string error;
-                    foliage.runtime.models[i] = RockAsset::ResolveFoliageModel(ctx, path, error);
-                    if (!foliage.runtime.models[i]) ctx.Warn(ctx.who + ": " + error + ", the built-in " + foliage.types[i].shape + " is used");
-                    continue;
-                }
-                if (const std::shared_ptr<ModelAsset> asset = ctx.bridge.ResolveModel(path))
-                    foliage.runtime.models[i] = FoliageModelFrom(*asset, foliage.types[i].shape);
-                if (!foliage.runtime.models[i]) ctx.Warn(ctx.who + ": the model '" + path + "' could not be scattered, the built-in one is used");
-            }
         }
 
         // ================================================================ one function per component and direction
@@ -723,29 +647,6 @@ namespace DXEngine
             if (look && !t->layers.empty()) TerrainLayers::SyncMaterial(t->layers, *look);
         }
 
-        // ---- foliage: on a terrain only; the rocks and plants came with the ground, the file holds the types
-        void SaveFoliage(ComponentSaveContext& ctx, Entity e, Value& o)
-        {
-            if (e.Has<TerrainComponent>()) o.Set("foliage", FoliageToJson(ctx, e.Get<FoliageComponent>()));
-        }
-
-        // A file from before types were open had the four built-in kinds on every terrain: one with plants, or with a kind's rule changed,
-        // gets them as types.
-        void LoadFoliage(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            const TerrainComponent* terrain = e.TryGet<TerrainComponent>();     // (loaded before: a terrain that could not be built has none)
-            if (!terrain) return;
-            const bool plants = terrain->foliage && !terrain->foliage->Empty();
-            std::optional<FoliageComponent> foliage;
-            if (j["foliage"].IsObject())
-                foliage.emplace().types = FoliageTypesFromJson(j["foliage"]["types"], ctx);
-            else if (plants || j["terrain"]["foliage"].Size() > 0)
-                foliage.emplace().types = OlderFoliageTypes(j["terrain"]["foliage"], ctx);
-            if (!foliage) return;
-            LoadFoliageModels(*foliage, ctx);
-            e.Add<FoliageComponent>(std::move(*foliage));
-        }
-
         // ---- water: its look; the shape is one of River / Lake / Sea, the mesh and materials are built from them and the ground
         void SaveWater(ComponentSaveContext&, Entity e, Value& o)
         {
@@ -903,17 +804,16 @@ namespace DXEngine
             e.Add<MeshRendererComponent>(std::move(r));
         }
 
-        // A duplicated terrain's foliage types get overrides of their own, as a mesh renderer's materials do (CopyMeshRenderer).
-        void CopyFoliage(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            FoliageComponent foliage = fromScene.Registry().get<FoliageComponent>(from);
-            for (FoliageType& type : foliage.types)
-                if (type.asset.empty()) type.materials = OwnOverrides(std::move(type.materials));    // a linked type shares its asset's
-            toScene.Registry().emplace_or_replace<FoliageComponent>(to, std::move(foliage));
-        }
-
         // ---- scatter: its settings; what it places is worked out from them
-        void SaveScatter(ComponentSaveContext&, Entity e, Value& o) { o.Set("scatter", ScatterJson::ToJson(e.Get<ScatterComponent>())); }
+        void SaveScatter(ComponentSaveContext& ctx, Entity e, Value& o) { o.Set("scatter", ScatterJson::ToJson(ctx, e.Get<ScatterComponent>())); }
+
+        // A copy's items get material overrides of their own, as a mesh renderer's do (CopyMeshRenderer).
+        void CopyScatter(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            ScatterComponent scatter = fromScene.Registry().get<ScatterComponent>(from);
+            for (ScatterItem& item : scatter.items) for (ScatterVariant& v : item.variants) v.materials = OwnOverrides(std::move(v.materials));
+            toScene.Registry().emplace_or_replace<ScatterComponent>(to, std::move(scatter));
+        }
 
         void LoadScatter(ComponentLoadContext& ctx, Entity e, const Value& j)
         {
@@ -1020,9 +920,6 @@ namespace DXEngine
         t = &registry.Register<TerrainComponent>("Terrain", "terrain");
         t->save = SaveTerrain; t->load = LoadTerrain; t->afterLoad = AfterLoadTerrain;
 
-        t = &registry.Register<FoliageComponent>("Foliage", "foliage");
-        t->save = SaveFoliage; t->load = LoadFoliage; t->copy = CopyFoliage;
-
         t = &registry.Register<WaterComponent>("Water", "water");
         t->save = SaveWater; t->load = LoadWater;
 
@@ -1039,7 +936,7 @@ namespace DXEngine
         t->save = SaveRock; t->load = LoadRock;
 
         t = &registry.Register<ScatterComponent>("Scatter", "scatter");
-        t->save = SaveScatter; t->load = LoadScatter; t->share = ShareKeepingRuntime<ScatterComponent>;
+        t->save = SaveScatter; t->load = LoadScatter; t->copy = CopyScatter; t->share = ShareKeepingRuntime<ScatterComponent>;
 
         t = &registry.Register<MeshRendererComponent>("Mesh renderer", "meshRenderer");
         t->save = SaveMeshRenderer; t->load = LoadMeshRenderer; t->copy = CopyMeshRenderer; t->share = ShareMeshRenderer;

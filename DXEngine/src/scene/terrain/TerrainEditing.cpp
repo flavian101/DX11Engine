@@ -4,7 +4,7 @@
 #include "scene/terrain/TerrainStitch.h"
 #include "scene/TransformSystem.h"
 #include "scene/Components.h"
-#include "scene/foliage/FoliageModels.h"
+#include "scene/scatter/ScatterSurfaces.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBlend.h"
 #include "scene/terrain/TerrainBuilder.h"
@@ -87,21 +87,6 @@ namespace DXEngine::TerrainEditing
         return true;
     }
 
-    void MarkReshaped(TerrainComponent& terrain, const SampleRect& changed)
-    {
-        if (!terrain.heightfield || changed.empty()) return;
-        const Heightfield& ground = *terrain.heightfield;
-        const SampleRect grown = changed.Grown(1, ground.Columns(), ground.Rows());
-        DirectX::XMFLOAT4 area{ ground.SampleX(grown.column0), ground.SampleZ(grown.row0), ground.SampleX(grown.column1), ground.SampleZ(grown.row1) };
-        if (terrain.reshaped.size() >= 64)                 // nobody looked for a while: one rectangle round all of it
-        {
-            for (const DirectX::XMFLOAT4& r : terrain.reshaped)
-                area = { std::min(area.x, r.x), std::min(area.y, r.y), std::max(area.z, r.z), std::max(area.w, r.w) };
-            terrain.reshaped.clear();
-        }
-        terrain.reshaped.push_back(area);
-    }
-
     TerrainSettings FlatSettings(uint32_t columns, uint32_t rows, float spacing)
     {
         TerrainSettings s;
@@ -157,7 +142,6 @@ namespace DXEngine::TerrainEditing
         if (!m_Terrain || !m_Stroke) return false;
         const SampleRect rect = m_Stroke->Move(*m_Terrain->heightfield, x, z, dt);
         if (rect.empty()) return false;
-        MarkReshaped(*m_Terrain, rect);
         if (m_FollowRules) PaintFollows(rect);
         m_Changed = true;
         return true;
@@ -166,7 +150,6 @@ namespace DXEngine::TerrainEditing
     void Stroke::Reshaped(const SampleRect& rect)
     {
         if (!m_Terrain || rect.empty()) return;
-        MarkReshaped(*m_Terrain, rect);
         if (m_FollowRules) PaintFollows(rect);
         m_Changed = true;
     }
@@ -320,8 +303,8 @@ namespace DXEngine::TerrainEditing
         if (!MakeSculptable(scene, entity)) return false;
 
         std::vector<TerrainLayer> layers(kept);
-        for (size_t j = 0; j < kept; ++j) layers[j] = std::move(terrain->layers[oldOf[j]]);
-        terrain->layers = std::move(layers);
+        for (size_t j = 0; j < kept; ++j) layers[j] = terrain->layers[oldOf[j]];
+        const std::vector<TerrainLayer> was = std::exchange(terrain->layers, std::move(layers));
         terrain->biome.clear();                             // the layers no longer stand where the preset put them
 
         // the paint: each weight goes with its layer; a sample left with none is the (new) first layer. Unpainted ground is all layer 0,
@@ -348,11 +331,7 @@ namespace DXEngine::TerrainEditing
             TerrainSplatGpu::Upload(*terrain->splat, device, terrain->splatTextures);
         }
 
-        // foliage kept to a layer keeps to it where it went; to a layer taken away, to none
-        if (FoliageComponent* foliage = entity.TryGet<FoliageComponent>())
-            for (FoliageType& type : foliage->types)
-                if (type.rule.layer >= 0)
-                    type.rule.layer = type.rule.layer < static_cast<int32_t>(count) ? newIndex[type.rule.layer] : -1;
+        ScatterSurfaces::LayersMoved(scene, entity, was, newIndex);     // what is scattered on one of them keeps to it
 
         SyncLayers(scene, entity, device);
         TerrainSettings& s = terrain->settings;
@@ -404,125 +383,15 @@ namespace DXEngine::TerrainEditing
         }
     }
 
-    namespace
-    {
-        // The terrain's foliage becomes 'map', as a new revision of its data (one undo step).
-        void KeepFoliage(TerrainComponent& terrain, std::shared_ptr<FoliageMap> map)
-        {
-            terrain.foliage = std::move(map);
-            TerrainSettings& s = terrain.settings;
-            TerrainDataStore& store = TerrainDataStore::Instance();
-            s.revision = store.NextRevision(s.dataId);
-            store.Put(s.dataId, s.revision, *terrain.heightfield, terrain.splat.get(), terrain.foliage.get(), terrain.mix.get());
-        }
-    }
-
-    bool UseFoliage(Entity entity)
-    {
-        if (!entity.IsValid() || !entity.Has<TerrainComponent>() || entity.Has<FoliageComponent>()) return false;
-        FoliageComponent foliage;
-        foliage.types = FoliageTypes::Builtins();
-        entity.Add<FoliageComponent>(std::move(foliage));
-        return true;
-    }
-
-    int AddFoliageType(Entity entity, const FoliageType& type)
-    {
-        if (!entity.IsValid() || !entity.Has<TerrainComponent>()) return -1;
-        UseFoliage(entity);
-        FoliageComponent& foliage = entity.Get<FoliageComponent>();
-        if (foliage.types.size() >= FoliageTypes::kMaxTypes) return -1;
-        FoliageType added = type;
-        if (added.name.empty()) added.name = FoliageTypes::Builtin(added.shape).name;
-        const auto taken = [&](const std::string& name) { return std::any_of(foliage.types.begin(), foliage.types.end(), [&](const FoliageType& t) { return t.name == name; }); };
-        const std::string base = added.name;
-        for (int n = 2; taken(added.name); ++n)              // two of one name are told apart: "Fern 2"
-            added.name = base + " " + std::to_string(n);
-        foliage.types.push_back(std::move(added));
-        foliage.runtime.models.resize(foliage.types.size());     // drawn as its shape until it is given a model
-        FoliageTypes::Sanitize(foliage.types);
-        return static_cast<int>(foliage.types.size()) - 1;
-    }
-
-    bool RemoveFoliageType(Entity entity, uint32_t index)
-    {
-        FoliageComponent* foliage = entity.IsValid() ? entity.TryGet<FoliageComponent>() : nullptr;
-        TerrainComponent* terrain = foliage ? entity.TryGet<TerrainComponent>() : nullptr;
-        if (!terrain || index >= foliage->types.size()) return false;
-        foliage->types.erase(foliage->types.begin() + index);
-        if (index < foliage->runtime.models.size()) foliage->runtime.models.erase(foliage->runtime.models.begin() + index);
-        if (terrain->foliage && terrain->heightfield)
-        {
-            const uint16_t type = static_cast<uint16_t>(index);
-            auto map = std::make_shared<FoliageMap>(*terrain->foliage);     // a duplicate may share the map
-            map->RemoveType(type);
-            if (!map->SameAs(*terrain->foliage)) KeepFoliage(*terrain, std::move(map));
-        }
-        return true;
-    }
-
-    bool ClearFoliage(Entity entity, uint32_t index)
-    {
-        TerrainComponent* terrain = entity.IsValid() ? entity.TryGet<TerrainComponent>() : nullptr;
-        const uint16_t type = static_cast<uint16_t>(index);
-        if (!terrain || !terrain->heightfield || !terrain->foliage || index > 0xFFFF || terrain->foliage->Count(type) == 0) return false;
-        auto map = std::make_shared<FoliageMap>(*terrain->foliage);     // a duplicate may share the map
-        map->EraseType(type);
-        KeepFoliage(*terrain, std::move(map));
-        return true;
-    }
-
     void Publish(Scene& scene, Entity entity, const SampleRect& changed, const std::shared_ptr<RHI::IGraphicsDevice>& device)
     {
         TerrainComponent& terrain = entity.Get<TerrainComponent>();
         TerrainSettings& s = terrain.settings;
-        MarkReshaped(terrain, changed);
         TerrainDataStore& store = TerrainDataStore::Instance();
         s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain.heightfield, terrain.splat.get(), terrain.foliage.get(), terrain.mix.get());
         if (TerrainLayers::AnyRule(terrain.layers) && PaintFollowsRules(terrain))
             ApplyRules(scene, entity, device, true);
-    }
-
-    bool SetFoliageModel(Entity entity, uint32_t index, const std::string& path, const ModelAsset* asset)
-    {
-        FoliageComponent* foliage = entity.IsValid() ? entity.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage || index >= foliage->types.size()) return false;
-        std::shared_ptr<const FoliageModel> model;
-        if (!path.empty())
-        {
-            if (asset) model = FoliageModelFrom(*asset, foliage->types[index].shape);
-            if (!model) return false;
-        }
-        return SetFoliageModel(entity, index, path, std::move(model));
-    }
-
-    bool SetFoliageModel(Entity entity, uint32_t index, const std::string& path, std::shared_ptr<const FoliageModel> model)
-    {
-        FoliageComponent* foliage = entity.IsValid() ? entity.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage || index >= foliage->types.size() || path.empty() != !model) return false;
-        foliage->types[index].model = path;
-        foliage->types[index].materials.clear();                // they were the old model's
-        foliage->runtime.models.resize(foliage->types.size());
-        foliage->runtime.models[index] = std::move(model);
-        return true;
-    }
-
-    size_t ReplaceFoliageModel(Scene& scene, const std::string& path, const std::shared_ptr<const FoliageModel>& model)
-    {
-        if (path.empty() || !model) return 0;
-        size_t changed = 0;
-        for (auto [id, foliage] : scene.Registry().view<FoliageComponent>().each())
-        {
-            foliage.runtime.models.resize(foliage.types.size());
-            for (size_t i = 0; i < foliage.types.size(); ++i)
-                if (foliage.types[i].model == path)
-                {
-                    foliage.runtime.models[i] = model;   // (the type's own materials stay: the file's rock keeps its one slot)
-                    ++changed;
-                }
-        }
-        return changed;
     }
 
     bool ApplyBiome(Scene& scene, Entity entity, const TerrainBiome& biome, bool replaceHandPaint,
@@ -715,7 +584,6 @@ namespace DXEngine::TerrainEditing
         m_LastZ = z;
 
         if (changed.empty()) return false;
-        MarkReshaped(*m_Terrain, changed);
         m_Changed = true;
         return true;
     }
@@ -775,248 +643,6 @@ namespace DXEngine::TerrainEditing
         m_Terrain = nullptr;
         m_Changed = false;
         return true;
-    }
-
-    namespace
-    {
-        // Whether a place of the terrain's space lies under one of the scene's water planes (as they are now): null when none does.
-        std::function<bool(float, float, float)> UnderWater(Scene& scene, Entity terrain)
-        {
-            using namespace DirectX;
-            TransformSystem::Update(scene);
-            const XMFLOAT4X4 ground = terrain.Get<TransformComponent>().world;
-            const Heightfield& field = *terrain.Get<TerrainComponent>().heightfield;
-            WaterSheets::Area area{ FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX };
-            for (int corner = 0; corner < 4; ++corner)
-            {
-                XMFLOAT3 p;
-                XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet((corner & 1 ? 0.5f : -0.5f) * field.Width(), 0.0f, (corner & 2 ? 0.5f : -0.5f) * field.Depth(), 1.0f),
-                                                          XMLoadFloat4x4(&ground)));
-                area = { std::min(area.x0, p.x), std::min(area.z0, p.z), std::max(area.x1, p.x), std::max(area.z1, p.z) };
-            }
-            std::shared_ptr<const WaterSheets> water = WaterSheets::Over(scene, area);
-            if (!water) return nullptr;
-            return [water = std::move(water), ground](float x, float y, float z)
-            {
-                XMFLOAT3 p;
-                XMStoreFloat3(&p, XMVector3TransformCoord(XMVectorSet(x, y, z, 1.0f), XMLoadFloat4x4(&ground)));
-                return water->Under(p.x, p.y, p.z);
-            };
-        }
-    }
-
-    ScatterStroke::ScatterStroke(Scene& scene, Entity terrain, uint16_t type, const TerrainBrush& brush, bool erase,
-                                 const std::shared_ptr<RHI::IGraphicsDevice>& device)
-        : ScatterStroke(scene, terrain, std::vector<uint16_t>{ type }, brush, erase, device)
-    {
-    }
-
-    ScatterStroke::ScatterStroke(Scene& scene, Entity terrain, const std::vector<uint16_t>& types, const TerrainBrush& brush, bool erase,
-                                 const std::shared_ptr<RHI::IGraphicsDevice>& device)
-    {
-        (void)device;
-        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage) return;
-        std::vector<std::pair<uint16_t, FoliageRule>> chosen;           // each type once, and only those the terrain has
-        for (const uint16_t type : types)
-            if (type < foliage->types.size() && std::none_of(chosen.begin(), chosen.end(), [&](const auto& c) { return c.first == type; }))
-                chosen.emplace_back(type, foliage->types[type].rule);
-        if (chosen.empty() || !MakeSculptable(scene, terrain)) return;
-        m_Terrain = terrain.TryGet<TerrainComponent>();
-        // its own map (a duplicate shares the original's until now; the tiles stay shared until one is written to)
-        m_Terrain->foliage = m_Terrain->foliage ? std::make_shared<FoliageMap>(*m_Terrain->foliage) : std::make_shared<FoliageMap>();
-        const TerrainSettings& s = m_Terrain->settings;
-        std::function<bool(float, float, float)> water;
-        for (const auto& [type, rule] : chosen)
-        {
-            const uint32_t seed = static_cast<uint32_t>(s.dataId) ^ (s.revision * 2654435761u) ^ (type * 40503u);   // a new one for every stroke
-            auto stroke = std::make_unique<FoliageStroke>(type, rule, brush, erase, seed);
-            stroke->SetPaint(m_Terrain->splat.get());
-            if (!rule.underWater)                                   // plants do not grow in a lake
-            {
-                if (!water) water = UnderWater(scene, terrain);
-                stroke->Avoid(water);
-            }
-            m_Strokes.push_back(std::move(stroke));
-        }
-    }
-
-    size_t FillFoliage(Scene& scene, Entity terrain, uint32_t index, uint32_t seed)
-    {
-        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage || index >= foliage->types.size() || !MakeSculptable(scene, terrain)) return 0;
-        const FoliageRule rule = foliage->types[index].rule;
-        TerrainComponent& t = terrain.Get<TerrainComponent>();
-        auto map = t.foliage ? std::make_shared<FoliageMap>(*t.foliage) : std::make_shared<FoliageMap>();
-        FoliageFill::Options options;
-        options.seed = seed ^ (static_cast<uint32_t>(t.settings.dataId) * 2654435761u) ^ index;
-        options.paint = t.splat.get();
-        if (!rule.underWater) options.avoid = UnderWater(scene, terrain);
-        const size_t added = FoliageFill::Fill(*map, *t.heightfield, static_cast<uint16_t>(index), rule, options);
-        if (added > 0) KeepFoliage(t, std::move(map));
-        return added;
-    }
-
-    ScatterStroke::~ScatterStroke() = default;
-
-    bool ScatterStroke::Move(float x, float z, float dt)
-    {
-        if (!m_Terrain || m_Strokes.empty()) return false;
-        bool any = false;
-        for (const auto& stroke : m_Strokes) any |= stroke->Move(*m_Terrain->foliage, *m_Terrain->heightfield, x, z, dt);
-        if (!any) return false;
-        m_Changed = true;
-        return true;
-    }
-
-    bool ScatterStroke::Finish()
-    {
-        if (!m_Terrain || !m_Changed) { m_Terrain = nullptr; return false; }
-        TerrainSettings& s = m_Terrain->settings;
-        TerrainDataStore& store = TerrainDataStore::Instance();
-        s.revision = store.NextRevision(s.dataId);
-        store.Put(s.dataId, s.revision, *m_Terrain->heightfield, m_Terrain->splat.get(), m_Terrain->foliage.get(), m_Terrain->mix.get());
-        m_Terrain = nullptr;
-        m_Changed = false;
-        return true;
-    }
-
-    // ---------------------------------------------------------------- hand edits of what stands there (FoliageEdit)
-    FoliageChange::FoliageChange(Scene& scene, Entity terrain)
-    {
-        if (!terrain.IsValid() || !terrain.Has<TerrainComponent>() || !MakeSculptable(scene, terrain)) return;
-        m_Terrain = terrain.TryGet<TerrainComponent>();
-        m_Before = m_Terrain->foliage;
-        m_Terrain->foliage = m_Before ? std::make_shared<FoliageMap>(*m_Before) : std::make_shared<FoliageMap>();
-    }
-
-    bool FoliageChange::Finish()
-    {
-        if (!m_Terrain) return false;
-        TerrainComponent& t = *m_Terrain;
-        m_Terrain = nullptr;
-        const bool same = m_Before ? t.foliage->SameAs(*m_Before) : t.foliage->Empty();
-        if (same) { t.foliage = std::move(m_Before); return false; }        // nothing done: no revision, the map shared as it was
-        m_Before.reset();
-        TerrainSettings& s = t.settings;
-        TerrainDataStore& store = TerrainDataStore::Instance();
-        s.revision = store.NextRevision(s.dataId);
-        store.Put(s.dataId, s.revision, *t.heightfield, t.splat.get(), t.foliage.get(), t.mix.get());
-        return true;
-    }
-
-    std::vector<FoliageInstance> EditFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
-                                             const std::function<bool(size_t, FoliageInstance&)>& edit, bool* changed)
-    {
-        if (changed) *changed = false;
-        if (which.empty() || !terrain.IsValid() || !terrain.Has<TerrainComponent>() || !terrain.Get<TerrainComponent>().foliage) return {};
-        FoliageChange change(scene, terrain);
-        if (!change.valid()) return {};
-        std::vector<FoliageInstance> kept = change.Map().Change(which, edit);
-        const bool did = change.Finish();
-        if (changed) *changed = did;
-        return kept;
-    }
-
-    bool PlaceFoliage(Scene& scene, Entity terrain, uint16_t type, float x, float z, uint32_t seed, FoliageInstance* placed)
-    {
-        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        const TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
-        if (!foliage || !t || !t->heightfield || type >= foliage->types.size()) return false;
-        const Heightfield& ground = *t->heightfield;
-        if (std::fabs(x) > ground.Width() * 0.5f || std::fabs(z) > ground.Depth() * 0.5f || ground.HoleAt(x, z)) return false;
-        const FoliageRule& rule = foliage->types[type].rule;
-        if (t->foliage && t->foliage->HasNear(x, z, type, rule.spacing * 0.1f)) return false;
-
-        FoliageInstance one{ x, z, 0.0f, 1.0f, type };
-        one.yaw = FoliageEdit::Roll(one, seed, 2) * 6.2831853f;
-        one.scale = rule.minScale + (rule.maxScale - rule.minScale) * FoliageEdit::Roll(one, seed, 1);
-        FoliageChange change(scene, terrain);
-        if (!change.valid() || !change.Map().Add(one)) return false;
-        change.Finish();
-        if (placed) *placed = one;
-        return true;
-    }
-
-    std::vector<FoliageInstance> ReapplyFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which,
-                                                const FoliageEdit::Reapply& what, uint32_t seed, bool* changed)
-    {
-        if (changed) *changed = false;
-        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        const TerrainComponent* t = terrain.IsValid() ? terrain.TryGet<TerrainComponent>() : nullptr;
-        if (!foliage || !t || !t->heightfield) return {};
-        const std::vector<FoliageType> types = foliage->types;
-        std::function<bool(float, float, float)> water;
-        if (what.ground && std::any_of(types.begin(), types.end(), [](const FoliageType& f) { return !f.rule.underWater; }))
-            water = UnderWater(scene, terrain);
-        return EditFoliage(scene, terrain, which, [&](size_t, FoliageInstance& i)
-        {
-            if (i.type >= types.size()) return true;
-            const TerrainComponent& now = terrain.Get<TerrainComponent>();
-            return FoliageEdit::ReapplyOne(i, types[i.type].rule, what, *now.heightfield, now.splat.get(), water, seed);
-        }, changed);
-    }
-
-    std::vector<FoliageInstance> ReplaceFoliage(Scene& scene, Entity terrain, const std::vector<FoliageInstance>& which, uint16_t to,
-                                                uint32_t seed, bool* changed)
-    {
-        if (changed) *changed = false;
-        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage || to >= foliage->types.size()) return {};
-        const FoliageRule rule = foliage->types[to].rule;
-        return EditFoliage(scene, terrain, which, [&](size_t, FoliageInstance& i)
-        {
-            if (i.type != to) FoliageEdit::ReplaceOne(i, to, rule, seed);
-            return true;
-        }, changed);
-    }
-
-    FoliageToolStroke::FoliageToolStroke(Scene& scene, Entity terrain, const Settings& settings, const TerrainBrush& brush)
-        : m_Settings(settings), m_Radius(brush.radius)
-    {
-        const FoliageComponent* foliage = terrain.IsValid() ? terrain.TryGet<FoliageComponent>() : nullptr;
-        if (!foliage) return;
-        std::erase_if(m_Settings.types, [&](uint16_t t) { return t >= foliage->types.size() || (m_Settings.replace && t == m_Settings.to); });
-        if (m_Settings.types.empty() || (m_Settings.replace && m_Settings.to >= foliage->types.size())) return;
-        for (const FoliageType& t : foliage->types) m_Rules.push_back(t.rule);
-        if (!m_Settings.replace && m_Settings.reapply.ground
-            && std::any_of(m_Rules.begin(), m_Rules.end(), [](const FoliageRule& r) { return !r.underWater; }))
-            m_Water = UnderWater(scene, terrain);
-        m_Change = std::make_unique<FoliageChange>(scene, terrain);
-        if (!m_Change->valid()) m_Change.reset();
-    }
-
-    FoliageToolStroke::~FoliageToolStroke() = default;
-
-    bool FoliageToolStroke::Move(float x, float z, float dt)
-    {
-        (void)dt;
-        if (!valid()) return false;
-        std::vector<FoliageInstance> under = FoliageEdit::Within(m_Change->Map(), x, z, m_Radius, m_Settings.types);
-        std::erase_if(under, [&](const FoliageInstance& i) { return m_Done.count(i) > 0; });
-        if (under.empty()) return false;
-        const TerrainComponent& t = m_Change->Terrain();
-        bool any = false;
-        const std::vector<FoliageInstance> after = m_Change->Map().Change(under, [&](size_t k, FoliageInstance& i)
-        {
-            const bool keep = m_Settings.replace
-                ? (FoliageEdit::ReplaceOne(i, m_Settings.to, m_Rules[m_Settings.to], m_Settings.seed), true)
-                : FoliageEdit::ReapplyOne(i, m_Rules[i.type], m_Settings.reapply, *t.heightfield, t.splat.get(), m_Water, m_Settings.seed);
-            any |= !keep || !(i == under[k]);
-            return keep;
-        });
-        for (const FoliageInstance& i : after) m_Done.insert(i);
-        m_Changed |= any;
-        return any;
-    }
-
-    bool FoliageToolStroke::Finish()
-    {
-        if (!m_Change) return false;
-        const bool did = m_Change->Finish();
-        m_Change.reset();
-        m_Changed = false;
-        return did;
     }
 
     // ---------------------------------------------------------------- biome blending (TerrainBlend)
@@ -1370,13 +996,6 @@ namespace DXEngine::TerrainEditing
             const bool converted = UseLayers(scene, terrain, device);
             if (materialChanged) *materialChanged = converted;
             stroke = std::make_unique<PaintStroke>(scene, terrain, action.layer, brush, device);
-            break;
-        }
-        case BrushAction::Kind::Foliage:
-        {
-            const bool added = UseFoliage(terrain);         // the built-in four, the first time
-            if (materialChanged) *materialChanged = added;
-            stroke = std::make_unique<ScatterStroke>(scene, terrain, action.foliage, brush, action.erase, device);
             break;
         }
         case BrushAction::Kind::Hole:

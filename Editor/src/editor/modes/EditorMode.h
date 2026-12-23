@@ -11,10 +11,10 @@ namespace DXEngine
     // ==================================================================
     // Editor modes: what the viewport's left button does, which keys mean what, and which tools the "Tools" window shows. One mode is
     // active at a time (EditorModes, in EditorContext): Select (pick, box, gizmo), Landscape (sculpt, paint, holes on the selected
-    // terrain), Foliage (rocks and plants on it), Water (rivers, lakes, seas), Rock (a rock's shape, sculpting and colours) and Scatter (a
-    // brush for the selected Scatter). The mode bar over the viewport and Shift+1 .. Shift+6 switch them, Esc goes back to Select.
+    // terrain), Water (rivers, lakes, seas), Rock (a rock's shape, sculpting and colours) and Scatter (a
+    // brush for the selected Scatter). The mode bar over the viewport and Shift+1 .. Shift+5 switch them, Esc goes back to Select.
     // ==================================================================
-    enum class EditorModeId : uint8_t { Select, Landscape, Foliage, Water, Rock, Scatter };
+    enum class EditorModeId : uint8_t { Select, Landscape, Scatter, Water, Rock };
 
     // Where the viewport's picture is this frame, and what the mouse is over: what a mode needs to turn the mouse into the world.
     struct ViewportInput

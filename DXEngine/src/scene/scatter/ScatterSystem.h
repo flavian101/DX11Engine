@@ -18,7 +18,7 @@ namespace DXEngine
 
     namespace ScatterSystem
     {
-        // 'shapes': the built-in models, made from 'device' the first time one is needed and kept by the caller (as FoliageSystem).
+        // 'shapes': the built-in models, made from 'device' the first time one is needed and kept by the caller (WorldSystems).
         void Update(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         // Updates until everything stands as its settings say, waiting for the work (tests; a picture that must be complete).
         void Finish(Scene& scene, std::shared_ptr<const FoliageModels>& shapes, const std::shared_ptr<RHI::IGraphicsDevice>& device);

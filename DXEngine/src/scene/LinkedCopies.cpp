@@ -14,7 +14,7 @@ namespace DXEngine
             // what is one of a kind where it is, or is built from where it is: never linked
             bool Unlinkable(Entity e)
             {
-                return e.Has<TerrainComponent>() || e.Has<FoliageComponent>() || e.Has<WaterComponent>() || e.Has<RiverComponent>()
+                return e.Has<TerrainComponent>() || e.Has<WaterComponent>() || e.Has<RiverComponent>()
                     || e.Has<LakeComponent>() || e.Has<SeaComponent>() || e.Has<SkyboxComponent>();
             }
 

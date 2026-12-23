@@ -42,6 +42,8 @@ namespace DXEngine
         // Terrain materials derived from a terrain's layers (TerrainLayers::SyncMaterial): their layer colours, tile sizes and
         // layer images are in the terrain's "layers", so they are not written a second time.
         std::unordered_set<const Material*> fromLayers;
+        // The text is an undo step or the like (SceneSerializer::SaveOptions::snapshot): big data the program still has may be named only.
+        bool snapshot = false;
 
         ComponentSaveContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
 
@@ -65,7 +67,7 @@ namespace DXEngine
         std::vector<std::string>& warnings;
         std::string who;                                              // the entity being read, for warnings
         std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
-        // Asset files already read in this load (a foliage asset ...), by stored name: everything that names one shares what it made.
+        // Asset files already read in this load (a rock file ...), by stored name: everything that names one shares what it made.
         std::unordered_map<std::string, std::shared_ptr<const void>> assets;
         // An undo step or the end of a play session is loading (SceneSerializer::LoadOptions::snapshot): an entity's own copy of a linked
         // asset is what it was, and the file is not read for it.
@@ -176,7 +178,7 @@ namespace DXEngine
         // A float member with its file key and its range: each number written once, for saving and loading.
         template<class T> struct NumberField { const char* key; float T::* field; float lowest, highest; };
 
-        // ---- material lists: one material choice per slot (a mesh's submeshes, a foliage model's materials). Null = the asset's own; a
+        // ---- material lists: one material choice per slot (a mesh's submeshes, a scattered model's materials). Null = the asset's own; a
         // material the bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the file's own) by its index
         // in the file's material table ({ "material": i }, see SceneSerializer::MaterialTableToJson). Shared by every component and asset file.
         Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list);

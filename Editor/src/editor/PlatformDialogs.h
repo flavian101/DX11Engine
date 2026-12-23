@@ -37,7 +37,6 @@ namespace DXEngine::PlatformDialogs
 
     // The same for a foliage asset (*.dxfoliage, FoliageAsset).
     std::string OpenFoliageFile();
-    std::string SaveFoliageFile(const std::string& suggested);
     // A rock file (*.dxrock, RockAsset): one made in Rock mode.
     std::string OpenRockFile();
     // A scatter preset (*.dxscatter, ScatterPreset).

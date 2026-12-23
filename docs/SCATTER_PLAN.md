@@ -1,16 +1,16 @@
 # Scatter system: the plan
 
-Status: phases 1 to 4 are built (`scene/scatter/`, `ScatterInspector.cpp`, `ScatterHand.cpp`, `ScatterPresets.cpp`, `modes/ScatterMode.cpp`, tests
-in `scatter_tests`, `editor_ui_tests` and `selection_outline_tests`). Phase 5 is not.
+Status: all five phases are built (`scene/scatter/`, `ScatterInspector.cpp`, `ScatterHand.cpp`, `ScatterPresets.cpp`, `modes/ScatterMode.cpp`,
+`modes/ScatterSelectTool.cpp`; tests in `scatter_*_tests`, `older_foliage_tests`, `editor_ui_tests` and `selection_outline_tests`).
 
 ## What it is for
 
 Put many things on any surface by rules, then edit any one of them by hand without losing the edit when the rules change.
 One system that grows, in place of a new tool per kind of thing.
 
-## Where we start from
+## Where we started from
 
-Foliage (`scene/foliage/`) already gives us instanced drawing by tile, level of detail, shadows, rules, a brush and tools for single plants.
+Foliage (`scene/foliage/`) already gave us instanced drawing by tile, level of detail, shadows, rules, a brush and tools for single plants.
 What stops it from being the scatter system:
 
 | Today | Why it is in the way |
@@ -79,6 +79,8 @@ Each one is usable by itself and is one commit, with tests.
    scene as an item.
 5. **Foliage moves in.** Foliage becomes a Scatter on a terrain: old scenes are converted when loaded, every plant where it was, and Foliage
    mode is replaced by Scatter mode. Until this phase foliage keeps working untouched.
+   *As built:* the plants of an old scene are kept one by one as *planted* things (`ScatterPlanted`), which the rules neither place nor take
+   away; what Foliage mode could do to many plants at once (select, move, reapply, replace) is in Scatter mode, for everything scattered.
 
 ## Risks, and how each is handled
 

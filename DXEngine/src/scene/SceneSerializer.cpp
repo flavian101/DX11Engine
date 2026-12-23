@@ -3,6 +3,7 @@
 #include "ComponentRegistry.h"
 #include "ComponentSerialization.h"
 #include "Scene.h"
+#include "scene/scatter/ScatterFromFoliage.h"
 #include "serialization/Json.h"
 #include "core/LoadProgress.h"
 #include "renderer/Core/ColorTemperature.h"
@@ -608,10 +609,11 @@ namespace DXEngine
             }
         }
 
-        SaveResult Save(Scene& scene, IAssetBridge& bridge)
+        SaveResult Save(Scene& scene, IAssetBridge& bridge, const SaveOptions& options)
         {
             SaveResult result;
             SaveContext ctx(bridge, result.warnings);
+            ctx.snapshot = options.snapshot;
 
             // The roots in their order (the hierarchy's), each followed by its subtree. Loading creates entities in file order and
             // a new entity goes last, so a saved-then-loaded scene has the same order and saves the same text again.
@@ -680,6 +682,14 @@ namespace DXEngine
                 if (i % 64 == 0) LoadProgress::Report("loading the scene", i, entities.Size());
                 if (created[i].IsValid())
                     ApplyEntity(fresh, created[i], entities.At(i), byId, ctx);
+            }
+
+            if (version < 2)
+            {
+                std::vector<std::pair<Entity, const Value*>> terrains;
+                for (size_t i = 0; i < created.size(); ++i)
+                    if (created[i].IsValid() && created[i].Has<TerrainComponent>()) terrains.push_back({ created[i], &entities.At(i) });
+                ScatterFromFoliage::Convert(ctx, fresh, root["materials"], terrains);
             }
 
             // a file without an environment has the default one: loading a scene replaces the whole picture, not just the entities

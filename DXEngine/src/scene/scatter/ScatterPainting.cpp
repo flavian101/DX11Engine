@@ -161,17 +161,33 @@ namespace DXEngine::ScatterPainting
         {
             any |= job.changed;
             if (dab.tool != Tool::Erase) continue;
+            const auto goes = [&](const XMFLOAT3& at) { return job.on->Weight(at, dab) > 0.0f && s.masks[job.mask].At(at) <= -0.5f; };
+            if (ScatterPlanted* planted = s.PlantedOf(job.item, job.on->surface))
+                any |= planted->Change(job.on->low.x, job.on->low.z, job.on->high.x, job.on->high.z, [&](ScatterPlant& p)
+                {
+                    // (one that an edit moved is where that says)
+                    if (!goes({ p.x, 0.0f, p.z })) return true;
+                    return std::any_of(s.edits.begin(), s.edits.end(), [&](const ScatterEdit& e)
+                    { return e.id == ScatterPlanted::IdOf(p.number) && e.item == job.item && e.surface == job.on->surface; });
+                }) > 0;
             // what was put there by hand goes with the rest
             for (size_t i = s.edits.size(); i-- > 0;)
             {
                 ScatterEdit& edit = s.edits[i];
-                if (edit.removed || edit.item != job.item || edit.on != job.on->surface || job.on->Weight(edit.at, dab) <= 0.0f || s.masks[job.mask].At(edit.at) > -0.5f) continue;
+                if (edit.removed || edit.item != job.item || edit.on != job.on->surface || !goes(edit.at)) continue;
                 any = true;
-                if (edit.added) s.edits.erase(s.edits.begin() + static_cast<ptrdiff_t>(i));
+                if (!edit.added && ScatterPlanted::IsId(edit.id))
+                {
+                    if (ScatterPlanted* planted = s.PlantedOf(edit.item, edit.surface))
+                        planted->Change(edit.from.x, edit.from.z, edit.from.x, edit.from.z, [&](ScatterPlant& p) { return ScatterPlanted::IdOf(p.number) != edit.id; });
+                    s.edits.erase(s.edits.begin() + static_cast<ptrdiff_t>(i));
+                }
+                else if (edit.added) s.edits.erase(s.edits.begin() + static_cast<ptrdiff_t>(i));
                 else edit = edit.Gone();
             }
         }
         std::erase_if(s.masks, [](const ScatterMask& m) { return m.Empty(); });
+        std::erase_if(s.planted, [](const ScatterPlanted& p) { return p.Empty(); });
         return any;
     }
 }

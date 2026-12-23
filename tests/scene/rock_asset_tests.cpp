@@ -1,5 +1,5 @@
-// Rock files (.dxrock, scene/rock/RockAsset): a rock as a file of the project. The file round trips; a rock as a foliage model stands on
-// its foot, a little sunk, with levels of detail; terrains whose foliage types name the file share one mesh and draw it, a missing file
+// Rock files (.dxrock, scene/rock/RockAsset): a rock as a file of the project. The file round trips; a rock as a scattered model stands on
+// its foot, a little sunk, with levels of detail; Scatters whose items name the file share one mesh and draw it, a missing file
 // gives the built-in rock and keeps the link; a Rock entity linked to a file loads the file's stone, keeps its own copy for undo and when
 // the file is gone. No GPU; a temp project folder.
 #include "assets/EngineAssetBridge.h"
@@ -13,6 +13,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/scatter/ScatterSystem.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
@@ -34,7 +35,6 @@ static int g_failed = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("  FAILED line %d: %s\n", __LINE__, #cond); ++g_failed; } } while (0)
 
 static const fs::path kRoot = fs::temp_directory_path() / "dx_rock_asset_tests";
-constexpr uint32_t kRock = 0;              // the built-in types UseFoliage gives: rock, pine, bush, grass
 
 struct Project
 {
@@ -64,12 +64,17 @@ static RockComponent Slab(uint32_t seed)
     return rock;
 }
 
-static Entity MakeTerrain(Scene& scene, const char* name)
+// A small terrain with a Scatter over it, called 'name': rocks of the file 'stored' and pines.
+static Entity MakeScatter(Scene& scene, const char* name, const std::string& stored, float x = 0.0f)
 {
-    TerrainSettings s = TerrainEditing::FlatSettings(33, 33, 1.0f);
-    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, name, s, MaterialFactory::CreateLitMaterial("grass"));
-    TerrainEditing::UseFoliage(ground);
-    return ground;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(33, 33, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+    ground.Get<TransformComponent>().position.x = x;
+    Entity e = scene.CreateEntity(name);
+    ScatterComponent& s = e.Add<ScatterComponent>();
+    s.surfaces.push_back(scene.GetUuid(ground));
+    s.AddItem(ScatterComponent::ItemOf("rock"))->variants[0].model = stored;
+    s.AddItem(ScatterComponent::ItemOf("pine"));
+    return e;
 }
 
 static void TestTheFileRoundTrips()
@@ -116,8 +121,8 @@ static void TestAsAFoliageModel()
     CHECK(model->radius >= 0.4f * std::max(rock.shape.size.x, rock.shape.size.z) && model->radius < 2.0f * rock.shape.size.x + rock.shape.size.y);
 }
 
-// Two terrains scatter one rock file: the scene names the file, loading gives both the same mesh, and the rocks are drawn with it.
-static void TestTerrainsScatterARockFile()
+// Two Scatters place one rock file: the scene names the file, loading gives both the same mesh, and the rocks are drawn with it.
+static void TestScattersPlaceARockFile()
 {
     fs::remove_all(kRoot);
     Project p;
@@ -125,12 +130,8 @@ static void TestTerrainsScatterARockFile()
     p.Write(stored, RockAsset::ToText(Slab(9)));
 
     Scene scene;
-    for (const char* name : { "north", "south" })
-    {
-        Entity ground = MakeTerrain(scene, name);
-        FoliageType& t = ground.Get<FoliageComponent>().types[kRock];
-        t.model = stored;
-    }
+    MakeScatter(scene, "north", stored);
+    MakeScatter(scene, "south", stored, 500.0f);
     const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, p.bridge);
     CHECK(saved.text.find(stored) != std::string::npos);
 
@@ -138,50 +139,33 @@ static void TestTerrainsScatterARockFile()
     const SceneSerializer::LoadResult result = SceneSerializer::Load(saved.text, loaded, p.bridge);
     CHECK(result.ok && result.warnings.empty());
     for (const std::string& w : result.warnings) std::printf("    warning: %s\n", w.c_str());
-    Entity north = loaded.FindByName("north"), south = loaded.FindByName("south");
-    const FoliageComponent& nf = north.Get<FoliageComponent>();
-    const FoliageComponent& sf = south.Get<FoliageComponent>();
-    CHECK(nf.runtime.models.size() > kRock && sf.runtime.models.size() > kRock);
-    if (nf.runtime.models.size() <= kRock || sf.runtime.models.size() <= kRock) return;
-    CHECK(nf.runtime.models[kRock] && nf.runtime.models[kRock] == sf.runtime.models[kRock]);      // one file, one mesh
-    CHECK(!nf.runtime.models[1]);                                                                  // the others: their shapes
-    if (!nf.runtime.models[kRock]) return;
-    const std::shared_ptr<Mesh> mesh = nf.runtime.models[kRock]->parts[0].mesh;
+    const ScatterComponent& north = loaded.FindByName("north").Get<ScatterComponent>();
+    const ScatterComponent& south = loaded.FindByName("south").Get<ScatterComponent>();
+    const auto rock = [](const ScatterComponent& s) { return s.items[0].variants[0].loaded; };
+    CHECK(rock(north) && rock(north) == rock(south) && !north.items[1].variants[0].loaded);      // one file, one mesh; the pines: their shape
+    if (!rock(north)) return;
+    const std::shared_ptr<Mesh> mesh = rock(north)->parts[0].mesh;
 
-    // drawn: the rocks of the type, one instanced draw (from above, close)
-    const size_t count = TerrainEditing::FillFoliage(loaded, north, kRock, 3);
-    CHECK(count > 0);
+    // drawn: the rocks, one instanced draw (from above, close)
     ExtractionCamera above;
     XMStoreFloat4x4(&above.view, XMMatrixLookAtLH(XMVectorSet(0, 40, 0, 1), XMVectorSet(0, 0, 0, 1), XMVectorSet(0, 0, 1, 0)));
     XMStoreFloat4x4(&above.projection, XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, 1000.0f));
     above.position = { 0, 40, 0 };
     TransformSystem::Update(loaded);
-    FoliageSystem::Update(loaded);
-    CHECK(nf.runtime.models[kRock] && nf.runtime.models[kRock]->parts[0].mesh == mesh);           // the system keeps it
+    ScatterSystem::Finish(loaded);
+    CHECK(rock(north) && rock(north)->parts[0].mesh == mesh);           // the system keeps it
     SceneExtraction extraction;
     BatchQueue batches;
     RenderStatistics stats;
     extraction.Extract(loaded, above, batches, stats);
     size_t drawn = 0;
-    for (const DrawItem& d : batches.opaque)
-        if (d.mesh == mesh) drawn += d.instanceCount;
-    CHECK(drawn == count);
+    for (const DrawItem& d : batches.opaque) if (d.mesh == mesh) drawn += d.instanceCount;
+    CHECK(drawn > 0 && drawn == north.Count(north.items[0].id));
 
-    // the rock was edited and its file written again: every type that scatters it draws the new one, no other type changes
-    RockComponent edited = Slab(10);
-    const std::shared_ptr<const FoliageModel> again = RockAsset::FoliageModelOf(edited, nullptr);
-    CHECK(TerrainEditing::ReplaceFoliageModel(loaded, stored, again) == 2);
-    CHECK(nf.runtime.models[kRock] == again && sf.runtime.models[kRock] == again && !nf.runtime.models[1]);
-    CHECK(TerrainEditing::ReplaceFoliageModel(loaded, "assets/rocks/other.dxrock", again) == 0);
-
-    // set from the editor: the type now scatters the file, and back to its shape
-    CHECK(TerrainEditing::SetFoliageModel(north, 2, stored, again));
-    CHECK(nf.types[2].model == stored && nf.runtime.models[2] == again);
-    CHECK(!TerrainEditing::SetFoliageModel(north, 2, stored, std::shared_ptr<const FoliageModel>()));   // a path needs a model
-    CHECK(TerrainEditing::SetFoliageModel(north, 2, "", std::shared_ptr<const FoliageModel>()));
-    CHECK(nf.types[2].model.empty() && !nf.runtime.models[2]);
-
-    TerrainDataStore::Instance().Forget(north.Get<TerrainComponent>().settings.dataId);
+    // the rock was edited and its file written again: every item that places it draws the new one, no other changes
+    const std::shared_ptr<const FoliageModel> again = RockAsset::FoliageModelOf(Slab(10), nullptr);
+    CHECK(ScatterSystem::ReplaceModel(loaded, stored, again) == 2 && rock(north) == again && rock(south) == again && !north.items[1].variants[0].loaded);
+    CHECK(ScatterSystem::ReplaceModel(loaded, "assets/rocks/other.dxrock", again) == 0);
 }
 
 // The file is gone: the built-in rock is drawn, it is said, and saving keeps the link (the rocks come back with the file).
@@ -190,8 +174,7 @@ static void TestAMissingRockFileKeepsItsPlace()
     fs::remove_all(kRoot);
     Project p;
     Scene scene;
-    Entity ground = MakeTerrain(scene, "ground");
-    ground.Get<FoliageComponent>().types[kRock].model = "assets/rocks/lost.dxrock";
+    MakeScatter(scene, "scatter", "assets/rocks/lost.dxrock");
     const std::string text = SceneSerializer::Save(scene, p.bridge).text;
 
     Scene loaded;
@@ -200,8 +183,8 @@ static void TestAMissingRockFileKeepsItsPlace()
     bool said = false;
     for (const std::string& w : result.warnings) said |= w.find("lost.dxrock") != std::string::npos;
     CHECK(said);
-    const FoliageComponent& f = loaded.FindByName("ground").Get<FoliageComponent>();
-    CHECK(f.types[kRock].model == "assets/rocks/lost.dxrock" && (f.runtime.models.size() <= kRock || !f.runtime.models[kRock]));
+    const ScatterVariant& v = loaded.FindByName("scatter").Get<ScatterComponent>().items[0].variants[0];
+    CHECK(v.model == "assets/rocks/lost.dxrock" && !v.loaded);
     CHECK(SceneSerializer::Save(loaded, p.bridge).text.find("lost.dxrock") != std::string::npos);
 }
 
@@ -259,8 +242,8 @@ int main()
 {
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "rock file: round trips",                    TestTheFileRoundTrips },
-        { "rock file: as a foliage model",             TestAsAFoliageModel },
-        { "rock file: terrains scatter it",            TestTerrainsScatterARockFile },
+        { "rock file: as a scattered model",            TestAsAFoliageModel },
+        { "rock file: Scatters place it",              TestScattersPlaceARockFile },
         { "rock file: a missing one keeps its place",  TestAMissingRockFileKeepsItsPlace },
         { "rock file: a linked rock",                  TestALinkedRock },
     };

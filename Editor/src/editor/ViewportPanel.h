@@ -34,7 +34,7 @@ namespace DXEngine
     //                     on a scattered thing (a stone of a Scatter) it chooses that one: gizmo and keys are then its own (ScatterHand)
     //   Q W E R           select / move / rotate / scale tool          (while the viewport has focus, not flying)
     //   F                 bring the selection into view
-    //   modes             the mode bar (top right of the picture), Shift+1 .. Shift+6, T and Esc switch the editor mode (EditorModes); the
+    //   modes             the mode bar (top right of the picture), Shift+1 .. Shift+5, T and Esc switch the editor mode (EditorModes); the
     //                     active mode may take the left button and keys first: Landscape sculpts, paints and scatters on the selected
     //                     terrain, Water edits a river's course or places a lake (modes/LandscapeMode.h, modes/WaterMode.h)
     //   Del, Ctrl+D       delete, duplicate the selection (a selected parent takes its selected children along: nothing twice)

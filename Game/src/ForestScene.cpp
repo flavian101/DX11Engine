@@ -1,5 +1,6 @@
 #include "ForestScene.h"
 #include "resources/material/Material.h"
+#include "scene/scatter/ScatterComponent.h"
 
 using namespace DXEngine;
 
@@ -21,13 +22,15 @@ namespace Forest
         if (!groundEntity) return Heightfield(2, 2, 1.0f);                // cannot happen for noise; a flat stub keeps the caller safe
         groundEntity.Get<MeshRendererComponent>().castsShadows = false;   // it only RECEIVES shadows (as the editor's ground does)
 
-        // ---- 2. the trees: the terrain's foliage, pines by their rule (not on cliffs, not on top of each other) ----
-        TerrainEditing::UseFoliage(groundEntity);                         // rock, pine, bush, grass
-        constexpr uint32_t kPine = 1;
-        FoliageRule& pine = groundEntity.Get<FoliageComponent>().types[kPine].rule;
+        // ---- 2. the trees: a Scatter over the terrain, pines by their rules (not on cliffs, not on top of each other) ----
+        ScatterComponent trees;
+        trees.seed = 42;
+        trees.surfaces.push_back(scene.GetUuid(groundEntity));
+        ScatterItem pine = ScatterComponent::ItemOf("pine");
         pine.spacing = 9.0f;                                              // a wood you can walk through
-        pine.maxSlope = 28.0f;
-        TerrainEditing::FillFoliage(scene, groundEntity, kPine, 42);
+        for (ScatterRule& rule : pine.rules) rule.Set("most", 28.0f);     // (the slope rule's; the others have no such setting)
+        trees.AddItem(std::move(pine));
+        scene.CreateEntity("Trees").Add<ScatterComponent>(std::move(trees));
 
         // ---- 3. light: a low, cold sun; shadows are what make a forest read as a forest ----
         Entity sun = SceneFactory::CreateDirectionalLight(scene, "Sun", { -0.4f, -0.55f, -0.3f }, { 0.75f, 0.82f, 1.0f }, 2.0f);

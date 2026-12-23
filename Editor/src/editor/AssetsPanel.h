@@ -61,7 +61,7 @@ namespace DXEngine
         // Drag and drop: the payload is the model's path as a NUL-terminated string (at most kPayloadSize bytes). The viewport accepts it.
         static constexpr const char* kModelPayload = "DX_ASSET_MODEL";
         static constexpr size_t      kPayloadSize  = 520;
-        // Any other asset (a texture, a sky, a foliage asset ...), the same way: AssetPicker fields accept it.
+        // Any other asset (a texture, a sky, a rock file ...), the same way: AssetPicker fields accept it.
         static constexpr const char* kFilePayload  = "DX_ASSET_FILE";
 
         AssetsPanel();

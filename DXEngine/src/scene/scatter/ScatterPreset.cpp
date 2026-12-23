@@ -11,7 +11,7 @@ namespace DXEngine::ScatterPreset
 {
     using Json::Value;
 
-    Written ToText(const ScatterComponent& s)
+    Written ToText(const ScatterComponent& s, IAssetBridge& bridge)
     {
         Written out;
         std::vector<ScatterItem> items = s.items;
@@ -33,9 +33,13 @@ namespace DXEngine::ScatterPreset
             }
         out.items = items.size();
         Value list = Value::MakeArray();
-        for (const ScatterItem& i : items) list.Push(ScatterJson::ItemToJson(i));
+        ComponentSaveContext ctx(bridge, out.warnings);
+        ctx.who = "the scatter preset";
+        for (const ScatterItem& i : items) list.Push(ScatterJson::ItemToJson(ctx, i));
+        const Value materials = SceneSerializer::MaterialTableToJson(ctx);     // after the items: they fill the table
         Value doc = Value::MakeObject();
         doc.Set("format", kFormat).Set("version", kVersion).Set("items", std::move(list));
+        if (materials.Size() > 0) doc.Set("materials", materials);
         out.text = doc.Dump(2) + "\n";
         return out;
     }
@@ -58,6 +62,7 @@ namespace DXEngine::ScatterPreset
 
         ComponentLoadContext ctx(bridge, in.warnings);
         ctx.who = what;
+        SceneSerializer::MaterialTableFromJson(root["materials"], ctx);
         ScatterComponent s;
         for (size_t n = 0; n < root["items"].Size() && n < ScatterComponent::kMaxItems; ++n) s.items.push_back(ScatterJson::ItemFromJson(ctx, root["items"].At(n)));
         if (root["items"].Size() > ScatterComponent::kMaxItems) ctx.Warn(what + ": more items than a scatter can have, the rest were dropped");
@@ -90,6 +95,7 @@ namespace DXEngine::ScatterPreset
         for (const ScatterItem& i : items)
         {
             ScatterItem* added = s.AddItem(i);
+            if (added) for (ScatterVariant& v : added->variants) v.materials = SceneJson::OwnOverrides(v.materials);       // (edited apart from the others)
             if (!added) break;
             ids[i.id] = added->id;
         }

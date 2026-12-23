@@ -41,6 +41,6 @@ private:
 	DXEngine::GameInput m_Input;               // keys and mouse for the gameplay, while playing
 	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene (GameSystems::RegisterBuiltIn)
 	DXEngine::Editor m_Editor;                 // edits m_Scene through m_Camera; runs m_Game while playing
-	DXEngine::WorldSystems m_World;            // seams, foliage and water derived from the terrains, once a frame
+	DXEngine::WorldSystems m_World;            // seams, scatters and water derived from the scene, once a frame
 	bool m_PlayToggleRequested = false;           // F1 was pressed (RequestPlayToggle): play or stop in the next OnUpdate
 };

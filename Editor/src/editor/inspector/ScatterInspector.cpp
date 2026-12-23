@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/MaterialEditor.h"
 #include "editor/AssetPicker.h"
 #include "editor/PropertyGrid.h"
 #include "editor/ScatterPresets.h"
@@ -8,8 +9,10 @@
 #include "editor/modes/ScatterMode.h"
 #include "core/Log.h"
 #include "assets/model/ModelAsset.h"
+#include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
+#include "scene/scatter/ScatterFromFoliage.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterObjectModel.h"
 #include "scene/scatter/ScatterSystem.h"
@@ -198,7 +201,7 @@ namespace DXEngine
                     ctx.Modes().Enter(ctx, EditorModeId::Scatter);
                     ctx.Modes().Scatter().TickOnly(ctx.scene->GetUuid(self), s, item.id);
                 }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Scatter mode, with the brush for this item.  (Shift+6 in the viewport)");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Scatter mode, with the brush for this item.  (Shift+3 in the viewport)");
                 PropertyGrid::SameLineIfFits("Clear paint");
                 ImGui::BeginDisabled(surfaces == 0);
                 if (ImGui::Button("Clear paint")) { ScatterPainting::ClearAll(s, item.id); ctx.MarkEdited(); }
@@ -340,6 +343,43 @@ namespace DXEngine
                 ctx.MarkEdited();
             }
 
+            // An item drawn with a file of the project. A foliage asset (.dxfoliage) is read as it is now: its shape or model, materials and rules.
+            void AddFileItem(EditorContext& ctx, ScatterComponent& s, const std::string& path, bool foliage)
+            {
+                ScatterItem item = ScatterComponent::ItemOf(RockAsset::IsRockFile(path) ? "rock" : "bush");
+                item.name = path.substr(path.find_last_of("/\\") + 1);
+                item.name = item.name.substr(0, item.name.find_last_of('.'));
+                std::string model = path;
+                std::vector<std::shared_ptr<Material>> materials;
+                if (foliage)
+                {
+                    m_Problem = "That foliage asset could not be used (the Console says why).";
+                    if (!ctx.makeBridge) return;
+                    const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge();
+                    std::string text;
+                    if (!bridge->ReadProjectFile(path, text)) { Log::Warning("Scatter", "the foliage asset '" + path + "' could not be read"); return; }
+                    const FoliageAsset::Read read = FoliageAsset::FromText(text, *bridge, path);
+                    for (const std::string& w : read.warnings) Log::Warning("Scatter", w);
+                    if (!read.ok) { Log::Warning("Scatter", read.error); return; }
+                    DirectX::XMFLOAT4X4 plain;
+                    DirectX::XMStoreFloat4x4(&plain, DirectX::XMMatrixIdentity());
+                    item = ScatterFromFoliage::ItemOf(read.type, plain, 1.0f);
+                    item.on = ScatterItem::On::Anything;
+                    model = read.type.model;
+                    materials = std::move(item.variants[0].materials);
+                    item.variants[0].model.clear();
+                    item.variants[0].materials.clear();
+                }
+                m_Problem = nullptr;
+                if (!model.empty() && !Use(ctx, item.variants[0], model) && !foliage) return;          // (an asset without its model: the built-in shape)
+                item.variants[0].materials = std::move(materials);
+                const char* problem = m_Problem;
+                if (!s.AddItem(std::move(item))) return;
+                m_Item = s.items.size() - 1;
+                m_Problem = problem;
+                ctx.MarkEdited();
+            }
+
             void Items(EditorContext& ctx, Entity self, ScatterComponent& s)
             {
                 ImGui::SeparatorText("Items");
@@ -385,8 +425,19 @@ namespace DXEngine
                         if (Entity e = ChooseObject(*ctx.scene, For::Model, self)) AddObjectItem(ctx, s, e);
                         ImGui::EndMenu();
                     }
+                    for (const auto& [label, kind, folder] : { std::tuple{ "A model", AssetPicker::Kind::Model, "" }, { "A rock file", AssetPicker::Kind::Rock, "rocks" }, { "A foliage asset", AssetPicker::Kind::Foliage, "foliage" } })
+                        if (ImGui::BeginMenu(label))
+                        {
+                            AssetPicker::Options options;
+                            options.kind = kind;
+                            if (*folder) options.importFolder = folder;
+                            std::string path;
+                            if (AssetPicker::MenuItems(options, path)) AddFileItem(ctx, s, path, kind == AssetPicker::Kind::Foliage);
+                            ImGui::EndMenu();
+                        }
                     ImGui::EndPopup();
                 }
+                if (m_Problem && s.items.empty()) PropertyGrid::Note("%s", m_Problem);       // (else with the item that is shown)
                 ImGui::BeginDisabled(m_Item >= s.items.size());
                 PropertyGrid::SameLineIfFits("Copy item");
                 if (ImGui::Button("Copy item") && s.items.size() < ScatterComponent::kMaxItems)
@@ -462,6 +513,7 @@ namespace DXEngine
                     PropertyGrid::End();
                 }
                 if (m_Problem) PropertyGrid::Note("%s", m_Problem);
+                Materials(ctx, s, item);
 
                 if (PropertyGrid::Section("How many") && PropertyGrid::Begin("many"))
                 {
@@ -497,6 +549,26 @@ namespace DXEngine
                 ImGui::PopID();
             }
 
+            // What each variant's model is painted with: the model's own materials until one is edited.
+            void Materials(EditorContext& ctx, const ScatterComponent& s, ScatterItem& item)
+            {
+                if (!PropertyGrid::Section("Materials", false)) return;
+                bool any = false;
+                for (size_t v = 0; v < item.variants.size(); ++v)
+                {
+                    const FoliageModel* model = item.ModelOf(v, s.runtime.shapes.get());
+                    if (!model || model->materials.empty()) continue;
+                    ImGui::PushID(static_cast<int>(v));
+                    if (item.variants.size() > 1) ImGui::TextDisabled("Variant %zu", v + 1);
+                    if (item.variants[v].object) PropertyGrid::Note("It looks like the object: edit that one's materials.");
+                    else if (MaterialEditor::Slots(item.variants[v].materials, model->materials.size(), [&](size_t i) { return model->materials[i]; }, ctx.device, true, static_cast<int>(1000 + v * 100)).changed)
+                        ctx.MarkEdited();
+                    ImGui::PopID();
+                    any = true;
+                }
+                if (!any) PropertyGrid::Note("Its model has no materials.");
+            }
+
             // One model of the item. True when it is to be removed.
             bool Variant(EditorContext& ctx, Entity self, ScatterItem& item, size_t index)
             {
@@ -513,7 +585,11 @@ namespace DXEngine
                 }
                 int shape = 0;
                 for (int i = 0; i < static_cast<int>(std::size(FoliageTypes::kShapes)); ++i) if (v.shape == FoliageTypes::kShapes[i]) shape = i;
-                if (v.model.empty() && !v.object && PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes)))) v.shape = FoliageTypes::kShapes[shape];
+                if (v.model.empty() && !v.object && PropertyGrid::Combo("Shape", shape, FoliageTypes::kShapes, static_cast<int>(std::size(FoliageTypes::kShapes))))
+                {
+                    v.shape = FoliageTypes::kShapes[shape];
+                    v.materials.clear();                 // (they were for the other shape's parts)
+                }
 
                 std::string path = isRock ? std::string() : v.model;
                 AssetPicker::Options options;
@@ -538,7 +614,7 @@ namespace DXEngine
                 if (v.object)
                 {
                     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-                    if (ImGui::Button("x##object", ImVec2(ImGui::GetFrameHeight(), 0))) { v.object = {}; v.loaded = nullptr; ctx.MarkEdited(); }
+                    if (ImGui::Button("x##object", ImVec2(ImGui::GetFrameHeight(), 0))) { v.object = {}; v.loaded = nullptr; v.materials.clear(); ctx.MarkEdited(); }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the built-in shape.");
                 }
                 if (ImGui::BeginPopup("object"))
@@ -550,6 +626,7 @@ namespace DXEngine
                 {
                     v.object = ctx.scene->GetUuid(object);
                     v.model.clear();
+                    v.materials.clear();
                     v.loaded = ScatterObjectModel::Of(*ctx.scene, object);
                     m_Problem = nullptr;
                     ctx.MarkEdited();
@@ -559,30 +636,33 @@ namespace DXEngine
                 return removed;
             }
 
-            void Use(EditorContext& ctx, ScatterVariant& v, const std::string& path)
+            // The variant is drawn with that file from now on (empty: its shape). False when it cannot be: m_Problem says why.
+            bool Use(EditorContext& ctx, ScatterVariant& v, const std::string& path)
             {
                 std::shared_ptr<const FoliageModel> model;
                 m_Problem = nullptr;
                 if (RockAsset::IsRockFile(path))
                 {
-                    if (!ctx.makeBridge) return;
+                    if (!ctx.makeBridge) return false;
                     const RockAsset::Read read = RockAsset::Load(*ctx.makeBridge(), path);
                     for (const std::string& w : read.warnings) Log::Warning("Scatter", w);
                     if (read.ok) model = RockAsset::FoliageModelOf(read.rock, ctx.device);
                     else Log::Warning("Scatter", read.error);
-                    if (!model) { m_Problem = "That rock file could not be used (the Console says why)."; return; }
+                    if (!model) { m_Problem = "That rock file could not be used (the Console says why)."; return false; }
                 }
                 else if (!path.empty())
                 {
                     const std::shared_ptr<ModelAsset> asset = ctx.loadModel ? ctx.loadModel(path) : nullptr;
-                    if (!asset) { m_Problem = "That file could not be imported (the Console says why)."; return; }
+                    if (!asset) { m_Problem = "That file could not be imported (the Console says why)."; return false; }
                     model = FoliageModelFrom(*asset, v.shape);
-                    if (!model) { m_Problem = "That model has nothing to scatter: it needs a mesh that is not animated."; return; }
+                    if (!model) { m_Problem = "That model has nothing to scatter: it needs a mesh that is not animated."; return false; }
                 }
                 v.model = path;
                 v.object = {};
                 v.loaded = std::move(model);
+                v.materials.clear();
                 ctx.MarkEdited();
+                return true;
             }
 
             // The other items of the Scatter that a rule is about.

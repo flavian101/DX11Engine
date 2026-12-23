@@ -19,7 +19,7 @@ namespace DXEngine
     //            images, colours, tile sizes and rules, and the biome presets. Biome blend: the brush paints where another biome's layers
     //            fill the ground (TerrainBlend); terrains of different biomes blend across a join by themselves.
     //
-    //   [ ]  or  Ctrl + wheel  brush size (the brush is shared with Foliage mode and remembered between runs)
+    //   [ ]  or  Ctrl + wheel  brush size (the brush is remembered between runs)
     //   With no terrain selected the panel makes one and the viewport picks as in Select mode.
     // ==================================================================
     class LandscapeMode final : public IEditorMode
@@ -83,7 +83,7 @@ namespace DXEngine
         bool LayerRules(EditorContext& ctx, Entity selected);
         bool NeighboursSection(EditorContext& ctx, Entity selected);
 
-        TerrainBrush& m_Brush;                             // EditorModes' (shared with Foliage mode)
+        TerrainBrush& m_Brush;                             // EditorModes'
         TerrainBrushTool m_Tool;
         Tab m_ShownTab = Tab::Manage;                      // the tab the panel shows: a different 'tools.tab' brings that one forward
                                                            // (it starts unlike tools.tab: the tab bar opens on its first tab)
