@@ -35,6 +35,10 @@ namespace DXEngine {
         // The GPU terrain's patch (VertexLayout::IsTerrainPatch): drawn with TerrainPatch.vs.hlsl, which makes the normal, tangent and texture
         // coordinate from the height image, so the pixel shader gets them as if the mesh had them (HasNormals | HasTangents | HasTexCoords).
         constexpr uint32_t TerrainPatch = 1 << 10;
+
+        // Asked for by the PASS, not by the material (GetShaderForMaterial's 'passFeatures')
+        constexpr uint32_t AmbientTarget = 1 << 11;    // a second render target is bound, for the light from all around (SceneOutput::ambient)
+        constexpr uint32_t SolidPart = 1 << 12;        // only the pixels of a blended surface that are solid (Material::HasSolidPart)
     }
 
     // ========== SHADER VARIANT KEY ==========
@@ -136,7 +140,8 @@ namespace DXEngine {
         // Main Interface - Get shader for mesh/material combination
         std::shared_ptr<ShaderProgram> GetShaderForMaterial(
             const VertexLayout& layout,
-            const Material* material
+            const Material* material,
+            uint32_t passFeatures = 0           // ShaderFeature::AmbientTarget, SolidPart
         );
 
         // Direct variant access

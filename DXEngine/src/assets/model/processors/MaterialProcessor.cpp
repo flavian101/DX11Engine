@@ -44,7 +44,6 @@ namespace DXEngine
 
 		const ShadingModel model = DetermineShadingModel(aiMaterial);
 		auto material = std::make_shared<Material>(name, model);
-		material->SetRenderState(DetermineRenderState(aiMaterial));
 
 		const FileFactors fileFactors = LoadBasicProperties(material, aiMaterial);
 
@@ -52,6 +51,7 @@ namespace DXEngine
 		{
 			LoadAllTextures(material, aiMaterial, directory, options, fileFactors, warnings);
 		}
+		material->SetRenderState(DetermineRenderState(aiMaterial, *material, options.loadTextures));      // (its pictures say what its alpha is)
 
 		// Configure Material based on loaded textures
 		ConfigureMaterialFromTextures(material);
@@ -85,7 +85,7 @@ namespace DXEngine
 		return ShadingModel::Lit;
 	}
 
-	RenderState MaterialProcessor::DetermineRenderState(const aiMaterial* material) const
+	RenderState MaterialProcessor::DetermineRenderState(const aiMaterial* material, const Material& made, bool withTextures) const
 	{
 		if (!material) return RenderState{};
 
@@ -101,7 +101,15 @@ namespace DXEngine
 		if (material->Get(AI_MATKEY_TWOSIDED, twoSided) != AI_SUCCESS) twoSided = 0;
 
 		// the decision itself is a pure function (MaterialMapPlan.h), tested without assimp
-		return ImportedRenderState(alphaMode, opacity, twoSided != 0);
+		RHI::TextureAlpha picture = RHI::TextureAlpha::Unknown;
+		if (withTextures && !made.GetTexture(TextureSlot::Opacity))
+		{
+			aiString file;
+			if (const auto colour = made.GetTexture(TextureSlot::Diffuse)) picture = colour->GetAlpha();
+			else if (material->GetTexture(aiTextureType_BASE_COLOR, 0, &file) != AI_SUCCESS && material->GetTexture(aiTextureType_DIFFUSE, 0, &file) != AI_SUCCESS)
+				picture = RHI::TextureAlpha::Opaque;                    // it has none (one that is only missing says nothing)
+		}
+		return ImportedRenderState(alphaMode, opacity, twoSided != 0, picture);
 	}
 
 	MaterialProcessor::FileFactors MaterialProcessor::LoadBasicProperties(std::shared_ptr<Material> mat, const aiMaterial* aiMat)

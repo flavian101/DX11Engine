@@ -151,6 +151,25 @@ int main()
         CHECK(raw.ok() && raw.mipLevels == 4 && !raw.cookedFile.empty());
     }
 
+    // ---- what a colour picture's alpha says is in its cooked copy, compressed or not; a copy that does not say it is cooked again
+    for (const uint32_t side : { 64u, 30u })
+    {
+        CHECK(second.alpha == RHI::TextureAlpha::Opaque && data.alpha == RHI::TextureAlpha::Unknown);
+        std::vector<uint8_t> leaf(size_t(side) * side * 4, 200);
+        for (uint32_t y = 0; y < side; ++y)
+            for (uint32_t x = 0; x < side; ++x) leaf[(size_t(y) * side + x) * 4 + 3] = x < side / 2 ? 255 : 0;
+        PreparedImage made = ImageLoader::PrepareFromRGBA8(leaf, side, side, "leaf", TextureColorSpace::SRGB);
+        CHECK(made.ok() && !made.fromCache && made.alpha == RHI::TextureAlpha::Cutout);
+        CHECK(TextureCache::CompressBC7(made, nullptr) == (side == 64) && made.alpha == RHI::TextureAlpha::Cutout);
+        CHECK(TextureCache::Write(made.cookedFile, made));
+        CHECK(ImageLoader::PrepareFromRGBA8(leaf, side, side, "leaf", TextureColorSpace::SRGB).alpha == RHI::TextureAlpha::Cutout);
+        PreparedImage old = made;
+        old.alpha = RHI::TextureAlpha::Unknown;                       // as they were written before
+        CHECK(TextureCache::Write(made.cookedFile, old));
+        const PreparedImage again = ImageLoader::PrepareFromRGBA8(leaf, side, side, "leaf", TextureColorSpace::SRGB);
+        CHECK(again.ok() && !again.fromCache && again.alpha == RHI::TextureAlpha::Cutout && again.cookedFile == made.cookedFile);
+    }
+
     // ---- a missing source: an error, not an exception
     PreparedImage missing = ImageLoader::PrepareTexture2D((root / "src" / "missing.tga").string(), TextureColorSpace::SRGB);
     CHECK(!missing.ok() && !missing.error.empty());

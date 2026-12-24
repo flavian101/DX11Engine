@@ -451,6 +451,88 @@ static void TestSrgbMipsAreBrighterThanNaive()
     CHECK(brighter > 200);                                                       // and usually brighter: the test has teeth
 }
 
+// A picture of leaves: discs of 'radius' in a grid, 'soft' pixels from solid to nothing.
+static std::vector<uint8_t> LeafPicture(uint32_t size, uint32_t cell, float radius, float soft)
+{
+    std::vector<uint8_t> px;
+    for (uint32_t y = 0; y < size; ++y)
+        for (uint32_t x = 0; x < size; ++x)
+        {
+            const float dx = static_cast<float>(x % cell) - (cell - 1) * 0.5f, dy = static_cast<float>(y % cell) - (cell - 1) * 0.5f;
+            const float a = std::min(1.0f, std::max(0.0f, (radius - std::sqrt(dx * dx + dy * dy)) / soft + 0.5f));
+            px.insert(px.end(), { 40, 120, 30, static_cast<uint8_t>(a * 255.0f + 0.5f) });
+        }
+    return px;
+}
+
+static void TestWhatAPicturesAlphaSays()
+{
+    using RHI::TextureAlpha;
+    using ImageMips::AlphaOf;
+    const std::vector<uint8_t> solid(64 * 64 * 4, 255);
+    CHECK(AlphaOf(solid, 64, 64) == TextureAlpha::Opaque);
+    CHECK(AlphaOf(LeafPicture(256, 32, 12.0f, 1.0f), 256, 256) == TextureAlpha::Cutout);
+    CHECK(AlphaOf(LeafPicture(256, 32, 12.0f, 3.0f), 256, 256) == TextureAlpha::Cutout);          // the edge is a few pixels wide
+    CHECK(AlphaOf(LeafPicture(256, 256, 60.0f, 90.0f), 256, 256) == TextureAlpha::Soft);          // smoke: nearly all of it is in between
+    CHECK(AlphaOf(std::vector<uint8_t>(64 * 64 * 4, 100), 64, 64) == TextureAlpha::Soft);         // see-through everywhere
+    // a window: a solid frame, nothing around it, and a pane that is a small part of the picture: glass, whatever the rest is
+    std::vector<uint8_t> window(128 * 128 * 4, 255);
+    for (uint32_t y = 0; y < 128; ++y)
+        for (uint32_t x = 0; x < 128; ++x)
+            window[(y * 128 + x) * 4 + 3] = x < 20 ? 0 : (x > 60 && x < 85 && y > 40 && y < 65) ? 90 : 255;
+    CHECK(AlphaOf(window, 128, 128) == TextureAlpha::Soft);
+    CHECK(AlphaOf(solid, 0, 0) == TextureAlpha::Unknown && AlphaOf(solid, 640, 64) == TextureAlpha::Unknown);
+}
+
+static void TestLeavesKeepTheirShareInTheMips()
+{
+    const uint32_t size = 256;
+    const auto share = [](const std::vector<uint8_t>& px, size_t offset, uint32_t s)
+    {
+        size_t n = 0;
+        for (size_t i = 0; i < static_cast<size_t>(s) * s; ++i) n += px[offset + i * 4 + 3] >= 128;
+        return static_cast<double>(n) / (static_cast<double>(s) * s);
+    };
+    auto plain = LeafPicture(size, 16, 4.0f, 1.0f);                                 // a fifth of the picture is leaf
+    const uint32_t levels = ImageMips::AppendMipChain(plain, size, size, TextureColorSpace::SRGB);
+    auto kept = plain;
+    ImageMips::KeepCoverage(kept, size, size, levels);
+    CHECK(std::equal(plain.begin(), plain.begin() + size * size * 4, kept.begin()));     // the picture itself is untouched
+    const double full = share(plain, 0, size);
+    size_t offset = 0;
+    double least = 1.0, lost = 1.0;
+    for (uint32_t s = size, level = 0; level < levels; ++level, s = std::max(1u, s / 2))
+    {
+        lost = std::min(lost, share(plain, offset, s));
+        least = std::min(least, share(kept, offset, s) / full);
+        for (size_t i = 0; i < static_cast<size_t>(s) * s; ++i)
+            for (int c = 0; c < 3; ++c) CHECK(plain[offset + i * 4 + c] == kept[offset + i * 4 + c]);      // only alpha changes
+        offset += static_cast<size_t>(s) * s * 4;
+    }
+    CHECK(full > 0.15 && full < 0.25);
+    CHECK(lost == 0.0);                                                              // without it, there is nothing left of them far away
+    CHECK(least > 0.8);
+    // the colour of what is not there (black here) stays out of the smaller levels; without holes it is the same average as ever
+    auto black = LeafPicture(size, 16, 4.0f, 1.0f);
+    for (size_t i = 0; i < black.size(); i += 4) if (black[i + 3] == 0) black[i] = black[i + 1] = black[i + 2] = 0;
+    auto dark = black;
+    ImageMips::AppendMipChain(dark, size, size, TextureColorSpace::SRGB);
+    ImageMips::AppendMipChain(black, size, size, TextureColorSpace::SRGB, true);
+    CHECK(dark[dark.size() - 3] < 70);                                               // the last level: a fifth of the green
+    CHECK(std::abs(black[black.size() - 3] - 120) <= 3 && black[black.size() - 1] == dark[dark.size() - 1]);
+    auto a = std::vector<uint8_t>(size_t(16) * 16 * 4, 255), b = a;
+    for (size_t i = 0; i < a.size(); ++i) if (i % 4 != 3) a[i] = b[i] = static_cast<uint8_t>(i * 7);
+    ImageMips::AppendMipChain(a, 16, 16, TextureColorSpace::SRGB);
+    ImageMips::AppendMipChain(b, 16, 16, TextureColorSpace::SRGB, true);
+    CHECK(std::equal(a.begin(), a.end(), b.begin(), [](int x, int y) { return std::abs(x - y) <= 1; }));
+    // nothing solid in it: nothing to keep
+    std::vector<uint8_t> faint(8 * 8 * 4, 60);
+    const uint32_t few = ImageMips::AppendMipChain(faint, 8, 8, TextureColorSpace::SRGB);
+    const auto before = faint;
+    ImageMips::KeepCoverage(faint, 8, 8, few);
+    CHECK(faint == before);
+}
+
 // ----------------------------------------------------------------------------------------- shading models + render state
 static void TestShadingModelTable()
 {
@@ -998,6 +1080,41 @@ static void TestImportedRenderState()
     CHECK(ImportedRenderState("BLEND", 1.0f, false) == RenderState::Blended());
     CHECK(ImportedRenderState("OPAQUE", 0.3f, false) == solid);
     CHECK(ImportedRenderState("something else", 0.5f, false) == RenderState::Blended());   // unknown: the old rule
+
+    // BLEND with a picture that was looked at: leaves are a cut-out, a solid picture (or none) is solid, a soft one stays blended
+    using RHI::TextureAlpha;
+    const RenderState leaves = ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Cutout);
+    CHECK(leaves.alphaTest && !IsBlended(leaves) && leaves.cull == RHI::CullMode::None);
+    CHECK(ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Opaque) == solid);
+    CHECK(ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Soft) == RenderState::Blended());
+    // see-through by its own opacity: glass, whatever its picture says; and the picture of an OPAQUE one is not asked
+    for (TextureAlpha a : { TextureAlpha::Unknown, TextureAlpha::Opaque, TextureAlpha::Cutout, TextureAlpha::Soft })
+    {
+        CHECK(ImportedRenderState("BLEND", 0.25f, true, a) == RenderState::Blended());
+        CHECK(ImportedRenderState("OPAQUE", 1.0f, true, a) == solid && ImportedRenderState("", 1.0f, true, a) == solid);
+        CHECK(ImportedRenderState("MASK", 1.0f, true, a) == masked);
+    }
+}
+
+static void TestSolidPartOfABlendedMaterial()
+{
+    Material m("leaf", ShadingModel::Lit);
+    CHECK(!m.HasSolidPart());                                        // not blended: all of it is
+    m.SetRenderState(RenderState::Blended());
+    CHECK(m.HasSolidPart());
+    m.SetAlpha(0.5f);
+    CHECK(!m.HasSolidPart());                                        // glass
+    m.SetAlpha(1.0f);
+    m.GetRenderState().depthWrite = DepthWriteMode::Off;
+    CHECK(!m.HasSolidPart());                                        // the material said so
+    m.SetRenderState(RenderState::Blended());
+    m.SetBlendMode(RHI::BlendMode::Additive);
+    CHECK(!m.HasSolidPart());                                        // light added to light hides nothing
+    m.SetRenderState(RenderState::Overlay());
+    CHECK(!m.HasSolidPart());
+    Material water("water", ShadingModel::Water);
+    water.SetRenderState(RenderState::Blended());
+    CHECK(!water.HasSolidPart());
 }
 
 int main()
@@ -1053,6 +1170,9 @@ int main()
         { "cut-out: the render state resolves to solid with holes", TestCutoutRenderState },
         { "cut-out: material, factory, override",                   TestCutoutMaterial },
         { "cut-out: what an importer makes of the file's alpha",    TestImportedRenderState },
+        { "cut-out: what a picture's alpha says",                   TestWhatAPicturesAlphaSays },
+        { "cut-out: leaves do not go thin in the mips",             TestLeavesKeepTheirShareInTheMips },
+        { "blended: which materials have a solid part",             TestSolidPartOfABlendedMaterial },
     };
     for (auto& t : tests)
     {

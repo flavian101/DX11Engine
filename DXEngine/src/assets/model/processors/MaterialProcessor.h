@@ -29,7 +29,7 @@ namespace DXEngine
 		// WHAT the pixels compute and HOW the surface is drawn are decided separately (see MaterialTypes.h): an imported
 		// material with opacity < 1 is a Lit material with a blended RenderState, not a different kind of material.
 		ShadingModel DetermineShadingModel(const aiMaterial* material) const;
-		RenderState  DetermineRenderState(const aiMaterial* material) const;
+		RenderState  DetermineRenderState(const aiMaterial* material, const Material& made, bool withTextures) const;   // 'made': the same material with its textures
 
 		// The texture files that were named but could not be loaded, since the last call: the name in the model and the file it was
 		// found as ("" = not found). ModelCache keeps them: when one turns up later, the model is read again.

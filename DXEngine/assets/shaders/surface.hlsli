@@ -41,6 +41,23 @@ struct Surface
     float2 uv;             // the texture coordinate AFTER parallax (for any further sampling)
 };
 
+// The back of a two-sided surface (a leaf card, cloth) is lit as a surface that faces the viewer: its normal is turned round, and the tangent
+// frame's hand with it, so a normal map keeps its bumps. Left as it was, the normal points away from the viewer, the Fresnel term takes that
+// for the flattest glance there is, and the back came out black or as a grey glare. 'front' is SV_IsFrontFace; a mirrored object (a negative
+// scale) shows its outside as "back" faces whose normals are right already, so the normal is asked too.
+void FaceTheViewer(inout StandardVertexOutput input, bool front, float3 V)
+{
+#if HAS_NORMAL_ATTRIBUTE
+    if (!front && dot(input.normal, V) < 0.0)
+    {
+        input.normal = -input.normal;
+#if HAS_TANGENT_ATTRIBUTE
+        input.tangent.w = -input.tangent.w;
+#endif
+    }
+#endif
+}
+
 Surface EvaluateSurface(StandardVertexOutput input, float3 V)
 {
     Surface s;

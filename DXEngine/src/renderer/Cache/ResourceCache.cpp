@@ -48,7 +48,7 @@ namespace DXEngine
     std::shared_ptr<RHI::IPipeline> ResourceCache::GetPipeline(const Material& material,
                                                                const Mesh& mesh,
                                                                const std::shared_ptr<ShaderProgram>& program,
-                                                               bool afterPrepass)
+                                                               bool afterPrepass, bool solidPart)
     {
         const auto& resource = mesh.GetResource();
         if (!program || !program->IsValid() || !resource || !resource->GetVertexData())
@@ -70,6 +70,11 @@ namespace DXEngine
         {
             key.depthTest  = RHI::DepthTestMode::LessEqual;               // the pre-pass wrote this very surface's depth
             key.depthWrite = false;
+        }
+        if (solidPart)
+        {
+            key.blendMode  = RHI::BlendMode::Opaque;
+            key.depthWrite = true;
         }
 
         if (auto it = m_Pipelines.find(key); it != m_Pipelines.end())

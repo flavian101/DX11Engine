@@ -40,6 +40,9 @@ namespace DXEngine
         void BeginPass(FrameContext& ctx);           // per-pass state: camera matrices, sampler, lights
 
         void Draw(FrameContext& ctx, const DrawItem& item);                       // 3D item: all its instances in one draw
+        // Only the solid pixels of a blended item, with their depth (nothing when its material has none: Material::HasSolidPart). The Draw
+        // that follows lays the rest over the picture: where the solid ones are, its depth test finds them.
+        void DrawSolidPart(FrameContext& ctx, const DrawItem& item);
 
         // ---- depth pre-pass: the opaque items once, depth only, through the colour pass's own vertex shaders ----
         // BeginPrepass binds what those vertex shaders read (b0 with the CAMERA's matrices, b1 bones): no material, no light.
@@ -82,11 +85,12 @@ namespace DXEngine
         void BindMaterial(FrameContext& ctx, Material& material);
         // The GPU terrain: its images and b11 for a draw of its patch (nothing when 'patch' is the one bound already; null binds nothing).
         void BindTerrainPatch(const TerrainPatchDraw* patch);
-        // 'afterPrepass': the depth pre-pass already drew this surface (see GetPipeline's flag)
+        void DrawItemNow(FrameContext& ctx, const DrawItem& item, bool solidPart);
+        // 'afterPrepass': the depth pre-pass already drew this surface; 'solidPart': DrawSolidPart (see GetPipeline's flags)
         void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
-                      bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount);
+                      bool afterPrepass, bool solidPart, uint32_t firstInstance, uint32_t instanceCount);
         void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount);
-        std::shared_ptr<ShaderProgram> ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material);
+        std::shared_ptr<ShaderProgram> ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material, bool solidPart = false);
         RHI::IPipeline* DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull, const Material* cutout);
         RHI::IPipeline* PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material);
 

@@ -26,6 +26,15 @@ namespace DXEngine {
 		m_Dirty      = true;            // our own constant buffer has not seen these values
 	}
 
+	bool Material::HasSolidPart() const
+	{
+		if (m_State.blend != RHI::BlendMode::AlphaBlend && m_State.blend != RHI::BlendMode::Premultiplied) return false;
+		if (m_State.depthWrite != DepthWriteMode::Auto) return false;
+		if (m_State.depthTest != RHI::DepthTestMode::Less && m_State.depthTest != RHI::DepthTestMode::LessEqual) return false;
+		if (m_Model != ShadingModel::Lit && m_Model != ShadingModel::Unlit && m_Model != ShadingModel::Emissive) return false;    // the ones with the alpha test
+		return m_Properties.diffuseColor.w * m_Properties.alpha >= kSolidAlpha;         // (a picture only makes it less)
+	}
+
 	void Material::SetTexture(TextureSlot slot, std::shared_ptr < RHI::ITexture> texture)
 	{
 		if (!MaterialSlots::IsValid(slot))

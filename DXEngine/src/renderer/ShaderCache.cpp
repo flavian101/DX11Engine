@@ -107,7 +107,7 @@ namespace DXEngine
 		}
 	}
 
-	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderForMaterial(const VertexLayout& layout, const Material* material)
+	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderForMaterial(const VertexLayout& layout, const Material* material, uint32_t passFeatures)
 	{
 		if (!m_Initialized) {
 			LogError("ShaderCache not initialized");
@@ -123,7 +123,7 @@ namespace DXEngine
 		ShaderVariantKey key;
 		key.model = material->GetShadingModel();
 		key.layoutHash = layout.GetHash();
-		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended(), material->IsAlphaTest());
+		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended(), material->IsAlphaTest()) | passFeatures;
 		key.textureMask = material->GetTextureMask();      // which textures it has: decided by the slot table
 
 		// Try to get cached variant (the layout is only read when it has to be compiled)
@@ -616,12 +616,17 @@ namespace DXEngine
 		// Rendering features
 		if (features & ShaderFeature::Shadows)
 			defines << "#define ENABLE_SHADOWS 1\n";
+		if (features & ShaderFeature::AmbientTarget)
+			defines << "#define WRITES_AMBIENT 1\n";
 		if ((features & ShaderFeature::AlphaTest) || (features & ShaderFeature::Blended))
 			defines << "#define ENABLE_ALPHA_TEST 1\n";
 		// Two different jobs for the same discard. A CUT-OUT material wants the hard 0.5 of the cut-out convention (the shaders'
 		// default, so nothing is defined). A BLENDED one only wants to skip pixels that would be invisible anyway: 0.1. A material
 		// that is both asked for the cut-out explicitly, so its holes are where the artist painted them.
-		if ((features & ShaderFeature::Blended) && !(features & ShaderFeature::AlphaTest))
+		// The draw of a blended surface's solid pixels alone leaves out all the others (kSolidAlpha).
+		if (features & ShaderFeature::SolidPart)
+			defines << "#define ALPHA_TEST_THRESHOLD " << kSolidAlpha << "\n";
+		else if ((features & ShaderFeature::Blended) && !(features & ShaderFeature::AlphaTest))
 			defines << "#define ALPHA_TEST_THRESHOLD 0.1\n";
 
 		return defines.str();
@@ -1123,6 +1128,8 @@ namespace DXEngine
 			if (HasFeature(flags, ShaderFeature::AlphaTest)) featureNames.push_back("AlphaTest");
 			if (HasFeature(flags, ShaderFeature::Blended)) featureNames.push_back("Blended");
 			if (HasFeature(flags, ShaderFeature::TerrainPatch)) featureNames.push_back("TerrainPatch");
+			if (HasFeature(flags, ShaderFeature::AmbientTarget)) featureNames.push_back("AmbientTarget");
+			if (HasFeature(flags, ShaderFeature::SolidPart)) featureNames.push_back("SolidPart");
 
 			if (featureNames.empty()) {
 				return "None";

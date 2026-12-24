@@ -80,6 +80,13 @@ namespace DXEngine::RHI
 		
 		//Binding
 		virtual void* GetNativeHandle()const = 0; //platform-specific handle
+
+		// What its alpha says, for a picture that was loaded (ImageLoader sets it)
+		TextureAlpha GetAlpha() const { return m_Alpha; }
+		void SetAlpha(TextureAlpha alpha) { m_Alpha = alpha; }
+
+	private:
+		TextureAlpha m_Alpha = TextureAlpha::Unknown;
 	};
 
 	class ISampler : public IGraphicsResource

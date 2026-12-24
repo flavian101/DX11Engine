@@ -332,7 +332,7 @@ SceneOutput main(StandardVertexOutput input)
         return Unshaded(float4(LightHeatmap(input.position), 1.0));
 
     // linear HDR light: the tone-mapping pass does exposure, the curve and the display encoding
-    SceneOutput o;
-    o.color = float4(ShadeSurface(surface, input, V, o.ambient), 1.0);
-    return o;
+    float3 ambient;
+    const float3 colorLit = ShadeSurface(surface, input, V, ambient);
+    return Shaded(float4(colorLit, 1.0), ambient);
 }

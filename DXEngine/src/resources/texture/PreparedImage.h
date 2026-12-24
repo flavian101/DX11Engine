@@ -18,6 +18,7 @@ namespace DXEngine
         uint32_t           width = 0;
         uint32_t           height = 0;
         uint32_t           mipLevels = 0;
+        RHI::TextureAlpha  alpha = RHI::TextureAlpha::Unknown;      // of a colour picture (sRGB): kept in its cooked copy too
         std::vector<uint8_t> data;
 
         std::string cookedFile;                  // where its cooked copy belongs ("" = the cache is off, or the source has no file)

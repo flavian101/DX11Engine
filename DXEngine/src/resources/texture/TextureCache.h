@@ -10,7 +10,8 @@
 //
 // What is stored: BC7 (sRGB for colours) when compression is on and the image's sides are multiples of 4, which D3D11 needs for
 // a compressed texture; otherwise the RGBA8 levels, which still saves decoding and building the mips. BC7 is used for normal and
-// data maps too: one byte a pixel like BC5, every channel kept, and the shaders read them unchanged.
+// data maps too: one byte a pixel like BC5, every channel kept, and the shaders read them unchanged. And what a colour picture's alpha
+// says (PreparedImage::alpha), as the file's alpha mode.
 // ============================================================================
 #include "PreparedImage.h"
 #include <cstdint>
@@ -44,7 +45,8 @@ namespace DXEngine
         std::vector<std::string> CookedNamesFor(const std::string& source, const std::vector<uint32_t>& sizeCaps);
 
         // Reads a cooked copy into 'image' (format, size, levels, data; the name and colour space are left alone). False when it is
-        // missing or unreadable (then 'image' is unchanged).
+        // missing or unreadable (then 'image' is unchanged). Also for a colour picture (image.colorSpace) whose copy does not say what its alpha
+        // is: made before that was looked at, so its mips let leaves go thin; it is cooked again, under the same name.
         bool Read(const std::string& file, PreparedImage& image, std::string* error = nullptr);
 
         // Writes 'image' as a cooked copy (to a temporary name first, so a half-written file is never read).

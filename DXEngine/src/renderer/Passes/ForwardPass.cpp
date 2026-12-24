@@ -75,14 +75,22 @@ namespace DXEngine
         vp.maxDepth = 1.0f;
         ctx.cmd->SetViewport(vp);
 
-        // water reads how deep it is, from the depth of what was drawn before the transparent things
-        if (m_Queue == Queue::Transparent
-            && std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.material && i.material->GetShadingModel() == ShadingModel::Water; }))
-            ctx.sceneDepth = CopyDepth(ctx);
-
         // HOW we draw each item (the drawer's job)
         m_Drawer.BeginPass(ctx);
-        ctx.sceneDepth = nullptr;
+        if (m_Queue == Queue::Transparent)
+        {
+            // First what is solid in the blended things (the inside of a leaf), nearest first: it hides what is behind it, also in its own mesh.
+            for (auto item = items.rbegin(); item != items.rend(); ++item)
+                m_Drawer.DrawSolidPart(ctx, *item);
+
+            // water reads how deep it is, from the depth of everything solid
+            if (std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.material && i.material->GetShadingModel() == ShadingModel::Water; }))
+            {
+                ctx.sceneDepth = CopyDepth(ctx);
+                m_Drawer.BeginPass(ctx);                              // (binds it)
+                ctx.sceneDepth = nullptr;
+            }
+        }
         for (const DrawItem& item : items)
             m_Drawer.Draw(ctx, item);
     }

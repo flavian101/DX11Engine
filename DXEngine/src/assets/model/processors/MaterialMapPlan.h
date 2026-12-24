@@ -70,5 +70,8 @@ namespace DXEngine
     // alphaMode the old rule holds: blended when the opacity is below 1. A cut-out honours the file's double-sided flag, because
     // a leaf card is nearly always drawn from both sides; solid and blended materials keep the engine's default (cull back), which is
     // what the importer always did.
-    RenderState ImportedRenderState(const std::string& alphaMode, float opacity, bool twoSided);
+    // 'picture' is what the alpha of its colour picture says (Opaque also when it has none), and corrects a BLEND: exporters write it for
+    // everything that has an alpha channel, leaves above all, whose picture is a cut-out. Blended, the leaves at the back of a tree show
+    // through the ones in front. So a solid material with a cut-out picture is a cut-out, and one with nothing see-through is solid.
+    RenderState ImportedRenderState(const std::string& alphaMode, float opacity, bool twoSided, RHI::TextureAlpha picture = RHI::TextureAlpha::Unknown);
 }

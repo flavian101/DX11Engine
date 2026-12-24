@@ -46,7 +46,7 @@ namespace DXEngine
             // One 2x2 box-filter step: the level at 'src' (pw x ph) becomes max(1, pw/2) x max(1, ph/2) pixels at 'dst'. sRGB colour is
             // averaged as light, data and alpha as plain numbers. 'src' and 'dst' may be the same buffer (each output pixel is written
             // after the four it reads, which come at or after it).
-            void HalveLevel(const uint8_t* src, uint32_t pw, uint32_t ph, uint8_t* dst, bool srgb)
+            void HalveLevel(const uint8_t* src, uint32_t pw, uint32_t ph, uint8_t* dst, bool srgb, bool cutout = false)
             {
                 const uint32_t nw = std::max(1u, pw / 2);
                 const uint32_t nh = std::max(1u, ph / 2);
@@ -59,8 +59,19 @@ namespace DXEngine
                         const uint32_t x0 = std::min(2 * x,     pw - 1);
                         const uint32_t x1 = std::min(2 * x + 1, pw - 1);
                         uint8_t out[4];
+                        const uint8_t* const four[4] = { src + (static_cast<size_t>(y0) * pw + x0) * 4, src + (static_cast<size_t>(y0) * pw + x1) * 4,
+                                                         src + (static_cast<size_t>(y1) * pw + x0) * 4, src + (static_cast<size_t>(y1) * pw + x1) * 4 };
+                        const uint32_t there = cutout ? four[0][3] + four[1][3] + four[2][3] + four[3][3] : 0;
                         for (uint32_t c = 0; c < 4; ++c)
                         {
+                            if (there > 0 && c < 3)  // a cut-out: the colour of what is there
+                            {
+                                float sum = 0.0f;
+                                for (const uint8_t* p : four) sum += static_cast<float>(p[3]) * (srgb ? SrgbToLinear(p[c]) : static_cast<float>(p[c]));
+                                sum /= static_cast<float>(there);
+                                out[c] = srgb ? LinearToSrgb(sum) : static_cast<uint8_t>(sum + 0.5f);
+                                continue;
+                            }
                             auto at = [&](uint32_t sx, uint32_t sy) -> uint8_t { return src[(static_cast<size_t>(sy) * pw + sx) * 4 + c]; };
                             if (srgb && c < 3)       // colour channels of an sRGB image: average the LIGHT, not the code values
                                 out[c] = LinearToSrgb(0.25f * (SrgbToLinear(at(x0, y0)) + SrgbToLinear(at(x1, y0)) +
@@ -74,7 +85,7 @@ namespace DXEngine
             }
         }
 
-        uint32_t AppendMipChain(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, TextureColorSpace colorSpace)
+        uint32_t AppendMipChain(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, TextureColorSpace colorSpace, bool cutout)
         {
             const bool srgb = colorSpace == TextureColorSpace::SRGB;
             uint32_t levels = 1;
@@ -86,7 +97,7 @@ namespace DXEngine
                 const uint32_t nh = std::max(1u, ph / 2);
                 const size_t newOffset = pixels.size();
                 pixels.resize(newOffset + static_cast<size_t>(nw) * nh * 4);   // may reallocate: take the pointers after it
-                HalveLevel(pixels.data() + prevOffset, pw, ph, pixels.data() + newOffset, srgb);
+                HalveLevel(pixels.data() + prevOffset, pw, ph, pixels.data() + newOffset, srgb, cutout);
                 prevOffset = newOffset;
                 pw = nw;
                 ph = nh;
@@ -95,14 +106,75 @@ namespace DXEngine
             return levels;
         }
 
-        uint32_t ShrinkToFit(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height, uint32_t maxSize, TextureColorSpace colorSpace)
+        RHI::TextureAlpha AlphaOf(const std::vector<uint8_t>& pixels, uint32_t width, uint32_t height)
+        {
+            const size_t count = static_cast<size_t>(width) * height;
+            if (count == 0 || pixels.size() < count * 4) return RHI::TextureAlpha::Unknown;
+            constexpr int kHole = 26, kSolid = 230, kAll = 250;            // 0.1 and 0.9; nothing below kAll: no alpha to speak of
+            const auto alpha = [&](size_t i) { return static_cast<int>(pixels[i * 4 + 3]); };
+            size_t holes = 0, some = 0;
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (alpha(i) < kAll) ++some;
+                if (alpha(i) < kHole) ++holes;
+            }
+            if (some == 0) return RHI::TextureAlpha::Opaque;
+            const size_t there = count - holes;
+            if (holes * 100 < count || there == 0) return RHI::TextureAlpha::Soft;      // (hardly a hole: not cut out of anything)
+
+            // Half see-through with only half see-through pixels two steps away on every side: an area, not an edge.
+            const auto between = [&](uint32_t x, uint32_t y) { const int a = alpha(static_cast<size_t>(y) * width + x); return a >= kHole && a < kSolid; };
+            size_t area = 0;
+            for (uint32_t y = 0; y < height; ++y)
+                for (uint32_t x = 0; x < width; ++x)
+                    if (between(x, y) && between(x >= 2 ? x - 2 : 0, y) && between(std::min(x + 2, width - 1), y)
+                        && between(x, y >= 2 ? y - 2 : 0) && between(x, std::min(y + 2, height - 1))) ++area;
+            return area * 50 <= there ? RHI::TextureAlpha::Cutout : RHI::TextureAlpha::Soft;
+        }
+
+        void KeepCoverage(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, uint32_t levels)
+        {
+            constexpr int kPass = 128;                                     // the shaders' 0.5
+            double share = 0.0;
+            size_t offset = 0;
+            for (uint32_t level = 0; level < levels; ++level)
+            {
+                const size_t count = static_cast<size_t>(width) * height;
+                if (offset + count * 4 > pixels.size()) return;
+                uint8_t* const at = pixels.data() + offset;
+                std::array<size_t, 256> histogram{};
+                for (size_t i = 0; i < count; ++i) ++histogram[at[i * 4 + 3]];
+                if (level == 0)
+                {
+                    size_t passing = 0;
+                    for (int a = kPass; a < 256; ++a) passing += histogram[a];
+                    if (passing == 0) return;
+                    share = static_cast<double>(passing) / static_cast<double>(count);
+                }
+                else
+                {
+                    // the alpha that as many pixels have as should pass: it becomes 0.5
+                    const size_t wanted = std::max<size_t>(1, static_cast<size_t>(share * static_cast<double>(count) + 0.5));
+                    int cut = 255;
+                    for (size_t passing = histogram[255]; passing < wanted && cut > 1; ) passing += histogram[--cut];
+                    if (cut != kPass)
+                        for (size_t i = 0; i < count; ++i)
+                            at[i * 4 + 3] = static_cast<uint8_t>(std::min(255, (at[i * 4 + 3] * kPass + cut - 1) / cut));
+                }
+                offset += count * 4;
+                width = std::max(1u, width / 2);
+                height = std::max(1u, height / 2);
+            }
+        }
+
+        uint32_t ShrinkToFit(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height, uint32_t maxSize, TextureColorSpace colorSpace, bool cutout)
         {
             if (maxSize == 0) return 0;
             const bool srgb = colorSpace == TextureColorSpace::SRGB;
             uint32_t halvings = 0;
             while (width > maxSize || height > maxSize)
             {
-                HalveLevel(pixels.data(), width, height, pixels.data(), srgb);       // in place: the smaller level overwrites the front
+                HalveLevel(pixels.data(), width, height, pixels.data(), srgb, cutout);       // in place: the smaller level overwrites the front
                 width = std::max(1u, width / 2);
                 height = std::max(1u, height / 2);
                 ++halvings;

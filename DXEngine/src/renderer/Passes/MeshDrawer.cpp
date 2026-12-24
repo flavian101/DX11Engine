@@ -348,7 +348,14 @@ namespace DXEngine
     }
 
     // ------------------------------------------------------------------
-    void MeshDrawer::Draw(FrameContext& ctx, const DrawItem& item)
+    void MeshDrawer::Draw(FrameContext& ctx, const DrawItem& item) { DrawItemNow(ctx, item, false); }
+
+    void MeshDrawer::DrawSolidPart(FrameContext& ctx, const DrawItem& item)
+    {
+        if (item.material && item.material->HasSolidPart()) DrawItemNow(ctx, item, true);
+    }
+
+    void MeshDrawer::DrawItemNow(FrameContext& ctx, const DrawItem& item, bool solidPart)
     {
         if (!item.mesh || !item.material || !m_Cmd) return;
 
@@ -360,7 +367,7 @@ namespace DXEngine
 
         UploadBonesFor(*item.mesh, item.boneMatrices);
         BindTerrainPatch(item.terrainPatch);
-        DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.lod, item.depthPrepassed, item.firstInstance, instanceCount);
+        DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.lod, item.depthPrepassed, solidPart, item.firstInstance, instanceCount);
     }
 
     // The shader variant of a material on a mesh: the colour pass and the depth pre-pass must pick the SAME program, so
@@ -368,29 +375,33 @@ namespace DXEngine
     //    The lookup is four integers and one hash-map find (ShaderVariantKey; the layout's hash and attribute mask are computed
     //    once, when the layout is finalized), so it allocates nothing; the pre-pass still calls it once per run of equal
     //    (material, mesh) items.
-    std::shared_ptr<ShaderProgram> MeshDrawer::ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material)
+    std::shared_ptr<ShaderProgram> MeshDrawer::ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material, bool solidPart)
     {
         const auto& resource = mesh.GetResource();
         if (!resource || !resource->GetVertexData()) return nullptr;
 
         auto& svc = *ctx.services;
         const VertexLayout& layout = resource->GetVertexData()->GetLayout();
-        std::shared_ptr<ShaderProgram> program = svc.shaders->GetShaderForMaterial(layout, &material);
+        // The opaque pass has a second picture bound while ambient occlusion is on (ForwardPass); no other pass has one. Decided from the
+        // material's queue, so that the passes that only want its vertex shader (pre-pass, highlight) get the very same variant.
+        uint32_t passFeatures = solidPart ? ShaderFeature::SolidPart : 0u;
+        if (ctx.targets.ambient && material.GetRenderQueue() == RenderQueue::Opaque) passFeatures |= ShaderFeature::AmbientTarget;
+        std::shared_ptr<ShaderProgram> program = svc.shaders->GetShaderForMaterial(layout, &material, passFeatures);
         if (!program || !program->IsValid())
             program = svc.shaders->GetFallbackShader(material.GetShadingModel());
         return program;
     }
 
     void MeshDrawer::DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
-                              bool afterPrepass, uint32_t firstInstance, uint32_t instanceCount)
+                              bool afterPrepass, bool solidPart, uint32_t firstInstance, uint32_t instanceCount)
     {
         auto& svc = *ctx.services;
 
         // 1) shader variant -> pipeline (both cached)
-        std::shared_ptr<ShaderProgram> program = ResolveProgram(ctx, mesh, material);
+        std::shared_ptr<ShaderProgram> program = ResolveProgram(ctx, mesh, material, solidPart);
         if (!program) return;
 
-        std::shared_ptr<RHI::IPipeline> pipeline = svc.resources->GetPipeline(material, mesh, program, afterPrepass);
+        std::shared_ptr<RHI::IPipeline> pipeline = svc.resources->GetPipeline(material, mesh, program, afterPrepass, solidPart);
         if (!pipeline) return;
 
         if (pipeline.get() != m_LastPipeline)

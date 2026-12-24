@@ -519,6 +519,14 @@ namespace DXEngine::RHI
         Texture2DArray
     };
 
+    // What the alpha of a colour picture says. It comes from looking at its pixels (ImageMips::AlphaOf), not from the device.
+    enum class TextureAlpha : uint8_t {
+        Unknown,        // nobody looked
+        Opaque,         // solid everywhere
+        Cutout,         // solid or not there, but for the edges: a leaf, a fence
+        Soft            // parts are half see-through: glass, smoke, hair
+    };
+
     struct TextureDesc {
         TextureType type = TextureType::Texture2D;
         TextureFormat format = TextureFormat::RGBA8_UNORM;

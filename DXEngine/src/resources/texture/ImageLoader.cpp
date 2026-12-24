@@ -63,11 +63,14 @@ namespace DXEngine
         // Level 0 (RGBA8) -> shrunk to the cap, with its mips, in 'prepared'. Any thread.
         void FillLevels(PreparedImage& prepared, std::vector<uint8_t>& rgba, uint32_t width, uint32_t height, bool generateMipChain, uint32_t maxSize)
         {
-            ImageMips::ShrinkToFit(rgba, width, height, maxSize, prepared.colorSpace);
+            if (prepared.colorSpace == TextureColorSpace::SRGB) prepared.alpha = ImageMips::AlphaOf(rgba, width, height);
+            const bool cutout = prepared.alpha == RHI::TextureAlpha::Cutout;
+            ImageMips::ShrinkToFit(rgba, width, height, maxSize, prepared.colorSpace, cutout);
             prepared.format = FormatFor(prepared.colorSpace);
             prepared.width = width;
             prepared.height = height;
-            prepared.mipLevels = generateMipChain ? ImageMips::AppendMipChain(rgba, width, height, prepared.colorSpace) : 1;
+            prepared.mipLevels = generateMipChain ? ImageMips::AppendMipChain(rgba, width, height, prepared.colorSpace, cutout) : 1;
+            if (cutout) ImageMips::KeepCoverage(rgba, width, height, prepared.mipLevels);
             prepared.data = std::move(rgba);
         }
     }
@@ -161,6 +164,7 @@ namespace DXEngine
         desc.initialData = image.data.data();
         desc.debugName   = image.name;
         auto texture = CreateTexture(device, desc);
+        if (texture) texture->SetAlpha(image.alpha);
         image.data.clear();                                             // the GPU has it now
         image.data.shrink_to_fit();
         return texture;

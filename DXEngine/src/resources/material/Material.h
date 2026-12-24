@@ -48,6 +48,12 @@ namespace DXEngine {
 		RenderQueue GetRenderQueue() const { return ResolveRenderQueue(m_State); }
 		bool        IsBlended() const      { return DXEngine::IsBlended(m_State); }
 
+		// Can pixels of this blended surface be solid (alpha at least kSolidAlpha)? Then they are drawn first, like a cut-out: they hide what
+		// is behind them, in whatever order the surfaces come, and only the soft rest is laid over the picture afterwards (ForwardPass).
+		// Blending alone writes no depth and is sorted by whole objects, so of leaves in one mesh the ones at the back showed through the
+		// ones in front. False for what is see-through everywhere (glass), and where the material chose about its depth itself.
+		bool        HasSolidPart() const;
+
 		// Single-field shortcuts (the state is the source of truth)
 		void SetBlendMode(RHI::BlendMode mode) { m_State.blend = mode; }
 		RHI::BlendMode GetBlendMode() const { return m_State.blend; }

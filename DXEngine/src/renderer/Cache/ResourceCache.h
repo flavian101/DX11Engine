@@ -96,10 +96,12 @@ namespace DXEngine
         // layout + topology, Program = shaders. Returns nullptr if the inputs are unusable.
         // 'afterPrepass': the item was already drawn by the depth pre-pass, so its colour pass uses LessEqual and does
         // not write depth (the depth buffer already holds the nearest surface).
+        // 'solidPart': for the solid pixels of a blended material (Material::HasSolidPart): not blended, and they write depth.
         std::shared_ptr<RHI::IPipeline> GetPipeline(const Material& material,
                                                     const Mesh& mesh,
                                                     const std::shared_ptr<ShaderProgram>& program,
-                                                    bool afterPrepass = false);
+                                                    bool afterPrepass = false,
+                                                    bool solidPart = false);
 
         // The depth pre-pass twin of GetPipeline: the SAME vertex shader as the colour pass (so a vertex lands on exactly
         // the same depth), no pixel shader, no colour target, the material's cull mode.

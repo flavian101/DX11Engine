@@ -1107,6 +1107,19 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
       fountain took 2.3 s, and no frame meanwhile took longer than 5.2 ms.
     - Tests: `model_load_queue_tests`, `model_loader_tests` (beside the renderer), `editor_ui_tests` "models in the background", "items from
       files", `engine_asset_bridge_tests` "its models side by side".
+  * *Leaves, glass and what is behind them.* Trees showed their back branches through the front ones. Exporters write glTF's "BLEND" for
+    everything that has an alpha channel, blended things write no depth, and the triangles inside one mesh are in no order.
+    - The importer looks at the picture (`ImageMips::AlphaOf`): holes and solid parts with only a thin line between them are a cut-out, a
+      picture with nothing see-through is solid, and only what has soft areas stays blended (`ImportedRenderState`). What it found is kept in
+      the texture's cooked copy; copies and kept models made before are made again once.
+    - What stays blended is drawn in two steps: its solid pixels first, with their depth, then the soft rest over them, far to near
+      (`Material::HasSolidPart`, `MeshDrawer::DrawSolidPart`). *Left:* soft or see-through layers inside one mesh still have no order.
+    - The smaller mip levels of a cut-out keep its share of solid pixels, so trees do not go bald far away (`ImageMips::KeepCoverage`), and the
+      colour of what is not there no longer darkens the rims. The back of a two-sided surface is lit as facing the viewer (`FaceTheViewer`).
+    - A surface shader writes the second picture of the contact shadows only in the pass that has it bound
+      (`ShaderFeature::AmbientTarget`); D3D11 warned about every other draw.
+    - Tests: `transparency_tests` (pictures, and the debug layer must stay silent; `--look <model> <folder>` draws a model before and after),
+      `material_tests`, `texture_cache_tests`, `shader_cache_tests`.
   * *Starting* (Debug editor, a project with a terrain, a Scatter and an HDR sky; process start to the first frame): about 21 s before,
     about 4 s now; Release 1.3 to 1.6 s. The very first start with nothing kept: 21 s Debug, 10 s Release (it was 32 s).
     - Compiled shaders are kept beside the engine (`RHI/D3D11/ShaderBytecodeCache`, named by the preprocessed source), and the nine
@@ -1368,6 +1381,5 @@ cameras, J hierarchy and Inspector. One commit per phase.
 ## 6. Deliberately not built yet
 
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
-pooling, cone-shaped light culling for spot lights, cascade blending, shadows from transparent or alpha-tested
-materials, alpha cut-out materials (the `ShaderFeature::AlphaTest` path exists, nothing sets it), two-sided materials,
-streaming of the sky and moon textures.
+pooling, cone-shaped light culling for spot lights, cascade blending, shadows from transparent
+materials, sorting the see-through layers inside one mesh, light that shines through leaves, streaming of the sky and moon textures.

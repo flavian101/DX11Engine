@@ -111,4 +111,7 @@ namespace DXEngine
     // would write depth for the whole card; blended, no depth
     // write, no depth test, a reversed test, the sky, UI) draws exactly as it did without a pre-pass.
     bool        UsesDepthPrepass(const RenderState& state);
+
+    // From this alpha on a pixel of a blended surface is as good as solid (Material::HasSolidPart).
+    inline constexpr float kSolidAlpha = 0.95f;
 }

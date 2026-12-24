@@ -384,6 +384,34 @@ static void TestCutoutVariants()
     CHECK(env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1"));
 }
 
+// What the PASS asks for: a second picture to write (only the opaque pass with ambient occlusion has one bound, and a shader that writes
+// one that is not there gets a warning per draw from D3D11), and the solid pixels of a blended surface alone.
+static void TestPassVariants()
+{
+    Env env;
+    CHECK(env.initialized);
+    const VertexLayout layout = Lit();
+    Material solid("solid", ShadingModel::Lit);
+    auto plain = env.cache->GetShaderForMaterial(layout, &solid);
+    CHECK(plain && !env.SourceHas(1, "#define WRITES_AMBIENT 1"));
+    env.Compiled();
+    auto both = env.cache->GetShaderForMaterial(layout, &solid, ShaderFeature::AmbientTarget);
+    CHECK(both && both != plain && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(1, "#define WRITES_AMBIENT 1"));
+    env.Compiled();
+    CHECK(env.cache->GetShaderForMaterial(layout, &solid) == plain && env.device->compiles.empty());
+
+    Material leaf("leaf", ShadingModel::Lit);
+    leaf.SetRenderState(RenderState::Blended());
+    auto soft = env.cache->GetShaderForMaterial(layout, &leaf);
+    env.Compiled();
+    auto part = env.cache->GetShaderForMaterial(layout, &leaf, ShaderFeature::SolidPart);
+    CHECK(part && part != soft && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(env.SourceHas(1, "#define ALPHA_TEST_THRESHOLD 0.95") && !env.SourceHas(1, "ALPHA_TEST_THRESHOLD 0.1") && env.SourceHas(1, "#define ENABLE_ALPHA_TEST 1"));
+}
+
 static void TestFailuresFallBack()
 {
     Env env;
@@ -811,6 +839,7 @@ int main()
         { "features of a layout",                         TestFeaturesOfALayout },
         { "variants: compiled once each, with what they need", TestVariantsAreCompiledOnceEach },
         { "cut-out: its own variant, the hard threshold",  TestCutoutVariants },
+        { "what a pass asks for: a second picture, the solid part", TestPassVariants },
         { "failures: nothing cached, no crash",           TestFailuresFallBack },
         { "reload: rebuilds what depends on the file",    TestReloadRebuildsWhatDependsOnTheFile },
         { "includes are found",                           TestIncludesAreFound },

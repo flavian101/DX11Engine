@@ -92,9 +92,14 @@
 #define ENABLE_ALPHA_TEST 0
 #endif
 
+// The pass has a second picture bound (SceneOutput::ambient)
+#ifndef WRITES_AMBIENT
+#define WRITES_AMBIENT 0
+#endif
+
 // Pixels with alpha below this are discarded (ENABLE_ALPHA_TEST in the colour pass, always in the shadow caster's pixel shader).
 // 0.5 is the cut-out convention (leaves, fences); a BLENDED material only wants to skip pixels that would be invisible anyway:
-// ShaderCache then defines this as 0.1 (the Blended feature). One definition, so a cut-out's shadow has the holes of its picture.
+// ShaderCache then defines this as 0.1 (the Blended feature), and as 0.95 for the draw of its solid pixels alone (SolidPart). One definition, so a cut-out's shadow has the holes of its picture.
 #ifndef ALPHA_TEST_THRESHOLD
     #define ALPHA_TEST_THRESHOLD 0.5
 #endif
@@ -833,19 +838,28 @@ float3 ThroughFog(float3 light, float3 fromCamera)
     return light * (1.0 - FogAmount(fromCamera / max(distance, 0.0001), distance));
 }
 
-// What the shaders of opaque things write. The second is bound only while ambient occlusion is on; a surface that is not lit from all around
-// writes 0 (never nothing: what it covers may have written something).
+// What the surface shaders write. The second picture (the light from all around, once more, for AmbientOcclusionPass) only where the pass
+// has one bound: WRITES_AMBIENT (ShaderFeature::AmbientTarget). A surface that is not lit from all around writes 0 there (never nothing:
+// what it covers may have written something).
 struct SceneOutput
 {
     float4 color   : SV_Target0;
+#if WRITES_AMBIENT
     float3 ambient : SV_Target1;
+#endif
 };
-SceneOutput Unshaded(float4 color)
+SceneOutput Shaded(float4 color, float3 ambient)
 {
     SceneOutput o;
     o.color = color;
-    o.ambient = 0.0;
+#if WRITES_AMBIENT
+    o.ambient = ambient;
+#endif
     return o;
+}
+SceneOutput Unshaded(float4 color)
+{
+    return Shaded(color, float3(0.0, 0.0, 0.0));
 }
 
 // ========== SHADOW LOOKUPS ==========

@@ -8,7 +8,8 @@ namespace DXEngine
     // ForwardPass: draws ONE list from the BatchQueue into the back buffer.
     //   Queue::Background  -> skyboxes
     //   Queue::Opaque      -> solid geometry (depth write ON, set by the pipeline)
-    //   Queue::Transparent -> blended geometry (depth write OFF, set by the pipeline)
+    //   Queue::Transparent -> blended geometry: what is solid in it first, with its depth (Material::HasSolidPart), then all of it
+    //                         blended, far to near (depth write OFF, set by the pipeline)
     //
     // One class, three instances. The OLD design had separate Opaque / Transparent / Skybox
     // pass files that would all have contained the same bind-and-draw code.

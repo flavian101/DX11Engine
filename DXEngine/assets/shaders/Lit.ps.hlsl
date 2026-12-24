@@ -6,9 +6,10 @@
 #include "common.hlsli"
 #include "surface.hlsli"
 
-SceneOutput main(StandardVertexOutput input)
+SceneOutput main(StandardVertexOutput input, bool front : SV_IsFrontFace)
 {
     const float3 V = normalize(input.viewDir);
+    FaceTheViewer(input, front, V);
     const Surface surface = EvaluateSurface(input, V);
 
 #if ENABLE_ALPHA_TEST
@@ -20,7 +21,7 @@ SceneOutput main(StandardVertexOutput input)
         return Unshaded(float4(LightHeatmap(input.position), 1.0));
 
     // linear HDR light: the tone-mapping pass does exposure, the curve and the display encoding
-    SceneOutput o;
-    o.color = float4(ShadeSurface(surface, input, V, o.ambient), surface.alpha);
-    return o;
+    float3 ambient;
+    const float3 color = ShadeSurface(surface, input, V, ambient);
+    return Shaded(float4(color, surface.alpha), ambient);
 }

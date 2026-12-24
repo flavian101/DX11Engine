@@ -172,6 +172,13 @@ namespace DXEngine
                 meta.mipLevels = image.mipLevels;
                 meta.format = ToDxgi(image.format);
                 meta.dimension = DirectX::TEX_DIMENSION_TEXTURE2D;
+                switch (image.alpha)
+                {
+                case RHI::TextureAlpha::Opaque: meta.SetAlphaMode(DirectX::TEX_ALPHA_MODE_OPAQUE);   break;
+                case RHI::TextureAlpha::Cutout: meta.SetAlphaMode(DirectX::TEX_ALPHA_MODE_CUSTOM);   break;
+                case RHI::TextureAlpha::Soft:   meta.SetAlphaMode(DirectX::TEX_ALPHA_MODE_STRAIGHT); break;
+                default: break;
+                }
                 return meta;
             }
 
@@ -309,6 +316,14 @@ namespace DXEngine
                 return false;
             }
             PreparedImage read = image;
+            switch (meta.GetAlphaMode())
+            {
+            case DirectX::TEX_ALPHA_MODE_OPAQUE:   read.alpha = RHI::TextureAlpha::Opaque;  break;
+            case DirectX::TEX_ALPHA_MODE_CUSTOM:   read.alpha = RHI::TextureAlpha::Cutout;  break;
+            case DirectX::TEX_ALPHA_MODE_STRAIGHT: read.alpha = RHI::TextureAlpha::Soft;    break;
+            default:                               read.alpha = RHI::TextureAlpha::Unknown; break;
+            }
+            if (image.colorSpace == TextureColorSpace::SRGB && read.alpha == RHI::TextureAlpha::Unknown) { Fail(error, "the cooked copy '" + file + "' is an older one"); return false; }
             if (!TakeLevels(scratch, read)) { Fail(error, "the cooked copy '" + file + "' is not a texture this engine cooks"); return false; }
             image = std::move(read);
             image.fromCache = true;
@@ -330,7 +345,7 @@ namespace DXEngine
             temporary += "." + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetCurrentThreadId()) + ".tmp";      // (two loads may cook the same picture)
             // the name says what is in it, so one that somebody else put there meanwhile is this very picture
             const auto there = [&] { std::error_code ignored; return fs::is_regular_file(target, ignored); };
-            if (FAILED(DirectX::SaveToDDSFile(levels.data(), levels.size(), Metadata(image), DirectX::DDS_FLAGS_NONE, temporary.wstring().c_str())))
+            if (FAILED(DirectX::SaveToDDSFile(levels.data(), levels.size(), Metadata(image), DirectX::DDS_FLAGS_FORCE_DX10_EXT_MISC2, temporary.wstring().c_str())))
             {
                 fs::remove(temporary, ec);
                 if (there()) return true;
