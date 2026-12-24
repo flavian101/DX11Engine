@@ -107,7 +107,6 @@ namespace DXEngine
         ExposureState* exposureState = nullptr;   // the view's; null = its exposure is the one set by hand
         TemporalState* temporal = nullptr;     // the view's; null = this view is not drawn with temporal anti-aliasing
         DirectX::XMFLOAT2 jitter{ 0.0f, 0.0f };   // what the scene's passes move the picture by, in clip space (MeshDrawer): 0 without it
-        RHI::ITexture* sceneDepth = nullptr;   // set while the transparent things are drawn, when one of them reads it (water)
         float clearColor[4] = { 0.1f, 0.1f, 0.1f, 1.0f };         // the view's (Renderer::Render copies it in); ClearPass reads it
         const std::vector<Highlight>* highlights = nullptr;      // the view's (Renderer::Render); null or empty = no outline
         OutlineSettings outline;                                  // the view's; SelectionOutlinePass reads it

@@ -2,6 +2,7 @@
 #include "scene/terrain/TerrainQuadtree.h"
 #include <deque>
 #include "../Core/RenderTypes.h"
+#include "../Core/SeeThrough.h"
 #include <DirectXCollision.h>
 #include <DirectXMath.h>
 #include <memory>
@@ -119,6 +120,11 @@ namespace DXEngine
             uint32_t                                lod;
             bool                                    receivesShadows;
         };
+        struct SeeThroughCandidate : Candidate
+        {
+            SeeThrough::Place place;
+            int scattered = -1;                 // a tile of a scatter: its draw is made already (m_ScatteredSeeThrough)
+        };
         struct CasterCandidate
         {
             ShadowCaster             caster;
@@ -137,13 +143,16 @@ namespace DXEngine
         // Scratch memory reused every call so extraction allocates nothing after warm-up. Not state: Extract and
         // ExtractShadowCasters fully rewrite them, which is why this class must not be called from two threads at once.
         mutable std::vector<Candidate>       m_OpaqueScratch;
-        mutable std::vector<Candidate>       m_TransparentScratch;
+        mutable std::vector<SeeThroughCandidate> m_TransparentScratch;
+        mutable std::vector<SeeThrough::Place*>  m_PlaceScratch;
+        mutable std::vector<DrawItem>            m_ScatteredSeeThrough;
         mutable std::vector<CasterCandidate> m_CasterScratch;
         struct FoliageTile
         {
             const std::vector<DirectX::XMFLOAT4X4>* matrices;
             float    distance;
             uint32_t start;                     // where its instances begin, counted from the model's first
+            const DirectX::BoundingBox* box;    // in the world
         };
         mutable std::vector<FoliageTile>     m_TileScratch;
         // One model scattered over something (ForEachScattered): one piece of code finds them, for drawing and for their shadows.

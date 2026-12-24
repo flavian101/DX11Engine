@@ -38,12 +38,6 @@ namespace DXEngine
             return a.distance < b.distance;
         }
 
-        template <class C>
-        bool TransparentLess(const C& a, const C& b)
-        {
-            return a.distance > b.distance;
-        }
-
         // Two opaque candidates are one instanced draw when nothing but the world matrix differs. Skinned objects never
         // merge: each carries its own pose.
         template <class C>
@@ -295,6 +289,7 @@ namespace DXEngine
         m_PatchDraws.clear();
         m_OpaqueScratch.clear();
         m_TransparentScratch.clear();
+        m_ScatteredSeeThrough.clear();
         entt::registry& reg = scene.Registry();
         const BoundingFrustum frustum = BuildFrustum(camera);
 
@@ -441,7 +436,15 @@ namespace DXEngine
                 // reference counts are touched once per DRAW further down, not once per object here.
                 Candidate c{ &renderer.mesh, &material, skin.bones, world, distance,
                              static_cast<uint32_t>(si), lod, renderer.receivesShadows };
-                (queue == RenderQueue::Transparent ? m_TransparentScratch : m_OpaqueScratch).push_back(c);
+                if (queue != RenderQueue::Transparent) { m_OpaqueScratch.push_back(c); continue; }
+                SeeThroughCandidate through;
+                static_cast<Candidate&>(through) = c;
+                const auto& box = renderer.mesh->GetBoundingBox();
+                DirectX::BoundingBox::CreateFromPoints(through.place.box, XMLoadFloat3(&box.min), XMLoadFloat3(&box.max));
+                through.place.box.Transform(through.place.box, XMLoadFloat4x4(&world));
+                through.place.glass = material->IsGlass();
+                through.place.water = material->GetShadingModel() == ShadingModel::Water;
+                m_TransparentScratch.push_back(through);
             }
         }
 
@@ -495,7 +498,6 @@ namespace DXEngine
         }
 
         std::sort(m_OpaqueScratch.begin(), m_OpaqueScratch.end(), OpaqueLess<Candidate>);
-        std::sort(m_TransparentScratch.begin(), m_TransparentScratch.end(), TransparentLess<Candidate>);
 
         auto makeItem = [&](const Candidate& c, uint32_t count)
         {
@@ -522,13 +524,6 @@ namespace DXEngine
             i = j;
         }
 
-        // transparent: far-to-near, one object per draw (a merged draw could not stay sorted against its neighbours)
-        for (const Candidate& c : m_TransparentScratch)
-        {
-            out.transparent.push_back(makeItem(c, 1));
-            out.instances.push_back(InstanceGPU{ c.world });
-        }
-
         // ---- scatters: thousands of rocks and plants that are not entities. The tiles in view and near enough, and for each model
         // one instanced draw per part of it (a pine's trunk and its needles draw the same instances) and per level of detail: the tiles
         // go near to far, so the tiles of one level are one run of instances (a level never comes back further away).
@@ -553,7 +548,7 @@ namespace DXEngine
                     continue;
                 }
                 const float lodDistance = m_Config.lodFrozen ? DistanceTo(t.box, m_Config.lodFrozenAt) : distance;
-                m_TileScratch.push_back({ t.matrices, lodDistance, 0 });
+                m_TileScratch.push_back({ t.matrices, lodDistance, 0, &t.box });
             }
             if (m_TileScratch.empty()) return;
             std::sort(m_TileScratch.begin(), m_TileScratch.end(), [](const FoliageTile& a, const FoliageTile& b) { return a.distance < b.distance; });
@@ -611,7 +606,21 @@ namespace DXEngine
                     item.distanceToCamera = t == 0 ? nearest : m_TileScratch[t].distance;
                     item.receivesShadows  = s.receivesShadows;
                     item.noDepthPrepass   = !m_Config.foliageDepthPrepass;
-                    (material->GetRenderQueue() == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(item));
+                    if (material->GetRenderQueue() != RenderQueue::Transparent) out.opaque.push_back(std::move(item));
+                    else
+                        for (size_t k = t; k < u; ++k)       // tile by tile, sorted with the other see-through things below
+                        {
+                            DrawItem piece = item;
+                            piece.firstInstance    = from + m_TileScratch[k].start;
+                            piece.instanceCount    = (k + 1 < n ? m_TileScratch[k + 1].start : count) - m_TileScratch[k].start;
+                            piece.distanceToCamera = m_TileScratch[k].distance;
+                            SeeThroughCandidate through{};
+                            through.place.box   = *m_TileScratch[k].box;
+                            through.place.glass = material->IsGlass();
+                            through.scattered   = static_cast<int>(m_ScatteredSeeThrough.size());
+                            m_TransparentScratch.push_back(through);
+                            m_ScatteredSeeThrough.push_back(std::move(piece));
+                        }
                     // a highlighted one once more by itself: the same level and the same matrix
                     if (!m_MarkedScratch.empty())
                         for (size_t k = t; k < u; ++k)
@@ -632,6 +641,23 @@ namespace DXEngine
                 }
             }
         });
+
+        // transparent: far-to-near, one object (or one tile of a scatter) per draw: a merged draw could not stay sorted against its neighbours
+        m_PlaceScratch.clear();
+        for (SeeThroughCandidate& c : m_TransparentScratch) m_PlaceScratch.push_back(&c.place);
+        SeeThrough::Rank(m_PlaceScratch, camera.position);
+        std::stable_sort(m_TransparentScratch.begin(), m_TransparentScratch.end(),
+                         [](const SeeThroughCandidate& a, const SeeThroughCandidate& b) { return SeeThrough::Before(a.place, b.place); });
+        for (const SeeThroughCandidate& c : m_TransparentScratch)
+        {
+            if (c.scattered >= 0) out.transparent.push_back(std::move(m_ScatteredSeeThrough[c.scattered]));
+            else
+            {
+                out.transparent.push_back(makeItem(c, 1));
+                out.instances.push_back(InstanceGPU{ c.world });
+            }
+            out.transparent.back().bounds = c.place.box;
+        }
 
         // highlighted: the weakest style first, so where two overlap the stronger one is written last and wins
         std::stable_sort(out.highlighted.begin(), out.highlighted.end(),
@@ -724,7 +750,7 @@ namespace DXEngine
                 const std::shared_ptr<Material>& material =
                     (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
                                                                                : renderer.mesh->GetMaterial(si);
-                if (!material || material->GetRenderQueue() != RenderQueue::Opaque)
+                if (!material || !material->CastsShadow())
                     continue;                                                // glass, the sky and UI do not cast (yet)
 
                 CasterCandidate c;
@@ -805,6 +831,7 @@ namespace DXEngine
                 for (size_t p = 0; p < parts.size(); ++p)
                 {
                     const FoliagePart& part = parts[p];
+                    if (const auto& look = s.MaterialOf(part); look->IsGlass() && !look->CastsShadow()) continue;      // light goes through it
                     CasterCandidate c;
                     c.caster.mesh         = part.mesh.get();
                     c.caster.material     = s.MaterialOf(part).get();

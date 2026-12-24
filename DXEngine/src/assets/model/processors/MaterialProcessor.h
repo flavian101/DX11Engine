@@ -58,14 +58,14 @@ namespace DXEngine
 			std::vector<std::string>* warnings);
 
 		// Loads the texture file (as the model names it) into `slot`. Returns true when it is bound.
-		bool LoadTextureFile(std::shared_ptr<Material> mat, const std::string& relativePath,
+		bool LoadTextureFile(Material& mat, const std::string& relativePath,
 			const std::string& directory, aiTextureType type, TextureSlot slot);
 
 		void ConfigureMaterialFromTextures(std::shared_ptr<Material> mat);
 
 		// The rest of what the file says about the surface (reflectance, clear coat, strengths, tiling), and what leaves need. Last: it asks
 		// how the material is drawn and which maps it got.
-		void LoadLayers(Material& mat, const aiMaterial* aiMat, const ModelLoadOptions& options, const GltfMaterialNotes* notes, std::vector<std::string>* warnings);
+		void LoadLayers(Material& mat, const aiMaterial* aiMat, const std::string& directory, const ModelLoadOptions& options, const GltfMaterialNotes* notes, std::vector<std::string>* warnings);
 
 		std::string GetTextureFilename(const aiMaterial* material, aiTextureType type,
 			const std::string& directory);

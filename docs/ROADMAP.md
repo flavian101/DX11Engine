@@ -73,7 +73,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
 | b12 | the bones of the picture before (motion vectors of skinned meshes only) | `MeshDrawer` |
-| t0..t11 | material textures: one row per slot in `MaterialSlots.cpp`; declarations are generated and prepended to every shader | `MeshDrawer` |
+| t0..t31, t96.. | material textures: one row per slot in `MaterialSlots.cpp` (slots from 32 on are at t96 and up: `MaterialSlots::Register`); declarations are generated and prepended to every shader | `MeshDrawer` |
 | t32 | `StructuredBuffer<LightGPU>`: point + spot lights | `LightSystem` |
 | t33 / t34 | cluster ranges `{offset, count}` / cluster light indices | `LightSystem` |
 | t35 / t36 | shadow atlas (`Texture2D<float>`, D32_FLOAT) / `StructuredBuffer<ShadowView>` | `ShadowPass` / `ShadowSystem` |
@@ -82,14 +82,15 @@ submitted completely, so they share everything that is not a target (device, cac
 | t41 | `StructuredBuffer<InstanceData>`: the world matrix of every drawn object, four float4 rows (`InstanceGPU`, 64 bytes), VERTEX stage only. A draw of N identical objects is one draw of N instances; the vertex shader reads `Instances[InstanceBase + SV_InstanceID]` (D3D does not add the start instance to `SV_InstanceID`). The shadow pass binds its own buffer here | `InstanceSystem` (bound by `MeshDrawer`) |
 | b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
-| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by the water shader. Bound only while the transparent list holds water | `ForwardPass` (copy), `MeshDrawer` (bind) |
+| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one | `ForwardPass` |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
 | t59 | automatic exposure: one texel, x = the stops it adds, y = the light it measured (`exposure.hlsli`; unbound = 0) | `ExposurePass`, `TemporalPass`, `BloomPass`, `TonemapPass` |
+| t60 | glass and water: a copy of the HDR picture as it was before them, with smaller levels when something rough reads it (`behind.hlsli`) | `ForwardPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
-Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
+Engine-wide resources live at t32..t95; t0..t31 and t96 and up belong to material textures. `ClusterConstants` and `LightGPU` are
 declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side `static_assert`s sizes and offsets.
 
 ### Who owns what
@@ -805,10 +806,10 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     (Water mode, `modes/WaterMode.h`): drag points, click to add or insert, Del removes, [ ] the width at a point. Water flows faster where it is steep
     (vertex data read by `Water.ps.hlsl`).
   * *Lakes* fill only the hollow their entity stands in; *Sea* all ground below its level, with *Open sea* out to the horizon.
-  Look: the `Water` shading model (`Water.ps.hlsl`), blended: noise ripples, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
+  Look: the `Water` shading model (`Water.ps.hlsl`), over a copy of the picture (`docs/LIGHTING.md`, Glass and water): the bed bent by the ripples, noise ripples, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
   of the depth buffer (t43), clear shallows, a deep colour, a soft shore and patches of foam. Pines, bushes and grass are not put under water.
   Tests: `terrain_water_tests`, `editor_ui_tests`, `terrain_paint_render_tests`.
-  * *Limits.* It mirrors the sky only, not the terrain or objects. No refraction bend, no underwater effect, no buoyancy, swimming or
+  * *Limits.* It mirrors the sky only, not the terrain or objects. No underwater effect, no buoyancy, swimming or
     simulated flow. A waterfall is the same ribbon gone steep: no spray or mist. A river does not notice a lake, sea or other river it runs
     into (no tributaries). Water only lies on terrains that are not rotated or scaled. Lakes and seas have few settings of their own yet.
   **Holes** (done; **checked on a real device, not yet tried by hand in the editor**). Landscape mode's *Hole* tool (Sculpt tab, key 7), cuts
@@ -1383,4 +1384,4 @@ cameras, J hierarchy and Inspector. One commit per phase.
 
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, shadows from transparent
-materials, sorting the see-through layers inside one mesh, reflection probes, glass with refraction, streaming of the sky and moon textures.
+materials, sorting the see-through layers inside one mesh, reflection probes, streaming of the sky and moon textures.

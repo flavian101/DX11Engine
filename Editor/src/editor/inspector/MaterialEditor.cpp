@@ -156,6 +156,27 @@ namespace DXEngine::MaterialEditor
                 const bool throughChanged = PropertyGrid::Slider("Light through", through, 0.0f, 1.0f) | (through > 0.0f && PropertyGrid::Color3("  Through colour", &tint.x, false));
                 if (throughChanged) edit().SetLightThrough(through, { tint.x, tint.y, tint.z });
 
+                // glass: what is behind it is seen through it, bent and blurred
+                float glass = p.transmission;
+                const bool canBeGlass = glass > 0.0f || metallic < 1.0f || m.GetTexture(TextureSlot::Metallic) || m.GetTexture(TextureSlot::Specular);     // (metal lets nothing through)
+                if (canBeGlass && PropertyGrid::Slider("Glass", glass, 0.0f, 1.0f)) edit().SetTransmission(glass);
+                if (glass > 0.0f)
+                {
+                    float index = p.refraction, thickness = p.thickness, distance = p.absorbDistance;
+                    const bool indexChanged = PropertyGrid::Slider("  Refraction", index, 1.0f, 2.5f);
+                    if (indexChanged | PropertyGrid::Float("  Thickness", thickness, 0.01f, 0.0f, 1000.0f, "%.3f",
+                                                           "How thick the glass is, in the mesh's own units (it grows with the object). 0: a thin pane, it bends nothing."))
+                        edit().SetRefraction(index, thickness);
+                    if (thickness > 0.0f)
+                    {
+                        DirectX::XMFLOAT4 absorbs = p.absorbColor;
+                        const bool distanceChanged = PropertyGrid::Float("  Colour after", distance, 0.01f, 0.0f, 1000.0f, "%.2f m",
+                                                                         "White light has the colour below after this much glass, so thick parts are darker. 0: it takes no colour on.");
+                        if (distanceChanged | (distance > 0.0f && PropertyGrid::Color3("  Colour inside", &absorbs.x, false)))
+                            edit().SetAbsorption(distance, { absorbs.x, absorbs.y, absorbs.z });
+                    }
+                }
+
                 float occlusion = p.occlusionStrength;
                 if (PropertyGrid::Slider("Occlusion", occlusion, 0.0f, 1.0f)) edit().SetOcculsionStrength(occlusion);
 
@@ -172,6 +193,21 @@ namespace DXEngine::MaterialEditor
                 if (PropertyGrid::Color3("Emissive", &emissive.x, true)) edit().SetEmissiveColor(emissive);
                 float intensity = p.emissiveIntensity;
                 if (PropertyGrid::Float("Emissive power", intensity, 0.05f, 0.0f, 100.0f)) edit().SetEmissiveIntensity(intensity);
+            }
+
+            if (lit && !m.IsGlass())
+            {
+                PropertyGrid::Note("Clear glass, for a filled thing. A hollow one or a window pane: set its Thickness to 0.");
+                if (ImGui::Button("Make it glass"))
+                {
+                    const MaterialProperties clear = MaterialFactory::CreateGlassMaterial()->GetProperties();
+                    Material& made = edit();
+                    made.SetDiffuseColor(clear.diffuseColor);
+                    made.SetMetallic(clear.metallic);
+                    made.SetRoughness(clear.roughness);
+                    made.SetTransmission(clear.transmission);
+                    made.SetRefraction(clear.refraction, clear.thickness);
+                }
             }
 
             float alpha = p.alpha;
@@ -212,6 +248,7 @@ namespace DXEngine::MaterialEditor
                     ChannelRow(m, edit, TextureSlot::Metallic, "  Metallic channel");
                     TextureRow(m, edit, device, TextureSlot::AmbientOcclusion, "Occlusion");
                     ChannelRow(m, edit, TextureSlot::AmbientOcclusion, "  Occlusion channel");
+                    if (m.IsGlass()) TextureRow(m, edit, device, TextureSlot::Transmission, "Glass", "R = how much light goes through: black is solid.");
                     TextureRow(m, edit, device, TextureSlot::Height, "Height (parallax)");
                     if (m.GetTexture(TextureSlot::Height))
                     {

@@ -17,7 +17,7 @@ namespace DXEngine
     //   Material::SetTexture      -> the texture bit mask (bit i = a texture sits in slot i)
     //   ShaderCache               -> "#define HAS_..." lines from that mask      (GenerateTextureDefines)
     //   ShaderCache               -> the `Texture2D x : register(tN)` lines      (GenerateHlslDeclarations)
-    //   MeshDrawer                -> binds texture i to register t<i>             (register == slot, always)
+    //   MeshDrawer                -> binds texture i to its register               (MaterialSlots::Register)
     //   ImageLoader / importers   -> sRGB or linear                               (SlotInfo::colorSpace)
     //
     // To add a slot: add the enumerator (before Count) and ONE row in MaterialSlots.cpp. Nothing else. The tests fail
@@ -26,7 +26,7 @@ namespace DXEngine
     // Pure logic (no GPU, no engine types): everything here is unit-tested.
     // ==================================================================
 
-    // The value IS the HLSL register number (t0, t1, ...) the texture is bound to.
+    // The value IS the HLSL register number (t0, t1, ...) the texture is bound to, for the first 32 (MaterialSlots::Register for the rest).
     enum class TextureSlot : uint32_t
     {
         // ---- surface ----
@@ -64,15 +64,19 @@ namespace DXEngine
         TerrainLayerColor = 30,     // RGB the layer's colour (sRGB), A its height map (linear: alpha is never converted)
         TerrainLayerSurface = 31,   // RG its normal map's x and y, B its roughness map, A its ambient occlusion (all linear)
 
+        // ---- from here on the register is not the slot's number (MaterialSlots::Register): t32 up to there belong to the engine ----
+        Transmission = 32,      // glass: R = how much of it light goes through (multiplies MaterialProperties::transmission)
+
         Count                   // number of slots; not a slot. (Shadow = 14, Irradiance = 12 and BRDF_LUT = 13 are gone: engine-wide resources.)
     };
 
     constexpr uint32_t kTextureSlotCount = static_cast<uint32_t>(TextureSlot::Count);
 
     // Registers t0..t31 belong to the material textures; the engine's own resources (lights, clusters, shadows)
-    // start above (SRV_Lights in ConstantBufferTypes.h). A slot can never grow into them.
+    // start above (SRV_Lights in ConstantBufferTypes.h). The slots after the first 32 have t96 and up: far above the engine's.
     constexpr uint32_t kMaterialRegisterLimit = 32;
-    static_assert(kTextureSlotCount <= kMaterialRegisterLimit, "more texture slots than material registers (t0..t31)");
+    constexpr uint32_t kMaterialRegisterMore = 96;
+    static_assert(kTextureSlotCount <= kMaterialRegisterLimit + 32, "more texture slots than material registers (t0..t31, t96..t127)");
 
     // How the texel values are meant to be read.
     //   SRGB   : colours (albedo, emissive). Stored gamma-encoded; the GPU converts to linear when sampling.
@@ -101,22 +105,23 @@ namespace DXEngine
         const SlotInfo&              Info(TextureSlot slot);   // slot must be < Count
         bool                         IsValid(TextureSlot slot);
         const char*                  Name(TextureSlot slot);   // "?" for an invalid slot
+        constexpr uint32_t           Register(uint32_t slot) { return slot < kMaterialRegisterLimit ? slot : kMaterialRegisterMore + slot - kMaterialRegisterLimit; }
 
         // ---- the texture mask: bit i set = a texture is bound in slot i ----
-        constexpr uint32_t MaskBit(TextureSlot slot) { return 1u << static_cast<uint32_t>(slot); }
-        constexpr bool     Has(uint32_t mask, TextureSlot slot) { return (mask & MaskBit(slot)) != 0; }
+        constexpr uint64_t MaskBit(TextureSlot slot) { return uint64_t{ 1 } << static_cast<uint32_t>(slot); }
+        constexpr bool     Has(uint64_t mask, TextureSlot slot) { return (mask & MaskBit(slot)) != 0; }
 
         // "#define HAS_DIFFUSE_TEXTURE 1\n" for every set bit, in slot order, plus the two DERIVED switches:
         //   HAS_DETAIL_TEXTURES      when a detail diffuse or detail normal map is bound
         //   ENABLE_PARALLAX_MAPPING  when a height map is bound
         // Bits at or above Count are ignored. mask 0 -> "".
-        std::string GenerateTextureDefines(uint32_t mask);
+        std::string GenerateTextureDefines(uint64_t mask);
 
         // One line per slot, e.g. "Texture2D diffuseTexture : register(t0);". Prepended to every shader, so common.hlsli
         // no longer declares textures by hand and a register can never disagree with the C++ side.
         std::string GenerateHlslDeclarations();
 
         // Names of the set bits, "Diffuse+Normal" (stats, logs). mask 0 -> "none".
-        std::string MaskToString(uint32_t mask);
+        std::string MaskToString(uint64_t mask);
     }
 }

@@ -73,7 +73,6 @@ namespace DXEngine
         m_Cmd->SetConstantBuffer(m_BoneCB.get(),  CB_Bones,     RHI::ShaderStage::Vertex);
         // the world matrices of this view's objects. Null UNBINDS, so a frame without instances reads nothing stale.
         m_Cmd->SetBuffer(ctx.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
-        m_Cmd->SetTexture(ctx.sceneDepth, SRV_SceneDepth, RHI::ShaderStage::Pixel);      // null unbinds: every pass but water's
 
         if (ctx.lightBuffer)
             m_Cmd->SetConstantBuffer(ctx.lightBuffer, CB_Scene_Lights, RHI::ShaderStage::Pixel);
@@ -498,12 +497,12 @@ namespace DXEngine
             m_Cmd->SetConstantBuffer(cb, CB_Material, RHI::ShaderStage::Pixel);
         }
 
-        // textures vector is indexed by TextureSlot, which equals the HLSL register number (the slot table guarantees it:
+        // textures vector is indexed by TextureSlot, which says the HLSL register number (the slot table guarantees it:
         // the Texture2D declarations the shaders get are generated from the same table)
         const auto& textures = material.GetTextures();
         for (uint32_t slot = 0; slot < textures.size(); ++slot)
             if (textures[slot])
-                m_Cmd->SetTexture(textures[slot].get(), slot, RHI::ShaderStage::Pixel);
+                m_Cmd->SetTexture(textures[slot].get(), MaterialSlots::Register(slot), RHI::ShaderStage::Pixel);
     }
 
     void MeshDrawer::BindTerrainPatch(const TerrainPatchDraw* patch)

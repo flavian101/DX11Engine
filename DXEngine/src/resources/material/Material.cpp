@@ -28,6 +28,7 @@ namespace DXEngine {
 
 	bool Material::HasSolidPart() const
 	{
+		if (IsGlass()) return false;                                                      // (it writes its depth anyway)
 		if (m_State.blend != RHI::BlendMode::AlphaBlend && m_State.blend != RHI::BlendMode::Premultiplied) return false;
 		if (m_State.depthWrite != DepthWriteMode::Auto) return false;
 		if (m_State.depthTest != RHI::DepthTestMode::Less && m_State.depthTest != RHI::DepthTestMode::LessEqual) return false;
@@ -193,6 +194,26 @@ namespace DXEngine {
 		m_Dirty = true;
 	}
 
+	void Material::SetTransmission(float share)
+	{
+		m_Properties.transmission = std::clamp(share, 0.0f, 1.0f);
+		m_Dirty = true;
+	}
+
+	void Material::SetRefraction(float index, float thickness)
+	{
+		m_Properties.refraction = std::clamp(index, 1.0f, 3.0f);
+		m_Properties.thickness = std::clamp(thickness, 0.0f, 1.0e4f);
+		m_Dirty = true;
+	}
+
+	void Material::SetAbsorption(float distance, const DirectX::XMFLOAT3& color)
+	{
+		m_Properties.absorbDistance = std::clamp(distance, 0.0f, 1.0e6f);
+		m_Properties.absorbColor = { std::clamp(color.x, 0.0f, 1.0f), std::clamp(color.y, 0.0f, 1.0f), std::clamp(color.z, 0.0f, 1.0f), 1.0f };
+		m_Dirty = true;
+	}
+
 	void Material::SetDetailTextureScale(const DirectX::XMFLOAT2& scale)
 	{
 		m_Properties.detailScale = scale;
@@ -315,6 +336,16 @@ namespace DXEngine {
 		auto mat = CreateLitMaterial(name);
 		mat->SetDiffuseColor({ 1.0f, 1.0f, 1.0f, 0.5f });
 		mat->SetRenderState(RenderState::Blended());
+		return mat;
+	}
+
+	std::shared_ptr<Material> MaterialFactory::CreateGlassMaterial(const std::string& name)
+	{
+		auto mat = CreateLitMaterial(name);
+		mat->SetDiffuseColor({ 1.0f, 1.0f, 1.0f, 1.0f });
+		mat->SetRoughness(0.0f);
+		mat->SetTransmission(1.0f);
+		mat->SetRefraction(1.5f, 0.5f);
 		return mat;
 	}
 

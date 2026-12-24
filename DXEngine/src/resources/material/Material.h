@@ -33,7 +33,7 @@ namespace DXEngine {
 
 		// Bit i set = a texture is bound in slot i. DERIVED from the textures themselves (SetTexture is its only writer), so
 		// it cannot disagree with them. The shader variant is chosen from this (see MaterialSlots.h).
-		uint32_t GetTextureMask() const { return m_TextureMask; }
+		uint64_t GetTextureMask() const { return m_TextureMask; }
 
 		// ========== Constant Buffer ==========
 		RHI::IBuffer* GetConstantBuffer() { return m_ConstantBuffer.get(); }
@@ -45,8 +45,28 @@ namespace DXEngine {
 		void SetRenderState(const RenderState& state) { m_State = state; }
 
 		// Derived from the state, never stored: the draw-order bucket and "is this surface alpha blended".
-		RenderQueue GetRenderQueue() const { return ResolveRenderQueue(m_State); }
+		RenderQueue GetRenderQueue() const
+		{
+			return m_State.queue == RenderQueue::Auto && IsGlass() ? RenderQueue::Transparent : ResolveRenderQueue(m_State);
+		}
 		bool        IsBlended() const      { return DXEngine::IsBlended(m_State); }
+
+		// Glass: a Lit surface light goes through (SetTransmission). It is no matter of blending: the picture behind it is read, bent and
+		// coloured by the shader, and what comes out replaces the pixel, with its depth (ForwardPass, ResourceCache::GetPipeline).
+		// Metal lets nothing through: solid metal is not glass, whatever the number says (a map can still say where it is metal).
+		bool IsGlass() const
+		{
+			return m_Model == ShadingModel::Lit && m_Properties.transmission > 0.0f
+				&& (m_Properties.metallic < 1.0f || GetTexture(TextureSlot::Metallic) || GetTexture(TextureSlot::Specular));
+		}
+		// ... and water does the same.
+		bool ReadsWhatIsBehind() const { return IsGlass() || m_Model == ShadingModel::Water; }
+		// Solid things do. Blended ones and glass do not, but for glass a picture says is partly solid.
+		bool CastsShadow() const
+		{
+			return GetRenderQueue() == RenderQueue::Opaque
+				|| (IsGlass() && ResolveRenderQueue(m_State) == RenderQueue::Opaque && GetTexture(TextureSlot::Transmission) != nullptr);
+		}
 
 		// Can pixels of this blended surface be solid (alpha at least kSolidAlpha)? Then they are drawn first, like a cut-out: they hide what
 		// is behind them, in whatever order the surfaces come, and only the soft rest is laid over the picture afterwards (ForwardPass).
@@ -88,6 +108,9 @@ namespace DXEngine {
 		void SetSpecularLevel(float level);                               // 0..4, 1 = the usual 4 %
 		void SetClearCoat(float amount, float roughness);
 		void SetLightThrough(float share, const DirectX::XMFLOAT3& tint);
+		void SetTransmission(float share);                                // above 0: glass (IsGlass)
+		void SetRefraction(float index, float thickness);                 // 1..3; the mesh's own units, 0 = a thin pane
+		void SetAbsorption(float distance, const DirectX::XMFLOAT3& color);   // metres, 0 = none
 		// Terrain shading model: metres of ground per repeat of texture layers 0..3 (a) and 4..7 (b). Each is kept at 0.1 m or more (a texture
 		// can not repeat infinitely often) and finite.
 		void SetTerrainTiling(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b);
@@ -130,7 +153,7 @@ namespace DXEngine {
 		std::vector<std::shared_ptr<RHI::ITexture>> m_Textures;
 		std::shared_ptr<RHI::IBuffer> m_ConstantBuffer;
 
-		uint32_t m_TextureMask = 0;      // derived from m_Textures, see GetTextureMask()
+		uint64_t m_TextureMask = 0;      // derived from m_Textures, see GetTextureMask()
 		bool m_Dirty = true;
 
 		RenderState m_State;             // see RenderState: the pipeline, the draw order and the shadow pass all read this
@@ -156,6 +179,8 @@ namespace DXEngine {
 		static std::shared_ptr<Material> CreateWaterMaterial(const std::string& name = "Water");
 		// Transparent = the Lit shading model + a blended RenderState (there is no separate "transparent" shader).
 		static std::shared_ptr<Material> CreateTransparentMaterial(const std::string& name = "Transparent");
+		// Clear, smooth glass that bends what is behind it (thickness 0.5: a thing of about a metre, filled).
+		static std::shared_ptr<Material> CreateGlassMaterial(const std::string& name = "Glass");
 		static std::shared_ptr<Material> CreateCutoutMaterial(const std::string& name = "Cutout");      // Lit + RenderState::Cutout (leaves, grass, fences)
 
 		// An override of 'source' (see Material::GetParent): a new material with the same shading model, values, textures and render

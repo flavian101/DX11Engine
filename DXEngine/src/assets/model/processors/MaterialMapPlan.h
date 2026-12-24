@@ -74,6 +74,10 @@ namespace DXEngine
     // Leaves, as files describe them, are often mirrors (roughness 0, never set by anyone) and let no light through (few formats can say so).
     // For a cut-out material with no roughness map and next to no roughness: a leaf's. Anything else keeps its own.
     float ImportedRoughness(float roughness, bool hasMap, bool cutout);
+    // glTF's glass (KHR_materials_transmission, _volume), as MaterialProperties has it.
+    struct Glass { float transmission = 0.0f, thickness = 0.0f, absorbDistance = 0.0f; float absorbColor[3] = { 1.0f, 1.0f, 1.0f }; };
+    // What the file says: its factors, and how far light goes until it has 'attenuationColor' (not said, or without end: nothing is absorbed).
+    Glass ImportedGlass(float transmission, float thickness, float attenuationDistance, const float attenuationColor[3]);
     // MaterialProperties::lightThrough of a thin thing: cut out, seen from both sides, and not of metal (a wire fence).
     float ImportedLightThrough(bool cutout, bool twoSided, float metallic);
 

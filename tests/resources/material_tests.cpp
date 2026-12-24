@@ -81,14 +81,15 @@ static void TestTableShape()
     CHECK(rows.size() == kTextureSlotCount);                          // a slot without a row (or the reverse) fails here
     for (uint32_t i = 0; i < rows.size(); ++i)
     {
-        CHECK(static_cast<uint32_t>(rows[i].slot) == i);              // row i IS slot i: register == slot == index
+        CHECK(static_cast<uint32_t>(rows[i].slot) == i);              // row i IS slot i
+        CHECK(MaterialSlots::Register(i) == i || (i >= kMaterialRegisterLimit && MaterialSlots::Register(i) > SRV_SceneBehind + 20 && MaterialSlots::Register(i) < 128));   // clear of the engine's
         CHECK(MaterialSlots::IsValid(rows[i].slot));
         CHECK(&MaterialSlots::Info(rows[i].slot) == &rows[i]);
     }
     CHECK(!MaterialSlots::IsValid(TextureSlot::Count));
     CHECK(!MaterialSlots::IsValid(static_cast<TextureSlot>(99)));
     CHECK(std::string(MaterialSlots::Name(static_cast<TextureSlot>(99))) == "?");
-    CHECK(kTextureSlotCount <= kMaterialRegisterLimit);
+    CHECK(MaterialSlots::Register(31) == 31 && MaterialSlots::Register(static_cast<uint32_t>(TextureSlot::Transmission)) == 96);
 }
 
 static void TestTableNamesAreUniqueAndValid()
@@ -160,11 +161,11 @@ static void TestGeneratedDefines()
     CHECK(!Contains(MaterialSlots::GenerateTextureDefines(MaterialSlots::MaskBit(TextureSlot::Diffuse)), "PARALLAX"));
 
     // bits that belong to no slot are ignored, not turned into garbage
-    CHECK(kTextureSlotCount == 32);                                                        // (every bit is a slot now: nothing above to ignore)
+    CHECK(MaterialSlots::GenerateTextureDefines(uint64_t{ 1 } << kTextureSlotCount).empty());
     CHECK(MaterialSlots::GenerateTextureDefines(1u) == "#define HAS_DIFFUSE_TEXTURE 1\n");
 
     // every slot's define appears exactly once when every slot is set
-    const std::string all = MaterialSlots::GenerateTextureDefines(0xFFFFFFFFu);
+    const std::string all = MaterialSlots::GenerateTextureDefines(~uint64_t{ 0 });
     for (const SlotInfo& r : MaterialSlots::All()) CHECK(CountOf(all, std::string("#define ") + r.define + " 1\n") == 1);
 }
 
@@ -179,9 +180,9 @@ static void TestGeneratedDeclarations()
     for (size_t i = 0; i < lines.size(); ++i)
     {
         const SlotInfo& r = MaterialSlots::All()[i];
-        const std::string expect = std::string(r.hlslType) + " " + r.hlslName + " : register(t" + std::to_string(i) + ");";
-        CHECK(lines[i].rfind(expect, 0) == 0);                                           // type, name and register t<slot>
-        registers.insert(static_cast<int>(i));
+        const std::string expect = std::string(r.hlslType) + " " + r.hlslName + " : register(t" + std::to_string(MaterialSlots::Register(static_cast<uint32_t>(i))) + ");";
+        CHECK(lines[i].rfind(expect, 0) == 0);                                           // type, name and register
+        registers.insert(static_cast<int>(MaterialSlots::Register(static_cast<uint32_t>(i))));
     }
     CHECK(registers.size() == kTextureSlotCount);                                        // no register used twice
     CHECK(Contains(text, "TextureCube environmentTexture : register(t11);"));            // spot-check against the old hand-written file
@@ -195,7 +196,7 @@ static void TestTerrainSlots()
     CHECK(static_cast<uint32_t>(TextureSlot::TerrainSplat0) == 12 && static_cast<uint32_t>(TextureSlot::TerrainSplat1) == 13);
     CHECK(static_cast<uint32_t>(TerrainAlbedoSlot(0)) == 14 && static_cast<uint32_t>(TerrainAlbedoSlot(7)) == 21);
     CHECK(static_cast<uint32_t>(TerrainNormalSlot(0)) == 22 && static_cast<uint32_t>(TerrainNormalSlot(7)) == 29);
-    CHECK(kTextureSlotCount == 32 && kTerrainLayers == 8);
+    CHECK(kTerrainLayers == 8);
     CHECK(static_cast<uint32_t>(TextureSlot::TerrainLayerColor) == 30 && static_cast<uint32_t>(TextureSlot::TerrainLayerSurface) == 31);
     for (uint32_t layer = 0; layer < kTerrainLayers; ++layer)
     {
@@ -259,11 +260,11 @@ static void TestMaskToString()
 }
 
 // ----------------------------------------------------------------------------------------- Material
-static uint32_t MaskFromTextures(const Material& m)
+static uint64_t MaskFromTextures(const Material& m)
 {
-    uint32_t mask = 0;
+    uint64_t mask = 0;
     const auto& t = m.GetTextures();
-    for (uint32_t i = 0; i < t.size(); ++i) if (t[i]) mask |= 1u << i;
+    for (uint32_t i = 0; i < t.size(); ++i) if (t[i]) mask |= uint64_t{ 1 } << i;
     return mask;
 }
 
@@ -298,7 +299,7 @@ static void TestMaterialRejectsInvalidSlots()
 {
     Material m("m");
     m.SetTexture(TextureSlot::Normal, Tex());
-    const uint32_t before = m.GetTextureMask();
+    const uint64_t before = m.GetTextureMask();
     m.SetTexture(TextureSlot::Count, Tex());                          // the sentinel is not a slot
     m.SetTexture(static_cast<TextureSlot>(kTextureSlotCount + 1), Tex());
     m.SetTexture(static_cast<TextureSlot>(500), Tex());
@@ -1146,6 +1147,44 @@ static void TestLayersStayInRange()
     CHECK(p.lightThrough == 1.0f && p.throughColor.x == 1.0f && p.throughColor.y == 0.0f && p.throughColor.z == 0.5f);
 }
 
+static void TestGlass()
+{
+    Material m("glass", ShadingModel::Lit);
+    const MaterialProperties& p = m.GetProperties();
+    CHECK(!m.IsGlass() && !m.ReadsWhatIsBehind() && m.CastsShadow() && m.GetRenderQueue() == RenderQueue::Opaque);
+    m.SetTransmission(2.0f); m.SetRefraction(0.0f, -1.0f); m.SetAbsorption(-1.0f, { 2.0f, -1.0f, 0.5f });
+    CHECK(p.transmission == 1.0f && p.refraction == 1.0f && p.thickness == 0.0f && p.absorbDistance == 0.0f);
+    CHECK(p.absorbColor.x == 1.0f && p.absorbColor.y == 0.0f && p.absorbColor.z == 0.5f);
+    // glass is drawn with the see-through things, though it is not blended, and has no solid part of its own (it writes its depth)
+    CHECK(m.IsGlass() && m.ReadsWhatIsBehind() && !m.IsBlended() && m.GetRenderQueue() == RenderQueue::Transparent && !m.HasSolidPart() && !m.CastsShadow());
+    m.SetRenderState(RenderState::Blended());
+    CHECK(!m.HasSolidPart() && !m.CastsShadow());
+    m.SetRenderState(RenderState::Opaque());
+    m.SetTexture(TextureSlot::Transmission, Tex());
+    CHECK(m.CastsShadow());                                          // partly glass: the rest of it throws one
+    m.GetRenderState().queue = RenderQueue::Opaque;
+    CHECK(m.GetRenderQueue() == RenderQueue::Opaque);                // chosen by hand: that counts
+    m.SetTexture(TextureSlot::Transmission, nullptr);
+    m.SetRenderState(RenderState::Opaque());
+    m.SetMetallic(1.0f);                                             // metal lets nothing through ...
+    CHECK(!m.IsGlass() && m.CastsShadow() && m.GetRenderQueue() == RenderQueue::Opaque);
+    m.SetTexture(TextureSlot::Metallic, Tex());                      // ... where it is metal
+    CHECK(m.IsGlass());
+    Material flat("flat", ShadingModel::Unlit);
+    flat.SetTransmission(1.0f);
+    CHECK(!flat.IsGlass() && flat.GetRenderQueue() == RenderQueue::Opaque);
+    CHECK(Material("water", ShadingModel::Water).ReadsWhatIsBehind());
+    CHECK(MaterialFactory::CreateGlassMaterial()->IsGlass() && MaterialFactory::CreateGlassMaterial()->GetProperties().thickness > 0.0f);
+
+    // what a file says
+    const float white[3] = { 1, 1, 1 }, amber[3] = { 1.0f, 0.5f, -1.0f };
+    Glass g = ImportedGlass(0.9f, 0.2f, 0.5f, amber);
+    CHECK(g.transmission == 0.9f && g.thickness == 0.2f && g.absorbDistance == 0.5f && g.absorbColor[1] == 0.5f && g.absorbColor[2] == 0.0f);
+    CHECK(ImportedGlass(1.0f, 1.0f, 0.5f, white).absorbDistance == 0.0f && ImportedGlass(1.0f, 1.0f, std::numeric_limits<float>::infinity(), amber).absorbDistance == 0.0f);
+    g = ImportedGlass(std::nanf(""), std::nanf(""), std::nanf(""), amber);
+    CHECK(g.transmission == 0.0f && g.thickness == 0.0f && g.absorbDistance == 0.0f);
+}
+
 static void TestSolidPartOfABlendedMaterial()
 {
     Material m("leaf", ShadingModel::Lit);
@@ -1197,6 +1236,7 @@ int main()
         { "models: shader files exist and none is orphaned",        TestShaderFilesMatchTheTable },
         { "terrain shader: layer colours match TerrainLayers.h",    TestTerrainShaderMatchesTheLayerDefaults },
 #endif
+        { "glass: what makes it, its limits, what a file says",      TestGlass },
         { "state: defaults and presets",                            TestRenderStateDefaultsAndPresets },
         { "state: render queue is derived, explicit wins",          TestRenderQueueResolution },
         { "state: depth write == the old pipeline rule",            TestDepthWriteResolution },

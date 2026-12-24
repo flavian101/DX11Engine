@@ -92,6 +92,15 @@
 #define ENABLE_ALPHA_TEST 0
 #endif
 
+// Light goes through it (Material::IsGlass)
+#ifndef IS_GLASS
+#define IS_GLASS 0
+#endif
+
+#ifndef IS_BLENDED
+#define IS_BLENDED 0
+#endif
+
 // The pass has a second picture bound (SceneOutput::ambient)
 #ifndef WRITES_AMBIENT
 #define WRITES_AMBIENT 0
@@ -244,6 +253,13 @@ cbuffer MaterialBufferData : register(b2)
     float clearCoatRoughness;
     float lightThrough;        // a thin thing (a leaf, cloth, paper): how much comes out on the other side, 1 = as much as it reflects
     float4 throughColor;       // rgb: tints that light, on top of the surface's own colour
+
+    // ========== GLASS (MaterialProperties::transmission...) ==========
+    float transmission;        // how much of the light that is not reflected goes through, 0..1
+    float refractionIndex;
+    float thickness;           // of the glass behind the surface, in the mesh's own units; 0 = a thin pane
+    float absorbDistance;      // after this many metres white light has absorbColor; 0 = nothing is absorbed
+    float4 absorbColor;
 };
 
 float PickChannel(float4 texel, float channel)
@@ -406,6 +422,9 @@ struct StandardVertexOutput
 #endif
     float3 viewDir : VIEWDIR;
     float time : TIME;
+#if IS_GLASS
+    float glassScale : GLASSSCALE;      // metres per unit of the mesh, across the surface (a cube scaled to a window pane is thin there)
+#endif
 #if TERRAIN_PATCH
     float2 terrainCell : TERRAINCELL;   // the GPU terrain: where this is on the ground grid, in samples (its cell is floor of it)
 #endif
@@ -1383,6 +1402,9 @@ StandardVertexOutput StandardVertexShader(StandardVertexInput input)
     
 #if HAS_NORMAL_ATTRIBUTE
     output.normal = TransformNormalToWorld(skinnedNormal, Model);
+#if IS_GLASS
+    output.glassScale = abs(dot(mul(normalize(skinnedNormal), (float3x3)Model), output.normal));
+#endif
 #endif
     
 #if HAS_TANGENT_ATTRIBUTE
@@ -1397,6 +1419,9 @@ StandardVertexOutput StandardVertexShader(StandardVertexInput input)
     
 #if HAS_NORMAL_ATTRIBUTE
     output.normal = TransformNormalToWorld(localNormal, Model);
+#if IS_GLASS
+    output.glassScale = abs(dot(mul(normalize(localNormal), (float3x3)Model), output.normal));
+#endif
 #endif
     
 #if HAS_TANGENT_ATTRIBUTE
@@ -1425,6 +1450,10 @@ StandardVertexOutput StandardVertexShader(StandardVertexInput input)
     // vectors shortens them between vertices), and keeping its length is what lets distance fog know the real distance.
     output.viewDir = CameraPosition - output.worldPos.xyz;
     
+#if IS_GLASS && !HAS_NORMAL_ATTRIBUTE
+    output.glassScale = 1.0;
+#endif
+
     // Pass time for animated effects
     output.time = Time;
     

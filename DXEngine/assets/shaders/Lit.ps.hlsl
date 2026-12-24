@@ -22,6 +22,16 @@ SceneOutput main(StandardVertexOutput input, bool front : SV_IsFrontFace)
 
     // linear HDR light: the tone-mapping pass does exposure, the curve and the display encoding
     float3 ambient;
-    const float3 color = ShadeSurface(surface, input, V, ambient);
+    float3 color = ShadeSurface(surface, input, V, ambient);
+#if IS_GLASS
+    // it replaces the pixel (it has read what is behind it). One that is blended as well is only partly there.
+#if IS_BLENDED
+    const float2 size = BehindSize();
+    if (size.x >= 1.0)
+        color = lerp(BehindAt(input.position.xy / size, size, 0.0), color, saturate(surface.alpha));
+#endif
+    return Shaded(float4(color, 1.0), ambient);
+#else
     return Shaded(float4(color, surface.alpha), ambient);
+#endif
 }

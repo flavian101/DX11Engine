@@ -57,7 +57,7 @@ namespace DXEngine
 
 		// Configure Material based on loaded textures
 		ConfigureMaterialFromTextures(material);
-		LoadLayers(*material, aiMaterial, options, notes, warnings);
+		LoadLayers(*material, aiMaterial, directory, options, notes, warnings);
 		m_MaterialsProcessed++;
 
 #ifdef DX_DEBUG
@@ -224,7 +224,7 @@ namespace DXEngine
 		// 3) load them
 		for (const MapAssignment& map : plan.maps)
 		{
-			if (!LoadTextureFile(mat, map.file, directory, AssimpTypeOf(map.source), map.slot))
+			if (!LoadTextureFile(*mat, map.file, directory, AssimpTypeOf(map.source), map.slot))
 			{
 				warn("the " + std::string(MaterialSlots::Info(map.slot).name) + " texture '" + map.file + "' could not be loaded");
 				if (warnings) m_Missing.push_back({ map.file, TextureSearch::Resolve(map.file, directory) });      // (not in the dry run)
@@ -242,7 +242,7 @@ namespace DXEngine
 			mat->SetEmissiveColor({ 1.0f, 1.0f, 1.0f, 1.0f });                // an emissive map on a black emissive colour would show nothing
 	}
 
-	void MaterialProcessor::LoadLayers(Material& mat, const aiMaterial* aiMat, const ModelLoadOptions& options, const GltfMaterialNotes* notes, std::vector<std::string>* warnings)
+	void MaterialProcessor::LoadLayers(Material& mat, const aiMaterial* aiMat, const std::string& directory, const ModelLoadOptions& options, const GltfMaterialNotes* notes, std::vector<std::string>* warnings)
 	{
 		const MaterialProperties& p = mat.GetProperties();
 		aiString mode;
@@ -261,6 +261,27 @@ namespace DXEngine
 			aiMat->Get(AI_MATKEY_CLEARCOAT_FACTOR, coat);
 			aiMat->Get(AI_MATKEY_CLEARCOAT_ROUGHNESS_FACTOR, coatRoughness);
 			if (coat > 0.0f) mat.SetClearCoat(coat, coatRoughness);
+
+			float transmission = 0.0f, thickness = 0.0f, distance = 0.0f;
+			aiColor3D absorbs(1.0f, 1.0f, 1.0f);
+			aiMat->Get(AI_MATKEY_TRANSMISSION_FACTOR, transmission);
+			aiMat->Get(AI_MATKEY_VOLUME_THICKNESS_FACTOR, thickness);
+			aiMat->Get(AI_MATKEY_VOLUME_ATTENUATION_DISTANCE, distance);
+			aiMat->Get(AI_MATKEY_VOLUME_ATTENUATION_COLOR, absorbs);
+			const float colour[3] = { absorbs.r, absorbs.g, absorbs.b };
+			const Glass glass = ImportedGlass(transmission, thickness, distance, colour);
+			if (glass.transmission > 0.0f && mat.GetShadingModel() == ShadingModel::Lit)
+			{
+				mat.SetTransmission(glass.transmission);
+				mat.SetRefraction(ior >= 1.0f ? ior : 1.5f, glass.thickness);
+				mat.SetAbsorption(glass.absorbDistance, { glass.absorbColor[0], glass.absorbColor[1], glass.absorbColor[2] });
+				const std::string file = options.loadTextures ? GetTextureFilename(aiMat, aiTextureType_TRANSMISSION, directory) : std::string();
+				if (!file.empty() && !LoadTextureFile(mat, file, directory, aiTextureType_TRANSMISSION, TextureSlot::Transmission) && warnings)
+				{
+					warnings->push_back(mat.GetName() + ": the Transmission texture '" + file + "' could not be loaded");
+					m_Missing.push_back({ file, TextureSearch::Resolve(file, directory) });
+				}
+			}
 
 			float strength = 1.0f;
 			if (mat.GetTexture(TextureSlot::AmbientOcclusion) && aiMat->Get(AI_MATKEY_GLTF_TEXTURE_STRENGTH(aiTextureType_LIGHTMAP, 0), strength) == AI_SUCCESS)
@@ -284,7 +305,7 @@ namespace DXEngine
 	}
 
 	bool MaterialProcessor::LoadTextureFile(
-		std::shared_ptr<Material> mat,
+		Material& mat,
 		const std::string& relativePath,
 		const std::string& directory,
 		aiTextureType type,
@@ -302,7 +323,7 @@ namespace DXEngine
 		if (!texture || !texture->IsValid())
 			return false;
 
-		mat->SetTexture(slot, texture);
+		mat.SetTexture(slot, texture);
 		return true;
 	}
 

@@ -433,7 +433,10 @@ namespace DXEngine::RHI
 
 		auto* d3d11Src = static_cast<D3D11Texture*>(src);
 		auto* d3d11Dst = static_cast<D3D11Texture*>(dst);
-		m_Context->CopyResource(d3d11Dst->GetD3D11Texture2D(), d3d11Src->GetD3D11Texture2D());
+		if (src->GetMipLevels() != dst->GetMipLevels())
+			m_Context->CopySubresourceRegion(d3d11Dst->GetD3D11Texture2D(), 0, 0, 0, 0, d3d11Src->GetD3D11Texture2D(), 0, nullptr);
+		else
+			m_Context->CopyResource(d3d11Dst->GetD3D11Texture2D(), d3d11Src->GetD3D11Texture2D());
 	}
 	void D3D11CommandBuffer::CopyBufferToTexture(IBuffer* src, ITexture* dst, uint32_t mipLevel, uint32_t arraySlice)
 	{

@@ -64,12 +64,20 @@ namespace DXEngine
 		float clearCoatRoughness = 0.1f;
 		float lightThrough = 0.0f;        // a thin thing (leaves, cloth, paper): how much light comes out on the other side, 1 = as much as it reflects
 		DirectX::XMFLOAT4 throughColor = { 1.0f, 1.0f, 1.0f, 1.0f };      // rgb: tints that light, on top of the surface's own colour
+
+		// Glass, for the Lit model (Material::IsGlass): what is behind it is seen through it, bent and blurred (behind.hlsli). What it reflects
+		// stays specularLevel's.
+		float transmission = 0.0f;        // how much of the light that is not reflected goes through instead of being scattered back: 0 solid, 1 clear glass
+		float refraction = 1.5f;          // index of refraction: how much it bends (1 not at all, water 1.33, glass 1.5, diamond 2.4)
+		float thickness = 0.0f;           // how thick the glass behind the surface is, in the mesh's own units: 0 = a thin pane or a hollow bulb, bends nothing
+		float absorbDistance = 0.0f;      // after this many metres of it, white light has absorbColor; 0 = it absorbs nothing
+		DirectX::XMFLOAT4 absorbColor = { 1.0f, 1.0f, 1.0f, 1.0f };
 	};
 
 	// This struct IS the constant buffer b2: the bytes are uploaded as they are and read by `cbuffer MaterialBufferData` in
 	// common.hlsli, field by field in this order. Nothing checks that automatically, so the layout is pinned here: an added,
 	// removed or reordered field fails the build instead of corrupting every material on screen.
-	static_assert(sizeof(MaterialProperties) == 336, "MaterialProperties must stay 336 bytes (21 x float4) to match cbuffer MaterialBufferData");
+	static_assert(sizeof(MaterialProperties) == 368, "MaterialProperties must stay 368 bytes (23 x float4) to match cbuffer MaterialBufferData");
 	static_assert(sizeof(MaterialProperties) % 16 == 0, "a constant buffer is a multiple of 16 bytes");
 	static_assert(offsetof(MaterialProperties, specularColor)    == 16, "MaterialProperties layout changed (specularColor)");
 	static_assert(offsetof(MaterialProperties, emissiveColor)    == 32, "MaterialProperties layout changed (emissiveColor)");
@@ -92,4 +100,6 @@ namespace DXEngine
 	static_assert(offsetof(MaterialProperties, terrainLayers)    == 288, "MaterialProperties layout changed (terrainLayers)");
 	static_assert(offsetof(MaterialProperties, specularLevel)    == 304, "MaterialProperties layout changed (specularLevel)");
 	static_assert(offsetof(MaterialProperties, throughColor)     == 320, "MaterialProperties layout changed (throughColor)");
+	static_assert(offsetof(MaterialProperties, transmission)     == 336, "MaterialProperties layout changed (transmission)");
+	static_assert(offsetof(MaterialProperties, absorbColor)      == 352, "MaterialProperties layout changed (absorbColor)");
 }

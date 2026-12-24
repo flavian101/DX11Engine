@@ -44,6 +44,11 @@ namespace DXEngine
                 DX_FIELD("clearCoatRoughness", clearCoatRoughness, 1),
                 DX_FIELD("lightThrough",       lightThrough,       1),
                 DX_FIELD("throughColor",       throughColor,       4),
+                DX_FIELD("transmission",       transmission,       1),
+                DX_FIELD("refraction",         refraction,         1),
+                DX_FIELD("thickness",          thickness,          1),
+                DX_FIELD("absorbDistance",     absorbDistance,     1),
+                DX_FIELD("absorbColor",        absorbColor,        4),
             };
 #undef DX_FIELD
 

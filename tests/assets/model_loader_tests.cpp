@@ -75,7 +75,7 @@ static XMFLOAT3 WorldExtent(Scene& scene, Entity e, XMVECTOR& lo, XMVECTOR& hi)
     if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>())
         if (r->mesh && r->mesh->GetResource())
         {
-            const BoundingBox& b = r->mesh->GetResource()->GetBoundingBox();
+            const DXEngine::BoundingBox& b = r->mesh->GetResource()->GetBoundingBox();
             const XMMATRIX w = XMLoadFloat4x4(&e.Get<TransformComponent>().world);
             for (int i = 0; i < 8; ++i)
             {

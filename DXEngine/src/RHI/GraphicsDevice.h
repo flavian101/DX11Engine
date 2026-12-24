@@ -246,6 +246,7 @@ namespace DXEngine::RHI
 
 		//Copy operations
 		virtual void CopyBuffer(IBuffer* src, IBuffer* dst, uint32_t srcOffset, uint32_t dstOffset, uint32_t size) = 0;
+		// The two have the same size and format. When only one has mip levels, its largest is copied (ITexture::GenerateMips makes the others).
 		virtual void CopyTexture(ITexture* src, ITexture* dst) = 0;
 		virtual void CopyBufferToTexture(IBuffer* src, ITexture* dst, uint32_t mipLevel = 0, uint32_t arraySlice = 0) = 0;
 

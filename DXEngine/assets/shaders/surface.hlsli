@@ -44,6 +44,8 @@ struct Surface
     float  coat;           // clear coat 0..1
     float  coatRoughness;
     float3 through;        // the light that comes out on the other side, as a share of the base colour, tinted
+    float  transmission;   // glass: how much of what is not reflected goes through (0 for a metal)
+    float  blur;           // ... and how blurred what is behind it looks, 0..1
 };
 
 // The numbers no map changes, from the material buffer.
@@ -53,6 +55,8 @@ void MaterialLayers(inout Surface s)
     s.coat          = saturate(clearCoat);
     s.coatRoughness = clamp(clearCoatRoughness, MIN_ROUGHNESS, 1.0);
     s.through       = saturate(lightThrough) * saturate(throughColor.rgb);
+    s.transmission  = 0.0;
+    s.blur          = 0.0;
 }
 
 // The back of a two-sided surface (a leaf card, cloth) is lit as a surface that faces the viewer: its normal is turned round, and the tangent
@@ -154,8 +158,52 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
     s.occlusion = lerp(1.0, saturate(ao), occlusionStrength);
     s.emissive  = emissiveValue;
     MaterialLayers(s);
+#if IS_GLASS
+    s.transmission = saturate(transmission) * (1.0 - s.metallic);
+#if HAS_TRANSMISSION_MAP && HAS_TEXCOORDS_ATTRIBUTE
+    s.transmission *= transmissionTexture.Sample(standardSampler, uv * textureScale + textureOffset).r;
+#endif
+    // the smoothest there is blurs nothing; what bends little blurs little (three.js, and the glTF renderers after it)
+    s.blur = (s.roughness - MIN_ROUGHNESS) / (1.0 - MIN_ROUGHNESS) * saturate(refractionIndex * 2.0 - 2.0);
+#endif
     return s;
 }
+
+#if IS_GLASS
+#include "behind.hlsli"
+
+// The light that comes through glass: what is behind it where the bent view ray comes out, coloured by the way through it. As glTF's
+// KHR_materials_transmission and _volume mean it: the ray is bent once, going in, and goes as far as the glass is thick.
+// Without the fog that is before the glass.
+float3 LightThroughGlass(Surface s, StandardVertexOutput input, float3 V)
+{
+    const float2 size = BehindSize();
+    const float thick = max(thickness * input.glassScale, 0.0);
+    const float3 inside = refract(-TowardsEye(V), s.normal, 1.0 / max(refractionIndex, 1.0));
+    float3 light;
+    [branch]
+    if (size.x < 1.0)                                   // no picture: the sky, for want of anything better
+        light = ApplyFog(EvaluateEnvironmentLight(s.normal, inside, s.roughness).specular, -input.viewDir);
+    else
+    {
+        const float2 here = input.position.xy / size;
+        float2 uv = here;
+        [branch]
+        if (thick > 0.0)
+        {
+            uv = BentTo(input.worldPos.xyz + inside * thick, here);
+            // what stands before the glass is not seen through it
+            if (SolidDepthAt(uv, size) < mul(float4(input.worldPos.xyz, 1.0), View).z)
+                uv = here;
+        }
+        light = BehindAt(uv, size, s.blur);
+    }
+    light -= FogBefore(-input.viewDir);
+    if (absorbDistance > 0.0 && thick > 0.0)
+        light *= pow(max(absorbColor.rgb, 0.0001), thick / absorbDistance);
+    return light;
+}
+#endif
 
 // ==========================================================================================================
 // Lighting: ambient + every directional / local light + image-based lighting + emissive.
@@ -170,7 +218,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
 
     // dielectrics reflect ~4% at normal incidence, metals reflect their colour; metals have no diffuse (energy conservation)
     const float3 F0   = lerp((0.04 * s.specular).xxx, s.baseColor, s.metallic);
-    const float3 body = s.baseColor * (1.0 - s.metallic);
+    const float3 body = s.baseColor * ((1.0 - s.metallic) * (1.0 - s.transmission));      // (glass scatters back only what does not go through)
     // What a thin surface lets through comes on top: its colour (a photo, a measurement) is what it sends BACK. The two together are never
     // more than all of the light.
     const float3 through = min(body * s.through, 1.0 - saturate(body));
@@ -207,6 +255,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
         color += behind;
         hidden += behind;
     }
+    float3 glass = s.transmission * saturate(s.baseColor) * (1.0 - ReflectedShare(F0, envAB));       // what goes through it
     [branch]
     if (s.coat > 0.0)                                   // the varnish mirrors the sky once more, and lets the rest through
     {
@@ -215,6 +264,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
         const float3 Rc = DominantDirection(Ng, reflect(-V, Ng), s.coatRoughness);
         color = color * (1.0 - share) + EvaluateEnvironmentLight(Ng, Rc, s.coatRoughness).specular * (share * SpecularOcclusion(NcV, s.occlusion, s.coatRoughness));
         hidden *= 1.0 - share;
+        glass *= 1.0 - share;
     }
     ambient = ThroughFog(hidden, -input.viewDir);
 
@@ -226,7 +276,11 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
 
     color += s.emissive;
 
+#if IS_GLASS
+    return ApplyFog(color, -input.viewDir) + glass * LightThroughGlass(s, input, V);
+#else
     return ApplyFog(color, -input.viewDir);
+#endif
 }
 
 #endif // SURFACE_HLSLI

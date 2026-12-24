@@ -454,7 +454,7 @@ namespace DXEngine {
         SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
         SRV_Instances      = 41,    // StructuredBuffer<InstanceData> Instances        world matrix per drawn object (vertex stage)
         SRV_ParticleInstances = 42, // StructuredBuffer<ParticleInstance> ParticleInstances  every particle of the frame, 48 bytes each (vertex stage)
-        SRV_SceneDepth      = 43,   // Texture2D<float>           sceneDepth           a copy of the depth before the transparent pass (water)
+        SRV_SceneDepth      = 43,   // Texture2D<float>           sceneDepth           a copy of the depth before the transparent pass (behind.hlsli)
         SRV_HighlightMask   = 44,   // Texture2D<float4>          highlightMask        SelectionOutlinePass's mask (r visible, g covered, b style)
         SRV_TerrainHeights  = 45,   // Texture2D<float>           terrainHeights       the GPU terrain's heights with their rim (vertex stage)
         SRV_TerrainHoles    = 46,   // Texture2D<float>           terrainHoles         its cut-away cells, 1 = hole (pixel stage; unbound = none)
@@ -470,6 +470,7 @@ namespace DXEngine {
         SRV_AmbientOcclusion = 57,  // Texture2D<float> / <float2> AmbientOcclusionPass: the half size depth, then the occlusion found with it
         SRV_AmbientLight    = 58,   // Texture2D<float4>          ambientLight         the part of the scene's light that came from all around (ForwardPass)
         SRV_Exposure        = 59,   // Texture2D<float2>          adaptedExposure      ExposurePass: one texel, the stops the automatic exposure adds (exposure.hlsli; unbound = none)
+        SRV_SceneBehind     = 60,   // Texture2D<float4>          sceneBehind          ForwardPass: the picture so far, for glass and water (behind.hlsli)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

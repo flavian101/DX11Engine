@@ -54,6 +54,7 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
 |---|---|
 | Reflectance (`specularLevel`) | what a non-metal reflects head on: 1 = 4 %, 2 = 8 %, 0 = nothing, not at the rim either (`GrazingReflectance`: below 2 % the rim goes as well) |
 | Clear coat (`clearCoat`, `clearCoatRoughness`) | a second, smooth 4 % reflection on top, of the lights and of the sky, on the geometry without its bumps; the rest goes through it (Filament) |
+| Glass (`transmission`, `refraction`, `thickness`, `absorbDistance`, `absorbColor`) | light goes in and comes out again, bent: see *Glass and water* |
 | Light through (`lightThrough`, `throughColor`) | a leaf against the sun: light from the other side, spread evenly, 1 = as much as the surface reflects. It comes on top of the base colour (a photo shows only what is sent back) and never makes more than all of the light. Its shadow is looked up from the side of the light |
 
 **What an importer makes of a file** (`MaterialProcessor::LoadLayers`; the rules are plain functions in `MaterialMapPlan`, tested):
@@ -64,7 +65,31 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
 * Specular / glossiness materials are converted. Read as they stand they come out as solid metal: nearly black.
 * Cut-out materials with roughness near 0 and no roughness map get 0.6; two-sided ones that are not metal let light through (0.6). One the file calls
   metal is left alone, with a note in the import's warnings.
-* Not read: transmission (glass one sees through), sheen, anisotropy, and the pictures of the specular, clear coat and glossiness values.
+* glTF glass is read: transmission with its picture, the index of refraction, the volume's thickness and its colour (`ImportedGlass`).
+* Not read: sheen, anisotropy, and the pictures of the specular, clear coat, glossiness and thickness values (the thickness factor counts everywhere).
+
+## Glass and water (`IS_GLASS` in `surface.hlsli`, `Water.ps.hlsl`, `behind.hlsli`; `ForwardPass::DrawTransparent`)
+
+A Lit material whose *Glass* is above 0 shows what is behind it instead of its own diffuse colour, and keeps its reflections, highlights and clear
+coat whole. How see-through it is and how much it reflects are two things; with a blended material (alpha) they are one.
+
+* **How.** The shader does not blend. It reads a copy of the picture as it was before the glass was drawn, where the bent view ray comes out, and
+  writes a finished pixel with its depth. Rough glass reads smaller, smoothed levels of the copy; light is taken away by the way through it
+  (`absorbColor` is what is left after `absorbDistance` metres).
+* **Bending** is one step: the ray is refracted going in and followed for `thickness` metres (times the object's scale across the surface). 0 is a thin
+  pane that bends nothing. When it would show something that stands *before* the glass, the unbent place is taken.
+* **Water** does the same with its ripples: the bed moves with them, the more the deeper it is, and red goes first, then green.
+* **Order** (`SeeThrough`, pure, tested): far to near; what is on the other side of a level water surface before the water, the rest after it; of a glass in
+  a glass the inner one first. The see-through parts of a scatter are sorted with them, tile by tile.
+* **Copies.** The first glass or water copies the picture. Another copy is made only for one that something drawn since is behind on the
+  screen, at most 4 in a frame; past that the nearest things get theirs. No glass or water in view: no copy.
+* **The passes after it** (particles, outline, following effects) find the depth of the solid things, not that of the glass. Water gives its
+  depth back as soon as something is drawn over it, so what stands in a lake keeps its lower half.
+* **Cost**, everything filling a 1920 x 1080 picture: one clear glass 1.1 ms, one rough one 1.7 ms, a lake 1.5 ms (1.1 before it bent anything), eight rough
+  glasses behind each other 15 to 17 ms. `glass_tests --cost` measures it.
+* **Limits.** Only what is on the screen can be seen through glass; what is off it, or hidden behind something, is not known. Glass throws no shadow
+  (scattered or not) and no coloured light (one with a transmission picture throws the shadow of the whole thing). Glass behind glass in ONE mesh is not sorted.
+  Metal is never glass.
 
 ## Per-light controls (LightComponent, Inspector > Light > Source and shadow)
 
@@ -180,7 +205,7 @@ saturation -> vignette -> tone curve -> display encoding -> grain -> dither (alw
 
 * **Occlusion of the sky light over long distances.** Contact shadows reach a metre or so; the inside of a hall or a forest's floor still gets the whole
   sky. That needs baked or traced light.
-* **Glass that keeps its reflections.** A blended material's highlight fades with its alpha, and nothing is bent behind it.
+* **Light coloured by glass, and caustics.** Glass changes what is seen through it, not the light that falls through it.
 * **Reflection probes.** One global environment for the whole scene. Local probes replace `envSpecular` per object and fit the same
   `EnvironmentLight` struct.
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an

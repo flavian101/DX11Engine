@@ -132,7 +132,8 @@ namespace DXEngine
                 o.Set("detailScale", Floats(&p.detailScale.x, 2)).Set("detailOffset", Floats(&p.detailOffset.x, 2));
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
                 const MaterialProperties usually;                          // the surface's layers: only what somebody set
-                for (const char* key : { "specularLevel", "clearCoat", "clearCoatRoughness", "lightThrough", "throughColor" })
+                for (const char* key : { "specularLevel", "clearCoat", "clearCoatRoughness", "lightThrough", "throughColor",
+                                         "transmission", "refraction", "thickness", "absorbDistance", "absorbColor" })
                     for (const MaterialFieldInfo& field : MaterialFields::All())
                     {
                         if (std::strcmp(field.name, key) != 0 || !MaterialFields::Differs(field, usually, p)) continue;
@@ -290,6 +291,8 @@ namespace DXEngine
                 vec("dataChannels", &p.dataChannels.x, 4);
                 num("specularLevel", p.specularLevel); num("clearCoat", p.clearCoat); num("clearCoatRoughness", p.clearCoatRoughness);
                 num("lightThrough", p.lightThrough); vec("throughColor", &p.throughColor.x, 4);
+                num("transmission", p.transmission); num("refraction", p.refraction); num("thickness", p.thickness);
+                num("absorbDistance", p.absorbDistance); vec("absorbColor", &p.absorbColor.x, 4);
                 vec("terrainTileA", &p.terrainTileA.x, 4); vec("terrainTileB", &p.terrainTileB.x, 4);
                 for (uint32_t i = 0; i < kTerrainLayers; ++i)
                 {
@@ -314,6 +317,9 @@ namespace DXEngine
                 if (want("specularLevel")) m->SetSpecularLevel(p.specularLevel);
                 if (want("clearCoat") || want("clearCoatRoughness")) m->SetClearCoat(p.clearCoat, p.clearCoatRoughness);
                 if (want("lightThrough") || want("throughColor")) m->SetLightThrough(p.lightThrough, { p.throughColor.x, p.throughColor.y, p.throughColor.z });
+                if (want("transmission")) m->SetTransmission(p.transmission);
+                if (want("refraction") || want("thickness")) m->SetRefraction(p.refraction, p.thickness);
+                if (want("absorbDistance") || want("absorbColor")) m->SetAbsorption(p.absorbDistance, { p.absorbColor.x, p.absorbColor.y, p.absorbColor.z });
                 if (want("textureScale"))  m->SetTextureScale(p.textureScale);
                 if (want("textureOffset")) m->SetTextureOffset(p.textureOffset);
                 if (want("detailScale"))   m->SetDetailTextureScale(p.detailScale);

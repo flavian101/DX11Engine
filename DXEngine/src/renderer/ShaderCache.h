@@ -38,6 +38,7 @@ namespace DXEngine {
 
         // Asked for by the PASS, not by the material (GetShaderForMaterial's 'passFeatures')
         constexpr uint32_t AmbientTarget = 1 << 11;    // a second render target is bound, for the light from all around (SceneOutput::ambient)
+        constexpr uint32_t Glass = 1 << 13;            // light goes through it (Material::IsGlass)
         constexpr uint32_t SolidPart = 1 << 12;        // only the pixels of a blended surface that are solid (Material::HasSolidPart)
     }
 
@@ -49,7 +50,7 @@ namespace DXEngine {
     struct ShaderVariantKey {
         ShadingModel model = ShadingModel::Lit;
         uint32_t featureFlags = 0;      // Combination of ShaderFeature flags
-        uint32_t textureMask = 0;       // Material::GetTextureMask(): bit i = a texture in TextureSlot i
+        uint64_t textureMask = 0;       // Material::GetTextureMask(): bit i = a texture in TextureSlot i
         uint64_t layoutHash = 0;        // VertexLayout::GetHash()
 
         bool operator==(const ShaderVariantKey& other) const {
@@ -73,7 +74,7 @@ namespace DXEngine {
             };
             uint64_t h = mix(static_cast<uint64_t>(key.model));
             h = mix(h ^ key.featureFlags);
-            h = mix(h ^ (static_cast<uint64_t>(key.textureMask) << 1));
+            h = mix(h ^ (key.textureMask << 1 | key.textureMask >> 63));
             h = mix(h ^ key.layoutHash);
             return static_cast<size_t>(h);
         }
@@ -162,7 +163,7 @@ namespace DXEngine {
         // Which of the kShadowCasterVariants programs this is. Pure (tested). Solid: 0 static, 1 skinned. Cut-out:
         // 2 + skinned + 2 * pictures, pictures = 1 (diffuse texture) | 2 (opacity map), 0 when the mesh has no UV.
         static constexpr size_t kShadowCasterVariants = 10;
-        static size_t ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint32_t textureMask);
+        static size_t ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint64_t textureMask);
         // The GPU terrain's patch casts through TerrainPatch.vs.hlsl (depth only), and a terrain with holes adds ShadowCaster.ps.hlsl to
         // leave them out ('cutout' is then its material: ShadowCaster::CutoutMaterial). Two more programs, kept after the ten.
         static constexpr size_t kTerrainPatchCaster = kShadowCasterVariants;
@@ -281,7 +282,7 @@ namespace DXEngine {
 
         // Define String Generation
         // "#define ..." lines: the texture ones come from the slot table (MaterialSlots::GenerateTextureDefines)
-        std::string GenerateDefinesString(uint32_t features, uint32_t textureMask, const VertexLayout& layout);
+        std::string GenerateDefinesString(uint32_t features, uint64_t textureMask, const VertexLayout& layout);
 
         // Hot Reload Support
         void CheckForFileChanges();

@@ -47,10 +47,11 @@ namespace DXEngine
                 { TextureSlot::TerrainNormal7,   "TerrainNormal7",   "Texture2D",   "terrainNormal7",       "HAS_TERRAIN_NORMAL_7",     TextureColorSpace::Linear,   false },
                 { TextureSlot::TerrainLayerColor,   "TerrainLayerColor",   "Texture2DArray", "terrainLayerColor",   "HAS_TERRAIN_LAYER_ARRAYS", TextureColorSpace::SRGB,   false, false },
                 { TextureSlot::TerrainLayerSurface, "TerrainLayerSurface", "Texture2DArray", "terrainLayerSurface", "HAS_TERRAIN_LAYER_SURFACE", TextureColorSpace::Linear, false, false },
+                { TextureSlot::Transmission,        "Transmission",        "Texture2D",      "transmissionTexture", "HAS_TRANSMISSION_MAP",     TextureColorSpace::Linear, false },
                 };
                 return kTable;
             }
-            static_assert(static_cast<uint32_t>(TextureSlot::TerrainLayerSurface) + 1 == kTextureSlotCount, "the last row must be the last slot");
+            static_assert(static_cast<uint32_t>(TextureSlot::Transmission) + 1 == kTextureSlotCount, "the last row must be the last slot");
         }
 
         const std::vector<SlotInfo>& All() { return Table(); }
@@ -64,7 +65,7 @@ namespace DXEngine
 
         const char* Name(TextureSlot slot) { return IsValid(slot) ? Info(slot).name : "?"; }
 
-        std::string GenerateTextureDefines(uint32_t mask)
+        std::string GenerateTextureDefines(uint64_t mask)
         {
             std::string out;
             for (const SlotInfo& info : Table())
@@ -92,7 +93,7 @@ namespace DXEngine
                 out += ' ';
                 out += info.hlslName;
                 out += " : register(t";
-                out += std::to_string(static_cast<uint32_t>(info.slot));
+                out += std::to_string(Register(static_cast<uint32_t>(info.slot)));
                 out += ");   // TextureSlot::";
                 out += info.name;
                 out += '\n';
@@ -100,7 +101,7 @@ namespace DXEngine
             return out;
         }
 
-        std::string MaskToString(uint32_t mask)
+        std::string MaskToString(uint64_t mask)
         {
             std::string out;
             for (const SlotInfo& info : Table())

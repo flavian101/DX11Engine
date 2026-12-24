@@ -4,6 +4,7 @@
 #include "ToneMapping.h"
 #include "renderer/ConstantBufferTypes.h"
 #include "scene/SceneEnvironment.h"   // SceneFog: plain data
+#include <DirectXCollision.h>
 #include <DirectXMath.h>
 #include <cstdint>
 #include <memory>
@@ -97,6 +98,9 @@ namespace DXEngine
         uint32_t instanceCount = 1;              // > 1 only for opaque, static (not skinned) draws that are identical in
                                                  // mesh, submesh, material and receivesShadows
 
+        // Where it is, in the world: only in BatchQueue::transparent (SeeThrough). Not known: everywhere.
+        DirectX::BoundingBox bounds{ { 0.0f, 0.0f, 0.0f }, { 1.0e6f, 1.0e6f, 1.0e6f } };
+
         // Non-owning. Points into the scene's Animator component, valid for the frame.
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices       = nullptr;
         const std::vector<DirectX::XMFLOAT4X4>* previousBones      = nullptr;   // only in BatchQueue::moved: the pose of the picture before
@@ -120,7 +124,7 @@ namespace DXEngine
     {
         std::vector<DrawItem> background;   // skyboxes: drawn first, no sorting, one instance each
         std::vector<DrawItem> opaque;       // sorted by state (material, mesh, submesh), near-to-far inside; identical draws merged
-        std::vector<DrawItem> transparent;  // sorted far-to-near, one instance each (merging would break the order)
+        std::vector<DrawItem> transparent;  // blended things, glass and water, far to near (SeeThrough::Before), one instance each (merging would break the order)
         std::vector<DrawItem> highlighted;  // the meshes of highlighted entities, again (SelectionOutlinePass draws them into its mask),
                                             // one instance each, weakest style first so the strongest is written last
         std::vector<DrawItem> moved;        // the opaque meshes of entities that moved since this view's last picture, again (MotionPass): one

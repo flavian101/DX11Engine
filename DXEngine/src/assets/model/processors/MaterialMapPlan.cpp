@@ -177,6 +177,21 @@ namespace DXEngine
         return cutout && !hasMap && roughness < 0.3f ? 0.6f : roughness;
     }
 
+    Glass ImportedGlass(float transmission, float thickness, float attenuationDistance, const float attenuationColor[3])
+    {
+        const auto share = [](float v) { return v > 0.0f ? std::min(v, 1.0f) : 0.0f; };       // (not a number: 0)
+        Glass g;
+        g.transmission = share(transmission);
+        g.thickness = thickness > 0.0f && std::isfinite(thickness) ? thickness : 0.0f;
+        const bool coloured = attenuationColor[0] < 1.0f || attenuationColor[1] < 1.0f || attenuationColor[2] < 1.0f;
+        if (coloured && attenuationDistance > 0.0f && attenuationDistance < 1.0e6f)
+        {
+            g.absorbDistance = attenuationDistance;
+            for (int i = 0; i < 3; ++i) g.absorbColor[i] = share(attenuationColor[i]);
+        }
+        return g;
+    }
+
     float ImportedLightThrough(bool cutout, bool twoSided, float metallic)
     {
         return cutout && twoSided && metallic < 0.5f ? 0.6f : 0.0f;

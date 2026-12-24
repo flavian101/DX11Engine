@@ -66,6 +66,11 @@ namespace DXEngine
         key.topology         = resource->GetTopology();
         key.wireframe        = m_Wireframe;
         key.depthWrite       = ResolveDepthWrite(state);                 // (blended geometry does not write depth: see RenderState)
+        if (material.ReadsWhatIsBehind())                                // glass, water: the shader has mixed it already, and the nearest one counts
+        {
+            key.blendMode = RHI::BlendMode::Opaque;
+            if (state.depthWrite == DepthWriteMode::Auto) key.depthWrite = state.depthTest != RHI::DepthTestMode::None && state.depthTest != RHI::DepthTestMode::Always;
+        }
         if (afterPrepass)
         {
             key.depthTest  = RHI::DepthTestMode::LessEqual;               // the pre-pass wrote this very surface's depth

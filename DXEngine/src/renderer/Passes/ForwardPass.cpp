@@ -1,6 +1,9 @@
 #include "dxpch.h"
 #include "ForwardPass.h"
+#include "../Core/SeeThrough.h"
+#include "../ConstantBufferTypes.h"
 #include "RHI/GraphicsDevice.h"
+#include "camera/Camera.h"
 #include "resources/material/Material.h"
 #include <algorithm>
 
@@ -26,30 +29,85 @@ namespace DXEngine
         }
     }
 
-    RHI::ITexture* ForwardPass::CopyDepth(FrameContext& ctx)
+    RHI::ITexture* ForwardPass::CopyFor(FrameContext& ctx, Copies& kept, const RHI::ITexture& of, bool depth, const char* name)
     {
-        RHI::ITexture* depth = ctx.targets.depth;
-        if (!depth || !ctx.services || !ctx.services->device) return nullptr;
+        for (const auto& copy : kept)
+            if (copy->GetWidth() == of.GetWidth() && copy->GetHeight() == of.GetHeight() && copy->GetFormat() == of.GetFormat()) return copy.get();
 
-        std::shared_ptr<RHI::ITexture> copy;
-        for (const auto& kept : m_DepthCopies)
-            if (kept->GetWidth() == depth->GetWidth() && kept->GetHeight() == depth->GetHeight()) copy = kept;
-        if (!copy)
+        RHI::TextureDesc desc;
+        desc.width = of.GetWidth();
+        desc.height = of.GetHeight();
+        desc.format = of.GetFormat();
+        desc.debugName = name;
+        if (depth) desc.isDepthStencil = true;           // the same kind of resource as the source, or it cannot be copied
+        else
         {
-            RHI::TextureDesc desc;
-            desc.width = depth->GetWidth();
-            desc.height = depth->GetHeight();
-            desc.format = depth->GetFormat();
-            desc.isDepthStencil = true;                  // the same kind of resource as the source, or it cannot be copied
-            desc.debugName = "Scene.DepthCopy";
-            try { copy = ctx.services->device->CreateTexture(desc); }
-            catch (const std::exception&) { return nullptr; }
-            if (!copy) return nullptr;
-            if (m_DepthCopies.size() >= 4) m_DepthCopies.erase(m_DepthCopies.begin());     // a view being resized must not pile them up
-            m_DepthCopies.push_back(copy);
+            desc.generateMips = true;
+            for (uint32_t size = std::max(desc.width, desc.height); size > 1; size /= 2) ++desc.mipLevels;
         }
-        ctx.cmd->CopyTexture(depth, copy.get());
+        std::shared_ptr<RHI::ITexture> copy;
+        try { copy = ctx.services->device->CreateTexture(desc); }
+        catch (const std::exception&) { return nullptr; }
+        if (!copy) return nullptr;
+        if (kept.size() >= 4) kept.erase(kept.begin());  // a view being resized must not pile them up
+        kept.push_back(copy);
         return copy.get();
+    }
+
+    void ForwardPass::DrawTransparent(FrameContext& ctx)
+    {
+        const std::vector<DrawItem>& items = ctx.batches.transparent;
+        // First what is solid in the blended things (the inside of a leaf), nearest first: it hides what is behind it, also in its own mesh.
+        for (auto item = items.rbegin(); item != items.rend(); ++item)
+            m_Drawer.DrawSolidPart(ctx, *item);
+
+        const auto reads = [](const DrawItem& i) { return i.material && i.material->ReadsWhatIsBehind(); };
+        if (!ctx.services || !ctx.services->device || std::none_of(items.begin(), items.end(), reads))
+        {
+            for (const DrawItem& item : items) m_Drawer.Draw(ctx, item);
+            return;
+        }
+
+        // the depth of everything solid: how deep the water is, and what must not be bent into a glass because it stands before it
+        RHI::ITexture* depth = ctx.targets.depth ? CopyFor(ctx, m_DepthCopies, *ctx.targets.depth, true, "Scene.DepthCopy") : nullptr;
+        if (depth) ctx.cmd->CopyTexture(ctx.targets.depth, depth);
+        ctx.cmd->SetTexture(depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        RHI::ITexture* behind = CopyFor(ctx, m_PictureCopies, *ctx.targets.color, false, "Scene.Behind");
+
+        DirectX::XMFLOAT4X4 viewProjection;
+        DirectX::XMStoreFloat4x4(&viewProjection, ctx.camera ? DirectX::XMMatrixMultiply(ctx.camera->GetViewMatrix(), ctx.camera->GetProjectionMatrix())
+                                                             : DirectX::XMMatrixIdentity());
+        std::vector<SeeThrough::Drawn> drawn;
+        for (const DrawItem& item : items)
+        {
+            // (0.04 is as smooth as a material gets: Material::SetRoughness, MIN_ROUGHNESS in common.hlsli)
+            const bool rough = item.material && item.material->IsGlass()
+                && (item.material->GetRoughness() > 0.0401f || item.material->GetTexture(TextureSlot::Roughness) || item.material->GetTexture(TextureSlot::Specular));
+            drawn.push_back({ SeeThrough::OnScreen(item.bounds, viewProjection), reads(item), rough });
+        }
+        const std::vector<SeeThrough::Copy> plan = SeeThrough::PlanCopies(drawn, SeeThrough::kMostCopies);
+
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            if (behind && plan[i] != SeeThrough::Copy::No)
+            {
+                ctx.cmd->SetTexture(nullptr, SRV_SceneBehind, RHI::ShaderStage::Pixel);
+                ctx.cmd->CopyTexture(ctx.targets.color, behind);
+                if (plan[i] == SeeThrough::Copy::Blurred) behind->GenerateMips();
+                ctx.cmd->SetTexture(behind, SRV_SceneBehind, RHI::ShaderStage::Pixel);
+            }
+            m_Drawer.Draw(ctx, items[i]);
+
+            // Water keeps its depth only for its own mesh (a river's near bend over the far one). Something that stands in it is drawn after
+            // it, in one piece: its lower half must not be hidden by the water's surface.
+            const bool water = drawn[i].reads && !items[i].material->IsGlass();
+            if (water && depth && std::any_of(drawn.begin() + i + 1, drawn.end(), [&](const SeeThrough::Drawn& d) { return d.rect.Overlaps(drawn[i].rect); }))
+                ctx.cmd->CopyTexture(depth, ctx.targets.depth);
+        }
+        ctx.cmd->SetTexture(nullptr, SRV_SceneBehind, RHI::ShaderStage::Pixel);
+        ctx.cmd->SetTexture(nullptr, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        // Glass and water wrote theirs. What comes after (particles in a glass, the outline, anti-aliasing) goes by the solid things.
+        if (depth) ctx.cmd->CopyTexture(depth, ctx.targets.depth);
     }
 
     void ForwardPass::Execute(FrameContext& ctx)
@@ -77,20 +135,7 @@ namespace DXEngine
 
         // HOW we draw each item (the drawer's job)
         m_Drawer.BeginPass(ctx);
-        if (m_Queue == Queue::Transparent)
-        {
-            // First what is solid in the blended things (the inside of a leaf), nearest first: it hides what is behind it, also in its own mesh.
-            for (auto item = items.rbegin(); item != items.rend(); ++item)
-                m_Drawer.DrawSolidPart(ctx, *item);
-
-            // water reads how deep it is, from the depth of everything solid
-            if (std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.material && i.material->GetShadingModel() == ShadingModel::Water; }))
-            {
-                ctx.sceneDepth = CopyDepth(ctx);
-                m_Drawer.BeginPass(ctx);                              // (binds it)
-                ctx.sceneDepth = nullptr;
-            }
-        }
+        if (m_Queue == Queue::Transparent) { DrawTransparent(ctx); return; }
         for (const DrawItem& item : items)
             m_Drawer.Draw(ctx, item);
     }

@@ -305,7 +305,7 @@ When an item is fixed: set **Status** to Fixed, note the commit, and update [ROA
 - **Exit:** Optional procedural sky later; not required for IBL bake.
 
 ### I-34 — Missing advanced PBR (clear coat, anisotropy, transmission, …)
-- **Status:** Open
+- **Status:** Partly fixed: clear coat, reflectance, light through leaves and transmission with refraction are in (`docs/LIGHTING.md`). Open: anisotropy, sheen.
 - **Area:** Materials / shaders
 - **Problem:** Not in scope yet; listed so flags are not added without a plan.
 - **Related:** —

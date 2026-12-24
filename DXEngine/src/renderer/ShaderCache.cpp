@@ -124,6 +124,7 @@ namespace DXEngine
 		key.model = material->GetShadingModel();
 		key.layoutHash = layout.GetHash();
 		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended(), material->IsAlphaTest()) | passFeatures;
+		if (material->IsGlass()) key.featureFlags |= ShaderFeature::Glass;
 		key.textureMask = material->GetTextureMask();      // which textures it has: decided by the slot table
 
 		// Try to get cached variant (the layout is only read when it has to be compiled)
@@ -136,7 +137,7 @@ namespace DXEngine
 		return shader;
 	}
 
-	size_t ShaderCache::ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint32_t textureMask)
+	size_t ShaderCache::ShadowCasterVariant(bool skinned, bool cutout, bool hasTexCoords, uint64_t textureMask)
 	{
 		if (!cutout)
 			return skinned ? 1 : 0;
@@ -218,7 +219,7 @@ namespace DXEngine
 			defines += "#define SHADOW_ALPHA_TEST 1\n";
 			if (pictures != 0)
 			{
-				uint32_t mask = 0;
+				uint64_t mask = 0;
 				if (pictures & 1) mask |= MaterialSlots::MaskBit(TextureSlot::Diffuse);
 				if (pictures & 2) mask |= MaterialSlots::MaskBit(TextureSlot::Opacity);
 				defines += "#define HAS_TEXCOORDS_ATTRIBUTE 1\n";                 // the UV is passed on to be read
@@ -590,7 +591,7 @@ namespace DXEngine
 	}
 
 	// ========== DEFINE STRING GENERATION ==========
-	std::string ShaderCache::GenerateDefinesString(uint32_t features, uint32_t textureMask, const VertexLayout& layout) {
+	std::string ShaderCache::GenerateDefinesString(uint32_t features, uint64_t textureMask, const VertexLayout& layout) {
 		std::ostringstream defines;
 
 		// Texture features (HAS_DIFFUSE_TEXTURE, HAS_NORMAL_MAP, ... plus HAS_DETAIL_TEXTURES and ENABLE_PARALLAX_MAPPING):
@@ -618,6 +619,10 @@ namespace DXEngine
 			defines << "#define ENABLE_SHADOWS 1\n";
 		if (features & ShaderFeature::AmbientTarget)
 			defines << "#define WRITES_AMBIENT 1\n";
+		if (features & ShaderFeature::Glass)
+			defines << "#define IS_GLASS 1\n";
+		if (features & ShaderFeature::Blended)
+			defines << "#define IS_BLENDED 1\n";
 		if ((features & ShaderFeature::AlphaTest) || (features & ShaderFeature::Blended))
 			defines << "#define ENABLE_ALPHA_TEST 1\n";
 		// Two different jobs for the same discard. A CUT-OUT material wants the hard 0.5 of the cut-out convention (the shaders'

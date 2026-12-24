@@ -1501,6 +1501,39 @@ static void TestDrawn()
         return n;
     };
     CHECK(shadows() == s.Count());
+
+    // made of glass: tile by tile, far to near among the other see-through things, and light goes through it
+    {
+        auto glass = MaterialFactory::CreateGlassMaterial();
+        auto& own = e.Get<ScatterComponent>().items[0].variants[0].materials;
+        const auto before = own;
+        own.assign(16, glass);
+        CHECK(shadows() == 0);
+        Entity pane = scene.CreateEntity("pane");
+        pane.Add<MeshRendererComponent>().mesh = parts[0].mesh;
+        pane.Get<MeshRendererComponent>().materials.assign(8, glass);
+        pane.Get<TransformComponent>().position = { 0, 150, 0 };       // before all of them
+        TransformSystem::Update(scene);
+        CHECK(drawn(parts[0].mesh) == 0);
+        size_t n = 0, tiles = 0;
+        bool sorted = true;
+        for (const DrawItem& d : batches.transparent)
+        {
+            if (d.mesh != parts[0].mesh) continue;
+            n += d.instanceCount; ++tiles;
+            for (uint32_t i = 0; i < d.instanceCount; ++i)
+            {
+                const XMFLOAT4X4& w = batches.instances[d.firstInstance + i].world;
+                sorted &= d.bounds.Contains(XMVectorSet(w._41, w._42, w._43, 1)) != DirectX::DISJOINT;
+            }
+        }
+        CHECK(n == s.Count() + 1 && tiles > 2 && sorted);
+        CHECK(batches.instances[batches.transparent.back().firstInstance].world._42 == 150.0f);
+        scene.DestroyEntity(pane);
+        own = before;
+        CHECK(shadows() == s.Count());
+    }
+
     e.Get<ScatterComponent>().items[0].castsShadows = false;
     CHECK(shadows() == 0);
 

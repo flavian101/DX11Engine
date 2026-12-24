@@ -1,6 +1,7 @@
 // Water.ps.hlsl: a sea, a lake or a river. Moving ripples in world space (scaling the plane does not stretch them), the sky
 // mirrored more the flatter the view (Fresnel), the sun glinting off the ripples, and, from the depth of what lies behind, clear
-// shallows that turn into the deep colour, a soft shore and patches of foam. Blended over what is already drawn.
+// shallows that turn into the deep colour, a soft shore and patches of foam. What is under it is read from the picture so far, bent by the
+// ripples, and red is the first colour the water takes from it (behind.hlsli); the finished pixel replaces the one that was there.
 //
 // The material's values, under their water meaning (written from a WaterComponent by scene/TerrainWater.cpp):
 //   diffuseColor   the colour of deep water          specularColor  the colour of the shallows
@@ -14,16 +15,7 @@
 
 #include "common.hlsli"
 #include "surface.hlsli"
-
-Texture2D<float> sceneDepth : register(t43);      // the depth of everything drawn before the transparent things (SRV_SceneDepth)
-
-// Distance along the camera's forward axis of a value of the depth buffer.
-float ViewDepthOf(float stored)
-{
-    if (abs(Projection[3][3]) > 0.5)      // no perspective
-        return (stored - Projection[3][2]) / Projection[2][2];
-    return Projection[3][2] / (stored - Projection[2][2]);
-}
+#include "behind.hlsli"
 
 // A number in 0..1 for a corner of the noise grid (whole numbers, so it stays exact far from the origin).
 float CornerValue(int2 c)
@@ -133,21 +125,41 @@ float4 main(StandardVertexOutput input) : SV_Target
 #endif
         slope = WaveSlope(p, Time, max(textureScale.x, 0.1), textureScale.y, distance) * normalScale;
     float3 N = normalize(base + float3(-slope.x, 0.0, -slope.y));
-    if (V.y < 0.0)
+    const float3 eye = TowardsEye(V);
+    if (eye.y < 0.0)
         N = -N;                                   // seen from under the water
     const float NdotV = max(dot(N, V), 0.001);
 
     // ---------------- how much water the eye looks through ----------------
     const float surfaceZ = mul(float4(input.worldPos.xyz, 1.0), View).z;
-    const float stored = sceneDepth.Load(int3(input.position.xy, 0));
-    float through = 10000.0;                      // no depth to read: deep
-    if (stored > 0.0)
-        through = max(ViewDepthOf(stored) - surfaceZ, 0.0) * distance / max(surfaceZ, 0.01);
-    const float below = through * abs(V.y);       // metres of water straight down, more or less: what makes a shore
+    const float2 size = BehindSize();
+    const float metres = abs(Projection[3][3]) > 0.5 ? 1.0 : distance / max(surfaceZ, 0.01);         // along the view, for each metre along the camera's axis
+    const float straight = max(SolidDepthAt(input.position.xy / max(size, 1.0), size) - surfaceZ, 0.0) * metres;
+    const float below = straight * abs(eye.y);      // metres of water straight down, more or less: what makes a shore
     const float deepAt = max(detailScale.x, 0.05);
 
-    const float3 body = lerp(specularColor.rgb, diffuseColor.rgb, 1.0 - exp(-3.0 * below / deepAt));
+    // The ripples bend the view: what is under them is seen where the ray goes, less where it would go through still water. (All of the bend
+    // would lift the whole bed, away from the shore it meets.) Past a few metres it is as good as hidden, and the picture runs out.
+    float2 uv = input.position.xy / max(size, 1.0);
+    float through = straight;
+    if (size.x >= 1.0)
+    {
+        const float3 still = eye.y < 0.0 ? -base : base;
+        const float3 bend = refract(-eye, N, 1.0 / 1.33) - refract(-eye, still, 1.0 / 1.33);
+        const float2 bent = BentTo(input.worldPos.xyz - eye * straight + bend * min(straight, 3.0), uv);
+        const float there = (SolidDepthAt(bent, size) - surfaceZ) * metres;
+        if (there > 0.0)                          // (else something that stands out of the water, before it)
+        {
+            uv = bent;
+            through = there;
+        }
+    }
+
+    const float3 body = lerp(specularColor.rgb, diffuseColor.rgb, 1.0 - exp(-3.0 * through * abs(eye.y) / deepAt));
     const float hidden = max(alpha * (1.0 - exp(-3.0 * through / deepAt)), 0.12);
+    // each colour by itself: red is gone first (their mean is what hides)
+    const float3 hides = max(alpha * (1.0 - exp(float3(-4.8, -2.4, -1.8) * through / deepAt)), 0.12);
+    const float3 tint = (1.0 - hides) / max(1.0 - hidden, 0.001);
 
     // ---------------- light ----------------
     const float3 F0 = float3(0.02, 0.02, 0.02);
@@ -195,5 +207,9 @@ float4 main(StandardVertexOutput input) : SV_Target
 
     cover = saturate(cover * (1.0 - frayed));
     color *= 1.0 - frayed;
-    return float4(ApplyFog(color / max(cover, 0.0001), -input.viewDir), cover);
+    clip(cover - 0.002);                          // nothing of it here: nor its depth
+    if (size.x < 1.0)
+        return float4(ApplyFog(color / max(cover, 0.0001), -input.viewDir), 1.0);
+    const float3 clear = min((1.0 - cover) * tint, 1.0);
+    return float4(ApplyFog(color, -input.viewDir) + clear * (BehindAt(uv, size, 0.0) - FogBefore(-input.viewDir)), 1.0);
 }
