@@ -18,6 +18,7 @@
 #include "Passes/ShadowPass.h"
 #include "Passes/BloomPass.h"
 #include "Passes/MotionPass.h"
+#include "Passes/AmbientOcclusionPass.h"
 #include "Passes/TemporalPass.h"
 #include "Passes/FxaaPass.h"
 #include "Passes/TonemapPass.h"
@@ -166,6 +167,7 @@ namespace DXEngine
         g.graph.AddPass<DepthPrepass>("depth prepass"); // after the clear (it needs the cleared depth), before every colour pass
         g.graph.AddPass<ForwardPass>("background",  ForwardPass::Queue::Background);
         g.graph.AddPass<ForwardPass>("opaque",      ForwardPass::Queue::Opaque);
+        g.graph.AddPass<AmbientOcclusionPass>("ambient occlusion");   // from the opaque things' depth, on them: before anything seen through
         g.graph.AddPass<MotionPass>("motion");           // what moved, for the temporal anti-aliasing: against the opaque things' depth
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
         g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
@@ -313,6 +315,10 @@ namespace DXEngine
             f.targets.depth  = g.services.device->GetDepthBuffer();
             f.targets.output = g.services.device->GetBackBuffer();
         }
+
+        const SceneAmbientOcclusion& occlusion = f.environment.ambientOcclusion;
+        view.ApplyAmbientOcclusion(*g.services.device, occlusion.enabled && occlusion.strength > 0.0f && !g.wireframe);
+        f.targets.ambient = view.m_Ambient.get();
 
         // ---- anti-aliasing (a wireframe is lines a pixel wide: jittered, they would come and go)
         AntiAliasing smoothing = view.GetAntiAliasing().value_or(f.environment.antiAliasing.method);

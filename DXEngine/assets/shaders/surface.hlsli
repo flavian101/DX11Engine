@@ -129,7 +129,9 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
 // Lighting: ambient + every directional / local light + image-based lighting + emissive.
 // Returns LINEAR HDR colour, exactly what the shader writes: tone mapping and the display encoding are the last pass's job (Tonemap.ps.hlsl).
 // ==========================================================================================================
-float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
+// 'ambient': the part of it that ambient occlusion takes away where the sky is hidden (AmbientOcclusionPass): the light from all around, a
+// smooth surface's reflection of it only as far as SpecularOcclusion says.
+float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 ambient)
 {
     const float3 N = s.normal;
     s.roughness = SpecularAntiAliasing(s.roughness, N);       // a bumpy normal far away shades as its average, without sparkle
@@ -151,8 +153,11 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V)
     const float3 R = reflect(-V, N);
 
     const EnvironmentLight sky = EvaluateEnvironmentLight(N, R, s.roughness);
-    float3 color = ShadeEnvironment(sky, albedo, F0, EnvBrdf(NdotV, s.roughness), s.occlusion,
-                                    SpecularOcclusion(NdotV, s.occlusion, s.roughness), HorizonOcclusion(R, Ng));
+    const float2 envAB = EnvBrdf(NdotV, s.roughness);
+    const float mirrored = SpecularOcclusion(NdotV, s.occlusion, s.roughness), horizon = HorizonOcclusion(R, Ng);
+    float3 color = ShadeEnvironment(sky, albedo, F0, envAB, s.occlusion, mirrored, horizon);
+    const float dims = saturate(2.0 * (1.0 - SpecularOcclusion(NdotV, 0.5, s.roughness)));       // half hidden: how much of the half it loses
+    ambient = ThroughFog(ShadeEnvironment(sky, albedo, F0, envAB, s.occlusion, mirrored * dims, horizon), -input.viewDir);
 
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)

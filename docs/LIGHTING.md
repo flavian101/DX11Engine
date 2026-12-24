@@ -78,6 +78,24 @@ own (`RenderView::SetAntiAliasing`: model thumbnails are one picture each and us
   `frame_benchmark` (`--anti-aliasing off|fxaa|temporal`) at 1280 x 720, of a frame of about 17 ms on the GPU: FXAA 0.5 ms, temporal 1.4 ms, and
   0.3 ms for the sharpening.
 
+## Contact shadows (Environment window > Contact shadows; `SceneAmbientOcclusion`, saved with the scene)
+
+Where things touch or come close they hide the sky from each other: under a stone, around a trunk, in a corner. On by default, *Strength* 1 (as it
+would really be), *Reach* 1 m. Only the light from all around is dimmed; the sun and the lamps have their shadows, and what glows keeps its light.
+
+* **How** (`AmbientOcclusionPass`, ground truth ambient occlusion, Jimenez et al. 2016): at half size, from the depth alone, two directions of 2 x 4
+  steps per pixel for the horizons on either side, and the light between them. Neighbouring pixels look in other directions, a 5 x 5 filter that stays
+  on the surface averages them, and with Temporal anti-aliasing the directions also turn from picture to picture.
+* **After shading, not before.** Occlusion usually is a factor inside shading, which needs EVERYTHING in the depth pre-pass. Drawing a landscape's
+  plants twice costs 4.5 ms. So the opaque shaders write their light from all around once more into a second target (`SceneOutput`,
+  `FrameContext::ambient`), and the pass takes the hidden part of it out of the scene. A new opaque shader must return a `SceneOutput`
+  (`Unshaded(color)` where nothing is lit from all around). Reflections of the sky lose what `SpecularOcclusion` says; fog in front is not dimmed.
+* What it cannot do: it only knows what is in the picture (what is behind the camera, or hidden by something nearer, darkens nothing). Glass, water and
+  particles neither darken nor are darkened. Wireframe is drawn without.
+* `ambient_occlusion_tests` compares a floor before a step with the exact answer (within 0.08 of the sky, on the light side), and checks an open floor
+  (not darkened), a wall far behind a pole (no halo), the sun's light (untouched) and a still picture (does not tremble). `frame_benchmark`
+  (`--no-ambient-occlusion`) at 1280 x 720: 0.7 ms for the pass and 0.2 to 0.3 ms for the rest of the frame, of about 19 ms on the GPU.
+
 ## The picture (Environment window; `SceneBloom`, `SceneColorGrading`, saved with the scene)
 
 The order in `Tonemap.ps.hlsl`: bloom (scene light) -> exposure -> white balance x colour filter -> contrast (log space around 0.18) ->
@@ -98,9 +116,8 @@ saturation -> vignette -> tone curve -> display encoding -> grain -> dither (alw
 
 ## Deliberately not here yet
 
-* **Occlusion of the sky light by the scene.** The sky fills shadows uniformly; there is no SSAO / baked AO for geometry (only a material's
-  AO map). It is the next thing that makes a scene read as three-dimensional. It plugs in as one more factor on `light.diffuse` /
-  `light.specular` inside `EvaluateEnvironmentLight`.
+* **Occlusion of the sky light over long distances.** Contact shadows reach a metre or so; the inside of a hall or a forest's floor still gets the whole
+  sky. That needs baked or traced light.
 * **Reflection probes.** One global environment for the whole scene. Local probes replace `envSpecular` per object and fit the same
   `EnvironmentLight` struct.
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an

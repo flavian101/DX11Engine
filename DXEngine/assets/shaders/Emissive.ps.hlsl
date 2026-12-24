@@ -4,7 +4,7 @@
 #include "common.hlsli"
 #include "surface.hlsli"
 
-float4 main(StandardVertexOutput input) : SV_Target
+SceneOutput main(StandardVertexOutput input)
 {
     const float3 V = normalize(input.viewDir);
     const Surface surface = EvaluateSurface(input, V);
@@ -45,5 +45,5 @@ float4 main(StandardVertexOutput input) : SV_Target
 #if ENABLE_ALPHA_TEST
     clip(finalAlpha - ALPHA_TEST_THRESHOLD);
 #endif
-    return float4(ApplyFog(color, -input.viewDir), finalAlpha);
+    return Unshaded(float4(ApplyFog(color, -input.viewDir), finalAlpha));
 }

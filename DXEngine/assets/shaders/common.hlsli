@@ -824,6 +824,30 @@ float3 ApplyFog(float3 color, float3 fromCamera)
     return lerp(color, FogLight(dir), FogAmount(dir, distance));
 }
 
+// What the fog leaves of a PART of a surface's light: without the fog's own.
+float3 ThroughFog(float3 light, float3 fromCamera)
+{
+    if (fogColor.w <= 0.0)
+        return light;
+    const float distance = length(fromCamera);
+    return light * (1.0 - FogAmount(fromCamera / max(distance, 0.0001), distance));
+}
+
+// What the shaders of opaque things write. The second is bound only while ambient occlusion is on; a surface that is not lit from all around
+// writes 0 (never nothing: what it covers may have written something).
+struct SceneOutput
+{
+    float4 color   : SV_Target0;
+    float3 ambient : SV_Target1;
+};
+SceneOutput Unshaded(float4 color)
+{
+    SceneOutput o;
+    o.color = color;
+    o.ambient = 0.0;
+    return o;
+}
+
 // ========== SHADOW LOOKUPS ==========
 // Every function returns the LIT fraction: 1 = fully lit, 0 = fully in shadow. Without ENABLE_SHADOWS (or for a light /
 // object that has no shadow) they cost nothing and return 1.

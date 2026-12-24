@@ -58,7 +58,15 @@ namespace DXEngine
         if (items.empty() || !ctx.cmd || !ctx.targets.color) return;     // nothing to draw: no state changes either
 
         // WHERE we draw (the pass's job)
-        ctx.cmd->SetRenderTarget(ctx.targets.color, ctx.targets.depth);
+        if (m_Queue == Queue::Opaque && ctx.targets.ambient)
+        {
+            RHI::ITexture* both[] = { ctx.targets.color, ctx.targets.ambient };       // SV_Target1: the light from all around, once more
+            ctx.cmd->ClearRenderTarget(ctx.targets.ambient, 0.0f, 0.0f, 0.0f, 0.0f);
+            ctx.cmd->SetRenderTargets(both, 2, ctx.targets.depth);
+            ctx.ambient = ctx.targets.ambient;
+        }
+        else
+            ctx.cmd->SetRenderTarget(ctx.targets.color, ctx.targets.depth);
 
         RHI::ViewportDesc vp;
         vp.width    = static_cast<float>(ctx.targets.color->GetWidth());

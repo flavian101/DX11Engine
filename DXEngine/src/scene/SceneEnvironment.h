@@ -38,6 +38,17 @@ namespace DXEngine
         bool operator!=(const SceneFog& o) const { return !(*this == o); }
     };
 
+    // Ambient occlusion: where things touch or come close they hide the sky from each other, so corners, the ground under a stone and the inside of
+    // a bush are darker. Only the light from all around is dimmed (AmbientOcclusionPass); the sun and the lamps have their shadows.
+    struct SceneAmbientOcclusion
+    {
+        bool  enabled = true;
+        float strength = 1.0f;            // 1 = as it is; more is darker, less is lighter
+        float radius = 1.0f;              // metres: what is farther away than this darkens nothing
+
+        bool operator==(const SceneAmbientOcclusion&) const = default;
+    };
+
     // Bloom: the glow around bright light (a lamp, the sun on water, an emissive sign), as a lens and an eye scatter it. Built from the
     // HDR picture before exposure (BloomPass), mixed back in by the tone-mapping pass. It is energy conserving: 'intensity' is the
     // part of every pixel's light that is spread out, so it never makes the picture brighter as a whole.
@@ -153,6 +164,7 @@ namespace DXEngine
         SceneFog fog;                           // part of the picture, but never a bake
 
         // ---- the camera's side: glow and colour (never a bake) ----
+        SceneAmbientOcclusion ambientOcclusion; // how things that touch darken each other (never a bake either)
         SceneBloom bloom;
         SceneColorGrading grading;
 
@@ -192,7 +204,7 @@ namespace DXEngine
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
                    exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog &&
-                   bloom == o.bloom && grading == o.grading;
+                   ambientOcclusion == o.ambientOcclusion && bloom == o.bloom && grading == o.grading;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }
     };

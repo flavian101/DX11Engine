@@ -93,6 +93,7 @@ namespace DXEngine
         //           has one (RenderView::SetSize). Only TonemapPass writes it: it reads 'color', applies exposure + tone mapping +
         //           the display encoding. Passes never need to know which kind of output it is.
         //   toneMapped   null, or a texture between: the tone mapping writes there and FxaaPass from there to 'output'
+        //   ambient      null, or where the opaque things write the light from all around once more, for AmbientOcclusionPass
         //  TemporalPass puts its smoothed picture in 'color's place: what comes after reads that.
         struct RenderTargets
         {
@@ -100,6 +101,7 @@ namespace DXEngine
             RHI::ITexture* depth  = nullptr;
             RHI::ITexture* output = nullptr;
             RHI::ITexture* toneMapped = nullptr;
+            RHI::ITexture* ambient = nullptr;
         } targets;
         TemporalState* temporal = nullptr;     // the view's; null = this view is not drawn with temporal anti-aliasing
         DirectX::XMFLOAT2 jitter{ 0.0f, 0.0f };   // what the scene's passes move the picture by, in clip space (MeshDrawer): 0 without it
@@ -145,6 +147,7 @@ namespace DXEngine
         ParticleBatch particles;                    // the living, visible particles of every emitter, drawn by ParticlePass
 
         // ---- produced by passes ----
+        RHI::ITexture* ambient = nullptr;           // ForwardPass(opaque): targets.ambient, filled; null = there is none
         RHI::ITexture* motion = nullptr;            // MotionPass: how far moving things went; null = nothing moved
         bool smoothed = false;                      // TemporalPass mixed this picture with earlier ones (TonemapPass then sharpens)
         RHI::ITexture* bloom = nullptr;             // BloomPass: the finished glow (half size), read by TonemapPass; null = no bloom
@@ -169,6 +172,7 @@ namespace DXEngine
             ibl = {};
             bloom = nullptr;
             motion = nullptr;
+            ambient = nullptr;
             smoothed = false;
             temporal = nullptr;
             jitter = { 0.0f, 0.0f };

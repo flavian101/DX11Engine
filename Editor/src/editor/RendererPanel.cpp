@@ -378,6 +378,27 @@ namespace DXEngine
             if (bloom.enabled && ImGui::Button("Reset bloom", ImVec2(-FLT_MIN, 0.0f))) bloom = SceneBloom{};
         }
 
+        // Things that touch darken each other. Free to change: the next frame shows it.
+        void AmbientOcclusionSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Contact shadows", false)) return;
+            SceneAmbientOcclusion& occlusion = next.ambientOcclusion;
+            if (PropertyGrid::Begin("occlusion"))
+            {
+                PropertyGrid::Checkbox("Contact shadows", occlusion.enabled,
+                                       "Soft darkening where things touch the ground or meet in corners (ambient occlusion).\n"
+                                       "It takes away light from the sky only: what the sun or a lamp shines on keeps that light.");
+                if (occlusion.enabled)
+                {
+                    SliderRow("Strength", occlusion.strength, 0.0f, 3.0f, "%.2f", "1 = as it would really be. More is darker.");
+                    SliderRow("Reach", occlusion.radius, 0.1f, 5.0f, "%.2f m", "How near things must be to darken each other. Small for a room, larger for buildings.");
+                }
+                PropertyGrid::End();
+            }
+            if (occlusion.enabled && occlusion != SceneAmbientOcclusion{} && ImGui::Button("Reset contact shadows", ImVec2(-FLT_MIN, 0.0f)))
+                occlusion = SceneAmbientOcclusion{};
+        }
+
         // White balance, contrast, saturation, vignette, grain. Free to change: the next frame shows it.
         void GradingSettings(SceneEnvironment& next)
         {
@@ -818,6 +839,7 @@ namespace DXEngine
             FogSettings(next);
             WindSettings(next);
             ExposureSettings(next);
+            AmbientOcclusionSettings(next);
             BloomSettings(next);
             GradingSettings(next);
 

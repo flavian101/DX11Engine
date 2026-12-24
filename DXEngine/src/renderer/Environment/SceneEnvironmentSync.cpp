@@ -250,6 +250,7 @@ namespace DXEngine
             into.skyIntensity     = environment.skyIntensity;
             into.exposureEV       = environment.exposureEV;
             into.fog              = environment.fog;
+            into.ambientOcclusion = environment.ambientOcclusion;
             into.bloom            = environment.bloom;
             into.grading          = environment.grading;
             into.toneMapper       = ParseToneMapper(environment.toneMapper);
@@ -265,6 +266,7 @@ namespace DXEngine
             result.skyIntensity     = from.skyIntensity;
             result.exposureEV       = from.exposureEV;
             result.fog              = from.fog;
+            result.ambientOcclusion = from.ambientOcclusion;
             result.bloom            = from.bloom;
             result.grading          = from.grading;
             result.toneMapper       = ToneMapperId(from.toneMapper);

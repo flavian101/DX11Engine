@@ -310,6 +310,23 @@ namespace DXEngine {
     };
     static_assert(sizeof(TemporalConstants) == 96, "TemporalConstants must match cbuffer TemporalData");
 
+    // Constant buffer b6 (CB_Post_Process) while AmbientOcclusionPass runs. MIRRORED by cbuffer AmbientOcclusionData in ambientocclusion.hlsli.
+    struct AmbientOcclusionConstants
+    {
+        DirectX::XMFLOAT4 projection;        // the camera's _33, _34, _43, _44
+        DirectX::XMFLOAT2 toView;            // 1 / _11, 1 / _22
+        DirectX::XMFLOAT2 jitter;            // clip space
+        DirectX::XMFLOAT2 fullSize;
+        DirectX::XMFLOAT2 halfSize;
+        DirectX::XMFLOAT2 pick;              // which of 2 x 2 pixels is looked at
+        float radius;                        // metres
+        float strength;
+        float pixelsPerMetre;                // of the half size picture, one metre away
+        float turn, shift;                   // of the pattern of directions
+        float padding;
+    };
+    static_assert(sizeof(AmbientOcclusionConstants) == 80, "AmbientOcclusionConstants must match cbuffer AmbientOcclusionData");
+
     // Constant buffer b6 (CB_Post_Process) while SelectionOutlinePass draws its mask. MIRRORED by cbuffer MaskData in SelectionMask.ps.hlsl.
     // The mask is RGBA8: r = this pixel of a highlighted mesh is in front (depth tested), g = it is covered at all, b = the style / 3.
     struct HighlightMaskConstants
@@ -435,6 +452,8 @@ namespace DXEngine {
         SRV_LineInstances   = 54,   // StructuredBuffer<LineInstance> LineInstances    LinesPass: where each set stands, and its colour (vertex stage)
         SRV_TemporalHistory = 55,   // Texture2D<float4>          history              TemporalPass: the smoothed picture before
         SRV_Motion          = 56,   // Texture2D<float2>          motion               MotionPass: where moving things were, minus where they are (uv)
+        SRV_AmbientOcclusion = 57,  // Texture2D<float> / <float2> AmbientOcclusionPass: the half size depth, then the occlusion found with it
+        SRV_AmbientLight    = 58,   // Texture2D<float4>          ambientLight         the part of the scene's light that came from all around (ForwardPass)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

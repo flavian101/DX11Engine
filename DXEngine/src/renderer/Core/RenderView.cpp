@@ -25,9 +25,25 @@ namespace DXEngine
         m_Depth.reset();
         m_Hdr.reset();
         m_ToneMapped.reset();
+        m_Ambient.reset();
         m_Temporal.reset();
         m_Size = {};
         m_HdrSize = {};
+    }
+
+    void RenderView::ApplyAmbientOcclusion(RHI::IGraphicsDevice& device, bool wanted)
+    {
+        if (!wanted || !m_HdrSize.Enabled()) { m_Ambient.reset(); return; }
+        if (m_Ambient && m_Ambient->GetWidth() == m_HdrSize.width && m_Ambient->GetHeight() == m_HdrSize.height) return;
+        RHI::TextureDesc desc;
+        desc.width  = m_HdrSize.width;
+        desc.height = m_HdrSize.height;
+        desc.format = RHI::TextureFormat::R11G11B10_FLOAT;
+        desc.isRenderTarget = true;
+        desc.debugName = m_Name + ".Ambient";
+        m_Ambient.reset();
+        try { m_Ambient = device.CreateTexture(desc); }
+        catch (const std::exception& e) { Log::Warning("Renderer", "view '" + m_Name + "' is drawn without ambient occlusion: " + e.what()); }
     }
 
     void RenderView::ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method)

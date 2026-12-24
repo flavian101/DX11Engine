@@ -47,7 +47,7 @@ CPU systems (fill the FrameContext)
   InstanceSystem    the world matrices of every draw -> the instance buffers (after extraction and shadows)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
-  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> MotionPass -> ForwardPass(transparent) -> ParticlePass
+  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> AmbientOcclusionPass -> MotionPass -> ForwardPass(transparent) -> ParticlePass
   -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> LinesPass -> SelectionOutlinePass
 ```
 
@@ -68,7 +68,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
-| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `MotionPass` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `MotionPass` |
 | b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
@@ -85,6 +85,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by the water shader. Bound only while the transparent list holds water | `ForwardPass` (copy), `MeshDrawer` (bind) |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
+| t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -475,7 +476,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    flattens metals). Without a sky it is still the whole environment.
    **Rebuilt, see `docs/LIGHTING.md`:** the BRDF is `brdf.hlsli`, the environment is `ibl.hlsli` (controls applied in one place), the
    reflection multiplier is 0..1 and only dims, the procedural sky is calibrated to a quarter of a sun of intensity pi, and the panel
-   prints the sky's light so any HDR can be balanced by number. Occlusion of the sky light and reflection probes are the open items.
+   prints the sky's light so any HDR can be balanced by number. Reflection probes are the open item (occlusion of the sky light: `AmbientOcclusionPass`).
    **Sky from six pictures:** `Sky::Cube` bakes the faces of a skybox (the Content Browser's "Set as sky" now does this, the Renderer
    panel has "Light from sky dome images") with `EnvBake::CubeFromFaces`, so the light is the picture that is drawn. An 8-bit
    source has nothing above 1.0, so `EnvBake::ExpandHighlights` raises the texels near white (`ldrHighlightBoost`, default 4; not
@@ -1320,7 +1321,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
 
 ## 6. Deliberately not built yet
 
-Deferred / GBuffer rendering, ambient occlusion, motion blur and depth of field, a command queue and multi-threaded recording, buffer
+Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, cascade blending, shadows from transparent or alpha-tested
 materials, alpha cut-out materials (the `ShaderFeature::AlphaTest` path exists, nothing sets it), two-sided materials,
 streaming of the sky and moon textures, background import.

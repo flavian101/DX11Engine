@@ -251,6 +251,7 @@ namespace DXEngine
         float exposureEV       = 0.0f;       // in stops: +1 doubles the light
         float gamma            = 2.2f;
         SceneFog fog;                        // distance / height fog; off by default
+        SceneAmbientOcclusion ambientOcclusion; // things that touch darken each other (AmbientOcclusionPass)
         SceneBloom bloom;                    // the glow around bright light (BloomPass + TonemapPass)
         SceneColorGrading grading;           // white balance, contrast, saturation, vignette, grain (TonemapPass)
         ShadingSettings shading;             // specular anti-aliasing, the diffuse model

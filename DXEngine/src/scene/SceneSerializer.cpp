@@ -405,6 +405,12 @@ namespace DXEngine
                    .Set("skyColor", e.fog.skyColor).Set("color", Floats(&e.fog.color.x, 3));
                 j.Set("fog", std::move(fog));
             }
+            if (e.ambientOcclusion != d.ambientOcclusion)
+            {
+                Value occlusion = Value::MakeObject();
+                occlusion.Set("enabled", e.ambientOcclusion.enabled).Set("strength", e.ambientOcclusion.strength).Set("radius", e.ambientOcclusion.radius);
+                j.Set("ambientOcclusion", std::move(occlusion));
+            }
             if (e.bloom != d.bloom)
             {
                 Value bloom = Value::MakeObject();
@@ -511,6 +517,17 @@ namespace DXEngine
                 for (float& v : c) v = (v == v) ? std::min(std::max(v, 0.0f), hi) : 1.0f;
                 out = { c[0], c[1], c[2] };
             };
+            if (j.Has("ambientOcclusion"))
+            {
+                const Value& a = j["ambientOcclusion"];
+                if (!a.IsObject()) warnings.push_back("environment.ambientOcclusion is not an object, kept the default");
+                else
+                {
+                    e.ambientOcclusion.enabled = a["enabled"].AsBool(e.ambientOcclusion.enabled);
+                    nested(a, "strength", e.ambientOcclusion.strength, 0.0f, 4.0f);
+                    nested(a, "radius", e.ambientOcclusion.radius, 0.01f, 100.0f);
+                }
+            }
             if (j.Has("bloom"))
             {
                 const Value& b = j["bloom"];

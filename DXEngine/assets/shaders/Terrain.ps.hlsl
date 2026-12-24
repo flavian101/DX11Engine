@@ -247,7 +247,7 @@ void TerrainWeights(float2 gridUV, out float4 weightsA, out float4 weightsB)
 }
 
 
-float4 main(StandardVertexOutput input) : SV_Target
+SceneOutput main(StandardVertexOutput input)
 {
 #if TERRAIN_PATCH
     if (IsTerrainHole(input.terrainCell))
@@ -329,8 +329,10 @@ float4 main(StandardVertexOutput input) : SV_Target
 
     // Debug view: lights per cluster (Renderer environment: LightCullingMode::ClusterHeatmap)
     if (lightCullingMode == LIGHT_CULLING_HEATMAP)
-        return float4(LightHeatmap(input.position), 1.0);
+        return Unshaded(float4(LightHeatmap(input.position), 1.0));
 
     // linear HDR light: the tone-mapping pass does exposure, the curve and the display encoding
-    return float4(ShadeSurface(surface, input, V), 1.0);
+    SceneOutput o;
+    o.color = float4(ShadeSurface(surface, input, V, o.ambient), 1.0);
+    return o;
 }

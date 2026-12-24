@@ -97,6 +97,8 @@ namespace DXEngine
         void ApplySize(RHI::IGraphicsDevice& device);
         // Makes what 'method' needs besides, and lets go of what it does not (after ApplySize)
         void ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method);
+        // The same for the ambient occlusion
+        void ApplyAmbientOcclusion(RHI::IGraphicsDevice& device, bool wanted);
         void ReleaseTargets();
 
         Renderer*   m_Owner = nullptr;          // null once the Renderer is gone
@@ -112,6 +114,7 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> m_Depth;   // its depth (same)
         std::shared_ptr<RHI::ITexture> m_Hdr;     // the HDR scene target (always)
         std::shared_ptr<RHI::ITexture> m_ToneMapped;   // FXAA only: the finished picture before its edges are smoothed
+        std::shared_ptr<RHI::ITexture> m_Ambient;      // ambient occlusion only: the light from all around, besides the scene
         std::unique_ptr<TemporalState> m_Temporal;     // temporal anti-aliasing only: what is kept from picture to picture
         std::optional<AntiAliasing>    m_AntiAliasing;
 

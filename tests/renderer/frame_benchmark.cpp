@@ -2,7 +2,7 @@
 // frame_benchmark: where a frame's time goes in a big outdoor scene, CPU (CpuProfiler) and GPU (GpuProfiler). Not a pass/fail test:
 // it prints the two tables, so a change to the renderer can be compared before and after on the same machine.
 //
-//   frame_benchmark [frames] [terrain samples] [--save <project folder>] [--foliage-prepass] [--terrain-detail <patches>] [--anti-aliasing off|fxaa|temporal] [--picture <file.ppm>]       (defaults: 300 frames, 1025 x 1025 samples at 1 m)
+//   frame_benchmark [frames] [terrain samples] [--save <project folder>] [--foliage-prepass] [--terrain-detail <patches>] [--anti-aliasing off|fxaa|temporal] [--no-ambient-occlusion] [--picture <file.ppm>]       (defaults: 300 frames, 1025 x 1025 samples at 1 m)
 //
 // --save makes the folder a project (when it is none) and writes the scene there as assets/scenes/benchmark.dxscene, with its ground,
 // so the editor can open the same scene and be measured in turn.
@@ -47,7 +47,7 @@ int main(int argc, char** argv)
     std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());   // .../Editor
     std::vector<std::string> args;
     std::string saveTo;
-    bool foliagePrepass = false;
+    bool foliagePrepass = false, ambientOcclusion = true;
     AntiAliasing antiAliasing = AntiAliasingSettings().method;
     std::string picture;                                     // the last frame, to look at
     float terrainDetail = 4.0f;
@@ -55,6 +55,7 @@ int main(int argc, char** argv)
     {
         if (std::string(argv[i]) == "--save" && i + 1 < argc) saveTo = argv[++i];
         else if (std::string(argv[i]) == "--foliage-prepass") foliagePrepass = true;
+        else if (std::string(argv[i]) == "--no-ambient-occlusion") ambientOcclusion = false;
         else if (std::string(argv[i]) == "--terrain-detail" && i + 1 < argc) terrainDetail = std::stof(argv[++i]);
         else if (std::string(argv[i]) == "--anti-aliasing" && i + 1 < argc) antiAliasing = AntiAliasingFrom(argv[++i], antiAliasing);
         else if (std::string(argv[i]) == "--picture" && i + 1 < argc) picture = argv[++i];
@@ -128,6 +129,9 @@ int main(int argc, char** argv)
     auto view = renderer.CreateView("benchmark");
     view->SetSize(kWidth, kHeight);
     view->SetAntiAliasing(antiAliasing);
+    RenderEnvironment look = renderer.GetEnvironment();
+    look.ambientOcclusion.enabled = ambientOcclusion;
+    renderer.SetEnvironment(look);
 
     // ---- the frames
     CpuProfiler::SetEnabled(true);

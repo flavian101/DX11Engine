@@ -677,12 +677,13 @@ static void TestBloomAndGradingAreSavedWithTheEnvironment()
     Scene scene;
     scene.CreateEntity("a");
     const std::string plain = SceneSerializer::Save(scene, bridge).text;
-    CHECK(plain.find("bloom") == std::string::npos && plain.find("grading") == std::string::npos);   // the defaults save nothing
+    CHECK(plain.find("ambientOcclusion") == std::string::npos && plain.find("bloom") == std::string::npos && plain.find("grading") == std::string::npos);   // the defaults save nothing
 
     SceneEnvironment look;
     look.bloom.enabled = false; look.bloom.intensity = 0.1f; look.bloom.threshold = 1.5f; look.bloom.scatter = 0.4f; look.bloom.tint = { 1.0f, 0.9f, 0.8f };
     look.grading.temperature = 5000.0f; look.grading.tint = -0.25f; look.grading.contrast = 1.2f; look.grading.saturation = 0.8f;
     look.grading.filter = { 0.9f, 1.0f, 1.1f }; look.grading.vignette = 0.3f; look.grading.vignetteSmoothness = 0.7f; look.grading.grain = 0.2f;
+    look.ambientOcclusion = { false, 1.5f, 0.4f };
     look.toneMapper = "AGX";
     scene.SetEnvironment(look);
     const auto saved = SceneSerializer::Save(scene, bridge);
@@ -695,10 +696,11 @@ static void TestBloomAndGradingAreSavedWithTheEnvironment()
     // a hand-edited file is kept in range
     Scene empty;
     std::string text = SceneSerializer::Save(empty, bridge).text;
-    text.insert(text.rfind('}'), ", \"environment\": { \"bloom\": { \"intensity\": 9, \"scatter\": -1 }, \"grading\": { \"temperature\": 1, \"contrast\": 99 } }\n");
+    text.insert(text.rfind('}'), ", \"environment\": { \"ambientOcclusion\": { \"strength\": -2, \"radius\": 1000 }, \"bloom\": { \"intensity\": 9, \"scatter\": -1 }, \"grading\": { \"temperature\": 1, \"contrast\": 99 } }\n");
     Scene repaired;
     CHECK(SceneSerializer::Load(text, repaired, bridge).ok);
     const SceneEnvironment& e = repaired.GetEnvironment();
+    CHECK(e.ambientOcclusion.enabled && e.ambientOcclusion.strength == 0.0f && e.ambientOcclusion.radius == 100.0f);
     CHECK(e.bloom.intensity == 1.0f && e.bloom.scatter == 0.0f && e.grading.temperature == kMinTemperature && e.grading.contrast == 3.0f);
 }
 

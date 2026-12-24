@@ -6,7 +6,7 @@
 #include "common.hlsli"
 #include "surface.hlsli"
 
-float4 main(StandardVertexOutput input) : SV_Target
+SceneOutput main(StandardVertexOutput input)
 {
     const float3 V = normalize(input.viewDir);
     const Surface surface = EvaluateSurface(input, V);
@@ -17,8 +17,10 @@ float4 main(StandardVertexOutput input) : SV_Target
 
     // Debug view: lights per cluster (Renderer environment: LightCullingMode::ClusterHeatmap)
     if (lightCullingMode == LIGHT_CULLING_HEATMAP)
-        return float4(LightHeatmap(input.position), 1.0);
+        return Unshaded(float4(LightHeatmap(input.position), 1.0));
 
     // linear HDR light: the tone-mapping pass does exposure, the curve and the display encoding
-    return float4(ShadeSurface(surface, input, V), surface.alpha);
+    SceneOutput o;
+    o.color = float4(ShadeSurface(surface, input, V, o.ambient), surface.alpha);
+    return o;
 }
