@@ -93,6 +93,7 @@ namespace DXEngine
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
         cmd->SetTexture(ctx.targets.color, SRV_PostSource, RHI::ShaderStage::Pixel);
         cmd->SetTexture(ctx.bloom, SRV_Bloom, RHI::ShaderStage::Pixel);      // null unbinds: the constants then say "no bloom"
+        cmd->SetTexture(ctx.exposure, SRV_Exposure, RHI::ShaderStage::Pixel);   // null unbinds: that reads as "no change"
         if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
             cmd->SetSampler(clamp, 2, RHI::ShaderStage::Pixel);
         cmd->Draw(3);
@@ -100,5 +101,6 @@ namespace DXEngine
         // The next picture draws into the HDR target again: leave nothing bound to it as a texture.
         cmd->SetTexture(nullptr, SRV_PostSource, RHI::ShaderStage::Pixel);
         cmd->SetTexture(nullptr, SRV_Bloom, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(nullptr, SRV_Exposure, RHI::ShaderStage::Pixel);
     }
 }

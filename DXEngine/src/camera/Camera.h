@@ -28,6 +28,11 @@ namespace DXEngine
 
 		void SetPosition(const DirectX::XMFLOAT3& position) { m_Position = position; UpdateViewMatrix(); }
 		void SetRotation(const DirectX::XMFLOAT3& rotation) { m_Rotation = rotation; UpdateViewMatrix(); }
+		// Say so when the camera did not move to where it is now but was put there (another camera's view, a teleport). What a renderer carries
+		// over from picture to picture then starts over: the temporal anti-aliasing, the eye that is used to the light. Far jumps it notices
+		// by itself (Temporal::IsCut).
+		void     Cut() { ++m_Cuts; }
+		uint32_t GetCuts() const { return m_Cuts; }
 		DirectX::XMFLOAT3 GetPositionFloat3() const { return m_Position; }
 		DirectX::XMFLOAT3 GetRotationFloat3() const { return m_Rotation; }
 		DirectX::XMVECTOR GetPositionVector() const noexcept { return DirectX::XMLoadFloat3(&m_Position); }
@@ -65,5 +70,6 @@ namespace DXEngine
 		float m_FarPlane = 1000.0f;
 		bool  m_Orthographic = false;
 		float m_OrthoHeight = 10.0f;
+		uint32_t m_Cuts = 0;
 	};
 }

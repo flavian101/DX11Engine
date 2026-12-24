@@ -439,6 +439,15 @@ namespace DXEngine
             if (e.reflectionIntensity != d.reflectionIntensity) j.Set("reflectionIntensity", e.reflectionIntensity);
             if (e.skyIntensity != d.skyIntensity)         j.Set("skyIntensity", e.skyIntensity);
             if (e.exposureEV != d.exposureEV)             j.Set("exposureEV", e.exposureEV);
+            if (e.autoExposure != d.autoExposure)
+            {
+                const SceneAutoExposure& a = e.autoExposure;
+                Value exposure = Value::MakeObject();
+                exposure.Set("enabled", a.enabled).Set("middle", a.middle).Set("strength", a.strength).Set("brighten", a.brighten).Set("darken", a.darken)
+                        .Set("speedToBright", a.speedToBright).Set("speedToDark", a.speedToDark)
+                        .Set("ignoreDarkest", a.ignoreDarkest).Set("ignoreBrightest", a.ignoreBrightest);
+                j.Set("autoExposure", std::move(exposure));
+            }
             if (e.toneMapper != d.toneMapper)             j.Set("toneMapper", e.toneMapper);
             value("windSpeed", e.windSpeed, d.windSpeed);          value("windHeading", e.windHeading, d.windHeading);
             if (e.fog != d.fog)
@@ -570,6 +579,24 @@ namespace DXEngine
                     e.ambientOcclusion.enabled = a["enabled"].AsBool(e.ambientOcclusion.enabled);
                     nested(a, "strength", e.ambientOcclusion.strength, 0.0f, 4.0f);
                     nested(a, "radius", e.ambientOcclusion.radius, 0.01f, 100.0f);
+                }
+            }
+            if (j.Has("autoExposure"))
+            {
+                const Value& a = j["autoExposure"];
+                if (!a.IsObject()) warnings.push_back("environment.autoExposure is not an object, kept the default");
+                else
+                {
+                    SceneAutoExposure& x = e.autoExposure;
+                    x.enabled = a["enabled"].AsBool(x.enabled);
+                    x.middle = a["middle"].AsBool(x.middle);
+                    nested(a, "strength", x.strength, 0.0f, 1.0f);
+                    nested(a, "brighten", x.brighten, 0.0f, 16.0f);
+                    nested(a, "darken", x.darken, 0.0f, 16.0f);
+                    nested(a, "speedToBright", x.speedToBright, 0.0f, 100.0f);
+                    nested(a, "speedToDark", x.speedToDark, 0.0f, 100.0f);
+                    nested(a, "ignoreDarkest", x.ignoreDarkest, 0.0f, 0.9f);
+                    nested(a, "ignoreBrightest", x.ignoreBrightest, 0.0f, 0.9f);
                 }
             }
             if (j.Has("bloom"))

@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "RenderView.h"
 #include "TemporalState.h"
+#include "AutoExposure.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 
@@ -27,6 +28,7 @@ namespace DXEngine
         m_ToneMapped.reset();
         m_Ambient.reset();
         m_Temporal.reset();
+        m_Exposure.reset();
         m_Size = {};
         m_HdrSize = {};
     }
@@ -62,6 +64,23 @@ namespace DXEngine
         m_ToneMapped.reset();
         try { m_ToneMapped = device.CreateTexture(desc); }
         catch (const std::exception& e) { Log::Warning("Renderer", "view '" + m_Name + "' is drawn without FXAA: " + e.what()); }
+    }
+
+    void RenderView::RestartExposure()
+    {
+        if (m_Exposure) m_Exposure->started = false;
+    }
+
+    void RenderView::ApplyAutoExposure(bool wanted)
+    {
+        if (!wanted) m_Exposure.reset();
+        else if (!m_Exposure) m_Exposure = std::make_unique<ExposureState>();
+    }
+
+    std::optional<ExposureReading> RenderView::GetAutoExposure() const
+    {
+        if (!m_Exposure || !m_Exposure->hasReading) return std::nullopt;
+        return m_Exposure->reading;
     }
 
     void RenderView::ApplySize(RHI::IGraphicsDevice& device)

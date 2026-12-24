@@ -18,6 +18,7 @@
 #include <filesystem>
 #include "resources/texture/ImageDecode.h"
 #include "resources/texture/TextureCache.h"
+#include "renderer/Core/AutoExposure.h"
 #include "assets/AssetNames.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -351,8 +352,32 @@ namespace DXEngine
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("ACES Filmic: contrasty, the usual game look.\nAgX: soft, bright colours go to white without changing hue.\n"
                                   "Khronos PBR Neutral: colours exactly as authored until the highlights.");
-            SliderRow("Exposure", next.exposureEV, -6.0f, 6.0f, "%+.1f EV");
+            SceneAutoExposure& eye = next.autoExposure;
+            SliderRow("Exposure", next.exposureEV, -6.0f, 6.0f, "%+.1f EV", eye.enabled ? "Brighter or darker than the automatic exposure makes it." : nullptr);
+            PropertyGrid::Checkbox("Automatic exposure", eye.enabled,
+                                   "The picture gets used to the light, as an eye does: a dark room is brightened, bright daylight darkened.");
+            const std::optional<ExposureReading> now = eye.enabled ? Renderer::Get().GetMainView().GetAutoExposure() : std::nullopt;
+            if (eye.enabled)
+            {
+                if (now) PropertyGrid::Text("Now", "%+.1f EV", now->stops);
+                else     PropertyGrid::Text("Now", "...");
+                SliderRow("Adapts by", eye.strength, 0.0f, 1.0f, "%.2f", "1 = every place comes out equally bright, a night like a day. Lower keeps dark places darker.");
+                SliderRow("Brighten up to", eye.brighten, 0.0f, 8.0f, "%.1f EV", "The most it may add in the dark. Each EV doubles the light.");
+                SliderRow("Darken up to", eye.darken, 0.0f, 8.0f, "%.1f EV", "The most it may take away in bright light.");
+                SliderRow("Speed into light", eye.speedToBright, 0.1f, 10.0f, "%.1f", "How fast it gets used to a brighter place. 3 = nearly there after a second.");
+                SliderRow("Speed into dark", eye.speedToDark, 0.1f, 10.0f, "%.1f", "How fast it gets used to a darker place. 1 = nearly there after three seconds.");
+                PropertyGrid::Checkbox("Middle counts more", eye.middle, "What the camera looks at decides, more than the edges of the picture.");
+                SliderRow("Ignore darkest", eye.ignoreDarkest, 0.0f, 0.9f, "%.2f", "The share of the picture that is left out, from the darkest on.");
+                SliderRow("Ignore brightest", eye.ignoreBrightest, 0.0f, 0.9f, "%.2f", "The share that is left out from the brightest on: the sun, a lamp.");
+            }
             PropertyGrid::End();
+            if (now && ImGui::Button("Keep it as it is now", ImVec2(-FLT_MIN, 0.0f)))      // to go on by hand from here
+            {
+                next.exposureEV = std::clamp(next.exposureEV + now->stops, -20.0f, 20.0f);
+                eye.enabled = false;
+            }
+            if (eye.enabled && eye != SceneAutoExposure{ .enabled = true } && ImGui::Button("Reset automatic exposure", ImVec2(-FLT_MIN, 0.0f)))
+                eye = SceneAutoExposure{ .enabled = true };
         }
 
         // The glow around bright light. Free to change: the next frame shows it.

@@ -479,6 +479,7 @@ namespace DXEngine
 
         m_PreviewCamera->SetAspectRatio(w / h);
         SceneCamera::Apply(selected, *m_PreviewCamera);
+        if (!(m_PreviewOf == selected)) { m_PreviewOf = selected; m_PreviewCamera->Cut(); }
         m_Preview->SetSize(static_cast<int>(w), static_cast<int>(h));
         const float* clear = renderer.GetMainView().GetClearColor();
         m_Preview->SetClearColor(clear[0], clear[1], clear[2], clear[3]);

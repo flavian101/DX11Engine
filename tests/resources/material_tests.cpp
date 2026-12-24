@@ -592,6 +592,7 @@ static void TestShaderFilesMatchTheTable()
                                          "BloomDownsample.ps.hlsl", "BloomUpsample.ps.hlsl",             // BloomPass's chain
                                          "AmbientOcclusionDepth.ps.hlsl", "AmbientOcclusion.ps.hlsl", "AmbientOcclusionBlur.ps.hlsl", "AmbientOcclusionApply.ps.hlsl",
                                          "Temporal.ps.hlsl", "Fxaa.ps.hlsl",                             // TemporalPass, FxaaPass
+                                         "ExposureMeter.ps.hlsl", "ExposureAdapt.ps.hlsl",             // ExposurePass
                                          "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
                                          "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass
                                          "Lines.vs.hlsl", "Lines.ps.hlsl",                               // LinesPass

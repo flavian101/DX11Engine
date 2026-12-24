@@ -82,7 +82,7 @@ namespace DXEngine
             if (const size_t waiting = m_Assets.WaitingForScene())       // (a scene that was just opened has none: SceneReplaced)
                 Notify("Not in the saved scene yet: " + std::to_string(waiting) + (waiting == 1 ? " model that is" : " models that are") + " still loading");
         };
-        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); m_Assets.SceneReplaced(m_Ctx); };
+        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); m_Assets.SceneReplaced(m_Ctx); if (Renderer::HasInstance()) Renderer::Get().CutViews(); };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
         hooks.quit = [this]
         {

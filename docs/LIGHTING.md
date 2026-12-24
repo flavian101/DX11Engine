@@ -12,6 +12,7 @@ How a pixel gets its light, which file owns which step, in what units, and which
 | Direct lights | `common.hlsli` (`EvaluateDirectLight`, shadows, clustering) | the sun / point / spot light maths: one BRDF call per light, on one `LitSurface` | `LightClusterer` |
 | Environment | `ibl.hlsli` | `EvaluateEnvironmentLight` (what the sky is at this pixel, **the only place the environment's controls are applied**) and `ShadeEnvironment` (how much the material takes) | `EnvBake::ControlledEnvironmentLight`, `EnvBake::ShadeEnvironment` |
 | Composition | `surface.hlsli` | material -> `Surface`, then `ShadeSurface` = environment + direct + local + emissive | |
+| Exposure | `ExposurePass`, `exposure.hlsli` | how far the eye is open (automatic exposure): one texel, for every pass that works in exposed light | `AutoExposure.h` |
 | Display | `tonemap.hlsli` | exposure, tone curve, display encoding. The last pass. | `ToneMapping.h` |
 
 Everything before the display layer is **linear HDR scene light**. Nothing but `Tonemap.ps.hlsl` clamps or encodes.
@@ -135,9 +136,31 @@ would really be), *Reach* 1 m. Only the light from all around is dimmed; the sun
   (not darkened), a wall far behind a pole (no halo), the sun's light (untouched) and a still picture (does not tremble). `frame_benchmark`
   (`--no-ambient-occlusion`) at 1280 x 720: 0.7 ms for the pass and 0.2 to 0.3 ms for the rest of the frame, of about 19 ms on the GPU.
 
+## Automatic exposure (Environment window > Exposure and tone; `SceneAutoExposure`, saved with the scene)
+
+The picture gets used to the light as an eye does. **Off by default**: a scene lit by eye keeps its picture. *Exposure* (EV) then comes on top.
+
+* **How** (`ExposurePass`, the histogram exposure of Unreal and Unity). `ExposureMeter.ps.hlsl` makes a 32 x 18 picture of the scene's brightness
+  (averages of the logarithm); `ExposureAdapt.ps.hlsl` sorts it into a histogram, leaves out the darkest and the brightest tenth, averages the rest
+  and takes one step from where the eye was. The middle of the picture counts for more.
+* **How far.** 0.18 is middle grey. *Adapts by* 0.5 makes up half of the difference, at most 2 stops brighter or 3 darker, so a night stays a
+  night: at 0.7 and 3 stops the forest at 23:00 looked like an evening. The forest at noon measures 0.16 and changes by 0.1 stops.
+* **How fast.** Into light 3, into dark 1 per second, the same at any frame rate; a view that was hidden for a while has got used to it meanwhile.
+  Exposed at once: the first picture of a view, another scene, a baked sky that arrives with quite another brightness, and a cut. Far jumps are
+  noticed; for near ones whoever puts the camera there says so (`Camera::Cut`, as `CameraDirector` does; `Renderer::CutViews` for another scene in the
+  same `Scene`). The temporal anti-aliasing starts over with a cut, not
+  with a sky.
+* **On the GPU all the way**: the picture that was measured already uses the result. It lives in one texel per view (`SRV_Exposure`, t59), read with
+  `AdaptedScale()`; unbound it reads 0 stops, so nobody has to know whether it is on. A pass that compares light with "white" needs it (the bloom's
+  threshold, the temporal anti-aliasing's roll-off). What the panel shows as *Now* comes back some pictures later (`ITextureReadback`), never waited for.
+* **A view of its own exposure**: `RenderView::SetFixedExposure` (thumbnails: the same whichever scene is open). Wireframe is drawn without.
+* `exposure_tests`: the same room with 0.02 to 16 times the light is the same picture (1 of 255 off), glow and smoothing included; off is the picture
+  of before; the shader against `AutoExposure`'s arithmetic. `exposure_tests --look <folder> <project> <scene>` draws a scene at several hours without and with
+  it. 0.17 ms at 1920 x 1080 (`--cost`).
+
 ## The picture (Environment window; `SceneBloom`, `SceneColorGrading`, saved with the scene)
 
-The order in `Tonemap.ps.hlsl`: bloom (scene light) -> exposure -> white balance x colour filter -> contrast (log space around 0.18) ->
+The order in `Tonemap.ps.hlsl`: bloom (scene light) -> exposure (by hand x automatic) -> white balance x colour filter -> contrast (log space around 0.18) ->
 saturation -> vignette -> tone curve -> display encoding -> grain -> dither (always, less than one 8-bit step: smooth skies do not band).
 
 * **Bloom** (`BloomPass`): 13-tap downsamples (the first with a soft threshold and Karis' average against fireflies) to a few pixels, then
@@ -162,6 +185,5 @@ saturation -> vignette -> tone curve -> display encoding -> grain -> dither (alw
   `EnvironmentLight` struct.
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an
   HDR image that contains a sun double-counts it. Remove the sun from the image or lower `iblIntensity`.
-* **Auto exposure.** Exposure is a fixed EV; the sky number above is how to choose the lights for it.
 * **Area lights with the representative point.** A light's size only widens its highlight (the lobe stays centred on the light's centre);
   the shape of a long tube or a panel is not drawn.

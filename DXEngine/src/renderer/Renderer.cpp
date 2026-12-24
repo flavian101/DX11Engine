@@ -7,6 +7,7 @@
 #include "Core/RenderGraph.h"
 #include "Core/RenderView.h"
 #include "Core/TemporalState.h"
+#include "Core/AutoExposure.h"
 #include "Cache/ResourceCache.h"
 #include "MaterialSystem.h"
 #include "ShaderCache.h"
@@ -19,6 +20,7 @@
 #include "Passes/BloomPass.h"
 #include "Passes/MotionPass.h"
 #include "Passes/AmbientOcclusionPass.h"
+#include "Passes/ExposurePass.h"
 #include "Passes/TemporalPass.h"
 #include "Passes/FxaaPass.h"
 #include "Passes/TonemapPass.h"
@@ -171,6 +173,7 @@ namespace DXEngine
         g.graph.AddPass<MotionPass>("motion");           // what moved, for the temporal anti-aliasing: against the opaque things' depth
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
         g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
+        g.graph.AddPass<ExposurePass>("exposure");       // how bright the scene is: the three passes that follow need to know
         g.graph.AddPass<TemporalPass>("temporal anti-aliasing");   // the scene, smoothed over the pictures: before the bloom, so its glow does not flicker
         g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
@@ -246,6 +249,16 @@ namespace DXEngine
     // ------------------------------------------------------------------ views
     RenderView& Renderer::GetMainView() { return *m_Main; }
 
+    void Renderer::CutViews()
+    {
+        for (RenderView* view : m_Views) view->Cut();
+    }
+
+    void Renderer::RestartExposure()
+    {
+        for (RenderView* view : m_Views) view->RestartExposure();
+    }
+
     std::unique_ptr<RenderView> Renderer::CreateView(const std::string& name)
     {
         if (!m_Impl) return nullptr;
@@ -320,6 +333,13 @@ namespace DXEngine
         view.ApplyAmbientOcclusion(*g.services.device, occlusion.enabled && occlusion.strength > 0.0f && !g.wireframe);
         f.targets.ambient = view.m_Ambient.get();
 
+        // ---- does this picture go on from the last one, or is it another place?
+        const bool cut = view.m_Cut || view.m_LastScene != scene || view.m_LastCamera != camera.get() || view.m_LastCuts != camera->GetCuts();
+        view.m_Cut = false;
+        view.m_LastScene = scene;
+        view.m_LastCamera = camera.get();
+        view.m_LastCuts = camera->GetCuts();
+
         // ---- anti-aliasing (a wireframe is lines a pixel wide: jittered, they would come and go)
         AntiAliasing smoothing = view.GetAntiAliasing().value_or(f.environment.antiAliasing.method);
         if (smoothing == AntiAliasing::Temporal && g.wireframe) smoothing = AntiAliasing::Off;
@@ -331,10 +351,29 @@ namespace DXEngine
             DirectX::XMFLOAT4X4 now;
             DirectX::XMStoreFloat4x4(&now, camera->GetViewMatrix());
             const bool resized = !t.pictures[0] || t.pictures[0]->GetWidth() != view.m_HdrSize.width || t.pictures[0]->GetHeight() != view.m_HdrSize.height;
-            if (resized || t.scene != scene || Temporal::IsCut(now, t.view)) t.Restart();
+            if (resized || cut || Temporal::IsCut(now, t.view)) t.Restart();
             t.objects.BeginFrame();
             f.temporal = &t;
             if (t.count > 0) f.jitter = Temporal::JitterNdc(t.index, view.m_HdrSize.width, view.m_HdrSize.height);
+        }
+
+        // ---- the exposure: the view's own, or found by itself (a wireframe is mostly nothing: there is no light to measure)
+        if (view.m_FixedExposure)
+        {
+            f.environment.exposureEV = *view.m_FixedExposure;
+            f.environment.autoExposure.enabled = false;
+        }
+        view.ApplyAutoExposure(f.environment.autoExposure.enabled && !g.wireframe);
+        if (view.m_Exposure)
+        {
+            ExposureState& e = *view.m_Exposure;
+            DirectX::XMFLOAT4X4 now;
+            DirectX::XMStoreFloat4x4(&now, camera->GetViewMatrix());
+            const bool sky = g.ibl.GetMap() != nullptr;
+            if (cut || sky != e.hadSky || Temporal::IsCut(now, e.view)) e.started = false;
+            e.hadSky = sky;
+            e.view = now;
+            f.exposureState = &e;
         }
 
         g.cmd->Begin();
@@ -386,6 +425,8 @@ namespace DXEngine
         f.highlights = nullptr;
         f.hidden = nullptr;
         f.temporal = nullptr;
+        f.exposureState = nullptr;
+        f.exposure = nullptr;
         f.camera.reset();
 
         if (g.debugInfo && firstView) Say(GetDebugInfo());

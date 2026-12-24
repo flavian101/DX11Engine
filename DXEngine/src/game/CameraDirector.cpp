@@ -71,6 +71,7 @@ namespace DXEngine
             m_From = m_Last;
             m_Blend = 0.0f;
             m_BlendSeconds = blend ? seconds : 0.0f;
+            if (!blend) camera.Cut();
             m_Current = pick;
         }
 

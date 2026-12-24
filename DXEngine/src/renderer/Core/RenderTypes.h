@@ -250,6 +250,7 @@ namespace DXEngine
         // light * 2^exposureEV, then the tone mapping curve, then the display encoding (gamma 2.2 = the exact sRGB curve).
         ToneMapper toneMapper  = ToneMapper::ACESFilmic;
         float exposureEV       = 0.0f;       // in stops: +1 doubles the light
+        SceneAutoExposure autoExposure;      // finds the rest by itself (ExposurePass); off by default
         float gamma            = 2.2f;
         SceneFog fog;                        // distance / height fog; off by default
         SceneAmbientOcclusion ambientOcclusion; // things that touch darken each other (AmbientOcclusionPass)

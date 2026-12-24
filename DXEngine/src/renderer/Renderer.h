@@ -77,6 +77,9 @@ namespace DXEngine
         // ---- views ----
         RenderView& GetMainView();
         // A new view. Destroy it whenever you like (before or after the Renderer). Null before Init.
+        // RenderView::Cut for all of them: the scene everybody looks at is another one now.
+        void CutViews();
+        void RestartExposure();                             // RenderView::RestartExposure for all of them
         std::unique_ptr<RenderView> CreateView(const std::string& name);
 
         // Draws 'scene' (may be null: only the clear) as seen by 'camera' into the view's target. The caller has run

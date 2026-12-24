@@ -81,8 +81,9 @@ namespace DXEngine
         cmd->SetTexture(ctx.targets.depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
         cmd->SetTexture(state.count ? before : nullptr, SRV_TemporalHistory, RHI::ShaderStage::Pixel);
         cmd->SetTexture(ctx.motion, SRV_Motion, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(ctx.exposure, SRV_Exposure, RHI::ShaderStage::Pixel);
         cmd->Draw(3);
-        for (const uint32_t slot : { SRV_PostSource, SRV_SceneDepth, SRV_TemporalHistory, SRV_Motion })
+        for (const uint32_t slot : { SRV_PostSource, SRV_SceneDepth, SRV_TemporalHistory, SRV_Motion, SRV_Exposure })
             cmd->SetTexture(nullptr, slot, RHI::ShaderStage::Pixel);
 
         ctx.targets.color = smoothed;
@@ -92,6 +93,5 @@ namespace DXEngine
         ++state.index;
         state.view = view;
         state.projection = projection;
-        state.scene = ctx.scene.world;
     }
 }

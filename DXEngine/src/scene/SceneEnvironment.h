@@ -90,6 +90,24 @@ namespace DXEngine
         bool operator!=(const SceneColorGrading& o) const { return !(*this == o); }
     };
 
+    // Automatic exposure: the picture gets used to how bright the scene is, as an eye does (ExposurePass). A dark room is brightened, the
+    // street before its door darkened. Off by default: a scene that was lit by eye keeps its picture. SceneEnvironment::exposureEV is then added
+    // on top. The histogram exposure of other engines; where they set limits as absolute exposures, these count from the scene as it is lit.
+    struct SceneAutoExposure
+    {
+        bool  enabled = false;
+        bool  middle = true;              // the middle of the picture counts for more than its edges
+        float strength = 0.5f;            // 0..1: how much of the difference to middle grey is made up. At 1 a night looks like a day
+        float brighten = 2.0f;            // stops, at most (2 = four times the light)
+        float darken = 3.0f;
+        float speedToBright = 3.0f;       // per second, coming out into the light; higher = faster
+        float speedToDark = 1.0f;         // ... going in: eyes take longer for that
+        float ignoreDarkest = 0.1f;       // shares of the picture that do not count, 0..1: black corners,
+        float ignoreBrightest = 0.1f;     // ... the sun, a lamp
+
+        bool operator==(const SceneAutoExposure&) const = default;
+    };
+
     struct SceneEnvironment
     {
         enum class Sky { None, Procedural, Image, Cube };
@@ -149,6 +167,7 @@ namespace DXEngine
         float reflectionIntensity = 1.0f;
         float skyIntensity        = 1.0f;
         float exposureEV       = 0.0f;          // in stops
+        SceneAutoExposure autoExposure;         // ... besides what this finds
         // By the name the shader uses (tonemap.hlsli: LINEAR, REINHARD, ACES_FILMIC, ACES_FITTED, UNCHARTED2, AGX, PBR_NEUTRAL): a name in a file
         // survives a change in the order of the enumerators
         std::string toneMapper = "ACES_FILMIC";
@@ -203,7 +222,7 @@ namespace DXEngine
                    sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
-                   exposureEV == o.exposureEV && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog &&
+                   exposureEV == o.exposureEV && autoExposure == o.autoExposure && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog &&
                    ambientOcclusion == o.ambientOcclusion && bloom == o.bloom && grading == o.grading;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }

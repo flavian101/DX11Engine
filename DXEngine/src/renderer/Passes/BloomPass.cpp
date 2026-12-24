@@ -105,6 +105,7 @@ namespace DXEngine
         const float exposure = ExposureScale(ctx.environment.exposureEV);
         BloomConstants constants{};
         // the threshold is set in exposed light (1 = what becomes white): the scene's light is that / the exposure
+        // (the one set by hand; the shader divides by the automatic one)
         constants.threshold = std::max(settings.threshold, 0.0f) / std::max(exposure, 1e-6f);
         constants.knee = constants.threshold * 0.5f;
         constants.scatter = std::min(std::max(settings.scatter, 0.0f), 1.0f);
@@ -113,6 +114,7 @@ namespace DXEngine
         {
             cmd->SetTexture(nullptr, SRV_Bloom, RHI::ShaderStage::Pixel);
             cmd->SetTexture(nullptr, SRV_BloomDetail, RHI::ShaderStage::Pixel);
+            cmd->SetTexture(nullptr, SRV_Exposure, RHI::ShaderStage::Pixel);
         };
         auto target = [&](RHI::ITexture* t)
         {
@@ -141,6 +143,7 @@ namespace DXEngine
             cmd->SetPipeline(down.get());
             cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
             cmd->SetTexture(source, SRV_Bloom, RHI::ShaderStage::Pixel);
+            cmd->SetTexture(ctx.exposure, SRV_Exposure, RHI::ShaderStage::Pixel);
             cmd->Draw(3);
             source = dst;
         }

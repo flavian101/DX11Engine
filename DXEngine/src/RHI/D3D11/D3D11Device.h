@@ -29,6 +29,7 @@ namespace DXEngine::RHI
 		std::shared_ptr<IRenderPass> CreateRenderPass(const RenderPassDesc& desc) override;
 		std::shared_ptr<IFence> CreateFence(const FenceDesc& desc) override;
 		std::shared_ptr<IQuery> CreateQuery(const QueryDesc& desc) override;
+		std::shared_ptr<ITextureReadback> CreateTextureReadback() override;
 
 		void Submit(ICommandBuffer* cmd) override;
 		void Submit(ICommandBuffer** cmds, uint32_t count, IFence* signalFence = nullptr) override;

@@ -290,6 +290,20 @@ namespace DXEngine {
     };
     static_assert(sizeof(BloomConstants) == 32, "BloomConstants must stay 32 bytes to match the HLSL cbuffer");
 
+    // Constant buffer b6 (CB_Post_Process) while ExposurePass draws. MIRRORED by cbuffer ExposureData in ExposureAdapt.ps.hlsl, which says what they are.
+    struct ExposureConstants
+    {
+        float ignoreDarkest;
+        float ignoreBrightest;
+        float middle;
+        float strength;
+        float darken;
+        float brighten;
+        float towardBright;
+        float towardDark;
+    };
+    static_assert(sizeof(ExposureConstants) == 32, "ExposureConstants must match cbuffer ExposureData");
+
     // Constant buffer b6 (CB_Post_Process) while MotionPass draws. MIRRORED by cbuffer MotionData in ShadowCaster.vs.hlsl. Transposed, not jittered.
     struct MotionConstants
     {
@@ -455,6 +469,7 @@ namespace DXEngine {
         SRV_Motion          = 56,   // Texture2D<float2>          motion               MotionPass: where moving things were, minus where they are (uv)
         SRV_AmbientOcclusion = 57,  // Texture2D<float> / <float2> AmbientOcclusionPass: the half size depth, then the occlusion found with it
         SRV_AmbientLight    = 58,   // Texture2D<float4>          ambientLight         the part of the scene's light that came from all around (ForwardPass)
+        SRV_Exposure        = 59,   // Texture2D<float2>          adaptedExposure      ExposurePass: one texel, the stops the automatic exposure adds (exposure.hlsli; unbound = none)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

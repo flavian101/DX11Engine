@@ -5,6 +5,7 @@
 #include "scene/Scene.h"
 #include "core/BusyWork.h"
 #include "core/LoadProgress.h"
+#include <algorithm>
 #include <chrono>
 
 namespace DXEngine
@@ -23,7 +24,12 @@ namespace DXEngine
                 map = EnvironmentMap::Upload(*device, job.prepared, job.built.name);
 
         renderer.SetEnvironmentMap(map);       // a failure shows no sky rather than the previous scene's
-        m_SkyLightUp = map ? job.built.skyLightUp : 0.0f;
+        const float light = map ? job.built.skyLightUp : 0.0f;
+        // A sky of quite another brightness (more than twice, or less than half) is another place or hour, not the sun moving on: no eye has to
+        // get used to it. It arrives some time after its scene, which is why the scene's own cut is not enough.
+        const float ratio = std::max(light, 1e-4f) / std::max(m_SkyLightUp, 1e-4f);
+        if (ratio > 2.0f || ratio < 0.5f) renderer.RestartExposure();
+        m_SkyLightUp = light;
         m_StatusIsError = !map;
         if (map)
             m_Status = job.built.name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";

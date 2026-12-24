@@ -1533,7 +1533,7 @@ static void TestRendererPanel()
 
     // a scene with a sky recipe is shown, not modified
     SceneEnvironment recipe;
-    recipe.sky = SceneEnvironment::Sky::Procedural; recipe.sunElevation = 0.3f; recipe.exposureEV = 1.0f;
+    recipe.sky = SceneEnvironment::Sky::Procedural; recipe.sunElevation = 0.3f; recipe.exposureEV = 1.0f; recipe.autoExposure.enabled = true;
     scene.SetEnvironment(recipe);
     Frame([&] { RendererPanel::DrawEnvironment(&scene, &sync, &open); RendererPanel::OnImGui(&open); RendererPanel::Statistics(&open); });
     CHECK(scene.GetEnvironment() == recipe);

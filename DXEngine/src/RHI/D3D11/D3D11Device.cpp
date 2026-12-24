@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "D3D11Device.h"
 #include "D3D11Query.h"
+#include "D3D11Readback.h"
 #include "D3D11Pipeline.h"
 #include "D3D11Shader.h"
 #include "D3D11Buffer.h"
@@ -87,25 +88,6 @@ namespace DXEngine::RHI
 		return nullptr;
 	}
 
-	namespace
-	{
-		// bytes per pixel of the uncompressed colour formats a frame grab or a test reads; 0 = not readable this way
-		UINT BytesPerPixel(DXGI_FORMAT format)
-		{
-			switch (format)
-			{
-			case DXGI_FORMAT_R8_UNORM: return 1;
-			case DXGI_FORMAT_R8G8_UNORM: case DXGI_FORMAT_R16_FLOAT: return 2;
-			case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
-			case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-			case DXGI_FORMAT_R16G16_FLOAT: case DXGI_FORMAT_R32_FLOAT: case DXGI_FORMAT_R11G11B10_FLOAT: return 4;
-			case DXGI_FORMAT_R16G16B16A16_FLOAT: case DXGI_FORMAT_R32G32_FLOAT: return 8;
-			case DXGI_FORMAT_R32G32B32A32_FLOAT: return 16;
-			default: return 0;
-			}
-		}
-	}
-
 	bool D3D11Device::ReadTexture(ITexture* texture, uint32_t mipLevel, uint32_t arraySlice, std::vector<uint8_t>& outPixels)
 	{
 		outPixels.clear();
@@ -157,6 +139,11 @@ namespace DXEngine::RHI
 		// D3D11 has no fences: an EVENT query is the equivalent (see D3D11Fence)
 		auto fence = std::make_shared<D3D11Fence>(m_Device.Get(), m_Context.Get(), desc);
 		return fence->IsValid() ? fence : nullptr;
+	}
+
+	std::shared_ptr<ITextureReadback> D3D11Device::CreateTextureReadback()
+	{
+		return std::make_shared<D3D11Readback>(m_Device.Get(), m_Context.Get());
 	}
 
 	std::shared_ptr<IQuery> D3D11Device::CreateQuery(const QueryDesc& desc)

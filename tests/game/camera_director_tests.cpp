@@ -97,6 +97,7 @@ static void TestBlend()
     CameraDirector director;
     CHECK(director.Update(scene, 0.016f, view));
     CHECK(director.Current() == a && !director.IsBlending());          // the first pick is a cut
+    CHECK(view.GetCuts() == 1);                                        // ... and the renderer is told
     CHECK(Near(view.GetPositionFloat3().x, 0.0f));
     CHECK(Near(view.GetFieldOfView(), XMConvertToRadians(60.0f)));
 
@@ -112,6 +113,7 @@ static void TestBlend()
     director.Update(scene, 0.6f, view);
     CHECK(!director.IsBlending() && Near(view.GetPositionFloat3().x, 10.0f));
     CHECK(view.GetForwardVector().x > 0.999f);
+    CHECK(view.GetCuts() == 1);                                        // a blend is none
 
     // a blend time of 0 is a cut; Reset makes the next pick a cut too
     a.Get<CameraComponent>().priority = 30;
@@ -120,7 +122,9 @@ static void TestBlend()
     CHECK(!director.IsBlending() && Near(view.GetPositionFloat3().x, 0.0f));
     director.Reset();
     b.Get<CameraComponent>().priority = 40;
+    CHECK(view.GetCuts() == 2);
     director.Update(scene, 0.016f, view);
+    CHECK(view.GetCuts() == 3);
     CHECK(!director.IsBlending() && Near(view.GetPositionFloat3().x, 10.0f));
 
     // the camera that is looked through follows its entity every frame

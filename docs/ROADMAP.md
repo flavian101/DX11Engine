@@ -48,7 +48,7 @@ CPU systems (fill the FrameContext)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
   ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> AmbientOcclusionPass -> MotionPass -> ForwardPass(transparent) -> ParticlePass
-  -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> LinesPass -> SelectionOutlinePass
+  -> ExposurePass -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> LinesPass -> SelectionOutlinePass
 ```
 
 The scene is drawn as **linear HDR light** into `targets.color`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
@@ -68,7 +68,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
-| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `MotionPass` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`), `ExposureData` (`ExposureConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `ExposurePass`, `MotionPass` |
 | b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
@@ -86,6 +86,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
+| t59 | automatic exposure: one texel, x = the stops it adds, y = the light it measured (`exposure.hlsli`; unbound = 0) | `ExposurePass`, `TemporalPass`, `BloomPass`, `TonemapPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -173,7 +174,7 @@ assets.
 * **The environment** (`SceneEnvironment`, the sky and lighting recipe) is an optional `"environment"` object: `sky` (`{"type": "procedural",
   "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}`, `{"type": "image", "path"}` or `{"type": "cube", "faces": [six paths]}`,
   the last two with an optional `ldrBoost`; absent = no sky), `ambientColor`,
-  `ambientIntensity`, `iblIntensity`, `reflectionIntensity`, `skyIntensity`, `exposureEV` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
+  `ambientIntensity`, `iblIntensity`, `reflectionIntensity`, `skyIntensity`, `exposureEV`, `autoExposure` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
   defaults is written, so a scene that never touched it saves exactly what it did before; a file without the key loads the defaults
   (loading replaces the whole picture); numbers are clamped on load. An image path is relative to the project root when inside it.
 * **Particle emitter** (`ParticleSerialization`): the settings and `playing` / `timeScale`; never the running simulation (a loaded effect starts again from its seed). Needed for undo and for Play / Stop, which both go through the scene file. Bad values are repaired and reported as warnings; numbers are clamped like the Inspector's ranges.
@@ -449,7 +450,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
    mapping (ACES Filmic by default, also ACES Fitted, Reinhard, Uncharted 2, Linear) + the display encoding. The old curve was
    `1 - exp(-c * 0.4)` per pixel shader, which mapped scene-linear 0.18 grey to about 0.29 sRGB: a global darkening and
    flattening. **Expect scenes to look brighter and more contrasty than before** (ACES maps 0.18 to about 0.55 sRGB at EV 0):
-   lower the exposure (EV) in Renderer > Tone mapping, or retune light intensities. Auto-exposure is not built.
+   lower the exposure (EV) in Renderer > Tone mapping, or retune light intensities. (Automatic exposure came later: `docs/LIGHTING.md`.)
 2. *Environment as a scene resource* (D9): **done in code, GPU check pending.** `EnvironmentSystem` owns the BRDF table and the
    scene's `EnvironmentMap` (diffuse SH9 in b8, a prefiltered specular cube at t37, the BRDF table at t38, the sky at t39),
    bound once per frame by `MeshDrawer::BeginPass` (t0..t31 stay material textures). The `Irradiance` / `BRDF_LUT` material
@@ -1382,4 +1383,4 @@ cameras, J hierarchy and Inspector. One commit per phase.
 
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, shadows from transparent
-materials, sorting the see-through layers inside one mesh, reflection probes, automatic exposure, glass with refraction, streaming of the sky and moon textures.
+materials, sorting the see-through layers inside one mesh, reflection probes, glass with refraction, streaming of the sky and moon textures.

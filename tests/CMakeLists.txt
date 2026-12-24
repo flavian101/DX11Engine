@@ -118,6 +118,7 @@ dx_add_test(renderer/shader_cache_tests)        # shader variant lookup: the int
 dx_add_test(renderer/temporal_tests)            # temporal anti-aliasing's arithmetic: the jitter, where the camera saw a point before, what moved (no GPU)
 dx_add_test(renderer/render_tests)              # scene extraction: culling, routing, sorting, materials (meshes are made without a device)
 dx_add_test(renderer/mesh_lod_tests)            # levels of detail: made at import over the same vertices, submeshes that still meet, the level each object and shadow gets
+dx_add_test(renderer/auto_exposure_tests)       # the automatic exposure's arithmetic: what light a picture has, how the eye follows it (no GPU)
 dx_add_test(renderer/light_tests)               # Scene lights -> the GPU light data
 dx_add_test(renderer/cluster_tests)             # clustered light assignment: grid maths, light -> cluster, the shader's pixel -> cluster formula
 dx_add_test(renderer/environment_sync_tests)    # scene environment -> sky / lighting: sun, building a sky from a file, tone mapper names, what is copied
@@ -172,6 +173,7 @@ dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a s
 dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a picture eight times as fine: still, moving camera, moving things; no trembling, no trails
 dx_add_test(renderer/ambient_occlusion_tests GPU)      # how much of the sky a floor sees before a wall, against the exact answer; what must not be darkened
 dx_add_test(renderer/shading_tests GPU)                 # highlights against the formula, reflectance, clear coat, light through leaves, shadows that soften with distance
+dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: the same picture in any light, over time, at a cut; off is off
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])

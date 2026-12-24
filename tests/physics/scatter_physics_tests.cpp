@@ -226,8 +226,10 @@ static void TestItFollowsChanges()
     const auto stands = [&](float x, float y, float z) { return w.physics.Raycast({ x - 2, y + 1, z }, { 1, 0, 0 }, 3, hit); };
     CHECK(before > 20 && stands(tree._41, 0, tree._43));
 
-    // the ground they stand on goes up: so do they, and there are no more of them
+    // the ground they stand on goes up, and the walker with it (what is solid goes by the distance to the walker, height included): so do they,
+    // and there are no more and no fewer of them
     w.ground.Get<TransformComponent>().position = { 0, 10, 0 };
+    w.Go({ 0, 10, 0 });
     w.ground.Get<TransformComponent>().MarkDirty();
     w.Settle(); w.Frame();
     CHECK(w.physics.ScatteredCount() == before && stands(tree._41, 10, tree._43) && !stands(tree._41, 0, tree._43));

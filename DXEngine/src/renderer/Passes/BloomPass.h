@@ -20,7 +20,7 @@ namespace DXEngine
     // The chain of textures is kept per picture size: the editor draws several views of different sizes every frame (the viewport, a
     // second view, thumbnails) and must not recreate textures for each.
     //
-    // Reads:  ctx.targets.color (the HDR scene), ctx.environment.bloom, ctx.environment.exposureEV (the threshold is in exposed light)
+    // Reads:  ctx.targets.color (the HDR scene), ctx.environment.bloom, ctx.environment.exposureEV and ctx.exposure (the threshold is in exposed light)
     // Writes: ctx.bloom (the finished glow, or null), the chain's textures (GPU)
     // ==================================================================
     class BloomPass final : public RenderPass

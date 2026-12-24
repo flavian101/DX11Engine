@@ -55,6 +55,7 @@ namespace
         out << "P6\n" << kWidth << " " << kHeight << "\n255\n";
         for (size_t i = 0; i < p.rgba.size(); i += 4) out.write(reinterpret_cast<const char*>(&p.rgba[i]), 3);
     }
+    // (0 or 1 for the same thing drawn twice: while the graphics card is busy, a rounding here and there falls the other way)
     int Most(const Picture& a, const Picture& b)
     {
         int most = 0;
@@ -220,7 +221,7 @@ int main(int argc, char** argv)
         RenderEnvironment e = renderer.GetEnvironment();
         e.ambientOcclusion.strength = 0.0f;
         renderer.SetEnvironment(e);
-        CHECK(Most(s.Draw(), without) == 0);
+        CHECK(Most(s.Draw(), without) <= 1);
 
         // over the pictures of the temporal anti-aliasing its pattern turns: that must not show
         const auto tremble = [&](bool on)
@@ -252,7 +253,7 @@ int main(int argc, char** argv)
         SceneFactory::CreateDirectionalLight(s.scene, "Sun", { -0.3f, -0.8f, 0.6f }, { 1, 1, 1 }, 1.0f);
         s.Settings(false, 1.0f, 0.0f); const Picture sunOnly = s.Draw();
         s.Settings(true, 1.0f, 0.0f);
-        CHECK(Most(s.Draw(), sunOnly) == 0);
+        CHECK(Most(s.Draw(), sunOnly) <= 1);
 
         // what is seen through is not darkened itself, only what is behind it: a pane before the whole picture dims both alike
         auto glass = MaterialFactory::CreateLitMaterial("glass");

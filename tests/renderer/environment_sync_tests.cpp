@@ -239,6 +239,7 @@ static void TestLightingIsCopiedAndNothingElse()
     scene.reflectionIntensity = 0.5f; scene.skyIntensity = 3.0f;
     scene.ambientOcclusion = { false, 2.0f, 0.5f };
     scene.exposureEV = 1.5f; scene.toneMapper = "REINHARD";
+    scene.autoExposure.enabled = true; scene.autoExposure.brighten = 1.0f;
 
     RenderEnvironment env;
     env.gamma = 2.6f; env.lightCulling = LightCullingMode::None; env.depthPrepass = false;            // renderer-owned settings
@@ -248,7 +249,7 @@ static void TestLightingIsCopiedAndNothingElse()
     CHECK(env.fog == scene.fog);
     CHECK(Near(env.ambientColor.x, 0.9f) && Near(env.ambientIntensity, 0.7f) && Near(env.iblIntensity, 2.0f));
     CHECK(Near(env.reflectionIntensity, 0.5f) && Near(env.skyIntensity, 3.0f));
-    CHECK(Near(env.exposureEV, 1.5f) && env.toneMapper == ToneMapper::Reinhard && env.ambientOcclusion == scene.ambientOcclusion);
+    CHECK(Near(env.exposureEV, 1.5f) && env.toneMapper == ToneMapper::Reinhard && env.ambientOcclusion == scene.ambientOcclusion && env.autoExposure == scene.autoExposure);
     CHECK(Near(env.gamma, 2.6f) && env.lightCulling == LightCullingMode::None && !env.depthPrepass);   // untouched
 
     // the defaults of the scene and of the renderer agree: a scene that never set anything changes nothing
@@ -261,7 +262,7 @@ static void TestLightingIsCopiedAndNothingElse()
     // ReadLighting is the inverse and keeps the sky it was given
     SceneEnvironment base; base.sky = SceneEnvironment::Sky::Image; base.imagePath = "sky.hdr";
     const SceneEnvironment back = Environment::ReadLighting(env, base);
-    CHECK(back.ambientOcclusion == scene.ambientOcclusion);
+    CHECK(back.ambientOcclusion == scene.ambientOcclusion && back.autoExposure == scene.autoExposure);
     CHECK(back.sky == SceneEnvironment::Sky::Image && back.imagePath == "sky.hdr" && back.toneMapper == "REINHARD" && Near(back.exposureEV, 1.5f));
     CHECK(Near(back.reflectionIntensity, 0.5f) && Near(back.skyIntensity, 3.0f));
 }

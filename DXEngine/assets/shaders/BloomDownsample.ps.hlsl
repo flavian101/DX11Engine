@@ -7,6 +7,8 @@
 //   - weights each box by 1 / (1 + its brightness) (Karis' average): one tiny, extremely bright pixel (a sun glint, a firefly from a
 //     shader) would otherwise become a big flickering blob.
 
+#include "exposure.hlsli"
+
 Texture2D<float4> bloomSource : register(t50);
 SamplerState      linearClamp : register(s2);
 
@@ -35,10 +37,12 @@ float3 Threshold(float3 c)
 {
     if (threshold <= 0.0)
         return c;
+    const float eye = AdaptedScale();                                 // what the automatic exposure darkens glows later
+    const float from = threshold / eye, soften = knee / eye;
     const float b = Brightest(c);
-    float soft = clamp(b - threshold + knee, 0.0, 2.0 * knee);
-    soft = soft * soft / (4.0 * knee + 1e-5);
-    return c * (max(soft, b - threshold) / max(b, 1e-5));
+    float soft = clamp(b - from + soften, 0.0, 2.0 * soften);
+    soft = soft * soft / (4.0 * soften + 1e-5);
+    return c * (max(soft, b - from) / max(b, 1e-5));
 }
 
 float4 main(float4 position : SV_POSITION) : SV_Target

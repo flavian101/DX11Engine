@@ -249,6 +249,7 @@ namespace DXEngine
             into.reflectionIntensity = environment.reflectionIntensity;
             into.skyIntensity     = environment.skyIntensity;
             into.exposureEV       = environment.exposureEV;
+            into.autoExposure     = environment.autoExposure;
             into.fog              = environment.fog;
             into.ambientOcclusion = environment.ambientOcclusion;
             into.bloom            = environment.bloom;
@@ -265,6 +266,7 @@ namespace DXEngine
             result.reflectionIntensity = from.reflectionIntensity;
             result.skyIntensity     = from.skyIntensity;
             result.exposureEV       = from.exposureEV;
+            result.autoExposure     = from.autoExposure;
             result.fog              = from.fog;
             result.ambientOcclusion = from.ambientOcclusion;
             result.bloom            = from.bloom;

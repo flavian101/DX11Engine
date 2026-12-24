@@ -545,6 +545,7 @@ static SceneEnvironment SomeEnvironment()
     e.sunElevation = 0.4f; e.sunAzimuth = 2.0f; e.sunRadiance = 120.0f; e.skyBrightness = 1.5f;
     e.ambientColor = { 0.5f, 0.25f, 0.125f }; e.ambientIntensity = 0.3f;
     e.iblIntensity = 1.25f; e.reflectionIntensity = 0.6f; e.skyIntensity = 2.5f; e.exposureEV = -1.5f; e.toneMapper = "UNCHARTED2";
+    e.autoExposure = { true, false, 0.4f, 5.0f, 1.5f, 2.0f, 0.5f, 0.3f, 0.05f };
     return e;
 }
 
@@ -618,7 +619,7 @@ static void TestDefaultEnvironmentWritesNothing()
     scene.SetEnvironment(onlyExposure);
     const std::string text = SceneSerializer::Save(scene, bridge).text;
     CHECK(text.find("exposureEV") != std::string::npos && text.find("iblIntensity") == std::string::npos && text.find("\"sky\"") == std::string::npos);
-    CHECK(text.find("reflectionIntensity") == std::string::npos && text.find("skyIntensity") == std::string::npos);
+    CHECK(text.find("reflectionIntensity") == std::string::npos && text.find("skyIntensity") == std::string::npos && text.find("autoExposure") == std::string::npos);
 }
 
 // Wind (particles, roadmap P4): saved with the environment, only when it blows, repaired when the file is wrong.
@@ -775,6 +776,9 @@ static void TestEnvironmentLoadRepairs()
     auto [okR2, eR2] = load("{ \"reflectionIntensity\": 5 }");
     CHECK(okR2 && Near(eR2.reflectionIntensity, 1.0f));                                       // a reflection multiplier only dims
 
+    auto [okEye, eye] = load("{ \"autoExposure\": { \"enabled\": true, \"strength\": 9, \"brighten\": -2, \"ignoreDarkest\": \"much\" } }");
+    CHECK(okEye && eye.autoExposure.enabled && Near(eye.autoExposure.strength, 1.0f) && Near(eye.autoExposure.brighten, 0.0f) &&
+          eye.autoExposure.ignoreDarkest == SceneAutoExposure{}.ignoreDarkest && eye.autoExposure.middle);
     auto [ok2, e2] = load("{ \"exposureEV\": \"bright\", \"ambientColor\": [1, 2], \"toneMapper\": 7 }", &warnings);
     CHECK(ok2 && e2 == SceneEnvironment() && warnings.size() == 3);                                                    // wrong types: defaults, said so
 

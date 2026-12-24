@@ -173,6 +173,18 @@ namespace DXEngine::RHI
 		virtual bool IsReady() const = 0;                   // would GetData succeed now (never blocks)
 	};
 
+	// Brings small textures back to the CPU without ever waiting for the GPU: what is asked for in one picture can be read some pictures
+	// later. For values an editor shows (IGraphicsDevice::ReadTexture reads at once, and stalls).
+	class ITextureReadback
+	{
+	public:
+		virtual ~ITextureReadback() = default;
+		// Asks for mip 0 of a 2D colour texture as it is now. Skipped while too many are under way.
+		virtual void Request(ITexture* source) = 0;
+		// The newest that has arrived since the last call, rows tightly packed. False, with nothing written, when none has.
+		virtual bool Latest(std::vector<uint8_t>& outPixels) = 0;
+	};
+
 	//command Recording interface
 	class ICommandBuffer
 	{
@@ -270,6 +282,7 @@ namespace DXEngine::RHI
 		virtual std::shared_ptr<IRenderPass> CreateRenderPass(const RenderPassDesc& desc) = 0;
 		virtual std::shared_ptr<IFence> CreateFence(const FenceDesc& desc) = 0;
 		virtual std::shared_ptr<IQuery> CreateQuery(const QueryDesc& desc) = 0;
+		virtual std::shared_ptr<ITextureReadback> CreateTextureReadback() = 0;
 
 
 		//command submission

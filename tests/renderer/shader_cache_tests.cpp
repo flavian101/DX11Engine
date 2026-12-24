@@ -116,6 +116,7 @@ struct FakeDevice : RHI::IGraphicsDevice
     uint64_t GetTimestampFrequency() const override { return 1; }
     void SetVSync(bool) override {}
     bool IsVSync() const override { return false; }
+    std::shared_ptr<RHI::ITextureReadback> CreateTextureReadback() override { return nullptr; }
     bool ReadTexture(RHI::ITexture*, uint32_t, uint32_t, std::vector<uint8_t>&) override { return false; }
 };
 

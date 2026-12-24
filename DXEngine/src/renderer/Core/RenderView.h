@@ -8,7 +8,11 @@
 namespace DXEngine
 {
     class Renderer;
+    class Scene;
+    class Camera;
     struct TemporalState;
+    struct ExposureState;
+    struct ExposureReading;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
@@ -69,6 +73,19 @@ namespace DXEngine
         void SetAntiAliasing(std::optional<AntiAliasing> method) { m_AntiAliasing = method; }
         std::optional<AntiAliasing> GetAntiAliasing() const { return m_AntiAliasing; }
 
+        // This view's exposure, in stops, whatever the scene's is; nothing (the default) = the scene's, automatic or not. For pictures that must
+        // look the same whichever scene is open (a thumbnail).
+        void SetFixedExposure(std::optional<float> stops) { m_FixedExposure = stops; }
+        std::optional<float> GetFixedExposure() const { return m_FixedExposure; }
+        // What the automatic exposure is at in this view, a few pictures ago; nothing while it is off or not known yet.
+        std::optional<ExposureReading> GetAutoExposure() const;
+
+        // The next picture has nothing to do with the last one (another scene was put into the same Scene): nothing is carried over, as after
+        // Camera::Cut. Another Scene or Camera object, and a far jump, are noticed without it.
+        void Cut() { m_Cut = true; }
+        // Only the automatic exposure starts over: the same place, suddenly in quite another light.
+        void RestartExposure();
+
         // Entities to outline in this view (an editor's selection and hover; empty = no outline, and the outline pass costs nothing).
         // A Highlight names ONE entity: an editor that wants a parent's subtree outlined lists the subtree. Kept until set again.
         void SetHighlights(std::vector<Highlight> highlights) { m_Highlights = std::move(highlights); }
@@ -99,6 +116,7 @@ namespace DXEngine
         void ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method);
         // The same for the ambient occlusion
         void ApplyAmbientOcclusion(RHI::IGraphicsDevice& device, bool wanted);
+        void ApplyAutoExposure(bool wanted);
         void ReleaseTargets();
 
         Renderer*   m_Owner = nullptr;          // null once the Renderer is gone
@@ -117,6 +135,12 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> m_Ambient;      // ambient occlusion only: the light from all around, besides the scene
         std::unique_ptr<TemporalState> m_Temporal;     // temporal anti-aliasing only: what is kept from picture to picture
         std::optional<AntiAliasing>    m_AntiAliasing;
+        bool          m_Cut = false;
+        const Scene*  m_LastScene = nullptr;           // of the last picture: compared only, never followed
+        const Camera* m_LastCamera = nullptr;
+        uint32_t      m_LastCuts = 0;
+        std::unique_ptr<ExposureState> m_Exposure;     // automatic exposure only: what the eye is used to
+        std::optional<float>           m_FixedExposure;
 
         float m_Clear[4] = { 0.01f, 0.01f, 0.01f, 1.0f };   // linear light: a very dark grey
         RenderStatistics m_Stats;

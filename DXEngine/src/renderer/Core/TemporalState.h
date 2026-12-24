@@ -6,7 +6,6 @@
 
 namespace DXEngine
 {
-    class Scene;
     namespace RHI { class ITexture; }
 
     // What a view drawn with temporal anti-aliasing keeps from one picture to the next. Made and thrown away by Renderer::Render with the
@@ -19,9 +18,8 @@ namespace DXEngine
         uint32_t count = 0;                             // how many pictures are mixed in it; 0 = none: this one starts over
         uint32_t index = 0;                             // of the jitter
 
-        // the camera and the scene of the last picture (not jittered)
+        // the camera of the last picture (not jittered)
         DirectX::XMFLOAT4X4 view{}, projection{};
-        const Scene* scene = nullptr;                   // compared only, never followed
 
         MotionHistory objects;
 

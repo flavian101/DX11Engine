@@ -18,6 +18,7 @@ namespace DXEngine
     class MaterialSystem;
     class GpuProfiler;
     struct TemporalState;
+    struct ExposureState;
 
     namespace RHI
     {
@@ -103,6 +104,7 @@ namespace DXEngine
             RHI::ITexture* toneMapped = nullptr;
             RHI::ITexture* ambient = nullptr;
         } targets;
+        ExposureState* exposureState = nullptr;   // the view's; null = its exposure is the one set by hand
         TemporalState* temporal = nullptr;     // the view's; null = this view is not drawn with temporal anti-aliasing
         DirectX::XMFLOAT2 jitter{ 0.0f, 0.0f };   // what the scene's passes move the picture by, in clip space (MeshDrawer): 0 without it
         RHI::ITexture* sceneDepth = nullptr;   // set while the transparent things are drawn, when one of them reads it (water)
@@ -149,6 +151,7 @@ namespace DXEngine
         // ---- produced by passes ----
         RHI::ITexture* ambient = nullptr;           // ForwardPass(opaque): targets.ambient, filled; null = there is none
         RHI::ITexture* motion = nullptr;            // MotionPass: how far moving things went; null = nothing moved
+        RHI::ITexture* exposure = nullptr;          // ExposurePass: how far the eye is open, one texel (exposure.hlsli); null = no automatic exposure
         bool smoothed = false;                      // TemporalPass mixed this picture with earlier ones (TonemapPass then sharpens)
         RHI::ITexture* bloom = nullptr;             // BloomPass: the finished glow (half size), read by TonemapPass; null = no bloom
         RenderStatistics stats;
@@ -174,6 +177,8 @@ namespace DXEngine
             motion = nullptr;
             ambient = nullptr;
             smoothed = false;
+            exposure = nullptr;
+            exposureState = nullptr;
             temporal = nullptr;
             jitter = { 0.0f, 0.0f };
             stats.Reset();

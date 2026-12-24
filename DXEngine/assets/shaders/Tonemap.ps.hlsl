@@ -5,13 +5,14 @@
 // The order, and why:
 //   0. sharpening     what the temporal anti-aliasing softened, taken back (0 without it)
 //   1. bloom          scene light, before exposure: the glow is light like any other
-//   2. exposure       2^EV
+//   2. exposure       2^EV, the one set by hand and the automatic one (exposure.hlsli)
 //   3. white balance and colour filter, contrast, saturation, vignette: on linear HDR light, before the curve, so the curve still
 //                     rolls the result off smoothly (grading after a tone curve clips)
 //   4. the tone curve, the display encoding
 //   5. grain and dither: on what the display gets, where banding and grain live
 
 #include "tonemap.hlsli"
+#include "exposure.hlsli"
 
 // Not a material slot (t0..t31 belong to materials and are declared by ShaderCache in every shader): the engine-wide
 // post-process input lives with the other engine-wide resources, see SRV_PostSource / SRV_Bloom in ConstantBufferTypes.h.
@@ -22,7 +23,7 @@ SamplerState      linearClamp : register(s2);
 // Mirrors ToneMapConstants in renderer/ConstantBufferTypes.h (b6 = CB_Post_Process).
 cbuffer ToneMapData : register(b6)
 {
-    float  exposureScale;      // 2^EV
+    float  exposureScale;      // 2^EV, set by hand
     uint   toneMapper;         // TONEMAP_*
     float  gamma;              // 2.2 = neutral
     float  time;
@@ -47,6 +48,8 @@ cbuffer ToneMapData : register(b6)
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 static const float  kMiddleGrey = 0.18;
 
+static float exposure;           // both together (main)
+
 // A cheap hash: a number in [0, 1) for a pixel and a seed. No texture, no pattern visible at this scale.
 float Hash(float2 p, float seed)
 {
@@ -61,12 +64,12 @@ float3 Sharpened(int2 pixel, float3 hdr, int2 last)
 {
     float3 around[4] = { sceneColor.Load(int3(clamp(pixel + int2(0, -1), 0, last), 0)).rgb, sceneColor.Load(int3(clamp(pixel + int2(-1, 0), 0, last), 0)).rgb,
                          sceneColor.Load(int3(clamp(pixel + int2(1, 0), 0, last), 0)).rgb,  sceneColor.Load(int3(clamp(pixel + int2(0, 1), 0, last), 0)).rgb };
-    float3 e = hdr * exposureScale;
+    float3 e = hdr * exposure;
     e /= 1.0 + max(e.r, max(e.g, e.b));
     float3 low = 1.0, high = 0.0, sum = 0.0;
     [unroll] for (int i = 0; i < 4; ++i)
     {
-        float3 c = max(around[i], 0.0) * exposureScale;
+        float3 c = max(around[i], 0.0) * exposure;
         c /= 1.0 + max(c.r, max(c.g, c.b));
         low = min(low, c);
         high = max(high, c);
@@ -77,11 +80,13 @@ float3 Sharpened(int2 pixel, float3 hdr, int2 last)
     const float3 most = max(-toLow, toHigh);
     const float lobe = max(-0.1875, min(max(most.r, max(most.g, most.b)), 0.0)) * sharpness;
     e = saturate((lobe * sum + e) / (4.0 * lobe + 1.0));
-    return e / max(1.0 - max(e.r, max(e.g, e.b)), 1.0 / 60000.0) / exposureScale;
+    return e / max(1.0 - max(e.r, max(e.g, e.b)), 1.0 / 60000.0) / exposure;
 }
 
 float4 main(float4 position : SV_POSITION) : SV_Target
 {
+    exposure = exposureScale * AdaptedScale();
+
     // One texel per pixel: no sampler, no filtering, nothing to get wrong at the edges.
     float3 hdr = sceneColor.Load(int3(int2(position.xy), 0)).rgb;
     uint width, height;
@@ -105,7 +110,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     }
 
     // 2. exposure
-    float3 c = hdr * exposureScale;
+    float3 c = hdr * exposure;
 
     // 3. grading
     c *= colorGain;

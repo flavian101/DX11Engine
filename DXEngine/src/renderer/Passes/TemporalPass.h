@@ -12,7 +12,7 @@ namespace DXEngine
     // Does nothing unless the view is drawn with AntiAliasing::Temporal. The first picture (a new view, another size or scene, a cut) is not
     // jittered and passes through as it is.
     //
-    // Reads:  ctx.temporal, ctx.targets.color, ctx.targets.depth, ctx.motion (or null)
+    // Reads:  ctx.temporal, ctx.targets.color, ctx.targets.depth, ctx.motion (or null), ctx.exposure (or null)
     // Writes: ctx.targets.color (now the smoothed picture), ctx.smoothed, ctx.temporal
     // ==================================================================
     class TemporalPass final : public RenderPass

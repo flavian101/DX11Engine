@@ -17,7 +17,7 @@ namespace DXEngine
     // scene target, multiplies it by 2^exposureEV, applies the tone mapping curve and encodes the result for the display.
     // This is where linear HDR light becomes a picture; no other shader tone maps or applies a gamma.
     //
-    // Reads:  ctx.targets.color (the HDR scene), ctx.bloom (BloomPass's glow, or null), ctx.environment (tone mapper, exposure, gamma,
+    // Reads:  ctx.targets.color (the HDR scene), ctx.bloom (BloomPass's glow, or null), ctx.exposure (or null), ctx.environment (tone mapper, exposure, gamma,
     //         colour grading, bloom)
     // Writes: ctx.targets.output (the back buffer, or the view's texture), or ctx.targets.toneMapped when FxaaPass follows
     // ==================================================================

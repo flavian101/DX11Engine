@@ -8,6 +8,8 @@
 //                  (variance clipping, Salvi 2016). Without that, what was uncovered or changed its light would leave ghosts.
 //   how it mixes   in exposed light rolled off to 0..1 (Karis 2014): one glaring pixel does not outweigh all the others at an edge.
 
+#include "exposure.hlsli"
+
 Texture2D<float4> sceneColor : register(t40);      // this picture, jittered
 Texture2D<float>  sceneDepth : register(t43);
 Texture2D<float4> history    : register(t55);      // the smoothed picture before
@@ -20,19 +22,22 @@ cbuffer TemporalData : register(b6)
     float2 jitter;             // this picture's, in clip space
     float2 pictureSize;
     float  newWeight;          // how much of the new picture is mixed in, at least; 1 = there is no picture before
-    float  exposureScale;
+    float  exposureScale;      // the one set by hand
     float  objectsMoved;       // 1 = 'motion' is bound
     float  temporalPadding;
 };
 
 static const float kStill = 50.0;                  // a motion no thing has (MotionPass clears to more)
 
+static float exposure;                             // both together (main)
+
 // Light -> 0..1 and back
-float3 RollOff(float3 c) { c *= exposureScale; return c / (1.0 + max(c.r, max(c.g, c.b))); }
+float3 RollOff(float3 c) { c *= exposure; return c / (1.0 + max(c.r, max(c.g, c.b))); }
 float3 Unroll(float3 c)
 {
     c = saturate(c);
-    return c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 60000.0) / exposureScale;
+    // (the filter can overshoot at a glaring edge: what the exposure darkens must still fit into a half float, or it turns black)
+    return min(c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0 / 60000.0) / exposure, 60000.0);
 }
 float3 ToYCoCg(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25))); }
 float3 FromYCoCg(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -69,6 +74,7 @@ float3 Before(float2 uv)
 
 float4 main(float4 position : SV_POSITION) : SV_Target
 {
+    exposure = exposureScale * AdaptedScale();
     const int2 pixel = int2(position.xy);
     const int2 last = int2(pictureSize) - 1;
     if (newWeight >= 1.0)                                     // the first picture (not jittered): as it is
