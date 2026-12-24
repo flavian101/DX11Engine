@@ -21,6 +21,8 @@ namespace DXEngine
         explicit operator bool() const { return value != 0; }
 
         static Uuid Generate();                          // never null
+        // An id made from two others, the same every time and different for every pair: a part of a prefab in one of its copies. Never null.
+        static Uuid Combine(Uuid a, Uuid b);
 
         std::string ToString() const;                    // 16 lower-case hex digits
         static bool Parse(const std::string& text, Uuid& out);   // exactly 16 hex digits (either case); nothing is written on failure

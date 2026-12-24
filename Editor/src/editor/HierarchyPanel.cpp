@@ -6,6 +6,7 @@
 #include "physics/TriggerComponent.h"
 #include "scene/EditorFlags.h"
 #include "scene/LinkedCopies.h"
+#include "scene/prefab/Prefab.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"      // RenderTextClipped
@@ -19,6 +20,7 @@ namespace DXEngine
         EditorIcons::Kind KindOf(Entity e)
         {
             const EditorTheme::Palette& p = EditorTheme::Colors();
+            if (Prefabs::IsCopy(e)) return { Icon::Prefab, e.Get<PrefabComponent>().missing.empty() ? p.accent : p.danger };
             if (const LightComponent* l = e.TryGet<LightComponent>())
                 return { l->type == LightType::Directional ? Icon::Sun : l->type == LightType::Spot ? Icon::Spot : Icon::Light, p.kindLight };
             if (e.Has<ParticleEmitterComponent>()) return { Icon::Particles, p.kindParticles };
@@ -342,7 +344,9 @@ namespace DXEngine
         else
         {
             const ImVec2 textMax(mainPos.x + mainW, mainPos.y + rowH);
-            ImGui::PushStyleColor(ImGuiCol_Text, dim ? pal.textDim : pal.text);
+            // what came from a prefab is tinted; what was added below a copy is not
+            const auto between = [](const ImVec4& a, const ImVec4& b) { return ImVec4((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f, 1.0f); };
+            ImGui::PushStyleColor(ImGuiCol_Text, dim ? pal.textDim : e.Has<PrefabComponent>() ? between(pal.text, pal.accent) : pal.text);
             ImGui::RenderTextClipped(textMin, textMax, name, nullptr, nullptr, ImVec2(0.0f, 0.5f));
             ImGui::PopStyleColor();
             float after = textMin.x + ImGui::CalcTextSize(name).x + ImGui::GetStyle().ItemSpacing.x;
@@ -534,6 +538,7 @@ namespace DXEngine
                 m_PendingUnlink = true;
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Make it an object of its own: changing it no longer changes its linked copies");
         }
+        ctx.prefabs.DrawMenuItems(ctx, chosen);
         const bool anyBelowAParent = std::any_of(chosen.begin(), chosen.end(), [&](const Entity& c) { return scene.GetParent(c).IsValid(); });
         if (ImGui::MenuItem("Unparent", nullptr, false, anyBelowAParent))
             Move(chosen, Entity(), Entity());

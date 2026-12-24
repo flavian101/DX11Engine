@@ -475,6 +475,32 @@ namespace DXEngine
             else ctx.Warn(ctx.who + ": \"link\" is not a group id; it is not a linked copy");
         }
 
+        // "instance": which prefab an entity is a copy of, or a part of (scene/prefab/Prefab.h). Only in the program's own texts (undo): a
+        // file has "prefab", which the serializer writes and reads.
+        void SavePrefab(ComponentSaveContext& ctx, Entity e, Value& o)
+        {
+            if (!ctx.snapshot) return;
+            const PrefabComponent& p = e.Get<PrefabComponent>();
+            Value marks = Value::MakeObject();
+            if (!p.file.empty())    marks.Set("file", p.file);
+            if (!p.part.IsNull())   marks.Set("part", p.part.ToString());
+            if (p.up > 0)           marks.Set("up", p.up);
+            if (!p.missing.empty()) marks.Set("missing", p.missing);
+            o.Set("instance", std::move(marks));
+        }
+
+        void LoadPrefab(ComponentLoadContext&, Entity e, const Value& j)
+        {
+            const Value& marks = j["instance"];
+            if (!marks.IsObject()) return;
+            PrefabComponent p;
+            p.file = marks["file"].AsString();
+            Uuid::Parse(marks["part"].AsString(), p.part);
+            p.up = std::max(0, marks["up"].AsInt(0));
+            p.missing = marks["missing"].AsString();
+            if (!p.file.empty() || !p.part.IsNull()) e.Add<PrefabComponent>(std::move(p));
+        }
+
         void CopyCamera(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             CameraComponent c = fromScene.Registry().get<CameraComponent>(from);
@@ -1017,6 +1043,9 @@ namespace DXEngine
         t->save = SaveEditorFlags; t->load = LoadEditorFlags;
 
         // which linked copies are one object (LinkedCopies). Duplicate leaves it behind: a plain copy is an object of its own.
+        t = &registry.Register<PrefabComponent>("Prefab", "instance");
+        t->save = SavePrefab; t->load = LoadPrefab; t->share = nullptr;          // each linked copy is a copy of its own prefab
+
         t = &registry.Register<LinkComponent>("Link", "link", NotDuplicated);
         t->save = SaveLink; t->load = LoadLink; t->share = nullptr;
 

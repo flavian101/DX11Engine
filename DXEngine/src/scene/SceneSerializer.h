@@ -10,6 +10,9 @@ namespace DXEngine
     class Scene;
     struct ComponentSaveContext;
     struct ComponentLoadContext;
+    struct EntriesInstead;
+    class Entity;
+    class PrefabLibrary;
     namespace Json { class Value; }
     class Mesh;
     class Material;
@@ -72,6 +75,20 @@ namespace DXEngine
         // the bridge has no project to read from.
         virtual bool ReadProjectFile(const std::string& name, std::string& bytes) { (void)name; (void)bytes; return false; }
 
+        // Writes a file of the project by its stored name, folders included; the old file stays when it cannot be written (a prefab, see
+        // PrefabLibrary). A bridge with no project folder to write to says so.
+        virtual bool WriteProjectFile(const std::string& name, const std::string& bytes, std::string* error)
+        {
+            (void)name; (void)bytes;
+            if (error) *error = "this bridge cannot write files";
+            return false;
+        }
+
+        // The prefab files read so far. A host that makes a bridge per save or load hands each the same library (SharePrefabs): what the
+        // copies in its scene were made from is then known, and not read again.
+        PrefabLibrary& Prefabs();
+        void SharePrefabs(std::shared_ptr<PrefabLibrary> library) { m_Prefabs = std::move(library); }
+
         // The device meshes made while loading are drawn with (a rock file a Scatter places is made into a mesh then). Null: the
         // meshes are made without one (tests, tools), with their triangles but nothing on a GPU.
         virtual std::shared_ptr<RHI::IGraphicsDevice> Device() { return nullptr; }
@@ -87,6 +104,9 @@ namespace DXEngine
             if (error) *error = "this bridge cannot save terrain data";
             return false;
         }
+
+    private:
+        std::shared_ptr<PrefabLibrary> m_Prefabs;
     };
 
     // ==================================================================
@@ -101,11 +121,14 @@ namespace DXEngine
     // effort for its CONTENT: an attachment that cannot be resolved (a missing texture file, an unknown component value) is
     // dropped with a warning and the rest of the scene loads. Unknown keys are ignored, so older builds read newer files
     // as far as they can.
+    //
+    // A copy of a prefab (scene/prefab/Prefab.h) is written as the prefab's file and what is different here, never in full.
     // ==================================================================
     namespace SceneSerializer
     {
         // 2: a terrain no longer has foliage of its own (ScatterFromFoliage changes the older ones when they are loaded)
-        constexpr int kVersion = 2;
+        // 3: copies of prefabs (only a scene that has some says 3: older builds still read the others)
+        constexpr int kVersion = 3;
 
         struct SaveResult
         {
@@ -119,6 +142,8 @@ namespace DXEngine
             // file: what is big and still in memory is only named in it (a Scatter's planted things). Such a text is quick to make and
             // compare, and changes whenever the scene does.
             bool snapshot = false;
+            // Entities written as something else than they are (ComponentSerialization.h): for Prefab.cpp, which rebuilds copies.
+            const EntriesInstead* instead = nullptr;
         };
         // The caller's scene is only read. World matrices are not needed.
         SaveResult Save(Scene& scene, IAssetBridge& bridge, const SaveOptions& options = {});
@@ -147,5 +172,15 @@ namespace DXEngine
         // same way (a Scatter preset). To JSON: the materials ctx.InlineMaterial collected; from JSON: into ctx.materials, in file order.
         Json::Value MaterialTableToJson(ComponentSaveContext& ctx);
         void MaterialTableFromJson(const Json::Value& table, ComponentLoadContext& ctx);
+        // One material by value, as the table has them (a prefab file has no table: its entries hold their materials).
+        Json::Value MaterialValueToJson(const Material& material, ComponentSaveContext& ctx);
+        std::shared_ptr<Material> MaterialValueFromJson(const Json::Value& value, ComponentLoadContext& ctx);
+
+        // ---- the pieces a scene's "entities" are made of, for what else holds entities (a prefab)
+        // Every registered component of an entity under its key (not its id, name or parent).
+        Json::Value ComponentsToJson(Scene& scene, Entity entity, ComponentSaveContext& ctx);
+        // Makes the entities the entries describe, in 'into', after what is there. A parent may be one of them or an entity 'into' has. One
+        // result per entry (invalid: the entry was no object). 'progress' names it in the loading bar ("" = do not report).
+        std::vector<Entity> AddEntities(Scene& into, const std::vector<const Json::Value*>& entries, ComponentLoadContext& ctx, const std::string& progress = {});
     }
 }

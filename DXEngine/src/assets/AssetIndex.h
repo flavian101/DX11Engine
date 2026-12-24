@@ -18,16 +18,16 @@
 
 namespace DXEngine::Assets
 {
-    enum class AssetKind : uint8_t { Model, Texture, Skybox, Scene, Shader, Other };
-    constexpr size_t kAssetKindCount = 6;
+    enum class AssetKind : uint8_t { Model, Texture, Skybox, Scene, Prefab, Shader, Other };
+    constexpr size_t kAssetKindCount = 7;
 
-    const char* AssetKindName(AssetKind kind);          // "Model", "Texture", "Skybox", "Scene", "Shader", "File"
+    const char* AssetKindName(AssetKind kind);          // "Model", "Texture", "Skybox", "Scene", "Prefab", "Shader", "File"
     const char* AssetKindPlural(AssetKind kind);        // "Models", "Textures", ...
 
     // A set of kinds as bits (the browser's filter chips).
     using KindMask = uint32_t;
     constexpr KindMask KindBit(AssetKind kind) { return 1u << static_cast<unsigned>(kind); }
-    constexpr KindMask kMaskContent = KindBit(AssetKind::Model) | KindBit(AssetKind::Texture) | KindBit(AssetKind::Skybox) | KindBit(AssetKind::Scene);
+    constexpr KindMask kMaskContent = KindBit(AssetKind::Model) | KindBit(AssetKind::Texture) | KindBit(AssetKind::Skybox) | KindBit(AssetKind::Scene) | KindBit(AssetKind::Prefab);
     constexpr KindMask kMaskOther   = KindBit(AssetKind::Shader) | KindBit(AssetKind::Other);
     constexpr KindMask kMaskEverything = kMaskContent | kMaskOther;
 

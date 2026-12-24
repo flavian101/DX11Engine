@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/ColliderTools.h"
+#include "assets/AssetNames.h"
 #include "AssetsPanel.h"
 #include "AssetBrowserWidgets.h"
 #include "EditorContext.h"
@@ -68,6 +69,7 @@ namespace DXEngine
             {
             case AssetKind::Model:   return "Model";
             case AssetKind::Scene:   return "Scene";
+            case AssetKind::Prefab:  return "Prefab";
             case AssetKind::Shader:  return "Shader";
             case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
             case AssetKind::Texture:
@@ -133,6 +135,7 @@ namespace DXEngine
         case Chip::Textures: return KindBit(AssetKind::Texture);
         case Chip::Skyboxes: return KindBit(AssetKind::Skybox);
         case Chip::Scenes:   return KindBit(AssetKind::Scene);
+        case Chip::Prefabs:  return KindBit(AssetKind::Prefab);
         case Chip::Other:    return kMaskOther;
         case Chip::All:      break;
         }
@@ -794,7 +797,7 @@ namespace DXEngine
         const bool searching = m_Filter[0] != '\0';
         const auto counts = Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
-        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene);
+        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
@@ -804,6 +807,7 @@ namespace DXEngine
             { Chip::Textures, "Textures", at(AssetKind::Texture) },
             { Chip::Skyboxes, "Skyboxes", at(AssetKind::Skybox) },
             { Chip::Scenes,   "Scenes",   at(AssetKind::Scene) },
+            { Chip::Prefabs,  "Prefabs",  at(AssetKind::Prefab) },
             { Chip::Other,    "Other",    other },
         };
         for (size_t i = 0; i < std::size(chips); ++i)
@@ -1040,7 +1044,7 @@ namespace DXEngine
         {
             char payload[kPayloadSize] = {};
             std::strncpy(payload, full.c_str(), sizeof(payload) - 1);
-            ImGui::SetDragDropPayload(e.kind == AssetKind::Model ? kModelPayload : kFilePayload, payload, sizeof(payload));
+            ImGui::SetDragDropPayload(e.kind == AssetKind::Model ? kModelPayload : e.kind == AssetKind::Prefab ? PrefabTools::kPayload : kFilePayload, payload, sizeof(payload));
             ImGui::BeginTooltip();
             if (v.thumb != 0)
             {
@@ -1052,6 +1056,7 @@ namespace DXEngine
             }
             ImGui::TextUnformatted(v.title.c_str());
             ImGui::TextColored(EditorTheme::Colors().textDim, e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
+                                                               : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
             ImGui::EndTooltip();
             ImGui::EndDragDropSource();
@@ -1101,6 +1106,9 @@ namespace DXEngine
         case AssetKind::Scene:
             if (m_OpenScene) m_OpenScene(ctx, FullPath(e.path));
             break;
+        case AssetKind::Prefab:
+            ctx.prefabs.Place(AssetNames::ToStoredPath(FullPath(e.path), ctx.projectRoot));
+            break;
         case AssetKind::Texture:
             m_ShowDetails = true;                                // the details pane has the big picture
             break;
@@ -1142,6 +1150,13 @@ namespace DXEngine
         case AssetKind::Scene:
             if (ImGui::MenuItem("Open scene", nullptr, false, static_cast<bool>(m_OpenScene))) m_OpenScene(ctx, full);
             break;
+        case AssetKind::Prefab:
+        {
+            const std::string stored = AssetNames::ToStoredPath(full, ctx.projectRoot);
+            if (ImGui::MenuItem("Place in the scene", nullptr, false, ctx.scene != nullptr)) ctx.prefabs.Place(stored);
+            if (ImGui::MenuItem("Select its copies", nullptr, false, ctx.scene != nullptr)) ctx.selection.SetMany(Prefabs::Copies(*ctx.scene, stored));
+            break;
+        }
         case AssetKind::Texture:
             if (ImGui::MenuItem("Show details")) { Select(&e); m_ShowDetails = true; }
             break;
@@ -1187,6 +1202,9 @@ namespace DXEngine
         }
         case AssetKind::Scene:
             ImGui::TextColored(c.textDim, "Double click to open it.");
+            break;
+        case AssetKind::Prefab:
+            ImGui::TextColored(c.textDim, "Double click or drag it into the viewport to place a copy.");
             break;
         default:
             break;
@@ -1325,6 +1343,17 @@ namespace DXEngine
             ImGui::PopStyleColor();
             ImGui::EndDisabled();
             break;
+        case AssetKind::Prefab:
+        {
+            const std::string stored = AssetNames::ToStoredPath(full, ctx.projectRoot);
+            if (ctx.scene) Field("Copies in this scene", std::to_string(Prefabs::Copies(*ctx.scene, stored).size()));
+            ImGui::BeginDisabled(!ctx.scene);
+            ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            if (ImGui::Button("Place in the scene", wide)) ctx.prefabs.Place(stored);
+            ImGui::PopStyleColor();
+            ImGui::EndDisabled();
+            break;
+        }
         default:
             break;
         }

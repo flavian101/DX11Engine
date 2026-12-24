@@ -48,6 +48,8 @@
 #include "scene/scatter/ScatterSystem.h"
 #include "editor/SceneEditing.h"
 #include "scene/LinkedCopies.h"
+#include "scene/prefab/PrefabLibrary.h"
+#include "editor/UndoHistory.h"
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
 #include "editor/modes/WaterMode.h"
@@ -2708,6 +2710,136 @@ static void TestViewportShiftDAndTheInspectorLinkRow()
     for (int i = 0; i < 2; ++i) Frame(draw);
 }
 
+// Prefabs from the panels: the menu asks for a name, the file is on the disk, a copy is placed, the Inspector's row updates and reverts, undo takes
+// the file back.
+static void TestPrefabTools()
+{
+    UiEnv env;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "dx_prefab_ui_test";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const std::string folder = root.generic_string();
+    ModelLibrary models; ModelImporter importer; Assets::ImportLog log;
+    const auto library = std::make_shared<PrefabLibrary>();
+    Scene scene;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    ctx.projectRoot = folder;
+    ctx.makeBridge = [&]() -> std::unique_ptr<IAssetBridge>
+    {
+        auto bridge = std::make_unique<EngineAssetBridge>(nullptr, models, importer, log, folder);
+        bridge->SharePrefabs(library);
+        return bridge;
+    };
+    const auto text = [&](const std::string& file) { std::ifstream in(root / file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    const auto intensity = [&](Entity copy) { return scene.FirstChild(copy).Get<LightComponent>().intensity; };
+
+    Entity lamp = scene.CreateEntity("Lamp / old"), bulb = scene.CreateEntity("Bulb", lamp);
+    bulb.Add<LightComponent>().intensity = 2.0f;
+    const Uuid lampId = scene.GetUuid(lamp);
+    UndoHistory history;
+    CHECK(history.Reset(scene, *ctx.makeBridge()).ok);
+
+    // the menu item, the dialog, the button
+    ctx.selection.Set(lamp);
+    auto menu = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(300, 300));
+        if (ImGui::Begin("Menu")) ctx.prefabs.DrawMenuItems(ctx, ctx.selection.All());
+        ImGui::End();
+        ctx.prefabs.DrawDialog(ctx);
+    };
+    for (int i = 0; i < 2; ++i) Frame(menu);
+    CHECK(ClickItem(menu, "Menu", "Make prefab..."));
+    for (int i = 0; i < 3; ++i) Frame(menu);
+    CHECK(ClickItem(menu, "Make a prefab", "Make prefab") && ctx.prefabs.IsPending());
+    const std::string file = "assets/prefabs/Lamp _ old.dxprefab";
+    PrefabTools::Outcome done = ctx.prefabs.Apply(ctx, { bulb });
+    CHECK(done.ok && done.newFile && done.kept.size() == 1 && done.kept[0] == bulb && !ctx.prefabs.IsPending());
+    CHECK(fs::is_regular_file(root / file) && !fs::exists(root / (file + ".tmp")) && Prefabs::IsCopy(lamp) && ctx.selection.Is(lamp) && ctx.editsPending);
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+
+    // from the Content Browser: a copy ahead of the camera, which is what is selected
+    AssetsPanel panel;
+    panel.SetAssetsFolder(folder + "/assets");
+    bool open = true;
+    auto browser = [&] { panel.Update(ctx); panel.OnImGui(ctx, &open); };
+    for (int i = 0; i < 2; ++i) Frame(browser);
+    panel.SelectPath("prefabs/Lamp _ old.dxprefab");
+    for (int i = 0; i < 2; ++i) Frame(browser);
+    CHECK(panel.Activate(ctx, "prefabs/Lamp _ old.dxprefab") && ctx.prefabs.IsPending());
+    CHECK(ctx.prefabs.Apply(ctx, {}).ok && scene.EntityCount() == 4);
+    Entity copy = ctx.selection.Get();
+    const Uuid copyId = copy.IsValid() ? scene.GetUuid(copy) : Uuid();
+    CHECK(copy.IsValid() && copy != lamp && Prefabs::IsCopy(copy) && intensity(copy) == 2.0f && Prefabs::Copies(scene, file).size() == 2);
+    history.Record(scene, *ctx.makeBridge());
+
+    // Ctrl+D of a copy is a copy, of a part of one is not
+    Entity again = SceneEditing::Duplicate(scene, copy);
+    CHECK(Prefabs::IsCopy(again) && Prefabs::Changes(scene, again, *ctx.makeBridge()).empty());
+    Entity part = SceneEditing::Duplicate(scene, scene.FirstChild(copy));
+    CHECK(part.IsValid() && !part.Has<PrefabComponent>() && Prefabs::CopyOf(scene, part) == copy);
+    scene.DestroyEntity(again);
+    scene.DestroyEntity(part);
+
+    // the Inspector's row: update from the placed copy, and the first follows
+    InspectorPanel inspector;
+    HierarchyPanel hierarchy;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(100, 100));
+        ImGui::SetNextWindowSize(ImVec2(520, 600));
+        inspector.OnImGui(ctx, &open);
+        hierarchy.OnImGui(ctx, &open);
+    };
+    scene.FirstChild(copy).Get<LightComponent>().intensity = 5.0f;
+    history.Record(scene, *ctx.makeBridge());
+    const std::string before = text(file);
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const auto row = [] { return ImHashStr("prefab", 0, ImGui::FindWindowByName("Inspector")->ID); };
+    CHECK(ClickItem(draw, "Inspector", "Update prefab", row()));
+    done = ctx.prefabs.Apply(ctx, {});
+    CHECK(done.ok && done.message.find("1 other") != std::string::npos && text(file) != before);
+    lamp = scene.FindByUuid(lampId); copy = scene.FindByUuid(copyId);
+    CHECK(intensity(lamp) == 5.0f && intensity(copy) == 5.0f && ctx.selection.Count() == 1 && ctx.selection.Is(copy));
+    history.Record(scene, *ctx.makeBridge());
+
+    // undo takes the file back too, redo gives it again
+    const std::string after = text(file);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok && text(file) == before && intensity(scene.FindByUuid(lampId)) == 2.0f && intensity(scene.FindByUuid(copyId)) == 5.0f);
+    CHECK(history.Redo(ctx, *ctx.makeBridge()).ok && text(file) == after && intensity(scene.FindByUuid(lampId)) == 5.0f);
+
+    // a part is selected: the row says so; revert; unpack
+    copy = scene.FindByUuid(copyId);
+    scene.FirstChild(copy).Get<LightComponent>().range = 77.0f;
+    ctx.selection.Set(scene.FirstChild(copy));
+    ctx.prefabs.Apply(ctx, {});                                  // (nothing asked: only the list is made anew)
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    CHECK(ClickItem(draw, "Inspector", "Revert", row()) && ctx.prefabs.Apply(ctx, {}).ok);
+    copy = scene.FindByUuid(copyId);
+    CHECK(scene.FirstChild(copy).Get<LightComponent>().range != 77.0f && ctx.selection.Is(scene.FirstChild(copy)));
+    for (int i = 0; i < 2; ++i) Frame(draw);
+    CHECK(ClickItem(draw, "Inspector", "Select it", row()) && ctx.selection.Is(copy));
+    ctx.prefabs.Unpack(ctx, copy);
+    CHECK(ctx.prefabs.Apply(ctx, {}).ok && !Prefabs::IsCopy(copy) && !Prefabs::CopyOf(scene, scene.FirstChild(copy)).IsValid());
+    for (int i = 0; i < 2; ++i) Frame(draw);
+
+    // what cannot be done says why, and changes nothing
+    ctx.prefabs.Place("assets/prefabs/none.dxprefab");
+    done = ctx.prefabs.Apply(ctx, {});
+    CHECK(!done.ok && done.message.find("not there") != std::string::npos);
+
+    Prefabs::Change change{ Prefabs::Change::Kind::Value, "Bulb", "light/castsShadows", Uuid() };
+    CHECK(PrefabTools::Describe(change) == "Bulb: Light, casts shadows");
+    change.path = "meshRenderer/materials/0/material/roughness";
+    CHECK(PrefabTools::Describe(change) == "Bulb: Mesh renderer, material 1, roughness");
+    change = { Prefabs::Change::Kind::Gone, "Bulb", "light", Uuid() };
+    CHECK(PrefabTools::Describe(change) == "Bulb: Light removed");
+    fs::remove_all(root);
+}
+
 // A Scatter is made over what is selected (else over the ground); its section adds a surface, an item and a rule, which take effect.
 static void TestScatterSection()
 {
@@ -4313,6 +4445,7 @@ int main()
         { "viewport: the gizmo moves the whole selection",     TestViewportGizmoMovesTheWholeSelection },
         { "viewport: drop to ground and moving on surfaces", TestViewportDropAndMoveOnSurfaces },
         { "viewport: Shift+D linked copy, the Inspector's link row", TestViewportShiftDAndTheInspectorLinkRow },
+        { "prefabs: made, placed, updated, undone from the panels", TestPrefabTools },
         { "a Scatter: made over what is selected, its section in the Inspector", TestScatterSection },
         { "a Scatter: one thing of it in the viewport",     TestViewportOneScatteredThing },
         { "a Scatter: one thing of it in the Inspector, and made an object", TestInspectorOneScatteredThing },

@@ -69,6 +69,7 @@ dx_add_test(game/trigger_tests)                 # who enters and leaves an area,
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
+dx_add_test(scene/prefab_tests)                 # prefabs: copies, their own changes, updating the file, reverting, prefabs in prefabs, undo, missing files
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(scene/terrain_tests)                # terrain settings -> ground: noise, 16-bit heightmaps (raw + PNG), limits, errors

@@ -67,6 +67,9 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   scene (or drag it onto the viewport), a cube-map skybox to make it the sky, a scene to open it. Pictures of textures are made in the
   background; a model's picture is drawn by the renderer once it is imported (**Options > Generate model previews** does it for all of
   them). Pictures are kept in `.cache/thumbnails`, which is safe to delete.
+* A **prefab** is something built once and placed many times. Right click an object in the Hierarchy > **Make prefab...**, then double click
+  its file in the Content Browser (or drag it onto the viewport) for each copy. Change any copy, and **Update prefab** in the Inspector gives
+  the change to all of them; without it the change stays that copy's own, and **Revert** drops it.
 * **File > Save / Open / New** (Ctrl+S / Ctrl+O / Ctrl+N, Ctrl+Shift+S for Save As) write and read the scene as a `.dxscene` text file. It stores
   names for meshes, models and textures, not the assets themselves, so keep the files it names where they were. Problems found while loading
   are listed in the Console.

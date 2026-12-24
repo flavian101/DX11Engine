@@ -3,6 +3,8 @@
 #include "ComponentRegistry.h"
 #include "ComponentSerialization.h"
 #include "Scene.h"
+#include "scene/prefab/Prefab.h"
+#include "scene/prefab/PrefabLibrary.h"
 #include "scene/scatter/ScatterFromFoliage.h"
 #include "serialization/Json.h"
 #include "core/LoadProgress.h"
@@ -17,12 +19,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <optional>
 
 namespace DXEngine
 {
+    PrefabLibrary& IAssetBridge::Prefabs()
+    {
+        if (!m_Prefabs) m_Prefabs = std::make_shared<PrefabLibrary>();
+        return *m_Prefabs;
+    }
+
     namespace SceneSerializer
     {
         using Json::Value;
@@ -150,11 +160,35 @@ namespace DXEngine
             }
 
 
+            // Every registered component, in registration order. One no type describes is not lost silently: it is named in a warning, which
+            // also keeps Play and Undo from taking a state they could not put back.
+            void WriteComponents(Scene& scene, Entity e, SaveContext& ctx, Value& o)
+            {
+                const ComponentRegistry& types = ComponentRegistry::Get();
+                for (const ComponentType& type : types.All())
+                    if (type.save && type.has(scene, e.Id()))
+                        type.save(ctx, e, o);
+                for (const std::string& unknown : types.Unregistered(scene, e.Id()))
+                    ctx.warnings.push_back(ctx.who + " has a component of type " + unknown + " that is not registered (ComponentRegistry): it was not saved");
+            }
+
             // One entity and then its subtree: its id, name and parent, then every registered component it has, in registration order
-            // (ComponentRegistry; the order of the keys in the file). A component no type describes is not lost silently: it is named in
-            // a warning, which also keeps Play and Undo from taking a state they could not put back.
+            // (ComponentRegistry; the order of the keys in the file). A copy of a prefab is written as that prefab and what is different here,
+            // except in a snapshot, which has every entity in full: undoing needs no file, and is quick.
             void WriteEntity(Scene& scene, Entity e, SaveContext& ctx, Value& entities)
             {
+                if (ctx.instead)
+                    if (const auto it = ctx.instead->of.find(e.Id()); it != ctx.instead->of.end())
+                    {
+                        for (const Value& entry : it->second) entities.Push(entry);
+                        return;
+                    }
+                if (!ctx.snapshot && Prefabs::IsCopy(e))
+                {
+                    for (Value& entry : Prefabs::EntriesOf(scene, e, ctx)) entities.Push(std::move(entry));
+                    return;
+                }
+
                 const NameComponent* nameComponent = e.TryGet<NameComponent>();
                 const std::string name = nameComponent ? nameComponent->name : "Entity";
                 const Uuid id = scene.GetUuid(e);
@@ -165,13 +199,7 @@ namespace DXEngine
                 if (Entity parent = scene.GetParent(e); parent.IsValid() && !scene.GetUuid(parent).IsNull())
                     o.Set("parent", scene.GetUuid(parent).ToString());
 
-                const ComponentRegistry& types = ComponentRegistry::Get();
-                for (const ComponentType& type : types.All())
-                    if (type.save && type.has(scene, e.Id()))
-                        type.save(ctx, e, o);
-                for (const std::string& unknown : types.Unregistered(scene, e.Id()))
-                    ctx.warnings.push_back(ctx.who + " has a component of type " + unknown + " that is not registered (ComponentRegistry): it was not saved");
-
+                WriteComponents(scene, e, ctx, o);
                 entities.Push(std::move(o));
 
                 // children in their order, so loading appends them in the same order
@@ -310,7 +338,7 @@ namespace DXEngine
 
             // The parent, then every registered type's load (each reads its own key, or an older form of the file), then the afterLoad
             // hooks of the types that need what was loaded after them.
-            void ApplyEntity(Scene& scene, Entity e, const Value& j, const std::unordered_map<Uuid, Entity>& byId, LoadContext& ctx)
+            void ApplyEntity(Scene& scene, Entity e, const Value& j, LoadContext& ctx)
             {
                 ctx.who = Describe(scene.Registry().get<NameComponent>(e.Id()).name, scene.GetUuid(e).ToString());
                 const std::string& who = ctx.who;
@@ -322,9 +350,9 @@ namespace DXEngine
                     if (!Uuid::Parse(j["parent"].AsString(), pid)) ctx.warnings.push_back(who + ": the parent id is not valid, it is a root");
                     else
                     {
-                        const auto it = byId.find(pid);
-                        if (it == byId.end()) ctx.warnings.push_back(who + ": its parent " + pid.ToString() + " is not in the file, it is a root");
-                        else if (!scene.SetParent(e, it->second)) ctx.warnings.push_back(who + ": its parent would make a cycle, it is a root");
+                        const Entity parent = scene.FindByUuid(pid);
+                        if (!parent.IsValid()) ctx.warnings.push_back(who + ": its parent " + pid.ToString() + " is not in the file, it is a root");
+                        else if (!scene.SetParent(e, parent)) ctx.warnings.push_back(who + ": its parent would make a cycle, it is a root");
                     }
                 }
 
@@ -626,11 +654,79 @@ namespace DXEngine
             }
         }
 
+        Value MaterialValueToJson(const Material& material, ComponentSaveContext& ctx)
+        {
+            return MaterialToJson(material, ctx, ctx.who);
+        }
+
+        std::shared_ptr<Material> MaterialValueFromJson(const Value& value, ComponentLoadContext& ctx)
+        {
+            return MaterialFromJson(value, ctx, 0);
+        }
+
+        Value ComponentsToJson(Scene& scene, Entity entity, ComponentSaveContext& ctx)
+        {
+            ctx.who = Describe(entity.Has<NameComponent>() ? entity.Get<NameComponent>().name : "Entity", scene.GetUuid(entity).ToString());
+            Value o = Value::MakeObject();
+            WriteComponents(scene, entity, ctx, o);
+            return o;
+        }
+
+        std::vector<Entity> AddEntities(Scene& into, const std::vector<const Value*>& entries, ComponentLoadContext& ctx, const std::string& progress)
+        {
+            std::vector<Entity> created(entries.size());
+
+            // pass 1: every entity exists, so a parent listed after its child can still be found
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                const Value& j = *entries[i];
+                if (!j.IsObject()) { ctx.Warn("entity #" + std::to_string(i) + " is not an object, skipped"); continue; }
+                const std::string name = j["name"].IsString() ? j["name"].AsString() : "Entity";
+                Uuid id;
+                const bool hasId = Uuid::Parse(j["id"].AsString(), id) && !id.IsNull();
+                Entity e = hasId ? into.CreateEntityWithUuid(name, id) : Entity();
+                if (!e.IsValid())
+                {
+                    ctx.Warn(hasId ? "entity '" + name + "' repeats the id " + id.ToString() + ", it got a new one"
+                                   : "entity '" + name + "' has no valid id, it got a new one");
+                    e = into.CreateEntity(name);
+                }
+                created[i] = e;
+            }
+
+            // pass 2: parents, transforms, components
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                if (i % 64 == 0 && !progress.empty()) LoadProgress::Report(progress, i, entries.size());
+                if (created[i].IsValid()) ApplyEntity(into, created[i], *entries[i], ctx);
+            }
+
+            // the order of children where it is not the order of the entries (a copy of a prefab with things added among its parts)
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                const Value& order = (*entries[i])["children"];
+                for (size_t k = 0; k < order.Size(); ++k)
+                {
+                    Uuid id;
+                    if (!Uuid::Parse(order.At(k).AsString(), id)) continue;
+                    const Entity child = into.FindByUuid(id);
+                    if (child.IsValid() && into.GetParent(child) == created[i]) into.MoveSibling(child, Entity());
+                }
+            }
+            return created;
+        }
+
         SaveResult Save(Scene& scene, IAssetBridge& bridge, const SaveOptions& options)
         {
             SaveResult result;
             SaveContext ctx(bridge, result.warnings);
             ctx.snapshot = options.snapshot;
+            ctx.instead = options.instead;
+
+            // The prefabs the scene has copies of. A snapshot also says which text each file had: undoing "Update prefab" takes that back too.
+            std::set<std::string> prefabs;
+            for (const auto [id, copy] : scene.Registry().view<PrefabComponent>().each())
+                if (!copy.file.empty()) prefabs.insert(copy.file);
 
             // The roots in their order (the hierarchy's), each followed by its subtree. Loading creates entities in file order and
             // a new entity goes last, so a saved-then-loaded scene has the same order and saves the same text again.
@@ -641,11 +737,18 @@ namespace DXEngine
             const Value materials = MaterialTableToJson(ctx);
 
             Value doc = Value::MakeObject();
-            doc.Set("format", kFormat).Set("version", kVersion);
+            doc.Set("format", kFormat).Set("version", prefabs.empty() ? 2 : kVersion);
             if (materials.Size() > 0) doc.Set("materials", materials);
             doc.Set("entities", entities);
             const Value environment = EnvironmentToJson(scene.GetEnvironment());
             if (environment.Size() > 0) doc.Set("environment", environment);
+            if (options.snapshot)
+            {
+                Value texts = Value::MakeObject();
+                for (const std::string& file : prefabs)
+                    if (const std::string version = bridge.Prefabs().Version(file); !version.empty()) texts.Set(file, version);
+                if (texts.Size() > 0) doc.Set("prefabs", std::move(texts));
+            }
             result.text = doc.Dump(2);
             return result;
         }
@@ -667,45 +770,36 @@ namespace DXEngine
             LoadContext ctx(bridge, result.warnings);
             ctx.snapshot = options.snapshot;
 
+            // A file being opened: the prefabs are read again (they may have changed since). A snapshot: they are as they were then.
+            if (!options.snapshot) bridge.Prefabs().Forget();
+            else
+                for (const std::string& file : root["prefabs"].Keys())
+                    if (std::string why; !bridge.Prefabs().GoBack(file, root["prefabs"][file].AsString(), bridge, &why)) ctx.Warn(why);
+
             MaterialTableFromJson(root["materials"], ctx);
 
             Scene fresh;                                   // built on the side: a failure half way leaves the caller's scene alone
             const Value& entities = root["entities"];
-            std::vector<Entity> created(entities.Size());
-            std::unordered_map<Uuid, Entity> byId;
-
-            // pass 1: every entity exists, so a parent listed after its child can still be found
+            // the copies of prefabs become the entities they stand for
+            std::vector<const Value*> entries;
+            std::deque<Value> expanded;
             for (size_t i = 0; i < entities.Size(); ++i)
             {
                 const Value& j = entities.At(i);
-                if (!j.IsObject()) { result.warnings.push_back("entity #" + std::to_string(i) + " is not an object, skipped"); continue; }
-                const std::string name = j["name"].IsString() ? j["name"].AsString() : "Entity";
-                Uuid id;
-                const bool hasId = Uuid::Parse(j["id"].AsString(), id) && !id.IsNull();
-                Entity e = hasId ? fresh.CreateEntityWithUuid(name, id) : Entity();
-                if (!e.IsValid())
+                if (!j["prefab"].IsObject()) { entries.push_back(&j); continue; }
+                for (const PrefabNode& node : Prefabs::Expanded(j, bridge, result.warnings))
                 {
-                    result.warnings.push_back(hasId ? "entity '" + name + "' repeats the id " + id.ToString() + ", it got a new one"
-                                                    : "entity '" + name + "' has no valid id, it got a new one");
-                    e = fresh.CreateEntity(name);
+                    expanded.push_back(PrefabText::ToValue(node));
+                    entries.push_back(&expanded.back());
                 }
-                else byId.emplace(id, e);
-                created[i] = e;
             }
-
-            // pass 2: parents, transforms, components
-            for (size_t i = 0; i < entities.Size(); ++i)
-            {
-                if (i % 64 == 0) LoadProgress::Report(options.label, i, entities.Size());
-                if (created[i].IsValid())
-                    ApplyEntity(fresh, created[i], entities.At(i), byId, ctx);
-            }
+            const std::vector<Entity> created = AddEntities(fresh, entries, ctx, options.label);
 
             if (version < 2)
             {
                 std::vector<std::pair<Entity, const Value*>> terrains;
                 for (size_t i = 0; i < created.size(); ++i)
-                    if (created[i].IsValid() && created[i].Has<TerrainComponent>()) terrains.push_back({ created[i], &entities.At(i) });
+                    if (created[i].IsValid() && created[i].Has<TerrainComponent>()) terrains.push_back({ created[i], entries[i] });
                 ScatterFromFoliage::Convert(ctx, fresh, root["materials"], terrains);
             }
 

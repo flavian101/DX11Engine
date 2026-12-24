@@ -13,6 +13,7 @@
 // ============================================================================
 #include "scene/SceneSerializer.h"
 #include "serialization/Json.h"
+#include <entt/entt.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -30,6 +31,9 @@ namespace DXEngine
     class Material;
     class ModelAsset;
 
+    // For these entities and everything below them, the entries to write in place of what they are now.
+    struct EntriesInstead { std::unordered_map<entt::entity, std::vector<Json::Value>> of; };
+
     struct ComponentSaveContext
     {
         IAssetBridge& bridge;
@@ -44,6 +48,10 @@ namespace DXEngine
         std::unordered_set<const Material*> fromLayers;
         // The text is an undo step or the like (SceneSerializer::SaveOptions::snapshot): big data the program still has may be named only.
         bool snapshot = false;
+        // What is written has no material table (a prefab, a copy of one): materials are written where they are used.
+        bool materialsByValue = false;
+        // Entities written as something else than they are (Prefab.cpp, which puts copies back built from a changed file).
+        const EntriesInstead* instead = nullptr;
 
         ComponentSaveContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
 
@@ -69,6 +77,8 @@ namespace DXEngine
         std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
         // Asset files already read in this load (a rock file ...), by stored name: everything that names one shares what it made.
         std::unordered_map<std::string, std::shared_ptr<const void>> assets;
+        // Materials written by value (a prefab's), by their text: every copy of a prefab draws with the same ones.
+        std::unordered_map<std::string, std::shared_ptr<Material>> valueMaterials;
         // An undo step or the end of a play session is loading (SceneSerializer::LoadOptions::snapshot): an entity's own copy of a linked
         // asset is what it was, and the file is not read for it.
         bool snapshot = false;
@@ -180,7 +190,8 @@ namespace DXEngine
 
         // ---- material lists: one material choice per slot (a mesh's submeshes, a scattered model's materials). Null = the asset's own; a
         // material the bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the file's own) by its index
-        // in the file's material table ({ "material": i }, see SceneSerializer::MaterialTableToJson). Shared by every component and asset file.
+        // in the file's material table ({ "material": i }, see SceneSerializer::MaterialTableToJson), or its values where there is no table
+        // ({ "material": { ... } }). Shared by every component and asset file.
         Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list);
         // The other way. An entry that cannot be loaded is null and said so: 'fallback' names what is drawn instead ("the model's").
         std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback);

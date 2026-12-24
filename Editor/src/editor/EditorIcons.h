@@ -20,7 +20,8 @@ namespace DXEngine
         Info, Warning, Error, Check, Cloud,                   // status (Cloud: a remote source, e.g. Poly Haven)
         Ruler,                                                // the measuring tool
         Lock, Unlock, Filter,                                 // the hierarchy: locked / not, filter by type
-        Trigger                                               // an area that notices who walks in
+        Trigger,                                              // an area that notices who walks in
+        Prefab                                                // a copy of something kept in a file
     };
 
     namespace EditorIcons

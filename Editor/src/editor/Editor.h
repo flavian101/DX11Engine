@@ -20,6 +20,7 @@
 
 namespace DXEngine
 {
+    class PrefabLibrary;
     // ==================================================================
     // Editor: the main menu, the toolbar, the status bar, the dock space and the panels (Hierarchy, Inspector, Viewport,
     // Renderer), driven by one call.
@@ -145,6 +146,7 @@ namespace DXEngine
         // The device assets are created on. m_Ctx.device is only set once the first frame is drawn, but a scene file is opened
         // before that (OpenLastScene): falls back to the renderer's own device so that a model is imported then too.
         std::shared_ptr<RHI::IGraphicsDevice> Device() const;
+        void ApplyPrefabRequests();                      // what the panels asked of PrefabTools: before anything is drawn, as undo
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
         std::string GameExecutable() const;               // Game.exe: next to the editor, else where the build put it ("" = not found)
@@ -174,6 +176,7 @@ namespace DXEngine
         ConsolePanel   m_Console;
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)
         SceneBrowser   m_SceneBrowser;                      // the project's scenes: the Scenes window, the Save Scene and Open Scene dialogs
+        std::shared_ptr<PrefabLibrary> m_Prefabs;                // the prefab files read so far: one for every bridge MakeBridge makes
         UndoHistory    m_History;
         bool           m_ShaderWatchStarted = false;
         bool           m_HistoryStarted = false;     // false = the next UI frame starts a new history (first frame, after New / Open)

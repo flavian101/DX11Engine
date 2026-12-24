@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ViewportPanel.h"
+#include "assets/AssetNames.h"
 #include "AssetsPanel.h"
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
@@ -148,6 +149,11 @@ namespace DXEngine
                 size_t length = 0;
                 while (length < static_cast<size_t>(payload->DataSize) && text[length] != '\0') ++length;
                 ctx.droppedModelPath.assign(text, length);
+            }
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(PrefabTools::kPayload))
+            {
+                const char* text = static_cast<const char*>(payload->Data);
+                ctx.prefabs.Place(AssetNames::ToStoredPath(std::string(text, strnlen(text, static_cast<size_t>(payload->DataSize))), ctx.projectRoot));
             }
             ImGui::EndDragDropTarget();
         }

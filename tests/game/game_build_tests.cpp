@@ -428,6 +428,34 @@ static void TestSculptedGroundAndMissingFiles()
     CHECK(!fs::exists(p.output / "assets/textures/grass.jpg"));             // an entity's NAME is never a file
 }
 
+// A prefab goes along like the scene does: what it names too, and the prefabs inside it, one inside itself included.
+static void TestPrefabs()
+{
+    Project p;
+    const auto image = [&](const char* name) { WriteFile(p.root / name, "picture"); };
+    image("assets/textures/brass.png");
+    image("assets/textures/red.png");
+    const fs::path outside = p.temp / "elsewhere" / "wood.png";
+    WriteFile(outside, "picture");
+    WriteFile(p.root / "assets/prefabs/lamp.dxprefab", R"({ "format": "dxengine.prefab", "version": 1, "entities": [
+        { "id": "00000000000000a1", "name": "assets/textures/red.png", "meshRenderer": { "mesh": "primitive/cube?size=1", "materials": [ { "material": { "name": "m", "textures": { "Diffuse": "assets/textures/brass.png", "Normal": ")" + outside.generic_string() + R"(" } } } ] } } ] })");
+    WriteFile(p.root / "assets/prefabs/room.dxprefab", R"({ "format": "dxengine.prefab", "version": 1, "entities": [ { "id": "00000000000000b1", "name": "Room" },
+        { "id": "00000000000000b2", "name": "Lamp", "parent": "00000000000000b1", "prefab": { "file": "assets/prefabs/lamp.dxprefab" } },
+        { "id": "00000000000000b3", "name": "Room", "parent": "00000000000000b1", "prefab": { "file": "assets/prefabs/room.dxprefab" } } ] })");
+    WriteFile(p.root / "scenes/house.dxscene", R"({ "format": "dxengine.scene", "version": 3, "entities": [
+        { "id": "0000000000000001", "name": "Room", "prefab": { "file": "assets/prefabs/room.dxprefab", "changes": [ { "part": "0000000000000001", "set": { "meshRenderer/materials/0/material/textures/Diffuse": "assets/textures/red.png" } } ] } } ] })");
+    GameBuild::Options options;
+    options.output = p.output;
+    options.scene = p.root / "scenes/house.dxscene";
+    options.projectRoot = p.root;
+    const GameBuild::Result r = GameBuild::Build(options);
+    CHECK(r.ok && r.warnings.empty());
+    CHECK(fs::is_regular_file(p.output / "assets/prefabs/room.dxprefab") && fs::is_regular_file(p.output / "assets/textures/brass.png") && fs::is_regular_file(p.output / "assets/textures/red.png"));
+    const std::string lamp = ReadFile(p.output / "assets/prefabs/lamp.dxprefab");
+    CHECK(lamp.find("assets/textures/brass.png") != std::string::npos && lamp.find(outside.generic_string()) == std::string::npos && lamp.find("external/elsewhere-") != std::string::npos);
+    CHECK(Json::Parse(ReadFile(r.startScene)).value["entities"].At(0)["prefab"]["file"].AsString() == "assets/prefabs/room.dxprefab");
+}
+
 static void TestRefusals()
 {
     Project p;
@@ -523,6 +551,7 @@ int main(int argc, char** argv)
         { "cooked textures come along, found again",         TestCookedTexturesComeAlong },
         { "textures beside the model's folder (the horse)",   TestTexturesBesideTheModelsFolder },
         { "sculpted ground, missing files",                    TestSculptedGroundAndMissingFiles },
+        { "prefabs: what they name, prefabs inside them",      TestPrefabs },
         { "refusals: the project itself, no runtime, bad scene", TestRefusals },
         { "where files go",                                    TestDestinations },
     };

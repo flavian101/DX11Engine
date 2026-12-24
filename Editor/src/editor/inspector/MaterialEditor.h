@@ -32,6 +32,7 @@ namespace DXEngine
             FromModel,      // the asset's own: shared. The first edit makes an override
             Override,       // the owner's override of an asset's material
             Own,            // set on the owner itself: edited in place (shared with whatever else uses the same object)
+            Copy,           // the same in a copy of a prefab: a change is that copy's
         };
 
         // One material's block (a tree node titled with its name and a colour swatch). 'index' keeps blocks apart (ImGui ids); 'meshHasTangents'
@@ -47,9 +48,11 @@ namespace DXEngine
         };
         // A block per slot 0..count-1 (or per entry of 'overrides' when it has more). Slot i shows overrides[i] when set, else base(i). The
         // first edit of a base material puts an override of it into overrides[i] (the list grows as needed; entries before it stay null);
-        // Reset makes overrides[i] null again.
+        // Reset makes overrides[i] null again. 'own' (when given) is asked before a slot's own material is written to, for the one to write
+        // to instead: copies of a prefab share theirs (Prefabs::OwnMaterial). It may change 'overrides' itself.
+        using OwnOf = std::function<std::shared_ptr<Material>(const std::shared_ptr<Material>&)>;
         SlotsResult Slots(std::vector<std::shared_ptr<Material>>& overrides, size_t count,
                           const std::function<std::shared_ptr<Material>(size_t)>& base,
-                          const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase = 0);
+                          const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase = 0, const OwnOf& own = {});
     }
 }

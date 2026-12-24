@@ -71,6 +71,14 @@ namespace DXEngine
             Value&       Set(const std::string& key, Value v);                     // adds or replaces; makes this an object first if it is null. Returns *this: chain them
             const std::vector<std::string>& Keys() const;                          // in insertion order (empty for non-objects)
 
+            // Changing one value inside a document. Null when there is no such member / element.
+            Value*       Find(const std::string& key);
+            Value*       Element(size_t index);
+            bool         Erase(const std::string& key);                            // false when it was not there
+            // The same content: objects whatever the order of their keys, numbers when they are the same float (a value read back from a
+            // text is the same as the float it was written from).
+            bool         SameAs(const Value& other) const;
+
             // Text. indent = spaces per level; arrays of at most 16 scalars stay on one line.
             std::string Dump(int indent = 2) const;
 

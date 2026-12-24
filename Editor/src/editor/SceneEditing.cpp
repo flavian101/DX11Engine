@@ -5,6 +5,7 @@
 #include "assets/AssetNames.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
+#include "scene/prefab/Prefab.h"
 #include "game/Triggers.h"
 #include "physics/ColliderShapes.h"
 #include "physics/TriggerComponent.h"
@@ -80,6 +81,7 @@ namespace DXEngine
                 std::vector<std::pair<Entity, Entity>> pairs;
                 Entity copy = CloneSubtree(scene, entity, scene.GetParent(entity), CopyName(entity.Get<NameComponent>().name), pairs);
                 ScatterSurfaces::Copied(scene, pairs);
+                Prefabs::Detach(scene, copy);          // (a copy of one part of a prefab's copy is a thing of its own)
                 // right after the original among its siblings (it was made last)
                 const Entity next = scene.GetParent(entity).IsValid() ? scene.NextSibling(entity) : scene.NextRoot(entity);
                 if (next != copy) scene.MoveSibling(copy, next);

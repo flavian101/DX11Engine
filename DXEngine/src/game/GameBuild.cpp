@@ -102,8 +102,9 @@ namespace DXEngine
             }
 
             // keys whose text is never a file, whatever it looks like
-            bool NeverAFile(const std::string& key)
+            bool NeverAFile(const std::string& path)
             {
+                const std::string key = path.substr(path.rfind('/') + 1);      // (a change of a prefab's copy has a path: "scatter/items/0/name")
                 return key == "name" || key == "id" || key == "parent" || key == "format" || key == "biome" || key == "shading";
             }
 
@@ -251,7 +252,8 @@ namespace DXEngine
                     if (fs::is_regular_file(file, ec))
                     {
                         destination = Destination(file, m_Root);
-                        if (!Copy(file, destination)) destination.clear();
+                        if (ExtensionOf(file) == ".dxprefab") { if (!TakePrefab(stored, file, destination)) destination.clear(); }
+                        else if (!Copy(file, destination)) destination.clear();
                         else if (IsModelFile(file))
                         {
                             m_Models.push_back(file);
@@ -266,6 +268,17 @@ namespace DXEngine
                     if (destination.empty()) Warn("'" + stored + "' is named by the scene but was not found: the game will be without it");
                     m_Mapped[stored] = destination;
                     return destination;
+                }
+
+                // A prefab names files as a scene does (and other prefabs): it goes along with the names that point at the copies.
+                bool TakePrefab(const std::string& stored, const fs::path& file, const std::string& destination)
+                {
+                    m_Mapped[stored] = destination;                      // (known before what is in it is read: one inside itself ends here)
+                    std::string text;
+                    if (!ReadBytes(file, text)) { Warn("the prefab '" + stored + "' cannot be read"); return false; }
+                    const Json::ParseResult parsed = Json::Parse(text);
+                    if (!parsed.ok) { Warn("the prefab '" + stored + "' is not valid: " + parsed.error); return false; }
+                    return Write(destination, Rewrite(parsed.value, "").Dump() + "\n");
                 }
 
                 std::string RewriteText(const std::string& s)

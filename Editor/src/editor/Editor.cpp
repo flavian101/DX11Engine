@@ -15,6 +15,7 @@
 #include "PlatformDialogs.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
+#include "scene/prefab/PrefabLibrary.h"
 #include "assets/EngineRoot.h"
 #include "assets/Project.h"
 #include "ProjectStartup.h"
@@ -123,7 +124,10 @@ namespace DXEngine
 
     std::unique_ptr<IAssetBridge> Editor::MakeBridge()
     {
-        return std::make_unique<EngineAssetBridge>(Device(), m_Ctx.models, m_Assets.Importer(), m_Assets.MutableLog(), ProjectRoot());
+        auto bridge = std::make_unique<EngineAssetBridge>(Device(), m_Ctx.models, m_Assets.Importer(), m_Assets.MutableLog(), ProjectRoot());
+        if (!m_Prefabs) m_Prefabs = std::make_shared<PrefabLibrary>();
+        bridge->SharePrefabs(m_Prefabs);
+        return bridge;
     }
 
     std::string Editor::ProjectRoot() const
@@ -381,6 +385,28 @@ namespace DXEngine
         }
         if (!r.ok) Notify(std::string(undo ? "Undo" : "Redo") + " failed: " + r.error);
         m_Ctx.editsPending = false;
+    }
+
+    void Editor::ApplyPrefabRequests()
+    {
+        if (!m_Ctx.scene || !m_Ctx.prefabs.IsPending()) return;
+        if (IsPlaying())                                    // the game holds the entities these would make anew, and Stop would take it all back
+        {
+            m_Ctx.prefabs.Drop();
+            Notify("Stop the game first: prefabs are changed while editing");
+            return;
+        }
+        CommitEdits();                                      // an edit still pending is a step of its own
+        std::vector<Entity> keep;                           // (as ApplyHistory)
+        keep.push_back(m_StressTest);
+        for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
+        const PrefabTools::Outcome r = m_Ctx.prefabs.Apply(m_Ctx, keep);
+        m_StressTest = r.kept.front();
+        for (size_t i = 1; i < r.kept.size(); ++i) m_Hierarchy.Model().SetExpanded(r.kept[i], true);
+        for (const std::string& w : r.warnings) LogLine("prefab: " + w, true);
+        if (!r.message.empty()) { LogLine("prefab: " + r.message, !r.ok); Notify(r.message); }
+        CommitEdits();
+        if (r.newFile) m_Assets.Rescan();                   // it shows in the Content Browser
     }
 
     void Editor::SelectAll()
@@ -724,6 +750,7 @@ namespace DXEngine
 
         if (!m_HistoryStarted) { DX_CPU_SCOPE("Start history"); StartHistory(); }              // first frame, or the scene was replaced by New / Open
         { DX_CPU_SCOPE("Undo requests"); ApplyHistoryRequests(); }                             // before anything is drawn: undo replaces the scene's contents
+        { DX_CPU_SCOPE("Prefab requests"); ApplyPrefabRequests(); }
 
         // The order matters: the bars first (each one shrinks the area left), then the dock space inside what is left.
         { DX_CPU_SCOPE("Main menu"); DrawMainMenu(); }
@@ -762,6 +789,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Scene file"); m_SceneFile->OnImGui(m_Ctx); }                       // the "unsaved changes" question, while one is pending
         { DX_CPU_SCOPE("Scene dialogs"); m_SceneBrowser.DrawDialogs(); }                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
+        m_Ctx.prefabs.DrawDialog(m_Ctx);
         { DX_CPU_SCOPE("Hierarchy"); m_Hierarchy.OnImGui(m_Ctx, &m_ShowHierarchy); }
         { DX_CPU_SCOPE("Inspector"); m_Inspector.OnImGui(m_Ctx, &m_ShowInspector); }
         { DX_CPU_SCOPE("Viewport (gizmos, picking, camera preview)"); m_Viewport.OnImGui(m_Ctx, &m_ShowViewport); }
@@ -927,6 +955,7 @@ namespace DXEngine
                 SceneEditing::UnlinkEntities(*scene, m_Ctx.selection.All());
                 m_Ctx.MarkEdited();
             }
+            if (hasSelection && scene) m_Ctx.prefabs.DrawMenuItems(m_Ctx, m_Ctx.selection.All());
             if (ImGui::MenuItem("Delete", "Del", false, hasSelection && scene))
             {
                 if (!m_Ctx.hand.Delete(m_Ctx)) SceneEditing::DestroyEntities(*scene, m_Ctx.selection.All(), m_Ctx.device);

@@ -200,6 +200,8 @@ namespace DXEngine
             }
         }
 
+        ctx.prefabs.DrawStrip(ctx, e);                      // a copy of a prefab: which one, and what it has of its own
+
         // a linked copy (Shift+D): one object in several places; how many, and the way out
         if (ctx.scene && e.Has<LinkComponent>())
         {

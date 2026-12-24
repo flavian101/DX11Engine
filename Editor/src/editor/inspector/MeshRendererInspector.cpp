@@ -5,6 +5,7 @@
 #include "editor/PropertyGrid.h"
 #include "editor/SceneEditing.h"
 #include "assets/model/ModelAsset.h"
+#include "scene/prefab/Prefab.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
@@ -133,7 +134,8 @@ namespace DXEngine
                 // back after a reload and an undo.
                 // (entries the renderer holds beyond the mesh's submeshes are shown too, as they always were)
                 const MaterialEditor::SlotsResult slots = MaterialEditor::Slots(mr.materials, submeshes,
-                    [&mr, submeshes](size_t si) { return si < submeshes ? mr.mesh->GetMaterial(si) : nullptr; }, ctx.device, meshHasTangents);
+                    [&mr, submeshes](size_t si) { return si < submeshes ? mr.mesh->GetMaterial(si) : nullptr; }, ctx.device, meshHasTangents, 0,
+                    ctx.scene && Prefabs::CopyOf(*ctx.scene, e).IsValid() ? MaterialEditor::OwnOf([&](const std::shared_ptr<Material>& m) { return Prefabs::OwnMaterial(*ctx.scene, e, m); }) : MaterialEditor::OwnOf());
                 edited |= slots.changed;
                 if (slots.shown == 0 && std::max(submeshes, mr.materials.size()) > 0)        // a header with nothing under it looks like a bug: say what is going on
                     PropertyGrid::Note("This mesh has no material of its own, and none is set on this object.");

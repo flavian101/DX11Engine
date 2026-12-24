@@ -97,6 +97,53 @@ namespace DXEngine
             return *this;
         }
 
+        Value* Value::Find(const std::string& key)
+        {
+            if (IsObject() && m_Members)
+                for (size_t i = 0; i < m_Members->keys.size(); ++i)
+                    if (m_Members->keys[i] == key) return &m_Members->items[i];
+            return nullptr;
+        }
+
+        Value* Value::Element(size_t index)
+        {
+            return IsArray() && m_Members && index < m_Members->items.size() ? &m_Members->items[index] : nullptr;
+        }
+
+        bool Value::Erase(const std::string& key)
+        {
+            if (!IsObject() || !m_Members) return false;
+            for (size_t i = 0; i < m_Members->keys.size(); ++i)
+                if (m_Members->keys[i] == key)
+                {
+                    m_Members->keys.erase(m_Members->keys.begin() + static_cast<ptrdiff_t>(i));
+                    m_Members->items.erase(m_Members->items.begin() + static_cast<ptrdiff_t>(i));
+                    return true;
+                }
+            return false;
+        }
+
+        bool Value::SameAs(const Value& other) const
+        {
+            if (m_Type != other.m_Type) return false;
+            switch (m_Type)
+            {
+            case Type::Null:   return true;
+            case Type::Bool:   return m_Bool == other.m_Bool;
+            case Type::Number: return m_Number == other.m_Number || static_cast<float>(m_Number) == static_cast<float>(other.m_Number);
+            case Type::String: return AsString() == other.AsString();
+            case Type::Array:
+                if (Size() != other.Size()) return false;
+                for (size_t i = 0; i < Size(); ++i) if (!At(i).SameAs(other.At(i))) return false;
+                return true;
+            case Type::Object:
+                if (Size() != other.Size()) return false;
+                for (const std::string& key : Keys()) if (!other.Has(key) || !(*this)[key].SameAs(other[key])) return false;
+                return true;
+            }
+            return false;
+        }
+
         // ------------------------------------------------------------------ writing
         struct Writer
         {

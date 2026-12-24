@@ -59,6 +59,7 @@ namespace DXEngine
         std::shared_ptr<ModelAsset> ResolveModel(const std::string& name) override;
         TerrainBuild BuildTerrain(const TerrainSettings& settings) override;
         bool ReadProjectFile(const std::string& name, std::string& bytes) override;     // under the root, as a texture is found
+        bool WriteProjectFile(const std::string& name, const std::string& bytes, std::string* error) override;
         bool SaveTerrainData(const TerrainSettings& settings, std::string* error) override;
         std::shared_ptr<RHI::IGraphicsDevice> Device() override { return m_Device; }
 

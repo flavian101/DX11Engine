@@ -17,8 +17,9 @@ namespace DXEngine::SceneJson
             if (!m) { materials.Push(Value()); continue; }
             const std::string ref = ctx.bridge.NameMaterial(*m);
             Value entry = Value::MakeObject();
-            if (!ref.empty()) entry.Set("ref", ref);
-            else              entry.Set("material", ctx.InlineMaterial(m));
+            if (!ref.empty())             entry.Set("ref", ref);
+            else if (ctx.materialsByValue) entry.Set("material", SceneSerializer::MaterialValueToJson(*m, ctx));
+            else                           entry.Set("material", ctx.InlineMaterial(m));
             materials.Push(entry);
         }
         return materials;
@@ -37,6 +38,12 @@ namespace DXEngine::SceneJson
                 const std::string ref = entry["ref"].AsString();
                 m = ctx.ResolveMaterial(ref);
                 if (!m) ctx.Warn(ctx.who + ": the material '" + ref + "' could not be loaded, " + fallback + " own is used");
+            }
+            else if (entry.IsObject() && entry["material"].IsObject())
+            {
+                const std::string text = entry["material"].Dump(0);
+                const auto known = ctx.valueMaterials.find(text);
+                m = known != ctx.valueMaterials.end() ? known->second : ctx.valueMaterials.emplace(text, SceneSerializer::MaterialValueFromJson(entry["material"], ctx)).first->second;
             }
             else if (entry.IsObject() && entry.Has("material"))
             {

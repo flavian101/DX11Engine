@@ -15,6 +15,20 @@ namespace DXEngine
         }
     }
 
+    Uuid Uuid::Combine(Uuid a, Uuid b)
+    {
+        // splitmix64's mixer over both, in order: (a, b) and (b, a) differ. (Saved scenes rely on it: never change this.)
+        const auto mix = [](uint64_t x)
+        {
+            x += 0x9e3779b97f4a7c15ull;
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+            return x ^ (x >> 31);
+        };
+        const uint64_t v = mix(mix(a.value) ^ b.value);
+        return Uuid{ v ? v : 1 };
+    }
+
     std::string Uuid::ToString() const
     {
         static const char* digits = "0123456789abcdef";

@@ -342,6 +342,21 @@ namespace DXEngine
                 if (icon == Icon::Lock) l->AddLine(sp(0.19f, -0.10f), sp(0.19f, -0.02f), col, th * 1.2f);
                 break;
             }
+            case Icon::Prefab:       // a filled cube: the mesh's, solid
+            {
+                const float r = 0.42f;
+                ImVec2 hex[6];
+                for (int i = 0; i < 6; ++i)
+                {
+                    const float a = kPi / 6.0f + 2.0f * kPi * static_cast<float>(i) / 6.0f;
+                    hex[i] = sp(std::cos(a) * r, std::sin(a) * r);
+                }
+                const ImU32 soft = (col & 0x00FFFFFFu) | (((col >> 24) * 90u / 255u) << 24);
+                l->AddConvexPolyFilled(hex, 6, soft);
+                l->AddPolyline(hex, 6, col, ImDrawFlags_Closed, th);
+                for (const int i : { 1, 3, 5 }) l->AddLine(sp(0, 0), hex[i], col, th);
+                break;
+            }
             case Icon::Trigger:      // the corners of an area, somebody in it
                 for (const float x : { -1.0f, 1.0f })
                     for (const float y : { -1.0f, 1.0f })

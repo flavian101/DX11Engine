@@ -221,6 +221,31 @@ namespace DXEngine
         return true;
     }
 
+    bool EngineAssetBridge::WriteProjectFile(const std::string& name, const std::string& bytes, std::string* error)
+    {
+        if (name.empty()) { if (error) *error = "no file name"; return false; }
+        namespace fs = std::filesystem;
+        const std::string path = AssetNames::FromStoredPath(name, m_Root);          // (UTF-8, as every stored name)
+        const fs::path target(std::u8string(path.begin(), path.end()));
+        fs::path temporary = target;
+        temporary += ".tmp";
+        std::error_code ec;
+        if (target.has_parent_path()) fs::create_directories(target.parent_path(), ec);
+        bool written = false;
+        {
+            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            out.flush();
+            written = static_cast<bool>(out);
+        }
+        if (written) fs::rename(temporary, target, ec);                             // replaces an existing file
+        if (written && !ec) return true;
+        std::error_code ignore;
+        fs::remove(temporary, ignore);
+        if (error) *error = "'" + name + "' could not be written" + (ec ? ": " + ec.message() : std::string());
+        return false;
+    }
+
     TerrainBuild EngineAssetBridge::BuildTerrain(const TerrainSettings& settings)
     {
         // a heightmap is a file of the project, found the way a texture is (the stored path is relative to the root)

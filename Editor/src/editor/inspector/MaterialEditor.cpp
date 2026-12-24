@@ -260,6 +260,9 @@ namespace DXEngine::MaterialEditor
             PropertyGrid::Note("Changed for this object only.");
             if (ImGui::Button("Reset to the model's material")) resetRequested = true;
             break;
+        case MaterialOrigin::Copy:
+            PropertyGrid::Note("The prefab's. A change is this copy's only, until Update prefab.");
+            break;
         case MaterialOrigin::Own:
             PropertyGrid::Note("Shared: this changes every object that uses it.");
             break;
@@ -269,7 +272,7 @@ namespace DXEngine::MaterialEditor
 
     SlotsResult Slots(std::vector<std::shared_ptr<Material>>& overrides, size_t count,
                       const std::function<std::shared_ptr<Material>(size_t)>& base,
-                      const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase)
+                      const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase, const OwnOf& own)
     {
         SlotsResult result;
         const size_t rows = std::max(count, overrides.size());
@@ -279,7 +282,7 @@ namespace DXEngine::MaterialEditor
             const std::shared_ptr<Material> shown = hasEntry ? overrides[i] : (i < count ? base(i) : nullptr);   // (a copy: alive through the frame)
             if (!shown) continue;
             ++result.shown;
-            const Origin origin = !hasEntry ? Origin::FromModel : shown->IsOverride() ? Origin::Override : Origin::Own;
+            const Origin origin = !hasEntry ? Origin::FromModel : shown->IsOverride() ? Origin::Override : own ? Origin::Copy : Origin::Own;
 
             const Edit edit = [&, i]() -> Material&
             {
@@ -287,6 +290,7 @@ namespace DXEngine::MaterialEditor
                 if (overrides.size() <= i) overrides.resize(i + 1);        // entries before it stay "the asset's own" (null)
                 std::shared_ptr<Material>& slot = overrides[i];
                 if (!slot) slot = MaterialFactory::CreateOverride(base(i));
+                else if (own) slot = own(std::shared_ptr<Material>(slot));
                 return *slot;
             };
 

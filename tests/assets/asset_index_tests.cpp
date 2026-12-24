@@ -38,7 +38,7 @@ static void Classification()
     CHECK(ClassifyFile("studio.hdr") == AssetKind::Skybox);                      // Radiance: a sky
     CHECK(ClassifyFile("lion_rough_2k.exr") == AssetKind::Texture);              // an EXR is a texture ...
     CHECK(ClassifyFile("kloppenheim_hdri_4k.exr") == AssetKind::Skybox);         // ... unless its name says sky
-    CHECK(ClassifyFile("demo.dxscene") == AssetKind::Scene);
+    CHECK(ClassifyFile("demo.dxscene") == AssetKind::Scene && ClassifyFile("Lamp.dxprefab") == AssetKind::Prefab);
     CHECK(ClassifyFile("forward.hlsl") == AssetKind::Shader && ClassifyFile("common.hlsli") == AssetKind::Shader);
     CHECK(ClassifyFile("license.txt") == AssetKind::Other && ClassifyFile("scene.bin") == AssetKind::Other && ClassifyFile("noext") == AssetKind::Other);
     CHECK(std::string(AssetKindName(AssetKind::Skybox)) == "Skybox" && std::string(AssetKindPlural(AssetKind::Texture)) == "Textures");

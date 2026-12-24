@@ -114,7 +114,7 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 
 ---
 
-### Scene files (`SceneSerializer`, format version 1)
+### Scene files (`SceneSerializer`, format version 2; 3 when the scene holds prefabs)
 
 A scene is saved as JSON text (`Json.h`: dependency-free, keys keep their order, floats are written with the shortest text that
 reads back as the same float). The file holds the entities and what is attached to them; it holds NAMES of assets, never the
@@ -177,6 +177,12 @@ assets.
   defaults is written, so a scene that never touched it saves exactly what it did before; a file without the key loads the defaults
   (loading replaces the whole picture); numbers are clamped on load. An image path is relative to the project root when inside it.
 * **Particle emitter** (`ParticleSerialization`): the settings and `playing` / `timeScale`; never the running simulation (a loaded effect starts again from its seed). Needed for undo and for Play / Stop, which both go through the scene file. Bad values are repaired and reported as warnings; numbers are clamped like the Inspector's ranges.
+* **A copy of a prefab** (`scene/prefab/`) is one entry: the file it follows and what is different here.
+  `"prefab": {"file": "assets/prefabs/table.dxprefab", "changes": [{"part": "<id in the file>", "set": {"light/intensity": 5}, "unset": ["light/range"]}],
+  "removed": ["<id in the file>"]}`. Everything not listed follows the file; the root's name, position and rotation are always its own. A part's
+  entity id is made from the root's id and the part's (`Uuid::Combine`), so it is not written and is the same in every session. A `.dxprefab`
+  is the same kind of text (`"format": "dxengine.prefab"`, its root first). A file that is missing leaves the copy's place and its changes in
+  the scene, so nothing is lost when it is saved again. Undo and Play write every entity in full instead, with where it came from under `"instance"`.
 * **Not saved:** world matrices and bone matrices (derived: run `TransformSystem` / `AnimationSystem` after loading), the animator's
   controller (a cache), the selection.
 * **Loading** is all or nothing for the FILE (malformed text, another format, a version newer than the build: nothing changes, and the
@@ -277,7 +283,7 @@ Status: **Fixed** = fixed by the cleanup patch series, **Open** = still there. I
 |---|---|---|
 | D1 | The editor (~38 files and the ImGui layer) lived in the engine library and `DXEngine.h` included editor headers, so a game build would have linked ImGui, ImGuizmo and `comdlg32`. | Fixed. `DXEngineEditor` holds `Editor/src/editor/` (the ImGui layer moved there: `editor/ImGuiLayer.h`, reached through `ImGuiLayer::Get()`); `Application` has neutral hooks (`OnUIFrameBegin/End`, `OnApplicationEvent`) and `EditorApp` fills them in. `Game.exe` has 0 ImGui symbols, `Editor.exe` 933 |
 | D2 | `tests/CMakeLists.txt` listed engine sources by hand, repeated per test target, so any file move touched many targets. | Fixed (every test links `DXEngineCore`; no engine source is listed in the tests file). Link-checked with a MinGW cross build, not yet built with MSVC |
-| D3 | Components hold `shared_ptr<Mesh>` / `shared_ptr<Material>` and entities had no stable id: a scene could not be saved or loaded, and a prefab could not refer to an asset. | Fixed for scenes: entities have a `Uuid`; `SceneSerializer` + `EngineAssetBridge` save and load scenes (see "Scene files"). Components still hold `shared_ptr`s: the file format does not need handles, so that part of the plan is dropped until something needs it (a prefab or a script referring to an asset) |
+| D3 | Components hold `shared_ptr<Mesh>` / `shared_ptr<Material>` and entities had no stable id: a scene could not be saved or loaded, and a prefab could not refer to an asset. | Fixed for scenes: entities have a `Uuid`; `SceneSerializer` + `EngineAssetBridge` save and load scenes (see "Scene files"). Components still hold `shared_ptr`s: the file format does not need handles, so that part of the plan is dropped until something needs it (a script referring to an asset). Prefabs name their assets as scenes do ("Prefabs" below) |
 | D4 | The camera is not a component; its weighted behaviour-blending stack is more than a fly camera needs. | Open (P5) |
 | D5 | Play mode only hides the panels: there is no scene snapshot and restore, and no game layer separate from the editor. | Fixed in code and tests (P3c): `SceneSnapshot` (Play writes the scene into memory, Stop loads it back), `GameRuntime` / `IGameSystem` (gameplay that runs only while playing, on the live scene), `PlayMode`, `Editor::Play / Stop / Update`. The `Game` app runs the same `GameRuntime` from its first frame. **Still to check on a GPU** (see section 5) |
 | D6 | The editor scene is built in C++ (`EditorLayer`) with asset paths relative to the working directory. | Fixed (P3): the starting scene is the file last opened or saved (`last_scene` in `editor_prefs.ini`, stored relative to the root; `Editor::OpenLastScene`, `SceneFileController::OpenFile`). The C++ scene is only what there is before a first file exists, or when the file is gone or unreadable (the Assets log says which), and what File > New gives: `SceneEditing::CreateDefaultScene`, the procedural sky with a sun and moon and a grass terrain |
@@ -1003,7 +1009,25 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     * The group id is saved ("link"). A material override shared by the group is written once, so it is still shared after loading.
     * A terrain, its foliage, water and the sky cannot be linked.
     * *Limit:* the other copies follow when the edit ends, not during a drag, and only edits to what is selected reach the group.
-  * Tests: `linked_copies_tests`, `editor_ui_tests` "Shift+D linked copy, the Inspector's link row",
+  * *Prefabs* (`Prefabs`, `PrefabText`, `PrefabLibrary`, `PrefabComponent`; `PrefabTools` in the editor): something built once and placed
+    many times, in any scene of the project. The model is Unity's.
+    * **Make prefab...** (Edit and Hierarchy menus) writes an object and everything below it to `assets/prefabs/<name>.dxprefab` and makes
+      the object its first copy. Double click the file in the Content Browser, or drag it onto the viewport, for another.
+    * A copy can be changed like any object: what is changed there stays its own, the rest follows the file. The Inspector's Prefab row lists
+      the changes. **Update prefab** gives them to the file, and with it to every copy; **Revert** drops them all, or one of them.
+      **Unpack** makes the copy an ordinary object.
+    * Copies in other scenes follow when those are opened. Prefabs can be inside prefabs; one inside itself is refused.
+    * Undo of an update also puts the file's earlier text back, unless another program changed the file in between.
+      An update is refused when the file is not the one that was read, and while the game plays.
+    * A prefab or a linked copy? Linked copies share everything, at once, in one scene. A prefab is a file, for every scene, and a copy
+      may differ.
+    * Build Game takes the prefab files along with what they name.
+    * Measured (`prefab_tests`, Release, 1000 copies of 5 entities): saved in 94 ms (230 KB), opened in 82 ms, an undo step in 68 ms.
+    * *Limit:* a terrain, water and the sky cannot be in a prefab. A prefab is changed through a copy of it in a scene, not in a view of its
+      own. Its tile in the Content Browser is an icon, not a picture. A running game has no component that places prefabs yet
+      (`Prefabs::Place` works there, from C++).
+  * Tests: `prefab_tests`, `game_build_tests` (prefabs), `editor_ui_tests` "prefabs: made, placed, updated, undone from the panels",
+    `linked_copies_tests`, `editor_ui_tests` "Shift+D linked copy, the Inspector's link row",
     `placement_tests`, `picking_tests` "a hit's point and normal", `editor_ui_tests` "drop to ground and moving on surfaces",
     `model_import_settings_tests` (settings, the file, Z-up, bounds, texture cap), `model_loader_tests` (Z-up and capped textures
     on a real file), `asset_tests` "a reimport reaches the copies", `asset_index_tests` (the `.import` file is not an asset),

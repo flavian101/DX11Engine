@@ -4,6 +4,7 @@
 #include "EditorSelection.h"
 #include "ColliderHandles.h"
 #include "MeasureTool.h"
+#include "PrefabTools.h"
 #include "ScatterHand.h"
 #include "GizmoTypes.h"
 #include "camera/Camera.h"
@@ -45,6 +46,7 @@ namespace DXEngine
         EditorSelection selection;
         GizmoSettings   gizmoSettings;
         ScatterHand     hand;                // the one scattered thing that is chosen (a stone of a Scatter), when one is
+        PrefabTools     prefabs;             // making, placing and updating prefabs (asked for by the panels, done by the editor)
         MeasureTool     measure;             // the measuring tool (toolbar ruler, M): while on, it takes the left button in the viewport
         bool            metreGrid = false;   // the metre grid over the viewport (toolbar grid button, G)
         bool            showBounds = false;  // the selection's bounding boxes as well as its outline (Show menu)

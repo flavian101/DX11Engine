@@ -24,6 +24,7 @@
 #include <entt/entt.hpp>
 #include <functional>
 #include "Uuid.h"
+#include "scene/prefab/PrefabComponent.h"
 #include <memory>
 #include <string>
 #include <vector>

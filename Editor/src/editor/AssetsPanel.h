@@ -112,7 +112,7 @@ namespace DXEngine
 
     private:
         struct Request { std::string path; bool addToScene = false; bool reload = false; bool previewOnly = false; int framesWaited = 0; };
-        enum class Chip { All, Models, Textures, Skyboxes, Scenes, Other };
+        enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Other };
         struct GridItem { const Assets::FolderNode* folder = nullptr; size_t asset = 0; };      // folder != null: a folder tile
 
         // work

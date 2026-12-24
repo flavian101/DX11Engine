@@ -16,6 +16,7 @@ namespace DXEngine::BrowserUi
         case AssetKind::Texture: return c.kindTexture;
         case AssetKind::Skybox:  return c.kindSky;
         case AssetKind::Scene:   return c.kindScene;
+        case AssetKind::Prefab:  return c.accent;
         case AssetKind::Shader:  return c.kindShader;
         case AssetKind::Other:   return c.kindEmpty;
         }
@@ -30,6 +31,7 @@ namespace DXEngine::BrowserUi
         case AssetKind::Texture: return Icon::Image;
         case AssetKind::Skybox:  return Icon::Sky;
         case AssetKind::Scene:   return Icon::SceneFile;
+        case AssetKind::Prefab:  return Icon::Prefab;
         case AssetKind::Shader:  return Icon::Code;
         case AssetKind::Other:   return Icon::File;
         }
