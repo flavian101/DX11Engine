@@ -157,6 +157,18 @@ namespace DXEngine
 		const size_t index = layout.IsTerrainPatch() ? (cutout ? kTerrainPatchHoleCaster : kTerrainPatchCaster)
 		                                             : ShadowCasterVariant(skinned, cutout != nullptr, hasUV, cutout ? cutout->GetTextureMask() : 0);
 
+		return ShadowCasterProgram(index);
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::GetMotionShader(const VertexLayout& layout, const Material* cutout)
+	{
+		if (layout.IsTerrainPatch()) return nullptr;            // the ground does not move
+		return ShadowCasterProgram(kFirstMotionProgram + ShadowCasterVariant(layout.HasAttribute(RHI::VertexAttributeType::BlendWeights), cutout != nullptr,
+		                                                                     layout.HasAttribute(RHI::VertexAttributeType::TexCoord0), cutout ? cutout->GetTextureMask() : 0));
+	}
+
+	std::shared_ptr<ShaderProgram> ShaderCache::ShadowCasterProgram(size_t index)
+	{
 		std::lock_guard<std::mutex> lock(m_CacheMutex);
 		if (m_ShadowCasterPrograms[index])
 			return m_ShadowCasterPrograms[index];
@@ -192,11 +204,14 @@ namespace DXEngine
 		}
 
 		// the variant number says everything (ShadowCasterVariant): solid 0 / 1, cut-out 2 + skinned + 2 * pictures
+		const bool motion = index >= kFirstMotionProgram;
+		if (motion) index -= kFirstMotionProgram;
 		const bool cutout  = index >= 2;
 		const bool skinned = cutout ? ((index - 2) & 1) != 0 : index == 1;
 		const uint32_t pictures = cutout ? static_cast<uint32_t>((index - 2) >> 1) : 0;
 
 		std::string defines;
+		if (motion) defines += "#define MOTION_VECTORS 1\n";
 		if (skinned) defines += "#define HAS_SKINNING_ATTRIBUTES 1\n";
 		if (cutout)
 		{
@@ -218,17 +233,17 @@ namespace DXEngine
 		try
 		{
 			vs = CompileShaderFromFile(vsPath, RHI::ShaderStage::Vertex, defines, dependencies);
-			if (cutout)
-				ps = CompileShaderFromFile(psPath, RHI::ShaderStage::Pixel, defines, dependencies);     // only a cut-out has one
+			if (cutout || motion)
+				ps = CompileShaderFromFile(psPath, RHI::ShaderStage::Pixel, defines, dependencies);     // only a cut-out has one, or what writes the motion
 		}
 		catch (const std::exception& e)
 		{
 			LogError("Shadow caster shader failed to compile: " + std::string(e.what()));
 		}
-		if (!vs || (cutout && !ps))
+		if (!vs || ((cutout || motion) && !ps))
 			return nullptr;
 
-		auto program = ShaderProgram::CreateDepthOnly(vs, ps);
+		auto program = motion ? std::make_shared<ShaderProgram>(vs, ps) : ShaderProgram::CreateDepthOnly(vs, ps);
 		if (!program || !program->IsValid())
 			return nullptr;
 		if (dependencies) WatchFiles(*dependencies);
@@ -738,7 +753,7 @@ namespace DXEngine
 			for (size_t i = 0; i < kShadowCasterPrograms; ++i)
 				if (m_ShadowCasterPrograms[i] && dependsOn(m_ShadowCasterDependencies[i]))
 				{
-					if (i >= kTerrainPatchCaster)
+					if (i == kTerrainPatchCaster || i == kTerrainPatchHoleCaster)
 					{
 						rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "TerrainPatch.vs.hlsl"));
 						if (i == kTerrainPatchHoleCaster) rebuilding.insert(NormalizePath(m_Config.shaderDirectory + "ShadowCaster.ps.hlsl"));

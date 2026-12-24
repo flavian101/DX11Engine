@@ -3,6 +3,7 @@
 // back buffer, or the texture an editor panel shows). See tonemap.hlsli for the curves.
 //
 // The order, and why:
+//   0. sharpening     what the temporal anti-aliasing softened, taken back (0 without it)
 //   1. bloom          scene light, before exposure: the glow is light like any other
 //   2. exposure       2^EV
 //   3. white balance and colour filter, contrast, saturation, vignette: on linear HDR light, before the curve, so the curve still
@@ -40,7 +41,7 @@ cbuffer ToneMapData : register(b6)
     float  bloomAdditive;
     float  aspect;
     float  dither;
-    float  tonePadding;
+    float  sharpness;          // 0 = none, 1 = the most
 };
 
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
@@ -52,6 +53,31 @@ float Hash(float2 p, float seed)
     p = frac(p * float2(0.1031, 0.1030) + seed * 0.0137);
     p += dot(p, p.yx + 33.33);
     return frac((p.x + p.y) * p.x);
+}
+
+// Sharpens as AMD's RCAS (FidelityFX Super Resolution 1) does: the four neighbours are taken away from the pixel, as strongly as they can be
+// without any channel leaving the range of the five. Worked out in exposed light rolled off to 0..1, or a lamp would get a black rim.
+float3 Sharpened(int2 pixel, float3 hdr, int2 last)
+{
+    float3 around[4] = { sceneColor.Load(int3(clamp(pixel + int2(0, -1), 0, last), 0)).rgb, sceneColor.Load(int3(clamp(pixel + int2(-1, 0), 0, last), 0)).rgb,
+                         sceneColor.Load(int3(clamp(pixel + int2(1, 0), 0, last), 0)).rgb,  sceneColor.Load(int3(clamp(pixel + int2(0, 1), 0, last), 0)).rgb };
+    float3 e = hdr * exposureScale;
+    e /= 1.0 + max(e.r, max(e.g, e.b));
+    float3 low = 1.0, high = 0.0, sum = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float3 c = max(around[i], 0.0) * exposureScale;
+        c /= 1.0 + max(c.r, max(c.g, c.b));
+        low = min(low, c);
+        high = max(high, c);
+        sum += c;
+    }
+    const float3 toLow = min(low, e) / max(4.0 * high, 1e-5);
+    const float3 toHigh = (1.0 - max(high, e)) / min(4.0 * low - 4.0, -1e-5);
+    const float3 most = max(-toLow, toHigh);
+    const float lobe = max(-0.1875, min(max(most.r, max(most.g, most.b)), 0.0)) * sharpness;
+    e = saturate((lobe * sum + e) / (4.0 * lobe + 1.0));
+    return e / max(1.0 - max(e.r, max(e.g, e.b)), 1.0 / 60000.0) / exposureScale;
 }
 
 float4 main(float4 position : SV_POSITION) : SV_Target
@@ -66,6 +92,9 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     if (any(isnan(hdr)) || any(isinf(hdr)))
         hdr = float3(0.0, 0.0, 0.0);
     hdr = clamp(hdr, 0.0, 60000.0);                                  // the top of a half float is 65504
+
+    if (sharpness > 0.0)
+        hdr = Sharpened(int2(position.xy), hdr, int2(width, height) - 1);
 
     // 1. bloom. Without a threshold it is a MIX: the part of the light that a lens scatters leaves its pixel and lands around it, so the
     //    picture as a whole is no brighter. With one, the glow of what is brighter than it is added on top.

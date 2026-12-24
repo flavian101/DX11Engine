@@ -45,11 +45,16 @@ namespace DXEngine
         // BeginPrepass binds what those vertex shaders read (b0 with the CAMERA's matrices, b1 bones): no material, no light.
         // DrawPrepass returns true when the item was drawn; the pass then marks it, and only then does the colour pass
         // rely on the depth buffer for that item.
-        void BeginPrepass(FrameContext& ctx);
+        // 'steady': without the jitter of the temporal anti-aliasing (FrameContext::jitter), for what is drawn over the finished picture.
+        void BeginPrepass(FrameContext& ctx, bool steady = false);
         bool DrawPrepass(FrameContext& ctx, const DrawItem& item);
         // After BeginPrepass: draws 'item' with the colour pass's vertex shader and the pixel shader of 'mask' (SelectionOutlinePass), depth
         // tested against the scene or not (ResourceCache::GetHighlightMaskPipeline). True when something was drawn.
         bool DrawHighlightMask(FrameContext& ctx, const DrawItem& item, const std::shared_ptr<ShaderProgram>& mask, bool depthTested);
+
+        // ---- MotionPass: an object that moved, with where it was (BatchQueue::moved; the pass binds its b6 itself) ----
+        void BeginMotion(FrameContext& ctx) { BeginPrepass(ctx); }
+        bool DrawMotion(FrameContext& ctx, const DrawItem& item);
 
         // ---- shadow pass: depth-only drawing ----
         // BeginDepthPass binds only what the caster shader reads (b0, b1). depthBias / slopeBias are the rasterizer's.
@@ -65,10 +70,10 @@ namespace DXEngine
         bool DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t firstInstance, uint32_t instanceCount);
 
     private:
-        void LoadCamera(FrameContext& ctx);          // m_View / m_Proj / m_CameraPos from the camera (identity when there is none)
+        void LoadCamera(FrameContext& ctx, bool steady = false);          // m_View / m_Proj / m_CameraPos from the camera (identity when there is none)
         void UploadFrameConstants();                 // b0, from m_View / m_Proj
         void UploadDrawConstants(uint32_t instanceBase);   // b8
-        void UploadBones(const std::vector<DirectX::XMFLOAT4X4>& bones);
+        void UploadBones(RHI::IBuffer& target, const std::vector<DirectX::XMFLOAT4X4>& bones);
         // The bones a draw uses: its pose, or (a mesh that has blend attributes but no pose: no Animator above it,
         // or none published yet) identity matrices. Such a mesh still runs the skinning shader; without this it would read
         // whatever the last character left in b1. A pose that is ALREADY in b1 (the previous skinned draw of this pass had
@@ -88,6 +93,8 @@ namespace DXEngine
         std::shared_ptr<RHI::IBuffer> m_FrameCB;          // b0, per pass
         std::shared_ptr<RHI::IBuffer> m_DrawCB;           // b8, per draw
         std::shared_ptr<RHI::IBuffer> m_BoneCB;
+        std::shared_ptr<RHI::IBuffer> m_PreviousBoneCB;   // b12, DrawMotion
+        const std::vector<DirectX::XMFLOAT4X4>* m_LastPreviousBones = nullptr;
         std::shared_ptr<RHI::IBuffer> m_PatchCB;          // b11, per GPU terrain draw
         const TerrainPatchDraw* m_BoundPatch = nullptr;   // whose images and constants are bound now (reset by every Begin*)
         bool m_BonesAreIdentity = false;                  // b1 currently holds identity matrices (skip re-uploading them)

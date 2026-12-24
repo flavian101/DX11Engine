@@ -87,7 +87,7 @@ namespace DXEngine
         vp.minDepth = 0.0f;
         vp.maxDepth = 1.0f;
         cmd->SetViewport(vp);
-        m_Drawer.BeginPrepass(ctx);                               // this view's camera in b0
+        m_Drawer.BeginPrepass(ctx, true);                         // this view's camera in b0
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Vertex);
         cmd->SetBuffer(m_Instances.get(), SRV_LineInstances, RHI::ShaderStage::Vertex);
         for (const bool front : { false, true })

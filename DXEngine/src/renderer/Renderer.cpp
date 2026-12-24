@@ -6,6 +6,7 @@
 #include "Core/FrameContext.h"
 #include "Core/RenderGraph.h"
 #include "Core/RenderView.h"
+#include "Core/TemporalState.h"
 #include "Cache/ResourceCache.h"
 #include "MaterialSystem.h"
 #include "ShaderCache.h"
@@ -16,6 +17,9 @@
 #include "Passes/ParticlePass.h"
 #include "Passes/ShadowPass.h"
 #include "Passes/BloomPass.h"
+#include "Passes/MotionPass.h"
+#include "Passes/TemporalPass.h"
+#include "Passes/FxaaPass.h"
 #include "Passes/TonemapPass.h"
 #include "Passes/LinesPass.h"
 #include "Passes/SelectionOutlinePass.h"
@@ -162,10 +166,13 @@ namespace DXEngine
         g.graph.AddPass<DepthPrepass>("depth prepass"); // after the clear (it needs the cleared depth), before every colour pass
         g.graph.AddPass<ForwardPass>("background",  ForwardPass::Queue::Background);
         g.graph.AddPass<ForwardPass>("opaque",      ForwardPass::Queue::Opaque);
+        g.graph.AddPass<MotionPass>("motion");           // what moved, for the temporal anti-aliasing: against the opaque things' depth
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
         g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
+        g.graph.AddPass<TemporalPass>("temporal anti-aliasing");   // the scene, smoothed over the pictures: before the bloom, so its glow does not flicker
         g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
+        g.graph.AddPass<FxaaPass>("fxaa");               // the other anti-aliasing: over the finished picture, before the editor's lines
         g.graph.AddPass<LinesPass>("lines");             // after the tone mapping: an editor's lines over the finished picture (collision shapes)
         g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 
@@ -307,6 +314,23 @@ namespace DXEngine
             f.targets.output = g.services.device->GetBackBuffer();
         }
 
+        // ---- anti-aliasing (a wireframe is lines a pixel wide: jittered, they would come and go)
+        AntiAliasing smoothing = view.GetAntiAliasing().value_or(f.environment.antiAliasing.method);
+        if (smoothing == AntiAliasing::Temporal && g.wireframe) smoothing = AntiAliasing::Off;
+        view.ApplyAntiAliasing(*g.services.device, smoothing);
+        f.targets.toneMapped = view.m_ToneMapped.get();
+        if (view.m_Temporal)
+        {
+            TemporalState& t = *view.m_Temporal;
+            DirectX::XMFLOAT4X4 now;
+            DirectX::XMStoreFloat4x4(&now, camera->GetViewMatrix());
+            const bool resized = !t.pictures[0] || t.pictures[0]->GetWidth() != view.m_HdrSize.width || t.pictures[0]->GetHeight() != view.m_HdrSize.height;
+            if (resized || t.scene != scene || Temporal::IsCut(now, t.view)) t.Restart();
+            t.objects.BeginFrame();
+            f.temporal = &t;
+            if (t.count > 0) f.jitter = Temporal::JitterNdc(t.index, view.m_HdrSize.width, view.m_HdrSize.height);
+        }
+
         g.cmd->Begin();
         if (view.DrawsToTexture() && firstView)     // the graph draws into the view's texture: the window itself is not touched by any pass
             g.cmd->ClearRenderTarget(g.services.device->GetBackBuffer(), kWindowClear[0], kWindowClear[1], kWindowClear[2], kWindowClear[3]);
@@ -329,8 +353,10 @@ namespace DXEngine
             g.extraction.SetHighlights(g.highlightScratch.empty() ? nullptr : &g.highlightScratch);
             g.extraction.SetHighlightedThings(view.GetHighlightedThings().empty() ? nullptr : &view.GetHighlightedThings());
             g.extraction.SetHidden(f.hidden);
+            g.extraction.SetMotion(f.temporal ? &f.temporal->objects : nullptr);
             { DX_CPU_SCOPE("Scene extraction"); g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats); }   // scene -> batches
             g.extraction.SetHighlights(nullptr);
+            g.extraction.SetMotion(nullptr);
             g.extraction.SetHighlightedThings(nullptr);
             { DX_CPU_SCOPE("Particle extraction"); g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats, f.hidden); }   // emitters -> one array of particle quads
             { DX_CPU_SCOPE("Shadow planning"); g.shadows.Update(f, g.extraction, ec); }                          // which lights cast, where their tiles are, which casters
@@ -353,6 +379,7 @@ namespace DXEngine
         f.scene.Clear();             // drop the scene pointer now, not at the start of the next frame
         f.highlights = nullptr;
         f.hidden = nullptr;
+        f.temporal = nullptr;
         f.camera.reset();
 
         if (g.debugInfo && firstView) Say(GetDebugInfo());

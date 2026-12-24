@@ -1521,7 +1521,7 @@ static void TestRendererPanel()
     const RenderEnvironment after = Renderer::Get().GetEnvironment();
     CHECK(after.exposureEV == before.exposureEV && after.toneMapper == before.toneMapper && after.gamma == before.gamma && after.shadows.enabled == before.shadows.enabled &&
           after.shadows.cascadeCount == before.shadows.cascadeCount && after.lightCulling == before.lightCulling &&
-          after.depthPrepass == before.depthPrepass);
+          after.depthPrepass == before.depthPrepass && after.antiAliasing == before.antiAliasing);
     CHECK(scene.GetEnvironment() == SceneEnvironment());
 
     // a scene with a sky recipe is shown, not modified

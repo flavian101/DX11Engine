@@ -17,6 +17,7 @@ namespace DXEngine
     class ShaderCache;
     class MaterialSystem;
     class GpuProfiler;
+    struct TemporalState;
 
     namespace RHI
     {
@@ -91,12 +92,17 @@ namespace DXEngine
         //   output  where the finished picture lands: the window's back buffer, or the texture of the view being drawn when it
         //           has one (RenderView::SetSize). Only TonemapPass writes it: it reads 'color', applies exposure + tone mapping +
         //           the display encoding. Passes never need to know which kind of output it is.
+        //   toneMapped   null, or a texture between: the tone mapping writes there and FxaaPass from there to 'output'
+        //  TemporalPass puts its smoothed picture in 'color's place: what comes after reads that.
         struct RenderTargets
         {
             RHI::ITexture* color  = nullptr;
             RHI::ITexture* depth  = nullptr;
             RHI::ITexture* output = nullptr;
+            RHI::ITexture* toneMapped = nullptr;
         } targets;
+        TemporalState* temporal = nullptr;     // the view's; null = this view is not drawn with temporal anti-aliasing
+        DirectX::XMFLOAT2 jitter{ 0.0f, 0.0f };   // what the scene's passes move the picture by, in clip space (MeshDrawer): 0 without it
         RHI::ITexture* sceneDepth = nullptr;   // set while the transparent things are drawn, when one of them reads it (water)
         float clearColor[4] = { 0.1f, 0.1f, 0.1f, 1.0f };         // the view's (Renderer::Render copies it in); ClearPass reads it
         const std::vector<Highlight>* highlights = nullptr;      // the view's (Renderer::Render); null or empty = no outline
@@ -139,6 +145,8 @@ namespace DXEngine
         ParticleBatch particles;                    // the living, visible particles of every emitter, drawn by ParticlePass
 
         // ---- produced by passes ----
+        RHI::ITexture* motion = nullptr;            // MotionPass: how far moving things went; null = nothing moved
+        bool smoothed = false;                      // TemporalPass mixed this picture with earlier ones (TonemapPass then sharpens)
         RHI::ITexture* bloom = nullptr;             // BloomPass: the finished glow (half size), read by TonemapPass; null = no bloom
         RenderStatistics stats;
 
@@ -160,6 +168,10 @@ namespace DXEngine
             lightIndexBuffer = nullptr;
             ibl = {};
             bloom = nullptr;
+            motion = nullptr;
+            smoothed = false;
+            temporal = nullptr;
+            jitter = { 0.0f, 0.0f };
             stats.Reset();
         }
     };

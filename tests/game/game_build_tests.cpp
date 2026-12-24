@@ -221,6 +221,7 @@ static void TestBuildAndLoad()
     options.projectRoot = p.root;
     options.executable = p.bin / "Game.exe";
     options.title = "Island";
+    options.antiAliasing.method = AntiAliasing::Fxaa;
     const GameBuild::Result r = GameBuild::Build(options);
     CHECK(r.ok && r.error.empty());
     for (const std::string& w : r.warnings) std::printf("  warning: %s\n", w.c_str());
@@ -233,7 +234,7 @@ static void TestBuildAndLoad()
     CHECK(fs::is_regular_file(p.output / "assets/shaders/Lit.hlsl") && fs::is_regular_file(p.output / "assets/shaders/include/Common.hlsli"));
     GameProject project;
     CHECK(GameProject::FromJson(ReadFile(p.output / "game.json"), project).ok);
-    CHECK(project.title == "Island" && project.startScene == "scenes/island.dxscene");
+    CHECK(project.title == "Island" && project.startScene == "scenes/island.dxscene" && project.antiAliasing.method == AntiAliasing::Fxaa);
     CHECK(project.StartScenePath(p.output) == r.startScene && fs::is_regular_file(r.startScene));
 
     // what the scene names, and only that

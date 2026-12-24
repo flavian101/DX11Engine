@@ -26,16 +26,18 @@ namespace DXEngine
         m_FrameCB = cache.GetOrCreateConstantBuffer("Forward.Frame", sizeof(FrameConstants));
         m_DrawCB  = cache.GetOrCreateConstantBuffer("Forward.Draw",  sizeof(DrawConstants));
         m_BoneCB  = cache.GetOrCreateConstantBuffer("Forward.Bones", sizeof(BoneMatrixBuffer));
+        m_PreviousBoneCB = cache.GetOrCreateConstantBuffer("Forward.PreviousBones", sizeof(BoneMatrixBuffer));
         m_PatchCB = cache.GetOrCreateConstantBuffer("Forward.TerrainPatch", sizeof(TerrainPatchConstants));
-        return m_FrameCB && m_DrawCB && m_BoneCB && m_PatchCB;
+        return m_FrameCB && m_DrawCB && m_BoneCB && m_PreviousBoneCB && m_PatchCB;
     }
 
-    void MeshDrawer::LoadCamera(FrameContext& ctx)
+    void MeshDrawer::LoadCamera(FrameContext& ctx, bool steady)
     {
         if (ctx.camera)
         {
             XMStoreFloat4x4(&m_View, ctx.camera->GetViewMatrix());
             XMStoreFloat4x4(&m_Proj, ctx.camera->GetProjectionMatrix());
+            if (!steady && (ctx.jitter.x != 0.0f || ctx.jitter.y != 0.0f)) m_Proj = Temporal::Jittered(m_Proj, ctx.jitter);
             m_CameraPos = ctx.camera->GetPositionFloat3();
         }
         else
@@ -220,7 +222,7 @@ namespace DXEngine
     // ------------------------------------------------------------------
     // Depth pre-pass
     // ------------------------------------------------------------------
-    void MeshDrawer::BeginPrepass(FrameContext& ctx)
+    void MeshDrawer::BeginPrepass(FrameContext& ctx, bool steady)
     {
         m_Cmd          = ctx.cmd;
         m_LastPipeline = nullptr;
@@ -236,9 +238,10 @@ namespace DXEngine
         m_PrepassMaterial = nullptr;
         m_PrepassMesh     = nullptr;
         m_PrepassPipeline = nullptr;
+        m_LastPreviousBones = nullptr;
 
         // the colour pass uploads exactly these matrices: the same inputs to the same vertex shader give the same depth
-        LoadCamera(ctx);
+        LoadCamera(ctx, steady);
         UploadFrameConstants();
 
         m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Vertex);
@@ -285,6 +288,41 @@ namespace DXEngine
         UploadBonesFor(*item.mesh, item.boneMatrices);
         BindTerrainPatch(item.terrainPatch);
         IssueDraw(ctx, *item.mesh, item.submeshIndex, item.lod, item.firstInstance, instanceCount);
+        return true;
+    }
+
+    bool MeshDrawer::DrawMotion(FrameContext& ctx, const DrawItem& item)
+    {
+        if (!item.mesh || !item.material || !m_Cmd || ClipInstanceCount(item.firstInstance, 2, m_InstanceLimit) != 2) return false;
+        const auto& resource = item.mesh->GetResource();
+        if (!resource || !resource->GetVertexData()) return false;
+
+        const RenderState& state = item.material->GetRenderState();
+        const VertexLayout& layout = resource->GetVertexData()->GetLayout();
+        const std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetMotionShader(layout, state.alphaTest ? item.material.get() : nullptr);
+        const std::shared_ptr<RHI::IPipeline> pipeline = ctx.services->resources->GetMotionPipeline(*item.mesh, program, state.cull);
+        if (!pipeline) return false;
+        if (pipeline.get() != m_LastPipeline)
+        {
+            m_Cmd->SetPipeline(pipeline.get());
+            m_LastPipeline = pipeline.get();               // the ResourceCache keeps it alive
+        }
+        if (state.alphaTest && item.material.get() != m_LastMaterial)      // a cut-out: its picture says where it has holes
+        {
+            BindMaterial(ctx, *item.material);
+            if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler()) m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
+            m_LastMaterial = item.material.get();
+        }
+        UploadBonesFor(*item.mesh, item.boneMatrices);
+        if (layout.HasAttribute(RHI::VertexAttributeType::BlendWeights))
+        {
+            static const std::vector<XMFLOAT4X4> kNone;                     // (no pose: identity, as UploadBonesFor)
+            const std::vector<XMFLOAT4X4>* before = item.previousBones ? item.previousBones : item.boneMatrices ? item.boneMatrices : &kNone;
+            if (before != m_LastPreviousBones) UploadBones(*m_PreviousBoneCB, *before);
+            m_LastPreviousBones = before;
+            m_Cmd->SetConstantBuffer(m_PreviousBoneCB.get(), CB_PreviousBones, RHI::ShaderStage::Vertex);
+        }
+        IssueDraw(ctx, *item.mesh, item.submeshIndex, item.lod, item.firstInstance, 1);
         return true;
     }
 
@@ -404,7 +442,7 @@ namespace DXEngine
         if (bones && !bones->empty())
         {
             if (bones == m_LastBones) return;                    // b1 already holds this pose (same character, next submesh)
-            UploadBones(*bones);
+            UploadBones(*m_BoneCB, *bones);
             m_LastBones = bones;
             m_BonesAreIdentity = false;
             return;
@@ -426,7 +464,7 @@ namespace DXEngine
         m_LastBones = nullptr;
     }
 
-    void MeshDrawer::UploadBones(const std::vector<XMFLOAT4X4>& bones)
+    void MeshDrawer::UploadBones(RHI::IBuffer& target, const std::vector<XMFLOAT4X4>& bones)
     {
         BoneMatrixBuffer data;
         XMFLOAT4X4 identity;
@@ -436,7 +474,7 @@ namespace DXEngine
         for (size_t i = 0; i < n; ++i)   data.boneMatrices[i] = bones[i];   // already GPU-ready (AnimationEvaluator)
         for (size_t i = n; i < 128; ++i) data.boneMatrices[i] = identity;
 
-        m_BoneCB->Update(&data, sizeof(data), 0);
+        target.Update(&data, sizeof(data), 0);
     }
 
     void MeshDrawer::BindMaterial(FrameContext& ctx, Material& material)

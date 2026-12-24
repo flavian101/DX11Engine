@@ -130,10 +130,14 @@ namespace DXEngine
 
         // The highlight mask (SelectionOutlinePass): the colour pass's vertex shader ('program', so a vertex lands on the same depth) with
         // the pixel shader 'mask', which only writes a constant. Never writes depth. 'depthTested': LessEqual against the scene's depth (what
-        // is in front); otherwise no test (all of it, also behind other things). Culls like the material, never wireframe.
+        // is in front; a hair nearer than it was drawn, as that may have been jittered); otherwise no test (all of it, also behind other things). Culls like the material, never wireframe.
         std::shared_ptr<RHI::IPipeline> GetHighlightMaskPipeline(const Material& material, const Mesh& mesh,
                                                                  const std::shared_ptr<ShaderProgram>& program,
                                                                  const std::shared_ptr<ShaderProgram>& mask, bool depthTested);
+
+        // MotionPass: 'program' (ShaderCache::GetMotionShader) writes how far a moving object's pixels went. Tested against the scene's depth, a hair
+        // nearer than the colour pass drew it (another vertex shader: not bit for bit the same depth), never written; never wireframe.
+        std::shared_ptr<RHI::IPipeline> GetMotionPipeline(const Mesh& mesh, const std::shared_ptr<ShaderProgram>& program, RHI::CullMode cull);
 
         // The pipeline that draws particle quads (ParticlePass): no vertex buffer or input layout, no culling (a quad faces the camera:
         // both sides, whatever the winding), the depth buffer is READ but never written (a puff or a glow must not hide what is drawn after

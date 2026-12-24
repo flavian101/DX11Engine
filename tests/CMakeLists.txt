@@ -114,6 +114,7 @@ dx_add_test(assets/asset_index_tests)           # every asset kind, cube map fol
 dx_add_test(assets/model_import_settings_tests) # the "<model>.import" settings: unit, up axis, texture cap; the size in metres
 
 dx_add_test(renderer/shader_cache_tests)        # shader variant lookup: the integer key, the layout hash, what variants are compiled with, hot reload, zero allocations on a hit
+dx_add_test(renderer/temporal_tests)            # temporal anti-aliasing's arithmetic: the jitter, where the camera saw a point before, what moved (no GPU)
 dx_add_test(renderer/render_tests)              # scene extraction: culling, routing, sorting, materials (meshes are made without a device)
 dx_add_test(renderer/mesh_lod_tests)            # levels of detail: made at import over the same vertices, submeshes that still meet, the level each object and shadow gets
 dx_add_test(renderer/light_tests)               # Scene lights -> the GPU light data
@@ -166,6 +167,7 @@ dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows i
 dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
 dx_add_test(renderer/lines_tests GPU)                   # lines over the picture (collision shapes): in front, faint behind, whole on a surface
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
+dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a picture eight times as fine: still, moving camera, moving things; no trembling, no trails
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator

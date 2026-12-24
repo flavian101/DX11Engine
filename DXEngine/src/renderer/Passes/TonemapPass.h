@@ -19,7 +19,7 @@ namespace DXEngine
     //
     // Reads:  ctx.targets.color (the HDR scene), ctx.bloom (BloomPass's glow, or null), ctx.environment (tone mapper, exposure, gamma,
     //         colour grading, bloom)
-    // Writes: ctx.targets.output (the back buffer, or the view's texture)
+    // Writes: ctx.targets.output (the back buffer, or the view's texture), or ctx.targets.toneMapped when FxaaPass follows
     // ==================================================================
     class TonemapPass final : public RenderPass
     {

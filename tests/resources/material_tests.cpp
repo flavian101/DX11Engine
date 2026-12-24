@@ -507,6 +507,7 @@ static void TestShaderFilesMatchTheTable()
     // caster has), and the fullscreen post-process pair (tone mapping)
     std::set<std::string> referenced = { "ShadowCaster.vs.hlsl", "ShadowCaster.ps.hlsl", "Fullscreen.vs.hlsl", "Tonemap.ps.hlsl",
                                          "BloomDownsample.ps.hlsl", "BloomUpsample.ps.hlsl",             // BloomPass's chain
+                                         "Temporal.ps.hlsl", "Fxaa.ps.hlsl",                             // TemporalPass, FxaaPass
                                          "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
                                          "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass
                                          "Lines.vs.hlsl", "Lines.ps.hlsl",                               // LinesPass

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "RenderView.h"
+#include "TemporalState.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
 
@@ -23,8 +24,28 @@ namespace DXEngine
         m_Color.reset();
         m_Depth.reset();
         m_Hdr.reset();
+        m_ToneMapped.reset();
+        m_Temporal.reset();
         m_Size = {};
         m_HdrSize = {};
+    }
+
+    void RenderView::ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method)
+    {
+        if (method != AntiAliasing::Temporal) m_Temporal.reset();
+        else if (!m_Temporal) m_Temporal = std::make_unique<TemporalState>();
+
+        if (method != AntiAliasing::Fxaa || !m_HdrSize.Enabled()) { m_ToneMapped.reset(); return; }
+        if (m_ToneMapped && m_ToneMapped->GetWidth() == m_HdrSize.width && m_ToneMapped->GetHeight() == m_HdrSize.height) return;
+        RHI::TextureDesc desc;
+        desc.width  = m_HdrSize.width;
+        desc.height = m_HdrSize.height;
+        desc.format = RHI::TextureFormat::RGBA8_UNORM;
+        desc.isRenderTarget = true;
+        desc.debugName = m_Name + ".ToneMapped";
+        m_ToneMapped.reset();
+        try { m_ToneMapped = device.CreateTexture(desc); }
+        catch (const std::exception& e) { Log::Warning("Renderer", "view '" + m_Name + "' is drawn without FXAA: " + e.what()); }
     }
 
     void RenderView::ApplySize(RHI::IGraphicsDevice& device)

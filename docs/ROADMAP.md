@@ -47,7 +47,8 @@ CPU systems (fill the FrameContext)
   InstanceSystem    the world matrices of every draw -> the instance buffers (after extraction and shadows)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
-  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> ForwardPass(transparent) -> ParticlePass -> TonemapPass
+  ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> MotionPass -> ForwardPass(transparent) -> ParticlePass
+  -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> LinesPass -> SelectionOutlinePass
 ```
 
 The scene is drawn as **linear HDR light** into `targets.color`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
@@ -67,10 +68,11 @@ submitted completely, so they share everything that is not a target (device, cac
 | b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
-| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix (`ToneMapConstants`); `BloomData` while BloomPass runs (`BloomConstants`) | `TonemapPass`, `BloomPass` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `MotionPass` |
 | b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
+| b12 | the bones of the picture before (motion vectors of skinned meshes only) | `MeshDrawer` |
 | t0..t11 | material textures: one row per slot in `MaterialSlots.cpp`; declarations are generated and prepended to every shader | `MeshDrawer` |
 | t32 | `StructuredBuffer<LightGPU>`: point + spot lights | `LightSystem` |
 | t33 / t34 | cluster ranges `{offset, count}` / cluster light indices | `LightSystem` |
@@ -82,6 +84,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
 | t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by the water shader. Bound only while the transparent list holds water | `ForwardPass` (copy), `MeshDrawer` (bind) |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
+| t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32 and up; t0..t31 belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -1317,7 +1320,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
 
 ## 6. Deliberately not built yet
 
-Deferred / GBuffer rendering, post-processing beyond tone mapping, a command queue and multi-threaded recording, buffer
+Deferred / GBuffer rendering, ambient occlusion, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, cascade blending, shadows from transparent or alpha-tested
 materials, alpha cut-out materials (the `ShaderFeature::AlphaTest` path exists, nothing sets it), two-sided materials,
 streaming of the sky and moon textures, background import.

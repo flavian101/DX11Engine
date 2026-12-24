@@ -2,11 +2,13 @@
 #include "RenderTypes.h"
 #include "SceneTarget.h"
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace DXEngine
 {
     class Renderer;
+    struct TemporalState;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
@@ -50,7 +52,7 @@ namespace DXEngine
         // The texture this view's FINISHED picture lands in (8 bit, display encoded: what an editor shows in a panel), or null
         // while it draws into the back buffer. It is replaced when the size changes, so do not keep the pointer past the frame.
         RHI::ITexture* GetTexture() const { return m_Color.get(); }
-        // The HDR scene target (null before the first Render, and while the window has no size). Same rule: not past the frame.
+        // The HDR scene target as it was drawn, before any anti-aliasing (null before the first Render, and while the window has no size). Same rule: not past the frame.
         RHI::ITexture* GetHdrTexture() const { return m_Hdr.get(); }
         bool DrawsToTexture() const { return m_Color != nullptr; }
         // The size that really exists (0 x 0 while there is no texture)
@@ -61,6 +63,11 @@ namespace DXEngine
             m_Clear[0] = r; m_Clear[1] = g; m_Clear[2] = b; m_Clear[3] = a;
         }
         const float* GetClearColor() const { return m_Clear; }
+
+        // How THIS view's edges are smoothed; nothing (the default) = as the renderer's settings say (RenderEnvironment::antiAliasing). A view
+        // that draws single pictures (a thumbnail) wants Fxaa: Temporal needs several to work with.
+        void SetAntiAliasing(std::optional<AntiAliasing> method) { m_AntiAliasing = method; }
+        std::optional<AntiAliasing> GetAntiAliasing() const { return m_AntiAliasing; }
 
         // Entities to outline in this view (an editor's selection and hover; empty = no outline, and the outline pass costs nothing).
         // A Highlight names ONE entity: an editor that wants a parent's subtree outlined lists the subtree. Kept until set again.
@@ -88,6 +95,8 @@ namespace DXEngine
 
         // Makes the texture pair match the request. Renderer::Render calls it at the start of every draw.
         void ApplySize(RHI::IGraphicsDevice& device);
+        // Makes what 'method' needs besides, and lets go of what it does not (after ApplySize)
+        void ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method);
         void ReleaseTargets();
 
         Renderer*   m_Owner = nullptr;          // null once the Renderer is gone
@@ -102,6 +111,9 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> m_Color;   // the output texture (only when the view has a size)
         std::shared_ptr<RHI::ITexture> m_Depth;   // its depth (same)
         std::shared_ptr<RHI::ITexture> m_Hdr;     // the HDR scene target (always)
+        std::shared_ptr<RHI::ITexture> m_ToneMapped;   // FXAA only: the finished picture before its edges are smoothed
+        std::unique_ptr<TemporalState> m_Temporal;     // temporal anti-aliasing only: what is kept from picture to picture
+        std::optional<AntiAliasing>    m_AntiAliasing;
 
         float m_Clear[4] = { 0.01f, 0.01f, 0.01f, 1.0f };   // linear light: a very dark grey
         RenderStatistics m_Stats;

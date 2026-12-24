@@ -180,6 +180,7 @@ int main()
 
     auto view = renderer.CreateView("test");
     view->SetSize(kSize, kSize);
+    view->SetAntiAliasing(AntiAliasing::Off);          // pictures are compared pixel for pixel (temporal anti-aliasing: anti_aliasing_tests)
     WorldSystems world;
     // gpu: the terrain as it is drawn (its height image, 'range' patches of detail). Else the reference: a mesh of the whole ground as it
     // is now, set on the terrain's renderer (a mesh set on purpose is drawn instead of the ground), with the same material.

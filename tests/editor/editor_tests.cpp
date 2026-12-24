@@ -857,6 +857,13 @@ static void TestEditorPrefs()
     EditorPrefs on; on.vsync = true;
     CHECK(ParseEditorPrefs(FormatEditorPrefs(on)).vsync);
 
+    // anti-aliasing: temporal by default, by name, nonsense ignored, round trip
+    CHECK(p.antiAliasing == AntiAliasingSettings() && p.antiAliasing.method == AntiAliasing::Temporal);
+    CHECK(ParseEditorPrefs("anti_aliasing = fxaa \r\n").antiAliasing.method == AntiAliasing::Fxaa);
+    CHECK(ParseEditorPrefs("anti_aliasing=msaa\nsharpness=7\n").antiAliasing == AntiAliasingSettings());
+    EditorPrefs smooth; smooth.antiAliasing = { AntiAliasing::Off, 0.75f };
+    CHECK(ParseEditorPrefs(FormatEditorPrefs(smooth)).antiAliasing == smooth.antiAliasing);
+
     // the scene to start with: the one text setting. Round trip (a path may hold spaces and '='), trimmed, none by default and not written
     EditorPrefs withScene; withScene.lastScene = "assets/scenes/my level=2.dxscene";
     CHECK(ParseEditorPrefs(FormatEditorPrefs(withScene)).lastScene == withScene.lastScene);

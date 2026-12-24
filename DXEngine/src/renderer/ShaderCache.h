@@ -162,7 +162,11 @@ namespace DXEngine {
         // leave them out ('cutout' is then its material: ShadowCaster::CutoutMaterial). Two more programs, kept after the ten.
         static constexpr size_t kTerrainPatchCaster = kShadowCasterVariants;
         static constexpr size_t kTerrainPatchHoleCaster = kShadowCasterVariants + 1;
-        static constexpr size_t kShadowCasterPrograms = kShadowCasterVariants + 2;
+        // MotionPass's programs (GetMotionShader): the ten variants once more, with MOTION_VECTORS and always a pixel shader.
+        static constexpr size_t kFirstMotionProgram = kShadowCasterVariants + 2;
+        static constexpr size_t kShadowCasterPrograms = kFirstMotionProgram + kShadowCasterVariants;
+        // The program that draws how far an object moved on the screen (ShadowCaster.vs / .ps.hlsl); 'cutout': as GetShadowCasterShader.
+        std::shared_ptr<ShaderProgram> GetMotionShader(const VertexLayout& layout, const Material* cutout = nullptr);
 
         // A fullscreen post-process program: Fullscreen.vs.hlsl (one triangle made from the vertex index, no vertex buffer) plus the
         // given pixel shader file (e.g. "Tonemap.ps.hlsl"). Built on the first request and kept; hot reload rebuilds it when either
@@ -253,6 +257,7 @@ namespace DXEngine {
             std::vector<std::string>* dependencies = nullptr
         );
 
+        std::shared_ptr<ShaderProgram> ShadowCasterProgram(size_t index);       // built when first asked for
         std::shared_ptr<ShaderProgram> BuildShadowCaster(size_t index, std::vector<std::string>* dependencies);
 
         std::shared_ptr<ShaderProgram> BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies);

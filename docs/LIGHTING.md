@@ -57,6 +57,27 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
   distance (`WaveSlope`), and roughening them again washed it out.
 * **Diffuse model**: Lambert, or Burley (Disney) for the direct lights. The environment's diffuse stays Lambert (SH).
 
+## Anti-aliasing (Renderer panel > Anti-aliasing; `AntiAliasingSettings`)
+
+A setting of the renderer, kept by the editor for the project (`editor_prefs.ini`) and written into `game.json` by Build Game. A view may choose its
+own (`RenderView::SetAntiAliasing`: model thumbnails are one picture each and use FXAA).
+
+* **Temporal** (the default, as in Unreal and Unity's HDRP). Every picture is drawn up to half a pixel off (`Temporal::Jitter`, eight places) and
+  `TemporalPass` mixes 6 % of it into the ones before it, before bloom and tone mapping. Where a pixel's surface was follows from its depth and the two
+  cameras; only what moved by itself (an object, a pose) is drawn once more for its motion (`MotionPass`, `MotionHistory`: nothing moved = no cost).
+  Old colours that the 3 x 3 pixels could not have are pulled in (variance clipping): no trails. Tone mapping then takes some of the softness back
+  (*Sharpness*).
+* **FXAA**: one pass over the tone-mapped picture. Cheaper, knows only one picture: thin things still break up and flicker.
+* **Off**.
+* The first picture after a start, a cut (more than 45 degrees or 50 m at once), a resize or another scene is a plain one. Wireframe turns Temporal
+  off. The selection outline and the editor's lines are drawn afterwards, without the offset, so they stand still.
+* What it cannot do: glass, water and particles have no motion of their own (they are smoothed as if they were what is behind them), and lines
+  thinner than a pixel get paler while the camera moves.
+* `anti_aliasing_tests` compares each setting with the same scene drawn 8 x as big and scaled down (in light, not in display values: averaging those
+  makes every edge too dark). Error, 0 to 255: standing still 11.3 off, 6.2 FXAA, 3.7 temporal; camera moving 11.3 off, 7.1 temporal. In
+  `frame_benchmark` (`--anti-aliasing off|fxaa|temporal`) at 1280 x 720, of a frame of about 17 ms on the GPU: FXAA 0.5 ms, temporal 1.4 ms, and
+  0.3 ms for the sharpening.
+
 ## The picture (Environment window; `SceneBloom`, `SceneColorGrading`, saved with the scene)
 
 The order in `Tonemap.ps.hlsl`: bloom (scene light) -> exposure -> white balance x colour filter -> contrast (log space around 0.18) ->

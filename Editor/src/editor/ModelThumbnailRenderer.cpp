@@ -71,6 +71,7 @@ namespace DXEngine
         BuildScene();
         if (!m_View) m_View = renderer.CreateView("Asset thumbnails");
         if (!m_View) return false;
+        m_View->SetAntiAliasing(AntiAliasing::Fxaa);     // one picture each: there is nothing to smooth over time
 
         // the model, at the origin
         Entity root = SceneEditing::InstantiateModel(m_Scene, asset, "Preview", { 0.0f, 0.0f, 0.0f });

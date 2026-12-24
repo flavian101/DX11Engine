@@ -52,7 +52,7 @@ namespace DXEngine
         cmd->SetRenderTarget(m_Mask.get(), ctx.targets.depth);
         cmd->ClearRenderTarget(m_Mask.get(), 0.0f, 0.0f, 0.0f, 0.0f);
         cmd->SetViewport(vp);
-        m_Drawer.BeginPrepass(ctx);
+        m_Drawer.BeginPrepass(ctx, true);        // steady: the outline must not tremble with the temporal anti-aliasing's jitter
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
         for (const bool depthTested : { false, true })
         {

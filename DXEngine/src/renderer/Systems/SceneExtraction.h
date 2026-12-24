@@ -13,6 +13,7 @@ namespace DXEngine
     class Scene;
     class Material;
     class MeshResource;
+    class MotionHistory;
     struct FoliageModel;
     struct FoliagePart;
 
@@ -72,6 +73,9 @@ namespace DXEngine
         void SetHighlightedThings(const std::vector<HighlightedThing>* things) { m_HighlightedThings = things; }
         // Entities to leave out of Extract and ExtractShadowCasters (see HiddenSet); null = none. The caller's, as SetHighlights.
         void SetHidden(const HiddenSet* hidden) { m_Hidden = hidden; }
+        // Where the view's objects were in its last picture: Extract notes where they are now and lists those that moved (BatchQueue::moved). Null =
+        // nobody asks. The caller's; what it says of poses must live until the picture is drawn.
+        void SetMotion(MotionHistory* motion) { m_Motion = motion; }
         template<typename Id> bool IsHidden(Id e) const { return m_Hidden && m_Hidden->count(static_cast<uint32_t>(e)) != 0; }   // (an entt::entity)
         const ExtractionConfig& GetConfig() const { return m_Config; }
 
@@ -128,6 +132,7 @@ namespace DXEngine
         const std::unordered_map<uint32_t, HighlightStyle>* m_Highlights = nullptr;
         const std::vector<HighlightedThing>* m_HighlightedThings = nullptr;
         const HiddenSet* m_Hidden = nullptr;
+        MotionHistory* m_Motion = nullptr;
 
         // Scratch memory reused every call so extraction allocates nothing after warm-up. Not state: Extract and
         // ExtractShadowCasters fully rewrite them, which is why this class must not be called from two threads at once.

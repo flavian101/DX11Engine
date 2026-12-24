@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "SceneExtraction.h"
+#include "MotionHistory.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
@@ -360,6 +361,9 @@ namespace DXEngine
                 if (const auto found = m_Highlights->find(static_cast<uint32_t>(entity)); found != m_Highlights->end())
                     highlight = found->second;
 
+            MotionHistory::Previous previous;
+            const bool moved = m_Motion && !isSky && m_Motion->Note(static_cast<uint32_t>(entity), world, skin.bones, previous);
+
             const size_t submeshCount = renderer.mesh->GetDrawnSubmeshCount();
             for (size_t si = 0; si < submeshCount; ++si)
             {
@@ -416,6 +420,21 @@ namespace DXEngine
                     out.instances.push_back(InstanceGPU{ world });
                     out.background.push_back(std::move(item));
                     continue;
+                }
+
+                if (moved && queue == RenderQueue::Opaque)
+                {
+                    DrawItem item;
+                    item.mesh          = renderer.mesh;
+                    item.material      = own;
+                    item.submeshIndex  = static_cast<uint32_t>(si);
+                    item.lod           = lod;
+                    item.firstInstance = static_cast<uint32_t>(out.instances.size());
+                    item.boneMatrices  = skin.bones;
+                    item.previousBones = previous.bones;
+                    out.instances.push_back(InstanceGPU{ world });
+                    out.instances.push_back(InstanceGPU{ previous.world });
+                    out.moved.push_back(std::move(item));
                 }
 
                 // Candidates point at the shared_ptrs inside the components (stable until the scene changes), so the

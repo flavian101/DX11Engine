@@ -394,6 +394,7 @@ namespace DXEngine
         key.topology         = resource->GetTopology();
         key.depthWrite       = false;
         key.pixelShader      = mask->GetPixelShader();
+        if (depthTested) { key.depthBias = -kPrepassDepthBias; key.slopeBias = -1.0f; }      // up to a pixel of slope: the jitter is half of one
         if (auto it = m_Pipelines.find(key); it != m_Pipelines.end())
             return it->second.pipeline;
 
@@ -402,6 +403,8 @@ namespace DXEngine
         desc.pixelShader          = mask->GetPixelShader();       // reads only SV_POSITION, the first output of every vertex shader
         desc.inputLayout          = layout.GetAttributes();
         desc.rasterizer.cullMode  = key.cullMode;
+        desc.rasterizer.depthBias = key.depthBias;
+        desc.rasterizer.slopeScaledDepthBias = key.slopeBias;
         desc.depthTest            = key.depthTest;
         desc.depthWrite           = false;
         desc.blendMode            = RHI::BlendMode::Opaque;
@@ -415,6 +418,43 @@ namespace DXEngine
             Log::Error("Renderer", std::string("ResourceCache: highlight mask pipeline for ") + material.GetName() + ": " + e.what());
             return nullptr;
         }
+        if (!pipeline || !pipeline->IsValid()) return nullptr;
+        m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
+        return pipeline;
+    }
+
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetMotionPipeline(const Mesh& mesh, const std::shared_ptr<ShaderProgram>& program, RHI::CullMode cull)
+    {
+        const auto& resource = mesh.GetResource();
+        if (!program || !program->IsValid() || !resource || !resource->GetVertexData()) return nullptr;
+
+        const VertexLayout& layout = resource->GetVertexData()->GetLayout();
+        PipelineKey key;
+        key.program          = program.get();
+        key.vertexLayoutHash = HashLayout(layout);
+        key.cullMode         = cull;
+        key.depthTest        = RHI::DepthTestMode::LessEqual;
+        key.topology         = resource->GetTopology();
+        key.depthWrite       = false;
+        key.depthBias        = -2 * kPrepassDepthBias;
+        key.slopeBias        = -1.0f;
+        if (auto it = m_Pipelines.find(key); it != m_Pipelines.end()) return it->second.pipeline;
+
+        RHI::PipelineDesc desc;
+        desc.vertexShader         = program->GetVertexShader();
+        desc.pixelShader          = program->GetPixelShader();
+        desc.inputLayout          = layout.GetAttributes();
+        desc.rasterizer.cullMode  = key.cullMode;
+        desc.rasterizer.depthBias = key.depthBias;
+        desc.rasterizer.slopeScaledDepthBias = key.slopeBias;
+        desc.depthTest            = key.depthTest;
+        desc.depthWrite           = false;
+        desc.blendMode            = RHI::BlendMode::Opaque;
+        desc.topology             = key.topology;
+        desc.debugName            = "Pipeline_Motion";
+        std::shared_ptr<RHI::IPipeline> pipeline;
+        try { pipeline = m_Device->CreatePipeline(desc); }
+        catch (const std::exception& e) { Log::Error("Renderer", std::string("ResourceCache: motion pipeline: ") + e.what()); return nullptr; }
         if (!pipeline || !pipeline->IsValid()) return nullptr;
         m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
         return pipeline;

@@ -1,0 +1,97 @@
+#include "dxpch.h"
+#include "core/Log.h"
+#include "TemporalPass.h"
+#include "../Cache/ResourceCache.h"
+#include "../Core/AntiAliasing.h"
+#include "../Core/TemporalState.h"
+#include "../ShaderCache.h"
+#include "camera/Camera.h"
+#include "RHI/GraphicsDevice.h"
+#include "renderer/ConstantBufferTypes.h"
+#include <algorithm>
+
+namespace DXEngine
+{
+    using namespace DirectX;
+
+    float TemporalPass::WeightOfNew(uint32_t count)
+    {
+        return std::max(1.0f / static_cast<float>(count + 1), 0.06f);
+    }
+
+    bool TemporalPass::Initialize(FrameContext& ctx)
+    {
+        m_Constants = ctx.services->resources->GetOrCreateConstantBuffer("Post.Temporal", sizeof(TemporalConstants));
+        return m_Constants != nullptr;
+    }
+
+    void TemporalPass::Execute(FrameContext& ctx)
+    {
+        RHI::ICommandBuffer* cmd = ctx.cmd;
+        if (!ctx.temporal || !cmd || !m_Constants || !ctx.camera || !ctx.targets.color || !ctx.targets.depth) return;
+        TemporalState& state = *ctx.temporal;
+        const uint32_t width = ctx.targets.color->GetWidth(), height = ctx.targets.color->GetHeight();
+
+        const std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetPostProcessShader("Temporal.ps.hlsl");
+        const std::shared_ptr<RHI::IPipeline> pipeline = ctx.services->resources->GetFullscreenPipeline(program);
+        for (auto& picture : state.pictures)
+        {
+            if (picture && picture->GetWidth() == width && picture->GetHeight() == height) continue;
+            RHI::TextureDesc desc;
+            desc.width = width;
+            desc.height = height;
+            desc.format = RHI::TextureFormat::RGBA16_FLOAT;
+            desc.isRenderTarget = true;
+            desc.debugName = "Temporal.Picture";
+            picture.reset();
+            try { picture = ctx.services->device->CreateTexture(desc); }
+            catch (const std::exception& e) { Log::Warning("Renderer", std::string("TemporalPass: ") + e.what()); }
+            state.count = 0;
+        }
+        if (!pipeline || !state.pictures[0] || !state.pictures[1])
+        {
+            state.Restart();                                 // the picture as it was drawn, and never a jittered one (count stays 0)
+            return;
+        }
+
+        XMFLOAT4X4 view, projection;
+        XMStoreFloat4x4(&view, ctx.camera->GetViewMatrix());
+        XMStoreFloat4x4(&projection, ctx.camera->GetProjectionMatrix());
+        TemporalConstants constants{};
+        constants.reprojection = Temporal::Reprojection(view, projection, state.view, state.projection);
+        constants.jitter = ctx.jitter;
+        constants.pictureSize = { static_cast<float>(width), static_cast<float>(height) };
+        constants.newWeight = WeightOfNew(state.count);
+        constants.exposureScale = std::clamp(ExposureScale(ctx.environment.exposureEV), 1e-4f, 1e4f);
+        constants.objectsMoved = ctx.motion ? 1.0f : 0.0f;
+        m_Constants->Update(&constants, sizeof(constants), 0);
+
+        RHI::ITexture* before = state.pictures[state.newest].get();
+        RHI::ITexture* smoothed = state.pictures[1 - state.newest].get();
+        cmd->SetRenderTarget(smoothed, nullptr);             // first: that unbinds the scene and its depth, to be read
+        RHI::ViewportDesc vp;
+        vp.width = static_cast<float>(width);
+        vp.height = static_cast<float>(height);
+        vp.minDepth = 0.0f;
+        vp.maxDepth = 1.0f;
+        cmd->SetViewport(vp);
+        cmd->SetPipeline(pipeline.get());
+        cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(ctx.targets.color, SRV_PostSource, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(ctx.targets.depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(state.count ? before : nullptr, SRV_TemporalHistory, RHI::ShaderStage::Pixel);
+        cmd->SetTexture(ctx.motion, SRV_Motion, RHI::ShaderStage::Pixel);
+        cmd->Draw(3);
+        for (const uint32_t slot : { SRV_PostSource, SRV_SceneDepth, SRV_TemporalHistory, SRV_Motion })
+            cmd->SetTexture(nullptr, slot, RHI::ShaderStage::Pixel);
+
+        ctx.targets.color = smoothed;
+        ctx.smoothed = state.count > 0;
+        state.newest = 1 - state.newest;
+        state.count = std::min(state.count + 1, 1000u);
+        ++state.index;
+        state.view = view;
+        state.projection = projection;
+        state.scene = ctx.scene.world;
+    }
+}

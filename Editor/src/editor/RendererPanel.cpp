@@ -534,6 +534,21 @@ namespace DXEngine
                 changed |= PropertyGrid::Slider("Gamma", env.gamma, 1.0f, 3.0f);
                 PropertyGrid::End();
             }
+            if (PropertyGrid::Section("Anti-aliasing") && PropertyGrid::Begin("antialiasing"))
+            {
+                AntiAliasingSettings& aa = env.antiAliasing;
+                static const char* kMethods[] = { "Off", "FXAA", "Temporal" };
+                int method = static_cast<int>(aa.method);
+                if (PropertyGrid::Combo("Method", method, kMethods, static_cast<int>(kAntiAliasingCount))) { aa.method = static_cast<AntiAliasing>(method); changed = true; }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Off: edges are jagged.\n"
+                                      "FXAA: softens the edges of the finished picture. The cheapest; thin things still flicker as the camera moves.\n"
+                                      "Temporal: mixes every picture with the ones before it. Also steadies leaves, grass, wires and highlights.\n\n"
+                                      "Kept for this project; File > Build Game gives it to the game.");
+                if (aa.method == AntiAliasing::Temporal)
+                    changed |= SliderRow("Sharpness", aa.sharpness, 0.0f, 1.0f, "%.2f", "Takes back the softness the mixing brings. 0.3 is a good start.");
+                PropertyGrid::End();
+            }
             if (PropertyGrid::Section("Shading") && PropertyGrid::Begin("shading"))
             {
                 ShadingSettings& sh = env.shading;

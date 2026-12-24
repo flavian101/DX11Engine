@@ -44,11 +44,13 @@ namespace DXEngine
             const std::string value = Trim(line.substr(eq + 1));
             if (key == "last_scene") { prefs.lastScene = value; continue; }          // the text settings (a path may contain '=')
             if (key == "build_folder") { prefs.buildFolder = value; continue; }
+            if (key == "anti_aliasing") { prefs.antiAliasing.method = AntiAliasingFrom(value, prefs.antiAliasing.method); continue; }
             float v = 0.0f;
             if (!ParseFloat(value, v)) continue;
             if (key == "ui_scale"  && v >= 0.75f && v <= 2.5f)   prefs.uiScale = v;
             if (key == "fly_speed" && v >= 0.5f  && v <= 400.0f) prefs.flySpeed = v;
             if (key == "vsync"     && (v == 0.0f || v == 1.0f))  prefs.vsync = v == 1.0f;
+            if (key == "sharpness" && v >= 0.0f && v <= 1.0f)    prefs.antiAliasing.sharpness = v;
             if (key == "brush_size"     && v >= 0.5f && v <= 500.0f) prefs.brushSize = v;
             if (key == "brush_strength" && v >= 0.0f && v <= 1.0f)   prefs.brushStrength = v;
             if (key == "brush_falloff"  && v >= 0.0f && v <= 1.0f)   prefs.brushFalloff = v;
@@ -76,6 +78,8 @@ namespace DXEngine
         text += prefs.solidWhenPlaced ? "solid_when_placed=1\n" : "solid_when_placed=0\n";
         text += prefs.showBounds ? "show_bounds=1\n" : "show_bounds=0\n";
         snprintf(buffer, sizeof(buffer), "outline_width=%.2f\nshow_icons=%d\ncamera_preview=%d\n", prefs.outlineWidth, prefs.showIcons, prefs.cameraPreview ? 1 : 0);
+        text += buffer;
+        snprintf(buffer, sizeof(buffer), "anti_aliasing=%s\nsharpness=%.3f\n", AntiAliasingId(prefs.antiAliasing.method), prefs.antiAliasing.sharpness);
         text += buffer;
         if (!prefs.lastScene.empty()) text += "last_scene=" + prefs.lastScene + "\n";
         if (!prefs.buildFolder.empty()) text += "build_folder=" + prefs.buildFolder + "\n";

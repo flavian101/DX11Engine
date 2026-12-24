@@ -189,6 +189,7 @@ namespace DXEngine
         options.engineRoot = EngineRoot::Get();          // the shaders and the engine's content come from there, not from the project
         options.executable = GameExecutable();
         options.title = std::filesystem::path(m_SceneFile->Path()).stem().string();
+        options.antiAliasing = Renderer::Get().GetEnvironment().antiAliasing;
         if (options.executable.empty())
         {
             LogLine("build: Game.exe was not found next to the editor or in the build folder (build the Game target)", true);
@@ -683,16 +684,24 @@ namespace DXEngine
             Renderer::Get().GetMainView().SetLines(wanted ? CollisionView::Collect(*m_Ctx.scene, m_Ctx.selection, m_Ctx.showCollision, IsPlaying(), eye ? &at : nullptr) : std::vector<DrawnLines>{});
         }
 
-        // V-Sync is a renderer setting the panel changes directly: the saved choice is applied once, then the renderer
+        // V-Sync and anti-aliasing are renderer settings the panel changes directly: the saved choice is applied once, then the renderer
         // leads and a change is saved (also while playing, where the panel is hidden but a key may change it)
         if (!m_VSyncApplied)
         {
             m_VSyncApplied = true;
             Renderer::Get().SetVSync(m_Prefs.vsync);
+            RenderEnvironment environment = Renderer::Get().GetEnvironment();
+            environment.antiAliasing = m_Prefs.antiAliasing;
+            Renderer::Get().SetEnvironment(environment);
         }
         else if (Renderer::Get().IsVSyncEnabled() != m_Prefs.vsync)
         {
             m_Prefs.vsync = Renderer::Get().IsVSyncEnabled();
+            SaveEditorPrefs(m_Prefs);
+        }
+        else if (const AntiAliasingSettings now = Renderer::Get().GetEnvironment().antiAliasing; now != m_Prefs.antiAliasing && !ImGui::IsAnyItemActive())
+        {
+            m_Prefs.antiAliasing = now;                      // (not at every step of a slider that is being dragged)
             SaveEditorPrefs(m_Prefs);
         }
 

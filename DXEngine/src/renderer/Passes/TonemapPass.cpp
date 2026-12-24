@@ -53,6 +53,7 @@ namespace DXEngine
         RHI::ICommandBuffer* cmd = ctx.cmd;
         if (!cmd || !m_Constants || !ctx.targets.color || !ctx.targets.output)
             return;
+        RHI::ITexture* output = ctx.targets.toneMapped ? ctx.targets.toneMapped : ctx.targets.output;    // (FxaaPass takes it from there)
 
         // Both come from caches that survive hot reload: a shader that stops compiling keeps the old program, and the
         // pipeline is looked up by the program's identity, so an edit of Tonemap.ps.hlsl shows without a restart.
@@ -62,7 +63,7 @@ namespace DXEngine
         {
             // Never leave the output unwritten: a view texture that nobody wrote is transparent, and the editor shows a blank
             // panel with no hint why. Magenta says "the tone-mapping shader is missing or does not compile".
-            cmd->ClearRenderTarget(ctx.targets.output, 1.0f, 0.0f, 1.0f, 1.0f);
+            cmd->ClearRenderTarget(output, 1.0f, 0.0f, 1.0f, 1.0f);
             static bool reported = false;
             if (!reported)
             {
@@ -74,16 +75,16 @@ namespace DXEngine
         }
 
         const RenderEnvironment& env = ctx.environment;
-        const ToneMapConstants constants = MakeToneMapConstants(env, ctx.bloom != nullptr, ctx.targets.output->GetWidth(),
-                                                                ctx.targets.output->GetHeight(), static_cast<float>(ctx.totalTime));
+        ToneMapConstants constants = MakeToneMapConstants(env, ctx.bloom != nullptr, output->GetWidth(), output->GetHeight(), static_cast<float>(ctx.totalTime));
+        if (ctx.smoothed) constants.sharpness = std::clamp(env.antiAliasing.sharpness, 0.0f, 1.0f);
         m_Constants->Update(&constants, sizeof(constants), 0);
 
         // The output first: that unbinds the HDR target as a render target, so it can be read as a texture right after.
-        cmd->SetRenderTarget(ctx.targets.output, nullptr);
+        cmd->SetRenderTarget(output, nullptr);
 
         RHI::ViewportDesc vp;
-        vp.width    = static_cast<float>(ctx.targets.output->GetWidth());
-        vp.height   = static_cast<float>(ctx.targets.output->GetHeight());
+        vp.width    = static_cast<float>(output->GetWidth());
+        vp.height   = static_cast<float>(output->GetHeight());
         vp.minDepth = 0.0f;
         vp.maxDepth = 1.0f;
         cmd->SetViewport(vp);

@@ -11,9 +11,17 @@
 // It reuses the colour pass's bindings: b2 MaterialBufferData and the material's textures (Material binding of MeshDrawer),
 // sampler s0. Defines (ShaderCache::GetShadowCasterShader), only those that this material has:
 //   HAS_TEXCOORDS_ATTRIBUTE, HAS_DIFFUSE_TEXTURE, HAS_OPACITY_MAP
+// With MOTION_VECTORS (MotionPass) it also writes how far the pixel went, and then a solid object has it too (no SHADOW_ALPHA_TEST).
 // Or, for the GPU terrain's patch with holes (TerrainPatch.vs.hlsl): TERRAIN_PATCH, TERRAIN_PATCH_HOLES, and only the holes are discarded.
 
 #include "common.hlsli"
+
+#ifndef MOTION_VECTORS
+#define MOTION_VECTORS 0
+#endif
+#ifndef SHADOW_ALPHA_TEST
+#define SHADOW_ALPHA_TEST 0
+#endif
 
 struct ShadowPSInput
 {
@@ -24,18 +32,29 @@ struct ShadowPSInput
 #if HAS_TEXCOORDS_ATTRIBUTE
     float2 texCoord : TEXCOORD0;
 #endif
+#if MOTION_VECTORS
+    float4 now : TEXCOORD1;
+    float4 before : TEXCOORD2;
+#endif
 };
 
+#if MOTION_VECTORS
+float2 main(ShadowPSInput input) : SV_Target
+#else
 void main(ShadowPSInput input)
+#endif
 {
 #if TERRAIN_PATCH_HOLES
     if (IsTerrainHole(input.terrainCell)) discard;
-#else
+#elif SHADOW_ALPHA_TEST || !MOTION_VECTORS
     float a = diffuseColor.a * alpha;
 #if HAS_TEXCOORDS_ATTRIBUTE
     a *= SampleDiffuseTexture(input.texCoord).a;      // 1 when the material has no diffuse picture
     a *= SampleOpacityMap(input.texCoord);             // 1 when it has no opacity map
 #endif
     clip(a - ALPHA_TEST_THRESHOLD);
+#endif
+#if MOTION_VECTORS
+    return (input.before.xy / input.before.w - input.now.xy / input.now.w) * float2(0.5, -0.5);      // in uv: where it was, minus where it is
 #endif
 }

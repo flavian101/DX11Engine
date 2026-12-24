@@ -120,6 +120,7 @@ int main()
 
     auto view = renderer.CreateView("outline");
     view->SetSize(static_cast<int>(kSize), static_cast<int>(kSize));
+    view->SetAntiAliasing(AntiAliasing::Off);          // pictures are compared pixel for pixel (temporal anti-aliasing: anti_aliasing_tests)
     view->SetClearColor(0.0f, 0.0f, 0.0f);
 
     // the cube's coverage, from the pictures with and without it (the wall hidden too, so all of the cube shows)

@@ -1,5 +1,6 @@
 #pragma once
 #include "scene/scatter/ScatterThing.h"
+#include "AntiAliasing.h"
 #include "ToneMapping.h"
 #include "renderer/ConstantBufferTypes.h"
 #include "scene/SceneEnvironment.h"   // SceneFog: plain data
@@ -98,6 +99,7 @@ namespace DXEngine
 
         // Non-owning. Points into the scene's Animator component, valid for the frame.
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices       = nullptr;
+        const std::vector<DirectX::XMFLOAT4X4>* previousBones      = nullptr;   // only in BatchQueue::moved: the pose of the picture before
 
         float distanceToCamera = 0.0f;           // used for sorting only; the NEAREST instance for an instanced draw
         bool  receivesShadows  = true;           // MeshRendererComponent::receivesShadows: skips the shadow lookup when false
@@ -121,10 +123,12 @@ namespace DXEngine
         std::vector<DrawItem> transparent;  // sorted far-to-near, one instance each (merging would break the order)
         std::vector<DrawItem> highlighted;  // the meshes of highlighted entities, again (SelectionOutlinePass draws them into its mask),
                                             // one instance each, weakest style first so the strongest is written last
+        std::vector<DrawItem> moved;        // the opaque meshes of entities that moved since this view's last picture, again (MotionPass): one
+                                            // object each, but TWO matrices (where it is, where it was). Empty without temporal anti-aliasing
         std::vector<InstanceGPU> instances; // uploaded as-is to the scene instance buffer (InstanceSystem)
 
         // clear() keeps vector capacity -> no per-frame heap allocation after warm-up
-        void Clear() { background.clear(); opaque.clear(); transparent.clear(); highlighted.clear(); instances.clear(); }
+        void Clear() { background.clear(); opaque.clear(); transparent.clear(); highlighted.clear(); moved.clear(); instances.clear(); }
 
         // Objects drawn by a list (a DrawItem is a draw, not an object).
         static uint32_t CountInstances(const std::vector<DrawItem>& list)
@@ -250,6 +254,7 @@ namespace DXEngine
         SceneBloom bloom;                    // the glow around bright light (BloomPass + TonemapPass)
         SceneColorGrading grading;           // white balance, contrast, saturation, vignette, grain (TonemapPass)
         ShadingSettings shading;             // specular anti-aliasing, the diffuse model
+        AntiAliasingSettings antiAliasing;   // the edges (TemporalPass, FxaaPass)
         LightCullingMode lightCulling = LightCullingMode::Clustered;
         // Draw the opaque geometry once, depth only, before shading it: the expensive lit pixel shader then runs once per
         // visible pixel instead of once per covering triangle. Costs a second vertex pass, so it pays off in scenes with

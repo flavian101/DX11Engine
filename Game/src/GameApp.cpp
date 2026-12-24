@@ -126,6 +126,9 @@ private:
             return false;
         }
         SetWindowTextW(Application::Get().GetWindow().GetHwnd(), Widen(found->project.title).c_str());
+        RenderEnvironment environment = Renderer::Get().GetEnvironment();
+        environment.antiAliasing = found->project.antiAliasing;
+        Renderer::Get().SetEnvironment(environment);
 
         const std::filesystem::path scenePath = found->project.StartScenePath(found->folder);
         std::ifstream in(scenePath, std::ios::binary);

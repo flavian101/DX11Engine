@@ -81,6 +81,7 @@ int main()
     camera->SetRotation({ 0, 0, 0 });                       // looking down -z
     auto view = renderer.CreateView("lines");
     view->SetSize(static_cast<int>(kSize), static_cast<int>(kSize));
+    view->SetAntiAliasing(AntiAliasing::Off);          // pictures are compared pixel for pixel (temporal anti-aliasing: anti_aliasing_tests)
     view->SetClearColor(0, 0, 0);
 
     // one line from -1 to 1 along x, put in three places: in front of the cube, on its front face, behind it

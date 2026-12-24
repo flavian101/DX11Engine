@@ -125,6 +125,7 @@ int main()
 
     auto view = renderer.CreateView("test");
     view->SetSize(128, 128);
+    view->SetAntiAliasing(AntiAliasing::Off);          // pictures are compared pixel for pixel (temporal anti-aliasing: anti_aliasing_tests)
     constexpr uint32_t kCentre = 64, kOutside = 20;          // under the brush, and about 15 m from it
     std::shared_ptr<const FoliageModels> shapes;             // the built-in rocks and plants, made on this GPU the first time
     const auto draw = [&](uint32_t column)

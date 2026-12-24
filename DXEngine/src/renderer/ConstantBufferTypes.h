@@ -273,7 +273,7 @@ namespace DXEngine {
         float    bloomAdditive = 0.0f;      // 1: the glow is added (a threshold is set); 0: mixed in, energy conserving
         float    aspect = 1.0f;             // output width / height (a round vignette)
         float    dither = 1.0f;             // 1: break up banding in the 8-bit output
-        float    padding = 0.0f;
+        float    sharpness = 0.0f;          // 0..1: takes back what the temporal anti-aliasing softened; 0 = nothing
     };
     static_assert(sizeof(ToneMapConstants) == 80, "ToneMapConstants must stay 80 bytes to match the HLSL cbuffer");
 
@@ -288,6 +288,27 @@ namespace DXEngine {
         float prefilter;                    // 1 = the first downsample: threshold + firefly suppression
     };
     static_assert(sizeof(BloomConstants) == 32, "BloomConstants must stay 32 bytes to match the HLSL cbuffer");
+
+    // Constant buffer b6 (CB_Post_Process) while MotionPass draws. MIRRORED by cbuffer MotionData in ShadowCaster.vs.hlsl. Transposed, not jittered.
+    struct MotionConstants
+    {
+        DirectX::XMMATRIX currentViewProjection;
+        DirectX::XMMATRIX previousViewProjection;
+    };
+    static_assert(sizeof(MotionConstants) == 128, "MotionConstants must match cbuffer MotionData");
+
+    // Constant buffer b6 (CB_Post_Process) while TemporalPass draws. MIRRORED by cbuffer TemporalData in Temporal.ps.hlsl.
+    struct TemporalConstants
+    {
+        DirectX::XMFLOAT4X4 reprojection;    // as rows, NOT transposed
+        DirectX::XMFLOAT2 jitter;            // clip space
+        DirectX::XMFLOAT2 pictureSize;
+        float newWeight;
+        float exposureScale;
+        float objectsMoved;                  // 1 = SRV_Motion is bound
+        float padding;
+    };
+    static_assert(sizeof(TemporalConstants) == 96, "TemporalConstants must match cbuffer TemporalData");
 
     // Constant buffer b6 (CB_Post_Process) while SelectionOutlinePass draws its mask. MIRRORED by cbuffer MaskData in SelectionMask.ps.hlsl.
     // The mask is RGBA8: r = this pixel of a highlighted mesh is in front (depth tested), g = it is covered at all, b = the style / 3.
@@ -382,6 +403,7 @@ namespace DXEngine {
         CB_Environment = 8,        // Image based lighting (EnvironmentConstants)
         CB_Draw = 9,               // DrawConstants: instance base + receiveShadows, the only per-draw upload
         CB_Particle = 10,          // ParticleDrawConstants (particles/ParticleRenderPack.h): how one emitter's quads are drawn
+        CB_PreviousBones = 12,     // BoneMatrixBuffer: the pose of the picture before (MotionPass)
         CB_TerrainPatch = 11       // TerrainPatchConstants: the GPU terrain's camera and ranges, per terrain draw
     };
 
@@ -411,6 +433,8 @@ namespace DXEngine {
         SRV_BloomDetail     = 51,   // Texture2D<float4>          bloomDetail          BloomPass, upsampling: the finer level the wider glow is mixed into
         SRV_LinePoints      = 53,   // StructuredBuffer<float3>   LinePoints           LinesPass: the points of one set of lines, two by two (vertex stage)
         SRV_LineInstances   = 54,   // StructuredBuffer<LineInstance> LineInstances    LinesPass: where each set stands, and its colour (vertex stage)
+        SRV_TemporalHistory = 55,   // Texture2D<float4>          history              TemporalPass: the smoothed picture before
+        SRV_Motion          = 56,   // Texture2D<float2>          motion               MotionPass: where moving things were, minus where they are (uv)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

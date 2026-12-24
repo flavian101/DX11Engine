@@ -1,6 +1,8 @@
 #include "dxpch.h"
 #include "GameProject.h"
 #include "serialization/Json.h"
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
@@ -25,6 +27,7 @@ namespace DXEngine
     {
         Json::Value o = Json::Value::MakeObject();
         o.Set("format", kFormat).Set("version", kVersion).Set("title", title).Set("startScene", startScene);
+        o.Set("antiAliasing", AntiAliasingId(antiAliasing.method)).Set("sharpness", std::round(antiAliasing.sharpness * 1000.0) / 1000.0);
         return o.Dump() + "\n";
     }
 
@@ -43,6 +46,14 @@ namespace DXEngine
         else if (j.Has("title")) result.warnings.push_back("the title is not a text, used '" + project.title + "'");
         project.startScene = j["startScene"].AsString();
         if (project.startScene.empty()) result.warnings.push_back("there is no start scene");
+        if (j.Has("antiAliasing"))
+        {
+            const std::string id = j["antiAliasing"].AsString();
+            project.antiAliasing.method = AntiAliasingFrom(id, project.antiAliasing.method);
+            if (id != AntiAliasingId(project.antiAliasing.method))
+                result.warnings.push_back("the anti-aliasing '" + id + "' is not known, used '" + AntiAliasingId(project.antiAliasing.method) + "'");
+        }
+        project.antiAliasing.sharpness = std::clamp(j["sharpness"].AsFloat(project.antiAliasing.sharpness), 0.0f, 1.0f);
         out = std::move(project);
         result.ok = true;
         return result;

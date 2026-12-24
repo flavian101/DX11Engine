@@ -160,6 +160,7 @@ namespace DXEngine
                     GameProject project;
                     project.title = m_Options.title.empty() ? std::string("DXEngine Game") : m_Options.title;
                     project.startScene = sceneName;
+                    project.antiAliasing = m_Options.antiAliasing;
                     if (!Write(GameProject::kFileName, project.ToJson())) return false;
                     return true;
                 }

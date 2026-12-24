@@ -1,6 +1,7 @@
 // ShadowCaster.vs.hlsl
 //
-// The ONLY shader of the shadow pass: a depth-only vertex shader (there is no pixel shader).
+// The ONLY shader of the shadow pass: a depth-only vertex shader (there is no pixel shader). With MOTION_VECTORS it is also MotionPass's: an
+// object that moved, drawn from the camera, with where each vertex was in the picture before.
 //
 // It reuses the bindings the normal vertex shaders use, so the renderer does not need a second set of uploads:
 //   b0 TransformBuffer : ViewProjection (once per shadow view)
@@ -18,13 +19,33 @@
 //   SHADOW_ALPHA_TEST        the caster is a CUT-OUT (RenderState::alphaTest): ShadowCaster.ps.hlsl discards the holes of its picture
 //   HAS_TEXCOORDS_ATTRIBUTE  (cut-out only) the picture is read, so the UV is passed on (raw: the pixel shader applies the
 //                            material's scale and offset, like the colour pass does)
+//   MOTION_VECTORS           (ShaderCache::GetMotionShader) the object is TWO instances: where it is, then where it was; and it has a second
+//                            pose. ShadowCaster.ps.hlsl writes how far each pixel went.
 
 #include "common.hlsli"
 
 #ifndef SHADOW_ALPHA_TEST
 #define SHADOW_ALPHA_TEST 0
 #endif
+#ifndef MOTION_VECTORS
+#define MOTION_VECTORS 0
+#endif
 #define SHADOW_PASSES_UV (SHADOW_ALPHA_TEST && HAS_TEXCOORDS_ATTRIBUTE)
+
+#if MOTION_VECTORS
+// Mirrors MotionConstants in renderer/ConstantBufferTypes.h (b6 = CB_Post_Process). Neither matrix is jittered; ViewProjection (b0) is.
+cbuffer MotionData : register(b6)
+{
+    float4x4 CurrentViewProjection;
+    float4x4 PreviousViewProjection;
+};
+#if HAS_SKINNING_ATTRIBUTES
+cbuffer PreviousBoneMatrices : register(b12)
+{
+    float4x4 PreviousBones[128];
+};
+#endif
+#endif
 
 struct ShadowVSInput
 {
@@ -46,6 +67,10 @@ struct ShadowVSOutput
 #if SHADOW_PASSES_UV
     float2 texCoord : TEXCOORD0;
 #endif
+#if MOTION_VECTORS
+    float4 now : TEXCOORD1;
+    float4 before : TEXCOORD2;
+#endif
 };
 
 ShadowVSOutput main(ShadowVSInput input)
@@ -61,6 +86,9 @@ ShadowVSOutput main(ShadowVSInput input)
     // EXACTLY the blend StandardVertexShader does (weights re-normalised, bone index validated), or a shadow would
     // not line up with the mesh it belongs to.
     float4 skinnedPos = float4(0.0f, 0.0f, 0.0f, 0.0f);
+#if MOTION_VECTORS
+    float4 skinnedBefore = float4(0.0f, 0.0f, 0.0f, 0.0f);
+#endif
     float totalWeight = input.blendWeights.x + input.blendWeights.y + input.blendWeights.z + input.blendWeights.w;
     float4 weights = input.blendWeights;
     if (totalWeight > 0.0001f)
@@ -73,12 +101,25 @@ ShadowVSOutput main(ShadowVSInput input)
         {
             uint boneIndex = input.blendIndices[i];
             if (boneIndex < 128)
+            {
                 skinnedPos += weights[i] * mul(localPos, BoneMatrices[boneIndex]);
+#if MOTION_VECTORS
+                skinnedBefore += weights[i] * mul(localPos, PreviousBones[boneIndex]);
+#endif
+            }
         }
     }
     output.position = mul(mul(skinnedPos, world), ViewProjection);
 #else
+    const float4 skinnedPos = localPos;
+#if MOTION_VECTORS
+    const float4 skinnedBefore = localPos;
+#endif
     output.position = mul(mul(localPos, world), ViewProjection);
+#endif
+#if MOTION_VECTORS
+    output.now = mul(mul(skinnedPos, world), CurrentViewProjection);
+    output.before = mul(mul(skinnedBefore, LoadWorldMatrix(input.instanceId + 1)), PreviousViewProjection);
 #endif
     return output;
 }
