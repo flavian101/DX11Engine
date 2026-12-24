@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <utility>
 
 namespace DXEngine
 {
@@ -44,29 +45,98 @@ namespace DXEngine
             }
         }
 
-        if (!m_Load)
+        // It is on its way already: that one is used. Taken out of the queue when nobody has started on it (this thread is as good), else
+        // waited for. Whoever asked for it hears of it all the same.
+        bool asked = false, askedReload = false;
+        if (m_Queue && !reload)
         {
-            result.message = "Cannot import " + name + ": no importer is set up";
-            log.Error(result.message);
-            return result;
+            asked = m_Queue->GiveBack(path, askedReload);
+            Collect();
+            const std::string key = Assets::NormalizePath(path);
+            for (auto it = m_Arrived.rbegin(); it != m_Arrived.rend(); ++it)
+            {
+                if (Assets::NormalizePath(it->loaded.path) != key) continue;
+                if (it->finished && it->loaded.asset) break;                  // (it was in the library, and somebody unloaded it since)
+                Finish(library, log, *it);
+                result.model = library.Find(path);
+                result.message = it->message;
+                return result;
+            }
         }
 
+        Arrival arrival = ReadNow(path, reload || askedReload);
+        Finish(library, log, arrival);
+        if (arrival.loaded.asset) result.model = library.Find(path);
+        result.message = arrival.message;
+        if (asked) m_Arrived.push_back(std::move(arrival));
+        return result;
+    }
+
+    ModelImporter::Arrival ModelImporter::ReadNow(const std::string& path, bool reload)
+    {
+        Arrival arrival;
+        arrival.loaded.path = path;
+        arrival.loaded.reload = reload;
+        if (!m_Load) { arrival.loaded.error = "no importer is set up"; return arrival; }
         const auto start = std::chrono::steady_clock::now();
-        std::string error;
-        std::shared_ptr<ModelAsset> asset = m_Load(path, reload, error);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        arrival.loaded.asset = m_Load(path, reload, arrival.loaded.error);
+        arrival.loaded.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return arrival;
+    }
+
+    void ModelImporter::LoadInBackground(std::vector<LoadFunction> readers)
+    {
+        m_Queue.reset();
+        m_Arrived.clear();
+        if (!readers.empty()) m_Queue = std::make_unique<ModelLoadQueue>(std::move(readers));
+    }
+
+    void ModelImporter::Ask(const std::string& path, bool reload, bool whenIdle)
+    {
+        if (m_Queue) m_Queue->Ask(path, reload, whenIdle);
+    }
+
+    void ModelImporter::Collect()
+    {
+        Arrival arrival;
+        while (m_Queue && m_Queue->Take(arrival.loaded)) m_Arrived.push_back(std::exchange(arrival, {}));
+    }
+
+    bool ModelImporter::IsOnItsWay(const std::string& path) const
+    {
+        const std::string key = Assets::NormalizePath(path);
+        return (m_Queue && m_Queue->Has(path)) ||
+               std::any_of(m_Arrived.begin(), m_Arrived.end(), [&](const Arrival& a) { return Assets::NormalizePath(a.loaded.path) == key; });
+    }
+
+    bool ModelImporter::NextArrival(Arrival& out)
+    {
+        Collect();
+        if (m_Arrived.empty()) return false;
+        out = std::move(m_Arrived.front());
+        m_Arrived.pop_front();
+        return true;
+    }
+
+    void ModelImporter::Finish(ModelLibrary& library, Assets::ImportLog& log, Arrival& arrival)
+    {
+        if (arrival.finished) return;
+        arrival.finished = true;
+        const std::string& path = arrival.loaded.path;
+        const std::string name = std::filesystem::path(path).filename().string();
+        const std::shared_ptr<ModelAsset>& asset = arrival.loaded.asset;
+        const double ms = arrival.loaded.ms;
+        if (const ImportedModel* known = library.Find(path)) arrival.before = known->asset;
 
         if (!asset)
         {
-            result.message = "Could not import " + name + (error.empty() ? "" : ": " + error);
-            log.Error(result.message);
-            return result;
+            arrival.message = "Could not import " + name + (arrival.loaded.error.empty() ? "" : ": " + arrival.loaded.error);
+            log.Error(arrival.message);
+            return;
         }
+        library.Add(path, asset, ms);
 
-        const ImportedModel& entry = library.Add(path, asset, ms);
-        result.model = &entry;
-
-        std::string summary = std::string(reload ? "Reimported " : "Imported ") + name + ": " +
+        std::string summary = std::string(arrival.loaded.reload ? "Reimported " : "Imported ") + name + ": " +
             std::to_string(asset->meshes.size()) + " meshes, " + std::to_string(asset->GetTotalTriangleCount()) + " triangles, " +
             std::to_string(asset->materials.size()) + " materials";
         if (asset->IsSkinned())
@@ -83,12 +153,11 @@ namespace DXEngine
                      ms, t.read * 1000.0, t.textureCount, t.textures * 1000.0, t.build * 1000.0, t.lodMeshes, t.lods * 1000.0);
         else
             snprintf(time, sizeof(time), " in %.0f ms", ms);
-        result.message = summary + time;
-        log.Info(result.message);
+        arrival.message = summary + time;
+        log.Info(arrival.message);
         for (const std::string& w : asset->warnings)
             log.Warning(name + ": " + w);
         if (!asset->warnings.empty())
-            result.message += " (" + std::to_string(asset->warnings.size()) + " warnings)";
-        return result;
+            arrival.message += " (" + std::to_string(asset->warnings.size()) + " warnings)";
     }
 }

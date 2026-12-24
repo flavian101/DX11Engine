@@ -50,10 +50,13 @@ namespace DXEngine
         // Writes 'image' as a cooked copy (to a temporary name first, so a half-written file is never read).
         bool Write(const std::string& file, const PreparedImage& image, std::string* error = nullptr);
 
-        // RGBA8 levels -> BC7. 'd3d11Device' (an ID3D11Device*): its GPU encoder, which must run on the thread that owns the
-        // device's immediate context; null: the CPU encoder (much slower: small images, tests). False leaves 'image' as it was:
-        // also when its sides are not multiples of 4.
+        // RGBA8 levels -> BC7. 'd3d11Device' (an ID3D11Device*) says which GPU does it; null: the CPU encoder (much slower: small images,
+        // tests). False leaves 'image' as it was: also when its sides are not multiples of 4.
+        // Any thread. The encoder draws on a device of its own on that GPU, never on the one it is given (whose immediate context belongs
+        // to the thread that renders), one image at a time: a second caller waits for the first one's image.
         bool CompressBC7(PreparedImage& image, void* d3d11Device, std::string* error = nullptr);
+        // Lets go of that device (the program ends). It is made again when it is needed.
+        void ReleaseEncoder();
 
         // What this run did, for the Statistics panel and the import report.
         struct Stats

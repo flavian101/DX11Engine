@@ -16,6 +16,7 @@ namespace DXEngine
         }
         m_Bytes = saved.text.size();
         m_States.push_back(std::move(saved.text));
+        m_Numbers.push_back(++m_LastNumber);
         m_Index = 0;
         out.ok = true;
         return out;
@@ -42,9 +43,11 @@ namespace DXEngine
         {
             m_Bytes -= m_States.back().size();
             m_States.pop_back();
+            m_Numbers.pop_back();
         }
         m_Bytes += saved.text.size();
         m_States.push_back(std::move(saved.text));
+        m_Numbers.push_back(++m_LastNumber);
         m_Index = m_States.size() - 1;
         Trim();
         ++m_Version;
@@ -111,6 +114,7 @@ namespace DXEngine
         }
         if (drop == 0) return;
         m_States.erase(m_States.begin(), m_States.begin() + drop);
+        m_Numbers.erase(m_Numbers.begin(), m_Numbers.begin() + drop);
         m_Bytes = bytes;
         m_Index = m_Index >= drop ? m_Index - drop : 0;
     }

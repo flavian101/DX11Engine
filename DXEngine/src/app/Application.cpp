@@ -93,6 +93,7 @@ namespace DXEngine {
 		m_LayerStack.Clear();
 		m_Renderer.reset();
 		ModelCache::WaitForWrites();
+		TextureCache::ReleaseEncoder();
 		LoadProgress::SetListener({});                   // the bar goes, then the window
 	}
 

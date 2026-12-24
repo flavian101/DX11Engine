@@ -3,6 +3,8 @@
 #include "ComponentRegistry.h"
 #include "ComponentSerialization.h"
 #include "Scene.h"
+#include "assets/AssetCatalog.h"
+#include "assets/AssetNames.h"
 #include "scene/prefab/Prefab.h"
 #include "scene/prefab/PrefabLibrary.h"
 #include "scene/scatter/ScatterFromFoliage.h"
@@ -753,6 +755,23 @@ namespace DXEngine
             return result;
         }
 
+        // The model files a value names, each once, in their order: the parts of models ("model/a.fbx#mesh/3") and what stands under "model".
+        static void CollectModels(const Value& value, const std::string& key, std::vector<std::string>& out)
+        {
+            if (value.IsArray()) { for (size_t i = 0; i < value.Size(); ++i) CollectModels(value.At(i), key, out); return; }
+            if (value.IsObject()) { for (const std::string& k : value.Keys()) CollectModels(value[k], k, out); return; }
+            if (!value.IsString()) return;
+            const std::string name = value.AsString();
+            std::string path; AssetNames::ModelPart part; size_t index;
+            if (!AssetNames::ParseModelPart(name, path, part, index))
+            {
+                const size_t dot = name.rfind('.');
+                if (key != "model" || dot == std::string::npos || !Assets::IsModelExtension(name.substr(dot))) return;
+                path = name;
+            }
+            if (std::find(out.begin(), out.end(), path) == out.end()) out.push_back(path);
+        }
+
         LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options)
         {
             LoadResult result;
@@ -776,6 +795,13 @@ namespace DXEngine
                 for (const std::string& file : root["prefabs"].Keys())
                     if (std::string why; !bridge.Prefabs().GoBack(file, root["prefabs"][file].AsString(), bridge, &why)) ctx.Warn(why);
 
+            std::vector<std::string> models;
+            if (!options.snapshot)
+            {
+                CollectModels(root["materials"], {}, models);
+                CollectModels(root["entities"], {}, models);
+                bridge.Expect(models);
+            }
             MaterialTableFromJson(root["materials"], ctx);
 
             Scene fresh;                                   // built on the side: a failure half way leaves the caller's scene alone
@@ -792,6 +818,12 @@ namespace DXEngine
                     expanded.push_back(PrefabText::ToValue(node));
                     entries.push_back(&expanded.back());
                 }
+            }
+            if (!options.snapshot && !expanded.empty())
+            {
+                models.clear();                            // (the prefabs' own: what is there or on its way already is not read twice)
+                for (const Value& node : expanded) CollectModels(node, {}, models);
+                bridge.Expect(models);
             }
             const std::vector<Entity> created = AddEntities(fresh, entries, ctx, options.label);
 

@@ -142,9 +142,13 @@ private:
 
         // the engine's own asset services, rooted where game.json is (the scene's names are relative to that folder)
         auto device = Renderer::Get().GetDevice();
-        m_Importer.SetLoadFunction(MakeModelLoaderFunction([device] { return device; }));
+        const auto shared = ModelLoader::MakeShared();
+        const auto reader = [&] { return MakeModelLoaderFunction([device] { return device; }, shared); };
+        m_Importer.SetLoadFunction(reader());
+        m_Importer.LoadInBackground({ reader(), reader() });                         // the scene's models are read side by side
         EngineAssetBridge bridge(device, m_Models, m_Importer, m_Log, found->folder.generic_string());
         const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text.str(), m_Scene, bridge);
+        m_Importer.LoadInBackground({});
         for (const std::string& w : loaded.warnings) Log::Warning("Scene", w);       // (what the importer said is in the Log already: ImportLog)
         if (!loaded.ok)
         {

@@ -9,7 +9,7 @@ namespace DXEngine
 {
     // A 2D texture made ready on the CPU, every mip level back to back (what RHI::TextureDesc::initialData takes): decoded and
     // mipped from its file, or read from the cooked cache. Making one needs no device, so many can be made at once on worker
-    // threads; ImageLoader::CreatePrepared then compresses (on the GPU), stores the cooked copy and uploads it on the device's thread.
+    // threads; ImageLoader::CreatePrepared then compresses (on the GPU), stores the cooked copy and uploads it.
     struct PreparedImage
     {
         std::string        name;                 // the texture's debug name: the source file (scene files name textures by it)

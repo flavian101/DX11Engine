@@ -22,6 +22,7 @@
 #include <assimp/scene.h>
 #include <chrono>
 #include <filesystem>
+#include <mutex>
 
 namespace DXEngine
 {
@@ -44,6 +45,15 @@ namespace DXEngine
             return absolute.lexically_normal().generic_string() + "|" + options.Key();
         }
     }
+
+    struct ModelLoader::Shared
+    {
+        std::shared_ptr<TextureLoader::Loaded> textures = std::make_shared<TextureLoader::Loaded>();
+        std::mutex mutex;
+        std::unordered_map<std::string, std::weak_ptr<ModelAsset>> models;      // path + options -> the asset, while it lives
+    };
+
+    std::shared_ptr<ModelLoader::Shared> ModelLoader::MakeShared() { return std::make_shared<Shared>(); }
 
     // The usual files on the disk, noting the ones that are read: a cooked model is out of date when any of them changes.
     class ModelLoader::FileNoter : public Assimp::IOSystem
@@ -79,15 +89,16 @@ namespace DXEngine
         explicit ImportContext(const ModelLoadOptions& o) : options(o) {}
     };
 
-    ModelLoader::ModelLoader(std::shared_ptr<RHI::IGraphicsDevice> device)
+    ModelLoader::ModelLoader(std::shared_ptr<RHI::IGraphicsDevice> device, std::shared_ptr<Shared> shared)
         : m_Device(std::move(device))
         , m_Importer(std::make_unique<Assimp::Importer>())
-        , m_TextureLoader(std::make_shared<TextureLoader>(m_Device))
+        , m_TextureLoader(std::make_shared<TextureLoader>(m_Device, (shared ? shared : shared = MakeShared())->textures))
         , m_MaterialProcessor(std::make_unique<MaterialProcessor>(m_TextureLoader))
         , m_MeshProcessor(std::make_unique<MeshProcessor>())
         , m_SkeletonProcessor(std::make_unique<SkeletonProcessor>())
         , m_AnimationProcessor(std::make_unique<AnimationProcessor>())
         , m_PostProcessor(std::make_unique<ModelPostProcessor>())
+        , m_Shared(std::move(shared))
     {
         m_Files = new FileNoter();
         m_Importer->SetIOHandler(m_Files);                                          // (the importer owns it)
@@ -99,17 +110,21 @@ namespace DXEngine
 
     ModelLoader::~ModelLoader() = default;
 
-    std::shared_ptr<ModelAsset> ModelLoader::LoadModel(const std::string& filePath, const ModelLoadOptions& options)
+    std::shared_ptr<ModelAsset> ModelLoader::LoadModel(const std::string& filePath, const ModelLoadOptions& options, const std::vector<std::string>& notes)
     {
         m_LastError.clear();
 
         const std::string key = CacheKey(filePath, options);
         m_TextureLoader->SetMaxSize(options.maxTextureSize);
-        if (auto it = m_Loaded.find(key); it != m_Loaded.end())
         {
-            if (auto alive = it->second.lock()) return alive;
-            m_Loaded.erase(it);
+            std::lock_guard<std::mutex> lock(m_Shared->mutex);
+            if (auto it = m_Shared->models.find(key); it != m_Shared->models.end())
+            {
+                if (auto alive = it->second.lock()) return alive;
+                m_Shared->models.erase(it);
+            }
         }
+        const auto stopped = [this] { if (!LoadProgress::Stopping()) return false; m_LastError = "it was stopped"; return true; };
 
         if (!m_Device) { m_LastError = "there is no graphics device"; return nullptr; }
         std::error_code ec;
@@ -121,15 +136,28 @@ namespace DXEngine
         const std::string fileName = std::filesystem::path(filePath).filename().string();
         const LoadProgress::Scope loading("reading " + fileName);      // (inside a scene's load: that load's bar goes on after it)
 
+        // However this ends (an exception as well), nothing of this file is left for the next one.
+        struct Leave
+        {
+            ModelLoader& loader;
+            ~Leave()
+            {
+                loader.m_TextureLoader->EndRecording();
+                loader.m_TextureLoader->ReleasePrefetched();
+                loader.m_TextureLoader->SetCurrentScene(nullptr);
+                loader.m_Importer->FreeScene();
+            }
+        } leave{ *this };
+
         const std::string cookedFile = ModelCache::FileFor(filePath, options.Key());
         if (!cookedFile.empty())
         {
             if (std::shared_ptr<ModelAsset> ready = LoadCooked(cookedFile, filePath))
             {
-                ready->loadTimes.total = seconds(start);
-                m_Loaded[key] = ready;
+                Finish(key, ready, notes, start);
                 return ready;
             }
+            if (stopped()) return nullptr;
             LoadProgress::Report("reading " + fileName, 0, 0);
         }
 
@@ -142,6 +170,7 @@ namespace DXEngine
             if (m_LastError.empty()) m_LastError = "the file could not be read";
             return nullptr;
         }
+        if (stopped()) return nullptr;
         const double readTime = seconds(start);
 
         ImportContext ctx(options);
@@ -161,6 +190,7 @@ namespace DXEngine
                 m_MaterialProcessor->ProcessMaterial(scene->mMaterials[i], ctx.directory, options, nullptr);
             textureCount = m_TextureLoader->Prefetch(m_TextureLoader->EndRecording(), "loading the textures of " + fileName);
         }
+        if (stopped()) return nullptr;
         const double texturesTime = seconds(texturesStart);
 
         const Clock::time_point buildStart = Clock::now();
@@ -174,17 +204,36 @@ namespace DXEngine
         asset->sourcePath = filePath;
         asset->name = std::filesystem::path(filePath).filename().string();
         m_PostProcessor->PostProcess(asset, options);      // scale, turn, GPU-friendly order, bounds, checks (problems -> warnings)
+        if (stopped()) return nullptr;                     // (before it is kept: some of its levels of detail may be missing)
 
         asset->loadTimes.read = readTime;
         asset->loadTimes.textures = texturesTime;
-        asset->loadTimes.build = seconds(buildStart);
-        asset->loadTimes.total = seconds(start);
         asset->loadTimes.textureCount = static_cast<uint32_t>(textureCount);
-
         if (!cookedFile.empty()) Cook(cookedFile, filePath, *asset, m_Files->files);
-
-        m_Loaded[key] = asset;
+        asset->loadTimes.build = seconds(buildStart);
+        Finish(key, asset, notes, start);
         return asset;
+    }
+
+    // The last step, before anybody else sees the asset: its meshes get their GPU buffers here, not in the first frame that draws them.
+    void ModelLoader::Finish(const std::string& key, const std::shared_ptr<ModelAsset>& asset, const std::vector<std::string>& notes, std::chrono::steady_clock::time_point start)
+    {
+        const auto from = std::chrono::steady_clock::now();
+        try
+        {
+            for (const ModelMesh& mesh : asset->meshes)
+                if (mesh.mesh) mesh.mesh->EnsureGPUResources();
+        }
+        catch (const std::exception& e)                    // (no video memory left, say.) The first draw tries again
+        {
+            Log::Warning("Import", asset->name + ": its meshes are not on the GPU yet: " + e.what());
+        }
+        asset->warnings.insert(asset->warnings.end(), notes.begin(), notes.end());
+        const auto now = std::chrono::steady_clock::now();
+        asset->loadTimes.build += std::chrono::duration<double>(now - from).count();
+        asset->loadTimes.total = std::chrono::duration<double>(now - start).count();
+        std::lock_guard<std::mutex> lock(m_Shared->mutex);
+        m_Shared->models[key] = asset;
     }
 
     void ModelLoader::Cook(const std::string& cookedFile, const std::string& filePath, const ModelAsset& asset, std::vector<std::string> files)
@@ -269,6 +318,7 @@ namespace DXEngine
         m_TextureLoader->StartModel();
         m_TextureLoader->SetCurrentScene(nullptr);
         const size_t textureCount = m_TextureLoader->Prefetch(requests, "loading the textures of " + fileName);
+        if (LoadProgress::Stopping()) { m_TextureLoader->ReleasePrefetched(); return nullptr; }
 
         auto asset = std::make_shared<ModelAsset>();
         for (const CookedModel::MaterialData& m : cooked.materials)
@@ -315,13 +365,19 @@ namespace DXEngine
 
     void ModelLoader::Forget(const std::string& filePath, const ModelLoadOptions& options)
     {
-        m_Loaded.erase(CacheKey(filePath, options));
+        {
+            std::lock_guard<std::mutex> lock(m_Shared->mutex);
+            m_Shared->models.erase(CacheKey(filePath, options));
+        }
         ModelCache::Forget(ModelCache::FileFor(filePath, options.Key()));
     }
 
     void ModelLoader::ClearCache()
     {
-        m_Loaded.clear();
+        {
+            std::lock_guard<std::mutex> lock(m_Shared->mutex);
+            m_Shared->models.clear();
+        }
         m_TextureLoader->ClearCache();
     }
 

@@ -443,7 +443,9 @@ namespace DXEngine
         {
             std::string reason;
             std::vector<uint8_t> bytes;
-            bool ok = !file.empty() && ReadBytes(file, bytes);
+            bool ok = false;
+            try { ok = !file.empty() && ReadBytes(file, bytes); }
+            catch (const std::exception&) {}                                                  // (no memory for it: the long way needs less at a time)
             if (!ok) reason = "there is none yet";
             else
             {

@@ -24,7 +24,7 @@ namespace DXEngine
             };
             Registry& TheRegistry()
             {
-                static Registry registry;
+                static Registry& registry = *new Registry;      // never destroyed: a worker may still hold a Task while the program ends
                 return registry;
             }
         }
@@ -51,6 +51,14 @@ namespace DXEngine
             std::lock_guard<std::mutex> lock(r.mutex);
             for (Entry& e : r.entries)
                 if (e.id == m_Id) { e.done = done; e.total = total; break; }
+        }
+
+        void Task::Say(const std::string& label, size_t done, size_t total)
+        {
+            Registry& r = TheRegistry();
+            std::lock_guard<std::mutex> lock(r.mutex);
+            for (Entry& e : r.entries)
+                if (e.id == m_Id) { e.label = label; e.done = done; e.total = total; break; }
         }
 
         std::shared_ptr<Task> Start(std::string label)

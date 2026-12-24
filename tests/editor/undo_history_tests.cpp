@@ -258,6 +258,38 @@ static void TestLimits()
     }
 }
 
+// The number of the state the scene is in: the same after an undo as it was then, another one after every edit.
+static void TestStateNumbers()
+{
+    World w; UndoHistory h;
+    const uint64_t none = h.State();
+    h.Reset(w.scene, w.bridge);
+    const uint64_t first = h.State();
+    CHECK(first != none);
+    h.Record(w.scene, w.bridge);
+    CHECK(h.State() == first);                                          // nothing changed
+    w.MoveRig(1.0f); h.Record(w.scene, w.bridge);
+    const uint64_t second = h.State();
+    CHECK(second != first);
+    h.Undo(w.ctx, w.bridge);
+    CHECK(h.State() == first);
+    h.Redo(w.ctx, w.bridge);
+    CHECK(h.State() == second);
+    h.Undo(w.ctx, w.bridge);
+    w.MoveRig(2.0f); h.Record(w.scene, w.bridge);
+    CHECK(h.State() != first && h.State() != second);                   // not the one that was undone
+    h.Reset(w.scene, w.bridge);
+    CHECK(h.State() != first && h.State() != second && h.State() != none);
+
+    UndoHistory few({ 2, 1u << 30 });                                   // the oldest go: the numbers go with them
+    few.Reset(w.scene, w.bridge);
+    w.MoveRig(3.0f); few.Record(w.scene, w.bridge);
+    const uint64_t middle = few.State();
+    w.MoveRig(4.0f); few.Record(w.scene, w.bridge);
+    few.Undo(w.ctx, w.bridge);
+    CHECK(few.State() == middle && few.Position() == 0);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -269,6 +301,7 @@ int main()
         { "a multi-selection survives undo and redo",         TestMultiSelectionSurvivesUndoAndRedo },
         { "refuses what it cannot write back",                TestRefusesWhatItCannotWriteBack },
         { "limits: steps and bytes",                          TestLimits },
+        { "state numbers",                                    TestStateNumbers },
     };
     for (const Test& t : tests)
     {

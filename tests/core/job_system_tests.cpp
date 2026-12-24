@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -69,8 +71,48 @@ static void SubmitRunsAndTheDestructorFinishes()
     CHECK(JobSystem::Get().WorkerCount() >= 1);
 }
 
+// A body that throws: the caller hears of it, once every other call that was under way has returned.
+static void ExceptionsComeOutAtTheCaller()
+{
+    for (unsigned workers : { 0u, 3u })
+    {
+        JobSystem pool(workers);
+        std::atomic<int> running{ 0 };
+        bool caught = false;
+        try
+        {
+            pool.ParallelFor(64, [&](size_t i)
+            {
+                ++running;
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+                --running;
+                if (i % 7 == 3) throw std::runtime_error("seven");
+            });
+        }
+        catch (const std::runtime_error& e) { caught = std::string(e.what()) == "seven"; }
+        CHECK(caught && running.load() == 0);
+        std::atomic<int> after{ 0 };
+        pool.ParallelFor(10, [&](size_t) { ++after; });       // the pool is as good as before
+        CHECK(after.load() == 10);
+    }
+}
+
+static void EveryThreadKnowsItsPool()
+{
+    JobSystem& shared = JobSystem::Get();
+    CHECK(&JobSystem::Background() != &shared && JobSystem::Background().WorkerCount() >= 1);
+    JobSystem mine(1);
+    std::thread([&] { JobSystem::UseHere(mine); CHECK(&JobSystem::Get() == &mine); }).join();
+    CHECK(&JobSystem::Get() == &shared);
+    std::atomic<JobSystem*> there{ nullptr };
+    { JobSystem other(1); other.Submit([&] { there = &JobSystem::Get(); }); CHECK(&other != &shared); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    CHECK(there.load() != &shared && there.load() != nullptr);
+}
+
 int main()
 {
+    ExceptionsComeOutAtTheCaller();
+    EveryThreadKnowsItsPool();
     EveryIndexOnce(0);
     EveryIndexOnce(1);
     EveryIndexOnce(4);

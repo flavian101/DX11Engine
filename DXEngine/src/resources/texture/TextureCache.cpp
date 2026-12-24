@@ -1,6 +1,9 @@
 #include "dxpch.h"
 #include "TextureCache.h"
+#include "core/Log.h"
 #include <d3d11.h>                 // before DirectXTex.h: it then declares the GPU encoder
+#include <dxgi.h>
+#include <wrl/client.h>
 #include "DirectXTex.h"
 #include <algorithm>
 #include <chrono>
@@ -23,6 +26,62 @@ namespace DXEngine
             Stats       g_Stats;
 
             void Fail(std::string* error, const std::string& message) { if (error) *error = message; }
+
+            // The GPU encoder's own device. DirectXTex works on the immediate context of the device it is given: on the renderer's that
+            // would be a second thread in the middle of a frame.
+            struct Encoder
+            {
+                std::mutex mutex;                          // held for a whole image (before g_Mutex, never the other way round)
+                Microsoft::WRL::ComPtr<ID3D11Device> device;
+                Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+                LUID gpu{};                                // the one it was made on, or could not be made on ('refused')
+                bool refused = false;
+
+                void Release()
+                {
+                    context.Reset();
+                    device.Reset();
+                    refused = false;
+                }
+
+                // On the GPU 'other' runs on. Null when it cannot be had (said once: it is not tried again for every image).
+                ID3D11Device* On(ID3D11Device* other)
+                {
+                    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+                    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+                    DXGI_ADAPTER_DESC desc{};
+                    if (FAILED(other->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&desc))) return nullptr;
+                    const bool same = desc.AdapterLuid.LowPart == gpu.LowPart && desc.AdapterLuid.HighPart == gpu.HighPart;
+                    if (same && (device || refused)) return device.Get();
+                    Release();
+                    gpu = desc.AdapterLuid;
+                    const HRESULT hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context);
+                    if (FAILED(hr))
+                    {
+                        Release();
+                        refused = true;
+                        Log::Warning("Texture", "no second graphics device for compressing textures: the CPU does it, which is much slower");
+                        return nullptr;
+                    }
+                    if (SUCCEEDED(device.As(&dxgi))) dxgi->SetGPUThreadPriority(-7);      // the frame goes first
+                    return device.Get();
+                }
+
+                // After each image: its buffers (hundreds of megabytes for a big one) go now, not when the next image comes. A device
+                // that was lost is made again for the next one.
+                void Done()
+                {
+                    if (!device) return;
+                    context->ClearState();
+                    context->Flush();
+                    if (device->GetDeviceRemovedReason() != S_OK) Release();
+                }
+            };
+            Encoder& TheEncoder()
+            {
+                static Encoder& encoder = *new Encoder;    // (ReleaseEncoder lets go of the device; a static's destructor would be too late for that)
+                return encoder;
+            }
 
             uint64_t Fnv1a(const std::string& text)
             {
@@ -268,10 +327,13 @@ namespace DXEngine
             const fs::path target(file);
             fs::create_directories(target.parent_path(), ec);
             fs::path temporary = target;
-            temporary += ".tmp";
+            temporary += "." + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetCurrentThreadId()) + ".tmp";      // (two loads may cook the same picture)
+            // the name says what is in it, so one that somebody else put there meanwhile is this very picture
+            const auto there = [&] { std::error_code ignored; return fs::is_regular_file(target, ignored); };
             if (FAILED(DirectX::SaveToDDSFile(levels.data(), levels.size(), Metadata(image), DirectX::DDS_FLAGS_NONE, temporary.wstring().c_str())))
             {
                 fs::remove(temporary, ec);
+                if (there()) return true;
                 Fail(error, "the cooked copy '" + file + "' could not be written");
                 return false;
             }
@@ -279,6 +341,7 @@ namespace DXEngine
             if (ec)
             {
                 fs::remove(temporary, ec);
+                if (there()) return true;
                 Fail(error, "the cooked copy '" + file + "' could not be put in place");
                 return false;
             }
@@ -295,15 +358,19 @@ namespace DXEngine
             const std::vector<DirectX::Image> levels = Levels(image);
             if (levels.empty()) { Fail(error, "the image's levels do not add up"); return false; }
 
-            const auto start = std::chrono::steady_clock::now();
+            auto start = std::chrono::steady_clock::now();
             const DXGI_FORMAT target = srgb ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
             DirectX::ScratchImage compressed;
             HRESULT hr = E_FAIL;
             bool onGpu = false;
             if (d3d11Device)
             {
-                hr = DirectX::Compress(static_cast<ID3D11Device*>(d3d11Device), levels.data(), levels.size(), Metadata(image), target,
-                                       DirectX::TEX_COMPRESS_BC7_QUICK, 1.0f, compressed);
+                Encoder& encoder = TheEncoder();
+                std::lock_guard<std::mutex> one(encoder.mutex);
+                start = std::chrono::steady_clock::now();                 // (waiting for another image is not compressing)
+                if (ID3D11Device* device = encoder.On(static_cast<ID3D11Device*>(d3d11Device)))
+                    hr = DirectX::Compress(device, levels.data(), levels.size(), Metadata(image), target, DirectX::TEX_COMPRESS_BC7_QUICK, 1.0f, compressed);
+                encoder.Done();
                 onGpu = SUCCEEDED(hr);
                 if (!onGpu) { std::lock_guard<std::mutex> lock(g_Mutex); g_Stats.gpuError = static_cast<long>(hr); }
             }
@@ -321,6 +388,13 @@ namespace DXEngine
             if (onGpu) ++g_Stats.onGpu;
             g_Stats.compressSeconds += seconds;
             return true;
+        }
+
+        void ReleaseEncoder()
+        {
+            Encoder& encoder = TheEncoder();
+            std::lock_guard<std::mutex> one(encoder.mutex);
+            encoder.Release();
         }
 
         Stats GetStats()

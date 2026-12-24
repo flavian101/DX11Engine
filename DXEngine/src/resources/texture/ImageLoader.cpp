@@ -143,11 +143,13 @@ namespace DXEngine
         {
             // the first time: compressed on the GPU (when it can be), then kept, so the next load only reads it
             void* native = device.GetAPI() == RHI::GraphicsAPI::DirectX11 ? device.GetnativeDevice() : nullptr;
-            if (TextureCache::Compression() && native)
-                TextureCache::CompressBC7(image, native);              // false: it stays RGBA8 (sides not multiples of 4)
+            const bool wanted = TextureCache::Compression() && image.width % 4 == 0 && image.height % 4 == 0;      // (other sides stay RGBA8)
+            // Kept only when it is what the file's name says: a picture that could not be compressed THIS time must not be read as the
+            // compressed one ever after.
             std::string error;
-            if (!TextureCache::Write(image.cookedFile, image, &error))
-                Say(error);
+            const bool keep = !wanted || (native && TextureCache::CompressBC7(image, native));
+            if (keep && !TextureCache::Write(image.cookedFile, image, &error)) Say(error);
+            if (!keep || !error.empty()) image.cookedFile.clear();     // there is none
         }
 
         RHI::TextureDesc desc;

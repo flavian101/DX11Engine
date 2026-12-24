@@ -61,7 +61,7 @@ namespace DXEngine
         m_Ctx.icons.triggers = m_Prefs.triggerIcons;
         m_Ctx.cameraPreview = m_Prefs.cameraPreview;
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
-        m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }));
+        m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }, m_Loaded));
 
         // Scene files: the real dialogs, the engine's asset bridge (names are relative to the working directory, where the editor
         // finds its assets), and the Assets panel's log for what saving and loading have to say.
@@ -74,8 +74,15 @@ namespace DXEngine
         };
         hooks.makeBridge = [this] { return MakeBridge(); };
         hooks.log = [this](const std::string& line, bool warning) { LogLine("scene: " + line, warning); };
-        hooks.pathChanged = [this](const std::string& path) { SwitchView(path); RememberScene(path); m_SceneBrowser.Refresh(); };
-        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); };
+        hooks.pathChanged = [this](const std::string& path)
+        {
+            SwitchView(path);
+            RememberScene(path);
+            m_SceneBrowser.Refresh();
+            if (const size_t waiting = m_Assets.WaitingForScene())       // (a scene that was just opened has none: SceneReplaced)
+                Notify("Not in the saved scene yet: " + std::to_string(waiting) + (waiting == 1 ? " model that is" : " models that are") + " still loading");
+        };
+        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); m_Assets.SceneReplaced(m_Ctx); };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
         hooks.quit = [this]
         {
@@ -277,6 +284,7 @@ namespace DXEngine
 
     Editor::~Editor()
     {
+        m_Assets.Importer().LoadInBackground({});                      // first: what is being read uses the device, and says things to this editor
         if (AssetPicker::Source() == &m_Assets) AssetPicker::SetSource(nullptr);
         KeepView();                                                    // the camera of the scene that is open, for next time
         if (m_ShaderWatchStarted)
@@ -354,15 +362,34 @@ namespace DXEngine
     void Editor::TrackEdits()
     {
         ImGuiContext& g = *ImGui::GetCurrentContext();
-        const bool gizmoBusy = m_Ctx.gizmo && m_Ctx.gizmo->IsUsing();
         if (g.ActiveIdHasBeenEditedThisFrame) m_Ctx.editsPending = true;       // any widget that changed a value this frame
 
-        // A step is one finished gesture: nothing is being dragged or typed, no button is down, the gizmo is not in use.
+        if (!InAGesture()) CommitEdits();
+    }
+
+    // A step is one finished gesture: nothing is being dragged or typed, no button is down, the gizmo is not in use.
+    bool Editor::InAGesture() const
+    {
         bool buttonDown = false;
         for (int b = 0; b < ImGuiMouseButton_COUNT; ++b) buttonDown = buttonDown || ImGui::IsMouseDown(b);
         // (a camera drag holds the buttons outside ImGui: piloting moves an entity all through it, and that is one step too)
         const bool cameraBusy = m_Ctx.navigation.Active() || (m_Ctx.camera && m_Ctx.camera->IsGliding());
-        if (g.ActiveId == 0 && !buttonDown && !gizmoBusy && !cameraBusy) CommitEdits();
+        const bool gizmoBusy = m_Ctx.gizmo && m_Ctx.gizmo->IsUsing();
+        return ImGui::GetCurrentContext()->ActiveId != 0 || buttonDown || gizmoBusy || cameraBusy;
+    }
+
+    // The models that were read in the background come into the library and the scene HERE, between two frames' edits and nowhere else.
+    void Editor::BringInModels()
+    {
+        // Looking around is no reason to wait (somebody who flies on while a model loads would never see it), changing something is.
+        const bool looking = (m_Ctx.navigation.Active() || (m_Ctx.camera && m_Ctx.camera->IsGliding())) && !m_Ctx.pilot.Active();
+        const bool editing = InAGesture() && !(looking && ImGui::GetCurrentContext()->ActiveId == 0 && !(m_Ctx.gizmo && m_Ctx.gizmo->IsUsing()));
+        if (!editing) CommitEdits();                        // what was done before is a step of its own (and its linked copies follow it)
+        m_Ctx.handsFull = editing || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        m_Ctx.sceneState = m_History.State();
+        m_Ctx.canRedo = m_History.CanRedo();
+        m_Assets.Update(m_Ctx);
+        if (!editing) CommitEdits();
     }
 
     void Editor::ApplyHistory(bool undo)
@@ -419,6 +446,14 @@ namespace DXEngine
     {
         const bool undo = m_UndoRequested, redo = m_RedoRequested;
         m_UndoRequested = m_RedoRequested = false;
+        if (undo)
+        {
+            // a model that was asked for last and is still loading: not wanted any more. Nothing else is undone
+            m_Ctx.sceneState = m_History.State();
+            const std::string cancelled = m_Assets.CancelNewest(m_Ctx);
+            if (!cancelled.empty()) { Notify("Undone: " + cancelled + " will not be added"); return; }
+        }
+        if (undo || redo) m_Assets.HoldPlacements();
         if (undo) ApplyHistory(true);
         else if (redo) ApplyHistory(false);
     }
@@ -745,12 +780,18 @@ namespace DXEngine
             m_Ctx.projectRoot = ProjectRoot();
             m_Ctx.buildTerrain = [this](const TerrainSettings& settings) { return MakeBridge()->BuildTerrain(settings); };
             m_Ctx.loadModel = [this](const std::string& path) { return MakeBridge()->ResolveModel(path); };
+            m_Ctx.whenLoaded = [this](const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted) { m_Assets.WhenLoaded(AssetNames::FromStoredPath(path, ProjectRoot()), std::move(then), std::move(wanted)); };
             m_Ctx.makeBridge = [this] { return MakeBridge(); };
+            // Two readers: a model that is ready on the disk does not wait behind one that is imported for the first time. All loaders share what
+            // they have loaded (m_Loaded). The device is handed over now: the threads must not ask this editor for it.
+            const auto reader = [device = m_Ctx.device, loaded = m_Loaded] { return MakeModelLoaderFunction([device] { return device; }, loaded); };
+            m_Assets.Importer().LoadInBackground({ reader(), reader() });
         }
 
         if (!m_HistoryStarted) { DX_CPU_SCOPE("Start history"); StartHistory(); }              // first frame, or the scene was replaced by New / Open
         { DX_CPU_SCOPE("Undo requests"); ApplyHistoryRequests(); }                             // before anything is drawn: undo replaces the scene's contents
         { DX_CPU_SCOPE("Prefab requests"); ApplyPrefabRequests(); }
+        { DX_CPU_SCOPE("Models that arrived"); BringInModels(); }                              // also while the Content Browser is hidden
 
         // The order matters: the bars first (each one shrinks the area left), then the dock space inside what is left.
         { DX_CPU_SCOPE("Main menu"); DrawMainMenu(); }
@@ -828,7 +869,6 @@ namespace DXEngine
         }
         {
             DX_CPU_SCOPE("Content Browser");
-            m_Assets.Update(m_Ctx);                                // carries out a held import, also while the window is hidden
             if (m_Assets.TakeShowRequest()) m_ShowAssets = true;  // an asset field's "show in the Content Browser"
             m_Assets.OnImGui(m_Ctx, &m_ShowAssets);
         }
@@ -859,8 +899,10 @@ namespace DXEngine
         if (m_PlayHint <= 0.0f) return;
         m_PlayHint -= ImGui::GetIO().DeltaTime;
 
-        const char* text = "Playing   -   F1 stops and puts the scene back      click: look with the mouse   Esc: let it go";
-        const ImVec2 size = ImGui::CalcTextSize(text);
+        std::string text = "Playing   -   F1 stops and puts the scene back      click: look with the mouse   Esc: let it go";
+        if (const size_t waiting = m_Assets.WaitingForScene())
+            text += "\n" + std::to_string(waiting) + (waiting == 1 ? " model is" : " models are") + " still loading: added when you stop";
+        const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const float pad = 10.0f * EditorTheme::Scale();
         const ImVec2 display = ImGui::GetIO().DisplaySize;
         const ImVec2 min((display.x - size.x) * 0.5f - pad, 16.0f);
@@ -868,7 +910,7 @@ namespace DXEngine
         const float fade = std::min(1.0f, m_PlayHint);                    // fades out over the last second
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         dl->AddRectFilled(min, max, IM_COL32(12, 14, 20, static_cast<int>(210 * fade)), 6.0f);
-        dl->AddText(ImVec2(min.x + pad, min.y + pad * 0.5f), IM_COL32(235, 237, 242, static_cast<int>(255 * fade)), text);
+        dl->AddText(ImVec2(min.x + pad, min.y + pad * 0.5f), IM_COL32(235, 237, 242, static_cast<int>(255 * fade)), text.c_str());
     }
 
     void Editor::DrawMainMenu()
@@ -909,7 +951,7 @@ namespace DXEngine
             if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S", false, scene != nullptr))
                 m_SceneFile->SaveAs(m_Ctx);
             ImGui::Separator();
-            if (ImGui::MenuItem("Import Model...", nullptr, false, !m_Assets.IsBusy()))
+            if (ImGui::MenuItem("Import Model..."))
                 m_Assets.PickAndImport();
             ImGui::Separator();
             if (ImGui::MenuItem("Build Game...", nullptr, false, scene != nullptr))
@@ -923,7 +965,7 @@ namespace DXEngine
         }
         if (ImGui::BeginMenu("Edit"))
         {
-            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_History.CanUndo())) RequestUndo();
+            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_History.CanUndo() || m_Assets.WaitingForScene() > 0)) RequestUndo();
             if (ImGui::MenuItem("Redo", "Ctrl+Y", false, m_History.CanRedo())) RequestRedo();
             ImGui::Separator();
             if (ImGui::MenuItem("Rename", "F2", false, hasSelection))

@@ -78,6 +78,13 @@ namespace DXEngine
         // in red; the Renderer panel lists them with the compiler's messages.
         size_t shaderErrors = 0;
         void MarkEdited() { editsPending = true; }
+        // Which state the scene is in (UndoHistory::State; the editor keeps it up to date): "has anything been done since?" An edit that was
+        // undone again has not.
+        uint64_t sceneState = 0;
+        // Something was undone and can still be redone: a new step would end that.
+        bool canRedo = false;
+        // Something is being dragged, typed or chosen right now: what arrives from the background waits before it changes the scene.
+        bool handsFull = false;
 
         // Something to say in the status bar, from a tool that is not the editor itself: shown for a few seconds, then empty again.
         std::string notice;
@@ -87,6 +94,12 @@ namespace DXEngine
         std::function<TerrainBuild(const TerrainSettings&)> buildTerrain;
         // A model file (as the project stores paths) as an asset, imported when it is not yet; for scattering your own.
         std::function<std::shared_ptr<ModelAsset>(const std::string&)> loadModel;
+        // The same without waiting for it: 'then' is called once the model is there (in a later frame, between two edits: what it changes
+        // is an undo step of its own). With null: it could not be read ('failed'), or is not wanted any more (undone, another scene). So
+        // 'then' must not hold on to anything that may be gone by then: entities by their Uuid. Empty until the editor is running.
+        using ModelReady = std::function<void(EditorContext&, const std::shared_ptr<ModelAsset>& asset, bool failed)>;
+        // 'wanted' (may be empty: always): asked now and then; once it says no, the request is dropped and 'then' is never called.
+        std::function<void(const std::string& path, ModelReady then, std::function<bool()> wanted)> whenLoaded;
         // The bridge scene files use (names and finds assets), for a tool that writes an asset file of its own (a rock file, a Scatter preset). Empty until
         // the editor is running.
         std::function<std::unique_ptr<IAssetBridge>()> makeBridge;

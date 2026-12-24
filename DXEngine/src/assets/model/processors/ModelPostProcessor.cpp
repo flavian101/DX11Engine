@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "ModelPostProcessor.h"
+#include "core/LoadProgress.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/animation/AnimationEvaluator.h"
 #include "resources/mesh/SkinnedBounds.h"
@@ -88,8 +89,10 @@ namespace DXEngine {
             if (entry.mesh && entry.mesh->IsValid() && std::find(meshes.begin(), meshes.end(), entry.mesh.get()) == meshes.end())
                 meshes.push_back(entry.mesh.get());
         std::atomic<uint32_t> made{ 0 };
+        const std::atomic<bool>* stop = LoadProgress::StopFlag();      // (of this thread: the workers have none)
         JobSystem::Get().ParallelFor(meshes.size(), [&](size_t i)
         {
+            if (stop && stop->load(std::memory_order_relaxed)) return;
             if (meshes[i]->GenerateLods(settings) > 0) made.fetch_add(1);
         });
         asset->loadTimes.lodMeshes = made.load();

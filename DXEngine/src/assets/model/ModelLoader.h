@@ -5,10 +5,15 @@
 //
 // The result is kept on disk, ready to load (ModelCache): the next time, also after a restart, nothing is parsed or optimised.
 //
-// One file at a time on the calling thread. What went wrong without stopping the import is in ModelAsset::warnings; what stopped
-// it is GetLastError(). A loaded asset is kept (weakly) per file and options, so loading it again while it is alive is free.
+// One file at a time on the calling thread, which may be any: nothing here draws, and making buffers and textures is allowed beside a
+// frame. (Several loaders on several threads: ModelLoadThread.) The asset is finished when it is returned, its GPU buffers too: whoever
+// gets it may hand it to the thread that draws. A load that is not wanted any more stops between its steps (LoadProgress::Stopping).
+//
+// What went wrong without stopping the import is in ModelAsset::warnings; what stopped it is GetLastError(). A loaded asset is kept
+// (weakly) per file and options, so loading it again while it is alive is free.
 // ============================================================================
 #include "ModelLoadOptions.h"
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -35,14 +40,19 @@ namespace DXEngine
     class ModelLoader
     {
     public:
+        // What the loaders of one device know of each other's work: the models and textures that are alive. A model one of them loaded is
+        // not loaded again by another, and Forget and ClearCache count for all.
+        struct Shared;
+        static std::shared_ptr<Shared> MakeShared();
+
         // The device makes the meshes' buffers and the textures. Without one every load fails with a message.
-        explicit ModelLoader(std::shared_ptr<RHI::IGraphicsDevice> device);
+        explicit ModelLoader(std::shared_ptr<RHI::IGraphicsDevice> device, std::shared_ptr<Shared> shared = nullptr);
         ~ModelLoader();
         ModelLoader(const ModelLoader&) = delete;
         ModelLoader& operator=(const ModelLoader&) = delete;
 
-        // Null with GetLastError() set when the file cannot be read.
-        std::shared_ptr<ModelAsset> LoadModel(const std::string& filePath, const ModelLoadOptions& options = ModelLoadOptions{});
+        // Null with GetLastError() set when the file cannot be read. 'notes' are added to the warnings of an asset that is made now.
+        std::shared_ptr<ModelAsset> LoadModel(const std::string& filePath, const ModelLoadOptions& options = ModelLoadOptions{}, const std::vector<std::string>& notes = {});
 
         // Forgets the loaded assets and textures: the next load reads the files again (its cooked copy, if there is one).
         void ClearCache();
@@ -55,6 +65,7 @@ namespace DXEngine
     private:
         struct ImportContext;      // everything about the one file being read (ModelLoader.cpp)
 
+        void Finish(const std::string& key, const std::shared_ptr<ModelAsset>& asset, const std::vector<std::string>& notes, std::chrono::steady_clock::time_point start);
         std::shared_ptr<ModelAsset> LoadCooked(const std::string& cookedFile, const std::string& filePath);       // null: read the file itself
         void Cook(const std::string& cookedFile, const std::string& filePath, const ModelAsset& asset, std::vector<std::string> files);
         std::shared_ptr<ModelAsset> BuildAsset(ImportContext& ctx);
@@ -73,7 +84,7 @@ namespace DXEngine
         std::unique_ptr<AnimationProcessor>   m_AnimationProcessor;
         std::unique_ptr<ModelPostProcessor>   m_PostProcessor;
 
-        std::unordered_map<std::string, std::weak_ptr<ModelAsset>> m_Loaded;   // path + options -> the asset, while it lives
+        std::shared_ptr<Shared>               m_Shared;
         std::string m_LastError;
     };
 }

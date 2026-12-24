@@ -71,7 +71,10 @@ namespace DXEngine
         // Changes whenever the scene's recorded state does (a new step, undo, redo, reset, clear): what was worked out from the scene's
         // text (does it differ from the saved file?) holds until it changes.
         uint64_t Version() const { return m_Version; }
-        void Clear() { m_States.clear(); m_Index = 0; m_Bytes = 0; ++m_Version; }
+        // Which state the scene is in: undo comes back to the same number, so "is it as it was then?" can be asked. (Without a history: another
+        // number with every edit.)
+        uint64_t State() const { return IsActive() ? m_Numbers[m_Index] : ~m_Version; }
+        void Clear() { m_States.clear(); m_Numbers.clear(); m_Index = 0; m_Bytes = 0; ++m_Version; }
 
     private:
         Outcome Step(EditorContext& ctx, IAssetBridge& bridge, const std::vector<Entity>& keep, size_t target);
@@ -79,6 +82,8 @@ namespace DXEngine
 
         Limits m_Limits;
         std::vector<std::string> m_States;
+        std::vector<uint64_t> m_Numbers;                     // State() of each
+        uint64_t m_LastNumber = 0;
         size_t m_Index = 0;
         size_t m_Bytes = 0;
         uint64_t m_Version = 0;

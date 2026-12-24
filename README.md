@@ -64,7 +64,8 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
 * The **Content Browser** (bottom of the window) shows everything in the `assets` folder as tiles with pictures: models, textures, skyboxes
   (a single HDRI, or a folder of six cube-map faces, which counts as one skybox), scenes and other files. Folders on the left and as
   breadcrumbs, filter chips, search, tile size (Ctrl + wheel), a list view, and a details pane. **Double click** a model to add it to the
-  scene (or drag it onto the viewport), a cube-map skybox to make it the sky, a scene to open it. Pictures of textures are made in the
+  scene (or drag it onto the viewport), a cube-map skybox to make it the sky, a scene to open it. A model that is new to the project is read in the
+  background: go on working, it appears where you were looking when you asked for it (**Ctrl+Z** takes it back while it loads). Pictures of textures are made in the
   background; a model's picture is drawn by the renderer once it is imported (**Options > Generate model previews** does it for all of
   them). Pictures are kept in `.cache/thumbnails`, which is safe to delete.
 * A **prefab** is something built once and placed many times. Right click an object in the Hierarchy > **Make prefab...**, then double click

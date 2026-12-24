@@ -7,6 +7,10 @@
 #include "assets/model/ModelAsset.h"
 #include "assets/model/ModelCache.h"
 #include "assets/model/ModelLoader.h"
+#include "assets/model/ModelLoaderAdapter.h"
+#include "assets/model/processors/TextureLoader.h"
+#include "core/JobSystem.h"
+#include "core/LoadProgress.h"
 #include "renderer/Renderer.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
@@ -18,11 +22,18 @@
 #include "resources/texture/TextureCache.h"
 #include "resources/texture/ImageLoader.h"
 #include "RHI/GraphicsTypes.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <thread>
 #include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 
 using namespace DXEngine;
 using namespace DirectX;
@@ -200,6 +211,225 @@ static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const 
     return 0;
 }
 
+// A small model with four textures of its own, as an artist would hand it over (an .obj, its .mtl, .tga pictures).
+static std::string WriteCrate(const std::filesystem::path& folder)
+{
+    std::filesystem::create_directories(folder);
+    std::ofstream obj(folder / "crate.obj"), mtl(folder / "crate.mtl");
+    obj << "mtllib crate.mtl\n";
+    for (int m = 0; m < 4; ++m)
+    {
+        const std::string name = "side" + std::to_string(m);
+        obj << "o " << name << "\nv 0 0 " << m << "\nv 1 0 " << m << "\nv 1 1 " << m << "\nv 0 1 " << m << "\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nusemtl " << name << "\n";
+        const int v = m * 4;
+        const auto corner = [&](int i) { return std::to_string(v + i) + "/" + std::to_string(v + i) + "/" + std::to_string(m + 1); };
+        obj << "f " << corner(1) << " " << corner(2) << " " << corner(3) << "\nf " << corner(1) << " " << corner(3) << " " << corner(4) << "\n";
+        mtl << "newmtl " << name << "\nKd 1 1 1\nmap_Kd " << name << ".tga\n";
+        std::ofstream tga(folder / (name + ".tga"), std::ios::binary);
+        const uint8_t header[18] = { 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 32, 8 };       // 256 x 256, BGRA
+        tga.write(reinterpret_cast<const char*>(header), 18);
+        for (int i = 0; i < 256 * 256; ++i) { const uint8_t p[4] = { uint8_t(i * (m + 3)), uint8_t(i >> 8), uint8_t(m * 60), 255 }; tga.write(reinterpret_cast<const char*>(p), 4); }
+    }
+    return (folder / "crate.obj").generic_string();
+}
+
+// Loading beside a program that draws: the renderer's context is its own, what arrives is finished, and a load that is stopped leaves nothing.
+static void CheckBesideTheRenderer(const std::shared_ptr<RHI::IGraphicsDevice>& device)
+{
+    using Microsoft::WRL::ComPtr;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "dxengine_model_loader_tests_beside";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    const std::string crate = WriteCrate(root / "assets");
+    ModelCache::SetDirectory((root / "models").generic_string());
+    TextureCache::SetDirectory((root / "textures").generic_string());
+
+    ID3D11Device* native = static_cast<ID3D11Device*>(device->GetnativeDevice());
+    ComPtr<ID3D11DeviceContext> context;
+    native->GetImmediateContext(&context);
+    ComPtr<ID3D11Buffer> marker;
+    const D3D11_BUFFER_DESC desc{ 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    CHECK(SUCCEEDED(native->CreateBuffer(&desc, nullptr, &marker)));
+    const auto mark = [&] { context->CSSetConstantBuffers(0, 1, marker.GetAddressOf()); };      // (where the encoder puts its own)
+    const auto marked = [&] { ComPtr<ID3D11Buffer> there; context->CSGetConstantBuffers(0, 1, &there); return there == marker; };
+
+    // ---- stopped while its textures are made: no asset, no copy that is kept
+    {
+        std::atomic<bool> stop{ false };
+        LoadProgress::StopWhen(&stop);
+        LoadProgress::SetListener([&](const std::string& what, size_t done, size_t) { if (what.find("textures") != std::string::npos && done == 1) stop = true; });
+        ModelLoader loader(device);
+        CHECK(!loader.LoadModel(crate) && loader.GetLastError() == "it was stopped");
+        LoadProgress::SetListener({});
+        LoadProgress::StopWhen(nullptr);
+        ModelCache::WaitForWrites();
+        CHECK(!std::filesystem::exists(ModelCache::FileFor(crate, ModelLoadOptions{}.Key())));
+        const auto whole = loader.LoadModel(crate);             // the same loader: nothing is left of the half
+        CHECK(whole && whole->materials.size() == 4 && !whole->loadTimes.cooked);
+        if (whole) for (const auto& m : whole->materials) CHECK(m->GetTexture(TextureSlot::Diffuse) != nullptr);
+        ModelCache::WaitForWrites();
+        CHECK(std::filesystem::exists(ModelCache::FileFor(crate, ModelLoadOptions{}.Key())));
+    }
+    std::filesystem::remove_all(root / "models", ec);
+    std::filesystem::remove_all(root / "textures", ec);
+
+    // ---- a picture two loaders want is made once; and one that was read before a reimport is not what the reimport gets
+    {
+        const auto files = std::make_shared<TextureLoader::Loaded>();
+        const std::string folder = (root / "assets").generic_string() + "/";
+        const std::vector<TextureLoader::Request> pictures{ { folder + "side0.tga", TextureColorSpace::SRGB }, { folder + "side1.tga", TextureColorSpace::SRGB },
+                                                            { folder + "side2.tga", TextureColorSpace::SRGB }, { folder + "side3.tga", TextureColorSpace::SRGB } };
+        TextureCache::ResetStats();
+        TextureLoader one(device, files), two(device, files), three(device, files);
+        std::thread a([&] { one.Prefetch(pictures); }), b([&] { two.Prefetch(pictures); });
+        three.Prefetch(pictures);
+        a.join(); b.join();
+        CHECK(TextureCache::GetStats().compressed == 4 && files->making.empty());
+        for (const auto& p : pictures)
+        {
+            const auto t = one.LoadTexture(p.path, aiTextureType_DIFFUSE, p.colorSpace);
+            CHECK(t && t == two.LoadTexture(p.path, aiTextureType_DIFFUSE, p.colorSpace) && t == three.LoadTexture(p.path, aiTextureType_DIFFUSE, p.colorSpace));
+        }
+        for (TextureLoader* l : { &one, &two, &three }) l->ReleasePrefetched();
+
+        LoadProgress::SetListener([&](const std::string&, size_t done, size_t) { if (done == 1) two.ClearCache(); });      // a reimport begins elsewhere
+        one.Prefetch(pictures);
+        LoadProgress::SetListener({});
+        int kept = 0;
+        std::vector<std::shared_ptr<RHI::ITexture>> held;
+        for (const auto& p : pictures)
+        {
+            const auto own = one.LoadTexture(p.path, aiTextureType_DIFFUSE, p.colorSpace), fresh = two.LoadTexture(p.path, aiTextureType_DIFFUSE, p.colorSpace);
+            kept += own == fresh;
+            held.push_back(own); held.push_back(fresh);
+        }
+        CHECK(kept == 0);
+        for (TextureLoader* l : { &one, &two, &three }) l->ReleasePrefetched();
+        held.clear();
+
+        // whoever was to make it was stopped: the one that waited makes it
+        std::atomic<bool> stop{ false };
+        files->textures.clear();
+        std::thread stopped([&] { LoadProgress::StopWhen(&stop); LoadProgress::SetListener([&](const std::string&, size_t, size_t) { stop = true; }); one.Prefetch(pictures); });
+        two.Prefetch(pictures);
+        stopped.join();
+        for (const auto& p : pictures) CHECK(two.LoadTexture(p.path, aiTextureType_DIFFUSE, p.colorSpace) != nullptr);
+        CHECK(files->making.empty());
+    }
+    std::filesystem::remove_all(root / "textures", ec);
+
+    // ---- two at once on their threads, while this one goes on with its device
+    ModelLibrary library;
+    Assets::ImportLog log;
+    ModelImporter importer;
+    const auto shared = ModelLoader::MakeShared();
+    const auto reader = [&] { return MakeModelLoaderFunction([device] { return device; }, shared); };
+    importer.SetLoadFunction(reader());
+    importer.LoadInBackground({ reader(), reader() });
+    TextureCache::ResetStats();
+    const std::string ring = std::string(DX_TEST_DATA_DIR) + "/models/ring.gltf";
+    importer.Ask(crate);
+    importer.Ask(ring);
+    mark();
+    int arrived = 0, frames = 0;
+    bool untouched = true;
+    const auto start = std::chrono::steady_clock::now();
+    while (arrived < 2 && std::chrono::steady_clock::now() - start < std::chrono::seconds(60))
+    {
+        const float data[4] = { float(frames), 0, 0, 0 };
+        context->UpdateSubresource(marker.Get(), 0, nullptr, data, 0, 0);
+        device->Present();
+        untouched = untouched && marked();
+        ++frames;
+        ModelImporter::Arrival a;
+        while (importer.NextArrival(a))
+        {
+            ++arrived;
+            CHECK(a.loaded.asset && !a.loaded.asset->loadTimes.cooked);
+            if (!a.loaded.asset) { std::printf("%s: %s\n", a.loaded.path.c_str(), a.loaded.error.c_str()); continue; }
+            // finished: the first frame that draws it has no buffer to make
+            for (const ModelMesh& m : a.loaded.asset->meshes) CHECK(m.mesh->GetBuffers().IsValid());
+            importer.Finish(library, log, a);
+        }
+    }
+    CHECK(arrived == 2 && untouched && marked() && native->GetDeviceRemovedReason() == S_OK && library.Count() == 2);
+    CHECK(TextureCache::GetStats().onGpu == 4 && TextureCache::GetStats().compressed == 4);
+    std::printf("loaded beside the renderer: %d frames meanwhile\n", frames);
+
+    // ---- all loaders know what is alive: the main thread's gets the very same asset
+    std::string error;
+    const auto again = reader()(crate, false, error);
+    CHECK(again && library.Find(crate) && again == library.Find(crate)->asset);
+    // and a reload is new for all of them
+    importer.Ask(crate, true);
+    ModelImporter::Arrival fresh;
+    while (!importer.NextArrival(fresh)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(fresh.loaded.asset && fresh.loaded.asset != again && !fresh.loaded.asset->loadTimes.cooked && reader()(crate, false, error) == fresh.loaded.asset);
+
+    importer.LoadInBackground({});
+    context->ClearState();
+    ModelCache::WaitForWrites();
+    ModelCache::SetDirectory("");
+    TextureCache::SetDirectory("");
+    TextureCache::ReleaseEncoder();
+    std::filesystem::remove_all(root, ec);
+}
+
+// What a program that draws notices of a load: model_loader_tests --beside <model> <cache folder>. Frames that clear, map a buffer and present,
+// first alone, then beside the first import of the model, then beside the load of its kept copy.
+static int TimeBeside(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& model, const std::string& cache)
+{
+    ModelCache::SetDirectory(cache + "/models");
+    TextureCache::SetDirectory(cache + "/textures");
+    ID3D11Device* native = static_cast<ID3D11Device*>(device->GetnativeDevice());
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    native->GetImmediateContext(&context);
+    D3D11_FEATURE_DATA_THREADING threading{};
+    native->CheckFeatureSupport(D3D11_FEATURE_THREADING, &threading, sizeof threading);
+    std::printf("the driver makes resources beside a frame: %s\n", threading.DriverConcurrentCreates ? "yes" : "no");
+    Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+    const D3D11_BUFFER_DESC desc{ 65536, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+    native->CreateBuffer(&desc, nullptr, &buffer);
+
+    const auto reader = [device] { return MakeModelLoaderFunction([device] { return device; }); };
+    const auto frames = [&](const char* what, const std::function<bool()>& over)
+    {
+        std::vector<double> ms;
+        while (!over())
+        {
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < 200; ++i)
+            {
+                D3D11_MAPPED_SUBRESOURCE mapped;
+                if (SUCCEEDED(context->Map(buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) { std::memset(mapped.pData, i, 65536); context->Unmap(buffer.Get(), 0); }
+            }
+            JobSystem::Get().ParallelFor(64, [](size_t) { volatile double x = 1; for (int i = 0; i < 20000; ++i) x = x * 1.0000001; });      // (a frame's own work on the workers)
+            device->Present();
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        }
+        if (ms.empty()) return;
+        std::sort(ms.begin(), ms.end());
+        const auto part = [&](double p) { return ms[std::min(ms.size() - 1, static_cast<size_t>(p * ms.size()))]; };
+        std::printf("%-34s %5zu frames: middle %.1f ms, 99 of 100 under %.1f ms, longest %.1f ms\n", what, ms.size(), part(0.5), part(0.99), ms.back());
+    };
+    const auto from = std::chrono::steady_clock::now();
+    frames("alone", [&] { return std::chrono::steady_clock::now() - from > std::chrono::seconds(2); });
+    for (const char* what : { "beside the first import", "beside the load of its kept copy" })
+    {
+        ModelImporter importer;
+        importer.LoadInBackground({ reader(), reader() });
+        ModelImporter::Arrival a;
+        importer.Ask(model);
+        frames(what, [&] { return importer.NextArrival(a); });
+        if (!a.loaded.asset) { std::printf("%s\n", a.loaded.error.c_str()); return 1; }
+        const ModelAsset::LoadTimes& t = a.loaded.asset->loadTimes;
+        std::printf("    it took %.2f s (read %.2f, %u textures %.2f, build %.2f)%s\n", a.loaded.ms / 1000.0, t.read, t.textureCount, t.textures, t.build, t.cooked ? ", kept ready" : "");
+        ModelCache::WaitForWrites();
+    }
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     WNDCLASSA wc = {}; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(nullptr); wc.lpszClassName = "model_loader_tests";
@@ -215,6 +445,8 @@ int main(int argc, char** argv)
     }
     g_device = device;
     std::printf("GPU: %s\n", device->GetCapabilities().deviceName.c_str());
+    if (argc >= 4 && std::string(argv[1]) == "--beside")
+        return TimeBeside(device, argv[2], argv[3]);
     if (argc >= 2)
         return TimeModel(device, argv[1], argc >= 3 ? argv[2] : (std::filesystem::temp_directory_path() / "dxengine_texture_cache").generic_string());
 
@@ -241,6 +473,8 @@ int main(int argc, char** argv)
         }
         CHECK(image.data.empty());                                          // released once uploaded
     }
+
+    CheckBesideTheRenderer(device);
 
     ModelLoader loader(device);
     std::printf("models in %s/assets/models:\n", DX_SAMPLES_DIR);

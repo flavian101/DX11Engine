@@ -48,30 +48,11 @@ namespace DXEngine::RHI
 	}
 
 	std::shared_ptr<IBuffer> D3D11Device::CreateBuffer(const BufferDesc& desc) {
-		auto buffer = std::make_shared<D3D11Buffer>(m_Device.Get(), desc);
-
-		//track Memory
-		m_MemoryStats.totalAllocated += desc.size;
-		m_MemoryStats.totalUsed += desc.size;
-		m_MemoryStats.bufferMemory += desc.size;
-		m_MemoryStats.bufferCount++;
-
-		return buffer;
+		return std::make_shared<D3D11Buffer>(m_Device.Get(), desc);
 	}
 
 	std::shared_ptr<ITexture> D3D11Device::CreateTexture(const TextureDesc& desc) {
-
-		auto texture = std::make_shared<D3D11Texture>(m_Device.Get(), desc);
-
-		// Calculate texture memory (approximate)
-		size_t textureMemory = texture->GetMemoryUsage();
-
-		m_MemoryStats.totalAllocated += textureMemory;
-		m_MemoryStats.totalUsed += textureMemory;
-		m_MemoryStats.textureMemory += textureMemory;
-		m_MemoryStats.textureCount++;
-
-		return texture;
+		return std::make_shared<D3D11Texture>(m_Device.Get(), desc);
 	}
 
 	std::shared_ptr<IShader> D3D11Device::CreateShader(const ShaderDesc& desc) {
@@ -86,10 +67,7 @@ namespace DXEngine::RHI
 	{
 		try
 		{
-			auto sampler = std::make_shared<D3D11Sampler>(m_Device.Get(), desc);
-			//track memory usage
-			m_MemoryStats.totalAllocated += sampler->GetMemoryUsage();
-			return sampler;
+			return std::make_shared<D3D11Sampler>(m_Device.Get(), desc);
 		}
 		catch (const std::exception& e)
 		{
@@ -255,7 +233,9 @@ namespace DXEngine::RHI
 
 	IGraphicsDevice::MemoryStats D3D11Device::GetMemoryStats() const
 	{
-		//query DXGI adapter for Memory info
+		// Worked out when asked for: resources are made on loading threads too, so the device keeps no running sums. The textures count
+		// themselves (atomically); nobody counts the buffers.
+		MemoryStats stats{};
 		Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
 		m_Device.As(&dxgiDevice);
 
@@ -269,14 +249,13 @@ namespace DXEngine::RHI
 				DXGI_ADAPTER_DESC adapterDesc;
 				adapter->GetDesc(&adapterDesc);
 
-				m_MemoryStats.totalAllocated = adapterDesc.DedicatedVideoMemory;
-				// Note: D3D11 doesn't expose current usage directly
-				// approximation
+				stats.totalAllocated = adapterDesc.DedicatedVideoMemory;        // (D3D11 does not say how much is in use)
 			}
 		}
-		m_MemoryStats.textureMemory = D3D11Texture::LiveBytes();
-		m_MemoryStats.textureCount = D3D11Texture::LiveCount();
-		return m_MemoryStats;
+		stats.textureMemory = D3D11Texture::LiveBytes();
+		stats.textureCount = D3D11Texture::LiveCount();
+		stats.totalUsed = stats.textureMemory;
+		return stats;
 	}
 
 	uint64_t D3D11Device::GetTimestampFrequency() const

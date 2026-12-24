@@ -62,6 +62,7 @@
 #include "renderer/Renderer.h"
 #include "renderer/Core/RenderTypes.h"
 #include "assets/model/ModelAsset.h"
+#include "core/LoadProgress.h"
 #include "resources/texture/ImageLoader.h"
 #include "scene/TransformSystem.h"
 #include "resources/mesh/Mesh.h"
@@ -69,8 +70,12 @@
 #include "resources/material/Material.h"
 #include "imgui.h"
 #include "imgui_internal.h"      // ImGuiContext::ActiveIdHasBeenEditedThisFrame (what the editor reads to notice edits)
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <set>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 
@@ -1842,6 +1847,252 @@ static std::shared_ptr<ModelAsset> TestModelAsset()
     return asset;
 }
 
+// Models that are read in the background (the editor's way): the frames go on, and what arrives goes where it was asked for, when nothing is in
+// the way, and only if it is still wanted. The readers wait until the test lets them go.
+static void TestModelsInTheBackground()
+{
+    UiEnv env;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "dx_models_in_background_test";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    for (const char* f : { "tree.fbx", "hull.glb", "rock.glb", "broken.obj" }) std::ofstream(root / f) << "x";
+    const auto file = [&](const char* name) { return (root / name).generic_string(); };
+
+    Scene scene; EditorContext ctx; Populate(scene, ctx);
+    ctx.camera = std::make_shared<EditorCamera>();
+    const auto look = [&](float x) { ctx.camera->GetCamera()->SetPosition({ x, 0, 0 }); };
+    std::mutex mutex; std::set<std::string> held; std::atomic<int> loads{ 0 }; std::atomic<bool> mended{ false };
+    const auto hold = [&](const char* name) { std::lock_guard<std::mutex> lock(mutex); held.insert(name); };
+    const auto release = [&](const char* name) { std::lock_guard<std::mutex> lock(mutex); held.erase(name); };
+    const auto reader = [&](const std::string& path, bool, std::string& error) -> std::shared_ptr<ModelAsset>
+    {
+        ++loads;
+        const std::string name = fs::path(path).filename().string();
+        for (;;)
+        {
+            { std::lock_guard<std::mutex> lock(mutex); if (!held.count(name)) break; }
+            if (LoadProgress::Stopping()) return nullptr;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (name == "broken.obj" && !mended) { error = "not a model"; return nullptr; }
+        return TestModelAsset();
+    };
+    AssetsPanel panel;
+    panel.SetAssetsFolder(root.string());
+    panel.Importer().SetLoadFunction(reader);
+    panel.Importer().LoadInBackground({ reader, reader });
+    bool open = true;
+    auto frame = [&] { ctx.editsPending = false; Frame([&] { panel.Update(ctx); panel.OnImGui(ctx, &open); }); };      // (every frame's edits are recorded)
+    const auto until = [&](const std::function<bool()>& done)
+    {
+        for (int i = 0; i < 5000; ++i) { if (done()) return true; frame(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        return false;
+    };
+    const auto named = [&](const char* name) { std::vector<Entity> found; for (Entity e : SceneEditing::AllEntities(scene)) if (e.Get<NameComponent>().name == name) found.push_back(e); return found; };
+    const size_t start = scene.EntityCount();
+    ctx.selection.Clear();
+
+    // ---- the frames go on while it is read; it goes where the camera looked when it was asked for
+    hold("tree.fbx");
+    look(100.0f);
+    const DirectX::XMFLOAT3 at = ctx.SpawnPoint();
+    panel.RequestImport(file("tree.fbx"), true);
+    frame();
+    CHECK(until([&] { return loads == 1; }));
+    look(-500.0f);
+    for (int i = 0; i < 20; ++i) frame();
+    CHECK(panel.IsBusy() && panel.IsPending(file("tree.fbx")) && !panel.IsPending(file("hull.glb")) && panel.WaitingForScene() == 1 && scene.EntityCount() == start);
+    // another one that is ready sooner does not wait for it
+    panel.RequestImport(file("hull.glb"), true);
+    CHECK(until([&] { return named("hull").size() == 1; }));
+    CHECK(named("tree").empty() && ctx.selection.Has() && ctx.selection.Get() == named("hull")[0]);
+    release("tree.fbx");
+    CHECK(until([&] { return !panel.IsBusy(); }));
+    CHECK(named("tree").size() == 1 && loads == 2 && ctx.models.Count() == 2);
+    if (named("tree").size() == 1)
+    {
+        const DirectX::XMFLOAT3 p = named("tree")[0].Get<TransformComponent>().position;
+        CHECK(p.x == at.x && p.y == at.y && p.z == at.z);
+        CHECK(ctx.selection.Get() == named("tree")[0]);          // only the other arrival came between: it is selected
+    }
+
+    // ---- one that is there already is placed in the next frame; two at once in two frames (two undo steps)
+    panel.RequestImport(file("tree.fbx"), true);
+    panel.RequestImport(file("hull.glb"), true);
+    frame();
+    CHECK(named("tree").size() + named("hull").size() == 3);
+    frame();
+    CHECK(named("tree").size() == 2 && named("hull").size() == 2 && !panel.IsBusy() && loads == 2);
+
+    // ---- nothing changes the scene in the middle of a drag
+    ctx.handsFull = true;
+    panel.RequestImport(file("tree.fbx"), true);
+    panel.RequestImport(file("rock.glb"), true);
+    CHECK(until([&] { return loads == 3; }));
+    for (int i = 0; i < 30; ++i) frame();
+    CHECK(named("tree").size() == 2 && ctx.models.Count() == 2);
+    ctx.handsFull = false;
+    CHECK(until([&] { return !panel.IsBusy(); }));
+    CHECK(named("tree").size() == 3 && named("rock").size() == 1);
+
+    // ---- whoever has gone on keeps what is selected; so does a mode that works on it
+    const Entity mine = named("Sun")[0];
+    const auto arriveAfter = [&](const std::function<void()>& meanwhile)
+    {
+        ctx.models.Remove(file("rock.glb"));
+        ctx.notice.clear();
+        ctx.selection.Set(mine);
+        hold("rock.glb");
+        panel.RequestImport(file("rock.glb"), true);
+        frame();
+        meanwhile();
+        release("rock.glb");
+        CHECK(until([&] { return !panel.IsBusy(); }));
+    };
+    arriveAfter([] {});
+    CHECK(ctx.selection.Has() && ctx.selection.Get().Get<NameComponent>().name == "rock" && ctx.notice.empty());
+    arriveAfter([&] { ctx.selection.Set(named("Cube")[0]); });
+    CHECK(ctx.selection.Get() == named("Cube")[0] && ctx.notice == "Added rock to the scene");
+    arriveAfter([&] { ++ctx.sceneState; });                      // (it was moved, say)
+    CHECK(ctx.selection.Get() == mine);
+    arriveAfter([&] { ctx.hand.Choose(ctx, mine, ScatterThing{ {}, 1, 7, 0 }); });      // one scattered thing of what was selected already
+    CHECK(ctx.selection.Get() == mine && ctx.hand.Thing());
+    ctx.hand.Clear();
+    arriveAfter([&] { ctx.Modes().Enter(ctx, EditorModeId::Landscape); });
+    CHECK(ctx.selection.Get() == mine);
+    ctx.Modes().Enter(ctx, EditorModeId::Select);
+    CHECK(named("rock").size() == 6);
+
+    // ---- an impatient second click is not a second tree in the same place; from elsewhere it is one
+    ctx.models.Remove(file("rock.glb"));
+    hold("rock.glb");
+    panel.RequestImport(file("rock.glb"), true);
+    panel.RequestImport(file("rock.glb"), true);
+    frame();
+    CHECK(panel.WaitingForScene() == 1 && ctx.notice == "rock is still loading");
+    look(40.0f);
+    panel.RequestImport(file("rock.glb"), true);
+    frame();
+    CHECK(panel.WaitingForScene() == 2);
+
+    // ---- Ctrl+Z takes back what was asked for last, unless something was done since
+    ctx.editsPending = true;                                     // (something was: that is what is undone)
+    CHECK(panel.CancelNewest(ctx).empty());
+    ctx.editsPending = false;
+    CHECK(panel.CancelNewest(ctx) == "rock" && panel.WaitingForScene() == 1);
+    ++ctx.sceneState;
+    CHECK(panel.CancelNewest(ctx).empty() && panel.WaitingForScene() == 1);
+    // that was undone: what is still to come does not end the redo, however long it takes
+    --ctx.sceneState;
+    ctx.canRedo = true;
+    panel.HoldPlacements();
+    ctx.notice.clear();
+    release("rock.glb");
+    CHECK(until([&] { return !ctx.notice.empty(); }) && ctx.notice.find("rock is loaded") == 0);
+    for (int i = 0; i < 20; ++i) frame();
+    CHECK(named("rock").size() == 6 && panel.WaitingForScene() == 1);
+    // something asked for now is an edit like any other, and does
+    panel.RequestImport(file("tree.fbx"), true);
+    frame();
+    CHECK(named("tree").size() == 4 && named("rock").size() == 6);
+    ctx.canRedo = false;
+    frame();
+    CHECK(named("rock").size() == 7 && !panel.IsBusy());
+    // and it can still be taken back, being in the state it was asked for in
+    panel.RequestImport(file("tree.fbx"), true);
+    ctx.canRedo = true;
+    panel.HoldPlacements();
+    frame();
+    CHECK(named("tree").size() == 4 && panel.IsBusy());
+    CHECK(panel.CancelNewest(ctx) == "tree" && !panel.IsBusy());
+    ctx.canRedo = false;
+    // one that is not wanted any more by whoever asked: gone, and nothing to undo
+    bool wanted = true, called = false;
+    panel.WhenLoaded(file("tree.fbx"), [&](EditorContext&, const std::shared_ptr<ModelAsset>&, bool) { called = true; }, [&] { return wanted; });
+    wanted = false;
+    CHECK(panel.CancelNewest(ctx).empty() && !panel.IsBusy());
+    frame();
+    CHECK(!called);
+
+    // ---- another scene: imported, not added
+    ctx.models.Remove(file("rock.glb"));
+    hold("rock.glb");
+    int told = 0; bool failed = true, had = true;
+    const auto ready = [&](EditorContext&, const std::shared_ptr<ModelAsset>& asset, bool f) { ++told; failed = f; had = asset != nullptr; };
+    panel.RequestImport(file("rock.glb"), true);
+    panel.WhenLoaded(file("rock.glb"), ready);
+    frame();
+    panel.SceneReplaced(ctx);
+    CHECK(told == 1 && !failed && !had && panel.WaitingForScene() == 0);
+    release("rock.glb");
+    CHECK(until([&] { return !panel.IsBusy() && ctx.models.Contains(file("rock.glb")); }) && named("rock").size() == 7 && told == 1);
+
+    // one that failed and waits to be told (after an undo) when the scene goes; and one whose file is mended meanwhile
+    ctx.canRedo = true;
+    int heard = 0; bool heardFailed = false;
+    const auto listen = [&](EditorContext&, const std::shared_ptr<ModelAsset>&, bool f) { ++heard; heardFailed = f; };
+    panel.WhenLoaded(file("broken.obj"), listen);
+    panel.HoldPlacements();
+    CHECK(until([&] { return panel.Log().Count(Assets::LogSeverity::Error) == 1; }));
+    frame();
+    CHECK(heard == 0 && panel.WaitingForScene() == 1);
+    panel.SceneReplaced(ctx);
+    CHECK(heard == 1 && !heardFailed && !panel.IsBusy());
+    frame();
+    panel.WhenLoaded(file("broken.obj"), listen);
+    panel.HoldPlacements();
+    CHECK(until([&] { return panel.Log().Count(Assets::LogSeverity::Error) == 2; }));
+    mended = true;
+    panel.RequestImport(file("broken.obj"), false);
+    CHECK(until([&] { return ctx.models.Contains(file("broken.obj")); }));
+    ctx.canRedo = false;
+    CHECK(until([&] { return !panel.IsBusy(); }) && heard == 2 && !heardFailed);
+    mended = false;
+    ctx.models.Remove(file("broken.obj"));
+
+    // ---- somebody who only wants the model; and one that cannot be read, which is said where it is seen
+    panel.WhenLoaded(file("rock.glb"), ready);
+    CHECK(until([&] { return told == 2; }) && had && !failed);
+    ctx.notice.clear();
+    panel.WhenLoaded(file("broken.obj"), ready);
+    panel.RequestImport(file("broken.obj"), true);
+    CHECK(until([&] { return !panel.IsBusy(); }));
+    CHECK(told == 3 && failed && !had && ctx.notice.find("not a model") != std::string::npos && panel.Log().Count(Assets::LogSeverity::Error) == 3);
+
+    // ---- needed at once while it is being read (a scene is opened): there it is, and the request still does its part
+    ctx.models.Remove(file("hull.glb"));
+    const size_t hulls = named("hull").size();
+    panel.RequestImport(file("hull.glb"), true);
+    frame();
+    Assets::ImportLog& log = panel.MutableLog();
+    CHECK(panel.Importer().Import(ctx.models, log, file("hull.glb")).model);
+    CHECK(until([&] { return !panel.IsBusy(); }) && named("hull").size() == hulls + 1);
+
+    // ---- a reimport: the copies in the scene move to the new model
+    const std::shared_ptr<ModelAsset> old = ctx.models.Find(file("hull.glb"))->asset;
+    panel.RequestImport(file("hull.glb"), false, true);
+    CHECK(until([&] { return !panel.IsBusy(); }));
+    const std::shared_ptr<ModelAsset> now = ctx.models.Find(file("hull.glb"))->asset;
+    const auto drawnWith = [&](const std::shared_ptr<ModelAsset>& a) { size_t n = 0; for (Entity e : named("hull")) n += e.Get<MeshRendererComponent>().mesh == a->meshes[0].mesh; return n; };
+    CHECK(now != old && drawnWith(now) == 1 && drawnWith(old) == 0);
+
+    // ---- previews: drawn one at a time, and not kept
+    ctx.models.Clear();
+    panel.GeneratePreviews();
+    CHECK(panel.PreviewsPending() == 4);
+    CHECK(until([&] { return panel.PreviewsPending() == 0; }) && ctx.models.Count() == 0);
+
+    // ---- the panel goes while something is being read
+    hold("tree.fbx");
+    panel.RequestImport(file("tree.fbx"), true);
+    frame();
+    panel.Importer().LoadInBackground({});
+    CHECK(!panel.Importer().LoadsInBackground());
+    release("tree.fbx");
+    fs::remove_all(root);
+}
+
 static void TestAssetsPanel()
 {
     UiEnv env;
@@ -1870,12 +2121,11 @@ static void TestAssetsPanel()
     for (int i = 0; i < 3; ++i) frame();
     CHECK(ctx.models.Count() == 0 && !panel.IsBusy());
 
-    // a request is HELD one frame (that frame shows "Importing ..."), then the import runs
+    // without a background, a request is held for one frame, then the import runs (TestModelsInTheBackground: with one)
     const size_t entitiesBefore = scene.EntityCount();
     panel.RequestImport((root / "tree.fbx").string(), true);
     CHECK(panel.IsBusy() && loads == 0);
-    panel.RequestImport((root / "ship/hull.glb").string(), true);          // a second one while busy is ignored, not queued
-    frame();                                                               // frame 1: the message, no work yet
+    frame();                                                               // frame 1: the click is seen, no work yet
     CHECK(panel.IsBusy() && loads == 0 && ctx.models.Count() == 0);
     frame();                                                               // frame 2: the work
     CHECK(!panel.IsBusy() && loads == 1 && ctx.models.Count() == 1);
@@ -1897,6 +2147,19 @@ static void TestAssetsPanel()
     panel.RequestImport((root / "ship/hull.glb").string(), false);
     frame(); frame();
     CHECK(loads == 2 && ctx.models.Count() == 2 && scene.EntityCount() == entitiesBefore + 2);
+
+    // two at once: one after the other
+    ctx.models.Remove((root / "ship/hull.glb").string());
+    ctx.models.Remove((root / "tree.fbx").string());
+    panel.RequestImport((root / "tree.fbx").string(), false);
+    panel.RequestImport((root / "ship/hull.glb").string(), false);
+    frame(); frame();
+    CHECK(loads == 3 && panel.IsBusy());
+    frame(); frame();
+    CHECK(loads == 4 && !panel.IsBusy() && ctx.models.Count() == 2);
+    ctx.models.NoteInstance((root / "tree.fbx").string());
+    ctx.models.NoteInstance((root / "tree.fbx").string());
+    loads = 2;
 
     // a reimport reads again and keeps one entry
     panel.RequestImport((root / "ship/hull.glb").string(), false, true);
@@ -3785,7 +4048,7 @@ static void TestScatterItemsFromFiles()
         std::string CopyIntoProject(const std::string&, const std::string&) override { return {}; }
         void Reveal(const std::string&) override {}
     } source;
-    for (const char* name : { "ui_test_crate.fbx", "ui_test_stone.dxrock", "ui_test_fir.dxfoliage", "ui_test_bad.dxfoliage" })
+    for (const char* name : { "ui_test_crate.fbx", "ui_test_other.fbx", "ui_test_stone.dxrock", "ui_test_fir.dxfoliage", "ui_test_bad.dxfoliage" })
     {
         Assets::AssetEntry e;
         e.path = e.name = name;
@@ -3823,6 +4086,123 @@ static void TestScatterItemsFromFiles()
         const ImGuiID item = [&] { const int n = static_cast<int>(fir.id); return ImHashData(&n, sizeof n, ImGui::FindWindowByName("Section")->ID); }();
         CHECK(ClickItem(draw, "Section", "Materials", item));
         r.Draw(); r.Draw();
+    }
+    // read in the background: the item is there once its model is, wherever the user is by then; nothing is added for one that fails or is given up
+    std::vector<std::pair<std::string, EditorContext::ModelReady>> asked;
+    std::vector<std::function<bool()>> stillWanted;
+    r.ctx.whenLoaded = [&](const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted) { asked.push_back({ path, std::move(then) }); stillWanted.push_back(std::move(wanted)); };
+    r.S().items.clear();
+    r.Draw();
+    for (int i = 0; i < 3; ++i) CHECK(add("A model", "ui_test_crate.fbx", "ui_test_crate"));
+    CHECK(asked.size() == 3 && r.S().items.empty());
+    r.ctx.editsPending = false;
+    if (asked.size() == 3)
+    {
+        asked[0].second(r.ctx, nullptr, false);
+        asked[1].second(r.ctx, nullptr, true);
+        CHECK(r.S().items.empty() && !r.ctx.editsPending);
+        asked[2].second(r.ctx, asset, false);
+        CHECK(r.S().items.size() == 1 && r.ctx.editsPending && r.S().items[0].variants[0].model == "assets/ui_test_crate.fbx" && r.S().items[0].variants[0].loaded);
+    }
+    // a rock file is made at once; another model for the item: the last one chosen counts, and until it is there the item keeps its look
+    CHECK(add("A rock file", "ui_test_stone.dxrock", "ui_test_stone") && r.S().items.size() == 2 && asked.size() == 3);
+    {
+        ImGui::SetScrollY(ImGui::FindWindowByName("Section"), 0.0f);
+        r.Draw();
+        const int id = static_cast<int>(r.S().items[1].id), first = 0;
+        const ImGuiID row = ImHashStr("Model", 0, ImHashData(&first, sizeof first, ImHashStr("look", 0, ImHashData(&id, sizeof id, ImGui::FindWindowByName("Section")->ID))));
+        const auto look = [&] { return ImHashStr("look", 0, ImHashData(&id, sizeof id, ImGui::FindWindowByName("Section")->ID)); };
+        const auto choose = [&](const char* file = "ui_test_crate.fbx")
+        {
+            if (!ClickItem(draw, "Section", "##field", row)) return false;
+            ImGuiWindow* list = nullptr;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (w->WasActive && std::strstr(w->Name, "##list")) list = w;
+            return list && ClickItem(draw, list->Name, "##row", ImHashStr(file, 0, list->ID));
+        };
+        const auto stone = [&](size_t v = 0) -> ScatterVariant& { return r.S().items[1].variants[v]; };
+        asked.clear(); stillWanted.clear();
+        // the last one chosen counts, and until it is there the item keeps its look
+        CHECK(choose() && choose("ui_test_other.fbx") && asked.size() == 2);
+        CHECK(stone().model == "assets/ui_test_stone.dxrock" && stone().loaded);
+        const auto rock = stone().loaded;
+        r.ctx.editsPending = false;
+        if (asked.size() == 2)
+        {
+            CHECK(!stillWanted[0]() && stillWanted[1]());
+            asked[0].second(r.ctx, asset, false);                // the first choice: overtaken by the second
+            CHECK(stone().loaded == rock && !r.ctx.editsPending);
+            asked[1].second(r.ctx, asset, false);
+            CHECK(stone().model == "assets/ui_test_other.fbx" && stone().loaded && stone().loaded != rock && r.ctx.editsPending);
+        }
+        // the old one chosen again takes the choice back
+        asked.clear(); stillWanted.clear();
+        CHECK(choose() && asked.size() == 1 && stillWanted[0]());
+        CHECK(choose("ui_test_other.fbx") && asked.size() == 1 && !stillWanted[0]() && stone().model == "assets/ui_test_other.fbx");
+        // it follows its variant when one before it goes; when an undo changed them, nobody knows which one it was for
+        const auto three = [&]
+        {
+            r.S().items[1].variants.assign(3, ScatterVariant{ "bush" });
+            stone(0).weight = 10; stone(1).weight = 11; stone(2).weight = 12;
+            asked.clear(); stillWanted.clear();
+            r.Draw(); r.Draw();
+            const int second = 1;
+            const ImGuiID its = ImHashStr("Model", 0, ImHashData(&second, sizeof second, look()));
+            if (!ClickItem(draw, "Section", "##field", its)) return false;
+            ImGuiWindow* list = nullptr;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (w->WasActive && std::strstr(w->Name, "##list")) list = w;
+            return list && ClickItem(draw, list->Name, "##row", ImHashStr("ui_test_crate.fbx", 0, list->ID)) && asked.size() == 1;
+        };
+        CHECK(three());
+        CHECK(ClickItem(draw, "Section", "Remove", ImHashData(&first, sizeof first, look())) && r.S().items[1].variants.size() == 2);
+        if (!asked.empty()) asked[0].second(r.ctx, asset, false);
+        CHECK(stone(0).weight == 11 && stone(0).model == "assets/ui_test_crate.fbx" && stone(1).weight == 12 && stone(1).model.empty());
+        CHECK(three());
+        r.S().items[1].variants.erase(r.S().items[1].variants.begin());
+        r.ctx.editsPending = false;
+        if (!asked.empty()) asked[0].second(r.ctx, asset, false);
+        CHECK(stone(0).model.empty() && stone(1).model.empty() && !r.ctx.editsPending);
+        // a linked copy that is selected by the time it arrives has it too (the editor gives what is selected to the others)
+        Entity copy = r.scene.CreateEntity("Linked");
+        LinkedCopies::Link(r.scene, r.scatter, copy);
+        CHECK(three());
+        if (!asked.empty()) asked[0].second(r.ctx, asset, false);
+        CHECK(copy.Has<ScatterComponent>() && copy.Get<ScatterComponent>().items[1].variants[1].model == "assets/ui_test_crate.fbx");
+        LinkedCopies::SyncFrom(r.scene, { copy });
+        CHECK(stone(1).model == "assets/ui_test_crate.fbx" && stone(1).loaded);
+        asked.clear();
+        CHECK(add("A model", "ui_test_crate.fbx", "ui_test_crate") && asked.size() == 1);
+        if (!asked.empty()) asked[0].second(r.ctx, asset, false);
+        CHECK(r.S().items.size() == 3 && copy.Get<ScatterComponent>().items.size() == 3);
+        // chosen in one copy, then another file for the same variant in the other: one choice, the last
+        r.S().items.pop_back();                                 // (the second item is the one that is shown again)
+        LinkedCopies::SyncFrom(r.scene, { r.scatter });
+        CHECK(three());
+        LinkedCopies::SyncFrom(r.scene, { r.scatter });
+        const Entity original = r.scatter;
+        r.scatter = copy;
+        r.Draw(); r.Draw();
+        CHECK(choose("ui_test_other.fbx") && asked.size() == 2);          // (its first variant: another place)
+        CHECK(stillWanted.size() == 2 && stillWanted[0]() && stillWanted[1]());
+        {
+            const int second = 1;
+            const ImGuiID its = ImHashStr("Model", 0, ImHashData(&second, sizeof second, look()));
+            CHECK(ClickItem(draw, "Section", "##field", its));
+            ImGuiWindow* list = nullptr;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) if (w->WasActive && std::strstr(w->Name, "##list")) list = w;
+            CHECK(list && ClickItem(draw, list->Name, "##row", ImHashStr("ui_test_other.fbx", 0, list->ID)) && asked.size() == 3);
+            CHECK(stillWanted.size() == 3 && !stillWanted[0]() && stillWanted[2]());
+        }
+        r.scatter = original;
+        r.scene.DestroyEntity(copy);
+        r.Draw();
+        // the model that was to take a rock file's place, and then the rock file cleared: neither is left
+        stone().model = "assets/ui_test_stone.dxrock";
+        asked.clear(); stillWanted.clear();
+        CHECK(choose() && asked.size() == 1);
+        CHECK(ClickItem(draw, "Section", "##clear", ImHashStr("Rock", 0, ImHashData(&first, sizeof first, look())), 8.0f));
+        CHECK(stone().model.empty() && !stillWanted.empty() && !stillWanted[0]());
+        r.S().items.clear();
+        r.Draw();
     }
     AssetPicker::SetSource(nullptr);
     for (const char* name : { "ui_test_stone.dxrock", "ui_test_fir.dxfoliage", "ui_test_bad.dxfoliage" }) std::filesystem::remove(std::string("assets/") + name);
@@ -4428,6 +4808,7 @@ int main()
         { "icons and property grid draw",                   TestIconsAndPropertyGrid },
         { "toolbar and status bar",                         TestChrome },
         { "assets panel: import, library, log",           TestAssetsPanel },
+        { "assets panel: models in the background",       TestModelsInTheBackground },
         { "content browser: kinds, folders, search, actions", TestContentBrowser },
         { "renderer panel: looking changes nothing",        TestRendererPanel },
         { "hierarchy: row order, selection, expand",        TestHierarchyRowsOrderAndSelection },

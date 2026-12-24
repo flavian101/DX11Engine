@@ -115,7 +115,6 @@ namespace DXEngine {
 
 	private:
 		std::string m_Name;
-		uint32_t m_ID;
 		ShadingModel m_Model;
 		MaterialProperties m_Properties;
 		std::vector<std::shared_ptr<RHI::ITexture>> m_Textures;
@@ -128,8 +127,6 @@ namespace DXEngine {
 
 		std::shared_ptr<Material> m_Parent;   // the shared material this one overrides (null = not an override), see GetParent()
 		friend class MaterialFactory;
-
-		static uint32_t s_NextID;
 	};
 
 

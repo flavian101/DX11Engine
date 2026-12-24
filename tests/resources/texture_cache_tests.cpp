@@ -82,14 +82,31 @@ int main()
     CHECK(first.format == RHI::TextureFormat::BC7_SRGB && first.width == 64 && first.height == 64 && first.mipLevels == 7);
     CHECK(first.data.size() == Bc7Bytes(64, 64, 7));                    // every level, down to 1x1 (one block each)
     CHECK(TextureCache::Write(first.cookedFile, first));
-    CHECK(fs::is_regular_file(cooked) && !fs::exists(cooked + ".tmp"));
+    CHECK(fs::is_regular_file(cooked) && std::none_of(fs::directory_iterator(fs::path(cooked).parent_path()), fs::directory_iterator(), [](const fs::directory_entry& e) { return e.path().extension() == ".tmp"; }));
+
+    // ---- several threads that cook the same picture at once: every one of them has it, and one good file is left
+    {
+        const TextureCache::Stats soFar = TextureCache::GetStats();
+        const std::string same = (root / "cache" / "same.dds").generic_string();
+        std::atomic<int> had{ 0 };
+        std::vector<std::thread> writers;
+        for (int t = 0; t < 4; ++t)
+            writers.emplace_back([&] { for (int i = 0; i < 25; ++i) { std::string why; if (TextureCache::Write(same, first, &why)) ++had; else std::printf("%s\n", why.c_str()); } });
+        for (std::thread& t : writers) t.join();
+        PreparedImage back;
+        CHECK(had == 100 && TextureCache::Read(same, back) && back.data == first.data);
+        CHECK(std::distance(fs::directory_iterator(root / "cache"), fs::directory_iterator()) == 2);
+        fs::remove(same);
+        TextureCache::ResetStats();
+        CHECK(soFar.written == 1 && soFar.compressed == 1 && soFar.onGpu == 0);
+    }
 
     // ---- the second time: read back as it was written, nothing decoded
     PreparedImage second = ImageLoader::PrepareTexture2D(image.string(), TextureColorSpace::SRGB);
     CHECK(second.ok() && second.fromCache && second.name == image.string());
     CHECK(second.format == first.format && second.width == 64 && second.mipLevels == 7 && second.data == first.data);
     const TextureCache::Stats stats = TextureCache::GetStats();
-    CHECK(stats.read == 1 && stats.written == 1 && stats.compressed == 1 && stats.onGpu == 0);
+    CHECK(stats.read == 1 && stats.written == 0 && stats.compressed == 0);
 
     // ---- a changed file has another cooked name: it is decoded again (the old copy is never read stale)
     std::this_thread::sleep_for(std::chrono::milliseconds(20));

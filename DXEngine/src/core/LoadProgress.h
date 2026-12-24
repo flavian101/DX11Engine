@@ -9,9 +9,14 @@
 //
 // A part of a load that ends hands the bar back to what was going on around it.
 //
-// Reports come from the thread that loads (the main thread): a listener runs there, in the middle of the load, and must not
-// draw a frame or touch the scene.
+// Every thread has its own: its listener, its open Scopes. A load on the main thread reports to the application's bar; one on a loading
+// thread (ModelLoadThread) to the listener that thread set, and never to the main thread's. A thread without a listener is silent.
+// A listener runs on the thread that loads, in the middle of the load, and must not draw a frame or touch the scene.
+//
+// A load that is no longer wanted can be asked to stop: whoever runs loads on a thread gives that thread a flag (StopWhen), and the loader
+// looks at it between its steps (Stopping).
 // ============================================================================
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -22,7 +27,7 @@ namespace DXEngine
     {
         using Listener = std::function<void(const std::string& what, size_t done, size_t total)>;
 
-        void SetListener(Listener listener);              // an empty one: nobody listens
+        void SetListener(Listener listener);              // of the calling thread; an empty one: nobody listens
         void Report(const std::string& what, size_t done, size_t total);
         void Finished();                                  // the load is over (done == total == 0 for the listener); inside a Scope: nothing
 
@@ -41,7 +46,14 @@ namespace DXEngine
 
         // The bar stays up until a frame has been drawn: a scene that was just opened (or an editor that just started) still makes its
         // shaders, plants and textures ready when it is drawn the first time. The application says when a frame is done (FrameDone).
+        // (Of the main thread, like the frames.)
         void HoldUntilDrawn(const std::string& what);
         void FrameDone();
+
+        // The calling thread's loads are to stop once 'flag' is true (null: they never are). It must outlive them.
+        void StopWhen(const std::atomic<bool>* flag);
+        bool Stopping();
+        // The flag itself, for the jobs a load hands to other threads (which have none of their own).
+        const std::atomic<bool>* StopFlag();
     }
 }

@@ -14,6 +14,7 @@
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockAsset.h"
+#include "scene/LinkedCopies.h"
 #include "scene/prefab/Prefab.h"
 #include "scene/rock/RockComponent.h"
 #include "scene/scatter/ScatterFromFoliage.h"
@@ -61,7 +62,11 @@ namespace DXEngine
             const char* Name() const override { return "Scatter"; }
             ComponentCategory Category() const override { return ComponentCategory::World; }
             bool Removable(Entity) const override { return true; }
-            void Remove(EditorContext&, Entity e) override { e.Remove<ScatterComponent>(); }
+            void Remove(EditorContext&, Entity e) override
+            {
+                if (Scene* scene = e.GetScene()) std::erase_if(m_Picks, [id = scene->GetUuid(e)](const Pick& p) { return p.entity == id; });
+                e.Remove<ScatterComponent>();
+            }
             void OnSelect(Entity) override { m_Item = 0; m_Problem = nullptr; m_Chosen = {}; m_Euler.Reset(); m_Presets.ClearMessage(); }
 
             bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<ScatterComponent>(); }
@@ -81,6 +86,8 @@ namespace DXEngine
             {
                 ScatterComponent& s = e.Get<ScatterComponent>();
                 if (!ctx.scene) return;
+                m_Shown = ctx.scene->GetUuid(e);
+                m_ShownGroup = LinkedCopies::GroupOf(e);
                 if (Chosen(ctx, e, s)) return;               // (it is gone, and maybe the selection with it)
                 Surfaces(ctx, e, s);
 
@@ -110,6 +117,7 @@ namespace DXEngine
             void KeepOnReset(ScatterComponent& fresh, const ScatterComponent& current) const override
             {
                 fresh.surfaces = current.surfaces;       // where it scatters stays; what it scatters starts again
+                fresh.nextItem = current.nextItem;       // (its items are other ones: a model that is still loading for an old one is not theirs)
                 fresh.AddItem(ScatterComponent::ItemOf("rock"));
             }
 
@@ -339,6 +347,33 @@ namespace DXEngine
                 if (Entity e = Dropped(scene, look.what, self)) AddTo(ctx, list, look, e);
             }
 
+            // A file that was chosen for one variant of one item and is still being read. It follows its variant when others are removed or added
+            // here; when 'variants' does not count any more (an undo), nobody can tell which one it was for.
+            struct Pick
+            {
+                uint64_t number = 0;
+                Uuid entity, group;                     // the Scatter, and the group of its linked copies: they are one, whichever it was chosen in
+                uint32_t item = 0;
+                size_t variant = 0, variants = 0;
+                std::string path, before;               // before: the model it takes the place of
+                Uuid object;                            // or the object
+            };
+            bool IsOfShown(const Pick& p, uint32_t item) const { return p.item == item && (p.entity == m_Shown || (p.group == m_ShownGroup && !(p.group == Uuid{}))); }
+            Pick* PickFor(uint32_t item, size_t variant)
+            {
+                for (Pick& p : m_Picks) if (IsOfShown(p, item) && p.variant == variant) return &p;
+                return nullptr;
+            }
+            bool IsPicked(uint64_t number) const { return std::any_of(m_Picks.begin(), m_Picks.end(), [&](const Pick& p) { return p.number == number; }); }
+            void Unpick(uint32_t item, size_t variant) { std::erase_if(m_Picks, [&](const Pick& p) { return IsOfShown(p, item) && p.variant == variant; }); }
+            void VariantRemoved(uint32_t item, size_t variant)
+            {
+                Unpick(item, variant);
+                for (Pick& p : m_Picks)
+                    if (IsOfShown(p, item)) { --p.variants; if (p.variant > variant) --p.variant; }
+            }
+            void VariantAdded(uint32_t item) { for (Pick& p : m_Picks) if (IsOfShown(p, item)) ++p.variants; }
+
             // An item that places an object of the scene.
             void AddObjectItem(EditorContext& ctx, ScatterComponent& s, Entity object)
             {
@@ -378,15 +413,47 @@ namespace DXEngine
                     item.variants[0].materials.clear();
                 }
                 m_Problem = nullptr;
-                if (!model.empty() && !Use(ctx, item.variants[0], model) && !foliage) return;          // (an asset without its model: the built-in shape)
-                item.variants[0].materials = std::move(materials);
+                if (IsRead(ctx, model))                       // it takes a while: the item is there once its model is
+                {
+                    ctx.whenLoaded(model, [this, item = std::move(item), materials = std::move(materials), model, foliage, self = m_Shown]
+                                          (EditorContext& then, const std::shared_ptr<ModelAsset>& asset, bool failed) mutable
+                    {
+                        Entity e = then.scene ? then.scene->FindByUuid(self) : Entity();
+                        if ((!asset && !failed) || !e.IsValid() || !e.Has<ScatterComponent>()) return;
+                        const char* problem = Fit(item.variants[0], model, asset);
+                        if (!problem || foliage)
+                        {
+                            AddItem(then, e.Get<ScatterComponent>(), std::move(item), std::move(materials));
+                            LinkedCopies::Sync(*then.scene, e);             // (the editor does that for what is selected: this may not be)
+                        }
+                        if (self == m_Shown) m_Problem = problem;
+                    }, {});
+                    return;
+                }
+                const bool fits = model.empty() || Use(ctx, item.variants[0], model);
                 const char* problem = m_Problem;
+                if (fits || foliage) AddItem(ctx, s, std::move(item), std::move(materials));           // (an asset without its model: the built-in shape)
+                m_Problem = problem;
+            }
+
+            void AddItem(EditorContext& ctx, ScatterComponent& s, ScatterItem item, std::vector<std::shared_ptr<Material>> materials)
+            {
+                item.variants[0].materials = std::move(materials);
                 ColliderTools::Placed(ctx, item);
                 if (!s.AddItem(std::move(item))) return;
-                m_Item = s.items.size() - 1;
-                m_Problem = problem;
+                if (&s == ShownOf(ctx)) m_Item = s.items.size() - 1;
                 ctx.MarkEdited();
             }
+
+            // The Scatter the Inspector shows (what arrives late may be for another).
+            ScatterComponent* ShownOf(EditorContext& ctx) const
+            {
+                Entity e = ctx.scene ? ctx.scene->FindByUuid(m_Shown) : Entity();
+                return e.IsValid() ? e.TryGet<ScatterComponent>() : nullptr;
+            }
+
+            // A model file that is read in the background (a rock file is made at once).
+            static bool IsRead(const EditorContext& ctx, const std::string& path) { return ctx.whenLoaded && !path.empty() && !RockAsset::IsRockFile(path); }
 
             void Items(EditorContext& ctx, Entity self, ScatterComponent& s)
             {
@@ -505,13 +572,14 @@ namespace DXEngine
                         ImGui::PushID(static_cast<int>(v));
                         const bool removed = Variant(ctx, self, item, v);
                         ImGui::PopID();
-                        if (removed) { s.RemoveVariant(item, v); ctx.MarkEdited(); break; }
+                        if (removed) { VariantRemoved(item.id, v); s.RemoveVariant(item, v); ctx.MarkEdited(); break; }
                     }
                     PropertyGrid::Label("");
                     ImGui::BeginDisabled(item.variants.size() >= ScatterComponent::kMaxVariants);
                     if (ImGui::Button("Add variant", ImVec2(-FLT_MIN, 0)))
                     {
                         item.variants.push_back(ScatterVariant{ item.variants.back().shape });
+                        VariantAdded(item.id);
                         ctx.MarkEdited();
                     }
                     ImGui::EndDisabled();
@@ -622,13 +690,17 @@ namespace DXEngine
                     v.materials.clear();                 // (they were for the other shape's parts)
                 }
 
-                std::string path = isRock ? std::string() : v.model;
+                // a model that is being read shows as the chosen one: choosing the old one again takes that back
+                const Pick* const pick = PickFor(item.id, index);
+                const std::string loading = pick ? pick->path : std::string();
+                std::string path = pick ? loading : isRock ? std::string() : v.model;
                 AssetPicker::Options options;
                 options.kind = AssetPicker::Kind::Model;
                 options.allowClear = !path.empty();
                 options.emptyText = v.object ? "None: the object below" : isRock ? "None: the rock file below" : "Built in";
                 options.tooltip = "Any model the engine imports. Clear it for the built-in shape.";
-                if (AssetPicker::Row("Model", path, options)) Use(ctx, v, path);
+                if (AssetPicker::Row("Model", path, options)) Choose(ctx, item, index, path, isRock ? std::string() : v.model);
+                if (!loading.empty()) PropertyGrid::Note("Loading %s ...", loading.substr(loading.find_last_of("/\\") + 1).c_str());
 
                 std::string rock = isRock ? v.model : std::string();
                 AssetPicker::Options rocks;
@@ -636,7 +708,7 @@ namespace DXEngine
                 rocks.importFolder = "rocks";
                 rocks.allowClear = isRock;
                 rocks.tooltip = "A rock made in Rock mode and saved as a rock file. Editing that rock changes these too.";
-                if (AssetPicker::Row("Rock", rock, rocks)) Use(ctx, v, rock);
+                if (AssetPicker::Row("Rock", rock, rocks)) Choose(ctx, item, index, rock, v.model);
 
                 PropertyGrid::Label("Object", "An object of this scene with everything below it, as it looks now: editing it changes these too. Hide the original if only these are to be seen.");
                 const float clear = v.object ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f;
@@ -655,6 +727,7 @@ namespace DXEngine
                 }
                 if (object)
                 {
+                    Unpick(item.id, index);
                     v.object = ctx.scene->GetUuid(object);
                     v.model.clear();
                     v.materials.clear();
@@ -665,6 +738,55 @@ namespace DXEngine
 
                 if (several) PropertyGrid::Float("Chance", v.weight, 0.01f, 0.0f, 1000.0f, "%.2f", "How often it is this one, against the others.");
                 return removed;
+            }
+
+            // The file was chosen for that variant: used now, or once it is there. Until then the variant keeps its look, and the last file that was
+            // chosen for it counts, whichever arrives first. 'has': what the row it was chosen in stands for now.
+            void Choose(EditorContext& ctx, ScatterItem& item, size_t index, const std::string& path, const std::string& has)
+            {
+                ScatterVariant& v = item.variants[index];
+                m_Problem = nullptr;
+                const bool pending = PickFor(item.id, index) != nullptr;
+                Unpick(item.id, index);
+                if (pending && path == has) return;      // back to what it has
+                if (!IsRead(ctx, path)) { Use(ctx, v, path); return; }
+                const uint64_t number = ++m_Numbers;
+                m_Picks.push_back({ number, m_Shown, m_ShownGroup, item.id, index, item.variants.size(), path, v.model, v.object });
+                ctx.whenLoaded(path, [this, number](EditorContext& then, const std::shared_ptr<ModelAsset>& asset, bool failed)
+                {
+                    const auto it = std::find_if(m_Picks.begin(), m_Picks.end(), [&](const Pick& p) { return p.number == number; });
+                    if (it == m_Picks.end()) return;
+                    const Pick pick = std::move(*it);
+                    m_Picks.erase(it);
+                    if (!asset && !failed) return;
+                    const char* problem = "The item was changed meanwhile: choose the model again.";
+                    if (Entity e = then.scene ? then.scene->FindByUuid(pick.entity) : Entity(); e.IsValid() && e.Has<ScatterComponent>())
+                        for (ScatterItem& item : e.Get<ScatterComponent>().items)
+                        {
+                            if (item.id != pick.item || pick.variants != item.variants.size() || pick.variant >= item.variants.size()) continue;
+                            ScatterVariant& now = item.variants[pick.variant];
+                            if (now.model != pick.before || !(now.object == pick.object)) break;       // something else was made of it
+                            problem = Fit(now, pick.path, asset);
+                            if (problem) break;
+                            then.MarkEdited();
+                            LinkedCopies::Sync(*then.scene, e);             // (the editor does that for what is selected: this may not be)
+                            break;
+                        }
+                    if (pick.entity == m_Shown) m_Problem = problem;
+                }, [this, number] { return IsPicked(number); });
+            }
+
+            // The model takes the variant's place. Null, or why not.
+            static const char* Fit(ScatterVariant& v, const std::string& path, const std::shared_ptr<ModelAsset>& asset)
+            {
+                if (!asset) return "That file could not be imported (the Console says why).";
+                std::shared_ptr<const FoliageModel> model = FoliageModelFrom(*asset, v.shape);
+                if (!model) return "That model has nothing to scatter: it needs a mesh that is not animated.";
+                v.model = path;
+                v.object = {};
+                v.loaded = std::move(model);
+                v.materials.clear();
+                return nullptr;
             }
 
             // The variant is drawn with that file from now on (empty: its shape). False when it cannot be: m_Problem says why.
@@ -683,10 +805,10 @@ namespace DXEngine
                 }
                 else if (!path.empty())
                 {
-                    const std::shared_ptr<ModelAsset> asset = ctx.loadModel ? ctx.loadModel(path) : nullptr;
-                    if (!asset) { m_Problem = "That file could not be imported (the Console says why)."; return false; }
-                    model = FoliageModelFrom(*asset, v.shape);
-                    if (!model) { m_Problem = "That model has nothing to scatter: it needs a mesh that is not animated."; return false; }
+                    m_Problem = Fit(v, path, ctx.loadModel ? ctx.loadModel(path) : nullptr);
+                    if (m_Problem) return false;
+                    ctx.MarkEdited();
+                    return true;
                 }
                 v.model = path;
                 v.object = {};
@@ -807,6 +929,10 @@ namespace DXEngine
             ScatterThing m_Chosen;                      // the thing shown last
             TransformEditing::EulerCache m_Euler;       // of the chosen thing (so that a drag past 90 degrees does not flip)
             const char* m_Problem = nullptr;            // why the last model chosen was not taken
+            Uuid m_Shown{}, m_ShownGroup{};             // the Scatter that is shown, and the group of its linked copies
+            // the files that were chosen and are still being read
+            std::vector<Pick> m_Picks;
+            uint64_t m_Numbers = 0;
             char m_Search[64] = {};
         };
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "EditorContext.h"
 #include "ThumbnailCache.h"
 #include "AssetPicker.h"
 #include "ModelImportSettingsEditor.h"
@@ -15,7 +16,6 @@
 
 namespace DXEngine
 {
-    struct EditorContext;
     class ModelThumbnailRenderer;
 
     // ==================================================================
@@ -41,11 +41,13 @@ namespace DXEngine
     //     scene is opened, a texture shows its details. Drag a model onto the viewport to add it there.
     //   * The import log is no longer a section of the window: its last line sits in the status strip, a click opens the log.
     //
-    // Importing blocks (the file is read and turned into GPU meshes on this thread). So a request is held for one frame: that frame
-    // draws "Importing <file>..." and only the next one does the work, which is why the screen is not just frozen.
+    // Importing goes on in the background when the importer can (ModelImporter::LoadInBackground; the editor's does): any number of
+    // requests wait side by side, and each does its part once its model has arrived. A model is put where it was asked for (ahead of the
+    // camera as it was THEN), one per frame, never in the middle of a drag (EditorContext::handsFull), and takes the selection only when
+    // nothing has been done since. Without a background the requests are carried out one after the other, each a frame after it was made.
     //
-    // Call Update every frame (it carries out a held request, uploads thumbnails and draws the message, also while the window is
-    // hidden), and OnImGui for the window itself.
+    // Call Update every frame while editing (it brings in what has arrived and uploads thumbnails, also while the window is hidden),
+    // and OnImGui for the window itself.
     //
     // Sources: everything shown comes from the LOCAL assets folder today. The left column already lists "Poly Haven" as a source that
     // is not available yet; a remote source will fill the same grid (ItemVisual) from its own listing.
@@ -75,11 +77,23 @@ namespace DXEngine
         const Assets::ImportLog& Log() const { return m_Log; }
         Assets::ImportLog& MutableLog() { return m_Log; }           // other parts of the editor (scene files) report here too
 
-        // ---- requests (carried out by Update, one frame later)
+        // ---- requests (carried out by Update, in a later frame)
         // previewOnly: import to draw the model's picture, then unload it again unless it was imported before.
         void RequestImport(const std::string& path, bool addToScene, bool reload = false, bool previewOnly = false);
         void PickAndImport();                                    // asks the picker; a chosen file is imported and added to the scene
-        bool IsBusy() const { return m_HasRequest; }
+        // 'then' gets the model once it is there (EditorContext::whenLoaded).
+        void WhenLoaded(const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted = {});
+        bool IsBusy() const { return !m_Requests.empty(); }
+        bool IsPending(const std::string& path) const;           // this file is being imported, or waits to be
+        // How many models are still to change the scene once they are there.
+        size_t WaitingForScene() const;
+        // Ctrl+Z: what was asked for last and is not there yet is not wanted any more, if nothing was done since. Its name, or "".
+        std::string CancelNewest(EditorContext& ctx);
+        // Undo or redo: what was asked for before waits as long as there is something to redo (a new step would end that): until the user has
+        // redone it all, or goes on editing.
+        void HoldPlacements();
+        // Another scene is open: what was asked for the last one is imported, no more.
+        void SceneReplaced(EditorContext& ctx);
         void Rescan();                                           // read the assets folder again
         void GeneratePreviews();                                 // queue every model that has no picture yet
         void CancelPreviews() { m_PreviewQueue.clear(); m_PreviewTotal = 0; }
@@ -96,7 +110,7 @@ namespace DXEngine
         // What the content area listed when it was last drawn.
         size_t VisibleFolderCount() const;
         size_t VisibleAssetCount() const { return m_Items.size() - VisibleFolderCount(); }
-        size_t PreviewsPending() const { return m_PreviewQueue.size() + ((m_HasRequest && m_Request.previewOnly) ? 1 : 0); }
+        size_t PreviewsPending() const { return m_PreviewQueue.size() + (IsPreviewing() ? 1 : 0); }
 
         void Update(EditorContext& ctx);
         void OnImGui(EditorContext& ctx, bool* open = nullptr);
@@ -111,16 +125,43 @@ namespace DXEngine
         bool TakeShowRequest() { const bool r = m_ShowRequested; m_ShowRequested = false; return r; }
 
     private:
-        struct Request { std::string path; bool addToScene = false; bool reload = false; bool previewOnly = false; int framesWaited = 0; };
+        // Something to do with a model once it is there.
+        struct Request
+        {
+            std::string path, key;                       // key: the normalised path
+            bool addToScene = false, reload = false, previewOnly = false;
+            EditorContext::ModelReady then;
+            std::function<bool()> wanted;                // empty: yes
+            bool asked = false;                          // the importer knows of it
+            bool ready = false;                          // the library has the model: what is left is to use it
+            bool failed = false;                         // (ready) it could not be read: 'then' is to hear of it
+            bool waited = false;                         // (without a background: it has been seen by one frame)
+            bool held = false;                           // it was asked for before an undo (HoldPlacements)
+            bool saidSo = false;
+
+            // how things stood when it was made
+            bool noted = false;
+            DirectX::XMFLOAT3 at{};
+            std::vector<Uuid> selection;
+            ScatterThing thing;                          // the scattered thing that was chosen (EditorContext::hand)
+            uint64_t state = 0;                          // EditorContext::sceneState
+            bool ForScene() const { return addToScene || then; }
+            bool Undisturbed(const EditorContext& ctx, const std::vector<Uuid>& selected) const;     // nothing has been done or chosen since
+        };
         enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Other };
         struct GridItem { const Assets::FolderNode* folder = nullptr; size_t asset = 0; };      // folder != null: a folder tile
 
         // work
-        void Execute(EditorContext& ctx, const Request& request);
-        void AddToScene(EditorContext& ctx, const std::string& path);
+        void NoteRequests(EditorContext& ctx);
+        void AskForModels(EditorContext& ctx);
+        void Arrived(EditorContext& ctx, ModelImporter::Arrival& arrival);
+        void UseOne(EditorContext& ctx);
+        void DropUnwanted();
+        bool IsPreviewing() const;
+        void AddToScene(EditorContext& ctx, const Request& request, bool select);
         void SetSky(EditorContext& ctx, const Assets::AssetEntry& entry);
         void ImportImageFile();
-        bool RenderModelThumbnail(EditorContext& ctx, const std::string& path);
+        bool RenderModelThumbnail(const std::string& path, const std::shared_ptr<ModelAsset>& asset);
         void RenderOneMissingModelThumbnail(EditorContext& ctx);
         void AdvancePreviewBatch();
 
@@ -188,8 +229,7 @@ namespace DXEngine
         SceneOpener                    m_OpenScene;
         ModelImporter                  m_Importer;
         Assets::ImportLog              m_Log;
-        Request                        m_Request;
-        bool                           m_HasRequest = false;
+        std::deque<Request>            m_Requests;              // the oldest first
         std::string                    m_Status;                // the last result, one line
     };
 }

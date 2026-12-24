@@ -4,6 +4,7 @@
 #include "AssetsPanel.h"
 #include "AssetBrowserWidgets.h"
 #include "EditorContext.h"
+#include "modes/EditorModes.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "ModelThumbnailRenderer.h"
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -210,9 +212,80 @@ namespace DXEngine
     // ============================================================================ requests
     void AssetsPanel::RequestImport(const std::string& path, bool addToScene, bool reload, bool previewOnly)
     {
-        if (path.empty() || m_HasRequest) return;               // one at a time: the next click comes after this one is done
-        m_Request = { path, addToScene, reload, previewOnly, 0 };
-        m_HasRequest = true;
+        if (path.empty()) return;
+        Request r;
+        r.path = path;
+        r.key = Assets::NormalizePath(path);
+        r.addToScene = addToScene;
+        r.reload = reload;
+        r.previewOnly = previewOnly;
+        m_Requests.push_back(std::move(r));
+    }
+
+    void AssetsPanel::WhenLoaded(const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted)
+    {
+        if (path.empty() || !then) return;
+        RequestImport(path, false);
+        m_Requests.back().then = std::move(then);
+        m_Requests.back().wanted = std::move(wanted);
+    }
+
+    bool AssetsPanel::IsPending(const std::string& path) const
+    {
+        const std::string key = Assets::NormalizePath(path);
+        return m_Importer.IsOnItsWay(path) || std::any_of(m_Requests.begin(), m_Requests.end(), [&](const Request& r) { return r.key == key; });
+    }
+
+    bool AssetsPanel::IsPreviewing() const
+    {
+        return std::any_of(m_Requests.begin(), m_Requests.end(), [](const Request& r) { return r.previewOnly; });
+    }
+
+    size_t AssetsPanel::WaitingForScene() const
+    {
+        return static_cast<size_t>(std::count_if(m_Requests.begin(), m_Requests.end(), [](const Request& r) { return r.ForScene(); }));
+    }
+
+    std::string AssetsPanel::CancelNewest(EditorContext& ctx)
+    {
+        if (ctx.editsPending) return {};                         // something was done since: that is what is undone
+        DropUnwanted();
+        for (size_t i = m_Requests.size(); i-- > 0;)
+        {
+            if (!m_Requests[i].ForScene()) continue;
+            if (m_Requests[i].noted && m_Requests[i].state != ctx.sceneState) return {};
+            const Request r = std::move(m_Requests[i]);
+            m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
+            if (r.then) r.then(ctx, nullptr, false);
+            return Assets::FileStem(r.path);                     // (it goes on being imported, and is there when it is asked for again)
+        }
+        return {};
+    }
+
+    void AssetsPanel::HoldPlacements()
+    {
+        for (Request& r : m_Requests) r.held = true;
+    }
+
+    void AssetsPanel::DropUnwanted()
+    {
+        std::erase_if(m_Requests, [](const Request& r) { return r.wanted && !r.wanted(); });
+    }
+
+    void AssetsPanel::SceneReplaced(EditorContext& ctx)
+    {
+        std::vector<EditorContext::ModelReady> gone;
+        size_t dropped = 0;
+        for (Request& r : m_Requests)
+        {
+            if (!r.ForScene()) continue;
+            ++dropped;
+            r.addToScene = false;
+            if (r.then) gone.push_back(std::exchange(r.then, nullptr));
+        }
+        std::erase_if(m_Requests, [](const Request& r) { return r.failed; });      // (nobody is left to be told)
+        for (const auto& then : gone) then(ctx, nullptr, false);
+        if (dropped) m_Log.Info(std::to_string(dropped) + (dropped == 1 ? " model that was" : " models that were") + " still loading for the last scene: imported, not added to this one");
     }
 
     void AssetsPanel::PickAndImport()
@@ -304,25 +377,35 @@ namespace DXEngine
             }
     }
 
-    // Put an imported model into the scene in front of the camera and select it.
-    void AssetsPanel::AddToScene(EditorContext& ctx, const std::string& path)
+    static std::vector<Uuid> SelectedIds(const EditorContext& ctx)
     {
-        const ImportedModel* model = ctx.models.Find(path);
+        std::vector<Uuid> ids;
+        if (ctx.scene) for (Entity e : ctx.selection.All()) ids.push_back(ctx.scene->GetUuid(e));
+        return ids;
+    }
+
+    // Puts an imported model into the scene where it was asked for.
+    void AssetsPanel::AddToScene(EditorContext& ctx, const Request& request, bool select)
+    {
+        const ImportedModel* model = ctx.models.Find(request.path);
         if (!model || !ctx.scene) return;
 
-        Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, ctx.SpawnPoint());
+        Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, request.at);
         ctx.MarkEdited();
         if (!root.IsValid())
         {
             m_Status = "Could not add " + model->name + ": the model is empty";
             m_Log.Error(m_Status);
+            ctx.notice = m_Status;
             return;
         }
-        ctx.models.NoteInstance(path);
+        const std::string name = model->name;
+        ctx.models.NoteInstance(request.path);
         ColliderTools::Placed(ctx, root);
+        m_Log.Info("Added " + name + " to the scene");
+        if (!select) { ctx.notice = "Added " + name + " to the scene"; return; }
         ctx.selection.Set(root);
         ctx.revealSelection = true;
-        m_Log.Info("Added " + model->name + " to the scene");
     }
 
     // A cube-map folder becomes the scene's sky: the sky entity's material gets the new cube map (or a sky is made if there is none).
@@ -388,16 +471,15 @@ namespace DXEngine
     }
 
     // ============================================================================ model thumbnails
-    bool AssetsPanel::RenderModelThumbnail(EditorContext& ctx, const std::string& path)
+    bool AssetsPanel::RenderModelThumbnail(const std::string& path, const std::shared_ptr<ModelAsset>& asset)
     {
-        const ImportedModel* model = ctx.models.Find(path);
-        if (!model || !model->asset) return false;
+        if (!asset) return false;
         const std::string key = Assets::NormalizePath(path);
         if (m_RenderFailed.count(key)) return false;
 
         if (!m_ModelRenderer) m_ModelRenderer = std::make_unique<ModelThumbnailRenderer>();
         Assets::Pixels8 pixels;
-        if (!m_ModelRenderer->Render(model->asset, ThumbnailCache::kModelSize, pixels) || !m_Thumbs.SetModelThumbnail(model->path, pixels))
+        if (!m_ModelRenderer->Render(asset, ThumbnailCache::kModelSize, pixels) || !m_Thumbs.SetModelThumbnail(path, pixels))
         {
             m_RenderFailed.insert(key);                          // not every frame again
             return false;
@@ -415,7 +497,7 @@ namespace DXEngine
             if (m_RenderFailed.count(Assets::NormalizePath(model.path))) continue;
             if (m_Thumbs.Model(model.path).state == ThumbnailCache::State::Missing)      // Missing: the disk cache had none either
             {
-                RenderModelThumbnail(ctx, model.path);
+                RenderModelThumbnail(model.path, model.asset);
                 return;
             }
         }
@@ -452,31 +534,128 @@ namespace DXEngine
     }
 
     // ============================================================================ per frame
-    void AssetsPanel::Execute(EditorContext& ctx, const Request& request)
+    // How things stand now, for the requests that are new: where the model goes, and what the user was busy with.
+    void AssetsPanel::NoteRequests(EditorContext& ctx)
     {
-        const bool wasImported = ctx.models.Contains(request.path);
-        std::shared_ptr<ModelAsset> before;                   // a reimport: the copies in the scene move to the new asset
-        if (request.reload) if (const ImportedModel* known = ctx.models.Find(request.path)) before = known->asset;
-        const ModelImporter::Result result = m_Importer.Import(ctx.models, m_Log, request.path, request.reload);
-        if (!request.previewOnly) m_Status = result.message;
-
-        if (result.model && request.reload)
+        DropUnwanted();
+        const std::vector<Uuid> selected = SelectedIds(ctx);
+        for (size_t i = 0; i < m_Requests.size(); ++i)
         {
-            m_Thumbs.Invalidate(request.path);                   // it may look different now: drawn again
-            m_RenderFailed.erase(Assets::NormalizePath(request.path));
-            if (before && ctx.scene && before != result.model->asset)
-                if (const size_t changed = SceneFactory::UpdateInstances(*ctx.scene, *before, *result.model->asset))
+            Request& r = m_Requests[i];
+            if (r.noted) continue;
+            r.noted = true;
+            r.selection = selected;
+            r.thing = ctx.hand.Thing();
+            r.state = ctx.sceneState;
+            if (r.waited) continue;                              // (noted before: it stays where it was asked for)
+            r.waited = true;
+            r.at = ctx.SpawnPoint();
+            // An impatient second click while the model loads would put two into the very same place.
+            const bool twice = r.addToScene && !ctx.models.Contains(r.path) && std::any_of(m_Requests.begin(), m_Requests.begin() + static_cast<std::ptrdiff_t>(i), [&](const Request& other)
+                { return other.addToScene && other.key == r.key && std::memcmp(&other.at, &r.at, sizeof(r.at)) == 0; });
+            if (!twice) continue;
+            ctx.notice = Assets::FileStem(r.path) + " is still loading";
+            m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i--));
+        }
+    }
+
+    // Every request that needs its file read tells the importer.
+    void AssetsPanel::AskForModels(EditorContext& ctx)
+    {
+        for (Request& r : m_Requests)
+        {
+            if (r.ready) continue;
+            if (!r.reload && ctx.models.Contains(r.path)) { r.ready = true; continue; }
+            if (r.asked && m_Importer.IsOnItsWay(r.path)) continue;
+            m_Importer.Ask(r.path, r.reload, r.previewOnly);
+            r.asked = true;
+        }
+    }
+
+    // A file has been read (or could not be).
+    void AssetsPanel::Arrived(EditorContext& ctx, ModelImporter::Arrival& arrival)
+    {
+        const std::string path = arrival.loaded.path, key = Assets::NormalizePath(path);
+        const std::shared_ptr<ModelAsset> asset = arrival.loaded.asset;
+        const bool reload = arrival.loaded.reload;
+        bool preview = false, others = false;
+        for (const Request& r : m_Requests)
+            if (r.key == key) (r.previewOnly ? preview : others) = true;
+
+        // Read only to be drawn: it does not go into the library, so its memory is given back at once.
+        if (others || !preview || !asset)
+        {
+            m_Importer.Finish(ctx.models, m_Log, arrival);
+            if (others) m_Status = arrival.message;
+        }
+        if (asset && reload)
+        {
+            m_Thumbs.Invalidate(path);                           // it may look different now: drawn again
+            m_RenderFailed.erase(key);
+            if (arrival.before && ctx.scene && arrival.before != asset)      // the copies in the scene move to the new asset
+                if (const size_t changed = SceneFactory::UpdateInstances(*ctx.scene, *arrival.before, *asset))
                     m_Log.Info("Updated " + std::to_string(changed) + " part" + (changed == 1 ? "" : "s") + " of its copies in the scene");
         }
-        if (result.model && request.addToScene)
-            AddToScene(ctx, request.path);
-        if (result.model && request.previewOnly)
+        if (preview)
         {
-            RenderModelThumbnail(ctx, request.path);
-            if (!wasImported) ctx.models.Remove(request.path);   // imported only to be drawn: give the GPU memory back
+            if (asset) RenderModelThumbnail(path, asset);
+            else       m_RenderFailed.insert(key);
         }
-        else if (!result.model && request.previewOnly)
-            m_RenderFailed.insert(Assets::NormalizePath(request.path));
+        if (!asset && others) ctx.notice = arrival.message;      // (the user may have gone on: the log alone would not be seen)
+
+        for (size_t i = 0; i < m_Requests.size();)
+        {
+            Request& r = m_Requests[i];
+            if (r.key != key || (r.reload && !reload)) { ++i; continue; }       // (a reload is still to come)
+            if (asset && r.ForScene()) { r.ready = true; r.failed = r.reload = false; ++i; continue; }
+            if (r.then) { r.ready = r.failed = true; ++i; continue; }           // (told in its turn, like the ones that can be read)
+            m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+
+    bool AssetsPanel::Request::Undisturbed(const EditorContext& ctx, const std::vector<Uuid>& selected) const
+    {
+        return noted && state == ctx.sceneState && selection == selected && thing == ctx.hand.Thing();
+    }
+
+    // The oldest request whose model is there does what it was made for. One per frame: each is an undo step of its own.
+    void AssetsPanel::UseOne(EditorContext& ctx)
+    {
+        for (size_t i = 0; i < m_Requests.size(); ++i)
+        {
+            if (!m_Requests[i].ready) continue;
+            if (m_Requests[i].held && ctx.canRedo && m_Requests[i].ForScene())
+            {
+                if (!std::exchange(m_Requests[i].saidSo, true) && !m_Requests[i].failed)
+                    ctx.notice = Assets::FileStem(m_Requests[i].path) + " is loaded: it comes in when you redo, or go on editing";
+                continue;
+            }
+            if (m_Requests[i].failed)
+            {
+                const EditorContext::ModelReady then = std::move(m_Requests[i].then);
+                m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
+                if (then) then(ctx, nullptr, true);
+                return;
+            }
+            const ImportedModel* model = ctx.models.Find(m_Requests[i].path);
+            if (!model) { m_Requests[i].ready = m_Requests[i].asked = false; continue; }     // unloaded since: read again
+            const Request r = std::move(m_Requests[i]);
+            m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
+            const std::shared_ptr<ModelAsset> asset = model->asset;
+
+            // It is selected when it arrives, unless the user has gone on to something else since: selected another thing, changed the
+            // scene, or works in a mode that is about what is selected (a brush would lose its terrain).
+            const std::vector<Uuid> selected = SelectedIds(ctx);
+            const bool select = r.Undisturbed(ctx, selected) && ctx.Modes().Active() == EditorModeId::Select;
+            if (r.ForScene())
+                for (Request& other : m_Requests)
+                    if (other.Undisturbed(ctx, selected)) other.noted = false;     // this one is no reason for the next not to be: noted anew
+            if (r.then)             r.then(ctx, asset, false);
+            else if (r.addToScene)  AddToScene(ctx, r, select);
+            else if (r.previewOnly) RenderModelThumbnail(r.path, asset);
+            else                    m_Status = Assets::FileStem(r.path) + " is already imported";
+            return;
+        }
     }
 
     void AssetsPanel::Update(EditorContext& ctx)
@@ -484,45 +663,33 @@ namespace DXEngine
         m_Thumbs.BeginFrame(ctx.device);
 
         if (!ctx.droppedModelPath.empty())                       // dropped onto the viewport
-        {
-            const std::string path = std::move(ctx.droppedModelPath);
-            ctx.droppedModelPath.clear();
-            RequestImport(path, true);
-        }
+            RequestImport(std::exchange(ctx.droppedModelPath, {}), true);
 
-        if (m_HasRequest)
+        const bool fresh = !m_Requests.empty() && !m_Requests.front().waited;
+        NoteRequests(ctx);
+        if (m_Importer.LoadsInBackground())
         {
-            // The frame the request arrives only shows the message; the work (which blocks) starts the frame after.
-            if (m_Request.framesWaited >= 1)
+            AskForModels(ctx);
+            if (!ctx.handsFull)
             {
-                const Request request = m_Request;
-                m_HasRequest = false;
-                Execute(ctx, request);
-            }
-            else
-            {
-                ++m_Request.framesWaited;
-
-                const ImGuiViewport* viewport = ImGui::GetMainViewport();
-                ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->GetCenter().y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-                const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-                                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
-                if (ImGui::Begin("##ImportingModel", nullptr, flags))
-                {
-                    const std::string name = Utf8(ToPath(m_Request.path).filename());
-                    if (m_Request.previewOnly && m_PreviewTotal > 0)
-                        ImGui::Text("Drawing preview %zu of %zu: %s ...", m_PreviewTotal - m_PreviewQueue.size(), m_PreviewTotal, name.c_str());
-                    else
-                        ImGui::Text("%s %s ...", m_Request.reload ? "Reimporting" : "Importing", name.c_str());
-                }
-                ImGui::End();
+                ModelImporter::Arrival arrival;
+                while (m_Importer.NextArrival(arrival)) Arrived(ctx, arrival);
+                UseOne(ctx);
             }
         }
-        else
-            AdvancePreviewBatch();
-
-        if (!m_HasRequest)
-            RenderOneMissingModelThumbnail(ctx);
+        else if (!m_Requests.empty() && !fresh)                  // here and now, one per frame; not in the frame it was asked for in
+        {
+            Request& first = m_Requests.front();
+            if (!first.reload && ctx.models.Contains(first.path)) first.ready = true;
+            if (!first.ready)
+            {
+                ModelImporter::Arrival arrival = m_Importer.ReadNow(first.path, first.reload);
+                Arrived(ctx, arrival);
+            }
+            UseOne(ctx);
+        }
+        if (!IsPreviewing()) AdvancePreviewBatch();
+        RenderOneMissingModelThumbnail(ctx);
     }
 
     // ============================================================================ drawing helpers
@@ -671,7 +838,7 @@ namespace DXEngine
         if (IconTextButton("import", Icon::Download, "Import", true)) ImGui::OpenPopup("##importMenu");
         if (ImGui::BeginPopup("##importMenu"))
         {
-            if (ImGui::MenuItem("Model file...", nullptr, false, !m_HasRequest)) PickAndImport();
+            if (ImGui::MenuItem("Model file...")) PickAndImport();
             if (ImGui::MenuItem("Texture or image file...")) ImportImageFile();
             ImGui::TextColored(c.textDim, "Images are copied into the folder you are in.");
             ImGui::EndPopup();
@@ -779,7 +946,7 @@ namespace DXEngine
             ImGui::MenuItem("Folder tree", nullptr, &m_ShowTree);
             ImGui::MenuItem("Details", nullptr, &m_ShowDetails);
             ImGui::Separator();
-            if (ImGui::MenuItem("Generate model previews", nullptr, false, m_PreviewQueue.empty() && !m_HasRequest)) GeneratePreviews();
+            if (ImGui::MenuItem("Generate model previews", nullptr, false, PreviewsPending() == 0)) GeneratePreviews();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Imports every model that has no picture, draws it, and unloads it again.\nOne model per frame; the pictures are kept for the next session.");
             if (ImGui::MenuItem("Clear thumbnail cache"))
@@ -976,7 +1143,7 @@ namespace DXEngine
             m_Selected.clear();
         if (ImGui::BeginPopupContextWindow("##contentMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
         {
-            if (ImGui::MenuItem("Import model...", nullptr, false, !m_HasRequest)) PickAndImport();
+            if (ImGui::MenuItem("Import model...")) PickAndImport();
             if (ImGui::MenuItem("Import texture or image...")) ImportImageFile();
             ImGui::Separator();
             if (ImGui::MenuItem("Refresh")) m_RescanPending = true;
@@ -1126,12 +1293,13 @@ namespace DXEngine
         case AssetKind::Model:
         {
             const ImportedModel* imported = ctx.models.Find(full);
-            if (ImGui::MenuItem("Add to scene", nullptr, false, !m_HasRequest)) RequestImport(full, true);
+            const bool idle = !IsPending(full);
+            if (ImGui::MenuItem("Add to scene")) RequestImport(full, true);
             ImGui::Separator();
             if (imported)
             {
-                if (ImGui::MenuItem("Reimport", nullptr, false, !m_HasRequest)) RequestImport(full, false, true);
-                if (ImGui::MenuItem("Unload (what is in the scene stays)"))
+                if (ImGui::MenuItem("Reimport", nullptr, false, idle)) RequestImport(full, false, true);
+                if (ImGui::MenuItem("Unload (what is in the scene stays)", nullptr, false, idle))
                 {
                     ctx.models.Remove(full);
                     m_Log.Info("Unloaded " + Assets::FileStem(full));
@@ -1139,8 +1307,8 @@ namespace DXEngine
             }
             else
             {
-                if (ImGui::MenuItem("Import only", nullptr, false, !m_HasRequest)) RequestImport(full, false);
-                if (ImGui::MenuItem("Draw preview", nullptr, false, !m_HasRequest)) RequestImport(full, false, false, true);
+                if (ImGui::MenuItem("Import only", nullptr, false, idle)) RequestImport(full, false);
+                if (ImGui::MenuItem("Draw preview", nullptr, false, idle)) RequestImport(full, false, false, true);
             }
             break;
         }
@@ -1288,6 +1456,7 @@ namespace DXEngine
         case AssetKind::Model:
         {
             const ImportedModel* model = ctx.models.Find(full);
+            const bool pending = IsPending(full);
             if (model)
             {
                 const ModelAsset& a = *model->asset;
@@ -1307,16 +1476,16 @@ namespace DXEngine
                     }
             }
             else
-                Field("Imported", "Not yet. Adding it to the scene imports it.");
+                Field("Imported", pending ? "It is being imported." : "Not yet. Adding it to the scene imports it.");
 
-            if (m_ImportSettings.Draw(full, model ? model->asset.get() : nullptr, m_HasRequest) == ModelImportSettingsEditor::Action::Reimport)
+            if (m_ImportSettings.Draw(full, model ? model->asset.get() : nullptr, pending) == ModelImportSettingsEditor::Action::Reimport)
                 RequestImport(full, false, true);
             ImGui::Spacing();
 
-            ImGui::BeginDisabled(m_HasRequest);
             ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
             if (ImGui::Button("Add to scene", wide)) RequestImport(full, true);
             ImGui::PopStyleColor();
+            ImGui::BeginDisabled(pending);
             if (model)
             {
                 if (ImGui::Button("Reimport", ImVec2(-1.0f, 0.0f))) RequestImport(full, false, true);

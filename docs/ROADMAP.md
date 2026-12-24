@@ -1083,8 +1083,30 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     materials, skeleton, clips) is one file in `<project>/.cache/models`, named by the model's name, size, time and import options, so assimp
     runs once per model. The files it was read from are checked when it is read; a reimport forgets it. Pictures inside a .glb are cooked
     like files now (`TextureCache::CookedFileForBytes`). A built game takes both along. Debug, a second load: a cottage (66 000 triangles)
-    3.26 s before, 0.04 s now, with 27 MB of textures instead of 107; a fountain (210 000 triangles) 4.08 s before, 0.05 s now. The
-    FIRST import still holds the editor up, behind the loading bar. Tests: `model_cache_tests`, `model_loader_tests`, `game_build_tests`.
+    3.26 s before, 0.04 s now, with 27 MB of textures instead of 107; a fountain (210 000 triangles) 4.08 s before, 0.05 s now.
+    Tests: `model_cache_tests`, `model_loader_tests`, `game_build_tests`.
+  * *Loading in the background.* A model is read beside the program, the editor goes on meanwhile:
+    - `ModelLoadQueue` has two threads of low priority, each with its own `ModelLoader` and half of the machine's workers
+      (`JobSystem::Background`). It reads a file once however often it is asked for, a reload after the read that is under way, and the work that
+      can wait (previews) last. What is loaded already is known to all loaders (`ModelLoader::Shared`), and a
+      picture that two of them want at the same time is made once (`TextureLoader::Loaded`). GPU buffers and textures are made on
+      the loading thread too; textures are compressed on a graphics device of their own (`TextureCache`), so the renderer's context is never
+      touched. `LoadProgress` is per thread: a load beside the program shows in the bar at the bottom, not over the window.
+    - `ModelImporter::Ask` / `NextArrival` / `Finish`: read there, brought into the library on the main thread. `Import` still answers at once;
+      it joins the read that is under way, or takes over one that nobody has started.
+    - The editor (`AssetsPanel`): a model goes where the camera looked when it was asked for, as an undo step of its own, one per frame, and
+      never in the middle of a drag, an open popup or a play session. It is selected unless something was done meanwhile. Ctrl+Z takes back
+      one that is still loading; another scene drops them (they are still imported). After an undo they wait as long as something can be
+      redone, because a new step would end that (`UndoHistory::State` says whether the scene is as it was when the model was asked for). A
+      model picked in a Scatter appears when it is read, follows its variant, and the last one picked counts (`EditorContext::whenLoaded`).
+    - Opening a scene still waits for its models, but several are read side by side (`IAssetBridge::Expect`); the game does the same at start.
+    - *Still on the main thread:* undo, prefabs and Scatter presets that name a model that is not loaded; the first frame that shows a new
+      combination of material features compiles its shader (kept on disk afterwards). A read cannot be broken off inside assimp, so closing
+      the editor in the middle of a big first import can wait for that step.
+    - Measured (Release, `model_loader_tests --beside <model> <cache folder>`: a simple frame drawn beside the load): the first import of a
+      fountain took 2.3 s, and no frame meanwhile took longer than 5.2 ms.
+    - Tests: `model_load_queue_tests`, `model_loader_tests` (beside the renderer), `editor_ui_tests` "models in the background", "items from
+      files", `engine_asset_bridge_tests` "its models side by side".
   * *Starting* (Debug editor, a project with a terrain, a Scatter and an HDR sky; process start to the first frame): about 21 s before,
     about 4 s now; Release 1.3 to 1.6 s. The very first start with nothing kept: 21 s Debug, 10 s Release (it was 32 s).
     - Compiled shaders are kept beside the engine (`RHI/D3D11/ShaderBytecodeCache`, named by the preprocessed source), and the nine
@@ -1348,4 +1370,4 @@ cameras, J hierarchy and Inspector. One commit per phase.
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, cascade blending, shadows from transparent or alpha-tested
 materials, alpha cut-out materials (the `ShaderFeature::AlphaTest` path exists, nothing sets it), two-sided materials,
-streaming of the sky and moon textures, background import.
+streaming of the sky and moon textures.

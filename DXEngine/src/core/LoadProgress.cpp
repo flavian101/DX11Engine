@@ -7,58 +7,71 @@ namespace DXEngine
     {
         namespace
         {
-            Listener& TheListener()
+            struct State
             {
-                static Listener listener;
-                return listener;
+                Listener listener;
+                int depth = 0;                            // open Scopes
+                int frames = 0;                           // HoldUntilDrawn: frames still to come (it counts as one open Scope)
+                std::string what;                         // the last report
+                size_t done = 0, total = 0;
+                const std::atomic<bool>* stop = nullptr;
+            };
+            State& Mine()
+            {
+                thread_local State state;
+                return state;
             }
-            int s_Depth = 0;                              // open Scopes (the main thread)
-            int s_Frames = 0;                             // HoldUntilDrawn: frames still to come (it counts as one open Scope)
-            std::string s_What;                           // the last report
-            size_t s_Done = 0, s_Total = 0;
         }
 
-        void SetListener(Listener listener) { TheListener() = std::move(listener); }
+        void SetListener(Listener listener) { Mine().listener = std::move(listener); }
 
         void Report(const std::string& what, size_t done, size_t total)
         {
-            s_What = what;
-            s_Done = done;
-            s_Total = total;
-            if (TheListener()) TheListener()(what, done, total);
+            State& s = Mine();
+            s.what = what;
+            s.done = done;
+            s.total = total;
+            if (s.listener) s.listener(what, done, total);
         }
 
         void Finished()
         {
-            if (s_Depth != 0) return;
-            s_What.clear();
-            if (TheListener()) TheListener()(std::string(), 0, 0);
+            State& s = Mine();
+            if (s.depth != 0) return;
+            s.what.clear();
+            if (s.listener) s.listener(std::string(), 0, 0);
         }
 
-        Scope::Scope(const std::string& what) : m_What(s_What), m_Done(s_Done), m_Total(s_Total)
+        Scope::Scope(const std::string& what) : m_What(Mine().what), m_Done(Mine().done), m_Total(Mine().total)
         {
-            ++s_Depth;
+            ++Mine().depth;
             Report(what, 0, 0);
         }
 
         Scope::~Scope()
         {
-            if (--s_Depth == 0) Finished();
+            if (--Mine().depth == 0) Finished();
             else if (!m_What.empty()) Report(m_What, m_Done, m_Total);
         }
 
         void HoldUntilDrawn(const std::string& what)
         {
-            if (s_Frames == 0) ++s_Depth;
-            s_Frames = 2;                                 // the frame it was asked in may be half over already: the next whole one
+            State& s = Mine();
+            if (s.frames == 0) ++s.depth;
+            s.frames = 2;                                 // the frame it was asked in may be half over already: the next whole one
             Report(what, 0, 0);
         }
 
         void FrameDone()
         {
-            if (s_Frames == 0 || --s_Frames > 0) return;
-            --s_Depth;
+            State& s = Mine();
+            if (s.frames == 0 || --s.frames > 0) return;
+            --s.depth;
             Finished();
         }
+
+        void StopWhen(const std::atomic<bool>* flag) { Mine().stop = flag; }
+        const std::atomic<bool>* StopFlag() { return Mine().stop; }
+        bool Stopping() { const std::atomic<bool>* flag = StopFlag(); return flag && flag->load(std::memory_order_relaxed); }
     }
 }

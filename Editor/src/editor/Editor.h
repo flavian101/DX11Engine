@@ -5,6 +5,7 @@
 #include "PlayMode.h"
 #include "UndoHistory.h"
 #include "AssetsPanel.h"
+#include "assets/model/ModelLoader.h"
 #include <filesystem>
 #include "ConsolePanel.h"
 #include "HierarchyPanel.h"
@@ -146,6 +147,8 @@ namespace DXEngine
         // The device assets are created on. m_Ctx.device is only set once the first frame is drawn, but a scene file is opened
         // before that (OpenLastScene): falls back to the renderer's own device so that a model is imported then too.
         std::shared_ptr<RHI::IGraphicsDevice> Device() const;
+        void BringInModels();
+        bool InAGesture() const;
         void ApplyPrefabRequests();                      // what the panels asked of PrefabTools: before anything is drawn, as undo
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
@@ -172,6 +175,7 @@ namespace DXEngine
         InspectorPanel m_Inspector;
         ViewportPanel  m_Viewport;
         SecondViewPanel m_SecondView;
+        std::shared_ptr<ModelLoader::Shared> m_Loaded = ModelLoader::MakeShared();     // what the model loaders of all threads have in common
         AssetsPanel    m_Assets;
         ConsolePanel   m_Console;
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)

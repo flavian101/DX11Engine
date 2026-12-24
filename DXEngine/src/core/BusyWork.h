@@ -30,6 +30,8 @@ namespace DXEngine
 
             // How far it got (total 0: unknown, the bar just moves).
             void Progress(size_t done, size_t total);
+            // The same, with other words: work that goes through several steps ("reading ship.gltf", "loading its textures").
+            void Say(const std::string& label, size_t done, size_t total);
 
         private:
             uint64_t m_Id;

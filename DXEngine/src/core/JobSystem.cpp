@@ -2,21 +2,33 @@
 #include "JobSystem.h"
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <memory>
 
 namespace DXEngine
 {
+    namespace { thread_local JobSystem* t_Pool = nullptr; }     // the pool this thread works for (null: the shared one)
+
+    void JobSystem::UseHere(JobSystem& pool) { t_Pool = &pool; }
+
+    JobSystem& JobSystem::Background()
+    {
+        static JobSystem pool((std::max)(1u, std::thread::hardware_concurrency() / 2), true);
+        return pool;
+    }
+
     JobSystem& JobSystem::Get()
     {
+        if (t_Pool) return *t_Pool;
         static JobSystem pool((std::max)(1u, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 1u));
         return pool;
     }
 
-    JobSystem::JobSystem(unsigned workers)
+    JobSystem::JobSystem(unsigned workers, bool lowPriority)
     {
         m_Workers.reserve(workers);
         for (unsigned i = 0; i < workers; ++i)
-            m_Workers.emplace_back([this] { WorkerLoop(); });
+            m_Workers.emplace_back([this, lowPriority] { WorkerLoop(lowPriority); });
     }
 
     JobSystem::~JobSystem()
@@ -40,8 +52,10 @@ namespace DXEngine
         m_Wake.notify_one();
     }
 
-    void JobSystem::WorkerLoop()
+    void JobSystem::WorkerLoop(bool lowPriority)
     {
+        t_Pool = this;
+        if (lowPriority) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         for (;;)
         {
             std::function<void()> job;
@@ -74,6 +88,7 @@ namespace DXEngine
             const std::function<void(size_t)>* body = nullptr;
             std::mutex                   mutex;
             std::condition_variable      finished;
+            std::exception_ptr           failure;           // the first one (under the mutex)
         };
         auto batch = std::make_shared<Batch>();
         batch->count = count;
@@ -83,7 +98,12 @@ namespace DXEngine
         {
             for (size_t i = b.next.fetch_add(1); i < b.count; i = b.next.fetch_add(1))
             {
-                (*b.body)(i);
+                try { (*b.body)(i); }
+                catch (...)                               // (on a worker it would end the program; here it is the caller's to handle)
+                {
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    if (!b.failure) b.failure = std::current_exception();
+                }
                 if (b.done.fetch_add(1) + 1 == b.count)
                 {
                     std::lock_guard<std::mutex> lock(b.mutex);
@@ -99,5 +119,6 @@ namespace DXEngine
 
         std::unique_lock<std::mutex> lock(batch->mutex);
         batch->finished.wait(lock, [&] { return batch->done.load() == count; });
+        if (batch->failure) std::rethrow_exception(batch->failure);
     }
 }

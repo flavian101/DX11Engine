@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace DXEngine
 {
@@ -185,6 +186,18 @@ namespace DXEngine
     {
         const ImportedModel* model = EnsureModel(name);
         return model ? model->asset : nullptr;
+    }
+
+    void EngineAssetBridge::Expect(const std::vector<std::string>& models)
+    {
+        if (!m_Importer.LoadsInBackground()) return;
+        bool first = true;
+        for (const std::string& model : models)
+        {
+            const std::string full = AssetNames::FromStoredPath(model, m_Root);
+            if (m_Models.Find(full)) continue;
+            if (!std::exchange(first, false)) m_Importer.Ask(full);       // the first one is needed next: this thread reads it itself, with all it has
+        }
     }
 
     std::shared_ptr<RHI::ITexture> EngineAssetBridge::ResolveTexture(const std::string& name, TextureSlot slot)

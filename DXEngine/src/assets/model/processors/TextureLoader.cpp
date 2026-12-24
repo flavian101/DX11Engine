@@ -7,8 +7,10 @@
 #include "resources/texture/TextureNaming.h"
 #include "core/JobSystem.h"
 #include "core/LoadProgress.h"
+#include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <algorithm>
 
@@ -16,7 +18,32 @@
 
 namespace DXEngine
 {
-    TextureLoader::TextureLoader(std::shared_ptr<RHI::IGraphicsDevice> device) : m_Device(std::move(device)) {}
+    TextureLoader::TextureLoader(std::shared_ptr<RHI::IGraphicsDevice> device, std::shared_ptr<Loaded> shared)
+        : m_Device(std::move(device)), m_Files(shared ? std::move(shared) : std::make_shared<Loaded>()) {}
+
+    std::shared_ptr<RHI::ITexture> TextureLoader::Known(const std::string& name, const std::string& cacheKey) const
+    {
+        if (const auto held = m_Held.find(cacheKey); held != m_Held.end()) return held->second;
+        if (!name.empty() && name[0] == '*')
+        {
+            const auto it = m_Embedded.find(cacheKey);
+            return it == m_Embedded.end() ? nullptr : it->second.lock();
+        }
+        std::lock_guard<std::mutex> lock(m_Files->mutex);
+        const auto it = m_Files->textures.find(cacheKey);
+        return it == m_Files->textures.end() ? nullptr : it->second.lock();
+    }
+
+    std::shared_ptr<RHI::ITexture> TextureLoader::Keep(const std::string& name, const std::string& cacheKey, std::shared_ptr<RHI::ITexture> texture, uint64_t generation)
+    {
+        if (!name.empty() && name[0] == '*') { m_Embedded[cacheKey] = texture; return texture; }
+        std::lock_guard<std::mutex> lock(m_Files->mutex);
+        if (generation != m_Files->generation) return texture;      // a reimport asked for the files anew since: this one is for its own model only
+        std::weak_ptr<RHI::ITexture>& entry = m_Files->textures[cacheKey];
+        if (auto there = entry.lock()) return there;
+        entry = texture;
+        return texture;
+    }
 
     namespace
     {
@@ -66,32 +93,24 @@ namespace DXEngine
         // Check cache first. The colour space is part of the key (see LoadTexture in the header).
         const std::string cacheKey = CacheKey(filepath, colorSpace);
         if (m_CachingEnabled)
-        {
-            Loaded& loaded = LoadedFor(filepath);
-            auto it = loaded.find(cacheKey);
-            if (it != loaded.end())
-            {
-                if (auto cached = it->second.lock())
-                    return cached;
-                loaded.erase(it);
-            }
-        }
+            if (auto cached = Known(filepath, cacheKey)) return cached;
 
         if (!m_Device)
             return nullptr;
 
+        const uint64_t generation = Generation();
         PreparedImage image = embedded ? PrepareEmbedded(m_CurrentScene, filepath, colorSpace, m_MaxSize) : Prepare(filepath, colorSpace, m_MaxSize);
-        return Upload(cacheKey, filepath, image);
+        return Upload(cacheKey, filepath, image, generation);
     }
 
     std::shared_ptr<RHI::ITexture> TextureLoader::LoadCooked(const std::string& name, const std::string& cookedFile, TextureColorSpace colorSpace)
     {
         const std::string key = CacheKey(name, colorSpace);
-        if (auto it = m_Embedded.find(key); it != m_Embedded.end())
-            if (auto cached = it->second.lock()) return cached;
+        if (auto cached = Known(name, key)) return cached;
         if (!m_Device) return nullptr;
+        const uint64_t generation = Generation();
         PreparedImage image = PrepareCooked(name, cookedFile, colorSpace);
-        return Upload(key, name, image);
+        return Upload(key, name, image, generation);
     }
 
     std::string TextureLoader::CookedFileOf(const RHI::ITexture* texture) const
@@ -165,7 +184,7 @@ namespace DXEngine
         return image;
     }
 
-    std::shared_ptr<RHI::ITexture> TextureLoader::Upload(const std::string& cacheKey, const std::string& filepath, PreparedImage& image)
+    std::shared_ptr<RHI::ITexture> TextureLoader::Upload(const std::string& cacheKey, const std::string& filepath, PreparedImage& image, uint64_t generation)
     {
         if (!image.ok())
         {
@@ -178,7 +197,7 @@ namespace DXEngine
         if (!texture)
             return nullptr;
         if (m_CachingEnabled)
-            LoadedFor(filepath)[cacheKey] = texture;
+            texture = Keep(filepath, cacheKey, std::move(texture), generation);
         if (!filepath.empty() && filepath[0] == '*' && !image.cookedFile.empty())
             m_CookedFiles[texture.get()] = image.cookedFile;
         m_TexturesLoaded++;
@@ -201,41 +220,98 @@ namespace DXEngine
     {
         if (!m_Device || !m_CachingEnabled) return 0;
 
-        // each file once, and not the ones already loaded
-        struct Job { std::string key; Request request; PreparedImage image; };
-        std::vector<Job> jobs;
+        // each file once, and not the ones already loaded (those are held as well: their model may be unloaded meanwhile)
+        std::vector<Job> wanted;
         for (const Request& r : requests)
         {
             if (r.path.empty()) continue;
             const std::string key = CacheKey(r.path, r.colorSpace);
-            const Loaded& known = LoadedFor(r.path);
-            if (auto it = known.find(key); it != known.end() && !it->second.expired()) continue;
-            if (std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.key == key; })) continue;
-            jobs.push_back({ key, r, {} });
+            if (auto known = Known(r.path, key)) { m_Held[key] = std::move(known); continue; }
+            if (std::any_of(wanted.begin(), wanted.end(), [&](const Job& j) { return j.key == key; })) continue;
+            wanted.push_back({ key, r, {} });
         }
 
+        // The ones another loader is making right now are left to it, and looked at again when this one's own are done (so nobody waits
+        // while others wait for him). If nothing came of them there (a load that was stopped, a reimport), they are made here after all.
+        Loaded& files = *m_Files;
+        size_t loaded = 0, done = 0;
+        const size_t total = wanted.size();
+        while (!wanted.empty() && !LoadProgress::Stopping())
+        {
+            std::vector<Job> mine, theirs;
+            uint64_t generation = 0;
+            {
+                std::unique_lock<std::mutex> lock(files.mutex);
+                generation = files.generation;
+                for (Job& job : wanted)
+                {
+                    if (job.request.path[0] == '*') { mine.push_back(std::move(job)); continue; }
+                    const auto it = files.textures.find(job.key);
+                    if (auto there = it == files.textures.end() ? nullptr : it->second.lock()) { m_Held[job.key] = std::move(there); ++done; }
+                    else if (files.making.count(job.key)) theirs.push_back(std::move(job));
+                    else                                  mine.push_back(std::move(job));
+                }
+                for (const Job& job : mine) if (job.request.path[0] != '*') files.making.insert(job.key);
+                if (mine.empty() && !theirs.empty())
+                    files.changed.wait_for(lock, std::chrono::milliseconds(50), [&] { return std::any_of(theirs.begin(), theirs.end(), [&](const Job& j) { return !files.making.count(j.key); }); });
+            }
+            if (!mine.empty())
+            {
+                // whatever happens, nobody is left waiting for one of these (each is let go once: after that it may be another loader's)
+                struct Claimed
+                {
+                    Loaded& files;
+                    std::unordered_set<std::string> keys;
+                    void LetGo(const std::string& key) { if (keys.erase(key)) { std::lock_guard<std::mutex> lock(files.mutex); files.making.erase(key); files.changed.notify_all(); } }
+                    ~Claimed() { while (!keys.empty()) LetGo(std::string(*keys.begin())); }
+                } claimed{ files, {} };
+                for (const Job& job : mine) if (job.request.path[0] != '*') claimed.keys.insert(job.key);
+                loaded += MakeSideBySide(mine, generation, [&](const std::string& key) { claimed.LetGo(key); }, label, done, total);
+            }
+            else LoadProgress::Report(label, done, total);          // (a window that waits has to answer Windows)
+            wanted = std::move(theirs);
+        }
+        return loaded;
+    }
+
+    size_t TextureLoader::MakeSideBySide(std::vector<Job>& jobs, uint64_t generation, const std::function<void(const std::string& key)>& made, const std::string& label, size_t& done, size_t total)
+    {
         // The CPU work on the workers, side by side; the uploads (and the GPU compression of a first load) here, each as soon as its
         // image is ready, so this thread compresses one while the workers still decode the others.
-        if (!jobs.empty()) LoadProgress::Report(label, 0, jobs.size());
+        LoadProgress::Report(label, done, total);
         const uint32_t maxSize = m_MaxSize;
         const aiScene* scene = m_CurrentScene;
         std::mutex mutex;
         std::condition_variable readyChanged;
         std::deque<size_t> ready;
-        for (size_t i = 0; i < jobs.size(); ++i)
+        size_t asked = 0;
+        const auto ask = [&]
+        {
+            const size_t i = asked++;
             JobSystem::Get().Submit([&, i]
             {
                 const Request& r = jobs[i].request;
-                jobs[i].image = !r.cooked.empty()     ? PrepareCooked(r.path, r.cooked, r.colorSpace)
-                              : r.path[0] == '*'      ? PrepareEmbedded(scene, r.path, r.colorSpace, maxSize)
-                                                      : Prepare(r.path, r.colorSpace, maxSize);
+                try
+                {
+                    jobs[i].image = !r.cooked.empty()     ? PrepareCooked(r.path, r.cooked, r.colorSpace)
+                                  : r.path[0] == '*'      ? PrepareEmbedded(scene, r.path, r.colorSpace, maxSize)
+                                                          : Prepare(r.path, r.colorSpace, maxSize);
+                }
+                catch (const std::exception& e) { jobs[i].image = {}; jobs[i].image.error = "'" + r.path + "': " + e.what(); }    // (a job must not throw)
                 std::lock_guard<std::mutex> lock(mutex);
                 ready.push_back(i);
                 readyChanged.notify_one();           // under the lock: once it is released, this job touches nothing of the caller's
             });
+        };
+        // A few more than there are workers at a time: the pictures of a big model, decoded, are gigabytes when they all wait for the GPU.
+        const size_t atOnce = static_cast<size_t>(JobSystem::Get().WorkerCount()) + 2;
+        while (asked < jobs.size() && asked < atOnce) ask();
 
+        // Every job that was handed out is waited for, whatever happens: they write into this call's variables. So a failure is kept, and
+        // thrown when the last one is in; a load that is to stop asks for no more.
+        std::exception_ptr failure;
         size_t loaded = 0;
-        for (size_t n = 0; n < jobs.size(); ++n)
+        for (size_t n = 0; n < asked; ++n)
         {
             size_t next = 0;
             {
@@ -244,14 +320,22 @@ namespace DXEngine
                 next = ready.front();
                 ready.pop_front();
             }
-            Job& job = jobs[next];
-            if (std::shared_ptr<RHI::ITexture> texture = Upload(job.key, job.request.path, job.image))
+            if (failure || LoadProgress::Stopping()) continue;
+            try
             {
-                m_Held.push_back(std::move(texture));   // kept until the materials have taken them (the cache only holds weak ones)
-                ++loaded;
+                Job& job = jobs[next];
+                if (asked < jobs.size()) ask();
+                if (std::shared_ptr<RHI::ITexture> texture = Upload(job.key, job.request.path, job.image, generation))
+                {
+                    m_Held[job.key] = std::move(texture);   // kept until the materials have taken them (the cache only holds weak ones)
+                    ++loaded;
+                }
+                made(job.key);
+                LoadProgress::Report(label, ++done, total);
             }
-            LoadProgress::Report(label, n + 1, jobs.size());
+            catch (...) { failure = std::current_exception(); }
         }
+        if (failure) std::rethrow_exception(failure);
         return loaded;
     }
 

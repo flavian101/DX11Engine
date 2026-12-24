@@ -57,6 +57,7 @@ namespace DXEngine
         std::shared_ptr<Material> ResolveMaterial(const std::string& name) override;
         std::shared_ptr<RHI::ITexture> ResolveTexture(const std::string& name, TextureSlot slot) override;
         std::shared_ptr<ModelAsset> ResolveModel(const std::string& name) override;
+        void Expect(const std::vector<std::string>& models) override;                    // read side by side, when the importer has a background
         TerrainBuild BuildTerrain(const TerrainSettings& settings) override;
         bool ReadProjectFile(const std::string& name, std::string& bytes) override;     // under the root, as a texture is found
         bool WriteProjectFile(const std::string& name, const std::string& bytes, std::string* error) override;

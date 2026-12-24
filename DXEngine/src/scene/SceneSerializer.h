@@ -55,6 +55,10 @@ namespace DXEngine
         virtual std::shared_ptr<RHI::ITexture> ResolveTexture(const std::string& name, TextureSlot slot) = 0;
         virtual std::shared_ptr<ModelAsset> ResolveModel(const std::string& name) = 0;
 
+        // The model files a scene that is being opened is about to ask for, in the order it will: a bridge that can read several at once may begin.
+        // Nothing depends on it; each is resolved as ever afterwards.
+        virtual void Expect(const std::vector<std::string>& models) { (void)models; }
+
         // Called just before a scene is loaded over a scene that is still alive (play mode putting its snapshot back). The bridge
         // may take from that scene what it can hand out again, so that a texture which was read from a file is not read a second
         // time. Nothing to do by default; the scene is only looked at.

@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
 
 using namespace DXEngine;
 namespace fs = std::filesystem;
@@ -317,6 +319,56 @@ static void TestReuseTexturesOfALiveScene()
     }
 }
 
+// Opening a scene: the bridge hears first which models are coming, and one with a background has them read side by side, each once.
+static void TestModelsSideBySide()
+{
+    const char* scene = R"({ "format": "dxengine.scene", "version": 2, "materials": [ { "ref": "model/models/cow.fbx#material/1" } ], "entities": [
+        { "id": "0000000000000001", "name": "tree.fbx", "meshRenderer": { "mesh": "model/models/horse.fbx#mesh/0", "materials": [ { "material": 0 } ] } },
+        { "id": "0000000000000002", "name": "Two", "meshRenderer": { "mesh": "model/models/horse.fbx#mesh/1" } },
+        { "id": "0000000000000003", "name": "Three", "meshRenderer": { "mesh": "model/models/pig.fbx#mesh/0" } },
+        { "id": "0000000000000004", "name": "Four", "meshRenderer": { "mesh": "model/models/broken.fbx#mesh/0" } } ] })";
+    struct Listening : EngineAssetBridge
+    {
+        using EngineAssetBridge::EngineAssetBridge;
+        void Expect(const std::vector<std::string>& models) override { heard = models; EngineAssetBridge::Expect(models); }
+        std::vector<std::string> heard;
+    };
+    for (const bool background : { false, true })
+    {
+        Fixture f;
+        std::mutex mutex; std::map<std::string, int> beside;
+        const auto reader = [&](const std::string& path, bool, std::string& error) -> std::shared_ptr<ModelAsset>
+        {
+            { std::lock_guard<std::mutex> lock(mutex); ++beside[fs::path(path).filename().string()]; }
+            if (path.find("broken") != std::string::npos) { error = "cannot read"; return nullptr; }
+            auto model = std::make_shared<ModelAsset>();
+            model->AddMesh("body", Mesh::CreateCube(nullptr, 1.0f));
+            model->AddMesh("tail", Mesh::CreateCube(nullptr, 2.0f));
+            model->materials = { std::make_shared<Material>("coat", ShadingModel::Lit), std::make_shared<Material>("mane", ShadingModel::Lit) };
+            return model;
+        };
+        if (background) f.importer.LoadInBackground({ reader, reader });
+        Listening bridge(nullptr, f.library, f.importer, f.log, f.root);
+        Scene s;
+        const SceneSerializer::LoadResult r = SceneSerializer::Load(scene, s, bridge);
+        CHECK(r.ok && s.EntityCount() == 4);
+        CHECK((bridge.heard == std::vector<std::string>{ "models/cow.fbx", "models/horse.fbx", "models/pig.fbx", "models/broken.fbx" }));
+        CHECK(f.library.Count() == 3 && f.log.Count(Assets::LogSeverity::Error) == 1);
+        int byReaders = 0;
+        { std::lock_guard<std::mutex> lock(mutex); for (const auto& [name, times] : beside) { CHECK(times == 1 && name != "cow.fbx"); byReaders += times; } }
+        CHECK(f.imports + byReaders == 4);
+        CHECK(background || byReaders == 0);
+        size_t drawn = 0;
+        for (const auto [id, mr] : s.Registry().view<MeshRendererComponent>().each()) drawn += mr.mesh != nullptr;
+        CHECK(drawn == 3);
+        // an undo's snapshot has everything already: nothing is announced
+        bridge.heard.clear();
+        SceneSerializer::LoadOptions snapshot; snapshot.snapshot = true;
+        Scene again;
+        CHECK(SceneSerializer::Load(scene, again, bridge, snapshot).ok && bridge.heard.empty());
+    }
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -327,6 +379,7 @@ int main()
         { "texture names (files, cube maps, no device)",  TestTextureNames },
         { "a scene through two bridges",                  TestSceneThroughTwoBridges },
         { "reuse: a live scene hands out its textures",   TestReuseTexturesOfALiveScene },
+        { "opening a scene: its models side by side",     TestModelsSideBySide },
     };
     for (const Test& t : tests)
     {

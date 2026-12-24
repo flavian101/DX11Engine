@@ -6,11 +6,8 @@
 
 namespace DXEngine {
 
-	uint32_t Material::s_NextID = 1;
-
 	Material::Material(const std::string& name, ShadingModel model)
 		: m_Name(name)
-		, m_ID(s_NextID++)
 		, m_Model(model)
 		, m_Textures(kTextureSlotCount, nullptr)
 	{}
