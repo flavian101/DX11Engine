@@ -63,7 +63,7 @@ namespace DXEngine
 
     namespace ModelCache
     {
-        constexpr uint32_t kVersion = 2;     // raise it when what the importer makes of a file changes, or what is stored (2: blended leaves are cut-outs)
+        constexpr uint32_t kVersion = 3;     // raise it when what the importer makes of a file changes, or what is stored (2: blended leaves are cut-outs; 3: reflectance, clear coat, light through leaves, specular / glossiness)
 
         // "" turns the cache off (the default). The folder is made when the first model is written.
         void SetDirectory(const std::string& directory);

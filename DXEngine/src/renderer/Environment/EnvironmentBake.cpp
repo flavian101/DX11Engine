@@ -430,7 +430,6 @@ namespace DXEngine::EnvBake
         {
             const float roughness = (j + 0.5f) / size;
             const float alpha = roughness * roughness;
-            const float k = alpha * 0.5f;                              // Smith-Schlick for IBL (the direct light uses (r + 1)^2 / 8)
             for (int i = 0; i < size; ++i)
             {
                 const float nv = std::max((i + 0.5f) / size, 1e-3f);
@@ -443,8 +442,7 @@ namespace DXEngine::EnvBake
                     const Vec3 l = h * (2.0f * Dot(v, h)) - v;
                     const float nl = l.z, nh = std::max(h.z, 0.0f), vh = std::max(Dot(v, h), 0.0f);
                     if (nl <= 0.0f || nh <= 0.0f) continue;
-                    const float g = (nv / (nv * (1.0f - k) + k)) * (nl / (nl * (1.0f - k) + k));
-                    const float gVis = g * vh / (nh * nv);
+                    const float gVis = 4.0f * nl * VisibilitySmith(nv, nl, alpha) * vh / nh;       // (the same as every light's)
                     const float fc = std::pow(1.0f - vh, 5.0f);
                     a += (1.0f - fc) * gVis;
                     b += fc * gVis;

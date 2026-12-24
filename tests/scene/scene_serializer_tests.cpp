@@ -258,6 +258,7 @@ static void TestComponents()
     auto shared = std::make_shared<Material>("shared inline", ShadingModel::Lit);
     shared->SetDiffuseColor({ 0.25f, 0.5f, 0.75f, 0.9f });
     shared->SetMetallic(0.8f); shared->SetRoughness(0.3f); shared->SetEmissiveIntensity(7.0f); shared->SetNormalScale(1.5f);
+    shared->SetSpecularLevel(0.25f); shared->SetClearCoat(0.5f, 0.125f); shared->SetLightThrough(0.75f, { 1.0f, 0.5f, 0.25f });
     shared->SetTextureScale({ 4.0f, 2.0f }); shared->SetTextureOffset({ 0.25f, 0.5f });
     shared->SetDataChannel(TextureSlot::Roughness, 1); shared->SetDataChannel(TextureSlot::Metallic, 2); shared->SetNormalFlipY(true);
     RenderState state = RenderState::Blended(); state.cull = RHI::CullMode::None; state.queue = RenderQueue::Transparent;
@@ -309,6 +310,7 @@ static void TestComponents()
     CHECK(m.GetName() == "shared inline" && m.GetShadingModel() == ShadingModel::Lit);
     CHECK(p.diffuseColor.x == 0.25f && p.diffuseColor.y == 0.5f && p.diffuseColor.z == 0.75f && p.diffuseColor.w == 0.9f);
     CHECK(p.metallic == 0.8f && p.roughness == 0.3f && p.emissiveIntensity == 7.0f && p.normalScale == 1.5f);
+    CHECK(p.specularLevel == 0.25f && p.clearCoat == 0.5f && p.clearCoatRoughness == 0.125f && p.lightThrough == 0.75f && p.throughColor.y == 0.5f);
     CHECK(p.textureScale.x == 4.0f && p.textureScale.y == 2.0f && p.textureOffset.x == 0.25f && p.textureOffset.y == 0.5f);
     CHECK(m.GetDataChannel(TextureSlot::Roughness) == 1 && m.GetDataChannel(TextureSlot::Metallic) == 2 && p.dataChannels.w == 1.0f);
     CHECK(m.GetRenderState() == shared->GetRenderState());

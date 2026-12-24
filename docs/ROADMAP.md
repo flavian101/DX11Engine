@@ -443,7 +443,7 @@ Each phase ends with something a person can check. Do not start a phase with a f
   numbers recorded for clustered vs unclustered lighting (still open from the lighting work).
 
 *P4b: lighting quality (HDR, PBR, IBL)*. Why the lighting looks "a little off", in order of effect (the direct-light BRDF
-itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not the cause):
+was taken for textbook Cook-Torrance and not the cause; it had three mistakes, found and fixed later: `docs/LIGHTING.md`, rules 7 to 9):
 1. *HDR pipeline first, everything below depends on it* (C7): **done in code, GPU check pending.** RGBA16F scene target;
    shaders output linear HDR and no longer tone map; one fullscreen pass (`TonemapPass`) does exposure in stops + tone
    mapping (ACES Filmic by default, also ACES Fitted, Reinhard, Uncharted 2, Linear) + the display encoding. The old curve was
@@ -472,8 +472,8 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
 5. *PBR completeness*: **done in code, GPU check pending.** Multiple-scattering energy compensation (direct lights and
    the environment), `(1 - E)` on ambient diffuse, specular occlusion from ambient occlusion and a horizon fade of reflections
    on bumpy normals. Direct lights and the environment share one BRDF (`EnergyCompensation` / `EnvBrdf` in `common.hlsli`);
-   the energy accounting has a tested CPU copy (`EnvBake::ComputeAmbientWeights`). Clear-coat and sheen: not built, no
-   material needs them.
+   the energy accounting has a tested CPU copy (`EnvBake::ComputeAmbientWeights`). Clear coat, reflectance and light
+   through leaves came later (`docs/LIGHTING.md`, "The layers of a surface"); sheen: not built.
    **Environment controls, the way engines split them** (done in code and tests, GPU check pending): `iblIntensity` is the sky's light on
    surfaces, diffuse and reflections, and **1 is neutral** (it used to default to 0.8, which broke the white-furnace identity);
    `reflectionIntensity` is a further multiplier on the reflections only; `skyIntensity` is the dome as the camera sees it.
@@ -489,7 +489,7 @@ itself is textbook Cook-Torrance: GGX, Smith, Schlick, Lambert / PI, and is not 
    applied to .hdr / .exr); 8-bit files now decode with the exact sRGB curve. A real HDR is still better than any boost.
    **Procedural sky:** the colours follow the sun's height, sliders apply when released, and the first directional light can be aimed
    at the sun (`SceneEditing::AimDirectionalLightAtSun`). Still open: a physical sky model (this is a tuned gradient), the sun
-   light's colour and intensity following the sky, clear-coat and sheen, and the GPU check of all of it.
+   light's colour and intensity following the sky, sheen, and the GPU check of all of it.
 6. *Light units*: **decided and documented here, not yet enforced anywhere.** Radiance is scene-referred and relative:
    a surface of albedo 1 lit head on by a directional light of intensity I writes I / pi, so **I = pi gives exactly 1.0 (white)
    at EV 0**; a uniform sky of radiance L lights a white surface with L (the white-furnace identity the tests check). Point
@@ -1381,5 +1381,5 @@ cameras, J hierarchy and Inspector. One commit per phase.
 ## 6. Deliberately not built yet
 
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
-pooling, cone-shaped light culling for spot lights, cascade blending, shadows from transparent
-materials, sorting the see-through layers inside one mesh, light that shines through leaves, streaming of the sky and moon textures.
+pooling, cone-shaped light culling for spot lights, shadows from transparent
+materials, sorting the see-through layers inside one mesh, reflection probes, automatic exposure, glass with refraction, streaming of the sky and moon textures.

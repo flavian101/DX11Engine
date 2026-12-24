@@ -211,6 +211,7 @@ namespace DXEngine
 
         // ---- quality / bias (all in TEXELS, so they stay right when the resolution changes) ----
         uint32_t pcfRadius       = 1;      // 0 = hard edge, 1 = 3x3 taps, 2 = 5x5, 3 = 7x7 (each tap is itself a 2x2 PCF)
+        bool     softenWithDistance = true; // the sun's shadows: sharp where a thing stands, softer the further it is (LightComponent::sourceAngleDegrees)
         float    normalBias      = 1.5f;   // receiver is pushed this many texels along its normal before the lookup
         float    constantBias    = 2.0f;   // extra depth bias in texels (directional); scaled for perspective views
         int32_t  rasterDepthBias = 100;    // D3D11 DepthBias of the shadow pass (depth-buffer units)

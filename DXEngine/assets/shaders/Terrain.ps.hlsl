@@ -326,6 +326,7 @@ SceneOutput main(StandardVertexOutput input)
     surface.occlusion = saturate(occlusionSum);
     surface.emissive  = emissiveColor.rgb * emissiveIntensity;
     surface.uv        = gridUV;
+    MaterialLayers(surface);
 
     // Debug view: lights per cluster (Renderer environment: LightCullingMode::ClusterHeatmap)
     if (lightCullingMode == LIGHT_CULLING_HEATMAP)

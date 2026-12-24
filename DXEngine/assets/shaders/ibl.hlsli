@@ -81,7 +81,7 @@ EnvironmentLight EvaluateEnvironmentLight(float3 N, float3 R, float roughness)
 float3 ShadeEnvironment(EnvironmentLight light, float3 albedo, float3 F0, float2 envAB,
                         float occlusion, float specularOcclusion, float horizon)
 {
-    const float3 E    = F0 * envAB.x + envAB.y;                 // what one bounce reflects of the sky (split-sum)
+    const float3 E    = ReflectedShare(F0, envAB);              // what one bounce reflects of the sky (split-sum)
     const float3 comp = EnergyCompensation(F0, envAB);
     return light.diffuse * albedo * (1.0 - E) * occlusion
          + light.specular * E * comp * specularOcclusion * horizon;

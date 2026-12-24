@@ -226,7 +226,7 @@ static void TestLookReachesTheGpu()
     CHECK(d.color.x > d.color.y && d.color.y > d.color.z);                    // 2700 K is warm
     CHECK(Near(0.2126f * d.color.x + 0.7152f * d.color.y + 0.0722f * d.color.z, 1.0f));   // ... at the same brightness
     CHECK(Near(d.look.x, std::sin(XMConvertToRadians(0.53f * 0.5f)), 1e-5f));   // the sun's half angle as added roughness
-    CHECK(Near(d.look.y, 0.5f) && Near(d.shadowParams.z, 0.25f));
+    CHECK(Near(d.look.y, 0.5f) && Near(d.shadowParams.z, 0.25f) && d.look.z == 0.0f);        // (no shadow: nothing to soften)
 
     const LightGPU& p = local[0];
     CHECK(Near(p.sourceRadius, 0.1f) && Near(p.specularScale, 0.0f) && Near(p.shadowStrength, 0.6f));

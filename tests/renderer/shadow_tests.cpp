@@ -499,6 +499,7 @@ static void TestDirectionalCascades()
     std::mt19937 rng(21);
     std::uniform_real_distribution<float> u(-1.0f, 1.0f);
     std::uniform_real_distribution<float> depth(0.2f, 99.0f);
+    int mixed = 0;
     for (int i = 0; i < 2000; ++i)
     {
         const float d = depth(rng);
@@ -511,7 +512,16 @@ static void TestDirectionalCascades()
         while (cascade < 3 && d > splits[cascade]) ++cascade;
         const XMFLOAT3 ndc = ToNdc(p.frame.gpuViews[a.firstView + cascade].viewProj, world);
         CHECK(std::fabs(ndc.x) <= 1.0f && std::fabs(ndc.y) <= 1.0f && ndc.z >= 0.0f && ndc.z <= 1.0f);
+        // over the last tenth of a cascade the shader looks into the next one as well (CASCADE_BLEND): that one must have it too
+        const float from = cascade == 0 ? 0.0f : splits[cascade - 1];
+        if (cascade < 3 && d > splits[cascade] - 0.1f * (splits[cascade] - from))
+        {
+            const XMFLOAT3 next = ToNdc(p.frame.gpuViews[a.firstView + cascade + 1].viewProj, world);
+            CHECK(std::fabs(next.x) <= 1.0f && std::fabs(next.y) <= 1.0f && next.z >= 0.0f && next.z <= 1.0f);
+            ++mixed;
+        }
     }
+    CHECK(mixed > 50);
 
     // settings are respected: 2 cascades of 512
     ShadowSettings two; two.cascadeCount = 2; two.cascadeResolution = 512; two.maxDistance = 50.0f;

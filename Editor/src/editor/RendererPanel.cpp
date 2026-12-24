@@ -424,11 +424,11 @@ namespace DXEngine
         }
 
         // ---------------------------------------------------------------- Renderer: quality and the viewport
-        struct ShadowPreset { const char* name; uint32_t atlas, cascade, spot, point, softness; };
+        struct ShadowPreset { const char* name; uint32_t atlas, cascade, spot, point, softness; bool soften; };
         constexpr ShadowPreset kShadowPresets[] = {
-            { "Low",    2048,  512,  512, 256, 1 },
-            { "Medium", 4096, 1024, 1024, 512, 1 },
-            { "High",   8192, 2048, 2048, 1024, 2 },
+            { "Low",    2048,  512,  512, 256, 1, false },
+            { "Medium", 4096, 1024, 1024, 512, 1, true },
+            { "High",   8192, 2048, 2048, 1024, 2, true },
         };
 
         bool DrawShadows(ShadowSettings& sh)
@@ -439,7 +439,7 @@ namespace DXEngine
             {
                 const ShadowPreset& p = kShadowPresets[i];
                 if (sh.atlasSize == p.atlas && sh.cascadeResolution == p.cascade && sh.spotResolution == p.spot &&
-                    sh.pointFaceResolution == p.point && sh.pcfRadius == p.softness) preset = i;
+                    sh.pointFaceResolution == p.point && sh.pcfRadius == p.softness && sh.softenWithDistance == p.soften) preset = i;
             }
             if (PropertyGrid::Begin("shadows"))
             {
@@ -451,12 +451,13 @@ namespace DXEngine
                     {
                         const ShadowPreset& p = kShadowPresets[preset];
                         sh.atlasSize = p.atlas; sh.cascadeResolution = p.cascade; sh.spotResolution = p.spot;
-                        sh.pointFaceResolution = p.point; sh.pcfRadius = p.softness;
+                        sh.pointFaceResolution = p.point; sh.pcfRadius = p.softness; sh.softenWithDistance = p.soften;
                         changed = true;
                     }
                     static const char* kSoft[] = { "Hard", "Soft", "Softer", "Softest" };
                     int softness = static_cast<int>(sh.pcfRadius);
                     if (PropertyGrid::Combo("Edges", softness, kSoft, 4)) { sh.pcfRadius = static_cast<uint32_t>(softness); changed = true; }
+                    if (sh.pcfRadius > 0) changed |= PropertyGrid::Checkbox("Soften with distance", sh.softenWithDistance);
                 }
                 PropertyGrid::End();
             }

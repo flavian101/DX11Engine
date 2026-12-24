@@ -237,6 +237,13 @@ cbuffer MaterialBufferData : register(b2)
     // The Terrain shading model: x height blending (0..1), y the layers with a colour image, z those with surface images (bit i = layer i),
     // w the slices in the layer arrays. Mirrors MaterialProperties::terrainLayers.
     float4 terrainLayers;
+
+    // ========== LAYERS OF THE SURFACE (MaterialProperties::specularLevel...) ==========
+    float specularLevel;       // what a non-metal reflects head on: 1 = 4 % (nearly everything), 0 = no reflection at all
+    float clearCoat;           // a thin clear varnish over it, 0..1
+    float clearCoatRoughness;
+    float lightThrough;        // a thin thing (a leaf, cloth, paper): how much comes out on the other side, 1 = as much as it reflects
+    float4 throughColor;       // rgb: tints that light, on top of the surface's own colour
 };
 
 float PickChannel(float4 texel, float channel)
@@ -278,7 +285,8 @@ cbuffer SceneLightData : register(b3)
         int shadowViewIndex;       // index of cascade 0 in shadowViews; the cascades follow it. -1 = no shadow
         float4 cascadeSplits;      // view-space depth at the FAR edge of cascade 0..3
         float4 shadowParams;       // x = cascade count, y = depth where the last cascade starts to fade out, z = shadow strength
-        float4 look;               // x = the source's size as added GGX alpha (sin of its angular radius), y = specular scale
+        float4 look;               // x = the source's size as added GGX alpha (sin of its angular radius), y = specular scale,
+                                   // z = metres a shadow's edge widens (each way) per metre from what throws it; 0 = the same everywhere
     } directionalLights[4];
 };
 
@@ -863,6 +871,7 @@ SceneOutput Unshaded(float4 color)
 }
 
 // ========== SHADOW LOOKUPS ==========
+#define CASCADE_BLEND 0.1        // the share of a cascade over which it gives way to the next: = kCascadeBlend (ShadowPlanner.cpp)
 // Every function returns the LIT fraction: 1 = fully lit, 0 = fully in shadow. Without ENABLE_SHADOWS (or for a light /
 // object that has no shadow) they cost nothing and return 1.
 #if ENABLE_SHADOWS
@@ -871,8 +880,49 @@ float4 ShadowProject(ShadowView v, float3 p)
     return v.row0 * p.x + v.row1 * p.y + v.row2 * p.z + v.row3;     // (p, 1) through the rows: no matrix-packing rule involved
 }
 
-// One view: normal offset -> project -> PCF. 'N' must be the surface normal, 'NdotL' how directly the light hits it.
-float SampleShadowView(ShadowView v, float3 worldPos, float3 N, float NdotL)
+// A shadow's edge is sharp where the thing stands and softens with the distance to it, since the sun is a disc and not a point: with
+// 'widening' (DirectionalLightGPU::look.z) the lookup measures how far off the thing is and blurs the edge by that (Fernando 2005,
+// percentage-closer soft shadows). Never less than the usual filter, so near things look as they do without it.
+#define SHADOW_SEARCH_TAPS 5          // each reads 2 x 2 texels
+#define SHADOW_SOFT_TAPS   20
+#define SHADOW_SOFT_LIMIT  20.0       // texels: beyond that the taps are too far apart
+
+// Points spread evenly over a disc of radius 1 (Vogel's spiral), turned by 'angle'.
+float2 DiscPoint(uint i, uint count, float angle)
+{
+    const float r = sqrt((i + 0.5) / count);
+    float s, c;
+    sincos(i * 2.399963 + angle, s, c);
+    return float2(c, s) * r;
+}
+
+// How far (texels) this pixel's shadow edge reaches; 0 = nothing between it and the light, or too near to tell.
+float ShadowEdgeWidth(ShadowView v, float2 center, float depth, float2 slope, float2 lo, float2 hi, float widening, float angle)
+{
+    // metres per unit of depth, from the matrix: an orthographic view's depth grows evenly
+    const float perMetre = length(float3(v.row0.z, v.row1.z, v.row2.z));
+    const float texelsPerDepth = widening / max(perMetre * v.params.y, 1e-6);
+    const float search = min(depth * texelsPerDepth, SHADOW_SOFT_LIMIT);           // nothing can be further off than the view's near side
+    if (search <= shadowPcfRadius + 0.5)
+        return 0.0;
+
+    float sum = 0.0, count = 0.0;
+    [loop]
+    for (uint i = 0; i < SHADOW_SEARCH_TAPS; ++i)
+    {
+        const float2 off = DiscPoint(i, SHADOW_SEARCH_TAPS, angle) * search;
+        const float2 uv = clamp(center + off * shadowInvAtlasSize, lo, hi);
+        const float4 stored = shadowAtlas.Gather(linearClampSampler, uv);
+        const float4 nearer = step(stored, (depth + dot(off, slope) - v.params.z).xxxx);
+        sum += dot(stored, nearer);
+        count += dot(nearer, 1.0);
+    }
+    return count < 0.5 ? 0.0 : min(max(depth - sum / count, 0.0) * texelsPerDepth, SHADOW_SOFT_LIMIT);
+}
+
+// One view: normal offset -> project -> PCF. 'N' must be the surface normal, 'NdotL' how directly the light hits it. 'widening': see above
+// (orthographic views only); 'noise' (0..1, another for every pixel) turns its taps.
+float SampleShadowView(ShadowView v, float3 worldPos, float3 N, float NdotL, float widening, float noise)
 {
     // 1) NORMAL OFFSET: push the receiver a little along its normal, more when the light grazes it. This removes shadow
     //    acne without the peter-panning a big depth bias causes. Measured in shadow TEXELS so it follows the resolution.
@@ -898,7 +948,34 @@ float SampleShadowView(ShadowView v, float3 worldPos, float3 N, float NdotL)
     const float2 lo = v.atlasRect.xy + 0.5 * shadowInvAtlasSize;
     const float2 hi = v.atlasRect.xy + v.atlasRect.zw - 0.5 * shadowInvAtlasSize;
 
-    // 3) PCF: (2r+1)^2 taps, each a hardware 2x2 bilinear comparison
+    // 3) a wide, soft edge: taps over a disc, each compared with the depth the SURFACE has there (it is a plane, as far as this goes, and
+    //    a wide disc on a slanted one would otherwise find itself in its own shadow)
+    [branch]
+    if (widening > 0.0 && shadowPcfRadius > 0)
+    {
+        const float3 nd = normalize(float3(v.row0.z, v.row1.z, v.row2.z));        // the way the light goes
+        const float3 right = normalize(float3(v.row0.x, v.row1.x, v.row2.x)), up = normalize(float3(v.row0.y, v.row1.y, v.row2.y));
+        const float facing = dot(N, nd);
+        const float perTexel = length(float3(v.row0.z, v.row1.z, v.row2.z)) * v.params.y;
+        const float2 lean = abs(facing) > 0.05 ? -float2(dot(N, right), -dot(N, up)) / facing : float2(0.0, 0.0);
+        const float2 slope = clamp(lean, -4.0, 4.0) * perTexel;                   // depth per texel; the atlas counts downward
+
+        const float angle = noise * 2.0 * PI;
+        const float width = ShadowEdgeWidth(v, center, ndc.z, slope, lo, hi, widening, angle);
+        if (width > shadowPcfRadius + 0.5)
+        {
+            float lit = 0.0;
+            [loop]
+            for (uint i = 0; i < SHADOW_SOFT_TAPS; ++i)
+            {
+                const float2 off = DiscPoint(i, SHADOW_SOFT_TAPS, angle) * width;
+                lit += shadowAtlas.SampleCmpLevelZero(shadowSampler, clamp(center + off * shadowInvAtlasSize, lo, hi), depth + dot(off, slope));
+            }
+            return lit / SHADOW_SOFT_TAPS;
+        }
+    }
+
+    // 4) PCF: (2r+1)^2 taps, each a hardware 2x2 bilinear comparison
     const int r = (int)shadowPcfRadius;
     float sum = 0.0;
     [loop]
@@ -916,7 +993,7 @@ float SampleShadowView(ShadowView v, float3 worldPos, float3 N, float NdotL)
 }
 
 // Cascaded shadow map of a directional light: the cascade comes from the pixel's view-space depth.
-float DirectionalShadow(DirectionalLightGPU light, float3 worldPos, float3 N, float NdotL)
+float DirectionalShadow(DirectionalLightGPU light, float3 worldPos, float3 N, float NdotL, float noise)
 {
     if (light.shadowViewIndex < 0 || shadowsEnabled == 0 || ReceiveShadows < 0.5)
         return 1.0;
@@ -933,7 +1010,19 @@ float DirectionalShadow(DirectionalLightGPU light, float3 worldPos, float3 N, fl
         if (i + 1 < cascades && viewZ > light.cascadeSplits[i])
             cascade = i + 1;
 
-    const float shadow = SampleShadowView(shadowViews[light.shadowViewIndex + cascade], worldPos, N, NdotL);
+    float shadow = SampleShadowView(shadowViews[light.shadowViewIndex + cascade], worldPos, N, NdotL, light.look.z, noise);
+
+    // The next cascade is coarser: over the last stretch of this one they are mixed, or a line runs across the ground where they meet. (Every
+    // cascade starts that much early: ShadowPlanner, kCascadeBlend.)
+    if (cascade + 1 < cascades)
+    {
+        const float from = cascade == 0 ? 0.0 : light.cascadeSplits[cascade - 1];
+        const float to = light.cascadeSplits[cascade];
+        const float mixed = saturate(1.0 - (to - viewZ) / max((to - from) * CASCADE_BLEND, 0.001));
+        [branch]
+        if (mixed > 0.0)
+            shadow = lerp(shadow, SampleShadowView(shadowViews[light.shadowViewIndex + cascade + 1], worldPos, N, NdotL, light.look.z, noise), mixed);
+    }
 
     // the end of the last cascade fades out instead of popping
     const float fade = saturate((lastSplit - viewZ) / max(lastSplit - light.shadowParams.y, 0.001));
@@ -958,7 +1047,7 @@ float LocalShadow(LightGPU light, float3 worldPos, float3 N, float NdotL)
         else                           face = d.z > 0.0 ? 4 : 5;
         viewIndex += face;
     }
-    return SampleShadowView(shadowViews[viewIndex], worldPos, N, NdotL);
+    return SampleShadowView(shadowViews[viewIndex], worldPos, N, NdotL, 0.0, 0.0);
 }
 #endif
 
@@ -982,67 +1071,109 @@ float SpecularAntiAliasing(float perceptualRoughness, float3 N)
     return sqrt(sqrt(a2));
 }
 
+// What a light needs to know about the surface it falls on. MakeLitSurface fills in a plain one, ShadeSurface adds the rest.
+struct LitSurface
+{
+    float3 normal;             // the shading normal (with the normal map)
+    float3 geometric;          // the geometry's own: what shadow lookups go by
+    float3 view;               // toward the eye
+    float  NdotV;
+    float3 albedo;             // diffuse colour; what is metal has none (taken out ONCE, here, and by nobody else)
+    float  roughness;          // perceptual
+    float3 F0;
+    float3 compensation;       // EnergyCompensation, the same for every light
+    float3 through;            // light from the other side that comes out here, as an albedo (a leaf against the sun)
+    float  coat;               // clear coat: how much of it, and how rough
+    float  coatRoughness;
+    float  noise;              // 0..1, another for every pixel: turns the taps of a soft shadow
+};
+
+// A different number for every pixel, evenly spread among neighbours (Jimenez 2014).
+float PixelNoise(float2 pixel)
+{
+    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+LitSurface MakeLitSurface(float3 N, float3 V, float3 albedo, float roughnessValue, float3 F0, float4 svPosition)
+{
+    LitSurface s;
+    s.normal = s.geometric = N;
+    s.view = V;
+    // Clamp instead of returning black: interpolated or normal-mapped normals often face slightly away
+    // from the viewer near silhouettes, and an early-out there paints dark speckles.
+    s.NdotV = max(dot(N, V), 0.001);
+    s.albedo = albedo;
+    s.roughness = roughnessValue;
+    s.F0 = F0;
+    s.compensation = EnergyCompensation(F0, EnvBrdf(s.NdotV, roughnessValue));
+    s.through = float3(0.0, 0.0, 0.0);
+    s.coat = 0.0;
+    s.coatRoughness = 0.1;
+    // the scene is drawn a little off every picture (temporal anti-aliasing) and so is this pattern: the leftover grain averages out
+    s.noise = PixelNoise(svPosition.xy + Projection._31_32 * 3000.0);
+    return s;
+}
+
 // Cook-Torrance (GGX) + Lambert (or Burley) for ONE light direction. 'L' points from the surface TO the light and
 // 'radiance' is what arrives at the surface (colour * intensity * attenuation). Every light type ends here,
 // so the BRDF exists exactly once.
 //   sourceWidth     how big the light looks from here, as GGX alpha added to the surface's (0 = a point): a lamp's highlight on a
 //                   mirror-smooth surface is a disc, not a pin prick (Karis 2013, the roughness widening of a sphere light)
 //   specularScale   the light's own specular multiplier (LightComponent::specularScale)
-float3 EvaluateDirectLight(float3 N, float3 V, float3 L, float3 radiance,
-                           float3 albedo, float metallicValue, float roughnessValue, float3 F0,
-                           float sourceWidth, float specularScale)
+float3 EvaluateDirectLight(LitSurface s, float3 L, float3 radiance, float sourceWidth, float specularScale)
 {
-    float NdotL = max(dot(N, L), 0.0);
-    if (NdotL <= 0.0)
-        return float3(0, 0, 0);
-    
-    // Clamp instead of returning black: interpolated or normal-mapped normals often face slightly away
-    // from the viewer near silhouettes, and an early-out there paints dark speckles.
-    float NdotV = max(dot(N, V), 0.001);
-    
-    float3 H = normalize(V + L);
-    
-    const float alpha = roughnessValue * roughnessValue;
-    float NDF = DistributionGGXAlpha(max(dot(N, H), 0.0), saturate(alpha + sourceWidth));
-    float G = GeometrySmith(N, V, L, roughnessValue);
-    const float LdotH = saturate(dot(L, H));
-    float3 F = FresnelSchlick(LdotH, F0);
-    
-    float3 kS = F;
-    float3 kD = float3(1.0, 1.0, 1.0) - kS;
-    kD *= (1.0 - metallicValue);
-    
-    float3 numerator = NDF * G * F;
-    float denominator = 4.0 * NdotV * NdotL + EPSILON;
+    const float NL = dot(s.normal, L);
+    if (NL <= 0.0)
+        return s.through * radiance * (-NL / PI);          // from behind: what a thin thing lets through, spread evenly
+
+    const float3 H = normalize(s.view + L);
+    const float NdotH = saturate(dot(s.normal, H)), LdotH = saturate(dot(L, H));
+    const float alpha = s.roughness * s.roughness;
+
+    const float3 F = FresnelSchlick(LdotH, s.F0);
     // the same energy compensation as the ambient reflection: ONE BRDF for every light and for the environment
-    float3 specular = (numerator / denominator) * EnergyCompensation(F0, EnvBrdf(NdotV, roughnessValue)) * specularScale;
-    
-    // Lambert diffuse (divided by PI for energy conservation), or Burley's
-    float3 diffuse = kD * albedo / PI;
+    const float3 specular = F * s.compensation * (DistributionGGXAlpha(NdotH, saturate(alpha + sourceWidth)) * VisibilitySmith(s.NdotV, NL, alpha) * specularScale);
+
+    // Lambert diffuse (divided by PI for energy conservation) with what was not reflected, or Burley's
+    float3 diffuse = (1.0 - F) * s.albedo / PI;
     if (diffuseModel == DIFFUSE_BURLEY)
-        diffuse *= DiffuseBurleyFactor(NdotL, NdotV, LdotH, roughnessValue);
-    
-    return (diffuse + specular) * radiance * NdotL;
+        diffuse *= DiffuseBurleyFactor(NL, s.NdotV, LdotH, s.roughness);
+
+    float3 lit = (diffuse + specular) * NL;
+
+    // a clear coat: a second, smooth reflection on top (4 %, like any varnish, on the geometry without its bumps); the rest goes through it
+    [branch]
+    if (s.coat > 0.0)
+    {
+        const float NcL = saturate(dot(s.geometric, L));
+        const float Fc = FresnelSchlick(LdotH, float3(0.04, 0.04, 0.04)).x * s.coat;
+        const float coatAlpha = s.coatRoughness * s.coatRoughness;
+        const float gloss = DistributionGGXAlpha(saturate(dot(s.geometric, H)), saturate(coatAlpha + sourceWidth)) * VisibilityKelemen(LdotH);
+        lit = lit * (1.0 - Fc) + Fc * gloss * NcL * specularScale;
+    }
+    return lit * radiance;
 }
 
-float3 CalculateDirectionalLight(DirectionalLightGPU light, float3 N, float3 V, float3 albedo, float metallicValue, float roughnessValue,
-                                float3 F0, float4 worldPos)
+#if ENABLE_SHADOWS
+// The normal a shadow is looked up with: the geometry's, on the side of the light when that shines through from behind.
+float3 ShadowNormal(LitSurface s, float3 L)
 {
-    if (light.intensity <= 0.0)
+    return dot(s.normal, L) < 0.0 && dot(s.geometric, L) < 0.0 ? -s.geometric : s.geometric;
+}
+#endif
+
+float3 CalculateDirectionalLight(DirectionalLightGPU light, LitSurface s, float3 worldPos)
+{
+    const float3 L = normalize(-light.direction);
+    if (light.intensity <= 0.0 || (dot(s.normal, L) <= 0.0 && !any(s.through > 0.0)))
         return float3(0, 0, 0);
-    
-    float3 L = normalize(-light.direction);
-    
-    if (dot(N, L) <= 0.0)
-        return float3(0, 0, 0);
-    
+
     float shadow = 1.0;
 #if ENABLE_SHADOWS
-    shadow = lerp(1.0, DirectionalShadow(light, worldPos.xyz, N, dot(N, L)), light.shadowParams.z);
+    const float3 Ns = ShadowNormal(s, L);
+    shadow = lerp(1.0, DirectionalShadow(light, worldPos, Ns, dot(Ns, L), s.noise), light.shadowParams.z);
 #endif
-    
-    float3 radiance = light.color * light.intensity;
-    return EvaluateDirectLight(N, V, L, radiance, albedo, metallicValue, roughnessValue, F0, light.look.x, light.look.y) * shadow;
+    return EvaluateDirectLight(s, L, light.color * light.intensity, light.look.x, light.look.y) * shadow;
 }
 
 // Distance falloff of a local light, windowed to exactly zero at 'range' (Karis 2013: (1 - (d / range)^4)^2).
@@ -1059,8 +1190,7 @@ float LightDistanceAttenuation(float distance, float range, uint falloff)
 }
 
 // One point or spot light (an element of localLights).
-float3 CalculateLocalLight(LightGPU light, float3 worldPos, float3 N, float3 V,
-                           float3 albedo, float metallicValue, float roughnessValue, float3 F0)
+float3 CalculateLocalLight(LightGPU light, float3 worldPos, LitSurface s)
 {
     float3 toLight = light.position - worldPos;
     float distance = max(length(toLight), 0.0001);       // avoid L / 0 when the surface is at the light
@@ -1079,13 +1209,15 @@ float3 CalculateLocalLight(LightGPU light, float3 worldPos, float3 N, float3 V,
     
     // a bulb of radius r seen from 'distance' away: half its angular size as added alpha (Karis' sphere light widening)
     const float sourceWidth = saturate(light.sourceRadius / (2.0 * distance));
-    float3 lit = EvaluateDirectLight(N, V, L, light.color * attenuation, albedo, metallicValue, roughnessValue, F0,
-                                     sourceWidth, light.specularScale);
+    float3 lit = EvaluateDirectLight(s, L, light.color * attenuation, sourceWidth, light.specularScale);
 
 #if ENABLE_SHADOWS
     // the lookup is the expensive part: only for a light that actually reaches this pixel
     if (light.shadowIndex >= 0 && light.shadowStrength > 0.0 && any(lit > 0.0))
-        lit *= lerp(1.0, LocalShadow(light, worldPos, N, dot(N, L)), light.shadowStrength);
+    {
+        const float3 Ns = ShadowNormal(s, L);
+        lit *= lerp(1.0, LocalShadow(light, worldPos, Ns, dot(Ns, L)), light.shadowStrength);
+    }
 #endif
     return lit;
 }
@@ -1105,8 +1237,7 @@ uint ClusterIndexOf(float4 svPosition)
 
 // All local lights that reach this pixel. The ONE place that decides which lights a pixel considers: every
 // lit shader calls it.
-float3 ShadeLocalLights(float4 svPosition, float3 worldPos, float3 N, float3 V,
-                        float3 albedo, float metallicValue, float roughnessValue, float3 F0)
+float3 ShadeLocalLights(float4 svPosition, float3 worldPos, LitSurface s)
 {
     float3 result = float3(0, 0, 0);
     
@@ -1116,8 +1247,7 @@ float3 ShadeLocalLights(float4 svPosition, float3 worldPos, float3 N, float3 V,
         [loop]
         for (uint i = 0; i < localLightCount; ++i)
         {
-            result += CalculateLocalLight(localLights[i], worldPos, N, V,
-                                          albedo, metallicValue, roughnessValue, F0);
+            result += CalculateLocalLight(localLights[i], worldPos, s);
         }
     }
     else
@@ -1128,8 +1258,7 @@ float3 ShadeLocalLights(float4 svPosition, float3 worldPos, float3 N, float3 V,
         [loop]
         for (uint i = 0; i < range.y; ++i)
         {
-            result += CalculateLocalLight(localLights[clusterLightIndices[range.x + i]], worldPos, N, V,
-                                          albedo, metallicValue, roughnessValue, F0);
+            result += CalculateLocalLight(localLights[clusterLightIndices[range.x + i]], worldPos, s);
         }
     }
     return result;

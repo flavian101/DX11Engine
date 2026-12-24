@@ -39,6 +39,11 @@ namespace DXEngine
                 DX_FIELD("terrainColor6",     terrainColor[6],   4),
                 DX_FIELD("terrainColor7",     terrainColor[7],   4),
                 DX_FIELD("terrainLayers",     terrainLayers,     4),
+                DX_FIELD("specularLevel",      specularLevel,      1),
+                DX_FIELD("clearCoat",          clearCoat,          1),
+                DX_FIELD("clearCoatRoughness", clearCoatRoughness, 1),
+                DX_FIELD("lightThrough",       lightThrough,       1),
+                DX_FIELD("throughColor",       throughColor,       4),
             };
 #undef DX_FIELD
 

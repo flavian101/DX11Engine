@@ -154,6 +154,34 @@ namespace DXEngine
         return plan;
     }
 
+    float SpecularLevelOf(float indexOfRefraction, float specularFactor)
+    {
+        const float n = indexOfRefraction >= 1.0f ? std::min(indexOfRefraction, 4.0f) : 1.5f;      // (below 1, or not a number: not said)
+        const float f0 = (n - 1.0f) * (n - 1.0f) / ((n + 1.0f) * (n + 1.0f));
+        return std::max(f0 / 0.04f * specularFactor, 0.0f);
+    }
+
+    MetalRough FromSpecularGlossiness(const float specular[3], float glossiness, bool hasPicture)
+    {
+        MetalRough m;
+        m.roughness = 1.0f - std::min(std::max(glossiness, 0.0f), 1.0f);
+        if (hasPicture) return m;
+        const float mirrored = std::max(specular[0], std::max(specular[1], specular[2]));
+        m.metallic = mirrored > 0.25f ? 1.0f : 0.0f;             // no non-metal reflects that much (diamond: 17 %), every metal more
+        if (m.metallic == 0.0f) m.specularLevel = mirrored / 0.04f;
+        return m;
+    }
+
+    float ImportedRoughness(float roughness, bool hasMap, bool cutout)
+    {
+        return cutout && !hasMap && roughness < 0.3f ? 0.6f : roughness;
+    }
+
+    float ImportedLightThrough(bool cutout, bool twoSided, float metallic)
+    {
+        return cutout && twoSided && metallic < 0.5f ? 0.6f : 0.0f;
+    }
+
     RenderState ImportedRenderState(const std::string& alphaMode, float opacity, bool twoSided, RHI::TextureAlpha picture)
     {
         const bool blend = alphaMode == "BLEND" && opacity >= kSolidAlpha;         // (only its picture can make it see-through)

@@ -173,6 +173,26 @@ namespace DXEngine {
 		m_Properties.emissiveIntensity = std::max(0.0f, intensity);
 		m_Dirty = true;
 	}
+	void Material::SetSpecularLevel(float level)
+	{
+		m_Properties.specularLevel = std::clamp(level, 0.0f, 4.0f);
+		m_Dirty = true;
+	}
+
+	void Material::SetClearCoat(float amount, float roughness)
+	{
+		m_Properties.clearCoat = std::clamp(amount, 0.0f, 1.0f);
+		m_Properties.clearCoatRoughness = std::clamp(roughness, 0.04f, 1.0f);
+		m_Dirty = true;
+	}
+
+	void Material::SetLightThrough(float share, const DirectX::XMFLOAT3& tint)
+	{
+		m_Properties.lightThrough = std::clamp(share, 0.0f, 1.0f);
+		m_Properties.throughColor = { std::clamp(tint.x, 0.0f, 1.0f), std::clamp(tint.y, 0.0f, 1.0f), std::clamp(tint.z, 0.0f, 1.0f), 1.0f };
+		m_Dirty = true;
+	}
+
 	void Material::SetDetailTextureScale(const DirectX::XMFLOAT2& scale)
 	{
 		m_Properties.detailScale = scale;

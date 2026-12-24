@@ -158,16 +158,18 @@ float4 main(StandardVertexOutput input) : SV_Target
     R.y = abs(R.y);                               // a ripple that would mirror the lake bed mirrors the sky instead
     const EnvironmentLight sky = EvaluateEnvironmentLight(N, R, rough);
 
+    LitSurface water = MakeLitSurface(N, V, body, rough, F0, input.position), mirror = water;
+    mirror.albedo = float3(0.0, 0.0, 0.0);
     float3 glint = float3(0.0, 0.0, 0.0);
     float3 lit = body * sky.diffuse;
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
     {
-        const float3 shine = CalculateDirectionalLight(directionalLights[i], N, V, float3(0, 0, 0), 0.0, rough, F0, input.worldPos);
+        const float3 shine = CalculateDirectionalLight(directionalLights[i], mirror, input.worldPos.xyz);
         glint += shine;
-        lit += max(CalculateDirectionalLight(directionalLights[i], N, V, body, 0.0, rough, F0, input.worldPos) - shine, 0.0);
+        lit += max(CalculateDirectionalLight(directionalLights[i], water, input.worldPos.xyz) - shine, 0.0);
     }
-    lit += ShadeLocalLights(input.position, input.worldPos.xyz, N, V, body, 0.0, rough, F0);
+    lit += ShadeLocalLights(input.position, input.worldPos.xyz, water);
 
     // what the surface mirrors is added in full; the water body covers the bed by as much as the eye does not see through
     float3 color = sky.specular * fresnel + glint + lit * ((1.0 - fresnel) * hidden);

@@ -192,18 +192,47 @@ static void TestBrdfLut()
     CHECK(at(n - 1, n - 1, 0) < at(n - 1, 0, 0));                        // scale shrinks with roughness
     CHECK(at(2, 0, 1) > at(n - 1, 0, 1));                                // bias (the Fresnel part) grows toward grazing angles
 
-    // the analytic fit of Karis that the shader used before approximates the same integral: the table is the reference and the
-    // fit is only in the same ballpark (it undershoots the scale by up to ~0.14 for smooth surfaces seen head on)
-    for (int j : { 4, 16, 28 })
-        for (int i : { 6, 16, 28 })
+    // the true numbers, worked out once by brute force (a grid over the whole hemisphere, Smith's shadowing written out, nothing sampled or
+    // approximated). The table that was here before was 20 to 40 % below them at flat angles.
+    const std::vector<float> fine = IntegrateBrdfLut(32, 4096);
+    const struct { float nv, rough, a, b; } truth[] = { { 0.047f, 0.484f, 0.759f, 0.177f }, { 0.047f, 0.89f, 0.837f, 0.043f }, { 0.2f, 0.9f, 0.678f, 0.020f },
+                                                        { 0.2f, 0.5f, 0.750f, 0.098f }, { 0.52f, 0.5f, 0.841f, 0.020f }, { 0.52f, 0.9f, 0.524f, 0.004f }, { 0.98f, 0.5f, 0.914f, 0.0f } };
+    for (const auto& w : truth)
+    {
+        const int i = std::min(31, int(w.nv * 32)), j = std::min(31, int(w.rough * 32));
+        const float a = fine[(size_t(j) * 32 + i) * 2], b = fine[(size_t(j) * 32 + i) * 2 + 1];
+        if (!Near(a, w.a, 0.025f) || !Near(b, w.b, 0.012f)) printf("  N.V %.3f roughness %.3f: %.3f %.3f\n", w.nv, w.rough, a, b);
+        CHECK(Near(a, w.a, 0.025f) && Near(b, w.b, 0.012f));
+    }
+}
+
+// ---- a light and the sky see the same surface: the light's formula (brdf.hlsli) added up over every direction IS the table
+static void TestLightsAndSkyAgree()
+{
+    const int n = 32;
+    const std::vector<float> lut = IntegrateBrdfLut(n, 1024);
+    for (int j : { 12, 20, 31 })
+        for (int i : { 4, 12, 28 })
         {
-            const float rough = (j + 0.5f) / n, nv = (i + 0.5f) / n;
-            const float c0[4] = { -1.0f, -0.0275f, -0.572f, 0.022f }, c1[4] = { 1.0f, 0.0425f, 1.04f, -0.04f };
-            float r[4]; for (int k = 0; k < 4; ++k) r[k] = rough * c0[k] + c1[k];
-            const float a004 = std::min(r[0] * r[0], std::exp2(-9.28f * nv)) * r[0] + r[1];
-            const float A = -1.04f * a004 + r[2], B = 1.04f * a004 + r[3];
-            CHECK(Near(at(i, j, 0), A, 0.16f) && Near(at(i, j, 1), B, 0.07f));
+            const float alpha = ((j + 0.5f) / n) * ((j + 0.5f) / n), nv = (i + 0.5f) / n;
+            const Vec3 v(std::sqrt(1.0f - nv * nv), 0.0f, nv);
+            double sum = 0.0;
+            const int rings = 400, around = 256;
+            for (int r = 0; r < rings; ++r)
+                for (int k = 0; k < around; ++k)
+                {
+                    const float nl = (r + 0.5f) / rings, s = std::sqrt(1.0f - nl * nl), p = 6.2831853f * (k + 0.5f) / around;
+                    const Vec3 h = Normalize(v + Vec3(s * std::cos(p), s * std::sin(p), nl));
+                    sum += DistributionGGX(h.z, alpha) * VisibilitySmith(nv, nl, alpha) * nl * (6.2831853 / (rings * around));
+                }
+            CHECK(Near(float(sum), lut[(size_t(j) * n + i) * 2] + lut[(size_t(j) * n + i) * 2 + 1], 0.02f));     // F0 = 1: all of A + B
         }
+    CHECK(Near(VisibilitySmith(1.0f, 1.0f, 0.3f), 0.25f, 1e-4f));                     // head on nothing is hidden: 1 / (4 N.L N.V)
+    CHECK(Near(VisibilitySmith(0.2f, 0.7f, 0.5f), VisibilitySmith(0.7f, 0.2f, 0.5f), 1e-5f));
+
+    // no reflection asked for is none at the rim either; every real material keeps its bright rim
+    CHECK(GrazingReflectance(Vec3(0, 0, 0)) == 0.0f && ComputeAmbientWeights(Vec3(0, 0, 0), 0.5f, 0.2f).specular.x == 0.0f);
+    CHECK(GrazingReflectance(Vec3(0.02f, 0.02f, 0.02f)) == 1.0f && Near(GrazingReflectance(Vec3(0.01f, 0.01f, 0.01f)), 0.5f, 0.001f));
 }
 
 // ---- the shader's energy accounting, under a white sky (the white furnace for the lit surface)
@@ -385,12 +414,12 @@ static void TestEnvironmentLighting()
             }
     CHECK(worstGain < 0.02f);                                   // nothing returns more light than it receives (a few % of table error)
     CHECK(worstLoss > 0.90f);                                   // and a white surface under a white sky is white, not dark
-    CHECK(matteSpecular < 0.06f);                               // a matte plastic (roughness 0.9+) mirrors at most a few % of the sky at ANY angle
-    // ... but a semi-gloss one (roughness 0.5, the material default) mirrors 10-13% of it near grazing angles: Fresnel, correct, and exactly
+    CHECK(matteSpecular < 0.09f);                               // a matte plastic (roughness 0.9+) mirrors at most a few % of the sky at ANY angle (7.7 % is right for the flattest)
+    // ... but a semi-gloss one (roughness 0.5, the material default) mirrors 20% of it at the flattest angles (brute force: 20.7): Fresnel, correct, and exactly
     // what a ground plane seen from a low camera shows. It is why a generous IBL strength x reflection multiplier hazes the whole ground.
     { float a, b; ab(0.05f, 0.5f, a, b);
       const float semi = ComputeAmbientWeights(Vec3(0.04f, 0.04f, 0.04f), a, b).specular.x;
-      CHECK(semi > 0.09f && semi < 0.16f); }
+      CHECK(semi > 0.18f && semi < 0.23f); }
 
     // the controls
     const Vec3 dSky(0.4f, 0.4f, 0.4f), sSky(0.8f, 0.8f, 0.8f);
@@ -467,6 +496,7 @@ int main()
     TestWhiteFurnaceSpecular();
     TestPrefilterBlursMoreWithRoughness();
     TestBrdfLut();
+    TestLightsAndSkyAgree();
     TestAmbientEnergy();
     TestProceduralSky();
     TestCubeFromFaces();

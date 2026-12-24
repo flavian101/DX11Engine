@@ -8,6 +8,7 @@
 #include "resources/material/Material.h"
 #include "resources/material/MaterialFields.h"
 #include "assets/model/processors/MaterialMapPlan.h"
+#include "assets/model/GltfNotes.h"
 #include <map>
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
@@ -1096,6 +1097,54 @@ static void TestImportedRenderState()
     }
 }
 
+static void TestImportedSurfaceNumbers()
+{
+    const auto close = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    // reflectance: the usual index of refraction is the usual 4 %, water less, diamond more; the file's factor scales it, 0 is none
+    CHECK(close(SpecularLevelOf(1.5f, 1.0f), 1.0f) && close(SpecularLevelOf(1.33f, 1.0f), 0.50f) && close(SpecularLevelOf(2.42f, 1.0f), 4.31f));
+    CHECK(close(SpecularLevelOf(1.5f, 0.05f), 0.05f) && SpecularLevelOf(1.5f, 0.0f) == 0.0f && close(SpecularLevelOf(0.0f, 1.0f), 1.0f));
+
+    // specular / glossiness: bark, gold, and a leaf whose mirror colour is a picture (nothing can be said to be metal in it)
+    const float bark[3] = { 0.032f, 0.032f, 0.032f }, gold[3] = { 1.0f, 0.78f, 0.34f }, leaf[3] = { 0.75f, 0.75f, 0.75f };
+    MetalRough m = FromSpecularGlossiness(bark, 0.0f, false);
+    CHECK(m.metallic == 0.0f && m.roughness == 1.0f && close(m.specularLevel, 0.8f));
+    m = FromSpecularGlossiness(gold, 0.8f, false);
+    CHECK(m.metallic == 1.0f && close(m.roughness, 0.2f) && m.specularLevel == 1.0f);
+    m = FromSpecularGlossiness(leaf, 0.83f, true);
+    CHECK(m.metallic == 0.0f && close(m.roughness, 0.17f) && m.specularLevel == 1.0f);
+
+    // leaves are not mirrors, unless a map says what they are; anything that is not cut out keeps its number
+    CHECK(ImportedRoughness(0.0f, false, true) == 0.6f && ImportedRoughness(0.0f, true, true) == 0.0f);
+    CHECK(ImportedRoughness(0.0f, false, false) == 0.0f && ImportedRoughness(0.5f, false, true) == 0.5f);
+    CHECK(ImportedLightThrough(true, true, 0.0f) > 0.0f);
+    CHECK(ImportedLightThrough(true, false, 0.0f) == 0.0f && ImportedLightThrough(false, true, 0.0f) == 0.0f && ImportedLightThrough(true, true, 1.0f) == 0.0f);
+}
+
+static void TestGltfNotes()
+{
+    const auto notes = ParseGltfNotes(R"({"materials":[
+        {"name":"stone","extensions":{"KHR_materials_specular":{"specularFactor":0}}},
+        {"name":"plaster","pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"scale":[2,3],"offset":[0,-1]}}}}},
+        {"name":"glass","extensions":{"KHR_materials_specular":{"specularColorFactor":[1,1,1]}}}, {}]})");
+    CHECK(notes.size() == 4);
+    if (notes.size() != 4) return;
+    CHECK(notes[0].noReflection && !notes[1].noReflection && !notes[2].noReflection && !notes[3].noReflection);      // (says nothing = 1)
+    CHECK(notes[1].tile[0] == 2.0f && notes[1].tile[1] == 3.0f && notes[1].offset[1] == -1.0f && notes[0].tile[0] == 1.0f);
+    CHECK(FindGltfNotes(notes, 0, "stone") == &notes[0] && FindGltfNotes(notes, 0, "glass") == &notes[2]);           // counted in another order: by name
+    CHECK(!FindGltfNotes(notes, 9, "nobody") && FindGltfNotes(notes, 3, "") == &notes[3] && !FindGltfNotes(notes, 0, ""));
+    CHECK(ParseGltfNotes("not json").empty() && ParseGltfNotes("{}").empty() && ReadGltfNotes("no such file.glb").empty() && ReadGltfNotes("x.fbx").empty());
+}
+
+static void TestLayersStayInRange()
+{
+    Material m("layers", ShadingModel::Lit);
+    const MaterialProperties& p = m.GetProperties();
+    CHECK(p.specularLevel == 1.0f && p.clearCoat == 0.0f && p.lightThrough == 0.0f);            // a material looks as it did before there were any
+    m.SetSpecularLevel(-1.0f); m.SetClearCoat(3.0f, 0.0f); m.SetLightThrough(2.0f, { 5.0f, -1.0f, 0.5f });
+    CHECK(p.specularLevel == 0.0f && p.clearCoat == 1.0f && p.clearCoatRoughness == 0.04f);
+    CHECK(p.lightThrough == 1.0f && p.throughColor.x == 1.0f && p.throughColor.y == 0.0f && p.throughColor.z == 0.5f);
+}
+
 static void TestSolidPartOfABlendedMaterial()
 {
     Material m("leaf", ShadingModel::Lit);
@@ -1170,6 +1219,9 @@ int main()
         { "cut-out: the render state resolves to solid with holes", TestCutoutRenderState },
         { "cut-out: material, factory, override",                   TestCutoutMaterial },
         { "cut-out: what an importer makes of the file's alpha",    TestImportedRenderState },
+        { "import: reflectance, glossiness, leaves",                TestImportedSurfaceNumbers },
+        { "import: what assimp leaves out of a glTF",               TestGltfNotes },
+        { "layers: reflectance, clear coat, light through",         TestLayersStayInRange },
         { "cut-out: what a picture's alpha says",                   TestWhatAPicturesAlphaSays },
         { "cut-out: leaves do not go thin in the mips",             TestLeavesKeepTheirShareInTheMips },
         { "blended: which materials have a solid part",             TestSolidPartOfABlendedMaterial },

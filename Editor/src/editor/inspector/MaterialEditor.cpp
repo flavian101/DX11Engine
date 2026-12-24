@@ -130,6 +130,8 @@ namespace DXEngine::MaterialEditor
                 float metallic = p.metallic, roughness = p.roughness;
                 if (PropertyGrid::Slider("Metallic", metallic, 0.0f, 1.0f))   edit().SetMetallic(metallic);
                 if (PropertyGrid::Slider("Roughness", roughness, 0.0f, 1.0f)) edit().SetRoughness(roughness);
+                float reflectance = p.specularLevel;
+                if (PropertyGrid::Slider("Reflectance", reflectance, 0.0f, 2.0f)) edit().SetSpecularLevel(reflectance);
                 float normalStrength = p.normalScale;
                 if (PropertyGrid::Float("Normal strength", normalStrength, 0.01f, 0.0f, 4.0f)) edit().SetNormalScale(normalStrength);
                 bool flipY = m.GetNormalFlipY();
@@ -142,6 +144,17 @@ namespace DXEngine::MaterialEditor
                 float metallic = p.metallic, roughness = p.roughness;
                 if (PropertyGrid::Slider("Metallic", metallic, 0.0f, 1.0f))   edit().SetMetallic(metallic);
                 if (PropertyGrid::Slider("Roughness", roughness, 0.0f, 1.0f)) edit().SetRoughness(roughness);
+                float reflectance = p.specularLevel;                     // (a metal reflects its colour: this has no say in it)
+                if (metallic < 1.0f && PropertyGrid::Slider("Reflectance", reflectance, 0.0f, 2.0f)) edit().SetSpecularLevel(reflectance);
+
+                float coat = p.clearCoat, coatRoughness = p.clearCoatRoughness;
+                const bool coatChanged = PropertyGrid::Slider("Clear coat", coat, 0.0f, 1.0f) | (coat > 0.0f && PropertyGrid::Slider("  Coat roughness", coatRoughness, 0.0f, 1.0f));
+                if (coatChanged) edit().SetClearCoat(coat, coatRoughness);
+
+                float through = p.lightThrough;
+                DirectX::XMFLOAT4 tint = p.throughColor;
+                const bool throughChanged = PropertyGrid::Slider("Light through", through, 0.0f, 1.0f) | (through > 0.0f && PropertyGrid::Color3("  Through colour", &tint.x, false));
+                if (throughChanged) edit().SetLightThrough(through, { tint.x, tint.y, tint.z });
 
                 float occlusion = p.occlusionStrength;
                 if (PropertyGrid::Slider("Occlusion", occlusion, 0.0f, 1.0f)) edit().SetOcculsionStrength(occlusion);

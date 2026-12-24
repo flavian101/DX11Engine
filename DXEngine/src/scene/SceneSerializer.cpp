@@ -131,6 +131,15 @@ namespace DXEngine
                 o.Set("textureScale", Floats(&p.textureScale.x, 2)).Set("textureOffset", Floats(&p.textureOffset.x, 2));
                 o.Set("detailScale", Floats(&p.detailScale.x, 2)).Set("detailOffset", Floats(&p.detailOffset.x, 2));
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
+                const MaterialProperties usually;                          // the surface's layers: only what somebody set
+                for (const char* key : { "specularLevel", "clearCoat", "clearCoatRoughness", "lightThrough", "throughColor" })
+                    for (const MaterialFieldInfo& field : MaterialFields::All())
+                    {
+                        if (std::strcmp(field.name, key) != 0 || !MaterialFields::Differs(field, usually, p)) continue;
+                        float values[4] = {};
+                        MaterialFields::Read(field, p, values);
+                        if (field.count == 1) o.Set(key, values[0]); else o.Set(key, Floats(values, field.count));
+                    }
                 const bool fromLayers = ctx.fromLayers.count(&m) > 0;      // (the terrain's "layers" hold these)
                 if (m.GetShadingModel() == ShadingModel::Terrain && !fromLayers)
                     o.Set("terrainTileA", Floats(&p.terrainTileA.x, 4)).Set("terrainTileB", Floats(&p.terrainTileB.x, 4));
@@ -279,6 +288,8 @@ namespace DXEngine
                 vec("textureScale", &p.textureScale.x, 2); vec("textureOffset", &p.textureOffset.x, 2);
                 vec("detailScale", &p.detailScale.x, 2); vec("detailOffset", &p.detailOffset.x, 2);
                 vec("dataChannels", &p.dataChannels.x, 4);
+                num("specularLevel", p.specularLevel); num("clearCoat", p.clearCoat); num("clearCoatRoughness", p.clearCoatRoughness);
+                num("lightThrough", p.lightThrough); vec("throughColor", &p.throughColor.x, 4);
                 vec("terrainTileA", &p.terrainTileA.x, 4); vec("terrainTileB", &p.terrainTileB.x, 4);
                 for (uint32_t i = 0; i < kTerrainLayers; ++i)
                 {
@@ -300,6 +311,9 @@ namespace DXEngine
                 if (want("heightScale"))       m->SetHeightScale(p.heightScale);
                 if (want("occlusionStrength")) m->SetOcculsionStrength(p.occlusionStrength);
                 if (want("emissiveIntensity")) m->SetEmissiveIntensity(p.emissiveIntensity);
+                if (want("specularLevel")) m->SetSpecularLevel(p.specularLevel);
+                if (want("clearCoat") || want("clearCoatRoughness")) m->SetClearCoat(p.clearCoat, p.clearCoatRoughness);
+                if (want("lightThrough") || want("throughColor")) m->SetLightThrough(p.lightThrough, { p.throughColor.x, p.throughColor.y, p.throughColor.z });
                 if (want("textureScale"))  m->SetTextureScale(p.textureScale);
                 if (want("textureOffset")) m->SetTextureOffset(p.textureOffset);
                 if (want("detailScale"))   m->SetDetailTextureScale(p.detailScale);

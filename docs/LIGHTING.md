@@ -8,8 +8,8 @@ How a pixel gets its light, which file owns which step, in what units, and which
 | Layer | File | Owns | CPU copy (tested) |
 |---|---|---|---|
 | Resources | `common.hlsli` | the cbuffers (`SceneLightData` b3, `EnvironmentData` b8), the cube / table bindings, samplers | `LightPacking`, `EnvironmentMap` |
-| BRDF | `brdf.hlsli` | D (GGX), G (Smith), F (Schlick), the split-sum lookup, energy compensation. Pure functions. | `EnvironmentBake.h` |
-| Direct lights | `common.hlsli` (`EvaluateDirectLight`, shadows, clustering) | the sun / point / spot light maths: one BRDF call per light | `LightClusterer` |
+| BRDF | `brdf.hlsli` | D (GGX), V (height-correlated Smith), F (Schlick), the split-sum lookup, energy compensation. Pure functions. | `EnvironmentBake.h` |
+| Direct lights | `common.hlsli` (`EvaluateDirectLight`, shadows, clustering) | the sun / point / spot light maths: one BRDF call per light, on one `LitSurface` | `LightClusterer` |
 | Environment | `ibl.hlsli` | `EvaluateEnvironmentLight` (what the sky is at this pixel, **the only place the environment's controls are applied**) and `ShadeEnvironment` (how much the material takes) | `EnvBake::ControlledEnvironmentLight`, `EnvBake::ShadeEnvironment` |
 | Composition | `surface.hlsli` | material -> `Surface`, then `ShadeSurface` = environment + direct + local + emissive | |
 | Display | `tonemap.hlsli` | exposure, tone curve, display encoding. The last pass. | `ToneMapping.h` |
@@ -33,12 +33,37 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
 2. **The flat ambient colour is a floor under the sky's diffuse light** (`max` per channel), never a sum and never reflected while there
    is a sky. With no sky it is the whole environment, diffuse and reflected.
 3. **`reflectionIntensity` is 0..1 and only dims reflections.** A multiplier above 1 invents light, and because Fresnel makes *every*
-   material reflect more at low angles (a semi-gloss ground, roughness 0.5, mirrors 10-13% of the sky at a low camera), it hazed the whole
+   material reflect more at low angles (a semi-gloss ground, roughness 0.5, mirrors 13-20% of the sky at a low camera), it hazed the whole
    picture. To make something shinier, lower its roughness.
 4. **`iblIntensity` is the environment's exposure** (diffuse and reflections together). Balance the sky against the sun with it, using the
    panel's number, not by eye.
 5. **`skyIntensity` is the dome's brightness and nothing else**: lowering the lighting does not turn the sky black.
 6. Material roughness is perceptual roughness everywhere; the maths squares it where it wants alpha.
+7. **No "small number" under GGX's denominator.** At the middle of a highlight it is alpha^4. A floor of 0.0001 there took the highlight off every
+   surface smoother than 0.28 (at 0.12 one part in 250 was left). Only alpha is kept from 0. (`shading_tests`: a light on a wall, against the formula)
+8. **Lights and sky see the same surface.** Both use `VisibilitySmith`; the table is that function added up over all directions
+   (`TestLightsAndSkyAgree`). The lights used Karis' remapped Schlick before, 2 to 6 times too dark at flat angles, and the table a third form,
+   20 to 40 % too low there.
+9. **What is metal is taken out of the diffuse colour once** (`ShadeSurface`). The lights did it a second time: half metal got half its light.
+10. **A rough reflection leans toward the normal** (`DominantDirection`): rough ground no longer mirrors the horizon.
+
+## The layers of a surface (`MaterialProperties`, Inspector > Material; all off or neutral by default)
+
+| Value | What it is |
+|---|---|
+| Reflectance (`specularLevel`) | what a non-metal reflects head on: 1 = 4 %, 2 = 8 %, 0 = nothing, not at the rim either (`GrazingReflectance`: below 2 % the rim goes as well) |
+| Clear coat (`clearCoat`, `clearCoatRoughness`) | a second, smooth 4 % reflection on top, of the lights and of the sky, on the geometry without its bumps; the rest goes through it (Filament) |
+| Light through (`lightThrough`, `throughColor`) | a leaf against the sun: light from the other side, spread evenly, 1 = as much as the surface reflects. It comes on top of the base colour (a photo shows only what is sent back) and never makes more than all of the light. Its shadow is looked up from the side of the light |
+
+**What an importer makes of a file** (`MaterialProcessor::LoadLayers`; the rules are plain functions in `MaterialMapPlan`, tested):
+
+* glTF's specular factor and index of refraction become the reflectance, clear coat, emissive strength, occlusion and normal strength and the tiling of
+  the base colour picture are read. assimp says nothing about a specular factor of 0 and turns the tiling round, so those two come from the
+  file's own JSON (`GltfNotes`).
+* Specular / glossiness materials are converted. Read as they stand they come out as solid metal: nearly black.
+* Cut-out materials with roughness near 0 and no roughness map get 0.6; two-sided ones that are not metal let light through (0.6). One the file calls
+  metal is left alone, with a note in the import's warnings.
+* Not read: transmission (glass one sees through), sheen, anisotropy, and the pictures of the specular, clear coat and glossiness values.
 
 ## Per-light controls (LightComponent, Inspector > Light > Source and shadow)
 
@@ -49,6 +74,20 @@ Everything before the display layer is **linear HDR scene light**. Nothing but `
 | Specular | multiplies the light's specular lobe only (0 = no shine, 1 = physical) | `EvaluateDirectLight` |
 | Shadow strength | `lerp(1, shadow, strength)` | `CalculateDirectionalLight`, `CalculateLocalLight` |
 | Falloff | Smooth `1 / (1 + d^2)` or Inverse square `1 / max(d^2, 1 cm^2)`, both windowed to 0 at the range | `LightDistanceAttenuation` |
+
+## The sun's shadows
+
+Cascades in one atlas (`ShadowPlanner`), filtered with (2r + 1)^2 comparisons. On top of that:
+
+* **Softer with distance** (`ShadowSettings::softenWithDistance`, Renderer panel; on, except in the quality "Low"). The edge is as wide as the sun's
+  disc makes it: 5 mm each way per metre from what throws it, for the real sun, so only high things show it; with a *Source angle* of 3 to 5 degrees (haze)
+  everything does. `SampleShadowView`: 5 looks around for what is in the way, then 20 comparisons over a disc of that width, each with the
+  depth the surface itself has there (so a slanted wall does not shadow itself). Never sharper than the plain filter, at most 20 texels.
+  About 0.7 to 1.2 ms of 10 to 14 at 1920 x 1080.
+* **Cascades are mixed** over the last tenth of each (`CASCADE_BLEND` = `kCascadeBlend`: the next one starts that much early): no line on the ground
+  where the resolution changes.
+* Lookups go by the geometry's normal, not the normal map's.
+* Point and spot lights keep the plain filter.
 
 ## Shading quality (Renderer panel > Shading; `ShadingSettings`, not saved with the scene)
 
@@ -118,6 +157,7 @@ saturation -> vignette -> tone curve -> display encoding -> grain -> dither (alw
 
 * **Occlusion of the sky light over long distances.** Contact shadows reach a metre or so; the inside of a hall or a forest's floor still gets the whole
   sky. That needs baked or traced light.
+* **Glass that keeps its reflections.** A blended material's highlight fades with its alpha, and nothing is bent behind it.
 * **Reflection probes.** One global environment for the whole scene. Local probes replace `envSpecular` per object and fit the same
   `EnvironmentLight` struct.
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an

@@ -116,7 +116,8 @@ namespace DXEngine {
     //   cascadeSplits    view-space depth at the FAR edge of cascade 0..3 (unused entries repeat the last one)
     //   shadowParams     x = cascade count, y = depth where the fade-out of the last cascade starts,
     //                    z = shadow strength (0..1: how much of the light a shadow blocks)
-    //   look             x = the source's size as the GGX roughness it adds (sin of its angular radius), y = specular scale
+    //   look             x = the source's size as the GGX roughness it adds (sin of its angular radius), y = specular scale,
+    //                    z = metres a shadow's edge widens per metre from what throws it (tan of that angle; 0 = it does not)
     struct DirectionalLightGPU
     {
         DirectX::XMFLOAT3 direction;

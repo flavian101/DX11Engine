@@ -61,6 +61,22 @@ namespace DXEngine
     bool NameHintsNormal(const std::string& file);       // "x_nor_gl.exr", "normal", "nrm"
     bool NameHintsDirectX(const std::string& file);      // "x_nor_dx.png", "directx": green channel points down
 
+    // ---- numbers the engine's material does not have under the same name
+    // glTF's "specular" and "index of refraction" as MaterialProperties::specularLevel (1 = the usual 4 %, an index of 1.5).
+    float SpecularLevelOf(float indexOfRefraction, float specularFactor);
+
+    // The other way of writing a PBR material (KHR_materials_pbrSpecularGlossiness): a diffuse colour, a mirror colour, a glossiness. Read as
+    // it stands, such a file has no metallic value, which glTF reads as 1: everything came out as dark, solid metal.
+    struct MetalRough { float metallic = 0.0f, roughness = 1.0f, specularLevel = 1.0f; };
+    // 'hasPicture': the mirror colour is a picture as well; one number can not say what is metal in it, so nothing is.
+    MetalRough FromSpecularGlossiness(const float specular[3], float glossiness, bool hasPicture);
+
+    // Leaves, as files describe them, are often mirrors (roughness 0, never set by anyone) and let no light through (few formats can say so).
+    // For a cut-out material with no roughness map and next to no roughness: a leaf's. Anything else keeps its own.
+    float ImportedRoughness(float roughness, bool hasMap, bool cutout);
+    // MaterialProperties::lightThrough of a thin thing: cut out, seen from both sides, and not of metal (a wire fence).
+    float ImportedLightThrough(bool cutout, bool twoSided, float metallic);
+
     // How an imported material is DRAWN (its RenderState), from what the file says about alpha. Pure, so it is tested without assimp.
     //   alphaMode  glTF's "OPAQUE" / "MASK" / "BLEND" ("" when the file has none: every other format)
     //   opacity    the material's opacity factor (1 = solid)

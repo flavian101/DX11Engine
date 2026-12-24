@@ -96,6 +96,7 @@ namespace DXEngine
                     g.shadowViewIndex = a->firstView;
                     g.cascadeSplits   = a->cascadeSplits;
                     g.shadowParams    = { static_cast<float>(a->viewCount), a->fadeStart, shadowStrength, 0.0f };
+                    if (env.shadows.softenWithDistance) g.look.z = std::tan(std::asin(g.look.x));       // the light's half angle
                 }
                 break;
             }

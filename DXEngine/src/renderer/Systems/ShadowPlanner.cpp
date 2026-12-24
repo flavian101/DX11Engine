@@ -217,6 +217,9 @@ namespace DXEngine
         }
     }
 
+    // The share of a cascade over which it gives way to the next. MIRRORED by CASCADE_BLEND in common.hlsli.
+    static constexpr float kCascadeBlend = 0.1f;
+
     bool ShadowPlanner::PlanDirectional(uint32_t id, const XMFLOAT3& direction, const ExtractionCamera& camera,
                                         const ShadowSettings& s, ShadowFrame& out)
     {
@@ -246,7 +249,8 @@ namespace DXEngine
 
         for (uint32_t i = 0; i < cascades; ++i)
         {
-            const float sliceNear = i == 0 ? nearZ : splits[i - 1];
+            // it starts a little before the one in front of it ends: over that stretch the shader mixes the two
+            const float sliceNear = i == 0 ? nearZ : splits[i - 1] - kCascadeBlend * (splits[i - 1] - (i == 1 ? 0.0f : splits[i - 2]));
             const ShadowMath::CascadeFit fit = ShadowMath::FitCascade(camera.view, tanHalfX, tanHalfY, sliceNear, splits[i],
                                                                       direction, size, s.casterExtent, s.snapToTexels);
             ShadowView view;

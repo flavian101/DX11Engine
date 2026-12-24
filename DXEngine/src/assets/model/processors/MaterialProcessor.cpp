@@ -7,6 +7,7 @@
 #include "RHI/GraphicsDevice.h"
 #include "renderer/Renderer.h"
 #include "MaterialMapPlan.h"
+#include "assets/model/GltfNotes.h"
 #include <assimp/GltfMaterial.h>      // AI_MATKEY_GLTF_ALPHAMODE
 #include <algorithm>
 #include <filesystem>
@@ -27,7 +28,8 @@ namespace DXEngine
 		const aiMaterial* aiMaterial,
 		const std::string& directory,
 		const ModelLoadOptions& options,
-		std::vector<std::string>* warnings)
+		std::vector<std::string>* warnings,
+		const GltfMaterialNotes* notes)
 	{
 		if (!aiMaterial)
 		{
@@ -55,6 +57,7 @@ namespace DXEngine
 
 		// Configure Material based on loaded textures
 		ConfigureMaterialFromTextures(material);
+		LoadLayers(*material, aiMaterial, options, notes, warnings);
 		m_MaterialsProcessed++;
 
 #ifdef DX_DEBUG
@@ -135,6 +138,17 @@ namespace DXEngine
 		fileFactors.metallic  = aiMat->Get(AI_MATKEY_METALLIC_FACTOR, metallic) == AI_SUCCESS;
 		fileFactors.roughness = aiMat->Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness) == AI_SUCCESS;
 
+		// Written the other way (specular / glossiness)? assimp then reports metallic and roughness all the same: what a file that says nothing
+		// means by it, solid metal.
+		float glossiness = 0.0f, specularLevel = 1.0f;
+		if (aiMat->Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) == AI_SUCCESS)
+		{
+			const float mirrored[3] = { specular.r, specular.g, specular.b };
+			const MetalRough m = FromSpecularGlossiness(mirrored, glossiness, aiMat->GetTextureCount(aiTextureType_SPECULAR) > 0);
+			metallic = m.metallic; roughness = m.roughness; specularLevel = m.specularLevel;
+			if (metallic > 0.0f) diffuse = specular;                      // a metal's colour is what it mirrors
+		}
+
 		// Set material properties
 		// The opacity goes into `alpha` ONLY. It used to go into the diffuse colour's alpha as well, and the shaders multiplied
 		// both: a 50% transparent model came out 25% opaque.
@@ -147,7 +161,10 @@ namespace DXEngine
 		mat->SetRoughness(roughness);
 		// an imported emissive colour is what the artist authored (glTF: strength 1 unless an extension says more); the
 		// engine's default of 3 is for materials made in the editor
-		mat->SetEmissiveIntensity(1.0f);
+		float strength = 1.0f;
+		if (aiMat->Get(AI_MATKEY_EMISSIVE_INTENSITY, strength) != AI_SUCCESS || !(strength > 0.0f)) strength = 1.0f;
+		mat->SetEmissiveIntensity(strength);
+		mat->SetSpecularLevel(specularLevel);
 		return fileFactors;
 	}
 
@@ -223,6 +240,47 @@ namespace DXEngine
 		if (plan.roughnessFactorToOne && mat->GetTexture(TextureSlot::Roughness)) mat->SetRoughness(1.0f);
 		if (mat->GetTexture(TextureSlot::Emissive) && mat->GetProperties().emissiveColor.x + mat->GetProperties().emissiveColor.y + mat->GetProperties().emissiveColor.z <= 0.0f)
 			mat->SetEmissiveColor({ 1.0f, 1.0f, 1.0f, 1.0f });                // an emissive map on a black emissive colour would show nothing
+	}
+
+	void MaterialProcessor::LoadLayers(Material& mat, const aiMaterial* aiMat, const ModelLoadOptions& options, const GltfMaterialNotes* notes, std::vector<std::string>* warnings)
+	{
+		const MaterialProperties& p = mat.GetProperties();
+		aiString mode;
+		if (aiMat->Get(AI_MATKEY_GLTF_ALPHAMODE, mode) == AI_SUCCESS)         // glTF: other formats use the same keys for other things
+		{
+			float factor = 1.0f, ior = 1.5f, ignored = 0.0f;
+			if (aiMat->Get(AI_MATKEY_GLOSSINESS_FACTOR, ignored) != AI_SUCCESS)
+			{
+				aiMat->Get(AI_MATKEY_SPECULAR_FACTOR, factor);
+				aiMat->Get(AI_MATKEY_REFRACTI, ior);
+				if (notes && notes->noReflection) factor = 0.0f;
+				mat.SetSpecularLevel(SpecularLevelOf(ior, factor));
+			}
+
+			float coat = 0.0f, coatRoughness = 0.0f;                            // (glTF's own default: a mirror)
+			aiMat->Get(AI_MATKEY_CLEARCOAT_FACTOR, coat);
+			aiMat->Get(AI_MATKEY_CLEARCOAT_ROUGHNESS_FACTOR, coatRoughness);
+			if (coat > 0.0f) mat.SetClearCoat(coat, coatRoughness);
+
+			float strength = 1.0f;
+			if (mat.GetTexture(TextureSlot::AmbientOcclusion) && aiMat->Get(AI_MATKEY_GLTF_TEXTURE_STRENGTH(aiTextureType_LIGHTMAP, 0), strength) == AI_SUCCESS)
+				mat.SetOcculsionStrength(strength);
+			if (mat.GetTexture(TextureSlot::Normal) && aiMat->Get(AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0), strength) == AI_SUCCESS)
+				mat.SetNormalScale(strength);
+			if (notes && (options.makeLeftHanded || options.flipUVs))                                        // (the file's own way up: its numbers fit)
+			{
+				mat.SetTextureScale({ notes->tile[0], notes->tile[1] });
+				mat.SetTextureOffset({ notes->offset[0], notes->offset[1] });
+			}
+		}
+
+		const RenderState& state = mat.GetRenderState();
+		const bool cutout = state.alphaTest, twoSided = state.cull == RHI::CullMode::None;
+		const bool roughnessMap = mat.GetTexture(TextureSlot::Roughness) || mat.GetTexture(TextureSlot::Specular);
+		mat.SetRoughness(ImportedRoughness(p.roughness, roughnessMap, cutout));
+		mat.SetLightThrough(ImportedLightThrough(cutout, twoSided, p.metallic), { 1.0f, 1.0f, 1.0f });
+		if (warnings && cutout && p.metallic >= 0.5f && !mat.GetTexture(TextureSlot::Metallic) && !mat.GetTexture(TextureSlot::Specular))
+			warnings->push_back(mat.GetName() + ": cut-out, and the file says it is metal. If these are leaves, set Metallic to 0: they are dark otherwise");
 	}
 
 	bool MaterialProcessor::LoadTextureFile(

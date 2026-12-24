@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ModelLoader.h"
+#include "GltfNotes.h"
 #include "ModelAsset.h"
 #include "ModelCache.h"
 #include "RHI/GraphicsDevice.h"
@@ -81,6 +82,7 @@ namespace DXEngine
         const aiScene*                                              scene = nullptr;
         std::string                                                 directory;
         const ModelLoadOptions&                                     options;
+        std::vector<GltfMaterialNotes>                              notes;           // what the file says of its materials and assimp does not
         std::shared_ptr<ModelAsset>                                 asset = std::make_shared<ModelAsset>();
         std::shared_ptr<Skeleton>                                   skeleton;
         std::unordered_map<unsigned int, std::shared_ptr<Material>> materialOf;      // assimp material -> ours (made once)
@@ -176,6 +178,7 @@ namespace DXEngine
         ImportContext ctx(options);
         ctx.scene = scene;
         ctx.directory = std::filesystem::path(filePath).parent_path().string();
+        if (options.loadMaterials) ctx.notes = ReadGltfNotes(filePath);
 
         m_TextureLoader->SetCurrentScene(scene);           // embedded textures ("*0") belong to THIS scene, only while it is read
 
@@ -468,7 +471,8 @@ namespace DXEngine
 
         ModelAsset& asset = *ctx.asset;
         std::shared_ptr<Material> material =
-            m_MaterialProcessor->ProcessMaterial(ctx.scene->mMaterials[materialIndex], ctx.directory, ctx.options, &asset.warnings);
+            m_MaterialProcessor->ProcessMaterial(ctx.scene->mMaterials[materialIndex], ctx.directory, ctx.options, &asset.warnings,
+                                                 FindGltfNotes(ctx.notes, materialIndex, ctx.scene->mMaterials[materialIndex]->GetName().C_Str()));
         if (material) asset.materials.push_back(material);
         else          asset.warnings.push_back("Material " + std::to_string(materialIndex) + " could not be imported: its meshes use a default material");
         ctx.materialOf[materialIndex] = material;

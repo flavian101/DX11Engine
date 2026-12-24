@@ -14,6 +14,8 @@ namespace DXEngine
 	class Material;
 	class TextureLoader;
 
+	struct GltfMaterialNotes;
+
 	class MaterialProcessor
 	{
 	public:
@@ -24,7 +26,8 @@ namespace DXEngine
 			const aiMaterial* aiMaterial,
 			const std::string& directory,
 			const ModelLoadOptions& options,
-			std::vector<std::string>* warnings = nullptr);
+			std::vector<std::string>* warnings = nullptr,
+			const GltfMaterialNotes* notes = nullptr);              // what the file says that assimp left out (GltfNotes.h)
 
 		// WHAT the pixels compute and HOW the surface is drawn are decided separately (see MaterialTypes.h): an imported
 		// material with opacity < 1 is a Lit material with a blended RenderState, not a different kind of material.
@@ -59,6 +62,10 @@ namespace DXEngine
 			const std::string& directory, aiTextureType type, TextureSlot slot);
 
 		void ConfigureMaterialFromTextures(std::shared_ptr<Material> mat);
+
+		// The rest of what the file says about the surface (reflectance, clear coat, strengths, tiling), and what leaves need. Last: it asks
+		// how the material is drawn and which maps it got.
+		void LoadLayers(Material& mat, const aiMaterial* aiMat, const ModelLoadOptions& options, const GltfMaterialNotes* notes, std::vector<std::string>* warnings);
 
 		std::string GetTextureFilename(const aiMaterial* material, aiTextureType type,
 			const std::string& directory);

@@ -153,18 +153,30 @@ namespace DXEngine::EnvBake
     // ------------------------------------------------------------------ how the shader combines it all (CPU copy, tested)
     // For ONE surface lit by an environment of radiance L (the diffuse SH and the prefiltered reflection both equal L, as under
     // a uniform sky):  light out = L * (albedo * diffuseWeight + specularWeight)  ... times the occlusion terms.
-    //   E          = F0 * A + B           what a single bounce of a GGX surface reflects (A and B from the BRDF table)
+    //   E          = F0 * A + F90 * B     what a single bounce of a GGX surface reflects (A and B from the BRDF table; F90 = GrazingReflectance)
     //   diffuse    = 1 - E                what the surface did not reflect goes into diffuse
     //   specular   = E * comp             comp = 1 + F0 * (1 / (A + B) - 1) gives back the energy a rough surface loses to
     //                                     multiple scattering between microfacets (Fdez-Aguera 2019), tinted by F0
     // For a white metal (F0 = 1, albedo 0) specularWeight is exactly 1: a rough metal under a white sky is white, not dark.
     // renderer assets/shaders/ibl.hlsli (ShadeEnvironment) and common.hlsli (EvaluateDirectLight) compute the same numbers.
+    // What a surface reflects at the flattest glance: everything, unless its F0 is below any real material's 2 % (an artist's "no reflection").
+    inline float GrazingReflectance(const Vec3& f0) { return std::min(std::max((f0.x + f0.y + f0.z) * 16.667f, 0.0f), 1.0f); }
+
+    // Height-correlated Smith (Heitz 2014) divided by 4 N.L N.V: brdf.hlsli has the same.
+    inline float VisibilitySmith(float nDotV, float nDotL, float alpha)
+    {
+        const float a2 = alpha * alpha;
+        const float v = nDotL * std::sqrt(nDotV * nDotV * (1.0f - a2) + a2), l = nDotV * std::sqrt(nDotL * nDotL * (1.0f - a2) + a2);
+        return 0.5f / std::max(v + l, 1e-5f);
+    }
+
     struct AmbientWeights { Vec3 diffuse; Vec3 specular; Vec3 energyCompensation; };
     inline AmbientWeights ComputeAmbientWeights(const Vec3& f0, float a, float b)
     {
         const float ess = std::max(a + b, 1e-3f);
         AmbientWeights w;
-        const Vec3 e(f0.x * a + b, f0.y * a + b, f0.z * a + b);
+        const float rim = GrazingReflectance(f0) * b;
+        const Vec3 e(f0.x * a + rim, f0.y * a + rim, f0.z * a + rim);
         w.energyCompensation = Vec3(1.0f + f0.x * (1.0f / ess - 1.0f), 1.0f + f0.y * (1.0f / ess - 1.0f), 1.0f + f0.z * (1.0f / ess - 1.0f));
         w.diffuse  = Vec3(1.0f - e.x, 1.0f - e.y, 1.0f - e.z);
         w.specular = Vec3(e.x * w.energyCompensation.x, e.y * w.energyCompensation.y, e.z * w.energyCompensation.z);

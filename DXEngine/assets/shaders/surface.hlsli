@@ -39,7 +39,21 @@ struct Surface
     float  roughness;      // MIN_ROUGHNESS..1
     float  occlusion;      // 0..1, the strength already applied
     float2 uv;             // the texture coordinate AFTER parallax (for any further sampling)
+    // layers (common.hlsli, MaterialBufferData): the material's numbers, no maps
+    float  specular;       // what a non-metal reflects, 1 = 4 %
+    float  coat;           // clear coat 0..1
+    float  coatRoughness;
+    float3 through;        // the light that comes out on the other side, as a share of the base colour, tinted
 };
+
+// The numbers no map changes, from the material buffer.
+void MaterialLayers(inout Surface s)
+{
+    s.specular      = specularLevel;
+    s.coat          = saturate(clearCoat);
+    s.coatRoughness = clamp(clearCoatRoughness, MIN_ROUGHNESS, 1.0);
+    s.through       = saturate(lightThrough) * saturate(throughColor.rgb);
+}
 
 // The back of a two-sided surface (a leaf card, cloth) is lit as a surface that faces the viewer: its normal is turned round, and the tangent
 // frame's hand with it, so a normal map keeps its bumps. Left as it was, the normal points away from the viewer, the Fresnel term takes that
@@ -139,6 +153,7 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
     s.roughness = clamp(roughnessValue, MIN_ROUGHNESS, 1.0);       // a perfectly smooth surface breaks the specular lobe
     s.occlusion = lerp(1.0, saturate(ao), occlusionStrength);
     s.emissive  = emissiveValue;
+    MaterialLayers(s);
     return s;
 }
 
@@ -154,10 +169,18 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
     s.roughness = SpecularAntiAliasing(s.roughness, N);       // a bumpy normal far away shades as its average, without sparkle
 
     // dielectrics reflect ~4% at normal incidence, metals reflect their colour; metals have no diffuse (energy conservation)
-    const float3 F0     = lerp(float3(0.04, 0.04, 0.04), s.baseColor, s.metallic);
-    const float3 albedo = s.baseColor * (1.0 - s.metallic);
+    const float3 F0   = lerp((0.04 * s.specular).xxx, s.baseColor, s.metallic);
+    const float3 body = s.baseColor * (1.0 - s.metallic);
+    // What a thin surface lets through comes on top: its colour (a photo, a measurement) is what it sends BACK. The two together are never
+    // more than all of the light.
+    const float3 through = min(body * s.through, 1.0 - saturate(body));
+    const float3 albedo  = body;
 
-    const float NdotV = max(dot(N, V), 0.001);
+    LitSurface lit = MakeLitSurface(N, V, albedo, s.roughness, F0, input.position);
+    lit.through = through;
+    lit.coat = s.coat;
+    lit.coatRoughness = s.coatRoughness;
+    const float NdotV = lit.NdotV;
 
     // ---------------- the environment (ibl.hlsli): the scene's sky, or a flat ambient colour ----------------
     // Energy accounting (EnvBake::ShadeEnvironment is the tested CPU copy): diffuse gets what the surface did NOT reflect, specular gets
@@ -167,20 +190,39 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
 #else
     const float3 Ng = N;
 #endif
-    const float3 R = reflect(-V, N);
+    lit.geometric = Ng;
+    const float3 R = DominantDirection(N, reflect(-V, N), s.roughness);
 
     const EnvironmentLight sky = EvaluateEnvironmentLight(N, R, s.roughness);
     const float2 envAB = EnvBrdf(NdotV, s.roughness);
     const float mirrored = SpecularOcclusion(NdotV, s.occlusion, s.roughness), horizon = HorizonOcclusion(R, Ng);
     float3 color = ShadeEnvironment(sky, albedo, F0, envAB, s.occlusion, mirrored, horizon);
     const float dims = saturate(2.0 * (1.0 - SpecularOcclusion(NdotV, 0.5, s.roughness)));       // half hidden: how much of the half it loses
-    ambient = ThroughFog(ShadeEnvironment(sky, albedo, F0, envAB, s.occlusion, mirrored * dims, horizon), -input.viewDir);
+    float3 hidden = ShadeEnvironment(sky, albedo, F0, envAB, s.occlusion, mirrored * dims, horizon);
+
+    [branch]
+    if (any(through > 0.0))                             // the sky on the other side
+    {
+        const float3 behind = EvaluateEnvironmentLight(-N, -N, 1.0).diffuse * through * s.occlusion;
+        color += behind;
+        hidden += behind;
+    }
+    [branch]
+    if (s.coat > 0.0)                                   // the varnish mirrors the sky once more, and lets the rest through
+    {
+        const float NcV = max(dot(Ng, V), 0.001);
+        const float share = ReflectedShare(float3(0.04, 0.04, 0.04), EnvBrdf(NcV, s.coatRoughness)).x * s.coat;
+        const float3 Rc = DominantDirection(Ng, reflect(-V, Ng), s.coatRoughness);
+        color = color * (1.0 - share) + EvaluateEnvironmentLight(Ng, Rc, s.coatRoughness).specular * (share * SpecularOcclusion(NcV, s.occlusion, s.coatRoughness));
+        hidden *= 1.0 - share;
+    }
+    ambient = ThroughFog(hidden, -input.viewDir);
 
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
-        color += CalculateDirectionalLight(directionalLights[i], N, V, albedo, s.metallic, s.roughness, F0, input.worldPos);
+        color += CalculateDirectionalLight(directionalLights[i], lit, input.worldPos.xyz);
 
-    color += ShadeLocalLights(input.position, input.worldPos.xyz, N, V, albedo, s.metallic, s.roughness, F0);
+    color += ShadeLocalLights(input.position, input.worldPos.xyz, lit);
 
     color += s.emissive;
 

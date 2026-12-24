@@ -84,6 +84,10 @@ namespace DXEngine {
 		void SetHeightScale(float scale);
 		void SetOcculsionStrength(float strength);
 		void SetEmissiveIntensity(float intensity);
+		// The layers of a lit surface (MaterialProperties): each is kept in its range.
+		void SetSpecularLevel(float level);                               // 0..4, 1 = the usual 4 %
+		void SetClearCoat(float amount, float roughness);
+		void SetLightThrough(float share, const DirectX::XMFLOAT3& tint);
 		// Terrain shading model: metres of ground per repeat of texture layers 0..3 (a) and 4..7 (b). Each is kept at 0.1 m or more (a texture
 		// can not repeat infinitely often) and finite.
 		void SetTerrainTiling(const DirectX::XMFLOAT4& a, const DirectX::XMFLOAT4& b);
