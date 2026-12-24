@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// ColliderHandles: a box, sphere or capsule, a Collider's or a Trigger's, shaped by hand in the viewport ("Edit shape" in its Inspector). A dot on every face:
+// ColliderHandles: a box, sphere or capsule, a Collider's, a Trigger's or a Reflection probe's, shaped by hand in the viewport ("Edit shape" in its Inspector). A dot on every face:
 // drag it and the face goes along, the opposite one stays (Alt: both go). A sphere and the sides of a capsule change their radius round the
 // middle. While it is on it stands in for the gizmo; Esc, another selection or the button ends it.
 // ============================================================================
@@ -19,7 +19,7 @@ namespace DXEngine
     class ColliderHandles
     {
     public:
-        enum class Of { Collider, Trigger };                  // whose shape
+        enum class Of { Collider, Trigger, Probe };           // whose shape
         static bool CanShape(Entity e, Of of = Of::Collider); // it has a box, a sphere or a capsule
         bool IsOn(const EditorContext& ctx) const;            // for what is selected now
         bool IsOn(const EditorContext& ctx, Of of) const { return m_Of == of && IsOn(ctx); }

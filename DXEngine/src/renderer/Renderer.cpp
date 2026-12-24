@@ -30,6 +30,7 @@
 #include "Systems/InstanceSystem.h"
 #include "Systems/LightSystem.h"
 #include "Systems/ParticleExtraction.h"
+#include "Systems/ReflectionProbeSystem.h"
 #include "Systems/SceneExtraction.h"
 #include "Systems/ShadowSystem.h"
 
@@ -79,6 +80,8 @@ namespace DXEngine
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         InstanceSystem  instances;                       // AFTER extraction + shadows: it uploads their matrices
         LightSystem     lights;
+        ReflectionProbeSystem probes;                    // what the places of the scene reflect; BEFORE ibl, which tells the shaders how many
+        std::unique_ptr<RenderView> probeView;           // their pictures are drawn through it; made for the first probe
         EnvironmentSystem ibl;                           // the scene's image based lighting (BRDF table + the EnvironmentMap)
         RenderEnvironment environment;                   // ambient / tone mapping / IBL strength
 
@@ -148,7 +151,7 @@ namespace DXEngine
         s.shaders   = std::make_shared<ShaderCache>(s.device);
         s.materials = std::make_shared<MaterialSystem>(s.device, s.shaders);
         if (!s.resources->Initialize() || !s.shaders->Initialize() || !s.materials->Initialize() ||
-            !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.lights.Initialize(s) || !g.ibl.Initialize(s))
+            !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.lights.Initialize(s) || !g.probes.Initialize(s) || !g.ibl.Initialize(s))
         {
             Say("ERROR: Renderer::Init - service initialisation failed\n");
             m_Impl.reset();
@@ -201,6 +204,8 @@ namespace DXEngine
             view->ReleaseTargets();
 
         g.graph.Shutdown();
+        g.probeView.reset();
+        g.probes.Shutdown();
         g.ibl.Shutdown();                  // the environment's textures are GPU objects
         g.services.profiler.reset();
         g.services.resources->Clear();
@@ -298,6 +303,15 @@ namespace DXEngine
         f.camera = camera;
         f.cmd    = g.cmd.get();
         f.environment = g.environment;
+        if (view.IsForLight())
+        {
+            f.environment.bloom.enabled = false;
+            f.environment.ambientOcclusion.enabled = false;
+            f.environment.autoExposure.enabled = false;
+            f.ibl.highlightWidth = 0.5f;
+            f.environment.skyIntensity = f.environment.iblIntensity;      // the sky as it lights things: a reflection of it is then as bright as without a probe
+            if (f.environment.lightCulling == LightCullingMode::ClusterHeatmap) f.environment.lightCulling = LightCullingMode::Clustered;
+        }
         f.scene.world = scene;
         std::copy(view.GetClearColor(), view.GetClearColor() + 4, f.clearColor);
         f.highlights = &view.GetHighlights();
@@ -403,12 +417,14 @@ namespace DXEngine
             g.extraction.SetHighlights(nullptr);
             g.extraction.SetMotion(nullptr);
             g.extraction.SetHighlightedThings(nullptr);
+            if (!view.IsForLight())                              // (a flame is somewhere else in a moment; the lamp in it is in the pictures)
             { DX_CPU_SCOPE("Particle extraction"); g.particleExtraction.Extract(*f.scene.world, ec, f.particles, f.stats, f.hidden); }   // emitters -> one array of particle quads
             { DX_CPU_SCOPE("Shadow planning"); g.shadows.Update(f, g.extraction, ec); }                          // which lights cast, where their tiles are, which casters
             g.extraction.SetHidden(nullptr);
         }
         { DX_CPU_SCOPE("Instance upload"); g.instances.Upload(f); }                                              // world matrices of every draw -> instance buffers
         { DX_CPU_SCOPE("Lights and clusters"); g.lights.Upload(f); }                                                 // scene lights + environment -> lightBuffer
+        g.probes.Upload(f);                                                 // the Reflection probes in view -> f.ibl
         g.ibl.Upload(f);                                                    // the environment map + BRDF table -> f.ibl
 
         // ---- GPU passes: read the blackboard
@@ -457,6 +473,65 @@ namespace DXEngine
         g.pendingCamera.reset();
         g.inScene = false;
         Render(*m_Main, scene, camera);
+        if (scene) UpdateReflectionProbes(*scene, camera, false, nullptr);
+    }
+
+    // ------------------------------------------------------------------ Reflection probes
+    void Renderer::UpdateReflectionProbes(Scene& scene, const std::shared_ptr<Camera>& eye, bool now, bool* complete)
+    {
+        Impl& g = *m_Impl;
+        if (g.wireframe || !g.extraction.GetConfig().lodColours.empty()) return;      // views for looking at the scene's making: not what it looks like
+        DX_CPU_SCOPE("Reflection probes");
+        ReflectionProbeSystem::Frame frame;
+        frame.scene = &scene;
+        frame.eye = eye.get();
+        frame.time = g.time;
+        frame.sky = g.ibl.GetMap().get();
+        frame.cmd = g.cmd.get();
+        frame.draw = [&](const std::shared_ptr<Camera>& camera, const std::vector<uint32_t>& hidden) -> RHI::ITexture*
+        {
+            if (!g.probeView)
+            {
+                g.probeView = CreateView("Reflection probes");
+                g.probeView->SetSize(ReflectionProbeSystem::kPictureSize, ReflectionProbeSystem::kPictureSize);
+                g.probeView->SetForLight(true);
+                g.probeView->SetAntiAliasing(AntiAliasing::Off);
+            }
+            // Where nothing is drawn: a scene without a sky dome still has the light of its sky, or of the flat ambient colour.
+            DirectX::XMFLOAT3 around = g.environment.ambientColor;
+            float strength = g.environment.ambientIntensity;
+            if (const std::shared_ptr<EnvironmentMap>& map = g.ibl.GetMap())
+            {
+                const DirectX::XMFLOAT4& mean = map->GetConstants().sh[0];
+                around = { mean.x, mean.y, mean.z };
+                strength = g.environment.iblIntensity;
+            }
+            g.probeView->SetClearColor(around.x * strength, around.y * strength, around.z * strength);
+            g.probeView->SetHidden(hidden);
+            Render(*g.probeView, &scene, camera);
+            return g.probeView->GetHdrTexture();
+        };
+        if (!now) g.probes.Update(frame);
+        else
+        {
+            const bool done = g.probes.CaptureNow(frame);
+            if (complete) *complete = done;
+        }
+    }
+
+    void Renderer::RequestReflectionProbes() { if (m_Impl) m_Impl->probes.Request(); }
+    uint32_t Renderer::PendingReflectionProbes() const { return m_Impl ? m_Impl->probes.Pending() : 0; }
+
+    bool Renderer::CaptureReflectionProbes(Scene& scene)
+    {
+        bool complete = false;
+        if (m_Impl) UpdateReflectionProbes(scene, nullptr, true, &complete);
+        return complete;
+    }
+
+    ReflectionProbeState Renderer::GetReflectionProbeState(Uuid probe) const
+    {
+        return m_Impl ? m_Impl->probes.StateOf(probe) : ReflectionProbeState::Unknown;
     }
 
     void Renderer::SetClearColor(float r, float gr, float b, float a) { m_Main->SetClearColor(r, gr, b, a); }

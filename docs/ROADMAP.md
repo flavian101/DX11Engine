@@ -68,9 +68,9 @@ submitted completely, so they share everything that is not a target (device, cac
 | b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
-| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`), `ExposureData` (`ExposureConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `ExposurePass`, `MotionPass` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `ProbeFilterData` (`ProbeFilterConstants`), `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`), `ExposureData` (`ExposureConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `ExposurePass`, `MotionPass`, `ReflectionProbeSystem` |
 | b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
-| b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment) (`EnvironmentConstants`) | `EnvironmentSystem` |
+| b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment); how many Reflection probes this view has and their mip count (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
 | b12 | the bones of the picture before (motion vectors of skinned meshes only) | `MeshDrawer` |
 | t0..t31, t96.. | material textures: one row per slot in `MaterialSlots.cpp` (slots from 32 on are at t96 and up: `MaterialSlots::Register`); declarations are generated and prepended to every shader | `MeshDrawer` |
@@ -88,6 +88,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
 | t59 | automatic exposure: one texel, x = the stops it adds, y = the light it measured (`exposure.hlsli`; unbound = 0) | `ExposurePass`, `TemporalPass`, `BloomPass`, `TonemapPass` |
 | t60 | glass and water: a copy of the HDR picture as it was before them, with smaller levels when something rough reads it (`behind.hlsli`) | `ForwardPass` |
+| t61 / t62 / t63 | Reflection probes: `StructuredBuffer<ReflectionProbe>` in the order they count / their pictures (`TextureCubeArray`, RGBA16F, mip m = roughness m / 6; layer 0 is where the bounces are kept) / the light from all around (a row of 9 SH9 texels a layer). Unbound when the view has none | `ReflectionProbeSystem` (bound by `MeshDrawer`) |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
 
 Engine-wide resources live at t32..t95; t0..t31 and t96 and up belong to material textures. `ClusterConstants` and `LightGPU` are
@@ -484,7 +485,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
    flattens metals). Without a sky it is still the whole environment.
    **Rebuilt, see `docs/LIGHTING.md`:** the BRDF is `brdf.hlsli`, the environment is `ibl.hlsli` (controls applied in one place), the
    reflection multiplier is 0..1 and only dims, the procedural sky is calibrated to a quarter of a sun of intensity pi, and the panel
-   prints the sky's light so any HDR can be balanced by number. Reflection probes are the open item (occlusion of the sky light: `AmbientOcclusionPass`).
+   prints the sky's light so any HDR can be balanced by number. (Reflection probes: `docs/LIGHTING.md`; occlusion of the sky light: `AmbientOcclusionPass`).
    **Sky from six pictures:** `Sky::Cube` bakes the faces of a skybox (the Content Browser's "Set as sky" now does this, the Renderer
    panel has "Light from sky dome images") with `EnvBake::CubeFromFaces`, so the light is the picture that is drawn. An 8-bit
    source has nothing above 1.0, so `EnvBake::ExpandHighlights` raises the texels near white (`ldrHighlightBoost`, default 4; not
@@ -1384,4 +1385,4 @@ cameras, J hierarchy and Inspector. One commit per phase.
 
 Deferred / GBuffer rendering, motion blur and depth of field, a command queue and multi-threaded recording, buffer
 pooling, cone-shaped light culling for spot lights, shadows from transparent
-materials, sorting the see-through layers inside one mesh, reflection probes, streaming of the sky and moon textures.
+materials, sorting the see-through layers inside one mesh, streaming of the sky and moon textures.

@@ -511,7 +511,9 @@ cbuffer EnvironmentData : register(b8)
 {
     float4 envSH[9];           // xyz: SH coefficients with the basis constants and the cosine lobe folded in (see EvalEnvDiffuse)
     float  envMipCount;        // mips of envSpecular (mip m = perceptual roughness m / (envMipCount - 1)); 0 = no environment
-    float3 envPadding;
+    float  probeCount;         // Reflection probes in view (ibl.hlsli); 0 = none
+    float  probeMipCount;      // mips of probeCubes, as envMipCount
+    float  highlightWidth;     // added to every light's sourceWidth: above 0 only in a Reflection probe's own pictures
     float4 fogColor;           // rgb = the fog's own colour, w = density per metre at its base height (0 = no fog)
     float4 fogShape;           // x = height falloff per metre, y = base height (world y), z = start distance, w = sun glow
     float4 fogSky;             // x = 1: the colour comes from the sky's horizon, y = the sky's intensity
@@ -1148,6 +1150,9 @@ float3 EvaluateDirectLight(LitSurface s, float3 L, float3 radiance, float source
     const float3 H = normalize(s.view + L);
     const float NdotH = saturate(dot(s.normal, H)), LdotH = saturate(dot(L, H));
     const float alpha = s.roughness * s.roughness;
+    // A glint is where it is for one eye only: a Reflection probe's pictures have its light, spread out, and not the glint itself, which
+    // would shine from there on everything around as if it were a lamp.
+    sourceWidth += highlightWidth;
 
     const float3 F = FresnelSchlick(LdotH, s.F0);
     // the same energy compensation as the ambient reflection: ONE BRDF for every light and for the environment

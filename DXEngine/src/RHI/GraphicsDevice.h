@@ -229,6 +229,9 @@ namespace DXEngine::RHI
 		//render Targets
 		virtual void SetRenderTarget(ITexture* colorTarget, ITexture* depthTarget = nullptr) = 0;
 		virtual void SetRenderTargets(ITexture** colorTargets, uint32_t count, ITexture* depthTarget = nullptr) = 0;
+		// One mip level of one picture of a texture that has several (a render target): 'arraySlice' counts the faces of a cube, six for each
+		// cube of an array of them (+X -X +Y -Y +Z -Z). The viewport is the caller's to set, to that mip level's size.
+		virtual void SetRenderTargetSlice(ITexture* colorTarget, uint32_t mipLevel, uint32_t arraySlice) = 0;
 		virtual void ClearRenderTarget(ITexture* target, float r, float g, float b, float a) = 0;
 		virtual void ClearDepthStencil(ITexture* target, float depth, uint8_t stencil = 0) = 0;
 
@@ -248,6 +251,8 @@ namespace DXEngine::RHI
 		virtual void CopyBuffer(IBuffer* src, IBuffer* dst, uint32_t srcOffset, uint32_t dstOffset, uint32_t size) = 0;
 		// The two have the same size and format. When only one has mip levels, its largest is copied (ITexture::GenerateMips makes the others).
 		virtual void CopyTexture(ITexture* src, ITexture* dst) = 0;
+		// One mip level of one picture into another texture's, of the same size there and the same format. Slices as in SetRenderTargetSlice.
+		virtual void CopyTextureSlice(ITexture* src, uint32_t srcMip, uint32_t srcSlice, ITexture* dst, uint32_t dstMip, uint32_t dstSlice) = 0;
 		virtual void CopyBufferToTexture(IBuffer* src, ITexture* dst, uint32_t mipLevel = 0, uint32_t arraySlice = 0) = 0;
 
 		//Compute shader dispatch

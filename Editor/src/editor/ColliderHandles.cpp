@@ -6,6 +6,7 @@
 #include "modes/EditorMode.h"
 #include "modes/EditorModes.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/EditorFlags.h"
 
 #include "imgui.h"
@@ -52,6 +53,12 @@ namespace DXEngine
                 const TriggerComponent* t = e.TryGet<TriggerComponent>();
                 if (t) shape = t->AsCollider();
                 return t != nullptr;
+            }
+            if (of == ColliderHandles::Of::Probe)
+            {
+                const ReflectionProbeComponent* p = e.TryGet<ReflectionProbeComponent>();
+                if (p) shape = p->AsCollider();
+                return p != nullptr;
             }
             const ColliderComponent* c = e.TryGet<ColliderComponent>();
             if (c) shape = *c;
@@ -145,8 +152,9 @@ namespace DXEngine
             if (!(next == collider))
             {
                 collider = next;
-                if (m_Of == Of::Trigger) m_Entity.Get<TriggerComponent>().TakeShape(next);
-                else                     m_Entity.Get<ColliderComponent>() = next;
+                if (m_Of == Of::Trigger)    m_Entity.Get<TriggerComponent>().TakeShape(next);
+                else if (m_Of == Of::Probe) m_Entity.Get<ReflectionProbeComponent>().TakeShape(next);
+                else                        m_Entity.Get<ColliderComponent>() = next;
                 ctx.MarkEdited();                             // (the step is recorded when the drag ends)
             }
         }

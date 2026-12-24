@@ -21,7 +21,8 @@ namespace DXEngine
         Ruler,                                                // the measuring tool
         Lock, Unlock, Filter,                                 // the hierarchy: locked / not, filter by type
         Trigger,                                              // an area that notices who walks in
-        Prefab                                                // a copy of something kept in a file
+        Prefab,                                               // a copy of something kept in a file
+        Probe                                                 // a place's own reflections
     };
 
     namespace EditorIcons

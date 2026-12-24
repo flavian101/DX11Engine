@@ -99,6 +99,8 @@ namespace DXEngine
         if (IconItem(Icon::Spot,  pal.kindLight, "Spot light"))        place(SceneEditing::CreateLight(scene, LightType::Spot, parent));
         if (IconItem(Icon::Sun,   pal.kindLight, "Directional light")) place(SceneEditing::CreateLight(scene, LightType::Directional, parent));
 
+        if (IconItem(Icon::Probe, pal.kindProbe, "Reflection probe (a room's own reflections)")) place(SceneEditing::CreateReflectionProbe(scene, parent));
+
         ImGui::SeparatorText("Camera and gameplay");
         if (IconItem(Icon::Camera, pal.kindSky, "Camera"))
         {

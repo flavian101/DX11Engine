@@ -9,6 +9,7 @@
 #include "editor/LightShapes.h"
 #include "editor/ViewportIcons.h"
 #include "scene/Components.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
@@ -63,6 +64,9 @@ static void TestIcons()
     Entity behind = SceneFactory::CreatePointLight(scene, "Behind", { 0.0f, 0.0f, 20.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 5.0f);
     Entity farLamp = SceneFactory::CreatePointLight(scene, "Far", { 0.0f, 0.0f, -400.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 5.0f);
     Entity empty = scene.CreateEntity("Empty");
+    Entity probe = scene.CreateEntity("Probe");
+    probe.Get<TransformComponent>().position = { 2.0f, 1.0f, 0.0f };
+    probe.Add<ReflectionProbeComponent>();
     TransformSystem::Update(scene);
 
     const View v;
@@ -76,6 +80,7 @@ static void TestIcons()
     CHECK(lampIcon && std::fabs(lampIcon->centre.x - 300.0f) < 1.0f && std::fabs(lampIcon->centre.y - 250.0f) < 1.0f);   // the middle of the picture
     CHECK(Find(icons, sun) && Find(icons, sun)->icon == Icon::Sun);
     CHECK(Find(icons, camera) && Find(icons, camera)->icon == Icon::Camera);
+    CHECK(Find(icons, probe) && Find(icons, probe)->icon == Icon::Probe);
     CHECK(!Find(icons, behind) && !Find(icons, farLamp) && !Find(icons, empty));
     // far to near: the near lamp is drawn last (on top)
     CHECK(!icons.empty() && icons.back().entity == nearLamp);
@@ -95,7 +100,7 @@ static void TestIcons()
     // a kind switched off
     settings.lights = false;
     icons = ViewportIcons::Collect(scene, v.view, v.projection, v.eye, 100.0f, 50.0f, 400.0f, 400.0f, settings, selection, orange);
-    CHECK(!Find(icons, lamp) && !Find(icons, sun) && Find(icons, camera));
+    CHECK(!Find(icons, lamp) && !Find(icons, sun) && !Find(icons, probe) && Find(icons, camera));
 }
 
 static void TestLightShapes()

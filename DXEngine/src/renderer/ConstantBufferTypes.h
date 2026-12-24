@@ -385,13 +385,37 @@ namespace DXEngine {
     {
         DirectX::XMFLOAT4 sh[9];       // diffuse lighting as spherical harmonics, folded for the shader (EnvBake::PackSH9ForShader); xyz used
         float prefilterMipCount;       // mips of envSpecular; 0 = NO scene environment: the shader uses the flat ambient colour
-        float padding[3];
+        float probeCount;              // elements of SRV_Probes this view uses; 0 = no Reflection probe
+        float probeMipCount;           // mips of SRV_ProbeCubes, as prefilterMipCount
+        float highlightWidth;          // GGX alpha added to every light's highlight; above 0 only in a Reflection probe's own pictures
         // the fog (SceneFog); all zero = none
         DirectX::XMFLOAT4 fogColor;    // rgb = its own colour, w = density per metre at the base height (0 = no fog)
         DirectX::XMFLOAT4 fogShape;    // x = height falloff, y = base height, z = start distance, w = sun glow
         DirectX::XMFLOAT4 fogSky;      // x = 1: the colour comes from the sky's horizon, y = the sky's intensity
     };
     static_assert(sizeof(EnvironmentConstants) == 9 * 16 + 16 + 3 * 16, "EnvironmentConstants must match the HLSL cbuffer");
+
+    // One element of SRV_Probes: a Reflection probe (ReflectionProbeSystem::Pack). MIRRORED by struct ReflectionProbe in ibl.hlsli.
+    struct ReflectionProbeGPU
+    {
+        DirectX::XMFLOAT4 axisX;       // xyz: the box's own x in the world, one metre long; w: half its size that way
+        DirectX::XMFLOAT4 axisY;
+        DirectX::XMFLOAT4 axisZ;
+        DirectX::XMFLOAT4 centre;      // xyz: the box's middle in the world; w: 1 / the metres outside of it where it fades out
+        DirectX::XMFLOAT4 takenFrom;   // xyz: where its pictures were taken, along the box's axes from its middle; w: 1 = they are the box's walls
+        DirectX::XMFLOAT4 what;        // x: its layer in SRV_ProbeCubes and row in SRV_ProbeLight (-1 = black), y: intensity, z: 1 = the light from all around too
+    };
+    static_assert(sizeof(ReflectionProbeGPU) == 96, "ReflectionProbeGPU must match the HLSL struct");
+
+    // Constant buffer b6 (CB_Post_Process) while ReflectionProbeSystem blurs. MIRRORED by cbuffer ProbeFilterData in probefilter.hlsli.
+    struct ProbeFilterConstants
+    {
+        float face;                    // the side of the cube that is drawn, 0..5: +X -X +Y -Y +Z -Z
+        float roughness;               // it is blurred for
+        float size;                    // of the picture drawn, texels
+        float sourceSize;              // of the largest mip of what is read
+    };
+    static_assert(sizeof(ProbeFilterConstants) == 16, "ProbeFilterConstants must match the HLSL cbuffer");
 
     // Constant buffer b7: how a pixel finds its light cluster. The cluster grid divides the view frustum into
     // gridX x gridY screen tiles and gridZ depth slices; slices grow exponentially with distance.
@@ -471,6 +495,9 @@ namespace DXEngine {
         SRV_AmbientLight    = 58,   // Texture2D<float4>          ambientLight         the part of the scene's light that came from all around (ForwardPass)
         SRV_Exposure        = 59,   // Texture2D<float2>          adaptedExposure      ExposurePass: one texel, the stops the automatic exposure adds (exposure.hlsli; unbound = none)
         SRV_SceneBehind     = 60,   // Texture2D<float4>          sceneBehind          ForwardPass: the picture so far, for glass and water (behind.hlsli)
+        SRV_Probes          = 61,   // StructuredBuffer<ReflectionProbe> reflectionProbes  the Reflection probes in view, in the order they count (ibl.hlsli)
+        SRV_ProbeCubes      = 62,   // TextureCubeArray           probeCubes           what they reflect: mip m = roughness m / (probeMipCount - 1)
+        SRV_ProbeLight      = 63,   // Texture2D<float4>          probeLight           the light from all around at each: a row of 9 SH coefficients, as envSH
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

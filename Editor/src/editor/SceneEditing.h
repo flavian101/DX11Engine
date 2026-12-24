@@ -88,6 +88,12 @@ namespace DXEngine
         // One round 'mover' and a metre and a half further on every side, beside it in the hierarchy (it must not move along).
         Entity CreateTriggerFor(Scene& scene, Entity mover);
 
+        // A Reflection probe (scene/ReflectionProbeComponent.h) with a box of 10 x 5 x 10 m round it.
+        Entity CreateReflectionProbe(Scene& scene, Entity parent = Entity());
+        // Its box takes the size of the room it stands in: every side goes to the wall most rays that way end on (a doorway or a cupboard is not
+        // most of a wall). What moves by itself is looked through. How many of the six sides found something; the others stay.
+        int FitReflectionProbe(Scene& scene, Entity probe);
+
         // A particle emitter: an entity with a ParticleEmitterComponent at the origin of its parent (the caller places it). The presets are
         // ready-made settings (ParticleDemoEffects.h); Empty is the default EmitterSettings, a small fountain of soft dots.
         enum class EmitterPreset { Empty, Campfire, Smoke };

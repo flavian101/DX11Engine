@@ -6,6 +6,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "physics/ShapeCache.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/Components.h"
 #include "scene/EditorFlags.h"
 #include "scene/foliage/FoliageModels.h"
@@ -179,6 +180,13 @@ namespace DXEngine
             if (!trigger || hidden.contains(static_cast<uint32_t>(e.Id())) || !ColliderShapes::PoseOf(e.Get<TransformComponent>().world, pose)) return;
             PutSized(lines, trigger->AsCollider(), pose, trigger->runtime.inside.empty() ? XMFLOAT4{ 1.0f, 0.86f, 0.25f, 0.95f } : XMFLOAT4{ 1.0f, 0.50f, 0.15f, 1.0f });
         };
+        const auto showProbe = [&](Entity e)                                     // only of what is selected: it is solid for nobody
+        {
+            const ReflectionProbeComponent* probe = e.IsValid() && e.Has<TransformComponent>() ? e.TryGet<ReflectionProbeComponent>() : nullptr;
+            ColliderShapes::Pose pose;
+            if (!probe || hidden.contains(static_cast<uint32_t>(e.Id())) || !ColliderShapes::PoseOf(e.Get<TransformComponent>().world, pose)) return;
+            PutSized(lines, probe->AsCollider(), pose, { 0.45f, 0.88f, 0.90f, 0.95f });
+        };
         const auto show = [&](Entity e)
         {
             if (hidden.contains(static_cast<uint32_t>(e.Id()))) return;
@@ -213,12 +221,14 @@ namespace DXEngine
             {
                 if (e.Has<TransformComponent>()) show(e);
                 showTrigger(e);
+                showProbe(e);
                 if (const MoverComponent* mover = e.TryGet<MoverComponent>(); mover && mover->trigger)
                     if (Entity trigger = scene.FindByUuid(mover->trigger); trigger.IsValid() && !selection.Is(trigger)) showTrigger(trigger);
                 scattered(e);
             }
             return lines;
         }
+        for (const Entity& e : selection.All()) showProbe(e);
         entt::registry& registry = scene.Registry();
         for (const entt::entity id : registry.view<ColliderComponent, TransformComponent>()) show(scene.Wrap(id));
         for (const entt::entity id : registry.view<CharacterControllerComponent, TransformComponent>(entt::exclude<ColliderComponent>)) show(scene.Wrap(id));

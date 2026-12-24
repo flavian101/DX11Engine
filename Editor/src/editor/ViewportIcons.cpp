@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ViewportIcons.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/EditorFlags.h"
 #include "EditorSelection.h"
 #include "EditorTheme.h"
@@ -56,6 +57,12 @@ namespace DXEngine::ViewportIcons
                 if (!settings.particles) continue;
                 icon.icon = Icon::Particles;
                 colour = pal.kindParticles;
+            }
+            else if (e.Has<ReflectionProbeComponent>() && !e.Has<MeshRendererComponent>())
+            {
+                if (!settings.lights) continue;
+                icon.icon = Icon::Probe;
+                colour = pal.kindProbe;
             }
             else if (e.Has<TriggerComponent>() && !e.Has<MeshRendererComponent>())
             {

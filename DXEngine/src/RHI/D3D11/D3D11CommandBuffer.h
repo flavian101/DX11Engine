@@ -92,6 +92,8 @@ namespace DXEngine::RHI
 		//Copy operations
 		virtual void CopyBuffer(IBuffer* src, IBuffer* dst, uint32_t srcOffset, uint32_t dstOffset, uint32_t size)override;
 		virtual void CopyTexture(ITexture* src, ITexture* dst) override;
+		virtual void CopyTextureSlice(ITexture* src, uint32_t srcMip, uint32_t srcSlice, ITexture* dst, uint32_t dstMip, uint32_t dstSlice) override;
+		virtual void SetRenderTargetSlice(ITexture* colorTarget, uint32_t mipLevel, uint32_t arraySlice) override;
 		virtual void CopyBufferToTexture(IBuffer* src, ITexture* dst, uint32_t mipLevel = 0, uint32_t arraySlice = 0)override;
 
 		//Compute shader dispatch

@@ -366,6 +366,11 @@ namespace DXEngine
                     }
                 l->AddCircleFilled(sp(0.0f, 0.0f), size * 0.12f, col);
                 break;
+            case Icon::Probe:        // a shiny ball: a window in it, and its shadow
+                l->AddCircle(sp(0.0f, -0.05f), size * 0.36f, col, 0, th);
+                l->AddRectFilled(sp(-0.20f, -0.25f), sp(-0.04f, -0.09f), col);
+                l->AddLine(sp(-0.22f, 0.44f), sp(0.22f, 0.44f), col, th);
+                break;
             case Icon::Filter:       // a funnel
                 l->AddLine(sp(-0.40f, -0.32f), sp(0.40f, -0.32f), col, th);
                 l->AddLine(sp(-0.40f, -0.32f), sp(-0.08f, 0.04f), col, th);

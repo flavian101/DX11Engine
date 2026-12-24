@@ -177,6 +177,7 @@ dx_add_test(renderer/shading_tests GPU)                 # highlights against the
 dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: the same picture in any light, over time, at a cut; off is off
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards
+dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the right wall at the right place, blurred and summed as the exact sums say; no sky in a closed room; when they are taken
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator

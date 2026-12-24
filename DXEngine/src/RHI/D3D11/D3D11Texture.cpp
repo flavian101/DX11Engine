@@ -363,10 +363,11 @@ namespace DXEngine::RHI
                 hr = m_Device->CreateRenderTargetView(m_Texture3D.Get(), &rtvDesc, m_RTV.GetAddressOf());
             }
             else {
-                if (desc.arraySize > 1) {
+                const uint32_t slices = desc.type == TextureType::TextureCube ? 6 * desc.arraySize : desc.arraySize;
+                if (slices > 1) {
                     rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
                     rtvDesc.Texture2DArray.MipSlice = 0;
-                    rtvDesc.Texture2DArray.ArraySize = desc.arraySize;
+                    rtvDesc.Texture2DArray.ArraySize = slices;
                 }
                 else {
                     rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
@@ -402,6 +403,25 @@ namespace DXEngine::RHI
         }
 
         return true;
+    }
+
+    ID3D11RenderTargetView* D3D11Texture::GetSliceRTV(uint32_t mipLevel, uint32_t arraySlice)
+    {
+        const uint32_t slices = m_Desc.type == TextureType::TextureCube ? 6 * m_Desc.arraySize : m_Desc.arraySize;
+        if (!m_Texture2D || !m_Desc.isRenderTarget || mipLevel >= m_Desc.mipLevels || arraySlice >= slices) return nullptr;
+        ComPtr<ID3D11RenderTargetView>& view = m_SliceRTVs[D3D11CalcSubresource(mipLevel, arraySlice, m_Desc.mipLevels)];
+        if (!view)
+        {
+            D3D11_RENDER_TARGET_VIEW_DESC desc = {};
+            desc.Format = GetDXGIFormat(m_Desc.format);
+            desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+            desc.Texture2DArray.MipSlice = mipLevel;
+            desc.Texture2DArray.FirstArraySlice = arraySlice;
+            desc.Texture2DArray.ArraySize = 1;
+            if (FAILED(m_Device->CreateRenderTargetView(m_Texture2D.Get(), &desc, view.GetAddressOf())))
+                Log::Warning("RHI", "D3D11Texture: no view to draw into one slice of '" + m_DebugName + "'");
+        }
+        return view.Get();
     }
 
     uint32_t D3D11Texture::CalculateMipSize(uint32_t baseDimension, uint32_t mipLevel) const

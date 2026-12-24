@@ -102,6 +102,9 @@ namespace DXEngine
         m_Cmd->SetTexture(ctx.ibl.specular, SRV_EnvSpecular, RHI::ShaderStage::Pixel);
         m_Cmd->SetTexture(ctx.ibl.brdfLut,  SRV_EnvBrdfLut,  RHI::ShaderStage::Pixel);
         m_Cmd->SetTexture(ctx.ibl.sky,      SRV_EnvSky,      RHI::ShaderStage::Pixel);
+        m_Cmd->SetBuffer(ctx.ibl.probes,      SRV_Probes,     RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ctx.ibl.probeCubes, SRV_ProbeCubes, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ctx.ibl.probeLight, SRV_ProbeLight, RHI::ShaderStage::Pixel);
         if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
             m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Pixel);
 

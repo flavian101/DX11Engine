@@ -27,6 +27,7 @@ namespace DXEngine
         editors.Add(MakeMeshRendererEditor());
         editors.Add(MakeSkyboxEditor());
         editors.Add(MakeLightEditor());
+        editors.Add(MakeReflectionProbeEditor());
         editors.Add(MakeParticleEmitterEditor());
         editors.Add(MakeAnimatorEditor());
         editors.Add(MakeSkinnedMeshEditor());

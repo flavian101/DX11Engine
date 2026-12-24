@@ -326,6 +326,13 @@ namespace DXEngine::RHI
 
 		m_Context->OMSetRenderTargets(count, rtvs.data(), dsv);
 	}
+	void D3D11CommandBuffer::SetRenderTargetSlice(ITexture* colorTarget, uint32_t mipLevel, uint32_t arraySlice)
+	{
+		ID3D11RenderTargetView* rtv = colorTarget ? static_cast<D3D11Texture*>(colorTarget)->GetSliceRTV(mipLevel, arraySlice) : nullptr;
+		if (colorTarget && !rtv)
+			Log::Warning("RHI", "SetRenderTargetSlice: '" + colorTarget->GetDebugName() + "' has no such mip level or slice to draw into.");
+		m_Context->OMSetRenderTargets(1, &rtv, nullptr);
+	}
 	void D3D11CommandBuffer::ClearRenderTarget(ITexture* target, float r, float g, float b, float a)
 	{
 		float color[4] = { r,g,b,a };
@@ -417,6 +424,16 @@ namespace DXEngine::RHI
 		m_Context->CopySubresourceRegion(d3d11Dst->GetD3D11Buffer(), 0, dstOffset, 0, 0,
 			d3d11Src->GetD3D11Buffer(), 0, &box);
 
+	}
+	void D3D11CommandBuffer::CopyTextureSlice(ITexture* src, uint32_t srcMip, uint32_t srcSlice, ITexture* dst, uint32_t dstMip, uint32_t dstSlice)
+	{
+		if (!src || !dst)
+		{
+			Log::Warning("RHI", "CopyTextureSlice called with a null texture.");
+			return;
+		}
+		m_Context->CopySubresourceRegion(static_cast<D3D11Texture*>(dst)->GetD3D11Texture2D(), D3D11CalcSubresource(dstMip, dstSlice, dst->GetMipLevels()), 0, 0, 0,
+			static_cast<D3D11Texture*>(src)->GetD3D11Texture2D(), D3D11CalcSubresource(srcMip, srcSlice, src->GetMipLevels()), nullptr);
 	}
 	void D3D11CommandBuffer::CopyTexture(ITexture* src, ITexture* dst)
 	{

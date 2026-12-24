@@ -52,6 +52,7 @@ namespace DXEngine
     //   ShadowSystem                -> shadows (casters, views, atlas + buffers), shadow stats
     //   InstanceSystem              -> instanceBuffer / instanceCount (and shadows.instanceBuffer / instanceCount)
     //   LightSystem                 -> lightBuffer, localLightBuffer, clusterBuffer, clusterRangeBuffer, lightIndexBuffer, stats
+    //   ReflectionProbeSystem       -> ibl's probes (what the places in view reflect instead of the sky)
     //   EnvironmentSystem           -> ibl (the scene's image based lighting: constants, reflections, sky, BRDF table)
     //   Passes                      -> stats (and the GPU targets, as side effects)
     //
@@ -132,7 +133,7 @@ namespace DXEngine
         // Both are valid every frame once LightSystem is initialised (a scene without lights has a count of 0), and
         // both point into buffers that the LightSystem may REPLACE next frame when the scene needs more lights.
 
-        // ---- produced by EnvironmentSystem ----
+        // ---- produced by EnvironmentSystem (the probes by ReflectionProbeSystem, before it) ----
         // The scene's image based lighting, bound by MeshDrawer::BeginPass at SRV_EnvSpecular / SRV_EnvBrdfLut / SRV_EnvSky / CB_Environment.
         // 'constants' and 'brdfLut' are valid every frame; 'specular' and 'sky' are null while the scene has no environment (the
         // constants then say so, and the shaders use the flat ambient colour).
@@ -142,6 +143,13 @@ namespace DXEngine
             RHI::ITexture* specular  = nullptr;
             RHI::ITexture* sky       = nullptr;
             RHI::ITexture* brdfLut   = nullptr;
+            // the Reflection probes this view sees (ReflectionProbeSystem); none, and all null, in a scene without
+            uint32_t       probeCount = 0;
+            uint32_t       probeMips  = 0;
+            RHI::IBuffer*  probes     = nullptr;      // StructuredBuffer<ReflectionProbe>, in the order they count
+            RHI::ITexture* probeCubes = nullptr;
+            RHI::ITexture* probeLight = nullptr;
+            float          highlightWidth = 0.0f;     // EnvironmentConstants::highlightWidth
         } ibl;
 
         // ---- produced by ParticleExtraction (after SceneExtraction: it needs the same camera) ----

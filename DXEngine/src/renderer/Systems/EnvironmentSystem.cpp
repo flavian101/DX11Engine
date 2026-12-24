@@ -50,6 +50,10 @@ namespace DXEngine
         constants.fogShape = { fog.heightFalloff, fog.baseHeight, fog.start, fog.sunGlow };
         constants.fogSky   = { fog.skyColor ? 1.0f : 0.0f, ctx.environment.skyIntensity, 0.0f, 0.0f };
 
+        constants.probeCount    = static_cast<float>(ctx.ibl.probeCount);
+        constants.probeMipCount = static_cast<float>(ctx.ibl.probeMips);
+        constants.highlightWidth = ctx.ibl.highlightWidth;
+
         ctx.ibl.brdfLut  = m_BrdfLut.get();
         ctx.ibl.constants = m_Constants.get();
         if (m_Constants)

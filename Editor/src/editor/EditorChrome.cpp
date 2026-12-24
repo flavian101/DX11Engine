@@ -135,7 +135,7 @@ namespace DXEngine
                         ImGui::SetTooltip("What is solid while the game runs. Green: stands still, blue: moves, yellow: a Trigger (orange: somebody is in it).\nA terrain is not drawn: it is solid as it looks (its Solid switch is in the Inspector).");
                     ImGui::Separator();
                     ImGui::TextDisabled("Icons");
-                    ImGui::Checkbox("Lights", &ctx.icons.lights);
+                    ImGui::Checkbox("Lights and reflection probes", &ctx.icons.lights);
                     ImGui::Checkbox("Cameras", &ctx.icons.cameras);
                     ImGui::Checkbox("Particle emitters", &ctx.icons.particles);
                     ImGui::Checkbox("Triggers", &ctx.icons.triggers);

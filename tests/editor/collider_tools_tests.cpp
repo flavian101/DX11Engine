@@ -12,6 +12,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "scene/scatter/ScatterComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -317,6 +318,55 @@ static void TestTriggers()
     CHECK(prefs.triggerIcons);
 }
 
+// A Reflection probe: its box shows while it is selected, and goes to the walls of the room it stands in
+static void TestReflectionProbes()
+{
+    Scene scene;
+    EditorSelection selection;
+    Entity e = SceneEditing::CreateReflectionProbe(scene);
+    CHECK(e.Has<ReflectionProbeComponent>() && ColliderHandles::CanShape(e, ColliderHandles::Of::Probe) && !ColliderHandles::CanShape(e) && !ColliderHandles::CanShape(e, ColliderHandles::Of::Trigger));
+    TransformSystem::Update(scene);
+    CHECK(CollisionView::Collect(scene, selection, true).empty());
+    selection.Set(e);
+    CHECK(CollisionView::Collect(scene, selection, false).size() == 1 && CollisionView::Collect(scene, selection, true).size() == 1);
+    CHECK(SceneEditing::FitReflectionProbe(scene, e) == 0 && e.Get<ReflectionProbeComponent>().size.x == 10.0f);
+
+    // a room from x -2 to 6, y 0 to 3, z -4 to 4 round it, all turned by 30 degrees; a doorway in +x, a crate on the floor, a fan before -x
+    Entity house = scene.CreateEntity("house");
+    house.Get<TransformComponent>().position = { 50, 0, 20 };
+    house.Get<TransformComponent>().SetEulerDegrees(0, 30, 0);
+    const auto wall = [&](const char* name, XMFLOAT3 at, XMFLOAT3 size)
+    {
+        Entity w = Thing(scene, name, Cube(), house);
+        w.Get<TransformComponent>().position = at;
+        w.Get<TransformComponent>().scale = size;
+        return w;
+    };
+    wall("floor", { 2, -0.1f, 0 }, { 8.4f, 0.2f, 8.4f });
+    Entity ceiling = wall("ceiling", { 2, 3.1f, 0 }, { 8.4f, 0.2f, 8.4f });
+    wall("-x", { -2.1f, 1.5f, 0 }, { 0.2f, 3, 8 });
+    wall("+x left", { 6.1f, 1.5f, 2.25f }, { 0.2f, 3, 3.5f });
+    wall("+x right", { 6.1f, 1.5f, -2.25f }, { 0.2f, 3, 3.5f });
+    wall("-z", { 2, 1.5f, -4.1f }, { 8, 3, 0.2f });
+    wall("+z", { 2, 1.5f, 4.1f }, { 8, 3, 0.2f });
+    wall("crate", { 0.4f, 0.4f, 0.3f }, { 0.8f, 0.8f, 0.8f });
+    wall("fan", { -1.0f, 1.5f, 0 }, { 0.1f, 2.8f, 6 }).Add<RotatorComponent>();
+    scene.SetParent(e, house);
+    TransformComponent& t = e.Get<TransformComponent>();
+    t.position = { 0, 1.5f, 0 };
+    t.rotation = { 0, 0, 0, 1 };
+    t.scale = { 2, 1, 1 };                                                  // its size is in its own space
+    t.MarkDirty();
+    e.Get<ReflectionProbeComponent>().offset = { 100, 0, 0 };              // from anywhere
+    CHECK(SceneEditing::FitReflectionProbe(scene, e) == 6);
+    const ReflectionProbeComponent& p = e.Get<ReflectionProbeComponent>();
+    CHECK(Near(p.size, { 4, 3, 8 }) && Near(p.offset, { 1, 0, 0 }));
+    scene.DestroyEntity(ceiling);                                          // a yard: the sky is no wall
+    e.Get<ReflectionProbeComponent>().size.y = 20.0f;
+    CHECK(SceneEditing::FitReflectionProbe(scene, e) == 5);
+    CHECK(Near(p.size, { 4, 11.5f, 8 }) && Near(p.offset, { 1, 4.25f, 0 }));
+}
+
 // "Let the selection fall": a Rigid body for each object, one for a whole model, none for what is moved or falls already
 static void TestLetThemFall()
 {
@@ -489,6 +539,7 @@ int main()
         { "a Scatter stands still",            TestAScatterStandsStill },
         { "let them fall",                     TestLetThemFall },
         { "Triggers",                          TestTriggers },
+        { "Reflection probes",                 TestReflectionProbes },
         { "Colliders for many things at once", TestManyAtOnce },
     };
     for (const Test& t : tests)

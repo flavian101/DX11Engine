@@ -11,7 +11,11 @@
 #include "physics/TriggerComponent.h"
 #include "scene/scatter/ScatterSurfaces.h"
 #include "scene/scatter/ScatterSystem.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/SceneFactory.h"
+#include "scene/ScenePicking.h"
+#include "renderer/Systems/ReflectionProbeSystem.h"
+#include "scene/Ray.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "TransformEditing.h"
 #include "scene/TransformSystem.h"
@@ -24,6 +28,7 @@
 #include <optional>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <random>
 
 namespace DXEngine
@@ -572,6 +577,80 @@ namespace DXEngine
             Entity e = CreateEmpty(scene, "Trigger", parent);
             e.Add<TriggerComponent>();
             return e;
+        }
+
+        Entity CreateReflectionProbe(Scene& scene, Entity parent)
+        {
+            Entity e = CreateEmpty(scene, "Reflection Probe", parent);
+            e.Add<ReflectionProbeComponent>();
+            return e;
+        }
+
+        int FitReflectionProbe(Scene& scene, Entity probe)
+        {
+            using namespace DirectX;
+            ReflectionProbeComponent* p = probe.IsValid() ? probe.TryGet<ReflectionProbeComponent>() : nullptr;
+            if (!p || !probe.Has<TransformComponent>()) return 0;
+            TransformSystem::Update(scene);
+            const XMMATRIX world = XMLoadFloat4x4(&probe.Get<TransformComponent>().world);
+            const XMVECTOR from = world.r[3];
+            XMVECTOR axes[3];
+            float scale[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                scale[i] = XMVectorGetX(XMVector3Length(world.r[i]));
+                if (!(scale[i] > 1e-6f)) return 0;
+                axes[i] = XMVectorScale(world.r[i], 1.0f / scale[i]);
+            }
+            std::unordered_set<uint32_t> moving;
+            for (const uint32_t id : ReflectionProbeSystem::WhatMoves(scene)) moving.insert(id);
+            const auto stands = [&](entt::entity e) { return !moving.contains(static_cast<uint32_t>(e)); };
+
+            constexpr int kRays = 7;                                    // a side: 7 x 7 rays, up to half as far aside as ahead
+            constexpr float kSame = 0.05f, kFarthest = 500.0f;          // metres
+            int found = 0;
+            float low[3], high[3];                                      // of the box, in the entity's space
+            for (int i = 0; i < 3; ++i)
+            {
+                low[i] = (&p->offset.x)[i] - (&p->size.x)[i] * 0.5f;
+                high[i] = (&p->offset.x)[i] + (&p->size.x)[i] * 0.5f;
+            }
+            for (int side = 0; side < 6; ++side)
+            {
+                const int axis = side / 2;
+                const XMVECTOR ahead = XMVectorScale(axes[axis], side % 2 == 0 ? 1.0f : -1.0f), u = axes[(axis + 1) % 3], v = axes[(axis + 2) % 3];
+                std::vector<float> ends;                                // how far ahead (not along the ray): the same for all that end on one wall
+                for (int y = 0; y < kRays; ++y)
+                    for (int x = 0; x < kRays; ++x)
+                    {
+                        const float a = static_cast<float>(x) / (kRays - 1) - 0.5f, b = static_cast<float>(y) / (kRays - 1) - 0.5f;
+                        const XMVECTOR direction = XMVector3Normalize(ahead + XMVectorScale(u, a) + XMVectorScale(v, b));
+                        const PickResult hit = ScenePicking::Raycast(scene, Ray(from, direction), PickFilter::Visible, stands, true);
+                        if (!hit) continue;
+                        const float d = XMVectorGetX(XMVector3Dot(XMLoadFloat3(&hit.point) - from, ahead));
+                        if (d > 0.01f && d < kFarthest) ends.push_back(d);
+                    }
+                std::sort(ends.begin(), ends.end());
+                size_t most = 0;
+                float at = 0.0f;
+                for (size_t i = 0; i < ends.size(); ++i)
+                {
+                    size_t n = i;
+                    while (n < ends.size() && ends[n] - ends[i] <= kSame) ++n;
+                    if (n - i >= most) { most = n - i; at = ends[n - 1]; }       // (as many: the farther one)
+                }
+                if (most < 3) continue;                                 // open sky, or nothing that is a wall
+                ++found;
+                if (side % 2 == 0) high[axis] = at / scale[axis];
+                else               low[axis] = -at / scale[axis];
+            }
+            for (int i = 0; i < 3; ++i)
+            {
+                if (low[i] > high[i]) std::swap(low[i], high[i]);       // (the box was somewhere else, and only one side found something)
+                (&p->offset.x)[i] = (low[i] + high[i]) * 0.5f;
+                (&p->size.x)[i] = high[i] - low[i];
+            }
+            return found;
         }
 
         Entity CreateTriggerFor(Scene& scene, Entity mover)

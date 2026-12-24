@@ -6,6 +6,7 @@
 #include "SceneEditing.h"
 #include "scene/EditorFlags.h"
 #include "scene/LinkedCopies.h"
+#include "scene/ReflectionProbeComponent.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -149,6 +150,7 @@ namespace DXEngine
         else if (e.Has<CameraComponent>())             { icon = Icon::Camera;    color = pal.kindSky; }
         else if (e.Has<MeshRendererComponent>())       { icon = Icon::Mesh;      color = pal.kindMesh; }
         else if (e.Has<ScatterComponent>())            { icon = Icon::Grid;      color = pal.kindTexture; }
+        else if (e.Has<ReflectionProbeComponent>())    { icon = Icon::Probe;     color = pal.kindProbe; }
         const ImVec2 p = ImGui::GetCursorScreenPos();
         EditorIcons::Draw(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.75f, ImGui::ColorConvertFloat4ToU32(color));
         ImGui::Dummy(ImVec2(h, h));

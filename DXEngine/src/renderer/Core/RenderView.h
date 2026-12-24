@@ -102,6 +102,10 @@ namespace DXEngine
         // Kept until set again; empty = nothing hidden, and it costs nothing.
         void SetHidden(std::vector<uint32_t> hidden) { m_Hidden = std::move(hidden); }
         const std::vector<uint32_t>& GetHidden() const { return m_Hidden; }
+        // Its picture is light to go on with (a Reflection probe's), not something to look at: read GetHdrTexture. Nothing that belongs to an
+        // eye or a screen is in it (glow, ambient occlusion, exposure, anti-aliasing), and the sky is as bright as it lights the scene.
+        void SetForLight(bool on) { m_ForLight = on; }
+        bool IsForLight() const { return m_ForLight; }
 
         // Of the last Render through this view (empty before the first one).
         const RenderStatistics& GetStats() const { return m_Stats; }
@@ -149,5 +153,6 @@ namespace DXEngine
         OutlineSettings m_Outline;
         std::vector<DrawnLines> m_Lines;
         std::vector<uint32_t> m_Hidden;
+        bool m_ForLight = false;
     };
 }

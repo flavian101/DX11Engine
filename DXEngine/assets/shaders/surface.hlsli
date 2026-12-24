@@ -183,7 +183,7 @@ float3 LightThroughGlass(Surface s, StandardVertexOutput input, float3 V)
     float3 light;
     [branch]
     if (size.x < 1.0)                                   // no picture: the sky, for want of anything better
-        light = ApplyFog(EvaluateEnvironmentLight(s.normal, inside, s.roughness).specular, -input.viewDir);
+        light = ApplyFog(EvaluateEnvironmentLight(input.worldPos.xyz, s.normal, inside, s.roughness).specular, -input.viewDir);
     else
     {
         const float2 here = input.position.xy / size;
@@ -241,7 +241,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
     lit.geometric = Ng;
     const float3 R = DominantDirection(N, reflect(-V, N), s.roughness);
 
-    const EnvironmentLight sky = EvaluateEnvironmentLight(N, R, s.roughness);
+    const EnvironmentLight sky = EvaluateEnvironmentLight(input.worldPos.xyz, N, R, s.roughness);
     const float2 envAB = EnvBrdf(NdotV, s.roughness);
     const float mirrored = SpecularOcclusion(NdotV, s.occlusion, s.roughness), horizon = HorizonOcclusion(R, Ng);
     float3 color = ShadeEnvironment(sky, albedo, F0, envAB, s.occlusion, mirrored, horizon);
@@ -251,7 +251,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
     [branch]
     if (any(through > 0.0))                             // the sky on the other side
     {
-        const float3 behind = EvaluateEnvironmentLight(-N, -N, 1.0).diffuse * through * s.occlusion;
+        const float3 behind = EvaluateEnvironmentLight(input.worldPos.xyz, -N, -N, 1.0).diffuse * through * s.occlusion;
         color += behind;
         hidden += behind;
     }
@@ -262,7 +262,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
         const float NcV = max(dot(Ng, V), 0.001);
         const float share = ReflectedShare(float3(0.04, 0.04, 0.04), EnvBrdf(NcV, s.coatRoughness)).x * s.coat;
         const float3 Rc = DominantDirection(Ng, reflect(-V, Ng), s.coatRoughness);
-        color = color * (1.0 - share) + EvaluateEnvironmentLight(Ng, Rc, s.coatRoughness).specular * (share * SpecularOcclusion(NcV, s.occlusion, s.coatRoughness));
+        color = color * (1.0 - share) + EvaluateEnvironmentLight(input.worldPos.xyz, Ng, Rc, s.coatRoughness).specular * (share * SpecularOcclusion(NcV, s.occlusion, s.coatRoughness));
         hidden *= 1.0 - share;
         glass *= 1.0 - share;
     }

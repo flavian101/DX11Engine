@@ -21,6 +21,7 @@
 #include "physics/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
@@ -55,6 +56,8 @@ namespace DXEngine
         const NumberField<ColliderComponent> kColliderFields[] = {
             { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
             { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f } };
+
+        const EnumName<ProbeUpdate> kProbeUpdates[] = { { ProbeUpdate::WhenChanged, "whenChanged" }, { ProbeUpdate::Always, "always" } };
 
         const NumberField<RigidBodyComponent> kRigidBodyFields[] = {
             { "mass", &RigidBodyComponent::mass, 0.0f, 10000000.0f }, { "gravity", &RigidBodyComponent::gravity, -100.0f, 100.0f },
@@ -667,6 +670,33 @@ namespace DXEngine
             e.Add<TriggerComponent>(std::move(t));
         }
 
+        void SaveReflectionProbe(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const ReflectionProbeComponent& p = e.Get<ReflectionProbeComponent>();
+            Value pj = Value::MakeObject();
+            pj.Set("offset", Floats(&p.offset.x, 3)).Set("size", Floats(&p.size.x, 3)).Set("blend", p.blendDistance).Set("intensity", p.intensity)
+              .Set("boxProjection", p.boxProjection).Set("lightsPlace", p.lightsPlace).Set("priority", p.priority).Set("update", NameOf(kProbeUpdates, p.update));
+            o.Set("reflectionProbe", std::move(pj));
+        }
+
+        void LoadReflectionProbe(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["reflectionProbe"].IsObject()) return;
+            const Value& pj = j["reflectionProbe"];
+            ReflectionProbeComponent p;
+            if (pj.Has("offset") && !ReadFloats(pj["offset"], &p.offset.x, 3)) ctx.Warn(ctx.who + ": reflection probe offset is not 3 numbers, kept the default");
+            if (pj.Has("size") && !ReadFloats(pj["size"], &p.size.x, 3)) ctx.Warn(ctx.who + ": reflection probe size is not 3 numbers, kept the default");
+            ReadClamped(ctx, pj, "reflection probe", "blend", p.blendDistance, 0.0f, 10000.0f);
+            ReadClamped(ctx, pj, "reflection probe", "intensity", p.intensity, 0.0f, 100.0f);
+            p.boxProjection = pj["boxProjection"].AsBool(p.boxProjection);
+            p.lightsPlace = pj["lightsPlace"].AsBool(p.lightsPlace);
+            float priority = 0.0f;
+            ReadClamped(ctx, pj, "reflection probe", "priority", priority, -1000.0f, 1000.0f);
+            p.priority = static_cast<int>(priority);
+            if (pj.Has("update") && !ParseEnum(kProbeUpdates, pj["update"].AsString(), p.update)) ctx.Warn(ctx.who + ": unknown reflection probe update, used when changed");
+            e.Add<ReflectionProbeComponent>(p);
+        }
+
         void SaveRigidBody(ComponentSaveContext&, Entity e, Value& o)
         {
             const RigidBodyComponent& b = e.Get<RigidBodyComponent>();
@@ -1066,6 +1096,9 @@ namespace DXEngine
 
         t = &registry.Register<TriggerComponent>("Trigger", "trigger");
         t->save = SaveTrigger; t->load = LoadTrigger; t->share = ShareKeepingRuntime<TriggerComponent>;
+
+        t = &registry.Register<ReflectionProbeComponent>("Reflection probe", "reflectionProbe");
+        t->save = SaveReflectionProbe; t->load = LoadReflectionProbe;
 
         RegisterTag<SkyboxComponent>(registry, "Skybox", "skybox", NotDuplicated);     // there is one sky
         RegisterTag<SkinnedMeshComponent>(registry, "Skinned mesh", "skinned", None);

@@ -111,6 +111,7 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeTransformEditor();
     std::unique_ptr<IComponentEditor> MakeMeshRendererEditor();
     std::unique_ptr<IComponentEditor> MakeLightEditor();
+    std::unique_ptr<IComponentEditor> MakeReflectionProbeEditor();
     std::unique_ptr<IComponentEditor> MakeParticleEmitterEditor();
     std::unique_ptr<IComponentEditor> MakeAnimatorEditor();
     std::unique_ptr<IComponentEditor> MakeSkinnedMeshEditor();

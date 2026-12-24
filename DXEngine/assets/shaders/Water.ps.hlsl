@@ -168,7 +168,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     const float rough = clamp(roughness, MIN_ROUGHNESS, 1.0);
     float3 R = reflect(-V, N);
     R.y = abs(R.y);                               // a ripple that would mirror the lake bed mirrors the sky instead
-    const EnvironmentLight sky = EvaluateEnvironmentLight(N, R, rough);
+    const EnvironmentLight sky = EvaluateEnvironmentLight(input.worldPos.xyz, N, R, rough);
 
     LitSurface water = MakeLitSurface(N, V, body, rough, F0, input.position), mirror = water;
     mirror.albedo = float3(0.0, 0.0, 0.0);

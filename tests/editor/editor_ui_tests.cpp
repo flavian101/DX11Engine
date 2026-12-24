@@ -40,6 +40,8 @@
 #include "scene/rock/RockAsset.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
+#include "renderer/Systems/ReflectionProbeSystem.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/scatter/ScatterObjectModel.h"
@@ -134,6 +136,10 @@ namespace DXEngine
     std::shared_ptr<EnvironmentMap> Renderer::GetEnvironmentMap() const { return g_environmentMap; }
     std::shared_ptr<RHI::IGraphicsDevice> Renderer::GetDevice() const { return nullptr; }      // no GPU here: baking an environment is refused
     const RenderStatistics& Renderer::GetStats() const { return g_stats; }
+    static int g_probesAsked = 0;
+    static ReflectionProbeState g_probeState = ReflectionProbeState::Unknown;
+    void Renderer::RequestReflectionProbes() { ++g_probesAsked; }
+    ReflectionProbeState Renderer::GetReflectionProbeState(Uuid) const { return g_probeState; }
     static bool g_vsync = false, g_gpuTiming = true;
     static GpuFrameTimings g_timings;
     void Renderer::SetVSync(bool e) { g_vsync = e; }
@@ -4693,6 +4699,47 @@ static void TestShapeAColliderByHand()
     CHECK(!r.ctx.colliderHandles.IsOn(r.ctx));
 }
 
+// A Reflection probe's section: fitted to the room, dragged in the viewport, taken again; what it says.
+static void TestReflectionProbeSection()
+{
+    {
+        UiEnv env;
+        Scene scene; EditorContext ctx; ctx.scene = &scene;
+        Entity probe = SceneEditing::CreateReflectionProbe(scene);
+        InspectorPanel panel;
+        bool open = true;
+        auto draw = [&]
+        {
+            ImGui::SetNextWindowPos(ImVec2(40, 20));
+            ImGui::SetNextWindowSize(ImVec2(440, 680));
+            panel.OnImGui(ctx, &open);
+        };
+        const auto scope = [](const char* section) { ImGuiWindow* w = ImGui::FindWindowByName("Inspector"); return w ? ImHashStr(section, 0, ImHashStr(section, 0, w->ID)) : 0; };
+        ctx.selection.Set(probe);
+        for (const ReflectionProbeState state : { ReflectionProbeState::Waiting, ReflectionProbeState::Capturing, ReflectionProbeState::Ready, ReflectionProbeState::TooMany, ReflectionProbeState::Unknown })
+        {
+            g_probeState = state;
+            for (int i = 0; i < 2; ++i) Frame(draw);
+        }
+        const int asked = g_probesAsked;
+        CHECK(ClickItem(draw, "Inspector", "Take again", scope("Reflection Probe")) && g_probesAsked == asked + 1);
+        ctx.editsPending = false;
+        CHECK(ClickItem(draw, "Inspector", "Fit to the room", scope("Reflection Probe")));
+        CHECK(!ctx.editsPending && probe.Get<ReflectionProbeComponent>().size.x == 10.0f);        // no walls: nothing was done
+        CHECK(ClickItem(draw, "Inspector", "Edit shape", scope("Reflection Probe")));
+        CHECK(ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Probe) && !ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Trigger));
+    }
+    ViewportMultiRig r;
+    ReflectionProbeComponent& p = r.middle.Add<ReflectionProbeComponent>();
+    p.size = { 2, 2, 2 };
+    r.ctx.selection.Set(r.middle);
+    r.ctx.colliderHandles.Toggle(r.ctx, ColliderHandles::Of::Probe);
+    r.Draw();
+    r.ctx.editsPending = false;
+    r.Box(r.Screen({ 0, 1, 0 }), r.Screen({ 0, 2, 0 }));                          // the top, a metre up
+    CHECK(std::fabs(p.size.y - 3.0f) < 0.05f && std::fabs(p.offset.y - 0.5f) < 0.03f && p.size.x == 2.0f && r.ctx.editsPending);
+}
+
 // A Mover's section: a Trigger is made for it, taken away, chosen from the scene's; the Trigger's own section says who waits, and its
 // shape is dragged in the viewport.
 static void TestMoverWaitsForATrigger()
@@ -4790,6 +4837,7 @@ int main()
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "inspector: world sections, add and remove",      TestInspectorWorldSections },
         { "a Mover waits for a Trigger",                   TestMoverWaitsForATrigger },
+        { "a Reflection probe's section",                  TestReflectionProbeSection },
         { "inspector: a mode button shows the Tools tab",   TestModeButtonShowsToolsTab },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },

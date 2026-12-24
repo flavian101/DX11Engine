@@ -91,6 +91,30 @@ coat whole. How see-through it is and how much it reflects are two things; with 
   (scattered or not) and no coloured light (one with a transmission picture throws the shadow of the whole thing). Glass behind glass in ONE mesh is not sorted.
   Metal is never glass.
 
+## Reflection probes (`ReflectionProbeComponent`; `ReflectionProbeSystem`, `ibl.hlsli`, `ProbeBlur.ps.hlsl`, `ProbeLight.ps.hlsl`)
+
+Shiny things reflect the sky (`EnvironmentMap`) unless they are in the box of a Reflection probe: then they reflect the place the probe stands in.
+Create > Light > Reflection probe; "Fit to the room" gives the box the room's size. A scene without one is drawn exactly as before.
+
+* **The entity is the eye, the box is the area.** Six pictures of 512 x 512 are taken from where the entity stands, averaged down to 256 x 256, blurred for seven roughnesses
+  on the GPU (128 filtered GGX samples a texel, checked against the exact integral) and summed up as light (SH9). "Box is the room" lays the
+  reflections on the sides of the box (parallax correction): a mirror shows the wall where the wall is. The rougher the surface the less the box is
+  believed, or its corners would show.
+* **It also lights the place** ("Lights the place"): the light from all around comes from the probe, not from the sky. This is what keeps the sky's
+  light out of a closed room and lets a red wall shine red on the floor. The pictures are taken in three rounds: in the first the things in the
+  box get no light from all around, each further one adds a bounce.
+* **Order.** Higher priority first, then the smaller box; each takes its share of what is left, the sky gets the rest. Outside of the box a probe
+  fades over "Fades over" metres, and not at all onto surfaces that turn their back to it (the outside of the house's walls).
+* **When.** One small picture a frame, after the main view (three while a place has none yet), so no frame is long: about a third of a second for a
+  probe. Taken when the scene, the probe or the sky changed and was then left alone for 0.3 s, and after something finished loading (they wait for
+  that, 10 seconds at most). A new sky lets pictures under way be finished first, so a game whose hour goes by gets new ones all along. "Always" goes
+  on for ever. Until the new ones are there the old ones are shown.
+* **No glints.** A lamp's highlight is there for one eye only. In the pictures it is spread out (`highlightWidth`), or the sun's glint on a kettle would
+  shine on the floor like a lamp. What glows by itself is in them as it is.
+* **What moves is not in them**: characters, playing animations, Rotators, Movers without a Trigger, particles.
+* **Limits.** 32 to a scene, about 4 MB each. They are taken when the scene is opened and never saved. Nothing blends while a picture is replaced.
+  The reflections lie on the box, and so does what stands in the room: a chair's reflection is on the wall behind it, not at its feet.
+
 ## Per-light controls (LightComponent, Inspector > Light > Source and shadow)
 
 | Control | What it does in the shader | Where |
@@ -204,10 +228,10 @@ saturation -> vignette -> tone curve -> display encoding -> grain -> dither (alw
 ## Deliberately not here yet
 
 * **Occlusion of the sky light over long distances.** Contact shadows reach a metre or so; the inside of a hall or a forest's floor still gets the whole
-  sky. That needs baked or traced light.
+  sky, unless a Reflection probe is put there. More than that needs baked or traced light.
 * **Light coloured by glass, and caustics.** Glass changes what is seen through it, not the light that falls through it.
-* **Reflection probes.** One global environment for the whole scene. Local probes replace `envSpecular` per object and fit the same
-  `EnvironmentLight` struct.
+* **Probes kept in files.** Reflection probes are taken anew each time a scene is opened; a baked file would show them from the first frame. Light that
+  varies within a room (a grid of small probes, or lightmaps) is not there either: a probe's light is the same everywhere in its box.
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an
   HDR image that contains a sun double-counts it. Remove the sun from the image or lower `iblIntensity`.
 * **Area lights with the representative point.** A light's size only widens its highlight (the lobe stays centred on the light's centre);

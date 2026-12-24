@@ -4,6 +4,7 @@
 #include "physics/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
@@ -1555,6 +1556,9 @@ static void TestCameraAndGameplayRoundTrip()
     falls.mass = 12.5f; falls.gravity = 0.5f; falls.damping = 0.25f; falls.turnDamping = 0.75f; falls.lockX = falls.lockZ = falls.lockTurnY = falls.fast = true;
     falls.runtime.push = { 1, 2, 3 };                                    // runtime: never saved
     plate.Add<RigidBodyComponent>(falls);
+    ReflectionProbeComponent hall;
+    hall.offset = { 1, 2, 3 }; hall.size = { 4, 5, 6 }; hall.blendDistance = 0.75f; hall.intensity = 1.5f; hall.boxProjection = hall.lightsPlace = false; hall.priority = -3; hall.update = ProbeUpdate::Always;
+    plate.Add<ReflectionProbeComponent>(hall);
     Entity door = scene.CreateEntity("Door");
     MoverComponent waits; waits.trigger = scene.GetUuid(area); waits.stay = 2.5f;
     door.Add<MoverComponent>(waits);
@@ -1609,6 +1613,11 @@ static void TestCameraAndGameplayRoundTrip()
     CHECK(!a.Get<TriggerComponent>().things && a.Get<TriggerComponent>().characters && held.Get<TriggerComponent>().things && !held.Get<TriggerComponent>().characters);
     CHECK(CountOf(saved.text, "\"things\"") == 1);                          // only of one that notices something else
     CHECK(held.Has<RigidBodyComponent>() && held.Get<RigidBodyComponent>().SameSettings(falls) && held.Get<RigidBodyComponent>().runtime.push.x == 0.0f);
+    CHECK(held.Has<ReflectionProbeComponent>());
+    if (const ReflectionProbeComponent* h = held.TryGet<ReflectionProbeComponent>())
+    {
+        CHECK(h->offset.y == 2.0f && h->size.z == 6.0f && h->blendDistance == 0.75f && h->intensity == 1.5f && !h->boxProjection && !h->lightsPlace && h->priority == -3 && h->update == ProbeUpdate::Always);
+    }
     CHECK(d.Has<MoverComponent>() && d.Get<MoverComponent>().trigger == back.GetUuid(a) && d.Get<MoverComponent>().stay == 2.5f);
 
     // saved again: the same text (nothing is lost or added on the way)
@@ -1623,12 +1632,15 @@ static void TestCameraAndGameplayLoadRepairs()
         { "id": "0000000000000002", "name": "Walker", "character": { "walkSpeed": -3, "gravity": "heavy", "maxPitch": 120 } },
         { "id": "0000000000000003", "name": "Spin", "rotator": { "axis": [1, 2], "degreesPerSecond": 30 } },
         { "id": "0000000000000004", "name": "Door", "mover": { "offset": "far", "duration": -1, "trigger": "nonsense!", "stay": -4 }, "collider": { "shape": "blob", "size": 3, "bounce": 7 },
-          "trigger": { "shape": "hull", "size": 1, "radius": -2 }, "rigidBody": { "mass": -3, "gravity": "much", "lock": "y?" } }
+          "trigger": { "shape": "hull", "size": 1, "radius": -2 }, "rigidBody": { "mass": -3, "gravity": "much", "lock": "y?" },
+          "reflectionProbe": { "size": "big", "blend": -1, "priority": 1e9, "update": "now and then" } }
     ] })";
     Scene scene;
     const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
     CHECK(loaded.ok);
-    CHECK(loaded.warnings.size() >= 15);
+    CHECK(loaded.warnings.size() >= 19);
+    const ReflectionProbeComponent& probe = scene.FindByName("Door").Get<ReflectionProbeComponent>();
+    CHECK(probe.size.x == 10.0f && probe.blendDistance == 0.0f && probe.priority == 1000 && probe.update == ProbeUpdate::WhenChanged && probe.boxProjection);
     const CameraComponent& c = scene.FindByName("Cam").Get<CameraComponent>();
     CHECK(c.fieldOfView == 170.0f && c.nearPlane == CameraComponent{}.nearPlane && c.farPlane > c.nearPlane && !c.primary);
     const CharacterControllerComponent& w = scene.FindByName("Walker").Get<CharacterControllerComponent>();

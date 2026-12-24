@@ -365,6 +365,12 @@ namespace DXEngine
         if (g.ActiveIdHasBeenEditedThisFrame) m_Ctx.editsPending = true;       // any widget that changed a value this frame
 
         if (!InAGesture()) CommitEdits();
+        // A step was made, undone or done again: what the Reflection probes saw may have changed. (They wait until no more steps come.)
+        if (m_History.Version() != m_ProbesSaw)
+        {
+            m_ProbesSaw = m_History.Version();
+            if (Renderer::HasInstance()) Renderer::Get().RequestReflectionProbes();
+        }
     }
 
     // A step is one finished gesture: nothing is being dragged or typed, no button is down, the gizmo is not in use.
@@ -547,6 +553,7 @@ namespace DXEngine
         }
         else if (!r.warnings.empty())
             Notify("Scene put back with " + std::to_string(r.warnings.size()) + (r.warnings.size() == 1 ? " warning" : " warnings") + " (see the import log in the Content Browser)");
+        if (Renderer::HasInstance()) Renderer::Get().RequestReflectionProbes();      // they may have been taken while it was played: doors open, crates fallen
 
         SetUiEnabled(true);
     }

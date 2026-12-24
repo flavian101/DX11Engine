@@ -2,6 +2,8 @@
 #include "Core/GpuTimings.h"
 #include "Core/RenderTypes.h"
 #include "Core/RenderView.h"
+#include "scene/Uuid.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,6 +14,7 @@ namespace DXEngine
     class EnvironmentMap;
     class Scene;
     class ShaderCache;
+    enum class ReflectionProbeState : uint8_t;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
@@ -71,6 +74,16 @@ namespace DXEngine
         // EnvironmentMap::Bake. nullptr = no environment: the flat ambient colour lights the scene, as before. Shared by every view.
         void SetEnvironmentMap(std::shared_ptr<EnvironmentMap> map);
         std::shared_ptr<EnvironmentMap> GetEnvironmentMap() const;
+
+        // ---- Reflection probes (scene/ReflectionProbeComponent.h, Systems/ReflectionProbeSystem.h). Their pictures are taken by themselves,
+        // a few small ones after the main view of a frame (EndScene); a scene without probes costs nothing.
+        // Something in the scene changed that they show: they are taken again once nothing more has changed for a moment. (That one was moved
+        // or added, another sky, and something that finished loading are noticed without it.)
+        void RequestReflectionProbes();
+        // All that are wanted, now: before the first picture is shown, or in a tool. The world matrices must be current, as for Render.
+        bool CaptureReflectionProbes(Scene& scene);
+        ReflectionProbeState GetReflectionProbeState(Uuid probe) const;
+        uint32_t PendingReflectionProbes() const;
 
         void SetTime(float totalSeconds);                   // Application passes time since start
 
@@ -151,6 +164,7 @@ namespace DXEngine
     private:
         friend class RenderView;
         void UnregisterView(RenderView* view);
+        void UpdateReflectionProbes(Scene& scene, const std::shared_ptr<Camera>& eye, bool now, bool* complete);
 
         struct Impl;
         std::unique_ptr<Impl> m_Impl;

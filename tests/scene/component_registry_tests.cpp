@@ -5,6 +5,7 @@
 #include "scene/SceneSerializer.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ReflectionProbeComponent.h"
 #include "resources/material/Material.h"
 #include <cstdio>
 #include <set>
@@ -51,6 +52,7 @@ static void TestEveryEngineComponentIsRegistered()
     e.Add<ColliderComponent>();
     e.Add<RigidBodyComponent>();
     e.Add<TriggerComponent>();
+    e.Add<ReflectionProbeComponent>();
     e.Add<SkyboxComponent>();
     e.Add<SkinnedMeshComponent>();
     e.Add<TerrainComponent>();

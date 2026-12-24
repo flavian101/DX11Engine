@@ -2,6 +2,7 @@
 #include "RHI/GraphicsDevice.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <unordered_map>
 
 namespace DXEngine::RHI
 {
@@ -53,6 +54,9 @@ namespace DXEngine::RHI
         ID3D11ShaderResourceView* GetSRV() const { return m_SRV.Get(); }
         ID3D11RenderTargetView* GetRTV() const { return m_RTV.Get(); }
         ID3D11DepthStencilView* GetDSV() const { return m_DSV.Get(); }
+        // A view to draw into one mip level of one picture (a face of a cube, a slice of an array); made when first asked for, and kept.
+        // Null when this texture is no render target, or has no such picture.
+        ID3D11RenderTargetView* GetSliceRTV(uint32_t mipLevel, uint32_t arraySlice);
 
     private:
         size_t m_CountedBytes = 0;                   // what this texture added to LiveBytes
@@ -68,6 +72,7 @@ namespace DXEngine::RHI
         ComPtr<ID3D11ShaderResourceView> m_SRV;
         ComPtr<ID3D11RenderTargetView> m_RTV;
         ComPtr<ID3D11DepthStencilView> m_DSV;
+        std::unordered_map<uint32_t, ComPtr<ID3D11RenderTargetView>> m_SliceRTVs;      // by subresource
         ComPtr<ID3D11Device> m_Device;
         ComPtr<ID3D11DeviceContext> m_Context;
 

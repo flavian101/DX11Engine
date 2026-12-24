@@ -183,6 +183,7 @@ namespace DXEngine
         std::shared_ptr<PrefabLibrary> m_Prefabs;                // the prefab files read so far: one for every bridge MakeBridge makes
         UndoHistory    m_History;
         bool           m_ShaderWatchStarted = false;
+        uint64_t       m_ProbesSaw = 0;              // the history's version when the Reflection probes were last asked to look again
         bool           m_HistoryStarted = false;     // false = the next UI frame starts a new history (first frame, after New / Open)
         bool           m_HistoryRefused = false;     // the scene cannot be written back completely: said once, until it can be
         bool           m_UndoRequested = false;
