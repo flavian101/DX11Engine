@@ -5,6 +5,8 @@
 
 namespace DXEngine
 {
+    class RenamedFiles;
+
     // Where the editor camera was in a scene: reopen the scene and it looks from there again.
     struct EditorView
     {
@@ -32,6 +34,7 @@ namespace DXEngine
 
         const EditorView* Find(const std::string& scene) const;
         void Set(const std::string& scene, const EditorView& view);        // it becomes the most recent
+        void Renamed(const RenamedFiles& renamed);                         // the scenes among them keep their view
         size_t Count() const { return m_Entries.size(); }
 
     private:

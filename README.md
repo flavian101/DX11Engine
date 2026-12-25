@@ -68,6 +68,8 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   background: go on working, it appears where you were looking when you asked for it (**Ctrl+Z** takes it back while it loads). Pictures of textures are made in the
   background; a model's picture is drawn by the renderer once it is imported (**Options > Generate model previews** does it for all of
   them). Pictures are kept in `.cache/thumbnails`, which is safe to delete.
+  **Rename, move and delete files there, not in the Explorer:** F2, Del, or drag a file or a folder onto another folder. Every scene and prefab that
+  uses it is updated with it (**Take back** in a folder's menu undoes the last one). Deleting says first who uses the file, and goes to the Recycle Bin.
 * A **prefab** is something built once and placed many times. Right click an object in the Hierarchy > **Make prefab...**, then double click
   its file in the Content Browser (or drag it onto the viewport) for each copy. Change any copy, and **Update prefab** in the Inspector gives
   the change to all of them; without it the change stays that copy's own, and **Revert** drops it.

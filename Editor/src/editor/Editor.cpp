@@ -12,6 +12,7 @@
 #include "EditorTheme.h"
 #include "ImGuizmoGizmo.h"
 #include "SceneEditing.h"
+#include "OpenNames.h"
 #include "PlatformDialogs.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
@@ -111,11 +112,12 @@ namespace DXEngine
         scenes.newScene = [this] { m_SceneFile->New(m_Ctx); };
         scenes.save = [this] { m_SceneFile->Save(m_Ctx); };
         scenes.saveAs = [this] { m_SceneFile->SaveAs(m_Ctx); };
-        scenes.moved = [this](const std::string& from, const std::string& to) { m_SceneFile->FileMoved(from, to); };
+        scenes.rename = [this](const std::string& path) { m_Ctx.files.AskRename(m_Ctx, { path, false }); };
+        scenes.remove = [this](const std::string& path) { m_Ctx.files.AskDelete(m_Ctx, { path, false }); };
+        m_Ctx.files.SetOpenScene([this] { return m_SceneFile->Path(); });
         scenes.reveal = [this](const std::string& path) { m_Assets.Reveal(path); };
         scenes.browseOpen = [] { return PlatformDialogs::OpenSceneFile(); };
         scenes.browseSave = [](const std::string& suggested) { return PlatformDialogs::SaveSceneFile(suggested); };
-        scenes.recycle = [](const std::string& path) { return PlatformDialogs::MoveToRecycleBin(path); };
         scenes.showInExplorer = [](const std::string& path) { PlatformDialogs::RevealInFileBrowser(path); };
         scenes.log = [this](const std::string& line, bool warning) { LogLine(line, warning); };
         m_SceneBrowser.SetHooks(std::move(scenes));
@@ -468,6 +470,70 @@ namespace DXEngine
         for (size_t i = 1; i < r.kept.size(); ++i) m_Hierarchy.Model().SetExpanded(r.kept[i], true);
         for (const std::string& w : r.warnings) LogLine("files: " + w, true);
         if (!r.message.empty()) { LogLine("files: " + r.message, !r.ok); Notify(r.message); }
+        CommitEdits();
+    }
+
+    // Files and folders of the project get other names, go to the Recycle Bin, or are made (AssetFileTools). Everything that is open is told (OpenNames).
+    void Editor::ApplyFileRequests()
+    {
+        AssetFileTools& files = m_Ctx.files;
+        if (!files.IsPending()) return;
+        if (IsPlaying())
+        {
+            files.Drop();
+            Notify("Stop the game first: files are changed while editing");
+            return;
+        }
+        // Not under the hands of the user, nor of a thread that reads or copies one of them.
+        if (InAGesture() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || m_Assets.IsReading() || m_Ctx.sceneAssets.CopyingCount() > 0)
+        {
+            if (files.Wait() && m_Assets.IsReading()) Notify("It is done as soon as the files being read are loaded");
+            return;
+        }
+        if (files.HasWaited()) { files.LookAgain(m_Ctx); return; }
+        CommitEdits();
+        if (files.IsMove() && m_Ctx.scene && !m_History.IsActive())        // (it cannot be written down whole, so nobody can say which names stand in it)
+        {
+            files.Drop();
+            Notify("Nothing was changed: undo is off for the open scene. Open another one first");
+            return;
+        }
+        std::vector<Entity> keep;                           // (as ApplyHistory)
+        keep.push_back(m_StressTest);
+        if (m_Ctx.scene) for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
+
+        AssetFileTools::Outcome r = files.Apply(m_Ctx);
+        if (!r.renamed.Empty())
+        {
+            m_Views.Renamed(r.renamed);
+            m_ViewScene = r.renamed.Now(m_ViewScene);
+            m_Views.Save();
+            const OpenNames open{ m_Ctx, m_History, m_SceneFile.get(), m_Loaded.get(), &r.written };
+            const UndoHistory::Outcome told = open.Tell(r.renamed, keep);
+            if (!told.kept.empty())
+            {
+                m_StressTest = told.kept.front();
+                for (size_t i = 1; i < told.kept.size(); ++i) m_Hierarchy.Model().SetExpanded(told.kept[i], true);
+            }
+            for (const std::string& w : told.warnings) r.warnings.push_back(w);
+            if (!told.ok) r.warnings.push_back("the open scene could not take the new names: " + told.error);
+            if (const std::string last = r.renamed.Now(m_Prefs.lastScene); last != m_Prefs.lastScene) { m_Prefs.lastScene = last; SaveEditorPrefs(m_Prefs); }
+        }
+        if (!r.deleted.empty())
+        {
+            std::vector<std::string> paths;
+            for (const std::string& file : r.deleted) paths.push_back(AssetNames::FromStoredPath(file, ProjectRoot()));
+            for (const std::string& path : paths) m_Ctx.models.Remove(path);        // (what is in the scene stays, under its name)
+            ModelLoader::Deleted(*m_Loaded, paths);
+            if (m_Prefabs) for (const std::string& file : r.deleted) m_Prefabs->Deleted(file);
+            m_Ctx.sceneAssets.LookAgain();
+        }
+        for (const std::string& w : r.warnings) LogLine("files: " + w, true);
+        if (!r.message.empty()) { LogLine("files: " + r.message, !r.ok); Notify(r.message); }
+        if ((!r.renamed.Empty() || !r.deleted.empty()) && Renderer::HasInstance()) Renderer::Get().ForgetSprites();
+        m_Assets.FilesChanged(m_Ctx, r);
+        m_SceneBrowser.Refresh();
+        m_Ctx.sceneState = m_History.State();
         CommitEdits();
     }
 
@@ -829,6 +895,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Undo requests"); ApplyHistoryRequests(); }                             // before anything is drawn: undo replaces the scene's contents
         { DX_CPU_SCOPE("Prefab requests"); ApplyPrefabRequests(); }
         { DX_CPU_SCOPE("Files found again"); ApplyAssetRequests(); }
+        { DX_CPU_SCOPE("Files moved or deleted"); ApplyFileRequests(); }
         { DX_CPU_SCOPE("Models that arrived"); BringInModels(); }                              // also while the Content Browser is hidden
 
         // The order matters: the bars first (each one shrinks the area left), then the dock space inside what is left.
@@ -869,6 +936,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Scene dialogs"); m_SceneBrowser.DrawDialogs(); }                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
         m_Ctx.prefabs.DrawDialog(m_Ctx);
+        m_Ctx.files.DrawDialog(m_Ctx);
         { DX_CPU_SCOPE("Hierarchy"); m_Hierarchy.OnImGui(m_Ctx, &m_ShowHierarchy); }
         { DX_CPU_SCOPE("Inspector"); m_Inspector.OnImGui(m_Ctx, &m_ShowInspector); }
         { DX_CPU_SCOPE("Viewport (gizmos, picking, camera preview)"); m_Viewport.OnImGui(m_Ctx, &m_ShowViewport); }
@@ -1192,10 +1260,10 @@ namespace DXEngine
                 { "[ ]  or  Ctrl + wheel", "Brush smaller / bigger;  in Water mode: lake depth, river width" },
                 { "Enter  (Water)", "Done with a river's course;  Del removes its chosen point" },
                 { "F", "Frame the selection" },
-                { "F2", "Rename (hierarchy)" },
+                { "F2", "Rename (Hierarchy; Content Browser: the file or folder)" },
                 { "Ctrl + Z  /  Ctrl + Y", "Undo / redo (Ctrl + Shift + Z also redoes)" },
                 { "Ctrl + D", "Duplicate" },
-                { "Delete", "Delete" },
+                { "Delete", "Delete (Content Browser: the file or folder, into the Recycle Bin)" },
                 { "F1", "Play / Stop (Stop puts the scene back as it was)" },
                 { "Esc", "Back to Select mode;  in Select mode: quit (not while typing in a field)" },
             };

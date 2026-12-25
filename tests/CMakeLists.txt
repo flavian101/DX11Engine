@@ -34,6 +34,7 @@ function(dx_add_test path)
     get_filename_component(group "${path}" DIRECTORY)
 
     add_executable(${name} "${path}.cpp")
+    dx_utf8_names(${name})
     if(ARG_EDITOR)
         target_link_libraries(${name} PRIVATE DXEngineEditor)
     else()
@@ -117,6 +118,7 @@ dx_add_test(assets/model_cache_tests)           # an imported model kept ready t
 dx_add_test(assets/asset_catalog_tests)         # which model files lie in the assets folder
 dx_add_test(assets/asset_index_tests)           # every asset kind, cube map folders, the folder tree, queries, thumbnail maths
 dx_add_test(assets/project_import_tests)        # a file copied into the project with what it needs: places, names, nothing twice, all or nothing
+dx_add_test(assets/file_moves_tests)            # files and folders renamed, moved and deleted: who names them, what goes along, all or nothing, taken back
 dx_add_test(assets/model_import_settings_tests) # the "<model>.import" settings: unit, up axis, texture cap; the size in metres
 
 dx_add_test(renderer/shader_cache_tests)        # shader variant lookup: the integer key, the layout hash, what variants are compiled with, hot reload, zero allocations on a hit
@@ -165,10 +167,11 @@ dx_add_test(editor/undo_history_tests EDITOR)   # undo / redo: scene states, sel
 dx_add_test(editor/play_mode_tests EDITOR)      # play mode: scene snapshot + restore, the game runtime, PlayMode (Start / Stop, selection, camera)
 dx_add_test(editor/console_tests EDITOR)        # the engine Log (levels, categories, the file) and the Console's filters, counts and collapsing
 dx_add_test(editor/project_startup_tests EDITOR) # which project the editor opens (command line, recent list, default) and carrying its state over
-dx_add_test(editor/project_scenes_tests EDITOR) # the project's scene files: listing, folders, names, rename, duplicate
+dx_add_test(editor/project_scenes_tests EDITOR) # the project's scene files: listing, folders, names, duplicate
 dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, duplicate / reparent / gizmo write-back, picking, ...
 dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window with the mouse: boxes, arrows, trying the values; --look writes pictures
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
+dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked
 

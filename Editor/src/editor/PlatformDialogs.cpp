@@ -5,6 +5,8 @@
 #include "assets/AssetCatalog.h"
 #include <commdlg.h>
 #include <shobjidl.h>
+#include <wrl/client.h>
+#include <wrl/implements.h>
 #include <filesystem>
 #include <vector>
 
@@ -39,6 +41,30 @@ namespace DXEngine::PlatformDialogs
             if (!s.empty()) s.pop_back();
             return s;
         }
+
+        // Asked by the shell before each thing it deletes: what cannot go to the Recycle Bin (its drive has none) is not deleted.
+        class OnlyToTheBin : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IFileOperationProgressSink>
+        {
+        public:
+            IFACEMETHODIMP PreDeleteItem(DWORD flags, IShellItem*) override { return (flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) ? S_OK : E_ABORT; }
+
+            IFACEMETHODIMP StartOperations() override { return S_OK; }
+            IFACEMETHODIMP FinishOperations(HRESULT) override { return S_OK; }
+            IFACEMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+            IFACEMETHODIMP PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+            IFACEMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+            IFACEMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+            IFACEMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+            IFACEMETHODIMP PostCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+            IFACEMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT result, IShellItem* there) override { if (SUCCEEDED(result) && !there) destroyed = true; return S_OK; }
+            bool destroyed = false;                              // (the user told the shell to: it was larger than the bin)
+            IFACEMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+            IFACEMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+            IFACEMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+            IFACEMETHODIMP ResetTimer() override { return S_OK; }
+            IFACEMETHODIMP PauseTimer() override { return S_OK; }
+            IFACEMETHODIMP ResumeTimer() override { return S_OK; }
+        };
     }
 
     std::string OpenModelFile()
@@ -282,12 +308,24 @@ namespace DXEngine::PlatformDialogs
         if (path.empty()) return false;
         std::wstring wide = std::filesystem::absolute(std::filesystem::path(Widen(path))).make_preferred().wstring();
         if (GetFileAttributesW(wide.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
-        wide.push_back(L'\0');                                  // SHFileOperation takes a list ending in two NULs
-        SHFILEOPSTRUCTW op{};
-        op.wFunc = FO_DELETE;
-        op.pFrom = wide.c_str();
-        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
-        return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        bool done = false;
+        {
+            Microsoft::WRL::ComPtr<IFileOperation> operation;
+            Microsoft::WRL::ComPtr<IShellItem> item;
+            const Microsoft::WRL::ComPtr<OnlyToTheBin> sink = Microsoft::WRL::Make<OnlyToTheBin>();
+            BOOL aborted = FALSE;
+            // (the shell itself asks before it destroys something all the same: a folder that is larger than the bin)
+            done = sink && SUCCEEDED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&operation)))
+                && SUCCEEDED(operation->SetOperationFlags(FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE))
+                && (operation->SetOwnerWindow(GetActiveWindow()), true)          // (its question stands before the editor)
+                && SUCCEEDED(SHCreateItemFromParsingName(wide.c_str(), nullptr, IID_PPV_ARGS(&item)))
+                && SUCCEEDED(operation->DeleteItem(item.Get(), sink.Get()))
+                && SUCCEEDED(operation->PerformOperations())
+                && SUCCEEDED(operation->GetAnyOperationsAborted(&aborted)) && !aborted && !sink->destroyed;
+        }
+        if (SUCCEEDED(init)) CoUninitialize();
+        return done;
     }
 
     void RevealInFileBrowser(const std::string& path)

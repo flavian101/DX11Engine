@@ -30,6 +30,8 @@ namespace DXEngine
         void ForEach(const Json::Value& document, const std::function<void(const Reference&)>& visit);
         // A copy of the document with, for each name, the one 'map' answers (the same one: it stays).
         Json::Value Rewrite(const Json::Value& document, const std::function<std::string(const Reference&)>& map);
+        // The same for the text that a prefab's copy keeps while its file is missing (PrefabComponent::missing, waiting). ForEach and Rewrite look into it.
+        std::string RewriteKept(const std::string& text, const std::function<std::string(const Reference&)>& map);
 
         // The name ends as a file the engine reads does (a model, a picture, a sky, a scene, a prefab, a rock, a preset, a sound).
         bool LooksLikeAsset(const std::string& name);

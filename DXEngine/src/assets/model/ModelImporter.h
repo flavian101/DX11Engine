@@ -52,6 +52,8 @@ namespace DXEngine
         void Ask(const std::string& path, bool reload = false, bool whenIdle = false);
         // It was asked for and has not come out of NextArrival yet.
         bool IsOnItsWay(const std::string& path) const;
+        // Anything is on its way, also what nobody wants any more: files are being read.
+        bool IsBusy() const { return !m_Arrived.empty() || (m_Queue && !m_Queue->IsIdle()); }
 
         // A file that was asked for and has been read, or could not be. Nothing has happened with it yet, unless Import needed it meanwhile.
         struct Arrival

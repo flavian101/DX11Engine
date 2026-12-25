@@ -56,8 +56,15 @@ namespace DXEngine
             // A terrain made from a picture once and sculpted since still has the picture's name: nothing is read from it.
             bool IsUnused(const Value& object, const std::string& key) { return key == "heightmap" && object["source"].IsString() && object["source"].AsString() != "heightmap"; }
 
+            // What a scene says of a prefab's copy whose file is missing is kept as text in the open editor (PrefabComponent::missing, waiting).
+            bool IsKept(const Value& v, const std::string& key)
+            {
+                return (key == "missing" || key == "waiting") && v.IsString() && (v.AsString().starts_with('{') || v.AsString().starts_with('['));
+            }
+
             void Visit(const Value& v, const std::string& key, const Map& map)
             {
+                if (IsKept(v, key)) { if (const Json::ParseResult kept = Json::Parse(v.AsString()); kept.ok) Visit(kept.value, {}, map); return; }
                 if (v.IsString()) { if (!NeverAFile(key)) MapText(v.AsString(), map); return; }
                 if (v.IsArray()) { for (size_t i = 0; i < v.Size(); ++i) Visit(v.At(i), key, map); return; }
                 if (!v.IsObject()) return;
@@ -68,6 +75,7 @@ namespace DXEngine
 
             Value Mapped(const Value& v, const std::string& key, const Map& map)
             {
+                if (IsKept(v, key)) return Value(RewriteKept(v.AsString(), map));
                 if (v.IsString()) return NeverAFile(key) ? v : Value(MapText(v.AsString(), map));
                 if (v.IsArray())
                 {
@@ -91,6 +99,15 @@ namespace DXEngine
         }
 
         Value Rewrite(const Value& document, const Map& map) { return Mapped(document, {}, map); }
+
+        std::string RewriteKept(const std::string& text, const Map& map)
+        {
+            const Json::ParseResult kept = text.empty() ? Json::ParseResult{} : Json::Parse(text);
+            if (!kept.ok) return text;
+            bool changed = false;
+            const Value now = Mapped(kept.value, {}, [&](const Reference& r) { std::string name = map(r); changed = changed || (!name.empty() && name != r.file); return name; });
+            return changed ? now.Dump(0) : text;
+        }
 
         bool LooksLikeAsset(const std::string& name)
         {

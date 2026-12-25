@@ -3,6 +3,7 @@
 #include "GltfNotes.h"
 #include "TextureSearch.h"
 #include "assets/AssetCatalog.h"
+#include "assets/FileOps.h"
 #include <algorithm>
 #include <cctype>
 #include <deque>
@@ -21,13 +22,7 @@ namespace DXEngine::ModelFiles
             for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             return s;
         }
-        // The name a file says: UTF-8 when it is that, else in the letters of the system (an .mtl of an older program). Empty: neither.
-        fs::path ToPath(const std::string& name)
-        {
-            try { return fs::path(std::u8string(reinterpret_cast<const char8_t*>(name.data()), name.size())); } catch (const std::exception&) {}
-            try { return fs::path(name); } catch (const std::exception&) {}
-            return {};
-        }
+        using FileOps::ToPathOfAnyLetters;
         std::string Utf8(const fs::path& p) { const std::u8string s = p.generic_u8string(); return std::string(reinterpret_cast<const char*>(s.data()), s.size()); }
         std::string ExtensionOf(const fs::path& p) { return Lower(Utf8(p.extension())); }
 
@@ -114,7 +109,7 @@ namespace DXEngine::ModelFiles
         // A picture: the file the importer opens for the name.
         const auto takePicture = [&](const std::string& name)
         {
-            const fs::path written = ToPath(TextureSearch::Plain(name));
+            const fs::path written = ToPathOfAnyLetters(TextureSearch::Plain(name));
             if (written.empty()) return false;
             const fs::path file = fs::absolute(TextureSearch::Find(written, home), ec).lexically_normal();
             if (ec || !IsThere(file) || Pictures().count(ExtensionOf(file)) == 0) return false;
@@ -137,7 +132,7 @@ namespace DXEngine::ModelFiles
         // A .bin or .mtl: where the file that names it says, else beside it.
         const auto takeData = [&](const std::string& name, const fs::path& folder)
         {
-            const fs::path written = ToPath(name);
+            const fs::path written = ToPathOfAnyLetters(name);
             if (written.empty() || !IsData(ExtensionOf(written))) return false;
             for (const fs::path& file : { (folder / written).lexically_normal(), folder / written.filename() })
                 if (IsThere(file)) { takeWhereItIs(file); return true; }
@@ -152,7 +147,7 @@ namespace DXEngine::ModelFiles
                 std::replace(uri.begin(), uri.end(), '\\', '/');
                 for (const std::string& name : { uri, PercentDecoded(uri) })     // (as it stands there is what is opened)
                 {
-                    const fs::path written = ToPath(name), file = (home / written).lexically_normal();
+                    const fs::path written = ToPathOfAnyLetters(name), file = (home / written).lexically_normal();
                     if (written.is_relative() && IsThere(file)) { takeWhereItIs(file); break; }
                 }
                 if (!takePicture(uri)) takePicture(PercentDecoded(uri));        // (a picture is not always taken from where the glTF says)
@@ -162,7 +157,7 @@ namespace DXEngine::ModelFiles
 
         // ---- what a reader opens by itself
         const std::string kind = ExtensionOf(whole), stem = Utf8(whole.stem());
-        const auto beside = [&](const std::string& name) { if (const fs::path file = home / ToPath(name); IsThere(file)) takeWhereItIs(file); };
+        const auto beside = [&](const std::string& name) { if (const fs::path file = home / ToPathOfAnyLetters(name); IsThere(file)) takeWhereItIs(file); };
         if (kind == ".md5mesh") beside(stem + ".md5anim");
         if (kind == ".md3")
         {
@@ -182,8 +177,8 @@ namespace DXEngine::ModelFiles
             const std::string decoded = PercentDecoded(name);
             const auto either = [&](const std::string& n)
             {
-                const bool data = IsData(ExtensionOf(ToPath(n)));
-                if (exact && !IsThere((data ? folder : home) / ToPath(data ? n : TextureSearch::Plain(n)))) return false;       // (a whole path is itself)
+                const bool data = IsData(ExtensionOf(ToPathOfAnyLetters(n)));
+                if (exact && !IsThere((data ? folder : home) / ToPathOfAnyLetters(data ? n : TextureSearch::Plain(n)))) return false;       // (a whole path is itself)
                 return data ? takeData(n, folder) : takePicture(n);
             };
             return known->second = either(name) || (decoded != name && either(decoded));

@@ -65,6 +65,7 @@ namespace DXEngine
         // Every frame: takes a list that is ready and starts the next one when it is time. 'watched': somebody looks at it.
         void Update(EditorContext& ctx, bool watched);
         void UpdateNow(EditorContext& ctx);                       // ... and waits for it
+        void LookAgain() { m_HasState = false; m_Text.reset(); }  // files have come, gone or got other names
         void SceneReplaced();                                     // another scene was opened: nothing is known about it yet
         // How it is made: no scene, no thread. 'root': the project's folder.
         static std::vector<SceneAsset> Scan(const std::string& sceneText, const std::string& root);

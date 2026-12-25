@@ -1,6 +1,7 @@
 #pragma once
 #include "EditorContext.h"
 #include "scene/SceneSnapshot.h"
+#include "assets/RenamedFiles.h"
 #include <string>
 #include <vector>
 
@@ -62,6 +63,10 @@ namespace DXEngine
         Outcome Undo(EditorContext& ctx, IAssetBridge& bridge, const std::vector<Entity>& keep = {});
         Outcome Redo(EditorContext& ctx, IAssetBridge& bridge, const std::vector<Entity>& keep = {});
 
+        // Files have other names now (FileMoves), and what is loaded is known by those (LoadedNames, PrefabLibrary::Renamed). No step: every state of
+        // the history says the new names from here on, so undo never brings an old one back. 'changed': the scene's contents were made anew for it.
+        Outcome Rename(EditorContext& ctx, IAssetBridge& bridge, const RenamedFiles& renamed, const std::vector<Entity>& keep = {});
+
         bool IsActive() const { return !m_States.empty(); }
         bool CanUndo() const { return m_Index > 0; }
         bool CanRedo() const { return IsActive() && m_Index + 1 < m_States.size(); }
@@ -73,18 +78,26 @@ namespace DXEngine
         uint64_t Version() const { return m_Version; }
         // Which state the scene is in: undo comes back to the same number, so "is it as it was then?" can be asked. (Without a history: another
         // number with every edit.)
-        uint64_t State() const { return IsActive() ? m_Numbers[m_Index] : ~m_Version; }
+        uint64_t State() const { return IsActive() ? m_States[m_Index].number : ~m_Version; }
         // The scene's text at the current step; null without a history. (Valid until the next change to it.)
-        const std::string* Text() const { return IsActive() ? &m_States[m_Index] : nullptr; }
-        void Clear() { m_States.clear(); m_Numbers.clear(); m_Index = 0; m_Bytes = 0; ++m_Version; }
+        const std::string* Text() const { return IsActive() ? &m_States[m_Index].text : nullptr; }
+        void Clear() { m_States.clear(); m_Renames.clear(); m_Index = 0; m_Bytes = 0; ++m_Version; }
 
     private:
         Outcome Step(EditorContext& ctx, IAssetBridge& bridge, const std::vector<Entity>& keep, size_t target);
         void Trim();
 
         Limits m_Limits;
-        std::vector<std::string> m_States;
-        std::vector<uint64_t> m_Numbers;                     // State() of each
+        struct Kept
+        {
+            std::string text;
+            uint64_t number = 0;                             // State()
+            size_t names = 0;                                // how many of m_Renames its text knows of: the others when it is needed
+        };
+        void TellNames(Kept& state);
+
+        std::vector<Kept> m_States;
+        std::vector<RenamedFiles> m_Renames;                 // the oldest first
         uint64_t m_LastNumber = 0;
         size_t m_Index = 0;
         size_t m_Bytes = 0;

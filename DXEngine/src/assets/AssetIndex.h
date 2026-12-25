@@ -63,6 +63,9 @@ namespace DXEngine::Assets
     // empty list. At most 'maxFiles' files are read (a runaway folder must not stall the UI).
     std::vector<AssetEntry> ScanAssets(const std::string& rootDirectory, size_t maxFiles = 20000);
 
+    // Every folder under 'rootDirectory' (relative, '/'), also one with nothing in it. The same ones are skipped.
+    std::vector<std::string> ScanFolders(const std::string& rootDirectory, size_t maxFolders = 20000);
+
     // ---- folders ('/'-separated, relative, "" = the root)
     std::string ParentFolder(const std::string& folder);                       // "a/b" -> "a", "a" -> ""
     std::string FolderName(const std::string& folder);                         // "a/b" -> "b"
@@ -78,7 +81,8 @@ namespace DXEngine::Assets
     };
 
     // The tree of folders that hold at least one entry of the wanted kinds (anywhere below). The root has an empty name and path.
-    FolderNode BuildFolderTree(const std::vector<AssetEntry>& entries, KindMask kinds);
+    // 'also': folders that are in it whatever they hold (ScanFolders).
+    FolderNode BuildFolderTree(const std::vector<AssetEntry>& entries, KindMask kinds, const std::vector<std::string>& also = {});
     const FolderNode* FindFolder(const FolderNode& root, const std::string& path);   // null when there is no such folder in the tree
 
     // ---- queries

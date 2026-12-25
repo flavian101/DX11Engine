@@ -52,7 +52,6 @@ namespace DXEngine
         bool SamePath(const std::string& a, const std::string& b);
 
         // ---- changes on disk (paths relative to 'root'). False with 'error' when it did not happen; nothing is overwritten.
-        bool Rename(const std::string& root, const std::string& from, const std::string& newName, std::string& to, std::string& error);
         bool Duplicate(const std::string& root, const std::string& from, std::string& copy, std::string& error);
 
         // "just now", "5 min ago", "3 h ago", "yesterday", "12 days ago", or the date.

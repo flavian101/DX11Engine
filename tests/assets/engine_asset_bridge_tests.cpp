@@ -7,6 +7,9 @@
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "assets/AssetNames.h"
+#include "assets/LoadedNames.h"
+#include "assets/RenamedFiles.h"
+#include "assets/model/ModelLoader.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include <cstdio>
@@ -194,6 +197,48 @@ static void TestUnloadedAndReimportedModelsStayNameable()
     CHECK(saved.warnings.empty() && saved.text.find("model/models/horse.fbx#mesh/0") != std::string::npos);
 }
 
+// A model's file is renamed or moved while it is loaded (ModelLoader::Rename, LoadedNames::Change): what is saved says the new name, from the same meshes.
+static void TestRenamedModels()
+{
+    Fixture f; auto bridge = f.Bridge();
+    auto horse = bridge.ResolveModel("models/horse.fbx");
+    CHECK(horse != nullptr);
+    if (!horse) return;
+    Scene scene;
+    Entity e = scene.CreateEntity("body");
+    { MeshRendererComponent r; r.mesh = horse->meshes[0].mesh; r.materials = { horse->materials[0] }; e.Add<MeshRendererComponent>(r); }
+    horse->materials[0]->SetTexture(TextureSlot::Diffuse, std::make_shared<FakeTexture>(f.root + "/textures/a.png"));
+
+    const auto rename = [&](std::initializer_list<std::pair<const char*, const char*>> files)
+    {
+        RenamedFiles renamed(f.root);
+        for (const auto& [from, to] : files) { fs::create_directories(fs::path(f.root + "/" + to).parent_path()); fs::rename(f.root + "/" + from, f.root + "/" + to); renamed.Add(from, to); }
+        const auto shared = ModelLoader::MakeShared();
+        ModelLoader::Rename(*shared, renamed);
+        ModelLoader::ForgetCooked(renamed);
+        LoadedNames::Change(f.library, &scene, renamed);
+    };
+    rename({ { "models/horse.fbx", "animals/pony.fbx" }, { "textures/a.png", "textures/coat.png" } });
+    const int imports = f.imports;
+    CHECK(f.library.Count() == 1 && f.library.Contains(f.root + "/animals/pony.fbx") && !f.library.Contains(f.root + "/models/horse.fbx"));
+    CHECK(bridge.NameMesh(*horse->meshes[1].mesh) == "model/animals/pony.fbx#mesh/1" && bridge.NameMaterial(*horse->materials[0]) == "model/animals/pony.fbx#material/0");
+    CHECK(bridge.NameModelOfSkeleton(*horse->skeleton) == "animals/pony.fbx" && horse->sourcePath == f.root + "/animals/pony.fbx");
+    CHECK(bridge.NameTexture(*horse->materials[0]->GetTexture(TextureSlot::Diffuse), TextureSlot::Diffuse) == "textures/coat.png");
+    const std::string text = SceneSerializer::Save(scene, bridge).text;
+    CHECK(text.find("model/animals/pony.fbx#mesh/0") != std::string::npos && text.find("horse.fbx") == std::string::npos);
+    CHECK(bridge.ResolveModel("animals/pony.fbx") == horse && f.imports == imports);                                       // not read again
+
+    // another file gets the name the first one had: it is another model
+    std::ofstream(f.root + "/models/horse.fbx") << "y";
+    auto second = bridge.ResolveModel("models/horse.fbx");
+    CHECK(second && second != horse && f.imports == imports + 1 && f.library.Count() == 2);
+    if (!second) return;
+    // its file deleted, and the first renamed back to it while the second is still loaded: each keeps to its own
+    fs::remove(f.root + "/models/horse.fbx");
+    rename({ { "animals/pony.fbx", "models/horse.fbx" } });
+    CHECK(f.library.Count() == 1 && bridge.ResolveModel("models/horse.fbx") == horse && f.imports == imports + 1 && bridge.NameMesh(*horse->meshes[0].mesh) == "model/models/horse.fbx#mesh/0");
+}
+
 static void TestTextureNames()
 {
     Fixture f; auto bridge = f.Bridge();
@@ -376,6 +421,7 @@ int main()
         { "generated meshes: name and rebuild",           TestGeneratedMeshes },
         { "model parts: import on demand, both ways",     TestModelParts },
         { "unloaded / re-imported models stay nameable",  TestUnloadedAndReimportedModelsStayNameable },
+        { "loaded models whose files are renamed",        TestRenamedModels },
         { "texture names (files, cube maps, no device)",  TestTextureNames },
         { "a scene through two bridges",                  TestSceneThroughTwoBridges },
         { "reuse: a live scene hands out its textures",   TestReuseTexturesOfALiveScene },

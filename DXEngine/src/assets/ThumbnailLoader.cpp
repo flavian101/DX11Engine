@@ -115,6 +115,19 @@ namespace DXEngine::Assets
         return (ToPath(m_CacheFolder) / name).generic_string();
     }
 
+    void ThumbnailLoader::Renamed(const std::string& from, const std::string& to, int maxDimension) const
+    {
+        const std::string now = CacheFile(to, maxDimension);
+        if (now.empty()) return;
+        std::error_code ec;
+        const fs::path file = ToPath(to);
+        const auto size = fs::file_size(file, ec);
+        const auto time = fs::last_write_time(file, ec);
+        if (ec) return;
+        const std::string was = ThumbnailFileName(NormalizePath(from), static_cast<uint64_t>(size), static_cast<int64_t>(time.time_since_epoch().count()), maxDimension);
+        fs::rename(ToPath(m_CacheFolder) / was, ToPath(now), ec);
+    }
+
     bool ThumbnailLoader::Store(const std::string& sourcePath, int maxDimension, const Pixels8& pixels,
                                 int sourceWidth, int sourceHeight, bool hdr) const
     {

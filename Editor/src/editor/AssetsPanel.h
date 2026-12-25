@@ -102,6 +102,14 @@ namespace DXEngine
         // Another scene is open: what was asked for the last one is imported, no more.
         void SceneReplaced(EditorContext& ctx);
         void Rescan();                                           // read the assets folder again
+        // Files are being read or copied right now: none of them may be moved.
+        bool IsReading() const { if (m_Importer.IsBusy()) return true; for (const Request& r : m_Requests) if (r.bringing || (r.asked && !r.ready)) return true; return false; }
+        // Files and folders were moved, deleted or made (AssetFileTools): what the panel knows by its name goes on by the new one.
+        void FilesChanged(EditorContext& ctx, const AssetFileTools::Outcome& what);
+        // What F2, Del and the context menu are about: the selected folder or file, as the project names it. Nothing when it is not the project's own.
+        AssetFileTools::Target SelectedTarget(const EditorContext& ctx) const;
+        bool ShowsSelected() const;                              // it is among the tiles: only then do the keys mean it
+        void SelectFolder(const std::string& folder) { m_SelectedFolder = folder; m_Selected.clear(); }      // a folder's tile, seen from the assets folder
         void GeneratePreviews();                                 // queue every model that has no picture yet
         void CancelPreviews() { m_PreviewQueue.clear(); m_PreviewTotal = 0; }
 
@@ -111,7 +119,7 @@ namespace DXEngine
         void SetSearch(const std::string& text);
         void ShowUsed(bool used) { m_ShowUsed = used; }                            // "Used by this scene" / the folders
         bool ShowsUsed() const { return m_ShowUsed && m_Visible; }                 // ... and somebody can see it
-        void SelectPath(const std::string& path) { m_Selected = path; }            // an asset's path relative to the assets folder; a full one for a file outside
+        void SelectPath(const std::string& path) { m_Selected = path; m_SelectedFolder.clear(); }            // an asset's path relative to the assets folder; a full one for a file outside
         const std::string& SelectedPath() const { return m_Selected; }
         // A double click: a model is imported and added to the scene, a skybox becomes the sky, a scene is opened.
         // False when there is no such asset.
@@ -212,7 +220,10 @@ namespace DXEngine
         void DrawSources(EditorContext& ctx);
         void DrawUsedHead(EditorContext& ctx);
         void DrawUsedActions(EditorContext& ctx, const SceneAsset& asset, bool menu);
-        void DrawFolderTree(const Assets::FolderNode& node, bool root);
+        void DrawFolderTree(EditorContext& ctx, const Assets::FolderNode& node, bool root);
+        void DrawFolderMenu(EditorContext& ctx, const std::string& folder);       // right after the folder's item
+        AssetFileTools::Target TargetOf(const EditorContext& ctx, const Assets::AssetEntry& entry) const;
+        std::string StoredFolder(const EditorContext& ctx, const std::string& folder) const;     // as the project names it: "assets/textures"
         void DrawContent(EditorContext& ctx);
         void DrawItem(EditorContext& ctx, const GridItem& item, float tile, float rowWidth);
         void DrawAssetMenu(EditorContext& ctx, const Assets::AssetEntry& entry);
@@ -225,6 +236,7 @@ namespace DXEngine
         // ---- what is in the folder
         std::string                    m_Folder = "assets";
         std::vector<Assets::AssetEntry> m_Entries;
+        std::vector<std::string>       m_Folders;               // every folder but those of cube maps, also the empty ones
         Assets::FolderNode             m_TreeAll;               // every folder: navigation
         Assets::FolderNode             m_TreeShown;             // folders that hold something of the chosen kinds: the folder tiles
         std::vector<GridItem>          m_Items;                 // what the content area lists now
@@ -247,6 +259,7 @@ namespace DXEngine
         std::vector<std::string>       m_Back, m_Forward;
         bool                           m_RevealCurrent = false; // open the tree down to m_Current once
         std::string                    m_Selected;              // the selected entry's path ("" = none)
+        std::string                    m_SelectedFolder;        // ... or the folder whose tile is selected
         char                           m_Filter[96] = {};
         Chip                           m_Chip = Chip::All;
         float                          m_TileSize = 124.0f;     // logical pixels (times the UI scale)

@@ -10,6 +10,8 @@
 #include "editor/modes/ScatterMode.h"
 #include "core/Log.h"
 #include "assets/model/ModelAsset.h"
+#include "resources/material/Material.h"
+#include "RHI/GraphicsDevice.h"
 #include "physics/ScatterSolids.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
@@ -357,6 +359,7 @@ namespace DXEngine
                 size_t variant = 0, variants = 0;
                 std::string path, before;               // before: the model it takes the place of
                 Uuid object;                            // or the object
+                size_t renames = 0;                     // AssetFileTools::Renames when it was chosen: the two names may have changed since
             };
             bool IsOfShown(const Pick& p, uint32_t item) const { return p.item == item && (p.entity == m_Shown || (p.group == m_ShownGroup && !(p.group == Uuid{}))); }
             Pick* PickFor(uint32_t item, size_t variant)
@@ -415,14 +418,17 @@ namespace DXEngine
                 m_Problem = nullptr;
                 if (IsRead(ctx, model))                       // it takes a while: the item is there once its model is
                 {
-                    ctx.whenLoaded(model, [this, item = std::move(item), materials = std::move(materials), model, foliage, self = m_Shown]
+                    ctx.whenLoaded(model, [this, item = std::move(item), materials = std::move(materials), model, foliage, self = m_Shown, renames = ctx.files.Renames()]
                                           (EditorContext& then, const std::shared_ptr<ModelAsset>& asset, bool failed) mutable
                     {
                         Entity e = then.scene ? then.scene->FindByUuid(self) : Entity();
                         if ((!asset && !failed) || !e.IsValid() || !e.Has<ScatterComponent>()) return;
-                        const char* problem = Fit(item.variants[0], model, asset);
+                        const char* problem = Fit(item.variants[0], then.files.NameSince(model, renames), asset);
                         if (!problem || foliage)
                         {
+                            for (const auto& material : materials)          // (files may have got other names meanwhile)
+                                if (material) for (const auto& texture : material->GetTextures())
+                                    if (texture) if (const std::string name = then.files.NameSince(texture->GetDebugName(), renames); name != texture->GetDebugName()) texture->SetDebugName(name);
                             AddItem(then, e.Get<ScatterComponent>(), std::move(item), std::move(materials));
                             LinkedCopies::Sync(*then.scene, e);             // (the editor does that for what is selected: this may not be)
                         }
@@ -751,7 +757,7 @@ namespace DXEngine
                 if (pending && path == has) return;      // back to what it has
                 if (!IsRead(ctx, path)) { Use(ctx, v, path); return; }
                 const uint64_t number = ++m_Numbers;
-                m_Picks.push_back({ number, m_Shown, m_ShownGroup, item.id, index, item.variants.size(), path, v.model, v.object });
+                m_Picks.push_back({ number, m_Shown, m_ShownGroup, item.id, index, item.variants.size(), path, v.model, v.object, ctx.files.Renames() });
                 ctx.whenLoaded(path, [this, number](EditorContext& then, const std::shared_ptr<ModelAsset>& asset, bool failed)
                 {
                     const auto it = std::find_if(m_Picks.begin(), m_Picks.end(), [&](const Pick& p) { return p.number == number; });
@@ -765,8 +771,8 @@ namespace DXEngine
                         {
                             if (item.id != pick.item || pick.variants != item.variants.size() || pick.variant >= item.variants.size()) continue;
                             ScatterVariant& now = item.variants[pick.variant];
-                            if (now.model != pick.before || !(now.object == pick.object)) break;       // something else was made of it
-                            problem = Fit(now, pick.path, asset);
+                            if (now.model != then.files.NameSince(pick.before, pick.renames) || !(now.object == pick.object)) break;       // something else was made of it
+                            problem = Fit(now, then.files.NameSince(pick.path, pick.renames), asset);
                             if (problem) break;
                             then.MarkEdited();
                             LinkedCopies::Sync(*then.scene, e);             // (the editor does that for what is selected: this may not be)

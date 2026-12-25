@@ -51,6 +51,7 @@ namespace DXEngine
         void Ask(const std::string& path, bool reload = false, bool whenIdle = false);
         // Waiting, being read, or read and not taken yet.
         bool Has(const std::string& path) const;
+        bool IsIdle() const;                       // it has nothing at all
         // The next one that is done, whether it could be read or not. False when there is none.
         bool Take(Loaded& out);
 

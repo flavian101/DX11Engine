@@ -152,6 +152,7 @@ namespace DXEngine
         bool InAGesture() const;
         void ApplyPrefabRequests();                     // what the panels asked of PrefabTools: before anything is drawn, as undo
         void ApplyAssetRequests();                      // ... and of SceneAssets
+        void ApplyFileRequests();                       // ... and of AssetFileTools
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
         std::string GameExecutable() const;               // Game.exe: next to the editor, else where the build put it ("" = not found)

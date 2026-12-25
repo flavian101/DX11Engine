@@ -31,6 +31,9 @@ namespace DXEngine
         void Shutdown() override;
         std::string GetName() const override { return "ParticlePass"; }
 
+        // Files were renamed or deleted: a path may be another picture now, so each is read again when it is next drawn.
+        void ForgetSprites() { m_Sprites.clear(); }
+
     private:
         // The sprite for a path: null for "" (no picture) and for a file that failed to load (reported once, remembered).
         RHI::ITexture* Sprite(FrameContext& ctx, const std::string& path);

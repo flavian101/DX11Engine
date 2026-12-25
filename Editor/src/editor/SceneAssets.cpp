@@ -346,6 +346,7 @@ namespace DXEngine
             const std::string text = ProjectImport::Describe(done.source, done.result);
             if (done.result.ok) Log::Info("Import", text); else { Log::Error("Import", text); ctx.notice = text; }
             m_NewFiles = m_NewFiles || (done.result.ok && !done.result.wasThere);
+            if (done.result.ok) ctx.files.FileCameIn();
             const auto it = m_Copying.find(done.tag);
             if (it == m_Copying.end()) continue;                  // for a scene that is not open any more
             if (done.result.ok) m_Copied.push_back({ it->second, done.result.file, done.result.bytes }); else m_NotCopied.push_back(text);

@@ -816,9 +816,12 @@ static void TestSceneFileAsksForTheNameInTheEditor()
 
     // the open scene's file renamed by the scene browser: Save writes the new name
     std::filesystem::rename(env.dir + "/assets/scenes/First.dxscene", env.dir + "/assets/scenes/Renamed.dxscene");
-    files.FileMoved(env.dir + "/assets/scenes/First.dxscene", env.dir + "/assets/scenes/Renamed.dxscene");
+    RenamedFiles renamed(env.dir), another(env.dir);
+    renamed.Add("assets/scenes/First.dxscene", "assets/scenes/Renamed.dxscene");
+    another.Add("assets/scenes/Other.dxscene", "x.dxscene");
+    files.Renamed(renamed);
     CHECK(files.Path() == env.dir + "/assets/scenes/Renamed.dxscene");
-    files.FileMoved(env.dir + "/assets/scenes/Other.dxscene", env.dir + "/x.dxscene");           // not this scene: nothing
+    files.Renamed(another);                                                                      // not this scene: nothing
     CHECK(files.Path() == env.dir + "/assets/scenes/Renamed.dxscene");
 }
 

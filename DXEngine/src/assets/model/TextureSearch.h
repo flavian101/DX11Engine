@@ -18,6 +18,9 @@ namespace DXEngine::TextureSearch
     // usual texture folder (textures, Textures, maps, materials, ...) inside it and inside its parent. Only those that exist.
     std::vector<std::filesystem::path> Folders(const std::filesystem::path& modelDirectory);
 
+    // One of those usual names, in any capitals.
+    bool IsTextureFolder(const std::string& name);
+
     // A name as the importer looks for it: with '/', and without a leading "./" or "../".
     std::string Plain(std::string name);
 

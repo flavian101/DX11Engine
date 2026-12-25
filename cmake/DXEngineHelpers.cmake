@@ -58,6 +58,17 @@ function(dx_embed_windows_resources target)
     endif()
 endfunction()
 
+# dx_utf8_names(<target>)
+#
+# File names are UTF-8 everywhere in the engine. Without this Windows reads a narrow string in the system's old code page: a file called in
+# another script than the system's could not be opened, and looking through a folder with one in it failed. Every program and test has it.
+function(dx_utf8_names target)
+    if(MSVC)
+        target_sources(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cmake/Utf8.manifest")
+        source_group("Resources" FILES "${CMAKE_SOURCE_DIR}/cmake/Utf8.manifest")
+    endif()
+endfunction()
+
 # dx_windows_application(<target>)
 #
 # A window program, not a console one: no command prompt opens next to it. What the engine says goes to the editor's Console, the

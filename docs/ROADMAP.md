@@ -1333,7 +1333,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
     the asynchronous form: whatever waited for the save (New, Open, Quit) goes on once it is saved. Ctrl+O and File > Open Scene show
     the project's scenes in a dialog that filters as you type.
   * The **Scenes** window (View > Scenes, under the Hierarchy): every scene of the project (`ProjectScenes`: assets/ and the project
-    folder itself), the open one marked; New / Save / Save As; Open, Rename (the open scene follows: `FileMoved`), Duplicate, Show in
+    folder itself), the open one marked; New / Save / Save As; Open, Rename (the open scene follows; since C3 by `AssetFileTools`), Duplicate, Show in
     the Content Browser or Explorer, Delete (to the Recycle Bin; not the open scene).
   * Asset fields (`AssetPicker`): a texture of a material or a terrain layer, a Scatter's model, a heightmap and the sky's HDR image are
     chosen from the project's assets (a list with pictures and a search box), dropped from the Content Browser, or imported from disk,
@@ -1392,7 +1392,21 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * Tests: `project_import_tests` (`--bring <file> <folder>` does it with a file of yours), `model_cache_tests`, `game_build_tests`,
     `scene_assets_tests`, `editor_ui_tests`. *Not in C2:* dragging files in from the Explorer; a prefab's or a rock's own files when it is imported
     alone.
-* C3 (not done): renaming, moving and deleting files without breaking the scenes that use them.
+* C3 (done, tested natively): **files can be renamed, moved and deleted, and nothing breaks.** In the Content Browser: F2, Del, the context menu, a file or
+  folder dropped on another folder (a tile, the tree, the path above the tiles), new folders (empty ones are shown). Every scene, prefab, scatter preset,
+  foliage file and the project's start scene that names a file is updated with it, all of them or nothing; "Take back" undoes the last one. Deleting
+  goes to the Recycle Bin and first says who uses the file; what uses it keeps the name, so a file that is put back is found again.
+  * Names are rewritten (as Godot does), no ids and no redirectors: a project's files stay readable text, and nothing is left behind.
+  * `FileMoves` (engine, no window): `Look` finds who names the files and what is in the way, `Do` moves, rewrites and checks that every model still finds
+    its pictures; when anything fails everything goes back. A model's import settings go with it, and so do the files it needs when it goes to another
+    folder (copied when others need them). What a model names inside its own file cannot be changed: such a picture keeps its name and place, and the
+    dialog says why. `FileUsers` (who names a file), `RenamedFiles` (old name -> new, for a name, a path or a whole document), `FileOps`.
+  * The open scene goes on without loading anything again (`OpenNames`, `LoadedNames`): models, textures, prefabs, the undo history and "unsaved changes"
+    know the new names. Undo never brings an old name back, and a rename is no undo step of the scene.
+  * `AssetFileTools` (editor) asks, looks on a thread and does it between two frames, not while a file is being loaded; the Scenes window uses the same one.
+  * File names are UTF-8 in every program of the engine (`cmake/Utf8.manifest`), so any letters work whatever the system's language is.
+  * Tests: `file_moves_tests`, `asset_file_tools_tests` (`--look <folder>` writes pictures). *Not in C3:* renaming a model means it is prepared once more
+    when it is loaded next; changes made in the Explorer are seen as missing files (C1's "Find file...").
 * C4 (not done): faster daily use (favourites, recent files, filters that stay).
 
 ## 5. Verification status

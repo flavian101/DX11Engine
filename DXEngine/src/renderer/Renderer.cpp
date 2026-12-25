@@ -72,6 +72,7 @@ namespace DXEngine
 
         FrameContext frame;                              // the blackboard: refilled for every view that is drawn
         RenderGraph  graph;                              // GPU passes
+        std::shared_ptr<ParticlePass> particles;         // one of them
 
         SceneExtraction extraction;                      // CPU systems, run by Render
         std::unordered_map<uint32_t, HighlightStyle> highlightScratch;   // the view's highlights by entity, rebuilt per view
@@ -175,7 +176,7 @@ namespace DXEngine
         g.graph.AddPass<AmbientOcclusionPass>("ambient occlusion");   // from the opaque things' depth, on them: before anything seen through
         g.graph.AddPass<MotionPass>("motion");           // what moved, for the temporal anti-aliasing: against the opaque things' depth
         g.graph.AddPass<ForwardPass>("transparent", ForwardPass::Queue::Transparent);
-        g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
+        g.particles = g.graph.AddPass<ParticlePass>("particles");      // after everything blended (depth is read, never written), before the tone mapping: particles are HDR light too
         g.graph.AddPass<ExposurePass>("exposure");       // how bright the scene is: the three passes that follow need to know
         g.graph.AddPass<TemporalPass>("temporal anti-aliasing");   // the scene, smoothed over the pictures: before the bloom, so its glow does not flicker
         g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
@@ -257,6 +258,11 @@ namespace DXEngine
     void Renderer::CutViews()
     {
         for (RenderView* view : m_Views) view->Cut();
+    }
+
+    void Renderer::ForgetSprites()
+    {
+        if (m_Impl && m_Impl->particles) m_Impl->particles->ForgetSprites();
     }
 
     void Renderer::RestartExposure()

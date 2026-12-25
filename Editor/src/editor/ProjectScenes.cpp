@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ProjectScenes.h"
+#include "assets/FileOps.h"
 
 #include <algorithm>
 #include <cctype>
@@ -123,21 +124,7 @@ namespace DXEngine::ProjectScenes
 
     std::string CheckName(const std::string& name)
     {
-        if (name.empty()) return "The scene needs a name.";
-        if (name.size() > 120) return "That name is too long.";
-        for (const char c : name)
-        {
-            if (static_cast<unsigned char>(c) < 32) return "A name cannot hold control characters.";
-            if (std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos)
-                return std::string("A name cannot hold ") + c + "  (none of  < > : \" / \\ | ? *).";
-        }
-        if (name.back() == '.' || name.back() == ' ' || name.front() == ' ') return "A name cannot start with a space or end with a dot or a space.";
-        static const char* kReserved[] = { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-                                           "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
-        const std::string lower = Lower(name);
-        for (const char* r : kReserved)
-            if (lower == r) return "Windows keeps that name for itself.";
-        return {};
+        return name.empty() ? std::string("The scene needs a name.") : FileOps::CheckName(name);
     }
 
     std::string PathFor(const std::string& folder, const std::string& name)
@@ -177,24 +164,6 @@ namespace DXEngine::ProjectScenes
         const std::string na = Lower(Utf8(fs::absolute(ToPath(a), ec).lexically_normal()));
         const std::string nb = Lower(Utf8(fs::absolute(ToPath(b), ec).lexically_normal()));
         return na == nb;
-    }
-
-    bool Rename(const std::string& root, const std::string& from, const std::string& newName, std::string& to, std::string& error)
-    {
-        error = CheckName(newName);
-        if (!error.empty()) return false;
-        const size_t slash = from.find_last_of('/');
-        const std::string folder = slash == std::string::npos ? std::string() : from.substr(0, slash);
-        to = PathFor(folder, newName);
-        std::error_code ec;
-        const fs::path source = ToPath(root) / ToPath(from), target = ToPath(root) / ToPath(to);
-        if (!fs::is_regular_file(source, ec)) { error = "The file is not there any more."; return false; }
-        const bool caseOnly = Lower(from) == Lower(to);
-        if (from == to) return true;
-        if (!caseOnly && fs::exists(target, ec)) { error = "There is a scene called '" + newName + "' in that folder already."; return false; }
-        fs::rename(source, target, ec);
-        if (ec) { error = ec.message(); return false; }
-        return true;
     }
 
     bool Duplicate(const std::string& root, const std::string& from, std::string& copy, std::string& error)

@@ -65,6 +65,12 @@ namespace DXEngine
         m_Wake.notify_all();                                          // (all: the one that wakes may not be allowed to take it)
     }
 
+    bool ModelLoadQueue::IsIdle() const
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        return m_Waiting.empty() && m_Reading.empty() && m_Done.empty();
+    }
+
     bool ModelLoadQueue::Has(const std::string& path) const
     {
         const std::string key = Assets::NormalizePath(path);

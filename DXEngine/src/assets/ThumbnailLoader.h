@@ -70,6 +70,8 @@ namespace DXEngine::Assets
 
         // The cache file a thumbnail of 'sourcePath' has, or "" when there is no disk cache or the file does not exist.
         std::string CacheFile(const std::string& sourcePath, int maxDimension) const;
+        // The file has another name now ('to' is there): the picture kept of it is kept for that one.
+        void Renamed(const std::string& from, const std::string& to, int maxDimension) const;
         // Writes 'pixels' as the cached thumbnail of 'sourcePath' (best effort: false when the folder cannot be written). The
         // original's size and whether it was a floating point image are kept with it.
         bool Store(const std::string& sourcePath, int maxDimension, const Pixels8& pixels,

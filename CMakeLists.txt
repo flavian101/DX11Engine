@@ -41,7 +41,7 @@ set(DXENGINE_SAMPLES_DIR "" CACHE PATH "The sample project folder (outside the r
 set(DXENGINE_PCH_HEADER         "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/src/dxpch.h")
 set(DXENGINE_RESOURCE_SCRIPT    "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/src/platform/windows/engine.rc")
 
-include(DXEngineHelpers)   # dx_stage_directory(), dx_enable_pch(), dx_embed_windows_resources()
+include(DXEngineHelpers)   # dx_stage_directory(), dx_enable_pch(), dx_embed_windows_resources(), dx_utf8_names()
 include(ThirdParty)        # assimp, meshoptimizer, ImGui, ImGuizmo, the header-only libraries
 
 # The engine, the editor (library + application), a minimal game, the tests

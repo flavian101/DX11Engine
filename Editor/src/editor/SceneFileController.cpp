@@ -1,5 +1,9 @@
 #include "dxpch.h"
 #include "SceneFileController.h"
+#include "assets/AssetNames.h"
+#include "assets/FileOps.h"
+#include "assets/FileUsers.h"
+#include "assets/RenamedFiles.h"
 #include "SceneIO.h"
 #include "core/LoadProgress.h"
 #include "scene/terrain/TerrainData.h"
@@ -130,20 +134,22 @@ namespace DXEngine
         m_RequestedPath.clear();                            // cancelled or failed: stay where we are
     }
 
-    void SceneFileController::FileMoved(const std::string& from, const std::string& to)
+    void SceneFileController::Renamed(const RenamedFiles& renamed, const std::vector<std::string>* written)
     {
-        if (m_Path.empty() || from.empty() || to.empty()) return;
-        const auto same = [](const std::string& a, const std::string& b)
+        // What counts as saved says the new names if the scene's file does. One that was left as it is (it lies outside the project) has to be saved.
+        const std::string file = m_Path.empty() ? m_Path : RenamedFiles::KeyOf(renamed.Now(m_Path), renamed.Root());
+        bool says = m_Path.empty() || !written || std::any_of(written->begin(), written->end(), [&](const std::string& w) { return RenamedFiles::KeyOf(w, renamed.Root()) == file; });
+        if (!says)                                          // it names none of them itself (a prefab in it does): there is nothing to save
         {
-            std::error_code ec;
-            const std::filesystem::path pa = std::filesystem::absolute(a, ec).lexically_normal(), pb = std::filesystem::absolute(b, ec).lexically_normal();
-            std::string sa = pa.generic_string(), sb = pb.generic_string();
-            for (char& c : sa) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            for (char& c : sb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            return sa == sb;
-        };
-        if (!same(m_Path, from)) return;
-        m_Path = to;
+            std::set<std::string> was, names;
+            renamed.ForEach([&](const std::string& key, const std::string&) { was.insert(key); });
+            std::string text;
+            says = FileOps::Read(FileOps::ToPath(AssetNames::FromStoredPath(renamed.Now(m_Path), renamed.Root())), text) && FileUsers::NamesIn(text, renamed.Root(), was, names) && names.empty();
+        }
+        if (m_HasBaseline && says) { m_Baseline = renamed.In(m_Baseline); ++m_BaselineVersion; }
+        const std::string now = renamed.Path(m_Path);
+        if (now == m_Path) return;
+        m_Path = now;
         PathChanged();
     }
 

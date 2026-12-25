@@ -82,18 +82,11 @@ static void TestNames(const fs::path& root)
     CHECK(ProjectScenes::Age(0, 5000).empty());
 }
 
-static void TestRenameAndDuplicate(const fs::path& root)
+static void TestDuplicate(const fs::path& root)
 {
     const std::string r = root.generic_string();
-    std::string to, error;
-    CHECK(ProjectScenes::Rename(r, "assets/scenes/A.dxscene", "Meadow", to, error) && to == "assets/scenes/Meadow.dxscene");
-    CHECK(fs::exists(root / "assets/scenes/Meadow.dxscene") && !fs::exists(root / "assets/scenes/A.dxscene"));
-    // never over another scene, never a bad name, never a file that is gone
-    CHECK(!ProjectScenes::Rename(r, "assets/scenes/Meadow.dxscene", "b", to, error) && !error.empty());
-    CHECK(!ProjectScenes::Rename(r, "assets/scenes/Meadow.dxscene", "bad/name", to, error));
-    CHECK(!ProjectScenes::Rename(r, "assets/scenes/Gone.dxscene", "Other", to, error));
-    // only the case changes: allowed
-    CHECK(ProjectScenes::Rename(r, "assets/scenes/Meadow.dxscene", "meadow", to, error) && fs::exists(root / "assets/scenes/meadow.dxscene"));
+    std::string error;
+    fs::rename(root / "assets/scenes/A.dxscene", root / "assets/scenes/meadow.dxscene");        // (renaming in the editor: file_moves_tests)
 
     std::string copy;
     CHECK(ProjectScenes::Duplicate(r, "assets/scenes/meadow.dxscene", copy, error) && copy == "assets/scenes/meadow copy.dxscene");
@@ -108,7 +101,7 @@ int main()
     fs::create_directories(root);
     std::printf("project scenes: list and folders\n");  TestListAndFolders(root);
     std::printf("project scenes: names\n");             TestNames(root);
-    std::printf("project scenes: rename, duplicate\n"); TestRenameAndDuplicate(root);
+    std::printf("project scenes: rename, duplicate\n"); TestDuplicate(root);
     fs::remove_all(root);
     if (g_failed) { std::printf("%d check(s) FAILED\n", g_failed); return 1; }
     std::printf("all project scenes tests passed\n");

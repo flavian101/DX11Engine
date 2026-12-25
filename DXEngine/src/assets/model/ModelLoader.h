@@ -36,6 +36,7 @@ namespace DXEngine
     class AnimationProcessor;
     class ModelPostProcessor;
     namespace RHI { class IGraphicsDevice; }
+    class RenamedFiles;
 
     class ModelLoader
     {
@@ -44,6 +45,12 @@ namespace DXEngine
         // not loaded again by another, and Forget and ClearCache count for all.
         struct Shared;
         static std::shared_ptr<Shared> MakeShared();
+        // Files have other names now: what is alive of them is known by those, and what is read from the old names next is read from the disk.
+        static void Rename(Shared& shared, const RenamedFiles& renamed);
+        // What was prepared from another file that had one of the new names before (deleted, or renamed itself) is not taken for it. The disk only.
+        static void ForgetCooked(const RenamedFiles& renamed);
+        // Files that were deleted (whole paths): what is alive of them stays, but another file of that name is read from the disk.
+        static void Deleted(Shared& shared, const std::vector<std::string>& files);
 
         // The device makes the meshes' buffers and the textures. Without one every load fails with a message.
         explicit ModelLoader(std::shared_ptr<RHI::IGraphicsDevice> device, std::shared_ptr<Shared> shared = nullptr);

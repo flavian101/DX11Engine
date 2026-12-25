@@ -1,8 +1,14 @@
 #include "dxpch.h"
 #include "ModelLoader.h"
+#include "assets/AssetIndex.h"
+#include "assets/AssetNames.h"
+#include "assets/FileOps.h"
+#include "assets/RenamedFiles.h"
+#include <set>
 #include "GltfNotes.h"
 #include "ModelAsset.h"
 #include "ModelCache.h"
+#include "ModelImportSettings.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/TextureCache.h"
 #include "core/Log.h"
@@ -55,6 +61,77 @@ namespace DXEngine
     };
 
     std::shared_ptr<ModelLoader::Shared> ModelLoader::MakeShared() { return std::make_shared<Shared>(); }
+
+    void ModelLoader::Rename(Shared& shared, const RenamedFiles& renamed)
+    {
+        // both lists have a path up to the first '|' as their key
+        const auto rename = [&](auto& list, const auto& changed)
+        {
+            std::remove_reference_t<decltype(list)> now;
+            for (auto& [key, weak] : list)
+            {
+                const auto alive = weak.lock();
+                if (!alive) continue;
+                const size_t bar = key.find('|');
+                const std::string path = key.substr(0, bar), name = renamed.Path(path);
+                if (name == path) { now.emplace(key, weak); continue; }
+                now[name + key.substr(bar)] = weak;
+                changed(*alive, name);
+            }
+            list = std::move(now);
+        };
+        {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            rename(shared.models, [](ModelAsset& asset, const std::string& path)
+            {
+                asset.sourcePath = path;
+                asset.name = std::filesystem::path(path).filename().string();
+            });
+        }
+        std::lock_guard<std::mutex> lock(shared.textures->mutex);
+        rename(shared.textures->textures, [&](RHI::ITexture& texture, const std::string&) { texture.SetDebugName(renamed.Path(texture.GetDebugName())); });     // (it may be made from the file beside)
+    }
+
+    void ModelLoader::ForgetCooked(const RenamedFiles& renamed)
+    {
+        const std::vector<uint32_t> caps(std::begin(ModelImportSettings::kTextureSizes), std::end(ModelImportSettings::kTextureSizes));
+        const std::string pictures = TextureCache::Directory();
+        bool ground = false;                                                    // (the kept layers of a terrain are named by their pictures)
+        renamed.ForEach([&](const std::string& was, const std::string& now)
+        {
+            const std::filesystem::path file = FileOps::ToPath(AssetNames::FromStoredPath(now, renamed.Root()));
+            if (FileOps::Lower(FileOps::Utf8(file.filename())) == was.substr(was.rfind('/') + 1)) return;           // (it goes on with its own)
+            const std::string path = FileOps::Utf8(file);
+            switch (Assets::ClassifyFile(path))
+            {
+            case Assets::AssetKind::Model:
+                ModelCache::Forget(ModelCache::FileFor(path, ModelImportSettings::LoadFor(path).ToLoadOptions().Key()));
+                break;
+            case Assets::AssetKind::Texture:
+            case Assets::AssetKind::Skybox:
+                ground = true;
+                if (!pictures.empty())
+                    for (const std::string& name : TextureCache::CookedNamesFor(path, caps)) { std::error_code ec; std::filesystem::remove(FileOps::ToPath(pictures) / FileOps::ToPath(name), ec); }
+                break;
+            default: break;
+            }
+        });
+        if (!ground || pictures.empty()) return;
+        std::error_code ec;
+        std::vector<std::filesystem::path> layers;                              // a few at most; they are made again
+        for (std::filesystem::directory_iterator it(FileOps::ToPath(pictures), ec), end; !ec && it != end; it.increment(ec)) if (it->path().extension() == ".layers") layers.push_back(it->path());
+        for (const std::filesystem::path& file : layers) std::filesystem::remove(file, ec);
+    }
+
+    void ModelLoader::Deleted(Shared& shared, const std::vector<std::string>& files)
+    {
+        std::set<std::string> keys;
+        for (const std::string& file : files) keys.insert(FileOps::Key(FileOps::ToPath(file)));
+        const auto drop = [&](auto& list) { std::erase_if(list, [&](const auto& known) { return keys.count(FileOps::Key(FileOps::ToPath(known.first.substr(0, known.first.find('|'))))) != 0; }); };
+        { std::lock_guard<std::mutex> lock(shared.mutex); drop(shared.models); }
+        std::lock_guard<std::mutex> lock(shared.textures->mutex);
+        drop(shared.textures->textures);
+    }
 
     // The usual files on the disk, noting the ones that are read: a cooked model is out of date when any of them changes.
     class ModelLoader::FileNoter : public Assimp::IOSystem

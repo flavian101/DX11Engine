@@ -5,6 +5,7 @@
 #include "ColliderHandles.h"
 #include "MeasureTool.h"
 #include "PrefabTools.h"
+#include "AssetFileTools.h"
 #include "SceneAssets.h"
 #include "ScatterHand.h"
 #include "GizmoTypes.h"
@@ -107,6 +108,8 @@ namespace DXEngine
 
         // Which files the scene uses, and which are missing (the Content Browser shows them; anything may ask).
         SceneAssets sceneAssets;
+        // Renaming, moving and deleting files and folders of the project (asked for by the panels, done by the editor between two frames).
+        AssetFileTools files;
         // The scene as text, as of sceneState (the undo history's); null: there is none, the scene has to be written for it.
         std::function<const std::string*()> sceneText;
 

@@ -12,6 +12,7 @@
 // One library per host, whatever makes the bridges (IAssetBridge::SharePrefabs). Main thread only.
 // ============================================================================
 #include "assets/AssetReferences.h"
+#include "assets/RenamedFiles.h"
 #include "scene/prefab/PrefabText.h"
 #include <functional>
 #include <map>
@@ -40,6 +41,12 @@ namespace DXEngine
         // When one cannot be, those before it are put back: false, with the reason.
         bool Rename(const std::set<std::string>& files, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge,
                     std::vector<std::string>& changed, std::string* error, const std::function<bool(const std::string&)>& leave = {});
+
+        // Files have other names now, on the disk already (FileMoves), and the prefabs among them, or what names them: they are known by those, and so are
+        // the texts they had, so that Undo never brings an old name back. 'renamed' learns which version each text has now.
+        void Renamed(RenamedFiles& renamed, IAssetBridge& bridge);
+        // The file was deleted by the user: Undo does not write it again. Its copies in the scene stay whole.
+        void Deleted(const std::string& file) { m_History.erase(file); }
 
         // Read every file again when it is asked for: they may have changed (a scene is opened).
         void Forget() { m_Files.clear(); }

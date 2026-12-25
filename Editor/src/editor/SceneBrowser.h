@@ -32,11 +32,11 @@ namespace DXEngine
             std::function<void()> newScene;
             std::function<void()> save;
             std::function<void()> saveAs;
-            std::function<void(const std::string& from, const std::string& to)> moved;    // the open scene was renamed
+            std::function<void(const std::string& path)> rename;          // ask for its new name, and to delete it (AssetFileTools)
+            std::function<void(const std::string& path)> remove;
             std::function<void(const std::string& path)> reveal;          // show the file in the Content Browser
             std::function<std::string()> browseOpen;                      // the system dialogs, for files outside the project
             std::function<std::string(const std::string& suggested)> browseSave;
-            std::function<bool(const std::string& path)> recycle;         // to the Recycle Bin; false when it failed
             std::function<void(const std::string& path)> showInExplorer;
             std::function<void(const std::string& line, bool warning)> log;
         };
@@ -64,8 +64,6 @@ namespace DXEngine
         void DrawRowMenu(const ProjectScenes::SceneFile& s);
         void DrawSaveDialog();
         void DrawOpenDialog();
-        void DrawRenameDialog();
-        void DrawDeleteDialog();
         void Log(const std::string& line, bool warning) const { if (m_Hooks.log) m_Hooks.log(line, warning); }
 
         Hooks m_Hooks;
@@ -90,11 +88,5 @@ namespace DXEngine
         // Open Scene
         bool m_OpenOpen = false, m_OpenAppearing = false;
         char m_OpenFilter[96] = {};
-
-        // Rename / Delete (from the window's menu)
-        std::string m_RenameTarget, m_DeleteTarget;
-        bool m_RenameAppearing = false, m_DeleteAppearing = false;
-        char m_RenameName[128] = {};
-        std::string m_RenameError;
     };
 }

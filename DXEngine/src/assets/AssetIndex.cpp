@@ -1,5 +1,6 @@
 #include "AssetIndex.h"
 #include "AssetCatalog.h"
+#include "FileOps.h"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -119,11 +120,12 @@ namespace DXEngine::Assets
 
     AssetKind ClassifyFile(const std::string& fileName)
     {
-        const std::string e = Lower(fs::path(fileName).extension().string());
+        const fs::path file = FileOps::ToPathOfAnyLetters(fileName);           // (a name in an old scene may be in letters that are not UTF-8)
+        const std::string e = Lower(file.extension().string());
         if (e.empty()) return AssetKind::Other;
         if (IsModelExtension(e)) return AssetKind::Model;
         if (IsEnvironmentExtension(e)) return AssetKind::Skybox;
-        if (e == ".exr") return LooksLikeEnvironmentName(fs::path(fileName).stem().string()) ? AssetKind::Skybox : AssetKind::Texture;
+        if (e == ".exr") return LooksLikeEnvironmentName(file.stem().string()) ? AssetKind::Skybox : AssetKind::Texture;
         if (IsTextureExtension(e)) return AssetKind::Texture;
         if (e == ".dxscene") return AssetKind::Scene;
         if (e == ".dxprefab") return AssetKind::Prefab;
@@ -173,6 +175,25 @@ namespace DXEngine::Assets
     }
 
     // ------------------------------------------------------------------ scanning
+    std::vector<std::string> ScanFolders(const std::string& rootDirectory, size_t maxFolders)
+    {
+        std::vector<std::string> folders;
+        std::error_code ec;
+        const fs::path root(rootDirectory);
+        if (rootDirectory.empty() || !fs::is_directory(root, ec)) return folders;
+        fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end && folders.size() < maxFolders; it.increment(ec))
+        {
+            std::error_code itemEc;
+            if (!it->is_directory(itemEc)) continue;
+            const std::string leaf = it->path().filename().string();
+            if (!leaf.empty() && leaf[0] == '.') { it.disable_recursion_pending(); continue; }
+            folders.push_back(it->path().lexically_relative(root).generic_string());
+        }
+        std::sort(folders.begin(), folders.end(), [](const std::string& a, const std::string& b) { const std::string la = Lower(a), lb = Lower(b); return la != lb ? la < lb : a < b; });
+        return folders;
+    }
+
     std::vector<AssetEntry> ScanAssets(const std::string& rootDirectory, size_t maxFiles)
     {
         std::vector<AssetEntry> entries;
@@ -313,21 +334,19 @@ namespace DXEngine::Assets
         }
     }
 
-    FolderNode BuildFolderTree(const std::vector<AssetEntry>& entries, KindMask kinds)
+    FolderNode BuildFolderTree(const std::vector<AssetEntry>& entries, KindMask kinds, const std::vector<std::string>& also)
     {
         FolderNode root;
-        for (const AssetEntry& e : entries)
+        const auto add = [&root](const std::string& folder, size_t items)
         {
-            if (!(KindBit(e.kind) & kinds)) continue;
-
             FolderNode* node = &root;
-            ++node->itemCount;
+            node->itemCount += items;
             std::string path;
             size_t start = 0;
-            while (!e.folder.empty() && start <= e.folder.size())
+            while (!folder.empty() && start <= folder.size())
             {
-                const size_t slash = e.folder.find('/', start);
-                const std::string part = e.folder.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+                const size_t slash = folder.find('/', start);
+                const std::string part = folder.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
                 path = JoinFolder(path, part);
 
                 FolderNode* child = ChildNamed(*node, part);
@@ -338,12 +357,14 @@ namespace DXEngine::Assets
                     child->name = part;
                     child->path = path;
                 }
-                ++child->itemCount;
+                child->itemCount += items;
                 node = child;
                 if (slash == std::string::npos) break;
                 start = slash + 1;
             }
-        }
+        };
+        for (const AssetEntry& e : entries) if (KindBit(e.kind) & kinds) add(e.folder, 1);
+        for (const std::string& folder : also) add(folder, 0);
         SortTree(root);
         return root;
     }

@@ -19,7 +19,9 @@ namespace DXEngine::PlatformDialogs
     // The system "Open file" dialog for a heightmap: a 16-bit PNG, or a raw .r16 / .raw. Same contract as OpenImageFile.
     std::string OpenHeightmapFile();
 
-    // Moves a file (or folder) to the Recycle Bin, so a delete can still be taken back there. False when it is not there or could not be moved.
+    // Moves a file (or folder) to the Recycle Bin, so a delete can still be taken back there. False when it is not there or could not be moved;
+    // what cannot go to the Recycle Bin (its drive has none) is left where it is.
+    // False and gone: it was larger than the bin, and the user told Windows to delete it for good.
     bool MoveToRecycleBin(const std::string& path);
 
     // Shows the file in the system's file browser (Explorer: the file selected); a folder is opened. Does nothing for a path that does not exist.

@@ -7,6 +7,7 @@
 
 namespace DXEngine
 {
+    class RenamedFiles;
     // ==================================================================
     // SceneFileController: the editor's New / Open / Save / Save As, and the "unsaved changes" question that goes with them.
     //
@@ -61,8 +62,10 @@ namespace DXEngine
         // Save As is waiting for askSavePath's answer (what was asked for before it, a New / Open / Quit, goes on once it is saved).
         bool IsAskingForName() const { return m_AskingName; }
 
-        // The scene's file was renamed or moved on disk by the editor (the scene browser): the scene now lives at 'to'.
-        void FileMoved(const std::string& from, const std::string& to);
+        // Files have other names now, in the scene's file as well (FileMoves). The scene lives at its new place if it is one of them; what is not
+        // saved is still not saved, and nothing else counts as changed.
+        // 'written': the documents that say the new names on the disk (null: every one that names them).
+        void Renamed(const RenamedFiles& renamed, const std::vector<std::string>* written = nullptr);
 
         // Draws the "unsaved changes" modal while one is pending. Call every frame, anywhere inside the editor's ImGui frame.
         void OnImGui(EditorContext& ctx);

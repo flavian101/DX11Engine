@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "AssetNames.h"
 #include "EngineRoot.h"
+#include "FileOps.h"
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -60,6 +61,10 @@ namespace DXEngine
             }
 
             bool Size(float v) { return v > 0.0f && v <= 1.0e6f; }
+
+            std::string Slashes(std::string s);
+            // A name as a path; one that an earlier editor stored in the system's own letters, too (they are UTF-8 since). Empty: it is no name.
+            std::filesystem::path PathOf(const std::string& name) { return FileOps::ToPathOfAnyLetters(Slashes(name)); }
 
             std::string Slashes(std::string s)
             {
@@ -186,7 +191,7 @@ namespace DXEngine
 
         std::string EngineName(const std::string& pathUnderEngineAssets)
         {
-            return kEnginePrefix + std::filesystem::path(Slashes(pathUnderEngineAssets)).lexically_normal().generic_string();
+            return kEnginePrefix + PathOf(pathUnderEngineAssets).lexically_normal().generic_string();
         }
 
         std::string ToStoredPath(const std::string& path, const std::string& root)
@@ -194,7 +199,8 @@ namespace DXEngine
             namespace fs = std::filesystem;
             if (path.empty()) return {};
             if (IsEngineName(path)) return path;                // stored already
-            fs::path p = fs::path(Slashes(path)).lexically_normal();
+            fs::path p = PathOf(path).lexically_normal();
+            if (p.empty()) return path;                         // (no name at all)
             if (root.empty()) return p.generic_string();
             if (p.is_relative()) return p.generic_string();     // already "from the root": the file's own business
             // 'p' inside 'folder': its path from there
@@ -206,7 +212,7 @@ namespace DXEngine
                 return !rel.empty() && *rel.begin() != "..";
             };
             fs::path rel;
-            if (inside(fs::path(Slashes(root)), rel)) return rel.generic_string();                    // the project's
+            if (inside(PathOf(root), rel)) return rel.generic_string();                    // the project's
             if (inside(EngineRoot::Get() / "assets", rel)) return EngineName(rel.generic_string());   // one of the engine's own files
             return p.generic_string();                          // outside both: absolute
         }
@@ -216,10 +222,11 @@ namespace DXEngine
             namespace fs = std::filesystem;
             if (stored.empty()) return {};
             if (IsEngineName(stored))
-                return (EngineRoot::Get() / "assets" / fs::path(Slashes(stored.substr(std::strlen(kEnginePrefix))))).lexically_normal().generic_string();
-            const fs::path s(Slashes(stored));
+                return (EngineRoot::Get() / "assets" / PathOf(stored.substr(std::strlen(kEnginePrefix)))).lexically_normal().generic_string();
+            const fs::path s = PathOf(stored);
+            if (s.empty()) return stored;                       // (no name at all)
             if (root.empty() || s.is_absolute()) return s.generic_string();
-            return (fs::path(Slashes(root)) / s).lexically_normal().generic_string();
+            return (PathOf(root) / s).lexically_normal().generic_string();
         }
     }
 }

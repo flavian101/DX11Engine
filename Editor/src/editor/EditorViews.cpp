@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "EditorViews.h"
+#include "assets/RenamedFiles.h"
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -69,6 +70,11 @@ namespace DXEngine
         for (const Entry& e : m_Entries)
             if (e.scene == scene) return &e.view;
         return nullptr;
+    }
+
+    void EditorViews::Renamed(const RenamedFiles& renamed)
+    {
+        for (Entry& e : m_Entries) e.scene = renamed.Now(e.scene);
     }
 
     void EditorViews::Set(const std::string& scene, const EditorView& view)

@@ -173,6 +173,23 @@ namespace DXEngine
         return true;
     }
 
+    void ThumbnailCache::Renamed(const std::string& from, const std::string& to)
+    {
+        for (const int size : { kTileSize, kPreviewSize, kModelSize })
+        {
+            if (m_Loader) m_Loader->Renamed(from, to, size);
+            const auto it = m_Entries.find(Key(from, size));
+            if (it == m_Entries.end()) continue;
+            Entry entry = std::move(it->second);
+            m_Entries.erase(it);
+            const std::string key = Key(to, size);
+            if (const auto old = m_Entries.find(key); old != m_Entries.end()) { Retire(old->second); m_Entries.erase(old); }
+            if (entry.state != State::Ready) continue;           // (one that is being made is asked for again by its new name)
+            entry.path = to;
+            m_Entries.emplace(key, std::move(entry));
+        }
+    }
+
     void ThumbnailCache::Invalidate(const std::string& path)
     {
         const std::string prefix = Assets::NormalizePath(path) + "|";

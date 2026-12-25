@@ -59,6 +59,8 @@ namespace DXEngine
         // A model drawn by the renderer: uploaded, and written to the disk cache. False when the texture could not be made.
         bool  SetModelThumbnail(const std::string& path, const Assets::Pixels8& pixels);
 
+        // The file has another name now ('to' is there): its pictures stay.
+        void Renamed(const std::string& from, const std::string& to);
         // The file changed or was imported again: every size of its thumbnail goes, in memory and on disk.
         void Invalidate(const std::string& path);
         // Everything goes, on disk too (the cache folder's thumbnails).

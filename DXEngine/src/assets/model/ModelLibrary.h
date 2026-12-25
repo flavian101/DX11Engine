@@ -23,6 +23,7 @@ namespace DXEngine
     class Mesh;
     class Material;
     class Skeleton;
+    class RenamedFiles;
 
     struct ImportedModel
     {
@@ -55,6 +56,8 @@ namespace DXEngine
         bool Contains(const std::string& path) const { return Find(path) != nullptr; }
         bool Remove(const std::string& path);                 // the instances in the scene keep working: they share the data
         void NoteInstance(const std::string& path);
+        // The files of some models have other names now: the models go on under those. (LoadedNames changes what else says the old ones.)
+        void Rename(const RenamedFiles& renamed);
 
         const std::vector<ImportedModel>& All() const { return m_Models; }
         size_t Count() const { return m_Models.size(); }

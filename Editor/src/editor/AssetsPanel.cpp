@@ -151,7 +151,11 @@ namespace DXEngine
     {
         m_LastScan = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
         m_Entries = Assets::ScanAssets(m_Folder);
-        m_TreeAll = Assets::BuildFolderTree(m_Entries, Assets::kMaskEverything);
+        std::set<std::string> cubes;                             // (a cube map's folder is one thing, not a place)
+        for (const AssetEntry& e : m_Entries) if (e.isCubeMap) cubes.insert(e.path);
+        m_Folders = Assets::ScanFolders(m_Folder);
+        std::erase_if(m_Folders, [&](const std::string& f) { return cubes.count(f) != 0; });
+        m_TreeAll = Assets::BuildFolderTree(m_Entries, Assets::kMaskEverything, m_Folders);
         ++m_Generation;
         m_Scanned = true;
         m_ItemsKey.clear();
@@ -159,6 +163,77 @@ namespace DXEngine
         while (!m_Current.empty() && !Assets::FindFolder(m_TreeAll, m_Current))       // the folder is gone: go up to one that is not
             m_Current = Assets::ParentFolder(m_Current);
         if (!m_Selected.empty() && !Selected()) m_Selected.clear();
+        if (!m_SelectedFolder.empty() && !Assets::FindFolder(m_TreeAll, m_SelectedFolder)) m_SelectedFolder.clear();
+    }
+
+    std::string AssetsPanel::StoredFolder(const EditorContext& ctx, const std::string& folder) const
+    {
+        const std::string base = AssetNames::ToStoredPath(m_Folder, ctx.projectRoot);
+        return folder.empty() ? base : base + "/" + folder;
+    }
+
+    AssetFileTools::Target AssetsPanel::TargetOf(const EditorContext& ctx, const AssetEntry& e) const
+    {
+        if (const SceneAsset* used = UsedInfo(e); used && (used->missing || used->engine || used->outside || used->ground)) return {};
+        const std::string stored = AssetNames::ToStoredPath(FullPath(e.path), ctx.projectRoot);
+        if (AssetNames::IsEngineName(stored) || ToPath(stored).is_absolute()) return {};
+        return { stored, e.isCubeMap };
+    }
+
+    bool AssetsPanel::ShowsSelected() const
+    {
+        return std::any_of(m_Items.begin(), m_Items.end(), [&](const GridItem& item)
+        {
+            if (item.folder) return !m_SelectedFolder.empty() && item.folder->path == m_SelectedFolder;
+            const AssetEntry* e = m_SelectedFolder.empty() || m_ShowUsed ? ShownAt(item.asset) : nullptr;
+            return e && !m_Selected.empty() && e->path == m_Selected;
+        });
+    }
+
+    AssetFileTools::Target AssetsPanel::SelectedTarget(const EditorContext& ctx) const
+    {
+        if (!m_SelectedFolder.empty() && !m_ShowUsed) return { StoredFolder(ctx, m_SelectedFolder), true };
+        const AssetEntry* e = Selected();
+        return e ? TargetOf(ctx, *e) : AssetFileTools::Target{};
+    }
+
+    void AssetsPanel::FilesChanged(EditorContext& ctx, const AssetFileTools::Outcome& what)
+    {
+        const std::string base = StoredFolder(ctx, {}) + "/";
+        // a file or folder seen from the assets folder
+        const auto now = [&](std::string& name)
+        {
+            if (name.empty()) return;
+            const std::string stored = ToPath(name).is_absolute() ? name : base + name;
+            for (const FileMoves::Move& m : what.moved)
+                if (Assets::IsSameOrInside(stored, m.from) && m.to.rfind(base, 0) == 0) { name = m.to.substr(base.size()) + stored.substr(m.from.size()); return; }
+        };
+        const auto path = [&](std::string& p) { if (!p.empty()) p = what.renamed.Path(p); };
+        if (!what.renamed.Empty())
+        {
+            const auto picture = [&](const std::string& relative) { const std::string from = FullPath(relative), to = what.renamed.Path(from); if (to != from) m_Thumbs.Renamed(from, to); };
+            for (const AssetEntry& e : m_Entries)
+            {
+                if (e.isCubeMap) for (const std::string& face : e.faces) picture(face);
+                else picture(e.path);
+            }
+            std::set<std::string> failed;
+            for (std::string key : m_RenderFailed) { path(key); failed.insert(Assets::NormalizePath(key)); }
+            m_RenderFailed = std::move(failed);
+            for (std::string& queued : m_PreviewQueue) path(queued);
+            for (Request& r : m_Requests)
+            {
+                path(r.path);
+                r.key = Assets::NormalizePath(r.path);
+                for (std::string* name : { &r.bringTo, &r.bringFrom, &r.folderThen, &r.selectedThen }) now(*name);
+            }
+        }
+        for (std::string* name : { &m_Current, &m_Selected, &m_SelectedFolder, &m_BroughtTo, &m_BroughtFrom }) now(*name);
+        for (std::vector<std::string>* list : { &m_Back, &m_Forward }) for (std::string& name : *list) now(name);
+        for (const std::string& file : what.deleted) m_Thumbs.Invalidate(AssetNames::FromStoredPath(file, ctx.projectRoot));
+        Rescan();
+        m_RevealCurrent = true;
+        if (what.made.rfind(base, 0) == 0) SelectFolder(what.made.substr(base.size()));
     }
 
     // The scene's files as entries: the ones in the assets folder are the entries they have there, a cube map's six pictures are one.
@@ -221,7 +296,7 @@ namespace DXEngine
         if (!m_RevealUsed.empty())
         {
             for (const UsedEntry& u : m_Used)
-                if (u.info.stored == m_RevealUsed || u.info.path == m_RevealUsed) { m_Selected = u.entry.path; m_RevealUsed.clear(); break; }
+                if (u.info.stored == m_RevealUsed || u.info.path == m_RevealUsed) { SelectPath(u.entry.path); m_RevealUsed.clear(); break; }
             if (m_RevealUntil == 0.0) m_RevealUntil = ImGui::GetTime() + 5.0;
             if (!m_RevealUsed.empty() && (!ctx.sceneAssets.IsLooking() || ImGui::GetTime() > m_RevealUntil))
             {
@@ -249,7 +324,10 @@ namespace DXEngine
             for (const size_t index : found) m_Items.push_back({ nullptr, index });
             return;
         }
-        m_TreeShown = Assets::BuildFolderTree(m_Entries, mask);
+        std::vector<std::string> empty;                          // a folder with nothing at all in it is of no kind: it shows under All
+        if (m_Chip == Chip::All)
+            for (const std::string& f : m_Folders) if (const Assets::FolderNode* node = Assets::FindFolder(m_TreeAll, f); node && node->itemCount == 0) empty.push_back(f);
+        m_TreeShown = Assets::BuildFolderTree(m_Entries, mask, empty);
         m_Items.clear();
 
         const bool searching = m_Filter[0] != '\0';
@@ -279,6 +357,7 @@ namespace DXEngine
     void AssetsPanel::Select(const AssetEntry* entry)
     {
         m_Selected = entry ? entry->path : std::string();
+        m_SelectedFolder.clear();
     }
 
     void AssetsPanel::NavigateTo(const std::string& folder, bool recordHistory)
@@ -292,6 +371,7 @@ namespace DXEngine
             m_Forward.clear();
         }
         m_Current = folder;
+        m_SelectedFolder.clear();                                // (its tile was in the folder before)
         m_RevealCurrent = true;
         m_ItemsKey.clear();
     }
@@ -429,7 +509,7 @@ namespace DXEngine
         for (const AssetEntry& e : m_Entries)                    // one of the six pictures of a cube map: that is one entry, and its folder none
             if (e.isCubeMap && std::find(e.faces.begin(), e.faces.end(), relative) != e.faces.end()) { folder = e.folder; chosen = e.path; }
         NavigateTo(folder);
-        m_Selected = chosen;
+        SelectPath(chosen);
         m_BroughtTo = folder;
         m_BroughtFrom = askedIn;
     }
@@ -477,6 +557,7 @@ namespace DXEngine
     {
         NoteCopy(source, result);
         if (!result.ok) ctx.notice = m_Status;
+        else ctx.files.FileCameIn();
         for (size_t i = 0; i < m_Requests.size(); ++i)
         {
             Request& r = m_Requests[i];
@@ -513,7 +594,7 @@ namespace DXEngine
                 SetSearch("");
                 m_Chip = Chip::All;
                 NavigateTo(e.folder);
-                m_Selected = e.path;
+                SelectPath(e.path);
                 m_ShowRequested = m_FocusRequested = true;
                 return;
             }
@@ -716,11 +797,12 @@ namespace DXEngine
             if (r.ready) continue;
             if (!r.bringTo.empty())
             {
-                if (!r.bringing) m_Copier.Ask(r.path, FullPath(r.bringTo), r.bringing = ++m_LastCopy);
+                if (!r.bringing && !ctx.files.IsPending()) m_Copier.Ask(r.path, FullPath(r.bringTo), r.bringing = ++m_LastCopy);
                 continue;
             }
             if (!r.reload && ctx.models.Contains(r.path)) { r.ready = true; continue; }
             if (r.asked && m_Importer.IsOnItsWay(r.path)) continue;
+            if (!r.asked && (ctx.files.IsPending() || (ctx.files.IsLooking() && r.previewOnly))) continue;     // files are about to get other names: nothing new is opened
             m_Importer.Ask(r.path, r.reload, r.previewOnly);
             r.asked = true;
         }
@@ -851,7 +933,7 @@ namespace DXEngine
             }
             UseOne(ctx);
         }
-        if (!IsPreviewing()) AdvancePreviewBatch();
+        if (!IsPreviewing() && !ctx.files.IsPending() && !ctx.files.IsLooking()) AdvancePreviewBatch();
         RenderOneMissingModelThumbnail(ctx);
     }
 
@@ -964,6 +1046,10 @@ namespace DXEngine
 
         if (m_LogOpen) DrawLogDrawer();
         DrawFooter(ctx);
+        // The keys of the selected file or folder, while the keyboard is in this window and not in a field of it.
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive()
+            && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+            ctx.files.HandleKeys(ctx, ShowsSelected() ? SelectedTarget(ctx) : AssetFileTools::Target{});
         ImGui::End();
     }
 
@@ -1063,6 +1149,7 @@ namespace DXEngine
             ImGui::PushID(static_cast<int>(i));
             ImGui::PushStyleColor(ImGuiCol_Text, last ? c.text : c.textDim);
             if (ImGui::Button(crumbs[i].name.c_str()) && !m_ShowUsed) NavigateTo(crumbs[i].path);
+            if (!m_ShowUsed) ctx.files.DropTarget(ctx, StoredFolder(ctx, crumbs[i].path));
             ImGui::PopStyleColor();
             ImGui::PopID();
             if (!last)
@@ -1176,7 +1263,7 @@ namespace DXEngine
             if (BeginPane("##tree", ImVec2(treeW, height), 0.20f))
             {
                 DrawSources(ctx);
-                DrawFolderTree(m_TreeAll, true);
+                DrawFolderTree(ctx, m_TreeAll, true);
             }
             ImGui::EndChild();
             ImGui::SameLine(0.0f, 0.0f);
@@ -1265,7 +1352,7 @@ namespace DXEngine
         }
     }
 
-    void AssetsPanel::DrawFolderTree(const Assets::FolderNode& node, bool root)
+    void AssetsPanel::DrawFolderTree(EditorContext& ctx, const Assets::FolderNode& node, bool root)
     {
         const EditorTheme::Palette& c = EditorTheme::Colors();
         const bool leaf = node.children.empty();
@@ -1286,14 +1373,45 @@ namespace DXEngine
         const ImVec2 min = ImGui::GetItemRectMin();
         DrawIconBeside(min, ImGui::GetItemRectSize().y, selected ? Icon::FolderOpen : Icon::Folder, c.kindFolder, ImGui::GetTreeNodeToLabelSpacing());
         if (clicked && !toggled) NavigateTo(node.path);
+        DrawFolderMenu(ctx, node.path);
 
         if (open && !leaf)
         {
             for (const Assets::FolderNode& child : node.children)
-                DrawFolderTree(child, false);
+                DrawFolderTree(ctx, child, false);
             ImGui::TreePop();
         }
         ImGui::PopID();
+    }
+
+    // What a folder is to the mouse, in the tree and as a tile: it can be dragged, takes what is dropped on it, and has a menu.
+    void AssetsPanel::DrawFolderMenu(EditorContext& ctx, const std::string& folder)
+    {
+        const std::string stored = StoredFolder(ctx, folder);
+        if (!folder.empty() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip))
+        {
+            char payload[kPayloadSize] = {};
+            std::strncpy(payload, stored.c_str(), sizeof(payload) - 1);
+            ImGui::SetDragDropPayload(AssetFileTools::kFolderPayload, payload, sizeof(payload));
+            ImGui::SetTooltip("%s\nDrop on a folder to move it there", folder.c_str());
+            ImGui::EndDragDropSource();
+        }
+        ctx.files.DropTarget(ctx, stored);
+        if (!ImGui::BeginPopupContextItem("##folderMenu")) return;
+        if (!folder.empty())
+        {
+            if (ImGui::MenuItem("Open")) NavigateTo(folder);
+            ImGui::Separator();
+        }
+        ctx.files.DrawFolderItems(ctx, stored);
+        if (!folder.empty())
+        {
+            ImGui::Separator();
+            ctx.files.DrawMenuItems(ctx, { stored, true });
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Show in file explorer")) PlatformDialogs::RevealInFileBrowser(Utf8(fs::absolute(ToPath(folder.empty() ? m_Folder : FullPath(folder)))));
+        ImGui::EndPopup();
     }
 
     // ---------------------------------------------------------------- the middle: tiles or rows
@@ -1361,12 +1479,13 @@ namespace DXEngine
 
         // empty space: deselect; right click: the import menu
         if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
-            m_Selected.clear();
+            Select(nullptr);
         if (ImGui::BeginPopupContextWindow("##contentMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
         {
             if (ImGui::MenuItem("Import model...")) PickAndImport();
             if (ImGui::MenuItem("Import texture or image...")) ImportImageFile();
             ImGui::Separator();
+            if (!m_ShowUsed) ctx.files.DrawFolderItems(ctx, StoredFolder(ctx, m_Current));
             if (ImGui::MenuItem("Refresh")) m_RescanPending = true;
             ImGui::EndPopup();
         }
@@ -1385,10 +1504,13 @@ namespace DXEngine
             v.title = node.name;
             v.caption = std::to_string(node.itemCount) + (node.itemCount == 1 ? " item" : " items");
             v.detail = "";
-            ImGui::PushID(node.path.c_str());
+            const std::string path = node.path;                    // (a copy: the menu may show another folder)
+            v.selected = path == m_SelectedFolder;
+            ImGui::PushID(path.c_str());
             const BrowserUi::ItemResult r = m_ListView ? BrowserUi::DrawRow(v, rowWidth) : BrowserUi::DrawTile(v, tile);
-            if (r.clicked) m_Selected.clear();
-            if (r.doubleClicked) NavigateTo(node.path);
+            if (r.clicked || ImGui::IsItemClicked(ImGuiMouseButton_Right)) SelectFolder(path);
+            if (r.doubleClicked) NavigateTo(path);
+            DrawFolderMenu(ctx, path);
             ImGui::PopID();
             return;
         }
@@ -1440,7 +1562,7 @@ namespace DXEngine
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) Select(&e);
 
         // drag: a model onto the viewport adds it there
-        if (!v.missing && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip | ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
+        if (!v.missing && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip))
         {
             char payload[kPayloadSize] = {};
             std::strncpy(payload, full.c_str(), sizeof(payload) - 1);
@@ -1458,6 +1580,7 @@ namespace DXEngine
             ImGui::TextColored(EditorTheme::Colors().textDim, e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
                                                                : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
+            if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, "Drop on a folder to move it there");
             ImGui::EndTooltip();
             ImGui::EndDragDropSource();
         }
@@ -1599,6 +1722,11 @@ namespace DXEngine
             break;
         }
         ImGui::Separator();
+        if (const AssetFileTools::Target target = TargetOf(ctx, e); target.Has())
+        {
+            ctx.files.DrawMenuItems(ctx, target);
+            ImGui::Separator();
+        }
         if (ImGui::MenuItem("Show in file explorer")) PlatformDialogs::RevealInFileBrowser(Utf8(fs::absolute(ToPath(full))));
         if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(full.c_str());
     }

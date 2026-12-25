@@ -141,6 +141,48 @@ namespace DXEngine
         return true;
     }
 
+    void PrefabLibrary::Renamed(RenamedFiles& renamed, IAssetBridge& bridge)
+    {
+        std::unordered_map<std::string, History> histories;
+        std::map<std::string, std::string> versions;                         // (a text that has none of the names keeps its version)
+        const auto now = [&](const std::string& version) { const auto it = versions.find(version); return it == versions.end() ? version : it->second; };
+        for (auto& [file, history] : m_History)
+        {
+            History h;
+            h.age = history.age;
+            for (auto& [version, text] : history.texts)
+            {
+                std::string changed = renamed.In(text.text);
+                const std::string other = VersionOf(changed);
+                if (other != version) versions[version] = other;
+                h.texts[other] = { std::move(changed), text.age };
+            }
+            h.now = now(history.now);
+            h.base = now(history.base);
+            const std::string name = renamed.Now(file);
+            if (name != file) histories[name] = std::move(h);                // (instead of what had the name before)
+            else histories.emplace(name, std::move(h));
+        }
+        m_History = std::move(histories);
+        renamed.versions.insert(versions.begin(), versions.end());
+
+        std::unordered_map<std::string, File> files;
+        files.swap(m_Files);
+        std::vector<std::string> again;
+        for (auto& [file, known] : files)
+        {
+            const std::string name = renamed.Now(file);
+            if (!known.content || IsReadable(name, bridge)) { again.push_back(name); continue; }
+            File gone = std::move(known);                                    // its file is not there: it stays as it is known
+            std::set<std::string> uses;
+            for (const std::string& inside : gone.uses) uses.insert(renamed.Now(inside));
+            gone.uses = std::move(uses);
+            gone.version = now(gone.version);
+            m_Files.emplace(name, std::move(gone));
+        }
+        for (const std::string& file : again) Get(file, bridge);
+    }
+
     bool PrefabLibrary::IsReadable(const std::string& file, IAssetBridge& bridge)
     {
         std::string text;

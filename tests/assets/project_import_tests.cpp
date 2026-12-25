@@ -211,9 +211,12 @@ static void TestWhatReadersKnow()
     CHECK(NeededBy(d.away + "/house.obj") == Names({ "house.mtl", "house.png" }));
     // letters of the system, not UTF-8: found where it is there, never a crash
     Put(d.away + "/ansi/a.obj", "mtllib a.mtl\n"); Put(d.away + "/ansi/a.mtl", "map_Kd C:\\Users\\J\xF6rg\\bark.png\nmap_Kd ../B\xE4ume/x.png\nmap_Kd Rinde gr\xFCn.png\nmap_Kd \x81\x8D\xFF.png\n"); Put(d.away + "/ansi/bark.png", "b");
-    try { std::ofstream(fs::path(d.away) / "ansi" / fs::path("Rinde gr\xFCn.png")) << "r"; } catch (const std::exception&) {}
+    Put(d.away + "/ansi/Rinde gr\xC3\xBCn.png", "r");
+    DWORD page = 0;
+    GetLocaleInfoEx(LOCALE_NAME_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER, reinterpret_cast<LPWSTR>(&page), sizeof(page) / sizeof(wchar_t));
     CHECK(ProjectImport::Bring(d.away + "/ansi/a.obj", d.assets + "/models").ok && NeededBy(d.away + "/ansi/a.obj").count("bark.png") == 1);
-    if (!TextureSearch::Resolve("Rinde gr\xFCn.png", fs::path(d.away) / "ansi").empty()) CHECK(NeededBy(d.away + "/ansi/a.obj").size() == 3);
+    const std::string green = TextureSearch::Resolve("Rinde gr\xFCn.png", P(d.away) / "ansi");             // (as the importer asks)
+    if (page == 1252) CHECK(green.ends_with("Rinde gr\xC3\xBCn.png") && NeededBy(d.away + "/ansi/a.obj").size() == 3);
     // glTF 1: objects by name. A name with "%20" really in it. A picture the importer takes from somewhere else than the glTF says: both
     Put(d.away + "/one/duck.gltf", R"({"asset":{"version":"1.0"},"buffers":{"duck":{"uri":"Duck0.bin"}},"images":{"skin":{"uri":"skin.png"}}})"); Put(d.away + "/one/Duck0.bin", "n"); Put(d.away + "/one/skin.png", "s");
     CHECK(NeededBy(d.away + "/one/duck.gltf") == Names({ "Duck0.bin", "skin.png" }));

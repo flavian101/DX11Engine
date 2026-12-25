@@ -43,6 +43,7 @@ add_executable(Editor
 target_link_libraries(Editor PRIVATE DXEngineEditor)
 add_dependencies(Editor Game)          # Build Game needs a current Game.exe
 dx_embed_windows_resources(Editor)
+dx_utf8_names(Editor)
 dx_windows_application(Editor)         # no console window: the Console panel and the log file have the messages
 
 # Copy what the engine needs next to the executable (multi-config safe): its shaders and its own content, a few MB. That makes the

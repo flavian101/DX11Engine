@@ -2,6 +2,7 @@
 #include "ModelLibrary.h"
 #include "assets/AssetCatalog.h"
 #include "ModelAsset.h"
+#include "assets/RenamedFiles.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
@@ -73,6 +74,32 @@ namespace DXEngine
         const bool removed = it != m_Models.end();
         m_Models.erase(it, m_Models.end());
         return removed;
+    }
+
+    void ModelLibrary::Rename(const RenamedFiles& renamed)
+    {
+        std::vector<ImportedModel*> changed;
+        for (ImportedModel& m : m_Models) if (renamed.Path(m.path) != m.path) changed.push_back(&m);
+        for (RetiredModel& r : m_Retired) r.path = renamed.Path(r.path);
+        if (changed.empty()) return;
+        for (ImportedModel* m : changed)
+        {
+            const std::string was = m->name;
+            m->path = renamed.Path(m->path);
+            m->key = Assets::NormalizePath(m->path);
+            m->name = Assets::FileStem(m->path);
+            if (m->asset) m->asset->sourcePath = m->path;
+        }
+        // one that had the name before (its file was deleted, and the model is still here) makes room
+        const std::vector<ImportedModel*> kept = changed;
+        std::vector<std::string> gone;
+        for (const ImportedModel& m : m_Models)
+            if (std::find(kept.begin(), kept.end(), &m) == kept.end() && std::any_of(kept.begin(), kept.end(), [&](const ImportedModel* k) { return k->key == m.key; })) { Retire(m); gone.push_back(m.key); }
+        if (gone.empty()) return;
+        std::vector<ImportedModel> left;
+        for (ImportedModel& m : m_Models)
+            if (std::find(kept.begin(), kept.end(), &m) != kept.end() || std::find(gone.begin(), gone.end(), m.key) == gone.end()) left.push_back(std::move(m));
+        m_Models = std::move(left);
     }
 
     void ModelLibrary::NoteInstance(const std::string& path)

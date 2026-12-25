@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "TextureSearch.h"
+#include "assets/FileOps.h"
 #include "assets/SameBytes.h"
 #include <algorithm>
 
@@ -39,6 +40,11 @@ namespace DXEngine::TextureSearch
         if (home.has_parent_path() && home.parent_path() != home)
             for (const char* name : kTextureFolders) add(home.parent_path() / name);
         return folders;
+    }
+
+    bool IsTextureFolder(const std::string& name)
+    {
+        return std::any_of(std::begin(kTextureFolders), std::end(kTextureFolders), [lower = FileOps::Lower(name)](const char* folder) { return FileOps::Lower(folder) == lower; });
     }
 
     std::string Plain(std::string name)
@@ -92,6 +98,6 @@ namespace DXEngine::TextureSearch
     std::string Resolve(const std::string& textureName, const fs::path& modelDirectory)
     {
         if (textureName.empty() || textureName[0] == '*') return textureName;      // embedded in the model file
-        return Find(fs::path(textureName), modelDirectory).string();
+        return Find(FileOps::ToPathOfAnyLetters(textureName), modelDirectory).string();
     }
 }

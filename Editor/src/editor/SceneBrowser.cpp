@@ -18,8 +18,6 @@ namespace DXEngine
     {
         constexpr const char* kSavePopup = "Save Scene";
         constexpr const char* kOpenPopup = "Open Scene";
-        constexpr const char* kRenamePopup = "Rename Scene";
-        constexpr const char* kDeletePopup = "Delete Scene";
 
         fs::path ToPath(const std::string& utf8)
         {
@@ -163,13 +161,7 @@ namespace DXEngine
         const bool current = IsCurrent(s);
         if (ImGui::MenuItem("Open", nullptr, false, !current && static_cast<bool>(m_Hooks.open))) m_Hooks.open(Absolute(s.path));
         ImGui::Separator();
-        if (ImGui::MenuItem("Rename..."))
-        {
-            m_RenameTarget = s.path;
-            CopyText(m_RenameName, sizeof(m_RenameName), s.name);
-            m_RenameError.clear();
-            m_RenameAppearing = true;
-        }
+        if (ImGui::MenuItem("Rename...", nullptr, false, static_cast<bool>(m_Hooks.rename))) m_Hooks.rename(s.path);
         if (ImGui::MenuItem("Duplicate"))
         {
             std::string copy, error;
@@ -183,8 +175,8 @@ namespace DXEngine
         if (ImGui::MenuItem("Show in Explorer", nullptr, false, static_cast<bool>(m_Hooks.showInExplorer))) m_Hooks.showInExplorer(Absolute(s.path));
         if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(s.path.c_str());
         ImGui::Separator();
-        ImGui::BeginDisabled(current || !m_Hooks.recycle);
-        if (ImGui::MenuItem("Delete...")) { m_DeleteTarget = s.path; m_DeleteAppearing = true; }
+        ImGui::BeginDisabled(current || !m_Hooks.remove);
+        if (ImGui::MenuItem("Delete...")) m_Hooks.remove(s.path);
         ImGui::EndDisabled();
         if (current && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("It is open: open another scene first.");
     }
@@ -261,8 +253,6 @@ namespace DXEngine
     {
         DrawSaveDialog();
         DrawOpenDialog();
-        DrawRenameDialog();
-        DrawDeleteDialog();
     }
 
     void SceneBrowser::DrawSaveDialog()
@@ -414,75 +404,5 @@ namespace DXEngine
             m_OpenOpen = false;
             if (!chosen.empty() && m_Hooks.open) m_Hooks.open(Absolute(chosen));
         }
-    }
-
-    void SceneBrowser::DrawRenameDialog()
-    {
-        if (m_RenameTarget.empty()) return;
-        if (m_RenameAppearing) { ImGui::OpenPopup(kRenamePopup); m_RenameAppearing = false; }
-        const float scale = EditorTheme::Scale();
-        CentreNext(420.0f);
-        bool close = false;
-        if (ImGui::BeginPopupModal(kRenamePopup, nullptr, ImGuiWindowFlags_NoSavedSettings))
-        {
-            ImGui::TextColored(EditorTheme::Colors().textDim, "%s", m_RenameTarget.c_str());
-            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            const bool enter = ImGui::InputText("##rename", m_RenameName, sizeof(m_RenameName), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-            const std::string problem = ProjectScenes::CheckName(m_RenameName);
-            if (!problem.empty())             ImGui::TextColored(EditorTheme::Colors().danger, "%s", problem.c_str());
-            else if (!m_RenameError.empty())  ImGui::TextColored(EditorTheme::Colors().danger, "%s", m_RenameError.c_str());
-            ImGui::Separator();
-            ImGui::BeginDisabled(!problem.empty());
-            const bool ok = AccentButton("Rename") || (enter && problem.empty());
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(90.0f * scale, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
-            if (ok && problem.empty())
-            {
-                std::string to;
-                const std::string from = m_RenameTarget;
-                if (ProjectScenes::Rename(m_Root, from, m_RenameName, to, m_RenameError))
-                {
-                    Log("scene: renamed '" + from + "' to '" + to + "'", false);
-                    if (m_Hooks.moved) m_Hooks.moved(Absolute(from), Absolute(to));
-                    m_Selected = to;
-                    m_Stale = true;
-                    close = true;
-                }
-            }
-            if (close) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
-        else close = true;
-        if (close) m_RenameTarget.clear();
-    }
-
-    void SceneBrowser::DrawDeleteDialog()
-    {
-        if (m_DeleteTarget.empty()) return;
-        if (m_DeleteAppearing) { ImGui::OpenPopup(kDeletePopup); m_DeleteAppearing = false; }
-        const float scale = EditorTheme::Scale();
-        CentreNext(460.0f);
-        bool close = false;
-        if (ImGui::BeginPopupModal(kDeletePopup, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))
-        {
-            ImGui::Text("Move '%s' to the Recycle Bin?", m_DeleteTarget.c_str());
-            ImGui::TextColored(EditorTheme::Colors().textDim, "Its sculpted ground (terrains/) stays: other scenes may use it.");
-            ImGui::Separator();
-            if (AccentButton("Delete", true))
-            {
-                if (m_Hooks.recycle && m_Hooks.recycle(Absolute(m_DeleteTarget))) Log("scene: moved '" + m_DeleteTarget + "' to the Recycle Bin", false);
-                else Log("scene: could not delete '" + m_DeleteTarget + "'", true);
-                m_Stale = true;
-                close = true;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(90.0f * scale, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
-            if (close) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
-        else close = true;
-        if (close) m_DeleteTarget.clear();
     }
 }
