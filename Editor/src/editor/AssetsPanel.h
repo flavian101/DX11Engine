@@ -6,6 +6,7 @@
 #include "assets/AssetCatalog.h"
 #include "assets/AssetIndex.h"
 #include "assets/ImportLog.h"
+#include "assets/ProjectImport.h"
 #include "assets/model/ModelImporter.h"
 #include <deque>
 #include <functional>
@@ -47,6 +48,9 @@ namespace DXEngine
     // camera as it was THEN), one per frame, never in the middle of a drag (EditorContext::handsFull), and takes the selection only when
     // nothing has been done since. Without a background the requests are carried out one after the other, each a frame after it was made.
     //
+    // Importing copies: a file from outside the assets folder is brought into the folder that is shown, with everything it needs (ProjectImport), also
+    // in the background, and the copy is what is imported. "Used by this scene" offers the same for what the scene uses from outside.
+    //
     // Call Update every frame while editing (it brings in what has arrived and uploads thumbnails, also while the window is hidden),
     // and OnImGui for the window itself.
     //
@@ -82,7 +86,8 @@ namespace DXEngine
         // ---- requests (carried out by Update, in a later frame)
         // previewOnly: import to draw the model's picture, then unload it again unless it was imported before.
         void RequestImport(const std::string& path, bool addToScene, bool reload = false, bool previewOnly = false);
-        void PickAndImport();                                    // asks the picker; a chosen file is imported and added to the scene
+        void PickAndImport();                                    // asks the picker; a chosen file is copied into the project, imported and added to the scene
+        void ImportFile(const std::string& path);                // ... this one
         // 'then' gets the model once it is there (EditorContext::whenLoaded).
         void WhenLoaded(const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted = {});
         bool IsBusy() const { return !m_Requests.empty(); }
@@ -142,6 +147,10 @@ namespace DXEngine
             bool waited = false;                         // (without a background: it has been seen by one frame)
             bool held = false;                           // it was asked for before an undo (HoldPlacements)
             bool saidSo = false;
+            std::string bringTo;                         // it lies outside the project: copied into this folder first ("" = it is where it is read)
+            uint64_t bringing = 0;                       // ... under way (ProjectImporter's tag)
+            std::string bringFrom;                       // the folder it was asked for in
+            std::string folderThen, selectedThen;        // what the browser showed: it goes to the copy unless somebody went on to something else
 
             // how things stood when it was made
             bool noted = false;
@@ -158,8 +167,22 @@ namespace DXEngine
         struct UsedEntry { Assets::AssetEntry entry; SceneAsset info; };
 
         // work
+        // Its folder, and it selected. 'askedIn': the folder it was imported in. A model with files of its own has a folder of its own, and that is not
+        // where the next one is to go: until somebody goes to another folder, importing goes on in 'askedIn'.
+        void ShowFile(const std::string& relative, const std::string& askedIn);
+        std::string ImportsGoTo() const                  // "": the usual folder for its kind
+        {
+            if (m_ShowUsed) return {};
+            return !m_BroughtTo.empty() && m_Current == m_BroughtTo ? m_BroughtFrom : m_Current;
+        }
+        std::string m_BroughtTo, m_BroughtFrom;
         void NoteRequests(EditorContext& ctx);
         void AskForModels(EditorContext& ctx);
+        void BroughtIn(EditorContext& ctx, uint64_t tag, const std::string& source, const ProjectImport::Result& result);
+        void NoteCopy(const std::string& source, const ProjectImport::Result& result);
+        bool IsOwn(const std::string& path) const;               // in the assets folder, or one of the engine's files
+        std::string FolderFor(const std::string& file) const;    // where an imported file goes, seen from the assets folder
+        std::string RelativeOf(const std::string& path) const;   // a file in the assets folder, seen from there ("" = it is not in it)
         void Arrived(EditorContext& ctx, ModelImporter::Arrival& arrival);
         void UseOne(EditorContext& ctx);
         void DropUnwanted();
@@ -245,6 +268,8 @@ namespace DXEngine
         FilePicker                     m_Picker;
         SceneOpener                    m_OpenScene;
         ModelImporter                  m_Importer;
+        ProjectImporter                m_Copier;
+        uint64_t                       m_LastCopy = 0;
         Assets::ImportLog              m_Log;
         std::deque<Request>            m_Requests;              // the oldest first
         std::string                    m_Status;                // the last result, one line

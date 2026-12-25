@@ -1376,7 +1376,22 @@ cameras, J hierarchy and Inspector. One commit per phase.
   it is missing, nor is that one moved out of it. What a river dug into a terrain that is not loaded waits with that terrain when the river is deleted.
   Tests: `prefab_tests` (also random edits with random files away), `missing_assets_tests`, `scene_assets_tests` (`--look <folder>` writes pictures).
   *Not in C1:* sounds of a game's own components, other scenes that name the same file (each is asked when it is opened).
-* C2 (not done): importing copies a model and its textures into the project.
+* C2 (done, tested natively): **the project's folder is the whole game.** Importing a file from outside copies it into the assets folder with
+  everything it needs, and the copy is what is used: *Import* in the Content Browser, "Import from disk..." in every asset field, the sky.
+  It goes into the folder that is shown, from the top into the usual one for its kind. *Used by this scene* offers "Copy into the project" for a
+  file that lies outside, and one button for all of them: the scene and its prefabs then name the copies, in one undo step (the copies stay on the
+  disk). An original is only read: a prefab outside that names a copied model comes along, and its copy is the one that is changed.
+  * `ProjectImport` (`Bring`; `ProjectImporter` does it on a thread, with the loading bar): one file goes flat, a model that needs others gets a
+    folder of its own with its layout kept, `.import` settings come along, the six faces of a cube map stay together. The same file is not copied
+    twice, another one of that name becomes "oak 2.glb", and it is all or nothing (made in `.importing <name>` and moved into place).
+  * `ModelFiles` says what a model needs, for this and for Build Game: what a glTF lists, else the names in the file, each answered by the importer's
+    own rule (`TextureSearch::Find`), so nothing that only has the same name comes along. A picture named by its whole path goes to `textures/`, with
+    as many of its folders as it takes to be the only one of its name; `Find` looks there first, and prefers a copy that is the same to the last byte.
+  * `ModelCache` version 6 stores paths so that a copied model finds its own pictures, not those of the place it was copied from.
+  * Copies that are ready wait for the end of a brush stroke, a drag, the running game, and while something can still be redone after an undo.
+  * Tests: `project_import_tests` (`--bring <file> <folder>` does it with a file of yours), `model_cache_tests`, `game_build_tests`,
+    `scene_assets_tests`, `editor_ui_tests`. *Not in C2:* dragging files in from the Explorer; a prefab's or a rock's own files when it is imported
+    alone.
 * C3 (not done): renaming, moving and deleting files without breaking the scenes that use them.
 * C4 (not done): faster daily use (favourites, recent files, filters that stay).
 

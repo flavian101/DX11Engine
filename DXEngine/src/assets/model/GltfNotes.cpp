@@ -34,9 +34,26 @@ namespace DXEngine
         return notes;
     }
 
-    std::vector<GltfMaterialNotes> ReadGltfNotes(const std::string& file)
+    bool ParseGltfFiles(const std::string& json, std::vector<std::string>& uris)
     {
-        std::string kind = std::filesystem::path(file).extension().string();
+        const Json::ParseResult parsed = Json::Parse(json);
+        if (!parsed.ok || !parsed.value["asset"].IsObject()) return false;
+        const auto note = [&](const Json::Value& thing) { if (const std::string uri = thing["uri"].AsString(); !uri.empty() && uri.rfind("data:", 0) != 0) uris.push_back(uri); };
+        for (const char* list : { "buffers", "images", "shaders" })            // (glTF 1 has objects where glTF 2 has lists, and shaders)
+        {
+            const Json::Value& things = parsed.value[list];
+            if (things.IsObject()) for (const std::string& key : things.Keys()) note(things[key]);
+            else for (size_t i = 0; i < things.Size(); ++i) note(things.At(i));
+        }
+        return true;
+    }
+
+    std::vector<GltfMaterialNotes> ReadGltfNotes(const std::string& file) { return ParseGltfNotes(ReadGltfJson(file)); }
+
+    std::string ReadGltfJson(const std::filesystem::path& file)
+    {
+        const std::u8string extension = file.extension().u8string();
+        std::string kind(extension.begin(), extension.end());
         std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (kind != ".glb" && kind != ".gltf") return {};
 
@@ -54,7 +71,7 @@ namespace DXEngine
         if (size > 64ull * 1024 * 1024) return {};              // (a .gltf with its pictures written into the text)
         std::string text(static_cast<size_t>(size), '\0');
         if (!in.read(text.data(), static_cast<std::streamsize>(text.size()))) return {};
-        return ParseGltfNotes(text);
+        return text;
     }
 
     const GltfMaterialNotes* FindGltfNotes(const std::vector<GltfMaterialNotes>& notes, size_t index, const std::string& name)

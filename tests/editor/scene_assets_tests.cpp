@@ -13,11 +13,13 @@
 #include "scene/UnloadedAssets.h"
 #include "scene/prefab/Prefab.h"
 #include "scene/prefab/PrefabLibrary.h"
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 using namespace DXEngine;
 namespace fs = std::filesystem;
@@ -478,12 +480,105 @@ static void ABrokenNeighbour()
     CHECK(r.ok && r.changed && !r.warnings.empty() && b.ctx.sceneAssets.MissingCount() == 1 && b.Asset("pine.glb")->missing && !b.Asset("oak.glb")->missing);
 }
 
+// What lies outside is copied in, and the scene uses the copies: one step; the originals stay.
+static void CopiedIn()
+{
+    Bench b;
+    const std::string sky = b.away + "/noon.hdr", lamp = b.away + "/lamp.dxprefab";
+    std::string text = b.SceneText();
+    b.File(sky);
+    b.Open(text);
+    // a prefab from outside, which names a model from outside
+    CHECK(Prefabs::Make(b.scene, b.Named("Pine"), lamp, *b.disk).ok);
+    { SceneEnvironment e = b.scene.GetEnvironment(); e.sky = SceneEnvironment::Sky::Image; e.imagePath = sky; b.scene.SetEnvironment(e); }
+    CHECK(b.history.Record(b.scene, *b.disk).ok);
+    b.ctx.sceneState = b.history.State();
+    b.ctx.sceneAssets.UpdateNow(b.ctx);
+    const std::string before = SceneSerializer::Save(b.scene, *b.disk).text;
+    for (const SceneAsset& a : b.ctx.sceneAssets.All()) if (a.outside) std::printf("    outside: %s\n", a.path.c_str());
+    CHECK(b.ctx.sceneAssets.OutsideCount() == 4);
+    b.panel.ShowUsed(true);
+    b.panel.SelectPath(b.away + "/trees/oak/oak.glb");
+    b.Look("outside the project");
+
+    const auto wait = [&] { for (int i = 0; i < 3000 && !b.ctx.sceneAssets.HasCopies() && b.ctx.sceneAssets.CopyingCount(); ++i) { b.ctx.sceneAssets.Update(b.ctx, false); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } };
+    b.ctx.sceneAssets.CopyAllIn(b.ctx);
+    b.ctx.sceneAssets.CopyAllIn(b.ctx);                                    // (an impatient second click)
+    CHECK(b.ctx.sceneAssets.CopyingCount() == 4 && !b.ctx.sceneAssets.IsPending() && b.ctx.sceneAssets.IsCopying(sky));
+    wait();
+    CHECK(b.ctx.sceneAssets.HasCopies() && SceneSerializer::Save(b.scene, *b.disk).text == before);
+    b.ctx.selection.Set(b.Named("Trees"));
+    const auto r = b.Do();
+    CHECK(r.ok && r.changed && r.message.find("4 files are in the project now") == 0 && b.ctx.sceneAssets.OutsideCount() == 0 && !b.ctx.sceneAssets.HasCopies());
+    CHECK(b.ctx.sceneAssets.MissingCount() == 0 && UnloadedAssets::In(b.scene).empty() && b.ctx.selection.Get() == b.Named("Trees"));
+    const std::string after = SceneSerializer::Save(b.scene, *b.disk).text;
+    CHECK(after.find(b.away) == std::string::npos && b.scene.GetEnvironment().imagePath == "assets/skies/noon.hdr");
+    CHECK(b.Asset("assets/models/oak.glb") && b.Asset("assets/models/pine.glb") && b.Asset("assets/prefabs/lamp.dxprefab"));
+    std::string prefab, original;
+    CHECK(b.disk->ReadProjectFile("assets/prefabs/lamp.dxprefab", prefab) && prefab.find("assets/models/pine.glb") != std::string::npos && prefab.find(b.away) == std::string::npos);
+    CHECK(b.disk->ReadProjectFile(lamp, original) && original.find(b.away) != std::string::npos);                  // (the original is somebody else's)
+    CHECK(Prefabs::Copies(b.scene, "assets/prefabs/lamp.dxprefab").size() == 1);
+
+    CHECK(b.history.Undo(b.ctx, *b.disk).ok && SceneSerializer::Save(b.scene, *b.disk).text == before);
+    b.ctx.sceneState = b.history.State(); b.ctx.sceneAssets.UpdateNow(b.ctx);
+    CHECK(b.ctx.sceneAssets.OutsideCount() == 4);
+    // again: the copies are there, nothing is copied twice
+    b.ctx.sceneAssets.CopyIn(b.ctx, { b.away + "/trees/oak/oak.glb" });
+    wait();
+    CHECK(b.Do().ok && b.Asset("assets/models/oak.glb") && !fs::exists(P(b.root + "/assets/models/oak 2.glb")) && b.ctx.sceneAssets.OutsideCount() == 3);
+
+    // one that cannot be read from its new place: the scene keeps the original, and so do the others get theirs
+    // (the prefab outside names the pine: it comes along, and is not written where it is)
+    b.disk->unreadable = { "assets/models/pine.glb" };
+    fs::remove(P(b.root + "/assets/prefabs/lamp.dxprefab"));               // (the one from before names it)
+    b.ctx.sceneAssets.CopyIn(b.ctx, { b.away + "/trees/pine/pine.glb", sky });
+    wait();
+    const auto half = b.Do();
+    CHECK(half.ok && !half.warnings.empty() && b.Asset("trees/pine/pine.glb") && b.scene.GetEnvironment().imagePath == "assets/skies/noon.hdr");
+    b.ctx.sceneAssets.CopyIn(b.ctx, { b.away + "/trees/pine/pine.glb" });
+    wait();
+    const std::string kept = SceneSerializer::Save(b.scene, *b.disk).text;
+    CHECK(!b.Do().ok && SceneSerializer::Save(b.scene, *b.disk).text == kept);
+
+    // one of them cannot be copied: said together with what could
+    b.disk->unreadable.clear();
+    const fs::path cut = P(b.away + "/trees/pine/pine.glb"), aside = P(b.away + "/trees/pine/aside.tmp");
+    CHECK(b.history.Undo(b.ctx, *b.disk).ok);
+    b.ctx.sceneState = b.history.State(); b.ctx.sceneAssets.UpdateNow(b.ctx);
+    fs::rename(cut, aside);
+    CHECK(b.ctx.sceneAssets.TakeNewFiles() && !b.ctx.sceneAssets.TakeNewFiles());
+    b.ctx.sceneAssets.CopyIn(b.ctx, { b.away + "/trees/pine/pine.glb", sky });
+    CHECK(b.ctx.sceneAssets.IsCopying(lamp));                              // (the prefab that names the pine)
+    // an undo meanwhile: they wait while something can be redone, and it is said once
+    b.ctx.sceneAssets.HoldCopies();
+    wait();
+    b.ctx.notice.clear();
+    CHECK(b.ctx.sceneAssets.TakeNewFiles() == false && b.ctx.sceneAssets.CopiesWait(b.ctx, true) && !b.ctx.notice.empty() && !b.ctx.sceneAssets.CopiesWait(b.ctx, false));
+    b.ctx.notice.clear();
+    CHECK(b.ctx.sceneAssets.CopiesWait(b.ctx, true) && b.ctx.notice.empty());
+    b.ctx.sceneAssets.CopyIn(b.ctx, { sky });                              // asked for again: now it is wanted
+    CHECK(!b.ctx.sceneAssets.CopiesWait(b.ctx, true) && b.ctx.sceneAssets.HasCopies());
+    const auto partly = b.Do();
+    CHECK(partly.ok && partly.message.find("could not be copied") != std::string::npos && !partly.warnings.empty());
+    fs::rename(aside, cut);
+    CHECK(b.history.Undo(b.ctx, *b.disk).ok);
+    b.ctx.sceneState = b.history.State(); b.ctx.sceneAssets.UpdateNow(b.ctx);
+
+    // another scene is opened while it is copied: that one is left alone
+    b.disk->unreadable.clear();
+    b.ctx.sceneAssets.CopyIn(b.ctx, { b.away + "/trees/pine/pine.glb" });
+    b.ctx.sceneAssets.SceneReplaced();
+    for (int i = 0; i < 100; ++i) { b.ctx.sceneAssets.Update(b.ctx, false); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    CHECK(!b.ctx.sceneAssets.HasCopies() && b.ctx.sceneAssets.CopyingCount() == 0);
+    CHECK(b.disk->ReadProjectFile(lamp, prefab) && prefab == original);
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     struct { const char* name; void (*run)(); } tests[] = { { "the list", TheList }, { "a file is found again", Found }, { "files in a prefab", InAPrefab },
-        { "what is said", WhatIsSaid }, { "a broken neighbour", ABrokenNeighbour }, { "not readable", NotReadable }, { "the Content Browser on it", TheBrowser }, { "the Inspector on what is missing", TheInspector } };
+        { "what is said", WhatIsSaid }, { "a broken neighbour", ABrokenNeighbour }, { "not readable", NotReadable }, { "copied into the project", CopiedIn }, { "the Content Browser on it", TheBrowser }, { "the Inspector on what is missing", TheInspector } };
     for (const auto& t : tests)
     {
         const int before = g_failed;

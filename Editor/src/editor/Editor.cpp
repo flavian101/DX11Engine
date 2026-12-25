@@ -398,6 +398,7 @@ namespace DXEngine
         m_Assets.Update(m_Ctx);
         if (!editing) CommitEdits();
         m_Ctx.sceneAssets.Update(m_Ctx, m_Assets.ShowsUsed());
+        if (m_Ctx.sceneAssets.TakeNewFiles()) m_Assets.Rescan();                 // they show in the Content Browser
     }
 
     void Editor::ApplyHistory(bool undo)
@@ -444,16 +445,20 @@ namespace DXEngine
         if (r.newFile) m_Assets.Rescan();                   // it shows in the Content Browser
     }
 
-    // As ApplyPrefabRequests: files that were found again ("Find file...").
+    // As ApplyPrefabRequests: files that were found again ("Find file..."), or copied into the project.
     void Editor::ApplyAssetRequests()
     {
-        if (!m_Ctx.scene || !m_Ctx.sceneAssets.IsPending()) return;
+        if (!m_Ctx.scene || (!m_Ctx.sceneAssets.IsPending() && !m_Ctx.sceneAssets.HasCopies())) return;
         if (IsPlaying())
         {
+            if (!m_Ctx.sceneAssets.IsPending()) return;     // (copies wait for the end of the game)
             m_Ctx.sceneAssets.Drop();
             Notify("Stop the game first: files are replaced while editing");
             return;
         }
+        // Copies are ready whenever they are: not in the middle of a brush stroke, a drag or a name being typed (all of the scene is made anew), and
+        // not when that would take away what can be redone.
+        if (!m_Ctx.sceneAssets.IsPending() && (InAGesture() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || m_Ctx.sceneAssets.CopiesWait(m_Ctx, m_History.CanRedo()))) return;
         CommitEdits();
         std::vector<Entity> keep;
         keep.push_back(m_StressTest);
@@ -483,7 +488,7 @@ namespace DXEngine
             const std::string cancelled = m_Assets.CancelNewest(m_Ctx);
             if (!cancelled.empty()) { Notify("Undone: " + cancelled + " will not be added"); return; }
         }
-        if (undo || redo) m_Assets.HoldPlacements();
+        if (undo || redo) { m_Assets.HoldPlacements(); m_Ctx.sceneAssets.HoldCopies(); }
         if (undo) ApplyHistory(true);
         else if (redo) ApplyHistory(false);
     }

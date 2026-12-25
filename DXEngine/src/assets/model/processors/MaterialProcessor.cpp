@@ -357,16 +357,7 @@ namespace DXEngine
 				if (!texturePath.empty() && texturePath[0] == '*')
 					return texturePath;
 
-				// Normalize slashes to forward slashes
-				std::replace(texturePath.begin(), texturePath.end(), '\\', '/');
-
-				// Strip leading ./ or ../
-				while (texturePath.rfind("./", 0) == 0)
-					texturePath = texturePath.substr(2);
-				while (texturePath.rfind("../", 0) == 0)
-					texturePath = texturePath.substr(3);
-
-				return texturePath;
+				return TextureSearch::Plain(texturePath);
 			}
 		}
 		return "";

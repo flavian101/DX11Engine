@@ -2198,6 +2198,63 @@ static void TestAssetsPanel()
     frame(); frame();
     CHECK(ctx.models.All()[0].instances == 3);
 
+    // a file from outside is copied into the project, into the folder that is shown, and the copy is imported
+    const fs::path outside = fs::temp_directory_path() / "dx_assets_panel_outside";
+    fs::remove_all(outside); fs::create_directories(outside);
+    std::ofstream(outside / "crate.obj") << "mtllib crate.mtl\n"; std::ofstream(outside / "crate.mtl") << "newmtl a\n"; std::ofstream(outside / "broken.obj") << "y"; std::ofstream(outside / "rock.png") << "z";
+    const size_t entitiesThen = scene.EntityCount();
+    chosen = (outside / "crate.obj").string();
+    panel.OpenFolder("ship");
+    panel.PickAndImport();
+    frame(); frame();
+    const std::string crate = (root / "ship/crate/crate.obj").string();
+    CHECK(!panel.IsBusy() && fs::exists(crate) && fs::exists(root / "ship/crate/crate.mtl") && ctx.models.Contains(crate) && !ctx.models.Contains(chosen));
+    CHECK(scene.EntityCount() == entitiesThen + 1 && panel.CurrentFolder() == "ship/crate" && panel.SelectedPath() == "ship/crate/crate.obj");
+    // it has a folder of its own, which is shown: the next one goes beside it, not into it
+    panel.PickAndImport(); frame(); frame();
+    CHECK(!fs::exists(root / "ship/crate/crate") && !fs::exists(root / "ship/crate 2") && scene.EntityCount() == entitiesThen + 2);
+    // from the top of the assets: the usual folder. The same file again: the same copy
+    panel.OpenFolder("");
+    panel.PickAndImport(); frame(); frame();
+    panel.OpenFolder("");
+    panel.PickAndImport(); frame(); frame();
+    CHECK(fs::exists(root / "models/crate/crate.obj") && !fs::exists(root / "models/crate 2") && scene.EntityCount() == entitiesThen + 4);
+    // one that is gone before it is copied
+    chosen = (outside / "gone.obj").string();
+    const size_t problems = panel.Log().Count(Assets::LogSeverity::Error);
+    panel.PickAndImport(); frame(); frame();
+    CHECK(!panel.IsBusy() && panel.Log().Count(Assets::LogSeverity::Error) == problems + 1 && scene.EntityCount() == entitiesThen + 4);
+    // what the asset fields and the sky ask for; one that is in the project is where it is
+    CHECK(fs::equivalent(panel.CopyIntoProject((outside / "rock.png").string(), "textures"), root / "textures/rock.png"));
+    CHECK(fs::equivalent(panel.CopyIntoProject((root / "tree.fbx").string(), "models"), root / "tree.fbx") && !fs::exists(root / "models/tree.fbx"));
+    CHECK(panel.CopyIntoProject((outside / "gone.png").string(), "textures").empty());
+    // in the background: copied and read while the frames go on
+    panel.Importer().LoadInBackground({ [](const std::string&, bool, std::string&) { return TestModelAsset(); } });
+    fs::rename(outside / "crate.obj", outside / "chest.obj");
+    chosen = (outside / "chest.obj").string();
+    panel.OpenFolder("");
+    panel.PickAndImport();
+    CHECK(panel.IsBusy() && panel.IsPending(chosen));
+    for (int i = 0; i < 3000 && panel.IsBusy(); ++i) { frame(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    CHECK(!panel.IsBusy() && ctx.models.Contains((root / "models/chest/chest.obj").string()) && scene.EntityCount() == entitiesThen + 5);
+    // imported twice while it is read: one; and the browser stays where somebody went meanwhile
+    fs::rename(outside / "chest.obj", outside / "box.obj");
+    chosen = (outside / "box.obj").string();
+    std::atomic<bool> go{ false };
+    panel.Importer().LoadInBackground({ [&go](const std::string&, bool, std::string&) { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1)); return TestModelAsset(); } });
+    panel.OpenFolder("");
+    panel.PickAndImport();
+    for (int i = 0; i < 3000 && !panel.IsPending((root / "models/box/box.obj").string()); ++i) { frame(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    panel.PickAndImport();
+    panel.OpenFolder("ship");
+    for (int i = 0; i < 300 && !fs::exists(root / "models/box/box.obj"); ++i) frame();
+    for (int i = 0; i < 60; ++i) { frame(); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    go = true;
+    for (int i = 0; i < 3000 && panel.IsBusy(); ++i) { frame(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    CHECK(!panel.IsBusy() && scene.EntityCount() == entitiesThen + 6 && panel.CurrentFolder() == "ship" && !fs::exists(root / "models/box/box"));
+    panel.Importer().LoadInBackground({});
+    fs::remove_all(outside);
+
     // everything draws with models imported, a filter, an empty result, and the window closed
     panel.RequestImport("", true);                                         // an empty path is not a request
     CHECK(!panel.IsBusy());

@@ -145,6 +145,37 @@ int main()
     CHECK(ModelCache::Read(file, moved.string(), there));
     if (!there.materials.empty()) CHECK(fs::path(there.materials[0].textures[0].name).lexically_normal() == (moved.parent_path() / "tex" / "hull.png").lexically_normal());
 
+    // Pictures beside the model's folder are found beside the copy's; one named by where it was on this disk is not the copy's: read the long way.
+    {
+        const fs::path horse = root / "horse" / "source" / "horse.fbx", copy = root / "project" / "horse" / "source" / "horse.fbx";
+        for (const fs::path& at : { horse, copy }) { Put(at, "a horse"); Put(at.parent_path().parent_path() / "textures" / "skin.png", "skin"); }
+        CookedModel beside;
+        beside.nodes = in.nodes;
+        for (ModelNode& node : beside.nodes) node.meshes.clear();
+        CookedModel::MaterialData skin;
+        skin.name = "skin";
+        skin.textures.push_back({ TextureSlot::Diffuse, (horse.parent_path().parent_path() / "textures" / "skin.png").string(), "" });
+        beside.materials = { skin };
+        const std::string cooked = (root / "horse.cooked").string();
+        CookedModel got;
+        CHECK(ModelCache::Write(cooked, ModelCache::Pack(horse.string(), beside)));
+        CHECK(ModelCache::Read(cooked, horse.string(), got) && got.materials[0].textures[0].name == skin.textures[0].name);
+        CHECK(ModelCache::Read(cooked, copy.string(), got) && fs::path(got.materials[0].textures[0].name) == copy.parent_path().parent_path() / "textures" / "skin.png");
+        // the model named by a short path, its texture by the whole one (searched for): it is in the model's own folder, whatever that is called
+        const fs::path was = fs::current_path();
+        fs::current_path(root);
+        Put(root / "assets" / "ship" / "ship.obj", "a ship"); Put(root / "assets" / "ship 2" / "ship.obj", "a ship");
+        for (const char* at : { "ship", "ship 2" }) Put(root / "assets" / at / "textures" / "sail.png", at);
+        beside.materials[0].textures[0].name = (root / "assets" / "ship" / "textures" / "sail.png").string();
+        CHECK(ModelCache::Write(cooked, ModelCache::Pack("assets/ship/ship.obj", beside)));
+        CHECK(ModelCache::Read(cooked, "assets/ship/ship.obj", got) && got.materials[0].textures[0].name == beside.materials[0].textures[0].name);
+        CHECK(ModelCache::Read(cooked, "assets/ship 2/ship.obj", got) && fs::path(got.materials[0].textures[0].name) == root / "assets" / "ship 2" / "textures" / "sail.png");
+        fs::current_path(was);
+        beside.materials[0].textures[0].name = (root / "far" / "skin.png").string();
+        CHECK(ModelCache::Write(cooked, ModelCache::Pack(horse.string(), beside)));
+        CHECK(ModelCache::Read(cooked, horse.string(), got) && !ModelCache::Read(cooked, copy.string(), got, &why) && why.find("another place") != std::string::npos);
+    }
+
     // damaged: cut off anywhere, or a byte changed: never a crash, and a short one is never used
     for (size_t length = 0; length < bytes.size(); length += length < 400 ? 1 : 7)
     {

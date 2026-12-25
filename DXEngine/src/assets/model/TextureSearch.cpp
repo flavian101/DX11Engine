@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "TextureSearch.h"
+#include "assets/SameBytes.h"
+#include <algorithm>
 
 namespace DXEngine::TextureSearch
 {
@@ -39,21 +41,57 @@ namespace DXEngine::TextureSearch
         return folders;
     }
 
+    std::string Plain(std::string name)
+    {
+        std::replace(name.begin(), name.end(), '\\', '/');
+        while (name.rfind("./", 0) == 0) name.erase(0, 2);
+        while (name.rfind("../", 0) == 0) name.erase(0, 3);
+        return name;
+    }
+
+    namespace
+    {
+        // A file near the model that 'written' may mean, by its name. 'same': only one with the contents of 'written'.
+        fs::path Near(const fs::path& written, const fs::path& modelDirectory, bool same)
+        {
+            const fs::path name = written.filename();
+            if (name.empty() || modelDirectory.empty()) return {};
+            const auto fits = [&](const fs::path& p) { return IsFile(p) && (!same || SameBytes(p, written)); };
+            std::error_code ec;
+            const fs::path textures = fs::absolute(modelDirectory, ec).lexically_normal() / "textures";
+            if (written.is_absolute() && fs::is_directory(textures, ec))
+            {
+                std::vector<fs::path> kept{ name };                           // colour.png, roof/colour.png, lib/roof/colour.png ...
+                for (fs::path at = written.parent_path(); at.has_filename() && kept.size() <= kFoldersKept; at = at.parent_path()) kept.push_back(at.filename() / kept.back());
+                for (size_t i = kept.size(); i-- > 1;) if (fits(textures / kept[i])) return textures / kept[i];
+            }
+            for (const fs::path& folder : Folders(modelDirectory)) if (fits(folder / name)) return folder / name;
+            return {};
+        }
+    }
+
+    fs::path FindCopy(const fs::path& written, const fs::path& modelDirectory)
+    {
+        if (!modelDirectory.empty() && written.is_relative() && IsFile(modelDirectory / written)) return (modelDirectory / written).lexically_normal();
+        return Near(written, modelDirectory, false);
+    }
+
+    fs::path Find(const fs::path& written, const fs::path& modelDirectory)
+    {
+        if (written.empty()) return {};
+        if (IsFile(written))
+        {
+            if (written.is_relative()) return written;
+            const fs::path copy = Near(written, modelDirectory, true);
+            std::error_code ec;
+            return copy.empty() || fs::equivalent(copy, written, ec) ? written : copy;      // (itself: by the name it has)
+        }
+        return FindCopy(written, modelDirectory);
+    }
+
     std::string Resolve(const std::string& textureName, const fs::path& modelDirectory)
     {
-        if (textureName.empty()) return {};
-        if (textureName[0] == '*') return textureName;                     // embedded in the model file
-
-        const fs::path written(textureName);
-        std::error_code ec;
-        if (IsFile(written)) return written.string();
-        if (!modelDirectory.empty() && written.is_relative() && IsFile(modelDirectory / written))
-            return (modelDirectory / written).lexically_normal().string();
-
-        const fs::path name = written.filename();
-        if (name.empty()) return {};
-        for (const fs::path& folder : Folders(modelDirectory))
-            if (IsFile(folder / name)) return (folder / name).string();
-        return {};
+        if (textureName.empty() || textureName[0] == '*') return textureName;      // embedded in the model file
+        return Find(fs::path(textureName), modelDirectory).string();
     }
 }

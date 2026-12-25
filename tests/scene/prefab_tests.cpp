@@ -715,11 +715,13 @@ static void TestTwoDeepWhileOneIsAway()
 }
 
 // Any edits to copies of prefabs in prefabs, saved and opened several times with any of the files away: the scene is the same once they are back.
+// (400 of them take the better part of a minute in Debug: two processes do half each, side by side)
+static unsigned g_firstSeed = 1, g_lastSeed = 200;
 static void TestAnyEditsWithAnyAway()
 {
     const char* const kHouse = "assets/prefabs/house.dxprefab";
     int differ = 0;
-    for (unsigned seed = 1; seed <= 400; ++seed)
+    for (unsigned seed = g_firstSeed; seed <= g_lastSeed; ++seed)
     {
         std::mt19937 random(seed);
         const auto pick = [&](size_t n) { return n ? static_cast<size_t>(random() % n) : 0; };
@@ -866,8 +868,15 @@ static void TestDiff()
     CHECK(!PrefabText::Set(c, "nothing/here", Value(1)) && !PrefabText::Set(c, "m/7/r", Value(1)) && !PrefabText::Unset(c, "m/x/r"));
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc > 1 && std::string(argv[1]) == "--more-edits")
+    {
+        g_firstSeed = 201; g_lastSeed = 400;
+        TestAnyEditsWithAnyAway();
+        std::printf(g_failed ? "%d checks failed\n" : "all passed\n", g_failed);
+        return g_failed ? 1 : 0;
+    }
     const struct { const char* name; void (*run)(); } tests[] = {
         { "Diff", TestDiff }, { "MakeAndPlace", TestMakeAndPlace }, { "OwnChanges", TestOwnChanges }, { "Update", TestUpdate }, { "Revert", TestRevert },
         { "Many", TestMany }, { "Nested", TestNested }, { "References", TestReferences }, { "Missing", TestMissing }, { "NothingIsLostWhileOneIsAway", TestNothingIsLostWhileOneIsAway }, { "DuplicateOfAMissingOne", TestDuplicateOfAMissingOne }, { "TwoDeepWhileOneIsAway", TestTwoDeepWhileOneIsAway }, { "AnyEditsWithAnyAway", TestAnyEditsWithAnyAway }, { "MaterialsAndDetach", TestMaterialsAndDetach } };

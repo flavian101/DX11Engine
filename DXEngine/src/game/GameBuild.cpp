@@ -5,14 +5,13 @@
 #include "assets/AssetReferences.h"
 #include "assets/AssetIndex.h"
 #include "assets/model/ModelCache.h"
+#include "assets/model/ModelFiles.h"
 #include "assets/model/ModelImportSettings.h"
-#include "assets/model/TextureSearch.h"
 #include "resources/texture/TextureCache.h"
 #include "serialization/Json.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <deque>
 #include <fstream>
 #include <map>
 #include <set>
@@ -35,22 +34,6 @@ namespace DXEngine
 
             std::string ExtensionOf(const fs::path& p) { return Lower(p.extension().string()); }
 
-            // the files a model refers to are of these kinds (a model's folder may hold anything else too: it is not copied)
-            bool IsDependencyKind(const fs::path& p)
-            {
-                static const std::set<std::string> kinds = {
-                    ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds", ".hdr", ".exr", ".tif", ".tiff", ".ktx", ".ktx2", ".webp", ".gif",
-                    ".psd", ".bin", ".mtl" };
-                return kinds.count(ExtensionOf(p)) != 0;
-            }
-
-            // files that name more files (scanned in turn)
-            bool NamesMoreFiles(const fs::path& p)
-            {
-                const std::string e = ExtensionOf(p);
-                return e == ".mtl" || e == ".gltf";
-            }
-
             bool ReadBytes(const fs::path& file, std::string& bytes)
             {
                 std::ifstream in(file, std::ios::binary);
@@ -59,23 +42,6 @@ namespace DXEngine
                 all << in.rdbuf();
                 bytes = all.str();
                 return true;
-            }
-
-            std::string PercentDecoded(const std::string& s)
-            {
-                std::string out;
-                out.reserve(s.size());
-                for (size_t i = 0; i < s.size(); ++i)
-                {
-                    if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) && std::isxdigit(static_cast<unsigned char>(s[i + 2])))
-                    {
-                        out += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16));
-                        i += 2;
-                    }
-                    else
-                        out += s[i];
-                }
-                return out;
             }
 
             std::string Hash8(const std::string& text)
@@ -192,6 +158,7 @@ namespace DXEngine
                     if (!ok) Warn("'" + from.generic_string() + "' could not be copied: " + ec.message());
                     else m_Result.copied.push_back(destination);
                     m_Copied[destination] = ok;
+                    m_From[fs::path(destination).lexically_normal().u8string()] = from.lexically_normal();
                     return ok;
                 }
 
@@ -247,14 +214,22 @@ namespace DXEngine
                         destination = Destination(file, m_Root);
                         if (ExtensionOf(file) == ".dxprefab") { if (!TakePrefab(stored, file, destination)) destination.clear(); }
                         else if (!Copy(file, destination)) destination.clear();
-                        else if (IsModelFile(file))
+                        else if (ModelFiles::IsModel(file))
                         {
                             m_Models.push_back(file);
                             const fs::path home = fs::path(destination).parent_path();
-                            for (const fs::path& dependency : ModelDependencies(file))
+                            for (const ModelFiles::File& needed : ModelFiles::Of(file, nullptr, [&](const std::string& at, const fs::path& from)
+                                 {   // (another model beside this one has a picture there)
+                                     const auto other = m_From.find((home / fs::path(std::u8string(at.begin(), at.end()))).lexically_normal().u8string());
+                                     return other != m_From.end() && other->second != from.lexically_normal();
+                                 }))
                             {
-                                const std::string at = (home / dependency.lexically_relative(file.parent_path())).lexically_normal().generic_string();
-                                if (IsInside(at)) Copy(dependency, at);
+                                try
+                                {
+                                    const std::string at = (home / fs::path(std::u8string(needed.at.begin(), needed.at.end()))).lexically_normal().generic_string();
+                                    if (IsInside(at)) Copy(needed.from, at);
+                                }
+                                catch (const std::exception&) { Warn("'" + stored + "' needs '" + needed.at + "', a name that cannot be used here: it is left out"); }
                             }
                         }
                     }
@@ -299,18 +274,11 @@ namespace DXEngine
                 Result& m_Result;
                 fs::path m_Root, m_Out;
                 std::unordered_map<std::string, bool> m_Copied;          // destination -> copied
+                std::map<std::u8string, fs::path> m_From;                // destination -> what
                 std::vector<fs::path> m_Models;                           // the model files copied
                 std::vector<fs::path> m_Images;                           // the image files copied, as they were in the project
                 std::unordered_map<std::string, std::string> m_Mapped;   // stored name -> its name in the build ("" = missing)
             };
-        }
-
-        bool IsModelFile(const fs::path& file)
-        {
-            static const std::set<std::string> kinds = {
-                ".gltf", ".glb", ".fbx", ".obj", ".dae", ".3ds", ".blend", ".ply", ".stl", ".x", ".md5mesh", ".ms3d", ".lwo", ".ase",
-                ".3mf", ".ifc", ".off", ".smd", ".b3d", ".dxf", ".ac" };
-            return kinds.count(ExtensionOf(file)) != 0;
         }
 
         std::string Destination(const fs::path& file, const fs::path& projectRoot)
@@ -321,90 +289,6 @@ namespace DXEngine
             const fs::path folder = normal.parent_path();
             return "external/" + SafeFolderName(folder.filename().string()) + "-" + Hash8(Lower(folder.generic_string())) + "/"
                  + normal.filename().generic_string();
-        }
-
-        std::vector<fs::path> ModelDependencies(const fs::path& model)
-        {
-            const fs::path home = fs::absolute(model).parent_path();
-            std::error_code ec;
-
-            // the files that could be named: by lower-case file name (a few levels down, a bounded number: a model in Downloads must
-            // not walk the whole disk)
-            std::unordered_map<std::string, std::vector<fs::path>> byName;
-            size_t seen = 0;
-            for (auto it = fs::recursive_directory_iterator(home, fs::directory_options::skip_permission_denied, ec);
-                 !ec && it != fs::recursive_directory_iterator() && seen < 20000; it.increment(ec), ++seen)
-            {
-                if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
-                if (it->is_regular_file(ec) && IsDependencyKind(it->path()))
-                    byName[Lower(it->path().filename().string())].push_back(it->path().lexically_normal());
-            }
-            // and the texture folders the importer also looks in that are not below the model (horse/source/Horse.fbx uses
-            // horse/textures/): the same rule as the importer's (TextureSearch), so the build has what the editor shows
-            for (const fs::path& folder : TextureSearch::Folders(home))
-            {
-                const fs::path normal = folder.lexically_normal();
-                const fs::path inside = normal.lexically_relative(home.lexically_normal());
-                if (!inside.empty() && *inside.begin() != "..") continue;           // below the model: indexed above
-                for (const auto& entry : fs::directory_iterator(normal, fs::directory_options::skip_permission_denied, ec))
-                    if (entry.is_regular_file(ec) && IsDependencyKind(entry.path()))
-                        byName[Lower(entry.path().filename().string())].push_back(entry.path().lexically_normal());
-            }
-
-            std::vector<fs::path> found;
-            std::set<fs::path> taken;
-            std::deque<fs::path> scan{ fs::absolute(model).lexically_normal() };
-            std::set<fs::path> scanned;
-            const auto consider = [&](const std::string& text)
-            {
-                const auto it = byName.find(Lower(text));
-                if (it == byName.end()) return;
-                for (const fs::path& p : it->second)
-                    if (taken.insert(p).second)
-                    {
-                        found.push_back(p);
-                        if (NamesMoreFiles(p)) scan.push_back(p);
-                    }
-            };
-            while (!scan.empty())
-            {
-                const fs::path file = scan.front();
-                scan.pop_front();
-                if (!scanned.insert(file).second) continue;
-                std::string bytes;
-                if (!ReadBytes(file, bytes)) continue;
-
-                // every run of characters a file name can have; each part between slashes, and what follows a space or '=' in it
-                // ("map_Kd textures/bark.png", "uri":"ship%20hull.bin", an FBX's "RelativeFilename")
-                size_t i = 0;
-                while (i < bytes.size())
-                {
-                    const auto nameChar = [](unsigned char c) { return c >= 0x20 && c < 0x7f && c != '"' && c != '<' && c != '>' && c != '|' && c != '*' && c != '?'; };
-                    if (!nameChar(static_cast<unsigned char>(bytes[i]))) { ++i; continue; }
-                    size_t j = i;
-                    while (j < bytes.size() && nameChar(static_cast<unsigned char>(bytes[j]))) ++j;
-                    if (j - i >= 3 && j - i < 1024)
-                    {
-                        const std::string run = bytes.substr(i, j - i);
-                        size_t start = 0;
-                        while (start <= run.size())
-                        {
-                            size_t end = run.find_first_of("/\\", start);
-                            if (end == std::string::npos) end = run.size();
-                            const std::string part = PercentDecoded(run.substr(start, end - start));
-                            if (part.find('.') != std::string::npos)
-                            {
-                                consider(part);
-                                for (size_t k = 0; k < part.size(); ++k)
-                                    if (part[k] == ' ' || part[k] == '=' || part[k] == ':' || part[k] == '\'') consider(part.substr(k + 1));
-                            }
-                            start = end + 1;
-                        }
-                    }
-                    i = j;
-                }
-            }
-            return found;
         }
 
         Result Build(const Options& options)

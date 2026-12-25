@@ -20,7 +20,8 @@ namespace DXEngine
         virtual std::string FullPath(const Assets::AssetEntry& entry) const = 0;    // "assets/" + entry.path
         virtual ThumbnailCache::Thumb Thumbnail(const Assets::AssetEntry& entry) = 0;
         // Copies a file from anywhere into the project's 'folder' (relative to the assets folder, made when missing). The copy's path,
-        // or "" when it could not be copied (the log says why). A file of that name already there is used as it is.
+        // or "" when it could not be copied (the log says why). A model brings what it needs. The same file is not copied twice, and another one
+        // that has its name stays as it is (ProjectImport). One that is in the project already is used where it is.
         virtual std::string CopyIntoProject(const std::string& source, const std::string& folder) = 0;
         // Shows the asset in the Content Browser (its folder opened, the asset selected).
         virtual void Reveal(const std::string& fullPath) = 0;
@@ -34,8 +35,7 @@ namespace DXEngine
     //   * a click on the field opens a list of the project's assets of that kind, with pictures and a search box (type to filter;
     //     Enter takes the first match)
     //   * an asset dragged from the Content Browser can be dropped on the field
-    //   * "Import from disk..." copies a file into the project first (so the scene never names a file outside it); models are read
-    //     where they are, since a model's textures lie beside it
+    //   * "Import from disk..." copies a file into the project first (so the scene never names a file outside it), a model with the files it needs
     //   * the small arrow shows the asset in the Content Browser; the cross clears the field
     //   * a file that is not there any more is red, and its name stays
     //

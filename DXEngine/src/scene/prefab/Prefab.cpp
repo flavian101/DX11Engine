@@ -415,7 +415,8 @@ namespace DXEngine::Prefabs
         return RebuildCopy(scene, copy, std::move(entries), bridge);
     }
 
-    Outcome RenameFiles(Scene& scene, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge, std::vector<std::string>* changed)
+    Outcome RenameFiles(Scene& scene, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge, std::vector<std::string>* changed,
+                        const std::function<bool(const std::string&)>& leave)
     {
         Outcome outcome;
         if (!Complete(scene, bridge, outcome)) return outcome;
@@ -432,7 +433,7 @@ namespace DXEngine::Prefabs
             if (!instead.of.count(outer.Id())) instead.of.emplace(outer.Id(), EntriesOf(scene, outer, ctx));
         }
         std::vector<std::string> written;
-        if (!bridge.Prefabs().Rename(files, map, bridge, written, &outcome.error)) return outcome;
+        if (!bridge.Prefabs().Rename(files, map, bridge, written, &outcome.error, leave)) return outcome;
         bridge.Prefabs().Refresh(bridge);                        // (they were read without what is there now)
 
         // (written now: the text says which version each prefab has)

@@ -55,8 +55,10 @@ namespace DXEngine
         // The copy becomes what the file says: its changes and what was added are gone.
         Outcome Revert(Scene& scene, Entity copy, IAssetBridge& bridge);
         // The scene, and the prefabs it has copies of, with other names of files in them (AssetReferences; the same names: what could not be loaded is
-        // tried again). Everything is made anew from its names. 'changed': the prefab files that were written.
-        Outcome RenameFiles(Scene& scene, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge, std::vector<std::string>* changed = nullptr);
+        // tried again). Everything is made anew from its names. A prefab that gets another name is changed there, not where it was. 'changed': the prefab files that were
+        // written; 'leave': the ones that never are (somebody else's).
+        Outcome RenameFiles(Scene& scene, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge, std::vector<std::string>* changed = nullptr,
+                            const std::function<bool(const std::string&)>& leave = {});
         // An ordinary object from now on; prefabs inside it stay copies of theirs.
         // Not while its file, or that of a prefab inside it, is missing: what the scene says about its parts would have no place any more.
         bool Unpack(Scene& scene, Entity copy, std::string* why = nullptr);

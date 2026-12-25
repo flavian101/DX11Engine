@@ -70,6 +70,8 @@ dx_add_test(scene/scene_tests)                  # entities, hierarchy links, tra
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/prefab_tests)                 # prefabs: copies, their own changes, updating the file, reverting, prefabs in prefabs, undo, missing files
+add_test(NAME prefab_tests_more_edits COMMAND prefab_tests --more-edits)       # the other half of its random edits
+set_tests_properties(prefab_tests_more_edits PROPERTIES LABELS unit TIMEOUT 120)
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
 dx_add_test(scene/missing_assets_tests)         # files a scene names: finding and replacing them, and keeping what could not be loaded
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
@@ -114,6 +116,7 @@ dx_add_test(assets/asset_tests)                 # ModelAsset / Instantiate / Ani
 dx_add_test(assets/model_cache_tests)           # an imported model kept ready to load: all of it comes back, nothing stale, a damaged file does no harm
 dx_add_test(assets/asset_catalog_tests)         # which model files lie in the assets folder
 dx_add_test(assets/asset_index_tests)           # every asset kind, cube map folders, the folder tree, queries, thumbnail maths
+dx_add_test(assets/project_import_tests)        # a file copied into the project with what it needs: places, names, nothing twice, all or nothing
 dx_add_test(assets/model_import_settings_tests) # the "<model>.import" settings: unit, up axis, texture cap; the size in metres
 
 dx_add_test(renderer/shader_cache_tests)        # shader variant lookup: the integer key, the layout hash, what variants are compiled with, hot reload, zero allocations on a hit

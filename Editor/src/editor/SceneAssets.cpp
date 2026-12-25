@@ -6,6 +6,7 @@
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
 #include "core/LoadProgress.h"
+#include "core/Log.h"
 #include "scene/SceneSerializer.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/UnloadedAssets.h"
@@ -15,7 +16,9 @@
 #include <chrono>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 
 namespace fs = std::filesystem;
@@ -164,6 +167,7 @@ namespace DXEngine
             std::vector<SceneAsset> ready = m_Next.get();
             if (!std::exchange(m_Stale, false) && ctx.scene && ctx.scene == m_Scene) Take(ctx, std::move(ready));
         }
+        TakeCopies(ctx);
         if (m_Next.valid() || !ctx.scene) return;
 
         const bool another = !m_HasState || m_Scene != ctx.scene || m_State != ctx.sceneState;
@@ -197,7 +201,11 @@ namespace DXEngine
     void SceneAssets::SceneReplaced()
     {
         m_Assets.clear();
-        m_Missing = m_NotLoaded = m_Unreadable = 0;
+        m_Missing = m_NotLoaded = m_Unreadable = m_Outside = 0;
+        m_Copying.clear();                                        // (they are copied to the end, and nothing is pointed at them)
+        m_Copied.clear();
+        m_NotCopied.clear();
+        m_Held = false;
         m_WasAway.clear();
         ++m_Version;
         m_Text.reset();
@@ -255,6 +263,7 @@ namespace DXEngine
         m_Missing = static_cast<size_t>(std::count_if(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.missing; }));
         m_NotLoaded = static_cast<size_t>(std::count_if(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.notLoaded; }));
         m_Unreadable = static_cast<size_t>(std::count_if(m_Assets.begin(), m_Assets.end(), [](const SceneAsset& a) { return a.unreadable; }));
+        m_Outside = static_cast<size_t>(std::count_if(m_Assets.begin(), m_Assets.end(), CanCopyIn));
         ++m_Version;
         if (more) ctx.notice = Describe(m_Missing) + ": Content Browser > Used by this scene";
     }
@@ -274,6 +283,75 @@ namespace DXEngine
 
     void SceneAssets::Replace(const std::string& stored, const std::string& file) { if (!stored.empty() && !file.empty()) m_Moves.push_back({ stored, file }); }
     void SceneAssets::LoadAgain() { m_LoadAgain = true; }
+
+    // ---------------------------------------------------------------- copying into the project
+    void SceneAssets::CopyIn(EditorContext& ctx, const std::vector<std::string>& asked)
+    {
+        // A prefab from outside that names one of them comes along: it is somebody else's, only a copy of it can name the copy.
+        std::vector<std::string> stored = asked;
+        std::set<std::string> keys;
+        for (const std::string& name : stored) keys.insert(KeyOf(name, ctx.projectRoot));
+        for (bool more = true; std::exchange(more, false);)
+            for (const SceneAsset& a : m_Assets)
+            {
+                if (a.kind != AssetKind::Prefab || !CanCopyIn(a) || keys.count(KeyOf(a.stored, ctx.projectRoot))) continue;
+                std::ifstream in(ToPath(Whole(a.stored, ctx.projectRoot)), std::ios::binary);
+                std::ostringstream text;
+                text << in.rdbuf();
+                bool names = false;
+                AssetReferences::ForEach(Json::Parse(text.str()).value, [&](const AssetReferences::Reference& r) { names = names || keys.count(KeyOf(r.file, ctx.projectRoot)) > 0; });
+                if (!names) continue;
+                keys.insert(KeyOf(a.stored, ctx.projectRoot));
+                stored.push_back(a.stored);
+                more = true;
+            }
+
+        if (m_Copying.empty() && m_Copied.empty()) m_NotCopied.clear();
+        m_Held = m_SaidSo = false;                                // (asked for now: also those that waited for a redo)
+        for (const std::string& name : stored)
+        {
+            if (IsCopying(name)) continue;
+            const std::string file = Whole(name, ctx.projectRoot);
+            const std::string assets = ctx.projectRoot.empty() ? "assets" : Utf8(ToPath(ctx.projectRoot) / "assets");
+            m_Copying.emplace(++m_LastCopy, name);
+            m_Copier.Ask(file, assets + "/" + ProjectImport::UsualFolder(file), m_LastCopy);
+        }
+    }
+
+    void SceneAssets::CopyAllIn(EditorContext& ctx)
+    {
+        std::vector<std::string> stored;
+        for (const SceneAsset& a : m_Assets) if (CanCopyIn(a)) stored.push_back(a.stored);
+        CopyIn(ctx, stored);
+    }
+
+    bool SceneAssets::IsCopying(const std::string& stored) const
+    {
+        const auto is = [&](const std::string& name) { return name == stored; };
+        return std::any_of(m_Copying.begin(), m_Copying.end(), [&](const auto& c) { return is(c.second); }) || std::any_of(m_Copied.begin(), m_Copied.end(), [&](const Copy& c) { return is(c.stored); });
+    }
+
+    bool SceneAssets::CopiesWait(EditorContext& ctx, bool canRedo)
+    {
+        if (!m_Held || !canRedo || !HasCopies()) return false;
+        if (!std::exchange(m_SaidSo, true)) ctx.notice = "The files are copied: the scene uses them when you redo, or go on editing";
+        return true;
+    }
+
+    void SceneAssets::TakeCopies(EditorContext& ctx)
+    {
+        ProjectImporter::Done done;
+        while (m_Copier.Take(done))
+        {
+            const std::string text = ProjectImport::Describe(done.source, done.result);
+            if (done.result.ok) Log::Info("Import", text); else { Log::Error("Import", text); ctx.notice = text; }
+            m_NewFiles = m_NewFiles || (done.result.ok && !done.result.wasThere);
+            const auto it = m_Copying.find(done.tag);
+            if (it == m_Copying.end()) continue;                  // for a scene that is not open any more
+            if (done.result.ok) m_Copied.push_back({ it->second, done.result.file, done.result.bytes }); else m_NotCopied.push_back(text);
+            m_Copying.erase(it);
+        }
+    }
 
     // ---------------------------------------------------------------- doing
     // The other files that are missing and are where 'file' says the old place is now. D:/old/pine/pine.fbx found as E:/new/pine/pine.fbx: what was
@@ -306,7 +384,11 @@ namespace DXEngine
         out.kept = keep;
         const std::vector<std::pair<std::string, std::string>> asked = std::exchange(m_Moves, {});
         const bool again = std::exchange(m_LoadAgain, false);
-        if ((asked.empty() && !again) || !ctx.scene || !ctx.makeBridge) return out;
+        // (what was asked for goes first: the copies are used the next time)
+        const std::vector<Copy> copies = asked.empty() && !again && HasCopies() ? std::exchange(m_Copied, {}) : std::vector<Copy>{};
+        const std::vector<std::string> notCopied = copies.empty() ? std::vector<std::string>{} : std::exchange(m_NotCopied, {});
+        out.warnings = notCopied;
+        if ((asked.empty() && !again && copies.empty()) || !ctx.scene || !ctx.makeBridge) return out;
         const auto refuse = [&](std::string why) { out.ok = false; out.message = std::move(why); return out; };
         const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge();
         const std::string& root = ctx.projectRoot;
@@ -324,7 +406,17 @@ namespace DXEngine
             chosen.insert(KeyOf(stored, root));
             found = name;
         }
-        const LoadProgress::Scope loading(asked.empty() ? "loading what was missing" : "bringing in " + found);
+        std::set<std::string> copied;                             // the keys of files the scene is to use the copies of
+        uint64_t bytes = 0;
+        for (const Copy& c : copies)
+        {
+            const std::string key = KeyOf(c.stored, root);
+            if (!IsThere(c.file) || !moves.emplace(key, AssetNames::ToStoredPath(c.file, root)).second) continue;
+            copied.insert(key);
+            bytes += c.bytes;
+        }
+        if (moves.empty() && !again) return out;
+        const LoadProgress::Scope loading(!asked.empty() ? "bringing in " + found : !copies.empty() ? std::string("using the copies in the project") : std::string("loading what was missing"));
 
         // The models first: one that was chosen and cannot be read changes nothing. One that was only found beside it stays missing.
         std::vector<std::string> models;
@@ -343,9 +435,11 @@ namespace DXEngine
         {
             if (Assets::ClassifyFile(Utf8(ToPath(it->second).filename())) != AssetKind::Model || bridge->ResolveModel(it->second)) { ++it; continue; }
             if (chosen.count(it->first)) return refuse("'" + it->second + "' could not be read (see the import log): nothing was changed");
-            out.warnings.push_back("'" + it->second + "' is in the same place, but could not be read: it stays missing");
+            out.warnings.push_back("'" + it->second + (copied.erase(it->first) ? "' could not be read: the scene goes on using the original" : "' is in the same place, but could not be read: it stays missing"));
             it = moves.erase(it);
         }
+
+        if (moves.empty() && !again) return refuse("The copies could not be read (see the import log): the scene goes on using the originals");
 
         const auto rename = [&](const AssetReferences::Reference& r)
         {
@@ -360,7 +454,8 @@ namespace DXEngine
         for (const Entity& e : selected) pins.Pin(scene, e);
         for (const Entity& e : keep) pins.Pin(scene, e);
         std::vector<std::string> changed;                         // the prefabs it has copies of name the file as well: changed with it (Undo takes that back too)
-        const Prefabs::Outcome done = Prefabs::RenameFiles(scene, rename, *bridge, &changed);
+        const Prefabs::Outcome done = Prefabs::RenameFiles(scene, rename, *bridge, &changed,
+            [&](const std::string& prefab) { return !copies.empty() && !ProjectImport::IsInside(Whole(prefab, root), root); });       // (the originals stay as they are)
         out.warnings.insert(out.warnings.end(), done.warnings.begin(), done.warnings.end());
         if (!done.ok) return refuse("Nothing was changed: " + done.error);
         out.changed = true;
@@ -372,9 +467,11 @@ namespace DXEngine
         ctx.MarkEdited();
 
         const size_t left = UnloadedAssets::In(scene).size(), loaded = before > left ? before - left : 0;
-        out.message = asked.empty() ? std::string("Loaded again") : "Found " + found;
-        if (moves.size() > chosen.size()) out.message += " and " + std::to_string(moves.size() - chosen.size()) + " more in the same place";
-        if (asked.empty() && !loaded && left) out.message += ", but nothing more could be read";
+        const std::string used = copied.empty() ? std::string() : (copied.size() == 1 ? "1 file is" : std::to_string(copied.size()) + " files are") + std::string(" in the project now") + (bytes ? " (" + Assets::FormatBytes(bytes) + ")" : "");
+        out.message = !asked.empty() ? "Found " + found : again || used.empty() ? std::string("Loaded again") : used;
+        if (!notCopied.empty()) out.message += "; " + notCopied.front() + (notCopied.size() > 1 ? " (and " + std::to_string(notCopied.size() - 1) + " more)" : "");
+        if (moves.size() > chosen.size() + copied.size()) out.message += " and " + std::to_string(moves.size() - chosen.size() - copied.size()) + " more in the same place";
+        if (asked.empty() && again && !loaded && left) out.message += ", but nothing more could be read";
         if (loaded) out.message += ": " + std::to_string(loaded) + (loaded == 1 ? " thing is back" : " things are back");
         if (!changed.empty()) out.message += " (" + std::to_string(changed.size()) + (changed.size() == 1 ? " prefab names it too: changed)" : " prefabs name it too: changed)");
         // it names a part of the new file that the file does not have

@@ -93,20 +93,33 @@ namespace DXEngine
     }
 
     bool PrefabLibrary::Rename(const std::set<std::string>& files, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge,
-                               std::vector<std::string>& changed, std::string* error)
+                               std::vector<std::string>& changed, std::string* error, const std::function<bool(const std::string&)>& leave)
     {
-        std::set<std::string> all = files;
+        std::set<std::string> all;
+        std::vector<std::string> pending;
+        const auto want = [&](const std::string& file)
+        {
+            const std::string now = AssetReferences::Rewrite(Value::MakeObject().Set("file", file), map)["file"].AsString();
+            if (all.insert(now).second) pending.push_back(now);
+        };
         for (const std::string& file : files)
-            if (const auto known = m_Files.find(file); known != m_Files.end()) all.insert(known->second.uses.begin(), known->second.uses.end());
+        {
+            want(file);
+            if (const auto known = m_Files.find(file); known != m_Files.end()) for (const std::string& inside : known->second.uses) want(inside);
+        }
 
         struct Changed { std::string file, before, after; };
         std::vector<Changed> done;
-        for (const std::string& file : all)
+        while (!pending.empty())
         {
+            const std::string file = std::move(pending.back());
+            pending.pop_back();
             std::string text;
             if (!bridge.ReadProjectFile(file, text)) continue;               // (one that is not there names nothing)
             const Json::ParseResult parsed = Json::Parse(text);
             if (!parsed.ok || parsed.value["format"].AsString() != kFormat || parsed.value["version"].AsInt(0) > kVersion) continue;
+            AssetReferences::ForEach(parsed.value, [&](const AssetReferences::Reference& r) { if (r.file.ends_with(".dxprefab")) want(r.file); });
+            if (leave && leave(file)) continue;
             const Value renamed = AssetReferences::Rewrite(parsed.value, map);
             if (renamed.SameAs(parsed.value)) continue;
             std::string now = renamed.Dump(2), why;

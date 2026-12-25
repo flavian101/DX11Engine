@@ -12,6 +12,7 @@
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
 #include "assets/model/ModelAsset.h"
+#include "core/LoadProgress.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/texture/ImageLoader.h"
@@ -283,6 +284,7 @@ namespace DXEngine
     void AssetsPanel::NavigateTo(const std::string& folder, bool recordHistory)
     {
         m_ShowUsed = false;
+        m_BroughtTo.clear();
         if (folder == m_Current) return;
         if (recordHistory)
         {
@@ -375,19 +377,61 @@ namespace DXEngine
 
     void AssetsPanel::PickAndImport()
     {
-        const std::string path = m_Picker ? m_Picker() : std::string();
-        if (!path.empty())
-            RequestImport(path, true);
+        ImportFile(m_Picker ? m_Picker() : std::string());
     }
 
-    // A picture file from anywhere on disk is COPIED into the folder being shown (a model is read where it lies; a texture is
-    // loaded by path later, so it must be in the project).
+    void AssetsPanel::ImportFile(const std::string& path)
+    {
+        if (path.empty()) return;
+        RequestImport(path, true);
+        if (IsOwn(path)) return;
+        Request& r = m_Requests.back();
+        r.bringTo = FolderFor(path);
+        r.bringFrom = ImportsGoTo();
+        r.folderThen = m_Current;
+        r.selectedThen = m_Selected;
+    }
+
+    bool AssetsPanel::IsOwn(const std::string& path) const
+    {
+        std::error_code ec;
+        return ProjectImport::IsInside(path, m_Folder) || AssetNames::IsEngineName(AssetNames::ToStoredPath(path, Utf8(fs::current_path(ec))));
+    }
+
+    // The folder that is shown; from the top of the assets, the usual one for its kind.
+    std::string AssetsPanel::FolderFor(const std::string& file) const
+    {
+        const std::string folder = ImportsGoTo();
+        return folder.empty() ? ProjectImport::UsualFolder(file) : folder;
+    }
+
+    std::string AssetsPanel::RelativeOf(const std::string& path) const
+    {
+        if (!ProjectImport::IsInside(path, m_Folder)) return {};
+        std::error_code ec;
+        std::string relative = Utf8(fs::absolute(ToPath(path), ec).lexically_normal().lexically_relative(fs::absolute(ToPath(m_Folder), ec).lexically_normal()));
+        std::replace(relative.begin(), relative.end(), '\\', '/');               // (as the entries have it)
+        return relative;
+    }
+
     void AssetsPanel::ImportImageFile()
     {
         const std::string source = PlatformDialogs::OpenImageFile();
         if (source.empty()) return;
-        const std::string copy = CopyIntoProject(source, m_Current);
-        if (!copy.empty()) m_Selected = copy.substr(m_Folder.size() + 1);
+        const std::string askedIn = ImportsGoTo(), relative = RelativeOf(CopyIntoProject(source, FolderFor(source)));
+        if (relative.empty()) return;
+        ShowFile(relative, askedIn);
+    }
+
+    void AssetsPanel::ShowFile(const std::string& relative, const std::string& askedIn)
+    {
+        std::string folder = Assets::ParentFolder(relative), chosen = relative;
+        for (const AssetEntry& e : m_Entries)                    // one of the six pictures of a cube map: that is one entry, and its folder none
+            if (e.isCubeMap && std::find(e.faces.begin(), e.faces.end(), relative) != e.faces.end()) { folder = e.folder; chosen = e.path; }
+        NavigateTo(folder);
+        m_Selected = chosen;
+        m_BroughtTo = folder;
+        m_BroughtFrom = askedIn;
     }
 
     // ============================================================================ IAssetSource
@@ -412,36 +456,49 @@ namespace DXEngine
 
     std::string AssetsPanel::CopyIntoProject(const std::string& source, const std::string& folder)
     {
-        std::error_code ec;
-        const fs::path directory = ToPath(m_Folder) / ToPath(folder);
-        fs::create_directories(directory, ec);
-        const fs::path name = ToPath(source).filename();
-        const std::string nameText = Utf8(name);
-        const fs::path target = directory / name;
-        const std::string relative = Assets::JoinFolder(folder, nameText);
+        if (const std::string relative = RelativeOf(source); !relative.empty()) return FullPath(relative);          // it is in the project
+        const std::string what = "copying " + Utf8(ToPath(source).filename()) + " into the project";
+        const LoadProgress::Scope loading(what);
+        const ProjectImport::Result r = ProjectImport::Bring(source, FullPath(folder), [&](uint64_t done, uint64_t total)
+            { LoadProgress::Report(what, static_cast<size_t>(done >> 10), static_cast<size_t>(total >> 10)); });
+        NoteCopy(source, r);
+        return r.ok ? FullPath(RelativeOf(r.file)) : std::string();
+    }
 
-        if (fs::exists(target, ec))
+    void AssetsPanel::NoteCopy(const std::string& source, const ProjectImport::Result& r)
+    {
+        m_Status = ProjectImport::Describe(source, r);
+        if (r.ok) m_Log.Info(m_Status); else m_Log.Error(m_Status);
+        if (r.ok && !r.wasThere) Rescan();
+    }
+
+    // A file from outside is in the project now (or could not be copied): from here on the copy is what the request is about.
+    void AssetsPanel::BroughtIn(EditorContext& ctx, uint64_t tag, const std::string& source, const ProjectImport::Result& result)
+    {
+        NoteCopy(source, result);
+        if (!result.ok) ctx.notice = m_Status;
+        for (size_t i = 0; i < m_Requests.size(); ++i)
         {
-            if (!fs::equivalent(ToPath(source), target, ec))
+            Request& r = m_Requests[i];
+            if (r.bringing != tag) continue;
+            r.bringTo.clear();
+            r.bringing = 0;
+            if (result.ok)
             {
-                m_Status = nameText + " is already in " + (folder.empty() ? std::string("the assets folder") : folder) + ": that one is used";
-                m_Log.Warning(m_Status);
+                r.path = FullPath(RelativeOf(result.file));
+                r.key = Assets::NormalizePath(r.path);
+                if (!m_ShowUsed && m_Current == r.folderThen && m_Selected == r.selectedThen) ShowFile(RelativeOf(r.path), r.bringFrom);
+                // An impatient second import of it, while the first one is being read: it would put two into the very same place.
+                const bool twice = r.addToScene && !ctx.models.Contains(r.path) && std::any_of(m_Requests.begin(), m_Requests.begin() + static_cast<std::ptrdiff_t>(i), [&](const Request& other)
+                    { return other.addToScene && other.key == r.key && std::memcmp(&other.at, &r.at, sizeof(r.at)) == 0; });
+                if (!twice) return;
+                ctx.notice = Assets::FileStem(r.path) + " is still loading";
+                m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
             }
+            else if (r.then) r.ready = r.failed = true;
+            else m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
         }
-        else
-        {
-            fs::copy_file(ToPath(source), target, ec);
-            if (ec)
-            {
-                m_Status = "Could not copy " + nameText + ": " + ec.message();
-                m_Log.Error(m_Status);
-                return {};
-            }
-            m_Status = "Added " + nameText + " to " + (folder.empty() ? std::string("the assets folder") : folder);
-            m_Log.Info(m_Status);
-        }
-        Rescan();
-        return FullPath(relative);
     }
 
     void AssetsPanel::Reveal(const std::string& fullPath)
@@ -657,6 +714,11 @@ namespace DXEngine
         for (Request& r : m_Requests)
         {
             if (r.ready) continue;
+            if (!r.bringTo.empty())
+            {
+                if (!r.bringing) m_Copier.Ask(r.path, FullPath(r.bringTo), r.bringing = ++m_LastCopy);
+                continue;
+            }
             if (!r.reload && ctx.models.Contains(r.path)) { r.ready = true; continue; }
             if (r.asked && m_Importer.IsOnItsWay(r.path)) continue;
             m_Importer.Ask(r.path, r.reload, r.previewOnly);
@@ -761,6 +823,8 @@ namespace DXEngine
         NoteRequests(ctx);
         if (m_Importer.LoadsInBackground())
         {
+            ProjectImporter::Done copied;
+            while (m_Copier.Take(copied)) BroughtIn(ctx, copied.tag, copied.source, copied.result);
             AskForModels(ctx);
             if (!ctx.handsFull)
             {
@@ -771,6 +835,13 @@ namespace DXEngine
         }
         else if (!m_Requests.empty() && !fresh)                  // here and now, one per frame; not in the frame it was asked for in
         {
+            if (const Request& next = m_Requests.front(); !next.bringTo.empty())
+            {
+                const std::string source = next.path;
+                m_Requests.front().bringing = ++m_LastCopy;
+                BroughtIn(ctx, m_LastCopy, source, ProjectImport::Bring(source, FullPath(next.bringTo)));
+                if (m_Requests.empty()) return;
+            }
             Request& first = m_Requests.front();
             if (!first.reload && ctx.models.Contains(first.path)) first.ready = true;
             if (!first.ready)
@@ -936,7 +1007,7 @@ namespace DXEngine
         {
             if (ImGui::MenuItem("Model file...")) PickAndImport();
             if (ImGui::MenuItem("Texture or image file...")) ImportImageFile();
-            ImGui::TextColored(c.textDim, "Images are copied into the folder you are in.");
+            ImGui::TextColored(c.textDim, "Copied into the folder you are in, with everything the file needs.");
             ImGui::EndPopup();
         }
         ImGui::SameLine();
@@ -1175,6 +1246,16 @@ namespace DXEngine
         }
         if (const size_t bad = ctx.sceneAssets.UnreadableCount())
             ImGui::TextColored(c.warning, bad == 1 ? "1 file could not be read." : "%zu files could not be read.", bad);
+        if (const size_t copying = ctx.sceneAssets.CopyingCount())
+            ImGui::TextColored(c.textDim, copying == 1 ? "Copying a file into the project ..." : "Copying %zu files into the project ...", copying);
+        else if (const size_t outside = ctx.sceneAssets.OutsideCount())
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(c.warning, outside == 1 ? "1 file lies outside the project's folder." : "%zu files lie outside the project's folder.", outside);
+            PropertyGrid::SameLineIfFits("Copy them into the project");
+            if (ImGui::Button(outside == 1 ? "Copy it into the project###copyIn" : "Copy them into the project###copyIn")) ctx.sceneAssets.CopyAllIn(ctx);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("With everything they need, each into the assets folder for its kind. The scene then uses the copies;\nthe originals stay where they are. Undo points the scene at the originals again.");
+        }
         if (const size_t back = ctx.sceneAssets.NotLoadedCount())
         {
             ImGui::AlignTextToFramePadding();
@@ -1454,6 +1535,7 @@ namespace DXEngine
         const bool another = asset.lacks || asset.unreadable;
         if ((asset.missing || another) && !asset.ground && action(asset.missing ? "Find file..." : "Use another file...", true)) ctx.sceneAssets.AskWhereIs(asset);
         if ((asset.notLoaded || another) && action("Load again", asset.notLoaded)) ctx.sceneAssets.LoadAgain();
+        if (SceneAssets::CanCopyIn(asset) && !ctx.sceneAssets.IsCopying(asset.stored) && action("Copy into the project", !asset.lacks && !asset.notLoaded)) ctx.sceneAssets.CopyIn(ctx, { asset.stored });
         if (!asset.users.empty() && ctx.scene && action("Select the objects that use it", false))
         {
             std::vector<Entity> users;
@@ -1539,7 +1621,7 @@ namespace DXEngine
             if (used->unreadable) ImGui::TextColored(c.warning, "It could not be read: the log below says why.");
             if (used->notLoaded) ImGui::TextColored(c.warning, "The scene was opened without it.");
             if (used->lacks)     ImGui::TextColored(c.warning, "The scene asks for a part it does not have.");
-            if (used->outside)   ImGui::TextColored(c.warning, "Outside the project's folder: moving the project leaves it behind.");
+            if (used->outside)   ImGui::TextColored(c.warning, "Outside the project's folder: moving the project, or giving it to somebody, leaves it behind.");
         }
         ImGui::TextColored(c.textDim, "%s  -  %s", Assets::AssetKindName(e.kind), Assets::FormatBytes(e.sizeBytes).c_str());
 
@@ -1640,7 +1722,7 @@ namespace DXEngine
             else if (used->unreadable) ImGui::TextColored(c.warning, "This file is there, but could not be read (the log below says why). The scene keeps what it says about it.");
             else if (used->notLoaded) ImGui::TextColored(c.warning, "The scene was opened without it.");
             else if (used->lacks)     ImGui::TextColored(c.warning, "The scene asks for a part that this file does not have: it is not quite the file it was. The scene keeps what it says about it.");
-            else if (used->outside)   ImGui::TextColored(c.warning, "Outside the project's folder: moving the project leaves it behind.");
+            else if (used->outside)   ImGui::TextColored(c.warning, "Outside the project's folder: moving the project, or giving it to somebody, leaves it behind.");
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
             DrawUsedActions(ctx, *used, false);

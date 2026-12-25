@@ -310,6 +310,31 @@ static void RenameFilesWith(const char* inner)
     CHECK(Prefabs::RenameFiles(gone, to(file, "assets/other/horse.dxprefab"), p).ok && gone.EntityCount() == count && Named(gone, "Added").IsValid());
     CHECK(UnloadedAssets::In(gone).empty());
 
+    // copies of both prefabs and the model are to be used, and the old ones are still there: the copies name each other, the old ones stay as they are
+    p.away.clear();
+    p.files["assets/own/horse.dxprefab"] = p.files["assets/other/horse.dxprefab"];
+    p.files["assets/own/tail.dxprefab"] = p.files["assets/other/tail.dxprefab"];
+    p.AddModel("assets/own/horse.fbx");
+    p.Prefabs().Forget();
+    Scene copied;
+    const std::string kept = Text(gone, p);
+    Open(kept, copied, p);
+    const auto files = p.files;
+    const auto own = [](const AssetReferences::Reference& r) { return r.file.rfind("assets/other/", 0) == 0 || r.file.rfind("E:/moved/", 0) == 0 ? "assets/own" + r.file.substr(r.file.rfind('/')) : r.file; };
+    const std::string outside = Text(copied, p, true);
+    changed.clear();
+    CHECK(Prefabs::RenameFiles(copied, own, p, &changed).ok && changed.size() == 2 && copied.EntityCount() == count && UnloadedAssets::In(copied).empty());
+    CHECK(p.files["assets/other/horse.dxprefab"] == files.at("assets/other/horse.dxprefab") && p.files["assets/other/tail.dxprefab"] == files.at("assets/other/tail.dxprefab"));
+    for (const char* mine : { "assets/own/horse.dxprefab", "assets/own/tail.dxprefab" }) CHECK(!Has(p.files[mine], "assets/other/") && !Has(p.files[mine], "E:/moved/") && Prefabs::Copies(copied, mine).size() == 2);
+    const std::string inside = Text(copied, p, true);
+    CHECK(!Has(inside, "E:/moved/") && SceneSnapshot::RestoreText(outside, copied, p).ok && Has(Text(copied, p), "assets/other/horse.dxprefab") && Same(Text(copied, p), kept));
+    CHECK(SceneSnapshot::RestoreText(inside, copied, p).ok && Prefabs::Copies(copied, "assets/own/tail.dxprefab").size() == 2);
+    // ... and one that must not be written is not, whatever it names
+    CHECK(SceneSnapshot::RestoreText(outside, copied, p).ok);
+    changed.clear();
+    CHECK(Prefabs::RenameFiles(copied, to("E:/moved/horse.fbx", "assets/own/horse.fbx"), p, &changed, [](const std::string& f) { return f.rfind("assets/other/", 0) == 0; }).ok && changed.empty());
+    CHECK(p.files["assets/other/horse.dxprefab"] == files.at("assets/other/horse.dxprefab") && UnloadedAssets::In(copied).empty() && copied.EntityCount() == count);
+
     // the same names: what is there by now is loaded
     p.away = { "E:/moved/horse.fbx" };
     p.Prefabs().Forget();

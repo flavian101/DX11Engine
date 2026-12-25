@@ -15,9 +15,8 @@ namespace DXEngine
     //                                        there, as the built folder is the game's engine root and its project at once
     //     <output>/game.json                 the title and the start scene (GameProject)
     //     <output>/scenes/<start>.dxscene    the start scene, its asset names rewritten to point into the folder
-    //     <output>/...                       every file the scene names: models (with the files next to them that the model
-    //                                        refers to: a .gltf's .bin and images, an .obj's .mtl and its textures), textures,
-    //                                        heightmaps, sculpted ground (terrains/<id>.terrain)
+    //     <output>/...                       every file the scene names: models with the files they need (ModelFiles: a .gltf's .bin and
+    //                                        images, an .obj's .mtl and its textures), textures, heightmaps, sculpted ground (terrains/<id>.terrain)
     //     <output>/licenses/                 the license texts of libraries inside Game.exe that ask for it (Jolt Physics)
     //     <output>/.cache/textures/          the cooked copies of those images, when the project has them (found by file name, size and
     //                                        time of change, which the copies keep), so the game does not cook them again
@@ -58,13 +57,5 @@ namespace DXEngine
 
         // Where a file of the project goes in the build, relative to the output folder ('/' separators).
         std::string Destination(const std::filesystem::path& file, const std::filesystem::path& projectRoot);
-
-        // The files next to a model that the model refers to (by name, anywhere in its bytes: .gltf buffers and images, an .obj's
-        // .mtl and the textures in that, an .fbx's textures), found in the model's folder and below it and in the texture folders beside
-        // it that the importer also looks in (TextureSearch::Folders). Absolute paths.
-        std::vector<std::filesystem::path> ModelDependencies(const std::filesystem::path& model);
-
-        // A model file, by its extension.
-        bool IsModelFile(const std::filesystem::path& file);
     }
 }

@@ -5,6 +5,7 @@
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelCache.h"
 #include "assets/model/ModelImportSettings.h"
+#include "assets/model/ModelFiles.h"
 #include "assets/model/TextureSearch.h"
 #include "game/GameBuild.h"
 #include "game/GameProject.h"
@@ -385,9 +386,8 @@ static void TestTexturesBesideTheModelsFolder()
     CHECK(TextureSearch::Resolve("*0", horse / "source") == "*0");
 
     // what the build takes along, and where
-    const std::vector<fs::path> dependencies = GameBuild::ModelDependencies(horse / "source/Horse.fbx");
     std::set<std::string> names;
-    for (const fs::path& d : dependencies) names.insert(d.filename().string());
+    for (const ModelFiles::File& f : ModelFiles::Of(horse / "source/Horse.fbx")) names.insert(f.from.filename().string());
     CHECK(names.count("TX_Horse_Albedo.png") && names.count("TX_Horse_Normals.png") && !names.count("TX_Unused.png"));
 
     WriteFile(p.root / "scenes/horse.dxscene", R"({ "format": "dxengine.scene", "version": 1, "entities": [
@@ -404,6 +404,22 @@ static void TestTexturesBesideTheModelsFolder()
     CHECK(!fs::exists(p.output / "assets/models/horse/textures/TX_Unused.png"));
     // and the game's importer finds them from the built model's folder
     CHECK(!TextureSearch::Resolve("C:\\Users\\artist\\Desktop\\Horse\\TX_Horse_Albedo.png", p.output / "assets/models/horse/source").empty());
+
+    // two models in one folder, each with a picture from far away, of the same name: each finds its own where neither original is
+    const std::string wood = (p.root / "lib/wood/basecolor.png").generic_string(), brick = (p.root / "lib/brick/basecolor.png").generic_string();
+    WriteFile(wood, "wood"); WriteFile(brick, "brick");
+    for (const auto& [name, picture] : { std::pair("a", wood), std::pair("b", brick) })
+    {
+        WriteFile(p.root / "assets/models" / (std::string(name) + ".obj"), std::string("mtllib ") + name + ".mtl\n");
+        WriteFile(p.root / "assets/models" / (std::string(name) + ".mtl"), "map_Kd " + picture + "\n");
+    }
+    WriteFile(p.root / "scenes/horse.dxscene", R"({ "format": "dxengine.scene", "version": 1, "entities": [
+        { "id": "0000000000000001", "name": "A", "meshRenderer": { "mesh": "model/assets/models/a.obj#mesh/0", "materials": [] } },
+        { "id": "0000000000000002", "name": "B", "meshRenderer": { "mesh": "model/assets/models/b.obj#mesh/0", "materials": [] } } ] })");
+    CHECK(GameBuild::Build(options).ok);
+    fs::remove_all(p.root / "lib");
+    const auto shown = [&](const std::string& picture) { std::ifstream in(TextureSearch::Resolve(picture, p.output / "assets/models")); std::string text; in >> text; return text; };
+    CHECK(shown(wood) == "wood" && shown(brick) == "brick");
 }
 
 static void TestSculptedGroundAndMissingFiles()
@@ -488,7 +504,7 @@ static void TestDestinations()
     CHECK(outside.rfind("external/my_ship-", 0) == 0 && outside.size() > 20 && outside.substr(outside.size() - 10) == "/ship.gltf");
     CHECK(GameBuild::Destination("D:/Downloads/my ship/hull.png", root).substr(0, outside.size() - 9) == outside.substr(0, outside.size() - 9));  // same folder, same place
     CHECK(GameBuild::Destination("E:/Downloads/my ship/hull.png", root).substr(0, outside.size() - 9) != outside.substr(0, outside.size() - 9));  // another folder of that name
-    CHECK(GameBuild::IsModelFile("x/Horse.FBX") && GameBuild::IsModelFile("a.gltf") && !GameBuild::IsModelFile("a.png"));
+    CHECK(ModelFiles::IsModel("x/Horse.FBX") && ModelFiles::IsModel("a.gltf") && !ModelFiles::IsModel("a.png"));
 }
 
 // By hand: game_build_tests <scene> <project root> <output folder> <Game.exe>  builds a real scene, as File > Build Game does.

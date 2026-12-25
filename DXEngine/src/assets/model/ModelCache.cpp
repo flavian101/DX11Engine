@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ModelCache.h"
 #include "TextureSearch.h"
+#include "assets/AssetCatalog.h"
 #include "core/JobSystem.h"
 #include "core/Log.h"
 #include "resources/mesh/MeshResource.h"
@@ -53,8 +54,17 @@ namespace DXEngine
             }
 
             // A path is stored without the model's folder when it is under it ("|textures/wood.png"), so a model that moved with its files
-            // still finds them. The text is kept exactly: scene files name textures by it.
+            // still finds them. The importer says a texture it searched for with the folder's whole path, also when the model's own is a short one:
+            // "&" is that folder, whole. Under the folder above it ("^/textures/wood.png", a texture folder beside the model's) likewise. The text is kept
+            // exactly: scene files name textures by it.
             std::string FolderOf(const std::string& model) { return fs::path(model).parent_path().string(); }
+            // The folder, and the one above, as TextureSearch says them.
+            fs::path HomeOf(const std::string& folder) { std::error_code ec; return folder.empty() ? fs::path() : fs::absolute(folder, ec).lexically_normal(); }
+            std::string Above(const std::string& folder)
+            {
+                const fs::path home = HomeOf(folder);
+                return home.has_relative_path() ? home.parent_path().string() : std::string();
+            }
             std::string Shorten(const std::string& path, const std::string& folder)
             {
                 // (one may be written with '/', the other with '\\', and Windows does not tell capitals apart)
@@ -62,10 +72,17 @@ namespace DXEngine
                 if (!folder.empty() && path.size() > folder.size() + 1 && plain(path[folder.size()]) == '/' &&
                     std::equal(folder.begin(), folder.end(), path.begin(), [&](char a, char b) { return plain(a) == plain(b); }))
                     return (path.compare(0, folder.size(), folder) == 0 ? "|" : "?") + path.substr(folder.size());      // ?: with '/' in the folder
+                const auto below = [&](const std::string& whole) { return whole.size() > 3 && path.size() > whole.size() + 1 && plain(path[whole.size()]) == '/' && path.compare(0, whole.size(), whole) == 0; };
+                if (const std::string home = HomeOf(folder).string(); below(home)) return "&" + path.substr(home.size());
+                if (const std::string above = Above(folder); below(above)) return "^" + path.substr(above.size());
                 return path;
             }
+            // It says where the file was on this disk, not where it is seen from the model.
+            bool IsFarAway(const std::string& stored) { return !stored.empty() && stored[0] != '|' && stored[0] != '?' && stored[0] != '&' && stored[0] != '^' && stored[0] != '*'; }
             std::string Lengthen(const std::string& stored, const std::string& folder)
             {
+                if (!stored.empty() && stored[0] == '&') return HomeOf(folder).string() + stored.substr(1);
+                if (!stored.empty() && stored[0] == '^') return Above(folder) + stored.substr(1);
                 if (stored.empty() || (stored[0] != '|' && stored[0] != '?')) return stored;
                 std::string path = folder;
                 if (stored[0] == '?') std::replace(path.begin(), path.end(), '\\', '/');
@@ -305,10 +322,16 @@ namespace DXEngine
                     return false;
                 }
 
+                // A copy of the model somewhere else has its own copies of the files: what names them where they were is not about it.
+                const std::string madeIn = in.Text();
+                const bool moved = madeIn != Assets::NormalizePath(folder);
+                const auto elsewhere = [&](const std::string& stored) { if (!moved || !IsFarAway(stored)) return false; why = "it was made of files in another place"; return true; };
+
                 // ---- is it still what the files on the disk say?
                 for (size_t i = 0, n = in.Count(24); i < n && in.ok; ++i)
                 {
-                    const std::string file = Lengthen(in.Text(), folder);
+                    const std::string stored = in.Text(), file = Lengthen(stored, folder);
+                    if (elsewhere(stored)) return false;
                     const Stamp then = in.Pod<Stamp>();
                     Stamp now;
                     if (!StampOf(file, now) || !(now == then)) { why = "'" + file + "' has changed"; return false; }
@@ -338,7 +361,9 @@ namespace DXEngine
                     {
                         CookedModel::Texture texture;
                         texture.slot = static_cast<TextureSlot>(in.Pod<int32_t>());
-                        texture.name = Lengthen(in.Text(), folder);
+                        const std::string stored = in.Text();
+                        if (elsewhere(stored)) return false;
+                        texture.name = Lengthen(stored, folder);
                         texture.cooked = in.Text();
                         if (!MaterialSlots::IsValid(texture.slot)) { in.ok = false; break; }
                         m.textures.push_back(std::move(texture));
@@ -473,6 +498,7 @@ namespace DXEngine
             w.Pod(kVersion);
             w.Pod(static_cast<uint32_t>(sizeof(MaterialProperties)));
             w.Pod(static_cast<uint32_t>(sizeof(RenderState)));
+            w.Text(Assets::NormalizePath(folder));
             w.Count(cooked.files.size());
             for (const std::string& file : cooked.files)
             {

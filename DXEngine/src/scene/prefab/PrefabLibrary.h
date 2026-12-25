@@ -35,10 +35,11 @@ namespace DXEngine
         // Writes the file; what was made from it (this prefab, and the ones it is inside) is read again when it is asked for.
         bool Write(const std::string& file, const std::vector<Json::Value>& entities, IAssetBridge& bridge, std::string* error);
 
-        // The files, and the prefabs inside them, with other names of files in them (AssetReferences). 'changed': the ones that were written. When
-        // one cannot be, those before it are put back: false, with the reason.
+        // The files, and the prefabs inside them, with other names of files in them (AssetReferences). One that gets another name itself is written
+        // there, and the one with the old name is left as it is. 'leave': files that are never written. 'changed': the ones that were written.
+        // When one cannot be, those before it are put back: false, with the reason.
         bool Rename(const std::set<std::string>& files, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge,
-                    std::vector<std::string>& changed, std::string* error);
+                    std::vector<std::string>& changed, std::string* error, const std::function<bool(const std::string&)>& leave = {});
 
         // Read every file again when it is asked for: they may have changed (a scene is opened).
         void Forget() { m_Files.clear(); }

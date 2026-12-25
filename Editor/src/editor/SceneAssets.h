@@ -8,10 +8,15 @@
 //
 // A file that was moved is pointed at again with Replace: every place that names the old file names the new one, in the scene and in the
 // prefabs it has copies of, and what could not be loaded is made. Others that are missing are looked for at the same place, too: a folder that was
-// moved is found with one of its files. It loads the scene's contents anew (as Undo does), so it is asked for by the panels and done by the
+// moved is found with one of its files.
+//
+// A file from outside the project's folder is copied into it with CopyIn (ProjectImport, on a thread of its own), and the scene then uses the copy.
+//
+// Either loads the scene's contents anew (as Undo does), so it is asked for by the panels and done by the
 // editor between two frames (Apply, as PrefabTools). One undo step.
 // ============================================================================
 #include "assets/AssetIndex.h"
+#include "assets/ProjectImport.h"
 #include "scene/Scene.h"
 #include <functional>
 #include <future>
@@ -19,6 +24,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace DXEngine
@@ -71,7 +77,21 @@ namespace DXEngine
         void AskWhereIs(const std::string& stored);
         void Replace(const std::string& stored, const std::string& file);
         void LoadAgain();                                         // what is there by now and was not when the scene was opened
+        // Copies what lies outside into the project, with what it needs, each into the assets folder for its kind. The scene names the copies when all
+        // are there (one undo step); one that cannot be copied, or not read from there, stays as it is.
+        static bool CanCopyIn(const SceneAsset& asset) { return asset.outside && !asset.missing && !asset.unreadable && !asset.ground && !asset.engine; }
+        void CopyIn(EditorContext& ctx, const std::vector<std::string>& asked);
+        void CopyAllIn(EditorContext& ctx);
+        size_t OutsideCount() const { return m_Outside; }         // how many CanCopyIn
+        size_t CopyingCount() const { return m_Copying.size(); }
+        bool IsCopying(const std::string& stored) const;
+
         bool IsPending() const { return !m_Moves.empty() || m_LoadAgain; }
+        bool HasCopies() const { return m_Copying.empty() && !m_Copied.empty(); }        // ... copied, and the scene is to use them: that can wait
+        // They were asked for before an undo: using them would take away what can be redone. They wait until it is redone, or something else is done.
+        void HoldCopies() { m_Held = !m_Copying.empty() || !m_Copied.empty(); m_SaidSo = false; }
+        bool CopiesWait(EditorContext& ctx, bool canRedo);
+        bool TakeNewFiles() { return std::exchange(m_NewFiles, false); }         // there is something new in the assets folder
         void Drop() { m_Moves.clear(); m_LoadAgain = false; }     // not now
 
         // ---- doing it. The selection stays on what it was on; so does 'keep' (the result's 'kept', in the same order).
@@ -93,7 +113,7 @@ namespace DXEngine
         std::map<std::string, std::string> WithNeighbours(const std::string& stored, const std::string& file, const std::string& root) const;
 
         std::vector<SceneAsset> m_Assets;
-        size_t m_Missing = 0, m_NotLoaded = 0, m_Unreadable = 0;
+        size_t m_Missing = 0, m_NotLoaded = 0, m_Unreadable = 0, m_Outside = 0;
         unsigned m_Version = 0;
         std::future<std::vector<SceneAsset>> m_Next;
         std::shared_ptr<const std::string> m_Text;               // of the scene as it was in 'm_State'
@@ -107,5 +127,14 @@ namespace DXEngine
         Picker m_Picker;
         std::vector<std::pair<std::string, std::string>> m_Moves;     // stored name -> the file chosen
         bool m_LoadAgain = false;
+
+        void TakeCopies(EditorContext& ctx);
+        struct Copy { std::string stored, file; uint64_t bytes = 0; };
+        ProjectImporter m_Copier;
+        uint64_t m_LastCopy = 0;
+        std::map<uint64_t, std::string> m_Copying;                // tag -> stored name
+        std::vector<Copy> m_Copied;                               // stored name -> its copy
+        std::vector<std::string> m_NotCopied;                     // what is to be said of the others
+        bool m_Held = false, m_SaidSo = false, m_NewFiles = false;
     };
 }

@@ -151,16 +151,17 @@ namespace DXEngine::AssetPicker
             return stem.empty() ? path : stem;
         }
 
-        // A file from outside the project: copied in (a model is read where it is: its textures lie beside it).
+        // A file from outside the project: copied in, with everything it needs.
+        std::string FolderOf(const Options& options) { return options.kind == Kind::Model ? "models" : options.importFolder ? options.importFolder : ""; }
+
         std::string Import(const Options& options)
         {
             const std::function<std::string()> browse = options.browse ? options.browse : DefaultBrowse(options.kind);
             const std::string picked = browse();
             if (picked.empty()) return {};
-            if (options.kind == Kind::Model || !g_Source) return Stored(picked);
             const std::string stored = Stored(picked);
-            if (!stored.empty() && stored.rfind("assets/", 0) == 0) return stored;            // already in the project
-            const std::string copy = g_Source->CopyIntoProject(picked, options.importFolder ? options.importFolder : "");
+            if (!g_Source || AssetNames::IsEngineName(stored) || (!stored.empty() && stored.rfind("assets/", 0) == 0)) return stored;      // already in the project
+            const std::string copy = g_Source->CopyIntoProject(picked, FolderOf(options));
             return copy.empty() ? stored : copy;
         }
 
@@ -234,15 +235,13 @@ namespace DXEngine::AssetPicker
             ImGui::EndChild();
 
             ImGui::Separator();
-            const char* importLabel = options.kind == Kind::Model ? "Browse..." : "Import from disk...";
-            if (ImGui::Button(importLabel))
+            if (ImGui::Button("Import from disk..."))
             {
                 const std::string imported = Import(options);
                 if (!imported.empty()) { chosen = imported; took = true; }
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(options.kind == Kind::Model ? "A model file anywhere on disk (it is read where it is)."
-                                                              : "Copies a file into the project's assets/%s folder and uses it.", options.importFolder ? options.importFolder : "");
+                ImGui::SetTooltip("Copies a file%s into the project's assets/%s folder and uses it.", options.kind == Kind::Model ? " (a model with the files it needs)" : "", FolderOf(options).c_str());
             return took;
         }
     }
