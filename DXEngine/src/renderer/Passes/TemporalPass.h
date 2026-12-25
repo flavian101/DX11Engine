@@ -1,6 +1,7 @@
 #pragma once
 #include "../Core/FrameContext.h"
 #include "../Core/RenderPass.h"
+#include <array>
 
 namespace DXEngine
 {
@@ -20,6 +21,9 @@ namespace DXEngine
     public:
         // How much of a new picture is mixed into 'count' earlier ones: the plain average while there are few, then a steady share
         static float WeightOfNew(uint32_t count);
+        // How much each of the 3 x 3 pixels around one says about the colour at its middle, row by row: every sample lies the jitter (in pixels,
+        // y down) off its own pixel's middle, and one nearer to this pixel's counts for more. They add up to 1. The same for the whole picture.
+        static std::array<float, 9> MiddleWeights(float jitterX, float jitterY);
 
         bool Initialize(FrameContext& ctx) override;
         void Execute(FrameContext& ctx) override;

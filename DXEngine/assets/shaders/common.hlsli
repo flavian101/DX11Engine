@@ -907,6 +907,7 @@ float4 ShadowProject(ShadowView v, float3 p)
 #define SHADOW_SEARCH_TAPS 5          // each reads 2 x 2 texels
 #define SHADOW_SOFT_TAPS   20
 #define SHADOW_SOFT_LIMIT  20.0       // texels: beyond that the taps are too far apart
+// How far a lookup reaches beside its own place decides what may be left out of the map: ReadingReach in ShadowPlanner.cpp mirrors it.
 
 // Points spread evenly over a disc of radius 1 (Vogel's spiral), turned by 'angle'.
 float2 DiscPoint(uint i, uint count, float angle)
@@ -1031,19 +1032,19 @@ float DirectionalShadow(DirectionalLightGPU light, float3 worldPos, float3 N, fl
         if (i + 1 < cascades && viewZ > light.cascadeSplits[i])
             cascade = i + 1;
 
-    float shadow = SampleShadowView(shadowViews[light.shadowViewIndex + cascade], worldPos, N, NdotL, light.look.z, noise);
-
-    // The next cascade is coarser: over the last stretch of this one they are mixed, or a line runs across the ground where they meet. (Every
-    // cascade starts that much early: ShadowPlanner, kCascadeBlend.)
+    // The next cascade is coarser: over the last stretch of this one it takes over, or a line runs across the ground where they meet. (Every
+    // cascade starts that much early: ShadowPlanner, kCascadeBlend.) It takes over pixel by pixel, more and more of them: every pixel reads
+    // ONE cascade. Reading both and mixing them needs the whole lookup twice in the program (or in a loop), and that made every sunlit pixel
+    // of the picture cost nearly double on the graphics cards it was measured on, not only those of the stretch.
     if (cascade + 1 < cascades)
     {
         const float from = cascade == 0 ? 0.0 : light.cascadeSplits[cascade - 1];
         const float to = light.cascadeSplits[cascade];
         const float mixed = saturate(1.0 - (to - viewZ) / max((to - from) * CASCADE_BLEND, 0.001));
-        [branch]
-        if (mixed > 0.0)
-            shadow = lerp(shadow, SampleShadowView(shadowViews[light.shadowViewIndex + cascade + 1], worldPos, N, NdotL, light.look.z, noise), mixed);
+        if (frac(noise * 7.0 + 0.5) < mixed)                           // (another number than the one that turns the taps)
+            ++cascade;
     }
+    const float shadow = SampleShadowView(shadowViews[light.shadowViewIndex + cascade], worldPos, N, NdotL, light.look.z, noise);
 
     // the end of the last cascade fades out instead of popping
     const float fade = saturate((lastSplit - viewZ) / max(lastSplit - light.shadowParams.y, 0.001));
@@ -1106,7 +1107,6 @@ struct LitSurface
     float3 through;            // light from the other side that comes out here, as an albedo (a leaf against the sun)
     float  coat;               // clear coat: how much of it, and how rough
     float  coatRoughness;
-    float  noise;              // 0..1, another for every pixel: turns the taps of a soft shadow
 };
 
 // A different number for every pixel, evenly spread among neighbours (Jimenez 2014).
@@ -1115,7 +1115,14 @@ float PixelNoise(float2 pixel)
     return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
-LitSurface MakeLitSurface(float3 N, float3 V, float3 albedo, float roughnessValue, float3 F0, float4 svPosition)
+// ... for the taps of a soft shadow. The scene is drawn a little off every picture (temporal anti-aliasing) and so is this pattern: the
+// leftover grain averages out.
+float ShadowNoise(float4 svPosition)
+{
+    return PixelNoise(svPosition.xy + Projection._31_32 * 3000.0);
+}
+
+LitSurface MakeLitSurface(float3 N, float3 V, float3 albedo, float roughnessValue, float3 F0)
 {
     LitSurface s;
     s.normal = s.geometric = N;
@@ -1130,8 +1137,6 @@ LitSurface MakeLitSurface(float3 N, float3 V, float3 albedo, float roughnessValu
     s.through = float3(0.0, 0.0, 0.0);
     s.coat = 0.0;
     s.coatRoughness = 0.1;
-    // the scene is drawn a little off every picture (temporal anti-aliasing) and so is this pattern: the leftover grain averages out
-    s.noise = PixelNoise(svPosition.xy + Projection._31_32 * 3000.0);
     return s;
 }
 
@@ -1180,24 +1185,45 @@ float3 EvaluateDirectLight(LitSurface s, float3 L, float3 radiance, float source
 
 #if ENABLE_SHADOWS
 // The normal a shadow is looked up with: the geometry's, on the side of the light when that shines through from behind.
-float3 ShadowNormal(LitSurface s, float3 L)
+float3 ShadowNormal(float3 N, float3 geometric, float3 L)
 {
-    return dot(s.normal, L) < 0.0 && dot(s.geometric, L) < 0.0 ? -s.geometric : s.geometric;
+    return dot(N, L) < 0.0 && dot(geometric, L) < 0.0 ? -geometric : geometric;
 }
 #endif
 
-float3 CalculateDirectionalLight(DirectionalLightGPU light, LitSurface s, float3 worldPos)
+// How much of each directional light arrives here (0..1, light i in component i): 1, or its shadow. 0 where it cannot: it is behind the
+// surface, and that lets nothing 'through'.
+// Ask for it FIRST, before the rest of the shading is worked out: a shadow lookup is long, and everything that is already known when it starts
+// has to be kept in registers all through it. Asked for last, among the lights, it doubled the time of a sunlit picture.
+float4 DirectionalLightsArriving(float3 N, float3 geometric, bool through, float noise, float3 worldPos)
 {
-    const float3 L = normalize(-light.direction);
-    if (light.intensity <= 0.0 || (dot(s.normal, L) <= 0.0 && !any(s.through > 0.0)))
-        return float3(0, 0, 0);
-
-    float shadow = 1.0;
+    float4 arriving = float4(0.0, 0.0, 0.0, 0.0);                      // (MAX_DIRECTIONAL_LIGHTS)
+    [loop]
+    for (uint i = 0; i < directionalLightCount; ++i)
+    {
+        const DirectionalLightGPU light = directionalLights[i];
+        const float3 L = normalize(-light.direction);
+        float part = 0.0;
+        [branch]
+        if (light.intensity > 0.0 && (dot(N, L) > 0.0 || through))
+        {
+            part = 1.0;
 #if ENABLE_SHADOWS
-    const float3 Ns = ShadowNormal(s, L);
-    shadow = lerp(1.0, DirectionalShadow(light, worldPos, Ns, dot(Ns, L), s.noise), light.shadowParams.z);
+            const float3 Ns = ShadowNormal(N, geometric, L);
+            part = lerp(1.0, DirectionalShadow(light, worldPos, Ns, dot(Ns, L), noise), light.shadowParams.z);
 #endif
-    return EvaluateDirectLight(s, L, light.color * light.intensity, light.look.x, light.look.y) * shadow;
+        }
+        arriving = uint4(0, 1, 2, 3) == i ? part.xxxx : arriving;
+    }
+    return arriving;
+}
+
+// 'arriving': its component of DirectionalLightsArriving.
+float3 CalculateDirectionalLight(DirectionalLightGPU light, LitSurface s, float arriving)
+{
+    if (arriving <= 0.0)
+        return float3(0, 0, 0);
+    return EvaluateDirectLight(s, normalize(-light.direction), light.color * light.intensity, light.look.x, light.look.y) * arriving;
 }
 
 // Distance falloff of a local light, windowed to exactly zero at 'range' (Karis 2013: (1 - (d / range)^4)^2).
@@ -1239,7 +1265,7 @@ float3 CalculateLocalLight(LightGPU light, float3 worldPos, LitSurface s)
     // the lookup is the expensive part: only for a light that actually reaches this pixel
     if (light.shadowIndex >= 0 && light.shadowStrength > 0.0 && any(lit > 0.0))
     {
-        const float3 Ns = ShadowNormal(s, L);
+        const float3 Ns = ShadowNormal(s.normal, s.geometric, L);
         lit *= lerp(1.0, LocalShadow(light, worldPos, Ns, dot(Ns, L)), light.shadowStrength);
     }
 #endif

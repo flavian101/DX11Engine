@@ -157,10 +157,14 @@ int main()
     brush.radius = 8.0f; brush.strength = 1.0f; brush.hardness = 1.0f;
     TerrainEditing::PaintStroke stroke(scene, terrain, 3, brush, device);       // sand
     CHECK(stroke.valid());
+    stroke.Move(0.0f, 0.0f, 1.0f / 200.0f);                                    // a breath of it
+    const Pixel faint = draw(kCentre);
+    Print("a breath", faint);
     for (int i = 0; i < 60; ++i) stroke.Move(0.0f, 0.0f, 1.0f / 60.0f);
 
     const Pixel during = draw(kCentre);
     Print("while painting", during);
+    CHECK(Difference(faint, grass) * 6 < Difference(during, grass));           // a little paint shows a little (no layer has an image here)
     CHECK(Difference(during, grass) > 40);
     CHECK(during.r > during.g);                                                // sand, not grass
     CHECK(Difference(draw(kOutside), grassOutside) < 8);

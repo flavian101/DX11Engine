@@ -153,6 +153,7 @@ namespace DXEngine
         Material*                 material = nullptr;   // its cull mode, and, for a cut-out, its picture (see CutoutMaterial)
         uint32_t                  submeshIndex = 0;
         uint32_t                  lod = 0;              // level of detail (a shadow is drawn coarser than the object)
+        float                     lodScale = 0.0f;      // how big it stands in the world (1 = as made): a view may draw it coarser still. 0: never
         DirectX::XMFLOAT4X4       world;         // NOT transposed
         const std::vector<DirectX::XMFLOAT4X4>* boneMatrices = nullptr;   // non-owning, valid for the frame
 

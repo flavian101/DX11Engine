@@ -10,6 +10,7 @@ namespace DXEngine
     class Mesh;
     class Material;
     class ShaderProgram;
+    class VertexLayout;
 
     // ==================================================================
     // PipelineKey: everything that makes two pipelines DIFFERENT.
@@ -115,7 +116,7 @@ namespace DXEngine
         // pass. 'program' must be depth-only (ShaderProgram::CreateDepthOnly). The rasterizer bias is part of the
         // pipeline in D3D11, so it is part of the cache key; the scissor test is on because every shadow view is a
         // tile of ONE atlas and must not draw into its neighbour.
-        std::shared_ptr<RHI::IPipeline> GetDepthOnlyPipeline(const Mesh& mesh,
+        std::shared_ptr<RHI::IPipeline> GetDepthOnlyPipeline(const VertexLayout& layout, RHI::PrimitiveTopology topology,
                                                              const std::shared_ptr<ShaderProgram>& program,
                                                              RHI::CullMode cullMode,
                                                              int32_t depthBias, float slopeBias);

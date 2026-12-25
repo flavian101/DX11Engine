@@ -147,6 +147,7 @@ dx_add_test(rhi/rhi_tests)                      # RHI rules that need no device 
 
 dx_add_test(resources/material_tests)           # texture slot table, Material's derived texture mask, colour-space aware mips; reads the HLSL (SHADER_DIR)
 dx_add_test(resources/mesh_optimizer_tests)     # the wrapper around meshoptimizer, against the real library
+dx_add_test(resources/depth_mesh_tests)        # a mesh's shape alone for the shadow maps: the same triangles, points that are the same are one
 dx_add_test(resources/mesh_bvh_tests)          # rays through a mesh's tree of boxes: the same triangle as testing all, sides, dropped on change, built on a worker; the loading bar's registry
 dx_add_test(resources/image_decode_tests)       # image files -> 8-bit pixels (stb_image, Radiance HDR, OpenEXR through tinyexr)
 dx_add_test(resources/texture_cache_tests)      # cooked textures: decoded once, read back after; names change with the file and the settings; BC7 (CPU)
@@ -184,12 +185,14 @@ dx_add_test(renderer/lines_tests GPU)                   # lines over the picture
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
 dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a picture eight times as fine: still, moving camera, moving things; no trembling, no trails
 dx_add_test(renderer/ambient_occlusion_tests GPU)      # how much of the sky a floor sees before a wall, against the exact answer; what must not be darkened
+dx_add_test(renderer/depth_mesh_render_tests GPU)       # shadows drawn from the meshes' shapes alone are the same, bit for bit; cut-outs too
 dx_add_test(renderer/shading_tests GPU)                 # highlights against the formula, reflectance, clear coat, light through leaves, shadows that soften with distance
 dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: the same picture in any light, over time, at a cut; off is off
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards
 dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the right wall at the right place, blurred and summed as the exact sums say; no sky in a closed room; when they are taken
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
+dx_add_test(renderer/scene_benchmark GPU)      # not a test: what the frames of a real project's scene cost, standing, turning and walking; writes the pictures
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
 

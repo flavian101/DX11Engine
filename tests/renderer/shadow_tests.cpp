@@ -10,6 +10,7 @@
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
 #include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
 #include <algorithm>
 #include <cmath>
@@ -217,6 +218,67 @@ static void TestCascadeReachesCastersTowardTheLight()
 }
 
 // ------------------------------------------------------------ spot + point
+// Whatever can stand between the light and a place the camera sees (or one a little beside it, where the filter reads) must be kept; most
+// of what else is in the cascade's box must not.
+static void TestSliceSweepKeepsWhatCanShadowIt()
+{
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const auto range = [&](float a, float b) { return a + (b - a) * unit(random); };
+    int missed = 0, wrongHolds = 0, inBox = 0, kept = 0;
+    for (int view = 0; view < 200; ++view)
+    {
+        const XMFLOAT3 eye{ range(-50, 50), range(-5, 60), range(-50, 50) };
+        const XMFLOAT4X4 camera = CameraView(eye, range(-3.1f, 3.1f), range(-1.5f, 1.5f));
+        XMFLOAT3 L;                                                     // (straight down and along the camera too)
+        XMStoreFloat3(&L, XMVector3Normalize(view % 10 == 0 ? XMVectorSet(0, -1, 0, 0) : XMVectorSet(range(-1, 1), range(-1, 0.2f), range(-1, 1) + 0.001f, 0)));
+        const float n = view % 4 == 0 ? 0.1f : range(0.1f, 30.0f), f = n + range(1.0f, 70.0f), sideways = range(0.0f, 5.0f), deeper = range(0.0f, 9.0f);
+        const SliceSweep sweep = SweepSlice(camera, TanX(), TanY(), n, f, L, sideways, deeper);
+        const CascadeFit fit = FitCascade(camera, TanX(), TanY(), n, f, L, 1024, 150.0f, true);
+        CHECK(sweep.count >= 4 && sweep.count <= SliceSweep::kMaxPlanes);
+
+        const XMVECTOR dir = XMLoadFloat3(&L), side = XMVector3Normalize(XMVector3Orthogonal(dir)), other = XMVector3Cross(dir, side);
+        const XMMATRIX toWorld = XMMatrixInverse(nullptr, XMLoadFloat4x4(&camera));
+        for (int i = 0; i < 200; ++i)
+        {
+            const float z = range(n, f), turned = range(0.0f, XM_2PI), beside = sideways * unit(random), radius = range(0.0f, 6.0f);
+            XMVECTOR p = XMVector3TransformCoord(XMVectorSet(range(-1, 1) * TanX() * z, range(-1, 1) * TanY() * z, z, 1), toWorld);
+            p = XMVectorAdd(p, XMVectorAdd(XMVectorScale(side, std::cos(turned) * beside), XMVectorScale(other, std::sin(turned) * beside)));
+            p = XMVectorAdd(p, XMVectorScale(dir, i % 2 ? deeper : -range(0.0f, 150.0f)));        // as deep as may count, or toward the light
+            // a ball that just holds it
+            const XMVECTOR away = XMVector3Normalize(XMVectorSet(range(-1, 1), range(-1, 1), range(-1, 1.001f), 0));
+            DirectX::BoundingSphere ball;
+            XMStoreFloat3(&ball.Center, XMVectorAdd(p, XMVectorScale(away, radius * 0.999f)));
+            ball.Radius = radius + 0.002f;
+            if (!sweep.Reaches(ball)) ++missed;
+
+            // all of a ball it 'holds' is inside
+            if (sweep.Holds(ball))
+                for (int k = 0; k < 6; ++k)
+                {
+                    const XMVECTOR to = XMVectorScale(k / 2 == 0 ? XMVectorSet(1, 0, 0, 0) : k / 2 == 1 ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(0, 0, 1, 0), (k & 1 ? 0.99f : -0.99f) * ball.Radius);
+                    DirectX::BoundingSphere point; point.Radius = 0.0f;
+                    XMStoreFloat3(&point.Center, XMVectorAdd(XMLoadFloat3(&ball.Center), to));
+                    if (!sweep.Reaches(point)) ++wrongHolds;
+                }
+
+            // anywhere in the cascade's box
+            DirectX::BoundingSphere any; any.Radius = 1.0f;
+            XMStoreFloat3(&any.Center, XMVectorAdd(XMLoadFloat3(&fit.cullBox.Center), XMVector3Rotate(XMVectorSet(range(-1, 1) * fit.cullBox.Extents.x,
+                          range(-1, 1) * fit.cullBox.Extents.y, range(-1, 1) * fit.cullBox.Extents.z, 0), XMLoadFloat4(&fit.cullBox.Orientation))));
+            ++inBox;
+            if (sweep.Reaches(any)) ++kept;
+        }
+    }
+    CHECK(missed == 0);
+    CHECK(wrongHolds == 0);
+    CHECK(kept * 2 < inBox);
+    if (missed || wrongHolds || kept * 2 >= inBox) std::printf("    missed %d, wrongly held %d, kept %d of %d\n", missed, wrongHolds, kept, inBox);
+
+    SliceSweep none;                                                    // no sides: everything, as before
+    CHECK(none.Reaches(DirectX::BoundingSphere({ 1e6f, 0, 0 }, 1)) && none.Holds(DirectX::BoundingSphere({ 1e6f, 0, 0 }, 1)));
+}
+
 static void TestSpotView()
 {
     const XMFLOAT3 pos{ 3, 6, -2 }, dir{ 0, -1, 0 };
@@ -779,6 +841,37 @@ static void TestBuildDrawsMergesNeighboursPerView()
     CHECK(f.instances.size() == 11 && f.views[0].draws.size() == 2);
 }
 
+// A view draws a caster at the coarsest level that is off by no more than half of ITS texels: the far cascades get by with fewer triangles.
+static void TestEveryViewHasItsOwnLevel()
+{
+    const std::shared_ptr<Mesh> ball = Mesh::CreateSphere(nullptr, 1.0f, 64);
+    CHECK(ball->GenerateLods() >= 2);
+    const MeshResource& mesh = *ball->GetResource();
+    const uint32_t last = mesh.GetLodCount() - 1;
+    auto back = MakeMaterial();
+    ShadowFrame f;
+    for (float x : { 0.0f, 1.0f, 2.0f }) f.casters.push_back(MakeCaster(ball, back, x));
+    f.casters[1].lodScale = f.casters[2].lodScale = 2.0f;                     // twice as large: twice as far off
+    f.views.resize(4);
+    for (ShadowView& v : f.views) v.casters = { 0, 1, 2 };
+    f.views[0].texelWorld = mesh.GetLodError(1) * 0.5f;                       // too fine for any other level
+    f.views[1].texelWorld = mesh.GetLodError(1) * 2.0f * 2.0f * 1.01f;        // just enough for the first
+    f.views[2].texelWorld = mesh.GetLodError(last) * 2.0f * 2.0f * 1.01f;     // for all of them
+    f.views[3].texelWorld = 0.0f;                                             // a lamp's view: no one size of texel
+
+    ShadowPlanner::BuildDraws(f);
+
+    CHECK(f.views[0].draws.size() == 1 && f.views[0].draws[0].lod == 0 && f.views[0].draws[0].instanceCount == 3);
+    // the caster that says nothing about its size (lodScale 0) keeps its level: a draw of its own beside the two that merge
+    CHECK(f.views[1].draws.size() == 2 && f.views[1].draws[0].lod == 0 && f.views[1].draws[0].instanceCount == 1 && f.views[1].draws[1].lod == 1 && f.views[1].draws[1].instanceCount == 2);
+    CHECK(f.views[2].draws.size() == 2 && f.views[2].draws[1].lod == last);
+    CHECK(f.views[3].draws.size() == 1 && f.views[3].draws[0].lod == 0);
+    // never a finer one than the caster asks for
+    f.casters[1].lod = f.casters[2].lod = 1;
+    ShadowPlanner::BuildDraws(f);
+    CHECK(f.views[0].draws.size() == 2 && f.views[0].draws[1].lod == 1);
+}
+
 // A group caster (a tile of plants, ShadowCaster::instances) is one entry with many matrices: it merges with its neighbours like single
 // casters do, each of its matrices is [partLocal *] instance * world, and a group two views reach is written for both.
 static void TestGroupCastersExpandPerView()
@@ -1083,6 +1176,7 @@ int main()
         { "cascades: snap to texels (no shimmer when walking)",     TestCascadeSnapsToTexels },
         { "cascades: cull box == the rendered volume",              TestCascadeCullBoxMatchesTheView },
         { "cascades: casters toward the light are included",        TestCascadeReachesCastersTowardTheLight },
+        { "cascades: only what can shadow something seen is kept",   TestSliceSweepKeepsWhatCanShadowIt },
         { "spot: view, frustum, extreme cone angles",               TestSpotView },
         { "point: six faces cover every direction + PCF border",    TestPointFacesCoverEveryDirection },
         { "atlas: packs exactly, never overlaps",                   TestAtlasPacksExactly },
@@ -1102,6 +1196,7 @@ int main()
         { "casters: reach the views they shadow (not camera-culled)", TestCastersReachViewsThatTheyShadow },
         { "casters: point faces are culled per face",               TestPointFaceCastersAreCulledPerFace },
         { "casters: neighbours merge into instanced draws per view", TestBuildDrawsMergesNeighboursPerView },
+        { "casters: every view has its own level of detail",       TestEveryViewHasItsOwnLevel },
         { "casters: what differs stays in separate draws",           TestBuildDrawsKeepsWhatDiffersApart },
         { "casters: a group (a tile of plants) expands per view",    TestGroupCastersExpandPerView },
         { "casters: cut-outs are separate draws per picture",        TestCutoutCastersAreSeparateDraws },

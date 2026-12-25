@@ -72,9 +72,8 @@ struct LayerParams
 
 LayerParams LayerOf(uint set, uint i)
 {
-    const float tiles[8] = { terrainTileA.x, terrainTileA.y, terrainTileA.z, terrainTileA.w, terrainTileB.x, terrainTileB.y, terrainTileB.z, terrainTileB.w };
     LayerParams l;
-    l.tile = tiles[i];
+    l.tile = i < 4 ? terrainTileA[i & 3] : terrainTileB[i & 3];
     l.color = terrainColor[i];
 #if TERRAIN_PATCH
     if (set > 0)
@@ -102,73 +101,93 @@ uint4 SlicesOf(uint set)
 // its own size. The painted weights say how much of each layer is here; with height blending (terrainLayers.x) the layers' height maps then
 // decide WHICH shows where the weights are mixed: the one that stands higher wins (stones out of sand), over a soft band so edges stay smooth.
 // A layer with no weight here is not sampled at all.
+//
+// Loops over the layers, that keep nothing per layer: most ground has one or two of the eight, and eight written out, with room for what each
+// of them gives, made every pixel pay for eight. The heights have to be known before anything can be mixed by them, so where layers meet their
+// images are read twice (the second time out of the cache).
 LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float4 wB)
 {
-    const float weights[8] = { wA.x, wA.y, wA.z, wA.w, wB.x, wB.y, wB.z, wB.w };
     const uint4 slices = SlicesOf(set);
     const uint colorMask = slices.x, surfaceMask = slices.y, first = slices.z, count = slices.w;
+    const float blend = saturate(terrainLayers.x);
+    const float most = max(max(max(wA.x, wA.y), max(wA.z, wA.w)), max(max(wB.x, wB.y), max(wB.z, wB.w)));
+    const bool byHeights = blend > 0.0 && most < 0.999;         // one layer alone wins at any height
 
-    float4 colorHeight[8];          // rgb the colour, a the height
-    float4 surface[8];              // rg the normal's x and y (0..1), b roughness, a occlusion
-    float  roughness[8];
-    float  blended[8];
-    float  highest = -1.0;
-    [unroll] for (uint i = 0; i < 8; ++i)
+    float highest = -1.0;
+    [branch] if (byHeights)
     {
-        colorHeight[i] = float4(0.0, 0.0, 0.0, 0.5);
-        surface[i] = float4(0.5, 0.5, 1.0, 1.0);
-        roughness[i] = 1.0;
-        blended[i] = 0.0;
-        [branch] if (weights[i] > 0.001)
+        [loop] for (uint i = 0; i < 8; ++i)
         {
-            const LayerParams l = LayerOf(set, i);
-            roughness[i] = l.color.a;
-            const float tile = max(l.tile, 0.1);
-            const float2 uv = p / tile, gx = dx / tile, gy = dy / tile;
-            const bool inArrays = i < count;
+            const float weight = i < 4 ? wA[i & 3] : wB[i & 3];
+            [branch] if (weight > 0.001)
+            {
+                float height = 0.5;                                  // (what has no image stands in the middle)
 #if HAS_TERRAIN_LAYER_ARRAYS
-            if (inArrays) colorHeight[i] = terrainLayerColor.SampleGrad(standardSampler, float3(uv, first + i), gx, gy);
+                [branch] if (i < count)
+                {
+                    const float tile = max(LayerOf(set, i).tile, 0.1);
+                    height = terrainLayerColor.SampleGrad(standardSampler, float3(p / tile, first + i), dx / tile, dy / tile).a;
+                }
 #endif
-            if (!inArrays || ((colorMask >> i) & 1u) == 0u)
-                colorHeight[i].rgb = Mottled(l.color.rgb, uv, gx, gy);          // no image: the flat colour, mottled
-#if HAS_TERRAIN_LAYER_SURFACE
-            if (inArrays && ((surfaceMask >> i) & 1u) != 0u) surface[i] = terrainLayerSurface.SampleGrad(standardSampler, float3(uv, first + i), gx, gy);
-#endif
-            highest = max(highest, weights[i] + colorHeight[i].a);
+                highest = max(highest, weight + height);
+            }
         }
     }
 
-    // Height blending: a layer counts by how close its weight + height comes to the highest one here, within a band 'depth' deep.
-    const float blend = saturate(terrainLayers.x);
+    // Two mixes at once: by the painted weights, and by how close a layer's weight + height comes to the highest one here, within a band
+    // 'depth' deep. (The second one's weights do not add up to 1: divided by their sum at the end.)
     const float depth = 0.25;
+    float3 color = float3(0.0, 0.0, 0.0), normal = float3(0.0, 0.0, 0.0), colorH = float3(0.0, 0.0, 0.0), normalH = float3(0.0, 0.0, 0.0);
+    float2 rest = float2(0.0, 0.0), restH = float2(0.0, 0.0);        // roughness, occlusion
     float sum = 0.0;
-    [unroll] for (uint j = 0; j < 8; ++j)
+    [loop] for (uint k = 0; k < 8; ++k)
     {
-        const float byHeight = weights[j] > 0.001 ? max(weights[j] + colorHeight[j].a - (highest - depth), 0.0) : 0.0;
-        blended[j] = byHeight;
-        sum += byHeight;
+        const float weight = k < 4 ? wA[k & 3] : wB[k & 3];
+        [branch] if (weight > 0.001)
+        {
+            const LayerParams l = LayerOf(set, k);
+            const float tile = max(l.tile, 0.1);
+            const float2 uv = p / tile, gx = dx / tile, gy = dy / tile;
+            const bool inArrays = k < count;
+            float4 colorHeight = float4(0.0, 0.0, 0.0, 0.5);         // rgb the colour, a the height
+            float4 surface = float4(0.5, 0.5, 1.0, 1.0);             // rg the normal's x and y (0..1), b roughness, a occlusion
+#if HAS_TERRAIN_LAYER_ARRAYS
+            [branch] if (inArrays) colorHeight = terrainLayerColor.SampleGrad(standardSampler, float3(uv, first + k), gx, gy);
+#endif
+            [branch] if (!inArrays || ((colorMask >> k) & 1u) == 0u)
+                colorHeight.rgb = Mottled(l.color.rgb, uv, gx, gy);          // no image: the flat colour, mottled
+#if HAS_TERRAIN_LAYER_SURFACE
+            [branch] if (inArrays && ((surfaceMask >> k) & 1u) != 0u) surface = terrainLayerSurface.SampleGrad(standardSampler, float3(uv, first + k), gx, gy);
+#endif
+            float3 n = float3(surface.rg * 2.0 - 1.0, 0.0);
+            if (dataChannels.w > 0.5)
+                n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
+            n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
+            const float2 both = float2(l.color.a * surface.b, surface.a);
+
+            color += colorHeight.rgb * weight;
+            normal += n * weight;
+            rest += both * weight;
+            const float byHeight = byHeights ? max(weight + colorHeight.a - (highest - depth), 0.0) : weight;
+            colorH += colorHeight.rgb * byHeight;
+            normalH += n * byHeight;
+            restH += both * byHeight;
+            sum += byHeight;
+        }
+    }
+    if (sum > 0.0)
+    {
+        const float share = blend / sum;
+        color = color * (1.0 - blend) + colorH * share;
+        normal = normal * (1.0 - blend) + normalH * share;
+        rest = rest * (1.0 - blend) + restH * share;
     }
 
     LayerMix mix;
-    mix.color = float3(0.0, 0.0, 0.0);
-    mix.normal = float3(0.0, 0.0, 0.0);
-    mix.roughness = 0.0;
-    mix.occlusion = 0.0;
-    [unroll] for (uint k = 0; k < 8; ++k)
-    {
-        const float w = lerp(weights[k], sum > 0.0 ? blended[k] / sum : weights[k], blend);
-        if (w <= 0.0) continue;
-        float3 n = float3(surface[k].rg * 2.0 - 1.0, 0.0);
-        if (dataChannels.w > 0.5)
-            n.y = -n.y;                                   // a DirectX-style map (green down) -> the engine's OpenGL style
-        n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
-        mix.color += colorHeight[k].rgb * w;
-        mix.normal += n * w;
-        mix.roughness += roughness[k] * surface[k].b * w;
-        mix.occlusion += surface[k].a * w;
-    }
-    mix.normal.xy *= normalScale;
-    mix.normal = normalize(mix.normal);
+    mix.color = color;
+    mix.normal = normalize(float3(normal.xy * normalScale, normal.z));
+    mix.roughness = rest.x;
+    mix.occlusion = rest.y;
     return mix;
 }
 

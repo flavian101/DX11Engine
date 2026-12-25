@@ -135,7 +135,13 @@ Cascades in one atlas (`ShadowPlanner`), filtered with (2r + 1)^2 comparisons. O
   depth the surface itself has there (so a slanted wall does not shadow itself). Never sharper than the plain filter, at most 20 texels.
   About 0.7 to 1.2 ms of 10 to 14 at 1920 x 1080.
 * **Cascades are mixed** over the last tenth of each (`CASCADE_BLEND` = `kCascadeBlend`: the next one starts that much early): no line on the ground
-  where the resolution changes.
+  where the resolution changes. Pixel by pixel: each reads one cascade, more and more of them the next one.
+* **The lookup comes first** in a surface shader (`DirectionalLightsArriving`), before anything is known of the material, and is in the program once.
+  That is worth more than any cheaper filter: with all the material's values waiting beside it the same lookup took nearly twice as long
+  (ground in the sun, 1920 x 1080: 21.5 -> 12.1 ms).
+* **What is drawn into a cascade** (`ShadowPlanner`): only what can shadow something its slice of the view shows (`SweepSlice`: the slice, swept toward
+  the sun, and as much wider as a lookup reaches beside its own place: `ReadingReach` mirrors `SampleShadowView`, change them together); at the
+  coarsest level that is off by no more than half of that cascade's texels (`ShadowDraw::lod`); from the mesh's shape alone (`DepthMesh`).
 * Lookups go by the geometry's normal, not the normal map's.
 * Point and spot lights keep the plain filter.
 
@@ -164,7 +170,8 @@ own (`RenderView::SetAntiAliasing`: model thumbnails are one picture each and us
   thinner than a pixel get paler while the camera moves.
 * `anti_aliasing_tests` compares each setting with the same scene drawn 8 x as big and scaled down (in light, not in display values: averaging those
   makes every edge too dark). Error, 0 to 255: standing still 11.3 off, 6.2 FXAA, 3.7 temporal; camera moving 11.3 off, 7.1 temporal. In
-  `frame_benchmark` (`--anti-aliasing off|fxaa|temporal`) at 1280 x 720, of a frame of about 17 ms on the GPU: FXAA 0.5 ms, temporal 1.4 ms, and
+  `frame_benchmark` (`--anti-aliasing off|fxaa|temporal`) at 1280 x 720, of a frame of about 17 ms on the GPU: FXAA 0.5 ms, temporal 1.4 ms (a sixth less
+  since: what is the same for the whole picture is worked out once, `TemporalPass::MiddleWeights`), and
   0.3 ms for the sharpening.
 
 ## Contact shadows (Environment window > Contact shadows; `SceneAmbientOcclusion`, saved with the scene)

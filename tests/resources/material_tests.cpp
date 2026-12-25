@@ -692,6 +692,9 @@ static void TestDepthPrepassParticipation()
     RenderState noTest;   noTest.depthTest = RHI::DepthTestMode::None;   CHECK(!UsesDepthPrepass(noTest));
     RenderState reversed; reversed.depthTest = RHI::DepthTestMode::Greater; CHECK(!UsesDepthPrepass(reversed));
     RenderState equal;    equal.depthTest = RHI::DepthTestMode::Equal;   CHECK(!UsesDepthPrepass(equal));
+    // hiding what is behind: a cut-out does too (it has no pre-pass only for its holes)
+    CHECK(HidesWhatIsBehind(RenderState::Opaque()) && HidesWhatIsBehind(RenderState::Cutout()) && !UsesDepthPrepass(RenderState::Cutout()));
+    CHECK(!HidesWhatIsBehind(noWrite) && !HidesWhatIsBehind(noTest) && !HidesWhatIsBehind(reversed) && !HidesWhatIsBehind(RenderState::Blended()));
 
     RenderState forcedTransparent; forcedTransparent.queue = RenderQueue::Transparent;
     CHECK(!UsesDepthPrepass(forcedTransparent));                         // an explicit queue wins

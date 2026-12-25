@@ -322,8 +322,9 @@ namespace DXEngine {
         float exposureScale;
         float objectsMoved;                  // 1 = SRV_Motion is bound
         float padding;
+        float middleWeights[12];             // the first nine: 3 x 3 pixels, row by row (TemporalPass::MiddleWeights)
     };
-    static_assert(sizeof(TemporalConstants) == 96, "TemporalConstants must match cbuffer TemporalData");
+    static_assert(sizeof(TemporalConstants) == 144, "TemporalConstants must match cbuffer TemporalData");
 
     // Constant buffer b6 (CB_Post_Process) while AmbientOcclusionPass runs. MIRRORED by cbuffer AmbientOcclusionData in ambientocclusion.hlsli.
     struct AmbientOcclusionConstants

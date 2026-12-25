@@ -283,6 +283,14 @@ namespace DXEngine
         return static_cast<uint32_t>(std::clamp(level + config.lodBias + bias, 0, last));
     }
 
+    uint32_t SceneExtraction::CoarsestLod(const Mesh& mesh, uint32_t from, float allowed)
+    {
+        const auto& resource = mesh.GetResource();
+        if (!resource) return from;
+        while (from + 1 < resource->GetLodCount() && resource->GetLodError(from + 1) <= allowed) ++from;
+        return from;
+    }
+
     void SceneExtraction::Extract(Scene& scene, const ExtractionCamera& camera, BatchQueue& out, RenderStatistics& stats) const
     {
         out.Clear();                               // keeps capacity: no per-frame allocation after warm-up
@@ -377,6 +385,12 @@ namespace DXEngine
                         item.instanceCount = 1;
                         item.boneMatrices  = skin.bones;
                         item.highlight     = highlight;
+                        if (!skin.bones)                                     // (bones may move it out of its box)
+                        {
+                            const auto& box = renderer.mesh->GetBoundingBox();
+                            DirectX::BoundingBox::CreateFromPoints(item.bounds, XMLoadFloat3(&box.min), XMLoadFloat3(&box.max));
+                            item.bounds.Transform(item.bounds, XMLoadFloat4x4(&world));
+                        }
                         out.instances.push_back(InstanceGPU{ world });
                         out.highlighted.push_back(std::move(item));
                     }
@@ -737,6 +751,7 @@ namespace DXEngine
             // a shadow is drawn one level coarser than its object: it is seen blurred and from further (the light's view). Without a
             // camera, from level 0.
             uint32_t lod = 0;
+            float lodScale = 0.0f;
             if (camera && renderer.mesh->GetResource())
             {
                 const MeshResource& resource = *renderer.mesh->GetResource();
@@ -744,6 +759,7 @@ namespace DXEngine
                                                AxisLength(world._31, world._32, world._33) });
                 lod = std::min(SelectLod(resource, scale, LodDistance(m_Config, *camera, sphere.Center, sphere.Radius), *camera, m_Config, renderer.lodBias) + 1,
                                resource.GetLodCount() - 1);
+                if (m_Config.forcedLod < 0 && !skin.bones) lodScale = scale;         // (bones have a scale of their own: it keeps this level)
             }
             sphere.Radius *= m_Config.boundsMargin;
 
@@ -761,6 +777,7 @@ namespace DXEngine
                 c.caster.material     = material.get();                      // only its cull mode matters to the shadow pass
                 c.caster.submeshIndex = static_cast<uint32_t>(si);
                 c.caster.lod          = lod;
+                c.caster.lodScale     = lodScale;
                 c.caster.world        = world;
                 c.caster.boneMatrices = skin.bones;
                 c.sphere              = sphere;
@@ -840,6 +857,10 @@ namespace DXEngine
                     c.caster.material     = s.MaterialOf(part).get();
                     c.caster.submeshIndex = part.submesh;
                     c.caster.lod          = m_TileLods[p];
+                    c.caster.lodScale     = camera && m_Config.forcedLod < 0 ? s.largest : 0.0f;
+                    if (part.moved)
+                        c.caster.lodScale *= std::max({ AxisLength(part.local._11, part.local._12, part.local._13), AxisLength(part.local._21, part.local._22, part.local._23),
+                                                        AxisLength(part.local._31, part.local._32, part.local._33) });
                     c.caster.world        = s.world;
                     c.caster.boneMatrices = nullptr;
                     c.caster.instances    = t.matrices;
@@ -856,15 +877,16 @@ namespace DXEngine
             }
         });
 
-        // Sort by (mesh, submesh, cull mode, cut-out material): consecutive draws share vertex/index buffers AND pipeline, so the planner
-        // can turn neighbours into instanced draws. `order` keeps the result deterministic.
+        // Sort by (mesh, submesh, cull mode, cut-out material, level): consecutive draws share vertex/index buffers AND pipeline, so the
+        // planner can turn neighbours into instanced draws (the level last: a far cascade draws several levels as one). `order` keeps the
+        // result deterministic.
         std::sort(m_CasterScratch.begin(), m_CasterScratch.end(), [](const CasterCandidate& a, const CasterCandidate& b)
         {
             if (a.caster.mesh != b.caster.mesh)                 return PtrLess(a.caster.mesh, b.caster.mesh);
             if (a.caster.submeshIndex != b.caster.submeshIndex) return a.caster.submeshIndex < b.caster.submeshIndex;
-            if (a.caster.lod != b.caster.lod)                   return a.caster.lod < b.caster.lod;
             if (a.cull != b.cull)                               return a.cull < b.cull;
             if (a.cutout != b.cutout)                           return PtrLess(a.cutout, b.cutout);   // solid first (null), then one run per cut-out picture
+            if (a.caster.lod != b.caster.lod)                   return a.caster.lod < b.caster.lod;
             if (a.caster.terrainPatch != b.caster.terrainPatch) return PtrLess(a.caster.terrainPatch, b.caster.terrainPatch);
             return a.order < b.order;
         });

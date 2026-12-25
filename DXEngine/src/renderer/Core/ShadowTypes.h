@@ -22,6 +22,7 @@ namespace DXEngine
         uint32_t caster        = 0;     // index into ShadowFrame::casters
         uint32_t firstInstance = 0;     // index into ShadowFrame::instances
         uint32_t instanceCount = 1;
+        uint32_t lod           = 0;     // level of detail: the caster's own, or a coarser one that this view's texels cannot tell from it
     };
 
     struct ShadowView
@@ -32,6 +33,7 @@ namespace DXEngine
         uint32_t            lightId = 0;                    // entt::to_integral of the light's entity
         DirectX::XMFLOAT4X4 viewProj;                       // world -> light clip, NOT transposed
         uint32_t            x = 0, y = 0, size = 0;         // the tile, in atlas pixels (square)
+        float               texelWorld = 0.0f;              // a cascade's: metres a texel (0: a lamp's view, where it grows with the distance)
         std::vector<uint32_t> casters;                      // indices into ShadowFrame::casters
         std::vector<uint8_t>  partial;                      // empty, or one per entry of 'casters': 1 = a GROUP caster only partly inside
                                                             // this view, whose instances are tested one by one (BuildDraws)

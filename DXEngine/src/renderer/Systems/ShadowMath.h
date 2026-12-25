@@ -48,6 +48,39 @@ namespace DXEngine
                               float sliceNear, float sliceFar, const DirectX::XMFLOAT3& lightDirection,
                               uint32_t tileSize, float casterExtent, bool snapToTexels);
 
+        // What can shadow a slice of the camera's view: the slice swept toward the light. Only what reaches into it can put a shadow on
+        // anything seen, and that is a fraction of what is in the cascade's box, which is square, as big as a ball round the slice whatever
+        // way the camera looks, and so reaches far to its sides and behind it.
+        struct SliceSweep
+        {
+            static constexpr uint32_t kMaxPlanes = 14;          // 8 corners make at most 8 sides, and a slice has 6 faces
+            DirectX::XMFLOAT4 planes[kMaxPlanes];               // (outward normal, distance): outside where dot(n, p) + w > 0
+            uint32_t          count = 0;
+
+            // Does some of the ball reach into it / is all of it inside? No planes: everything is.
+            bool Reaches(const DirectX::BoundingSphere& s) const
+            {
+                for (uint32_t i = 0; i < count; ++i) if (Outside(i, s.Center) > s.Radius) return false;
+                return true;
+            }
+            bool Holds(const DirectX::BoundingSphere& s) const
+            {
+                for (uint32_t i = 0; i < count; ++i) if (Outside(i, s.Center) > -s.Radius) return false;
+                return true;
+            }
+
+        private:
+            float Outside(uint32_t i, const DirectX::XMFLOAT3& p) const
+            {
+                return planes[i].x * p.x + planes[i].y * p.y + planes[i].z * p.z + planes[i].w;
+            }
+        };
+
+        // sideways: how far beside the place it shades a pixel reads the map (metres). deeper: how much further from the light than that place
+        // something there may be and still count as in front of it.
+        SliceSweep SweepSlice(const DirectX::XMFLOAT4X4& cameraView, float tanHalfX, float tanHalfY, float sliceNear, float sliceFar,
+                              const DirectX::XMFLOAT3& lightDirection, float sideways, float deeper);
+
         // ---------------- spot + point lights ----------------
         struct PerspectiveView
         {

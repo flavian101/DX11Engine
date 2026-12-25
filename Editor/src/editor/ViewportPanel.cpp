@@ -473,12 +473,21 @@ namespace DXEngine
 
         m_PreviewCamera->SetAspectRatio(w / h);
         SceneCamera::Apply(selected, *m_PreviewCamera);
-        if (!(m_PreviewOf == selected)) { m_PreviewOf = selected; m_PreviewCamera->Cut(); }
+        // A small picture costs nearly what the big one does: the scene's shadows are drawn once more for it. Every third frame is enough to
+        // see what the camera sees; at once when it is another camera or another size.
+        constexpr int kEvery = 3;
+        bool draw = ++m_PreviewAge >= kEvery || !m_Preview->GetTexture();
+        if (!(m_PreviewOf == selected)) { m_PreviewOf = selected; m_PreviewCamera->Cut(); draw = true; }
+        if (RHI::ITexture* old = m_Preview->GetTexture(); old && (old->GetWidth() != static_cast<uint32_t>(w) || old->GetHeight() != static_cast<uint32_t>(h))) draw = true;
         m_Preview->SetSize(static_cast<int>(w), static_cast<int>(h));
         const float* clear = renderer.GetMainView().GetClearColor();
         m_Preview->SetClearColor(clear[0], clear[1], clear[2], clear[3]);
-        TransformSystem::Update(*ctx.scene);       // a gizmo drag earlier in this frame may have moved the camera
-        renderer.Render(*m_Preview, ctx.scene, m_PreviewCamera);
+        if (draw)
+        {
+            m_PreviewAge = 0;
+            TransformSystem::Update(*ctx.scene);   // a gizmo drag earlier in this frame may have moved the camera
+            renderer.Render(*m_Preview, ctx.scene, m_PreviewCamera);
+        }
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(ImVec2(min.x - 2, min.y - labelH - 2), ImVec2(max.x + 2, max.y + 2), IM_COL32(12, 14, 20, 230), 4.0f);

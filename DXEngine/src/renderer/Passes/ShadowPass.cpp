@@ -38,7 +38,7 @@ namespace DXEngine
 
             m_Drawer.SetDepthViewProj(view.viewProj);
             for (const ShadowDraw& draw : view.draws)                // one draw per run of identical casters
-                m_Drawer.DrawDepth(ctx, shadows.casters[draw.caster], draw.firstInstance, draw.instanceCount);
+                m_Drawer.DrawDepth(ctx, shadows.casters[draw.caster], draw.lod, draw.firstInstance, draw.instanceCount);
         }
 
         // Leave the pipeline state the way the next pass expects it: back buffer + scene depth, full-size viewport.

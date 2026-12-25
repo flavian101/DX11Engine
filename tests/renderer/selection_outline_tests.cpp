@@ -207,6 +207,44 @@ int main()
         }
     CHECK(lampChanged == 0 && noneChanged == 0);
 
+    // ---- something small in a corner, and something askew (turned under a parent that is ten times as wide): the outline is only looked for
+    // around the thing, and must be whole
+    {
+        cube.Get<MeshRendererComponent>().visible = false;
+        view->SetHighlights({});
+        const Picture without = Draw(renderer, *view, scene, camera);
+        Entity little = SceneFactory::CreateCube(scene, device, "Small", 0.3f, MaterialFactory::CreateLitMaterial("Small"));
+        little.Get<TransformComponent>().position = { -1.9f, 1.7f, 0.0f };
+        Entity wide = SceneFactory::CreateCube(scene, device, "Wide", 0.01f, MaterialFactory::CreateLitMaterial("Wide"));
+        wide.Get<MeshRendererComponent>().visible = false;
+        wide.Get<TransformComponent>().scale = { 10.0f, 1.0f, 1.0f };
+        wide.Get<TransformComponent>().position = { 0.0f, 0.0f, -30.0f };
+        Entity askew = SceneFactory::CreateCube(scene, device, "Askew", 1.0f, MaterialFactory::CreateLitMaterial("Askew"));
+        CHECK(scene.SetParent(askew, wide));
+        askew.Get<MeshRendererComponent>().mesh = Mesh::CreateCube(device, 1.4f);
+        DirectX::XMStoreFloat4(&askew.Get<TransformComponent>().rotation, DirectX::XMQuaternionRotationRollPitchYaw(0.0f, 0.0f, 0.785398f));
+        for (Entity thing : { little, askew })
+        {
+            little.Get<MeshRendererComponent>().visible = thing == little;
+            askew.Get<MeshRendererComponent>().visible = thing == askew;
+            view->SetHighlights({});
+            const Picture plain = Draw(renderer, *view, scene, camera);
+            const std::vector<bool> its = Coverage(plain, without);
+            view->SetHighlights({ Highlight{ static_cast<uint32_t>(thing.Id()), HighlightStyle::Primary } });
+            const Picture marked = Draw(renderer, *view, scene, camera);
+            int around = 0, orange = 0;
+            for (uint32_t y = 0; y < kSize; ++y)
+                for (uint32_t x = 0; x < kSize; ++x)
+                    if (DistanceToCovered(its, x, y, 2) == 1) { ++around; orange += Orange(marked, plain, x, y) > 60 ? 1 : 0; }
+            std::printf("%s: %d of %d pixels around it are orange\n", thing == little ? "small" : "askew", orange, around);
+            CHECK(around > 20 && orange > around * 9 / 10);
+        }
+        view->SetHighlights({});
+        scene.DestroyEntity(little);
+        scene.DestroyEntity(wide);
+        cube.Get<MeshRendererComponent>().visible = true;
+    }
+
     // ---- water: selecting it draws nothing over the picture (no outline, no tint: a sea fills the view, and a tint over a
     // see-through surface only greys it)
     {

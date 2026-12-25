@@ -117,6 +117,10 @@ namespace DXEngine
 
         void OnWindowResize(int width, int height);
 
+        // Clears the window for an interface that is about to be drawn on it, when the scene went into textures of its own (an editor).
+        // As late as that on purpose: with V-Sync the first thing that touches the window may have to wait for the screen to let go of it,
+        // and the scene should not wait with it.
+        void ClearWindow();
         // End of the frame: shows what was drawn.
         void Present();
 

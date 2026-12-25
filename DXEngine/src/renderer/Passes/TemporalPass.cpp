@@ -14,6 +14,19 @@ namespace DXEngine
 {
     using namespace DirectX;
 
+    std::array<float, 9> TemporalPass::MiddleWeights(float jitterX, float jitterY)
+    {
+        std::array<float, 9> weights{};
+        float sum = 0.0f;
+        for (int i = 0; i < 9; ++i)
+        {
+            const float x = static_cast<float>(i % 3 - 1) - jitterX, y = static_cast<float>(i / 3 - 1) - jitterY;
+            sum += weights[i] = std::exp(-6.0f * (x * x + y * y));
+        }
+        for (float& w : weights) w /= sum;
+        return weights;
+    }
+
     float TemporalPass::WeightOfNew(uint32_t count)
     {
         return std::max(1.0f / static_cast<float>(count + 1), 0.06f);
@@ -64,6 +77,8 @@ namespace DXEngine
         constants.newWeight = WeightOfNew(state.count);
         constants.exposureScale = std::clamp(ExposureScale(ctx.environment.exposureEV), 1e-4f, 1e4f);
         constants.objectsMoved = ctx.motion ? 1.0f : 0.0f;
+        const std::array<float, 9> middle = MiddleWeights(ctx.jitter.x * 0.5f * constants.pictureSize.x, ctx.jitter.y * -0.5f * constants.pictureSize.y);
+        std::copy(middle.begin(), middle.end(), constants.middleWeights);
         m_Constants->Update(&constants, sizeof(constants), 0);
 
         RHI::ITexture* before = state.pictures[state.newest].get();

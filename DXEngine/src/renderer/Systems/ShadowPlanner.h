@@ -46,13 +46,17 @@ namespace DXEngine
             bool                         isBox = false;
             DirectX::BoundingOrientedBox box;
             DirectX::BoundingFrustum     frustum;
+            ShadowMath::SliceSweep       sweep;       // a cascade's: what of the box can shadow something seen (none = all of it)
             bool Reaches(const DirectX::BoundingSphere& s) const
             {
-                return isBox ? box.Intersects(s) : frustum.Intersects(s);
+                return isBox ? sweep.Reaches(s) && box.Intersects(s) : frustum.Intersects(s);
             }
             DirectX::ContainmentType Contains(const DirectX::BoundingSphere& s) const
             {
-                return isBox ? box.Contains(s) : frustum.Contains(s);
+                if (!isBox) return frustum.Contains(s);
+                if (!sweep.Reaches(s)) return DirectX::DISJOINT;
+                const DirectX::ContainmentType inside = box.Contains(s);
+                return inside == DirectX::CONTAINS && !sweep.Holds(s) ? DirectX::INTERSECTS : inside;
             }
         };
 
@@ -67,7 +71,8 @@ namespace DXEngine
             float             importance = 0.0f;
         };
 
-        bool PlanDirectional(uint32_t id, const DirectX::XMFLOAT3& direction, const ExtractionCamera& camera,
+        // halfAngle: of the light as seen from here (radians): how fast its shadows soften
+        bool PlanDirectional(uint32_t id, const DirectX::XMFLOAT3& direction, float halfAngle, const ExtractionCamera& camera,
                              const ShadowSettings& s, ShadowFrame& out);
         bool PlanLocal(const LocalCandidate& c, const ShadowSettings& s, ShadowFrame& out);
 

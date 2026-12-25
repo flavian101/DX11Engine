@@ -122,6 +122,69 @@ namespace DXEngine
             return fit;
         }
 
+        SliceSweep SweepSlice(const XMFLOAT4X4& cameraView, float tanHalfX, float tanHalfY, float sliceNear, float sliceFar,
+                              const XMFLOAT3& lightDirection, float sideways, float deeper)
+        {
+            SliceSweep sweep;
+            const XMMATRIX toWorld = XMMatrixInverse(nullptr, XMLoadFloat4x4(&cameraView));
+            const XMVECTOR dir = XMVector3Normalize(XMLoadFloat3(&lightDirection));
+            const auto plane = [&](FXMVECTOR outward, FXMVECTOR through, float room)
+            {
+                XMFLOAT4& p = sweep.planes[sweep.count++];
+                XMStoreFloat4(&p, outward);
+                p.w = -XMVectorGetX(XMVector3Dot(outward, through)) - room;
+            };
+
+            XMVECTOR corners[8];
+            for (uint32_t i = 0; i < 8; ++i)
+            {
+                const float z = i & 4 ? sliceFar : sliceNear;
+                corners[i] = XMVector3TransformCoord(XMVectorSet((i & 1 ? 1.0f : -1.0f) * tanHalfX * z, (i & 2 ? 1.0f : -1.0f) * tanHalfY * z, z, 1.0f), toWorld);
+            }
+
+            // ---- the slice's faces that look away from the light: behind them nothing seen is left to shade
+            const struct { XMFLOAT3 normal; uint32_t corner; } faces[6] = {
+                { { 0, 0, -1 }, 0 }, { { 0, 0, 1 }, 4 },
+                { { 1, 0, -tanHalfX }, 5 }, { { -1, 0, -tanHalfX }, 4 }, { { 0, 1, -tanHalfY }, 6 }, { { 0, -1, -tanHalfY }, 4 } };
+            for (const auto& face : faces)
+            {
+                const XMVECTOR n = XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&face.normal), toWorld));
+                const float along = XMVectorGetX(XMVector3Dot(n, dir));
+                if (along > 0.0f)
+                    plane(n, corners[face.corner], sideways * std::sqrt(std::max(1.0f - along * along, 0.0f)) + deeper * along);
+            }
+
+            // ---- its outline as the light sees it: a side for every edge of the hull round its corners (Andrew's monotone chain)
+            XMFLOAT4X4 light;
+            XMStoreFloat4x4(&light, XMMatrixTranspose(XMMatrixLookToLH(XMVectorZero(), dir, SafeUp(dir))));   // rows: right, up, forward
+            const XMVECTOR right = XMVectorSet(light._11, light._12, light._13, 0.0f), up = XMVectorSet(light._21, light._22, light._23, 0.0f);
+            struct Point { float x, y; uint32_t corner; } points[8], hull[17];
+            for (uint32_t i = 0; i < 8; ++i)
+                points[i] = { XMVectorGetX(XMVector3Dot(corners[i], right)), XMVectorGetX(XMVector3Dot(corners[i], up)), i };
+            std::sort(points, points + 8, [](const Point& a, const Point& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+            const auto turn = [](const Point& a, const Point& b, const Point& c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); };
+            uint32_t n = 0;
+            for (uint32_t i = 0; i < 8; ++i)
+            {
+                while (n >= 2 && turn(hull[n - 2], hull[n - 1], points[i]) <= 0.0f) --n;
+                hull[n++] = points[i];
+            }
+            for (uint32_t i = 7, first = n + 1; i-- > 0;)
+            {
+                while (n >= first && turn(hull[n - 2], hull[n - 1], points[i]) <= 0.0f) --n;
+                hull[n++] = points[i];
+            }
+            --n;                                                    // (the first point again)
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                const Point& a = hull[i], & b = hull[i + 1];        // counter-clockwise: outward is to the right of the way along
+                const float x = b.y - a.y, y = a.x - b.x, length = std::sqrt(x * x + y * y);
+                if (length < 1e-5f) continue;
+                plane(XMVectorAdd(XMVectorScale(right, x / length), XMVectorScale(up, y / length)), corners[a.corner], sideways);
+            }
+            return sweep;
+        }
+
         float PointFaceTanHalf(uint32_t tileSize, uint32_t pcfRadius)
         {
             tileSize = std::max(tileSize, 8u);

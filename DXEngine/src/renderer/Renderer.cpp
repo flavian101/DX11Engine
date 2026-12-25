@@ -40,6 +40,7 @@
 #include "scene/TransformSystem.h"
 #include "scene/terrain/TerrainGpu.h"
 #include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
 #include <cassert>
 #include <algorithm>
 #include <unordered_map>
@@ -90,6 +91,7 @@ namespace DXEngine
         float lastFrameTime = 0.0f;
         float frameDelta = 0.0f;
         int   viewsThisFrame = 0;                        // reset by Present: the first view of a frame is the timed one
+        bool  windowUntouched = false;                   // this frame the scene went into textures: ClearWindow has to clear the window
 
         // the BeginScene / Submit / EndScene sequence of the main view
         bool inScene = false;
@@ -214,6 +216,7 @@ namespace DXEngine
         g.services.materials.reset();
         g.services.shaders.reset();
         g.services.resources.reset();
+        Mesh::FinishDepthBuffers();        // made on other threads, with the device
         g.services.device->Shutdown();     // device last: everything above may hold GPU objects
         g.services.device.reset();
         m_Impl.reset();
@@ -397,8 +400,8 @@ namespace DXEngine
         }
 
         g.cmd->Begin();
-        if (view.DrawsToTexture() && firstView)     // the graph draws into the view's texture: the window itself is not touched by any pass
-            g.cmd->ClearRenderTarget(g.services.device->GetBackBuffer(), kWindowClear[0], kWindowClear[1], kWindowClear[2], kWindowClear[3]);
+        if (firstView) g.windowUntouched = true;
+        if (!view.DrawsToTexture()) g.windowUntouched = false;
 
         // ---- CPU systems: fill the blackboard
         if (f.scene.world)
@@ -552,9 +555,18 @@ namespace DXEngine
         m_Impl->graph.OnResize(width, height);
     }
 
+    void Renderer::ClearWindow()
+    {
+        if (!m_Impl || !m_Impl->windowUntouched) return;
+        m_Impl->windowUntouched = false;
+        if (RHI::ITexture* window = m_Impl->services.device->GetBackBuffer())
+            m_Impl->cmd->ClearRenderTarget(window, kWindowClear[0], kWindowClear[1], kWindowClear[2], kWindowClear[3]);
+    }
+
     void Renderer::Present()
     {
         if (!m_Impl) return;
+        ClearWindow();                                  // (nobody drew an interface)
         m_Impl->services.device->Present();
         m_Impl->viewsThisFrame = 0;
     }

@@ -101,6 +101,8 @@ namespace DXEngine
         // The level of detail 'mesh' is drawn at: the coarsest whose error, scaled by 'worldScale' (the largest axis scale of its matrix) and
         // seen 'distance' metres away, covers at most config.meshLodPixels; then config.lodBias and 'bias' are added, and the result is
         // clamped to the levels the mesh has. config.forcedLod overrides it all.
+        // The coarsest level from 'from' on that is nowhere further than 'allowed' (in the mesh's own units) from the full one.
+        static uint32_t CoarsestLod(const Mesh& mesh, uint32_t from, float allowed);
         static uint32_t SelectLod(const MeshResource& mesh, float worldScale, float distance, const ExtractionCamera& camera,
                                   const ExtractionConfig& config, int bias = 0);
         // How many pixels of the screen's height one metre covers at 'distance' (0 when the viewport height is not known).

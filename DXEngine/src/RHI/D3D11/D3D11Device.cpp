@@ -177,6 +177,11 @@ namespace DXEngine::RHI
 			signalFence->Signal(signalFence->GetLastSignaledValue() + 1);
 	}
 
+	// Three, not two: with V-Sync a frame that takes a little longer than a refresh then goes on to the next one while the finished one waits
+	// for the screen. With two there is nothing to draw into until the screen lets one go: a 20 ms frame came out at 30 a second, and the
+	// graphics card stood idle for the rest of the time.
+	static constexpr UINT kFlipBuffers = 3;
+
 	void D3D11Device::Present()
 	{
 		// Without V-Sync and with tearing allowed a finished frame is shown at once; otherwise at the next refresh (V-Sync), or, without
@@ -207,7 +212,7 @@ namespace DXEngine::RHI
 		m_Context->ClearState();
 		m_Context->Flush();
 
-		const HRESULT hr = m_SwapChain->ResizeBuffers(m_FlipModel ? 2 : 1, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, m_SwapChainFlags);
+		const HRESULT hr = m_SwapChain->ResizeBuffers(m_FlipModel ? kFlipBuffers : 1, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, m_SwapChainFlags);
 		if (FAILED(hr))
 		{
 			Log::Error("RHI", "D3D11Device::Resize: ResizeBuffers failed");
@@ -362,7 +367,7 @@ namespace DXEngine::RHI
 		swapChainDesc.BufferDesc.RefreshRate.Denominator = 1;
 		swapChainDesc.SampleDesc.Count = 1;
 		swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-		swapChainDesc.BufferCount = flipModel ? 2 : 1;
+		swapChainDesc.BufferCount = flipModel ? kFlipBuffers : 1;
 		swapChainDesc.OutputWindow = static_cast<HWND>(windowHandle);
 		swapChainDesc.Windowed = TRUE;
 		swapChainDesc.SwapEffect = flipModel ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD;

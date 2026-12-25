@@ -111,7 +111,7 @@ namespace DXEngine {
 		}
 	}
 
-	// "--profile-to <file>" on the command line: the CPU profile of the main thread is written to that file every two seconds (replacing
+	// "--profile-to <file>" on the command line: the CPU profile of the main thread, and what the GPU spent on each pass, is written to that file every two seconds (replacing
 	// it), so a run can be measured from outside, without looking at the Statistics window.
 	void Application::WriteProfileIfAsked()
 	{
@@ -136,6 +136,12 @@ namespace DXEngine {
 		std::string text = CpuProfiler::Report();
 		text += "draw calls " + std::to_string(st.drawCalls) + ", triangles " + std::to_string(st.trianglesRendered) + ", objects " +
 		        std::to_string(st.objectsSubmitted) + " drawn / " + std::to_string(st.objectsCulled) + " culled\n";
+		const GpuFrameTimings& gpu = m_Renderer->GetGpuTimings();
+		char line[128];
+		std::snprintf(line, sizeof(line), "GPU frame %.2f ms (average)\n", gpu.avgTotalMs);
+		text += line;
+		for (const GpuScopeTiming& s : gpu.scopes)
+			if (s.avgMs >= 0.005f) { std::snprintf(line, sizeof(line), "  %-48s %8.3f ms\n", s.name.c_str(), s.avgMs); text += line; }
 		if (FILE* f = _wfopen(path.c_str(), L"wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
 	}
 
@@ -180,6 +186,7 @@ namespace DXEngine {
 		}
 		{
 			DX_CPU_SCOPE("Draw the UI");
+			m_Renderer->ClearWindow();
 			OnUIFrameEnd();
 		}
 

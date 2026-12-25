@@ -99,5 +99,6 @@ namespace DXEngine
         std::unique_ptr<RenderView> m_Preview;   // a selected camera's view, inset in the corner
         std::shared_ptr<Camera> m_PreviewCamera;
         Entity m_PreviewOf;                      // the camera it showed last
+        int m_PreviewAge = 0;                    // frames since it was drawn
     };
 }

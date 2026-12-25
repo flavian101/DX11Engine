@@ -7,7 +7,8 @@ namespace DXEngine
     // ==================================================================
     // ForwardPass: draws ONE list from the BatchQueue into the back buffer.
     //   Queue::Background  -> skyboxes
-    //   Queue::Opaque      -> solid geometry (depth write ON, set by the pipeline)
+    //   Queue::Opaque      -> solid geometry (depth write ON, set by the pipeline): what the depth pre-pass left out first (plants, cut-out
+    //                         leaves), nearest first, then what it has drawn already: of that only the pixels nothing covers are shaded
     //   Queue::Transparent -> blended geometry: what is solid in it first, with its depth (Material::HasSolidPart), then all of it
     //                         blended, far to near (depth write OFF, set by the pipeline). Glass and water come in between, in the
     //                         same order: they read a copy of the picture so far (SeeThrough::PlanCopies), bend it and write the
@@ -33,6 +34,7 @@ namespace DXEngine
 
     private:
         const std::vector<DrawItem>& Items(const FrameContext& ctx) const;
+        void DrawOpaque(FrameContext& ctx);
         void DrawTransparent(FrameContext& ctx);
         // The copy of a picture or a depth buffer of this size, made when there is none yet ('mips': with all its smaller levels). Null
         // when it cannot be made: glass then shows the sky, water looks deep everywhere.
@@ -42,5 +44,6 @@ namespace DXEngine
         Queue      m_Queue;
         MeshDrawer m_Drawer;
         Copies     m_DepthCopies, m_PictureCopies;
+        std::vector<const DrawItem*> m_Order;                          // DrawOpaque's, kept for its memory
     };
 }

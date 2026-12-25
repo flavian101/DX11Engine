@@ -55,6 +55,22 @@ static void TestSettings()
     CHECK(TemporalPass::WeightOfNew(1000) == TemporalPass::WeightOfNew(100) && TemporalPass::WeightOfNew(1000) > 0.02f && TemporalPass::WeightOfNew(1000) < 0.15f);
 }
 
+// The colour at a pixel's middle, from samples that all lie the jitter off theirs: the nearest counts most, together they count once.
+static void TestMiddleWeights()
+{
+    const std::array<float, 9> centred = TemporalPass::MiddleWeights(0.0f, 0.0f);
+    float sum = 0.0f;
+    for (float w : centred) sum += w;
+    CHECK(Near(sum, 1.0f) && centred[4] > 0.9f && Near(centred[1], centred[7]) && Near(centred[3], centred[5]) && centred[0] < centred[1]);
+    CHECK(Near(centred[1] / centred[4], std::exp(-6.0f)));
+    // the picture was drawn half a pixel to the left and a quarter up: every sample lies that much right and down of its pixel's middle as seen
+    // from there, so the left neighbour's is as near as the pixel's own and the right one's is far
+    const std::array<float, 9> off = TemporalPass::MiddleWeights(-0.5f, -0.25f);
+    sum = 0.0f;
+    for (float w : off) sum += w;
+    CHECK(Near(sum, 1.0f) && Near(off[3], off[4]) && off[5] < off[3] * 0.01f && off[1] > off[7]);
+}
+
 static void TestJitter()
 {
     XMFLOAT2 sum{ 0, 0 };
@@ -199,6 +215,7 @@ static void TestExtraction()
 int main()
 {
     TestSettings();
+    TestMiddleWeights();
     TestJitter();
     TestReprojection();
     TestCut();

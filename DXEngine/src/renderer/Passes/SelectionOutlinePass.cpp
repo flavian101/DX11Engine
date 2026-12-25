@@ -1,7 +1,9 @@
 #include "dxpch.h"
 #include "SelectionOutlinePass.h"
 #include "../Cache/ResourceCache.h"
+#include "../Core/SeeThrough.h"
 #include "../ShaderCache.h"
+#include "camera/Camera.h"
 #include "RHI/GraphicsDevice.h"
 #include "renderer/ConstantBufferTypes.h"
 
@@ -81,10 +83,28 @@ namespace DXEngine
         constants.hiddenAlpha = s.hiddenAlpha;
         m_Constants->Update(&constants, sizeof(constants), 0);
 
+        // Every pixel looks at all the ones around it: only where an outline can be, not the whole picture for one small thing.
+        SeeThrough::Rect where{ 1.0f, 1.0f, 0.0f, 0.0f };
+        DirectX::XMFLOAT4X4 viewProjection;
+        DirectX::XMStoreFloat4x4(&viewProjection, ctx.camera ? DirectX::XMMatrixMultiply(ctx.camera->GetViewMatrix(), ctx.camera->GetProjectionMatrix())
+                                                             : DirectX::XMMatrixIdentity());
+        for (const DrawItem& item : items)
+        {
+            const SeeThrough::Rect r = ctx.camera ? SeeThrough::OnScreen(item.bounds, viewProjection) : SeeThrough::Rect{};
+            where = { std::min(where.x0, r.x0), std::min(where.y0, r.y0), std::max(where.x1, r.x1), std::max(where.y1, r.y1) };
+        }
+        const float outWidth = static_cast<float>(ctx.targets.output->GetWidth()), outHeight = static_cast<float>(ctx.targets.output->GetHeight());
+        const float around = std::ceil(constants.width) + 2.0f;
+        const float left = std::max(0.0f, std::floor(where.x0 * outWidth - around)), top = std::max(0.0f, std::floor(where.y0 * outHeight - around));
+        const float right = std::min(outWidth, std::ceil(where.x1 * outWidth + around)), bottom = std::min(outHeight, std::ceil(where.y1 * outHeight + around));
+        if (right <= left || bottom <= top) return;
+
         cmd->SetRenderTarget(ctx.targets.output, nullptr);
-        RHI::ViewportDesc out = vp;
-        out.width = static_cast<float>(ctx.targets.output->GetWidth());
-        out.height = static_cast<float>(ctx.targets.output->GetHeight());
+        RHI::ViewportDesc out = vp;                      // (the shader goes by the pixel's place in the picture, not in the viewport)
+        out.x = left;
+        out.y = top;
+        out.width = right - left;
+        out.height = bottom - top;
         cmd->SetViewport(out);
         cmd->SetPipeline(outlinePipeline.get());
         cmd->SetConstantBuffer(m_Constants.get(), CB_Post_Process, RHI::ShaderStage::Pixel);

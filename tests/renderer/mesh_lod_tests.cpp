@@ -9,6 +9,7 @@
 #include "resources/mesh/MeshResource.h"
 #include "resources/mesh/VertexAttribute.h"
 #include "resources/material/Material.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -67,9 +68,8 @@ static void TestLevelsGetCoarser()
         const IndexRange range = sphere->GetIndexRange(0, l);
         CHECK(range.count % 3 == 0 && range.count / 3 == sphere->GetLodTriangleCount(l));
         CHECK(range.start >= before.size() && range.start + range.count <= after.size());
-        bool inside = true;
-        for (uint32_t i = range.start; i < range.start + range.count; ++i) inside = inside && after[i] < vertices;
-        CHECK(inside);                                                          // the same vertices: nothing was added
+        // (as an algorithm: written as a loop, the Release compiler made it read outside the list)
+        CHECK(std::all_of(after.begin() + range.start, after.begin() + range.start + range.count, [&](uint32_t v) { return v < vertices; }));                                                          // the same vertices: nothing was added
     }
     // the first level aims at half the triangles
     CHECK(sphere->GetLodTriangleCount(1) < sphere->GetLodTriangleCount(0) * 6 / 10);
@@ -365,6 +365,7 @@ static void TestExtractionDrawsEachObjectAtItsLevel()
 
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);      // (a crash must not take the lines before it along)
     struct { const char* name; void (*fn)(); } tests[] = {
         { "levels: fewer triangles, same vertices, appended",      TestLevelsGetCoarser },
         { "levels: cleared, replaced, dropped with new indices",    TestWhatDropsTheLevels },

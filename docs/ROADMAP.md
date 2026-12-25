@@ -1362,6 +1362,27 @@ cameras, J hierarchy and Inspector. One commit per phase.
     - the GPU profiler keeps six frames of queries (was three), so a heavy scene is still measured.
   * Still to look at: shadow planning (copying matrices, 2.7 ms), the shadow pass on the GPU (7 ms in the benchmark: every plant in
     reach of a cascade is drawn into it), scene extraction (2 ms).
+* **M. The graphics card's time in a real scene** (done; measured on one laptop, a Quadro P520 on mains, Release, 1920 x 1080).
+  * `scene_benchmark <project> <scene>` (GPU test, not pass/fail): the frames of a real project's scene, standing, turning and walking, every pass by its
+    middle and its quickest time (the quickest repeats to 1 to 3 %, the middle does not), with parts left out (`--hide`, `--no`) to see what they
+    cost, and the pictures, to compare (`--pictures`, with the same `--warm-up` for both: a repeat is then the same bit for bit). `--profile-to` writes the GPU's passes too.
+  * A project's scene, both versions one after the other: 49.7 -> 29.0 ms before a sunlit wall (20 -> 34 fps), 63.3 -> 39.1 ms over the whole valley
+    (16 -> 26), 57.0 -> 35.1 ms turning there (18 -> 28); `frame_benchmark` 21.3 -> 14.6 ms (47 -> 69 fps). The pictures are the same (at most 0.15 % of
+    the values differ by more than 2 of 255), but for a grain in the last tenth of a cascade that temporal anti-aliasing averages away.
+    - the sun's shadow is looked up first in the shader, once, in one cascade (LIGHTING.md, "The sun's shadows"): the ground 21.5 -> 12.1 ms;
+    - the ground's layers are looped over, not written out for all eight with room for each (`SampleLayers`): 1.4 to 1.6 ms, and the shader compiles in 2 s
+      instead of 5;
+    - plants and cut-outs are drawn before the ground they stand on, nearest first (`ForwardPass::DrawOpaque`): 2 ms;
+    - shadows are drawn from the meshes' shapes alone (`DepthMesh`: positions that are the same are one vertex; made on a worker, the mesh itself until
+      then), only from what can shadow something seen, at a level that suits the cascade: 9.6 -> 6.2 and 8.8 -> 4.4 ms;
+    - temporal anti-aliasing 3.5 -> 2.9 ms; water asks for the sun's shadow once and gives its depth copy on instead of copying it back.
+  * With V-Sync on: three buffers, not two (a 20 ms frame had to wait for the second refresh: 30 fps and an idle graphics card), and the window is
+    first touched when the UI is drawn. **Not measured** (it takes a window on the screen).
+  * The editor: the camera preview is drawn every third frame; the selection outline is looked for only around what is selected.
+  * A Debug build needs about ten times the processor time of Release (22 against 2.3 ms a frame in that scene): there the processor is the limit, and the
+    graphics card waits. Judge speed in Release.
+  * Still to look at: a cascade far away need not be drawn anew every frame; coarser levels made for shadows alone (the ones there keep normals and
+    texture seams that a shadow does not need); ambient occlusion (2.3 ms) and tone mapping (1.3 ms).
 
 ### Content Browser (its own series, C1 to C4)
 

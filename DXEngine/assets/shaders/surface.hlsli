@@ -214,6 +214,13 @@ float3 LightThroughGlass(Surface s, StandardVertexOutput input, float3 V)
 float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 ambient)
 {
     const float3 N = s.normal;
+#if HAS_NORMAL_ATTRIBUTE
+    const float3 Ng = normalize(input.normal);          // the geometry's normal, before any normal map
+#else
+    const float3 Ng = N;
+#endif
+    const float4 arriving = DirectionalLightsArriving(N, Ng, any(s.through > 0.0), ShadowNoise(input.position), input.worldPos.xyz);   // first: see there
+
     s.roughness = SpecularAntiAliasing(s.roughness, N);       // a bumpy normal far away shades as its average, without sparkle
 
     // dielectrics reflect ~4% at normal incidence, metals reflect their colour; metals have no diffuse (energy conservation)
@@ -224,7 +231,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
     const float3 through = min(body * s.through, 1.0 - saturate(body));
     const float3 albedo  = body;
 
-    LitSurface lit = MakeLitSurface(N, V, albedo, s.roughness, F0, input.position);
+    LitSurface lit = MakeLitSurface(N, V, albedo, s.roughness, F0);
     lit.through = through;
     lit.coat = s.coat;
     lit.coatRoughness = s.coatRoughness;
@@ -233,11 +240,6 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
     // ---------------- the environment (ibl.hlsli): the scene's sky, or a flat ambient colour ----------------
     // Energy accounting (EnvBake::ShadeEnvironment is the tested CPU copy): diffuse gets what the surface did NOT reflect, specular gets
     // what it did plus the energy a rough surface loses to multiple scattering, so no material returns more light than it receives.
-#if HAS_NORMAL_ATTRIBUTE
-    const float3 Ng = normalize(input.normal);          // the geometry's normal, before any normal map
-#else
-    const float3 Ng = N;
-#endif
     lit.geometric = Ng;
     const float3 R = DominantDirection(N, reflect(-V, N), s.roughness);
 
@@ -270,7 +272,7 @@ float3 ShadeSurface(Surface s, StandardVertexOutput input, float3 V, out float3 
 
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
-        color += CalculateDirectionalLight(directionalLights[i], lit, input.worldPos.xyz);
+        color += CalculateDirectionalLight(directionalLights[i], lit, arriving[i]);
 
     color += ShadeLocalLights(input.position, input.worldPos.xyz, lit);
 

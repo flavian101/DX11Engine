@@ -129,6 +129,7 @@ float4 main(StandardVertexOutput input) : SV_Target
     if (eye.y < 0.0)
         N = -N;                                   // seen from under the water
     const float NdotV = max(dot(N, V), 0.001);
+    const float4 arriving = DirectionalLightsArriving(N, N, false, ShadowNoise(input.position), input.worldPos.xyz);   // first: see there
 
     // ---------------- how much water the eye looks through ----------------
     const float surfaceZ = mul(float4(input.worldPos.xyz, 1.0), View).z;
@@ -170,16 +171,16 @@ float4 main(StandardVertexOutput input) : SV_Target
     R.y = abs(R.y);                               // a ripple that would mirror the lake bed mirrors the sky instead
     const EnvironmentLight sky = EvaluateEnvironmentLight(input.worldPos.xyz, N, R, rough);
 
-    LitSurface water = MakeLitSurface(N, V, body, rough, F0, input.position), mirror = water;
+    LitSurface water = MakeLitSurface(N, V, body, rough, F0), mirror = water;
     mirror.albedo = float3(0.0, 0.0, 0.0);
     float3 glint = float3(0.0, 0.0, 0.0);
     float3 lit = body * sky.diffuse;
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
     {
-        const float3 shine = CalculateDirectionalLight(directionalLights[i], mirror, input.worldPos.xyz);
+        const float3 shine = CalculateDirectionalLight(directionalLights[i], mirror, arriving[i]);
         glint += shine;
-        lit += max(CalculateDirectionalLight(directionalLights[i], water, input.worldPos.xyz) - shine, 0.0);
+        lit += max(CalculateDirectionalLight(directionalLights[i], water, arriving[i]) - shine, 0.0);
     }
     lit += ShadeLocalLights(input.position, input.worldPos.xyz, water);
 

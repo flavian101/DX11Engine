@@ -6,6 +6,7 @@
 #include "camera/Camera.h"
 #include "resources/material/Material.h"
 #include <algorithm>
+#include <limits>
 
 namespace DXEngine
 {
@@ -52,6 +53,25 @@ namespace DXEngine
         if (kept.size() >= 4) kept.erase(kept.begin());  // a view being resized must not pile them up
         kept.push_back(copy);
         return copy.get();
+    }
+
+    void ForwardPass::DrawOpaque(FrameContext& ctx)
+    {
+        // Every pixel shaded and then covered is shaded for nothing, and shading is what a sunlit picture spends its time on. The things the
+        // pre-pass has drawn cover each other already; the others cover them only when they come first. A terrain without a pre-pass (it has
+        // holes) is behind nearly everything: last of its kind.
+        // What neither hides nor is hidden like a solid thing (a marker drawn over everything) comes last, as before.
+        const auto hides = [](const DrawItem& i) { return i.material && HidesWhatIsBehind(i.material->GetRenderState()); };
+        const auto depth = [](const DrawItem* i) { return i->terrainPatch ? std::numeric_limits<float>::max() : i->distanceToCamera; };
+        m_Order.clear();
+        for (const DrawItem& item : ctx.batches.opaque)
+            if (!item.depthPrepassed && hides(item)) m_Order.push_back(&item);
+        std::stable_sort(m_Order.begin(), m_Order.end(), [&](const DrawItem* a, const DrawItem* b) { return depth(a) < depth(b); });
+        for (const DrawItem& item : ctx.batches.opaque)
+            if (item.depthPrepassed) m_Order.push_back(&item);
+        for (const DrawItem& item : ctx.batches.opaque)
+            if (!item.depthPrepassed && !hides(item)) m_Order.push_back(&item);
+        for (const DrawItem* item : m_Order) m_Drawer.Draw(ctx, *item);
     }
 
     void ForwardPass::DrawTransparent(FrameContext& ctx)
@@ -106,8 +126,9 @@ namespace DXEngine
         }
         ctx.cmd->SetTexture(nullptr, SRV_SceneBehind, RHI::ShaderStage::Pixel);
         ctx.cmd->SetTexture(nullptr, SRV_SceneDepth, RHI::ShaderStage::Pixel);
-        // Glass and water wrote theirs. What comes after (particles in a glass, the outline, anti-aliasing) goes by the solid things.
-        if (depth) ctx.cmd->CopyTexture(depth, ctx.targets.depth);
+        // Glass and water wrote theirs. What comes after (particles in a glass, the outline, anti-aliasing) goes by the solid things: the copy
+        // holds them, so from here on it IS the picture's depth. (Copying it back would be one more whole picture.)
+        if (depth) ctx.targets.depth = depth;
     }
 
     void ForwardPass::Execute(FrameContext& ctx)
@@ -136,6 +157,7 @@ namespace DXEngine
         // HOW we draw each item (the drawer's job)
         m_Drawer.BeginPass(ctx);
         if (m_Queue == Queue::Transparent) { DrawTransparent(ctx); return; }
+        if (m_Queue == Queue::Opaque) { DrawOpaque(ctx); return; }
         for (const DrawItem& item : items)
             m_Drawer.Draw(ctx, item);
     }

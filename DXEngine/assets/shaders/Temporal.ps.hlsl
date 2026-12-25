@@ -25,6 +25,7 @@ cbuffer TemporalData : register(b6)
     float  exposureScale;      // the one set by hand
     float  objectsMoved;       // 1 = 'motion' is bound
     float  temporalPadding;
+    float4 middleWeights[3];   // how much each of the 3 x 3 pixels counts for the colour at a pixel's middle, row by row (they add up to 1)
 };
 
 static const float kStill = 50.0;                  // a motion no thing has (MotionPass clears to more)
@@ -44,9 +45,9 @@ float3 FromYCoCg(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y
 
 float3 Light(int2 p)
 {
-    float3 c = sceneColor.Load(int3(p, 0)).rgb;
-    if (any(isnan(c)) || any(isinf(c))) c = 0.0;               // it would stay in the picture for good
-    return ToYCoCg(RollOff(clamp(c, 0.0, 60000.0)));
+    float3 c = max(sceneColor.Load(int3(p, 0)).rgb, 0.0);
+    c = c.r + c.g + c.b < 2e5 ? c : 0.0;                       // no number, or an endless one: it would stay in the picture for good
+    return ToYCoCg(RollOff(c));
 }
 
 // The old picture between its pixels, sharp (Catmull-Rom, without its four corners, which weigh next to nothing). The
@@ -57,7 +58,8 @@ float3 Before(float2 uv)
     const float2 at = uv * pictureSize - 0.5;
     const float2 f = frac(at);
     const int2 base = int2(floor(at));
-    const int2 last = int2(pictureSize) - 1;
+    const int4 column = clamp(base.x + int4(-1, 0, 1, 2), 0, int(pictureSize.x) - 1);
+    const int4 row = clamp(base.y + int4(-1, 0, 1, 2), 0, int(pictureSize.y) - 1);
     const float2 w[4] = { f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (-2.5 + 1.5 * f), f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (-0.5 + 0.5 * f) };
     float3 sum = 0.0;
     float weights = 0.0;
@@ -67,7 +69,7 @@ float3 Before(float2 uv)
             if ((x == 0 || x == 3) && (y == 0 || y == 3)) continue;
             const float weight = w[x].x * w[y].y;
             weights += weight;
-            sum += RollOff(history.Load(int3(clamp(base + int2(x - 1, y - 1), 0, last), 0)).rgb) * weight;
+            sum += RollOff(history.Load(int3(column[x], row[y], 0)).rgb) * weight;
         }
     return ToYCoCg(max(sum / weights, 0.0));
 }
@@ -76,7 +78,6 @@ float4 main(float4 position : SV_POSITION) : SV_Target
 {
     exposure = exposureScale * AdaptedScale();
     const int2 pixel = int2(position.xy);
-    const int2 last = int2(pictureSize) - 1;
     if (newWeight >= 1.0)                                     // the first picture (not jittered): as it is
     {
         const float3 c = sceneColor.Load(int3(pixel, 0)).rgb;
@@ -84,25 +85,22 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     }
 
     // ---- the 3 x 3 pixels: their colours' spread, the new colour at the pixel's middle, the nearest
-    const float2 jitterPixels = jitter * float2(0.5, -0.5) * pictureSize;
+    const int3 column = clamp(pixel.x + int3(-1, 0, 1), 0, int(pictureSize.x) - 1);
+    const int3 row = clamp(pixel.y + int3(-1, 0, 1), 0, int(pictureSize.y) - 1);
     float3 sum = 0.0, sumSquares = 0.0, colour = 0.0;
-    float weights = 0.0, nearest = 2.0;
+    float nearest = 2.0;
     int2 nearestPixel = pixel;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
+    [unroll] for (int y = 0; y < 3; ++y)
+        [unroll] for (int x = 0; x < 3; ++x)
         {
-            const int2 at = clamp(pixel + int2(x, y), 0, last);
+            const int2 at = int2(column[x], row[y]);
             const float3 c = Light(at);
             sum += c;
             sumSquares += c * c;
-            const float2 off = float2(x, y) - jitterPixels;             // where that sample lies, seen from the pixel's middle
-            const float w = exp(-6.0 * dot(off, off));
-            colour += c * w;
-            weights += w;
+            colour += c * middleWeights[(y * 3 + x) / 4][(y * 3 + x) % 4];
             const float d = sceneDepth.Load(int3(at, 0));
             if (d < nearest) { nearest = d; nearestPixel = at; }
         }
-    colour /= weights;
 
     // ---- where it was
     float2 from = 0.0;

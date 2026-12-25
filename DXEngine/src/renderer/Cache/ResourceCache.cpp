@@ -169,16 +169,13 @@ namespace DXEngine
         return pipeline;
     }
 
-    std::shared_ptr<RHI::IPipeline> ResourceCache::GetDepthOnlyPipeline(const Mesh& mesh,
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetDepthOnlyPipeline(const VertexLayout& layout, RHI::PrimitiveTopology topology,
                                                                         const std::shared_ptr<ShaderProgram>& program,
                                                                         RHI::CullMode cullMode,
                                                                         int32_t depthBias, float slopeBias)
     {
-        const auto& resource = mesh.GetResource();
-        if (!program || !program->IsValid() || !program->IsDepthOnly() || !resource || !resource->GetVertexData())
+        if (!program || !program->IsValid() || !program->IsDepthOnly())
             return nullptr;
-
-        const VertexLayout& layout = resource->GetVertexData()->GetLayout();
 
         PipelineKey key;
         key.program          = program.get();
@@ -186,7 +183,7 @@ namespace DXEngine
         key.cullMode         = cullMode;
         key.blendMode        = RHI::BlendMode::Opaque;
         key.depthTest        = RHI::DepthTestMode::Less;
-        key.topology         = resource->GetTopology();
+        key.topology         = topology;
         key.depthWrite       = true;
         key.wireframe        = false;          // a wireframe SHADOW map would only show the edges of the casters
         key.depthOnly        = true;

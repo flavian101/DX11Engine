@@ -111,6 +111,9 @@ namespace DXEngine
     // would write depth for the whole card; blended, no depth
     // write, no depth test, a reversed test, the sky, UI) draws exactly as it did without a pre-pass.
     bool        UsesDepthPrepass(const RenderState& state);
+    // The same but for the holes: does it hide what is behind it (where it is solid), whatever is drawn first? A cut-out does; a marker without a
+    // depth test, an x-ray look or a thing that writes no depth does not.
+    bool        HidesWhatIsBehind(const RenderState& state);
 
     // From this alpha on a pixel of a blended surface is as good as solid (Material::HasSolidPart).
     inline constexpr float kSolidAlpha = 0.95f;

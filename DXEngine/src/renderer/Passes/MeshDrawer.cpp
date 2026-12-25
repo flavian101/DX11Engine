@@ -6,6 +6,7 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/shader/ShaderProgram.h"
 #include "renderer/ConstantBufferTypes.h"     // FrameConstants, DrawConstants, BoneMatrixBuffer, BindSlot
+#include "resources/mesh/DepthMesh.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 
@@ -53,7 +54,7 @@ namespace DXEngine
         m_Cmd          = ctx.cmd;
         m_LastPipeline = nullptr;
         m_LastMaterial = nullptr;
-        m_LastMesh     = nullptr;
+        m_LastBuffers  = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
         m_BoundPatch   = nullptr;
@@ -126,7 +127,7 @@ namespace DXEngine
         m_Cmd          = ctx.cmd;
         m_LastPipeline = nullptr;
         m_LastMaterial = nullptr;
-        m_LastMesh     = nullptr;
+        m_LastBuffers  = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
         m_BoundPatch   = nullptr;
@@ -135,6 +136,7 @@ namespace DXEngine
         m_SlopeBias    = slopeBias;
         m_DepthMesh    = nullptr;
         m_DepthCutout  = nullptr;
+        m_DepthShape   = nullptr;
         m_DepthPipeline = nullptr;
         m_Time         = ctx.totalTime;
         m_ReceiveShadows = 0.0f;
@@ -178,19 +180,23 @@ namespace DXEngine
         m_DepthCull = cull;
         m_DepthCutout = cutout;
         m_DepthPipeline = nullptr;
+        m_DepthShape = nullptr;
 
         const auto& resource = mesh.GetResource();
         if (!resource || !resource->GetVertexData()) return nullptr;
 
         auto& svc = *ctx.services;
-        const VertexLayout& layout = resource->GetVertexData()->GetLayout();
+        // the mesh's shape alone when it is ready (Mesh::GetDepthBuffers), the whole mesh until then
+        const bool texCoords = cutout && resource->GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::TexCoord0);
+        m_DepthShape = mesh.GetDepthBuffers(texCoords);
+        const VertexLayout& layout = m_DepthShape ? DepthMesh::Layout(texCoords) : resource->GetVertexData()->GetLayout();
         std::shared_ptr<ShaderProgram> program = svc.shaders->GetShadowCasterShader(layout, cutout);
-        std::shared_ptr<RHI::IPipeline> pipeline = svc.resources->GetDepthOnlyPipeline(mesh, program, cull, m_DepthBias, m_SlopeBias);
+        std::shared_ptr<RHI::IPipeline> pipeline = svc.resources->GetDepthOnlyPipeline(layout, resource->GetTopology(), program, cull, m_DepthBias, m_SlopeBias);
         m_DepthPipeline = pipeline.get();                            // the ResourceCache keeps it alive
         return m_DepthPipeline;
     }
 
-    bool MeshDrawer::DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t firstInstance, uint32_t instanceCount)
+    bool MeshDrawer::DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount)
     {
         if (!caster.mesh || !m_Cmd) return false;
         instanceCount = ClipInstanceCount(firstInstance, instanceCount, m_InstanceLimit);
@@ -217,7 +223,7 @@ namespace DXEngine
 
         UploadBonesFor(*caster.mesh, caster.boneMatrices);
         BindTerrainPatch(caster.terrainPatch);
-        IssueDraw(ctx, *caster.mesh, caster.submeshIndex, caster.lod, firstInstance, instanceCount);
+        IssueDraw(ctx, *caster.mesh, caster.submeshIndex, lod, firstInstance, instanceCount, m_DepthShape);
         return true;
     }
 
@@ -229,7 +235,7 @@ namespace DXEngine
         m_Cmd          = ctx.cmd;
         m_LastPipeline = nullptr;
         m_LastMaterial = nullptr;
-        m_LastMesh     = nullptr;
+        m_LastBuffers  = nullptr;
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
         m_BoundPatch   = nullptr;
@@ -524,14 +530,17 @@ namespace DXEngine
         m_BoundPatch = patch;
     }
 
-    void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount)
+    void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount,
+                               const MeshBuffers* shape)
     {
-        if (&mesh != m_LastMesh)
+        const MeshBuffers& buffers = shape ? *shape : mesh.GetBuffers();
+        if (&buffers != m_LastBuffers)
         {
-            mesh.Bind(m_Cmd);                       // uploads to GPU on first use, binds VB + IB
-            m_LastMesh = &mesh;
+            if (shape) shape->Bind(m_Cmd);
+            else       mesh.Bind(m_Cmd);            // uploads to GPU on first use, binds VB + IB
+            m_LastBuffers = &buffers;
         }
-        if (!mesh.GetBuffers().IsValid()) return;   // upload failed: skip instead of drawing garbage
+        if (!buffers.IsValid()) return;             // upload failed: skip instead of drawing garbage
         if (instanceCount == 0) return;
 
         // The only per-draw constant upload. SV_InstanceID counts from 0 in every draw, so the shader adds the base

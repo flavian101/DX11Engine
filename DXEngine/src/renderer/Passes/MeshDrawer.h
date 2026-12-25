@@ -8,6 +8,7 @@
 namespace DXEngine
 {
     class Mesh;
+    class MeshBuffers;
     class Material;
     class ShaderProgram;
     namespace RHI { class IBuffer; class IPipeline; }
@@ -70,7 +71,7 @@ namespace DXEngine
         // A CUT-OUT caster (its material has alphaTest) is drawn with a pixel shader that discards the holes of the material's
         // picture, so its material is bound here too (constant buffer b2 + textures, like the colour pass); the planner keeps
         // casters with different cut-out materials in different draws.
-        bool DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t firstInstance, uint32_t instanceCount);
+        bool DrawDepth(FrameContext& ctx, const ShadowCaster& caster, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount);
 
     private:
         void LoadCamera(FrameContext& ctx, bool steady = false);          // m_View / m_Proj / m_CameraPos from the camera (identity when there is none)
@@ -89,7 +90,9 @@ namespace DXEngine
         // 'afterPrepass': the depth pre-pass already drew this surface; 'solidPart': DrawSolidPart (see GetPipeline's flags)
         void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
                       bool afterPrepass, bool solidPart, uint32_t firstInstance, uint32_t instanceCount);
-        void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount);
+        // 'shape': draw these buffers, the mesh's shape alone (Mesh::GetDepthBuffers), in place of its own
+        void IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount,
+                       const MeshBuffers* shape = nullptr);
         std::shared_ptr<ShaderProgram> ResolveProgram(FrameContext& ctx, Mesh& mesh, Material& material, bool solidPart = false);
         RHI::IPipeline* DepthPipelineFor(FrameContext& ctx, Mesh& mesh, RHI::CullMode cull, const Material* cutout);
         RHI::IPipeline* PrepassPipelineFor(FrameContext& ctx, Mesh& mesh, Material& material);
@@ -108,7 +111,7 @@ namespace DXEngine
         // cached "what is bound right now" -> skip redundant GPU calls. Reset in BeginPass().
         RHI::IPipeline* m_LastPipeline = nullptr;
         Material*       m_LastMaterial = nullptr;
-        Mesh*           m_LastMesh     = nullptr;
+        const MeshBuffers* m_LastBuffers = nullptr;
 
         // per-pass copies of camera data (XMFLOAT4X4, not XMMATRIX: no alignment worries in members)
         DirectX::XMFLOAT4X4 m_View{}, m_Proj{};
@@ -128,6 +131,7 @@ namespace DXEngine
         RHI::CullMode       m_DepthCull = RHI::CullMode::Back;
         const Material*     m_DepthCutout = nullptr;     // ... and for this cut-out material (null = a solid caster)
         RHI::IPipeline*     m_DepthPipeline = nullptr;   // owned by the ResourceCache
+        const MeshBuffers*  m_DepthShape = nullptr;      // what that pipeline reads: the mesh's shape alone, or null = the mesh's own buffers
 
         // the depth pre-pass pipeline of the last (material, mesh): items arrive sorted by exactly that, so the shader
         // lookup (a string key) happens once per run of equal items, not once per draw

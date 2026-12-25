@@ -1,12 +1,15 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "Mesh.h"
+#include "DepthMesh.h"
 #include "assets/AssetNames.h"
+#include "core/JobSystem.h"
 #include "scene/terrain/TerrainChunks.h"
 #include <resources/material/Material.h>
 #include <cassert>
 #include <sstream>
 #include <algorithm>
+#include <atomic>
 
 
 namespace DXEngine {
@@ -37,6 +40,7 @@ namespace DXEngine {
 
     bool Mesh::OptimizeForRendering()
     {
+        DropDepthBuffers();
         if (!m_Resource || !m_Resource->OptimizeForRendering())
             return false;
         InvalidateGPUResources();
@@ -46,6 +50,7 @@ namespace DXEngine {
     uint32_t Mesh::GenerateLods(const LodSettings& settings)
     {
         if (!m_Resource) return 0;
+        DropDepthBuffers();
         const bool had = m_Resource->GetLodCount() > 1;
         const uint32_t made = m_Resource->GenerateLods(settings);
         if (made > 0 || had) InvalidateGPUResources();       // the index buffer grew (or shrank back)
@@ -68,8 +73,77 @@ namespace DXEngine {
         return success;
     }
 
+    struct Mesh::DepthCopy
+    {
+        enum State : int { Waiting, Working, Done };
+        std::atomic<int> state{ Waiting };
+        MeshBuffers buffers;                 // the job's until Done
+
+        // Every job that is under way. A device that goes ends a round: what was asked for in it and has not begun is not made any more.
+        static inline std::atomic<uint32_t> round{ 0 };
+        static inline std::atomic<int> working{ 0 };
+    };
+
+    void Mesh::FinishDepthBuffers()
+    {
+        ++DepthCopy::round;                  // before looking at 'working': a job counts itself first and looks at the round then
+        for (int n; (n = DepthCopy::working) > 0;) DepthCopy::working.wait(n);
+    }
+
+    const MeshBuffers* Mesh::GetDepthBuffers(bool texCoords) const
+    {
+        std::shared_ptr<DepthCopy>& copy = m_DepthCopies[texCoords ? 1 : 0];
+        if (!copy)
+        {
+            copy = std::make_shared<DepthCopy>();
+            constexpr size_t kWorthIt = 300;                 // indices: a box and the like cost nothing either way
+            if (!m_Device || !m_Resource || !DepthMesh::Suits(*m_Resource, texCoords) || m_Resource->GetIndexData()->GetIndexCount() < kWorthIt)
+                copy->state = DepthCopy::Done;
+            else
+                JobSystem::Background().Submit([copy, texCoords, mesh = std::weak_ptr<MeshResource>(m_Resource), device = m_Device, round = DepthCopy::round.load()]
+                {
+                    struct Counted
+                    {
+                        Counted() { ++DepthCopy::working; }
+                        ~Counted() { --DepthCopy::working; DepthCopy::working.notify_all(); }
+                    } counted;
+                    if (DepthCopy::round != round) return;
+                    const std::shared_ptr<MeshResource> resource = mesh.lock();
+                    if (!resource || copy.use_count() == 1) return;                      // the mesh is gone (a rock that is being sculpted)
+                    int waiting = DepthCopy::Waiting;
+                    if (!copy->state.compare_exchange_strong(waiting, DepthCopy::Working)) return;       // called off (DropDepthBuffers)
+                    try
+                    {
+                        if (const std::optional<DepthMesh> shape = DepthMesh::Build(*resource, texCoords))
+                            copy->buffers.CreateFromVertexData(device.get(), shape->vertices, &shape->indices, resource->GetTopology());
+                    }
+                    catch (const std::exception& e)          // (out of memory: the mesh itself is drawn then)
+                    {
+                        copy->buffers.Release();
+                        Log::Warning("Mesh", "no copy of " + resource->GetName() + " for the shadows: " + e.what());
+                    }
+                    copy->state = DepthCopy::Done;
+                    copy->state.notify_all();
+                });
+        }
+        return copy->state == DepthCopy::Done && copy->buffers.IsValid() ? &copy->buffers : nullptr;
+    }
+
+    void Mesh::DropDepthBuffers()
+    {
+        for (std::shared_ptr<DepthCopy>& copy : m_DepthCopies)
+        {
+            // One that is only queued is called off (the pool may be reading models for many seconds); one that is being made is a matter of
+            // milliseconds, and reads the resource that is about to change.
+            int waiting = DepthCopy::Waiting;
+            if (copy && !copy->state.compare_exchange_strong(waiting, DepthCopy::Done)) copy->state.wait(DepthCopy::Working);
+            copy.reset();
+        }
+    }
+
     void Mesh::ReleaseGPUResources()
     {
+        DropDepthBuffers();
         m_Buffers.Release();
         m_GPUResourcesDirty = true;
     }
@@ -196,6 +270,8 @@ namespace DXEngine {
         {
             usage += m_Buffers.GetGPUMemoryUsage();
         }
+        for (const std::shared_ptr<DepthCopy>& copy : m_DepthCopies)
+            if (copy && copy->state == DepthCopy::Done) usage += copy->buffers.GetGPUMemoryUsage();
 
         return usage;
     }
@@ -213,6 +289,7 @@ namespace DXEngine {
 
     void Mesh::InvalidateGPUResources()
     {
+        DropDepthBuffers();
         m_GPUResourcesDirty = true;
     }
 

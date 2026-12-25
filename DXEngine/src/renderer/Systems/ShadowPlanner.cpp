@@ -53,7 +53,7 @@ namespace DXEngine
         const BoundingFrustum cameraFrustum = SceneExtraction::BuildFrustum(camera);
 
         // ---- 1. collect the lights that want shadows
-        struct Directional { uint32_t id; XMFLOAT3 direction; float intensity; };
+        struct Directional { uint32_t id; XMFLOAT3 direction; float intensity; float halfAngle; };
         std::vector<Directional> directional;
 
         for (auto [entity, transform, light] : reg.view<TransformComponent, LightComponent>().each())
@@ -63,7 +63,8 @@ namespace DXEngine
 
             if (light.type == LightType::Directional)
             {
-                directional.push_back({ EntityId(entity), transform.WorldForward(), light.intensity });
+                directional.push_back({ EntityId(entity), transform.WorldForward(), light.intensity,
+                                        XMConvertToRadians(std::clamp(light.sourceAngleDegrees, 0.0f, 45.0f) * 0.5f) });
                 continue;
             }
             if (!(light.range > 0.0f)) continue;
@@ -93,7 +94,7 @@ namespace DXEngine
         const uint32_t dirBudget = std::min(settings.maxShadowedDirectional, SceneLightData::MAX_DIRECTIONAL_LIGHTS);
         for (size_t i = 0; i < directional.size(); ++i)
         {
-            if (i >= dirBudget || !usableCamera || !PlanDirectional(directional[i].id, directional[i].direction, camera, settings, out))
+            if (i >= dirBudget || !usableCamera || !PlanDirectional(directional[i].id, directional[i].direction, directional[i].halfAngle, camera, settings, out))
                 ++stats.shadowLightsDropped;
             else
                 ++stats.shadowedDirectional;
@@ -145,11 +146,21 @@ namespace DXEngine
     {
         RHI::CullMode CasterCull(const ShadowCaster& c) { return c.material ? c.material->GetCullMode() : RHI::CullMode::Back; }
 
-        // Casters draw as one instanced draw when only their matrix differs. Skinned casters never merge (own pose).
+        // The level a view draws a caster at. A far cascade's texel is a hand wide: a level that is nowhere further off than half a texel
+        // leaves the same picture in it. (A model of a million triangles was drawn in full into every cascade.)
+        uint32_t ShadowLod(const ShadowCaster& c, const ShadowView& view)
+        {
+            constexpr float kTexels = 0.5f;
+            if (c.lodScale <= 0.0f || view.texelWorld <= 0.0f || !c.mesh) return c.lod;
+            return SceneExtraction::CoarsestLod(*c.mesh, c.lod, kTexels * view.texelWorld / c.lodScale);
+        }
+
+        // Casters draw as one instanced draw when only their matrix differs (the level is the view's: compared where this is called).
+        // Skinned casters never merge (own pose).
         bool SameShadowDraw(const ShadowCaster& a, const ShadowCaster& b)
         {
             return !a.IsSkinned() && !b.IsSkinned()
-                && a.mesh == b.mesh && a.submeshIndex == b.submeshIndex && a.lod == b.lod && CasterCull(a) == CasterCull(b)
+                && a.mesh == b.mesh && a.submeshIndex == b.submeshIndex && CasterCull(a) == CasterCull(b)
                 && a.CutoutMaterial() == b.CutoutMaterial()        // solid casters (null) merge as before; cut-outs only with the same picture
                 && a.terrainPatch == b.terrainPatch;               // GPU terrain nodes: only those of one terrain (its images, its camera)
         }
@@ -171,6 +182,8 @@ namespace DXEngine
                 const ShadowCaster& caster = frame.casters[index];
                 uint32_t count = caster.InstanceCount();
                 if (count == 0) continue;
+                const uint32_t lod = ShadowLod(caster, view);
+                const auto merges = [&] { return !view.draws.empty() && view.draws.back().lod == lod && SameShadowDraw(frame.casters[view.draws.back().caster], caster); };
                 const bool partial = reaches && caster.instances && k < view.partial.size() && view.partial[k];
                 if (partial)
                 {
@@ -189,19 +202,19 @@ namespace DXEngine
                     }
                     count = static_cast<uint32_t>(frame.instances.size()) - first;
                     if (count == 0) continue;
-                    if (!view.draws.empty() && SameShadowDraw(frame.casters[view.draws.back().caster], caster))
+                    if (merges())
                         view.draws.back().instanceCount += count;
                     else
-                        view.draws.push_back(ShadowDraw{ index, first, count });
+                        view.draws.push_back(ShadowDraw{ index, first, count, lod });
                     continue;
                 }
                 // The casters are sorted so that identical ones are neighbours; culling may have removed some of them from
                 // THIS view, so only casters that are consecutive in the view's own list can share a draw. Each view's
                 // instances are appended in that order, which keeps every draw's instances contiguous.
-                if (!view.draws.empty() && SameShadowDraw(frame.casters[view.draws.back().caster], caster))
+                if (merges())
                     view.draws.back().instanceCount += count;
                 else
-                    view.draws.push_back(ShadowDraw{ index, static_cast<uint32_t>(frame.instances.size()), count });
+                    view.draws.push_back(ShadowDraw{ index, static_cast<uint32_t>(frame.instances.size()), count, lod });
                 if (!caster.instances)
                 {
                     frame.instances.push_back(InstanceGPU{ caster.world });
@@ -220,7 +233,21 @@ namespace DXEngine
     // The share of a cascade over which it gives way to the next. MIRRORED by CASCADE_BLEND in common.hlsli.
     static constexpr float kCascadeBlend = 0.1f;
 
-    bool ShadowPlanner::PlanDirectional(uint32_t id, const XMFLOAT3& direction, const ExtractionCamera& camera,
+    // How far from its own place a pixel reads a cascade's map: what is left out of the map must not be missed there. MIRRORS SampleShadowView in
+    // common.hlsli: a change of how far it reaches belongs here too.
+    static void ReadingReach(const ShadowSettings& s, const ShadowMath::CascadeFit& fit, float halfAngle, float& sideways, float& deeper)
+    {
+        constexpr float kSoftLimit = 20.0f;                          // SHADOW_SOFT_LIMIT
+        constexpr float kSteepest  = 4.0f * 1.41421356f;             // the surface's lean is taken to 4 texels a texel, along both axes
+        const float texel = std::max(fit.texelWorldSize, 1e-6f);
+        const uint32_t radius = std::min(s.pcfRadius, 3u);
+        const float soft = s.softenWithDistance && radius > 0 ? std::min(fit.depthRange * std::tan(halfAngle) / texel, kSoftLimit) : 0.0f;
+        const float offset = 1.25f * std::max(s.normalBias, 0.0f);
+        sideways = texel * (std::max(soft, static_cast<float>(radius)) + 2.0f + offset);       // (2: each tap reads the texels around it)
+        deeper   = texel * (soft * kSteepest + 1.0f + offset);
+    }
+
+    bool ShadowPlanner::PlanDirectional(uint32_t id, const XMFLOAT3& direction, float halfAngle, const ExtractionCamera& camera,
                                         const ShadowSettings& s, ShadowFrame& out)
     {
         const uint32_t cascades = std::clamp(s.cascadeCount, 1u, kMaxShadowCascades);
@@ -258,6 +285,7 @@ namespace DXEngine
             view.lightId = id;
             view.viewProj = fit.viewProj;
             view.x = rects[i].x; view.y = rects[i].y; view.size = rects[i].size;
+            view.texelWorld = fit.texelWorldSize;
             out.views.push_back(std::move(view));
 
             // constant bias in NDC depth: (texels * world size of a texel) / depth range of the orthographic box
@@ -267,6 +295,11 @@ namespace DXEngine
             CullVolume vol;
             vol.isBox = true;
             vol.box = fit.cullBox;
+            float sideways, deeper;
+            ReadingReach(s, fit, halfAngle, sideways, deeper);
+            // (a little wider than the camera sees: temporal anti-aliasing moves the picture by up to half a pixel)
+            constexpr float kWider = 1.01f;
+            vol.sweep = ShadowMath::SweepSlice(camera.view, tanHalfX * kWider, tanHalfY * kWider, sliceNear, splits[i], direction, sideways, deeper);
             m_Volumes.push_back(vol);
         }
         out.lights[id] = a;

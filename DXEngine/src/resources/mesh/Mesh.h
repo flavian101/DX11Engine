@@ -39,6 +39,12 @@ namespace DXEngine {
         bool EnsureGPUResources()const;
         void ReleaseGPUResources();
         const MeshBuffers& GetBuffers() const { return m_Buffers; }
+        // The buffers for a pass that draws depth alone: the mesh's shape (DepthMesh, laid out as DepthMesh::Layout says), with the first
+        // texture coordinate when a cut-out's picture is needed. Asking starts making them, on another thread; until they are ready, and for
+        // a mesh that has none, null: draw GetBuffers() then, it is the same picture.
+        const MeshBuffers* GetDepthBuffers(bool texCoords) const;
+        // Before the device goes (Renderer::Shutdown): waits for the ones being made, and calls off all that nobody has begun.
+        static void FinishDepthBuffers();
 
         // Material management
         void SetMaterial(std::shared_ptr<Material> material);
@@ -91,6 +97,7 @@ namespace DXEngine {
 
     private:
         void InvalidateGPUResources();
+        void DropDepthBuffers();                         // before the resource changes: a job may be reading it
         void EnsureMaterialSlots();
 
     private:
@@ -100,6 +107,8 @@ namespace DXEngine {
         mutable MeshBuffers m_Buffers;
         std::vector<std::shared_ptr<Material>> m_Materials;
         mutable bool m_GPUResourcesDirty = true;
+        struct DepthCopy;
+        mutable std::shared_ptr<DepthCopy> m_DepthCopies[2];         // [with texture coordinates]; null = nobody asked yet
     };
 
    

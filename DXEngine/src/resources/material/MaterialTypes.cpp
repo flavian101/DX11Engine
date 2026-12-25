@@ -87,8 +87,12 @@ namespace DXEngine
 
     bool UsesDepthPrepass(const RenderState& state)
     {
-        return !state.alphaTest &&                      // a cut-out card must not write depth where it has holes
-               ResolveRenderQueue(state) == RenderQueue::Opaque &&
+        return !state.alphaTest && HidesWhatIsBehind(state);       // a cut-out card must not write depth where it has holes
+    }
+
+    bool HidesWhatIsBehind(const RenderState& state)
+    {
+        return ResolveRenderQueue(state) == RenderQueue::Opaque &&
                ResolveDepthWrite(state) &&
                (state.depthTest == RHI::DepthTestMode::Less || state.depthTest == RHI::DepthTestMode::LessEqual);
     }
