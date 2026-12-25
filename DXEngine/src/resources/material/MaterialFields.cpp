@@ -49,6 +49,7 @@ namespace DXEngine
                 DX_FIELD("thickness",          thickness,          1),
                 DX_FIELD("absorbDistance",     absorbDistance,     1),
                 DX_FIELD("absorbColor",        absorbColor,        4),
+                DX_FIELD("packedChannels",     packedChannels,     4),
             };
 #undef DX_FIELD
 

@@ -22,7 +22,7 @@ namespace DXEngine::FileUsers
             const std::string lower = Lower(name);
             if (lower == "game.json") { kind = Kind::Project; return true; }
             const std::string extension = Lower(Utf8(ToPath(name).extension()));
-            for (const auto& [ending, is] : { std::pair(".dxscene", Kind::Scene), std::pair(".dxprefab", Kind::Prefab), std::pair(".dxscatter", Kind::Scatter), std::pair(".dxfoliage", Kind::Foliage), std::pair(".dxproject", Kind::Project) })
+            for (const auto& [ending, is] : { std::pair(".dxscene", Kind::Scene), std::pair(".dxprefab", Kind::Prefab), std::pair(".dxmat", Kind::Material), std::pair(".dxscatter", Kind::Scatter), std::pair(".dxfoliage", Kind::Foliage), std::pair(".dxproject", Kind::Project) })
                 if (extension == ending) { kind = is; return true; }
             return false;
         }
@@ -59,6 +59,7 @@ namespace DXEngine::FileUsers
         {
         case Kind::Scene:   return several ? "scenes" : "scene";
         case Kind::Prefab:  return several ? "prefabs" : "prefab";
+        case Kind::Material: return several ? "materials" : "material";
         case Kind::Scatter: return several ? "scatter presets" : "scatter preset";
         case Kind::Foliage: return several ? "foliage files" : "foliage file";
         case Kind::Project: return several ? "project files" : "project file";

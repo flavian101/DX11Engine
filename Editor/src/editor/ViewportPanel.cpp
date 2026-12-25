@@ -24,6 +24,8 @@
 #include "scene/Ray.h"
 #include "scene/SceneCamera.h"
 #include "scene/ScenePicking.h"
+#include "scene/material/MaterialLibrary.h"
+#include "MaterialTools.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/TerrainQuery.h"
 #include <cfloat>
@@ -147,6 +149,16 @@ namespace DXEngine
         {
             for (const char* type : { AssetsPanel::kModelPayload, PrefabTools::kPayload })
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) ctx.droppedAssets = PathPayload::Read(*payload);
+            // a material file: onto what is under the mouse
+            const ImGuiPayload* held = ImGui::GetDragDropPayload();
+            if (held && held->Data && held->IsDataType(AssetsPanel::kFilePayload) && MaterialLibrary::IsFile(static_cast<const char*>(held->Data)) && ctx.scene && ctx.camera)
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(AssetsPanel::kFilePayload))
+                {
+                    const ImVec2 at = ImGui::GetItemRectMin(), size = ImGui::GetItemRectSize(), mouse = ImGui::GetMousePos();
+                    float x = 0.0f, y = 0.0f;
+                    if (ViewportMath::ScreenToTarget(mouse.x, mouse.y, at.x, at.y, size.x, size.y, m_Size.width, m_Size.height, x, y))
+                        MaterialTools::PutOnHit(ctx, ScenePicking::Pick(*ctx.scene, *ctx.camera->GetCamera(), x, y, m_Size.width, m_Size.height), static_cast<const char*>(payload->Data));
+                }
             ImGui::EndDragDropTarget();
         }
         const ImVec2 imageMin = ImGui::GetItemRectMin();

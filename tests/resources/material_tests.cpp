@@ -7,6 +7,7 @@
 #include "resources/texture/ImageMips.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialFields.h"
+#include "resources/material/MaterialSetup.h"
 #include "assets/model/processors/MaterialMapPlan.h"
 #include "assets/model/GltfNotes.h"
 #include <map>
@@ -833,7 +834,8 @@ static void TestPlanFbxShininessIsRoughnessByName()
     CHECK(!plan.roughnessFactorToOne);
 
     plan = PlanMaps(Files({ { SourceMap::Shininess, "ship_gloss.png" } }), false, false);
-    CHECK(!plan.Find(TextureSlot::Roughness) && plan.warnings.size() == 1 && plan.warnings[0].find("glossiness") != std::string::npos);
+    CHECK(plan.Find(TextureSlot::Roughness) && plan.smoothness && plan.roughnessFactorToOne && plan.warnings.empty());     // 1 - roughness: the material says so
+    CHECK(!PlanMaps(Files({ { SourceMap::Shininess, "ship_rough.png" } }), false, false).smoothness);
 
     plan = PlanMaps(Files({ { SourceMap::Shininess, "ship_s.png" } }), false, false);        // cannot tell: not used, and said so
     CHECK(!plan.Find(TextureSlot::Roughness) && plan.warnings.size() == 1 && plan.warnings[0].find("ship_s.png") != std::string::npos);
@@ -862,6 +864,141 @@ static void TestPlanOcclusionFallbacksAndSpecular()
     const auto extras = PlanMaps(Files({ { SourceMap::Height, "h.png" }, { SourceMap::Opacity, "o.png" } }), false, false);
     CHECK(extras.Find(TextureSlot::Height) && extras.Find(TextureSlot::Opacity));
     CHECK(PlanMaps({}, false, false).maps.empty());
+}
+
+static void TestPlanPackedByName()
+{
+    const auto at = [](const MapPlan& p, TextureSlot slot) { return p.Find(slot) ? p.Find(slot)->channel : -1; };
+    // an FBX that names one packed image for its metalness only: it is all three
+    auto plan = PlanMaps(Files({ { SourceMap::Metalness, "hull_ORM.png" } }), false, true);
+    CHECK(at(plan, TextureSlot::AmbientOcclusion) == 0 && at(plan, TextureSlot::Roughness) == 1 && at(plan, TextureSlot::Metallic) == 2);
+    CHECK(plan.metallicFactorToOne && plan.roughnessFactorToOne && !plan.smoothness);
+    plan = PlanMaps(Files({ { SourceMap::DiffuseRoughness, "hull_RMA.png" }, { SourceMap::Metalness, "hull_RMA.png" }, { SourceMap::AmbientOcclusion, "hull_ao.png" } }), false, false);
+    CHECK(at(plan, TextureSlot::Roughness) == 0 && at(plan, TextureSlot::Metallic) == 1 && at(plan, TextureSlot::AmbientOcclusion) == 0);
+    CHECK(plan.Find(TextureSlot::AmbientOcclusion)->file == "hull_ao.png");                 // the one of its own stays
+    plan = PlanMaps(Files({ { SourceMap::Metalness, "hull_MaskMap.png" } }), false, false);
+    CHECK(at(plan, TextureSlot::Metallic) == 0 && at(plan, TextureSlot::AmbientOcclusion) == 1 && at(plan, TextureSlot::Roughness) == 3 && plan.smoothness);
+    plan = PlanMaps(Files({ { SourceMap::Specular, "hull_mra.png" } }), false, false);
+    CHECK(plan.packing && plan.packing->roughness == 1 && plan.packing->metallic == 0 && plan.packing->occlusion == 2);
+    // glTF says itself which channel has what: whatever the name
+    plan = PlanMaps(Files({ { SourceMap::Metalness, "hull_RMA.png" }, { SourceMap::DiffuseRoughness, "hull_RMA.png" } }), true, true, true);
+    CHECK(at(plan, TextureSlot::Roughness) == 1 && at(plan, TextureSlot::Metallic) == 2 && !plan.Find(TextureSlot::AmbientOcclusion) && !plan.metallicFactorToOne);
+}
+
+static void TestTextureNames()
+{
+    const auto layout = [](const char* file) { const PackedLayout* l = PackedLayouts::FromName(file); return l ? static_cast<int>(l - PackedLayouts::All().data()) : -1; };
+    CHECK(layout("a_orm.png") == 0 && layout("ship_pinnace_arm_4k.jpg") == 0 && layout("RockORM.tga") == 0 && layout("T_Rock_OcclusionRoughnessMetallic.png") == 0);
+    CHECK(layout("a_RMA.png") == 1 && layout("a_mra.png") == 2 && layout("Mat_metallicRoughness.png") == 3 && layout("x_metallic_roughness.png") == 3);
+    CHECK(layout("x_MaskMap.png") == 4 && layout("x_MetallicSmoothness.png") == 5);
+    // a word after it says what it is; one before it is what the thing is made of
+    for (const char* single : { "robot_arm_diffuse.png", "robot_arm_normal.png", "robot_arm_roughness_2k.png", "arm_emissive.png", "rusty_metal_rough.png", "Gun_Metal_Roughness.png", "gun_metal_gloss.png" }) CHECK(layout(single) == -1);
+    CHECK(layout("rusty_metal_arm_2k.jpg") == 0 && layout("smooth_concrete_orm.png") == 0 && layout("Rusty_MetalORM.png") == 0 && layout("gun_metallic_gloss.png") == 5);
+    CHECK(layout("robot_arm_roughness.png") == -1 && layout("farm.png") == -1 && layout("storm.png") == -1 && layout("FORM.png") == -1 && layout("wall.png") == -1 && layout("") == -1);
+    CHECK(PackedLayouts::Find(0, 1, 2, false) == &PackedLayouts::All()[0] && !PackedLayouts::Find(0, 1, 2, true));
+
+    const auto is = [](const char* file, TextureSlot slot, const char* subject) { const auto m = TextureNames::Of(file); return m.slot == slot && m.subject == subject; };
+    CHECK(is("x/Rock_02_diffuse.jpg", TextureSlot::Diffuse, "rock_02") && is("rock_02_nor_gl_2k.jpg", TextureSlot::Normal, "rock_02") && is("wall_base_color.png", TextureSlot::Diffuse, "wall"));
+    CHECK(is("metal_door_normal.png", TextureSlot::Normal, "metal_door") && is("RockORM.png", TextureSlot::Specular, "rock") && is("lamp_glow.png", TextureSlot::Emissive, "lamp"));
+    CHECK(is("robot_arm_diffuse.png", TextureSlot::Diffuse, "robot_arm") && is("Gun_Metal_Roughness.png", TextureSlot::Roughness, "gun_metal") && is("plate_metal_02.png", TextureSlot::Metallic, "plate"));
+    CHECK(is("smooth_concrete.png", TextureSlot::Count, "smooth_concrete") && is("metal_plate.png", TextureSlot::Count, "metal_plate"));
+    CHECK(layout("Hull_Occlusion_Roughness_Metallic.png") == 0 && layout("hull_roughness_metallic_ao.png") == 1 && layout("hull_metallic_roughness_ao.png") == 2);
+    CHECK(layout("Avocado_roughnessMetallic.png") == 3 && layout("Hull_OcclusionRoughMetal.png") == 0 && layout("metallic_rough_concrete.png") == -1);
+    CHECK(is("Hull_AlbedoTransparency.png", TextureSlot::Diffuse, "hull") && is("hull_ambient_occlusion.png", TextureSlot::AmbientOcclusion, "hull"));
+    const auto arm = TextureNames::Sort({ "robot_arm.png", "robot_arm_normal.png", "robot_arm_roughness.png" });
+    CHECK(arm.size() == 3 && arm[0] == std::pair(TextureSlot::Diffuse, std::string("robot_arm.png")) && TextureNames::Sort({ "rock_arm_2k.jpg" })[0].first == TextureSlot::Specular);
+    CHECK(TextureNames::SameSubject(TextureNames::Of("robot_arm.png"), TextureNames::Of("robot_arm_normal.png")) && TextureNames::SameSubject(TextureNames::Of("rock_arm.png"), TextureNames::Of("rock_diff.png")));
+    const auto odd = TextureNames::Sort({ "rusty_metal_spec.jpg", "rusty_metal.jpg", "rusty_metal_normal.jpg" }, "rusty_metal_spec.jpg");
+    CHECK(odd.size() == 2 && odd[0] == std::pair(TextureSlot::Diffuse, std::string("rusty_metal.jpg")));
+    for (const char* part : { "T_Arm_M.png", "T_Arm_R.png", "robot_arm_shininess.png" }) CHECK(layout(part) == -1);
+    CHECK(NameHintsGloss("rough_concrete_gloss_2k.png") && !NameHintsRoughness("rough_concrete_gloss_2k.png") && NameHintsRoughness("smooth_concrete_roughness.png") && !NameHintsGloss("smooth_concrete_roughness.png"));
+    CHECK(is("Wood041_1K-JPG_NormalGL.jpg", TextureSlot::Normal, "wood041_1k_jpg") && NameHintsDirectX("Wood041_1K-JPG_NormalDX.jpg") && NameHintsNormal("Wood041_1K-JPG_NormalDX.jpg"));
+    const auto metal = TextureNames::Sort({ "rusty_metal.jpg", "rusty_metal_normal.jpg", "rusty_metal_roughness.jpg" });
+    CHECK(metal.size() == 3 && metal[0] == std::pair(TextureSlot::Diffuse, std::string("rusty_metal.jpg")));
+    CHECK(TextureNames::Sort({ "metal_01.jpg" })[0].first == TextureSlot::Diffuse && TextureNames::Sort({ "a_diff.png", "a_metal.png" })[1].first == TextureSlot::Metallic);
+    CHECK(TextureNames::SameSubject(TextureNames::Of("oak_normal.png"), TextureNames::Of("oak.png")) && !TextureNames::SameSubject(TextureNames::Of("oak.png"), TextureNames::Of("oak2.png")));
+    CHECK(!NameHintsGloss("smooth_concrete.png") && NameHintsGloss("concrete_smooth_2k.png"));
+    CHECK(is("oak.png", TextureSlot::Count, "oak") && is("", TextureSlot::Count, ""));
+
+    const auto sorted = TextureNames::Sort({ "a_nor_dx.png", "a_nor_gl.png", "a_arm.png", "a.png", "notes.png" }, "a.png");
+    CHECK(sorted.size() == 3 && sorted[0] == std::pair(TextureSlot::Diffuse, std::string("a.png")) && sorted[1].second == "a_nor_gl.png" && sorted[2].first == TextureSlot::Specular);
+    const auto both = TextureNames::Sort({ "r_diff.png", "r_arm.png", "r_rough.png", "r_metal.png", "r_ao.png" }, "");
+    CHECK(both.size() == 2 && both[1] == std::pair(TextureSlot::Specular, std::string("r_arm.png")));      // the packed one has them all
+    CHECK(TextureNames::Sort({ "r_metallicRoughness.png", "r_ao.png" }, "").size() == 2);
+    CHECK(TextureNames::Sort({ "a_diff.png", "b.png" }, "b.png").size() == 1);              // there is a colour already
+}
+
+// A packed image and single ones in one material: each is read in its own way, and what was not chosen does not change.
+static void TestPackedAndSingle()
+{
+    const auto tex = Tex(), other = Tex();
+    Material m("m", ShadingModel::Lit);
+    MaterialSetup::UseTexture(m, TextureSlot::Specular, tex, "hull_MaskMap.png");
+    CHECK(m.IsSmoothness(TextureSlot::Specular) && !m.IsSmoothness(TextureSlot::Roughness) && !m.GetTexture(TextureSlot::Metallic));
+    MaterialSetup::UseTexture(m, TextureSlot::Metallic, other, "hull_metal.png");
+    CHECK(m.GetTexture(TextureSlot::Metallic) == other && m.GetDataChannel(TextureSlot::Metallic) == 0);
+    CHECK(m.GetTexture(TextureSlot::Roughness) == tex && m.GetDataChannel(TextureSlot::Roughness) == 3 && m.IsSmoothness(TextureSlot::Roughness));
+    CHECK(m.GetTexture(TextureSlot::AmbientOcclusion) == tex && m.GetDataChannel(TextureSlot::AmbientOcclusion) == 1);
+    MaterialSetup::UseTexture(m, TextureSlot::Roughness, other, "hull_rough.png");
+    CHECK(m.GetDataChannel(TextureSlot::Roughness) == 0 && !m.IsSmoothness(TextureSlot::Roughness) && m.IsSmoothness(TextureSlot::Specular));
+
+    MaterialSetup::UseTexture(m, TextureSlot::Metallic, nullptr, "");                      // taken away: the packed one speaks again
+    CHECK(m.GetTexture(TextureSlot::Metallic) == tex && m.GetTexture(TextureSlot::Roughness) == other);
+    MaterialSetup::UseTexture(m, TextureSlot::Roughness, nullptr, "");
+    CHECK(!m.GetTexture(TextureSlot::Metallic) && !m.GetTexture(TextureSlot::Roughness) && !m.GetTexture(TextureSlot::AmbientOcclusion) && m.GetTexture(TextureSlot::Specular) == tex);
+
+    Material g("g", ShadingModel::Lit);                                                    // a gloss map stays one, whatever is packed
+    MaterialSetup::UseTexture(g, TextureSlot::Roughness, other, "hull_gloss.png");
+    MaterialSetup::UseTexture(g, TextureSlot::Specular, tex, "hull_orm.png");
+    CHECK(g.IsSmoothness(TextureSlot::Roughness) && !g.IsSmoothness(TextureSlot::Specular) && !g.GetTexture(TextureSlot::Metallic));
+    MaterialSetup::UseTexture(g, TextureSlot::Roughness, tex, "smooth_concrete_roughness.png");
+    CHECK(!g.IsSmoothness(TextureSlot::Roughness));
+    g.SetSmoothness(TextureSlot::Normal, true);
+    CHECK(g.GetProperties().packedChannels.w == 0.0f && !g.IsSmoothness(TextureSlot::Normal));
+}
+
+// What a person does in the panel is seen afterwards.
+static void TestMaterialSetup()
+{
+    Material m("m", ShadingModel::Lit);
+    m.SetDiffuseColor({ 0.2f, 0.4f, 0.6f, 0.5f });
+    CHECK(!MaterialSetup::Glows(m));
+    MaterialSetup::UseShading(m, ShadingModel::Emissive);
+    const DirectX::XMFLOAT4 glow = m.GetProperties().emissiveColor;
+    CHECK(m.GetShadingModel() == ShadingModel::Emissive && MaterialSetup::Glows(m) && glow.x == 0.2f && glow.z == 0.6f && m.GetProperties().emissiveIntensity > 1.0f);
+    m.SetEmissiveColor({ 1, 0, 0, 1 }); m.SetEmissiveIntensity(7.0f);
+    MaterialSetup::UseShading(m, ShadingModel::Unlit);
+    MaterialSetup::UseShading(m, ShadingModel::Emissive);
+    CHECK(m.GetProperties().emissiveColor.x == 1.0f && m.GetProperties().emissiveIntensity == 7.0f);       // it glowed: left alone
+    MaterialSetup::SetGlow(m, false);
+    CHECK(!MaterialSetup::Glows(m));
+    MaterialSetup::UseShading(m, ShadingModel::Water);
+    CHECK(m.GetShadingModel() == ShadingModel::Emissive);                                  // the others read the values in their own way
+    Material water("w", ShadingModel::Water);
+    MaterialSetup::UseShading(water, ShadingModel::Lit);
+    CHECK(water.GetShadingModel() == ShadingModel::Water);
+
+    Material p("p", ShadingModel::Lit);
+    p.SetMetallic(0.0f); p.SetRoughness(0.3f);
+    MaterialSetup::UseTexture(p, TextureSlot::Specular, Tex(), "hull_rma.png");
+    CHECK(p.GetMetallic() == 1.0f && p.GetRoughness() == 1.0f && MaterialSetup::LayoutOf(p) == &PackedLayouts::All()[1]);
+    p.SetRoughness(0.5f);
+    MaterialSetup::UseTexture(p, TextureSlot::Specular, Tex(), "other.png");                // another one: what was set stays
+    CHECK(p.GetRoughness() == 0.5f && MaterialSetup::LayoutOf(p) == &PackedLayouts::All()[1]);
+    p.SetPackedChannels(0, 0, 9);
+    CHECK(!MaterialSetup::LayoutOf(p) && p.GetProperties().packedChannels.z == 4.0f);
+    MaterialSetup::UseTexture(p, TextureSlot::Roughness, Tex(), "hull_gloss.png");
+    CHECK(p.IsSmoothness(TextureSlot::Roughness) && !p.IsSmoothness(TextureSlot::Specular));
+    MaterialSetup::UseTexture(p, TextureSlot::Roughness, Tex(), "hull_rough.png");
+    CHECK(!p.IsSmoothness(TextureSlot::Roughness));
+    MaterialSetup::UseTexture(p, TextureSlot::Metallic, Tex(), "hull_orm.png");
+    CHECK(p.GetDataChannel(TextureSlot::Metallic) == 2);
+    MaterialSetup::UseTexture(p, TextureSlot::Normal, Tex(), "hull_nor_dx.png");
+    CHECK(p.GetNormalFlipY());
+    MaterialSetup::UseTexture(p, TextureSlot::Emissive, Tex(), "hull_glow.png");
+    CHECK(MaterialSetup::Glows(p) && p.GetProperties().emissiveColor.x == 1.0f);
+    MaterialSetup::UseTexture(p, TextureSlot::Emissive, nullptr, "");
+    CHECK(!p.GetTexture(TextureSlot::Emissive));
 }
 
 static void TestNameHints()
@@ -1250,6 +1387,10 @@ int main()
         { "maps: glTF packed metallic-roughness (G, B) + occlusion",  TestPlanGltfPackedMetallicRoughness },
         { "maps: FBX shininess is roughness by its name",            TestPlanFbxShininessIsRoughnessByName },
         { "maps: occlusion fallbacks, specular, normals, extras",     TestPlanOcclusionFallbacksAndSpecular },
+        { "maps: one image for several, by its name",                TestPlanPackedByName },
+        { "names: layouts, slots, sorting a set of pictures",         TestTextureNames },
+        { "setup: a packed image next to single ones",               TestPackedAndSingle },
+        { "setup: glow, shading, images are seen at once",            TestMaterialSetup },
         { "maps: name hints look at the file name only",              TestNameHints },
         { "material: data channels reach the constant buffer",        TestDataChannelsOfAMaterial },
         { "maps: DirectX style normal maps are recognised",           TestDirectXNormalMapsAreRecognised },

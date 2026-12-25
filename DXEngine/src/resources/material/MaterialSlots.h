@@ -32,7 +32,7 @@ namespace DXEngine
         // ---- surface ----
         Diffuse = 0,            // base colour / albedo
         Normal = 1,             // tangent-space normal
-        Specular = 2,           // packed data: R = ambient occlusion, G = roughness, B = metallic (used when no dedicated maps)
+        Specular = 2,           // packed data: ambient occlusion, roughness and metallic in one image, usually R, G, B (PackedLayout); used when no dedicated maps
         Emissive = 3,
 
         // ---- PBR parameters ----

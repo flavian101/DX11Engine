@@ -6,6 +6,7 @@
 #include "assets/AssetCatalog.h"
 #include "assets/AssetNames.h"
 #include "scene/prefab/Prefab.h"
+#include "scene/material/MaterialLibrary.h"
 #include "scene/prefab/PrefabLibrary.h"
 #include "scene/scatter/ScatterFromFoliage.h"
 #include "serialization/Json.h"
@@ -82,9 +83,11 @@ namespace DXEngine
                 Value o = Value::MakeObject();
                 o.Set("ref", parentName);
                 if (m.GetName() != base.GetName()) o.Set("name", m.GetName());
+                if (m.GetShadingModel() != base.GetShadingModel()) o.Set("shading", ShadingModels::Name(m.GetShadingModel()));
 
                 for (const MaterialFieldInfo& field : MaterialFields::All())
                 {
+                    if (std::strcmp(field.name, "dataChannels") == 0 || std::strcmp(field.name, "packedChannels") == 0) continue;      // (below)
                     if (!MaterialFields::Differs(field, base.GetProperties(), m.GetProperties())) continue;
                     float values[4] = {};
                     MaterialFields::Read(field, m.GetProperties(), values);
@@ -115,6 +118,29 @@ namespace DXEngine
                     else
                         textures.Set(info.name, name);
                 }
+                // How an image is read belongs to it: said with every image of its own (a file without it is older, see MaterialFromJson), and
+                // where it differs. The rest (null) follows, as the image does.
+                const auto channels = [&](const char* key, const DirectX::XMFLOAT4& mine, const DirectX::XMFLOAT4& theirs, std::initializer_list<const char*> images)
+                {
+                    Value list = Value::MakeArray();
+                    bool any = false;
+                    size_t i = 0;
+                    for (const char* image : images)
+                    {
+                        const float a = (&mine.x)[i], b = (&theirs.x)[i];
+                        const bool said = image && (textures[image].IsString() || a != b);
+                        list.Push(said ? Value(a) : Value());
+                        any = any || said;
+                        ++i;
+                    }
+                    if (any) o.Set(key, std::move(list));
+                };
+                channels("dataChannels", m.GetProperties().dataChannels, base.GetProperties().dataChannels, { "Roughness", "Metallic", "AmbientOcclusion", "Normal" });
+                channels("packedChannels", m.GetProperties().packedChannels, base.GetProperties().packedChannels, { "Specular", "Specular", "Specular", nullptr });
+                Value smoothness = Value::MakeObject();
+                for (const auto& [slot, image] : { std::pair{ TextureSlot::Roughness, "Roughness" }, std::pair{ TextureSlot::Specular, "Specular" } })
+                    if (textures[image].IsString() || m.IsSmoothness(slot) != base.IsSmoothness(slot)) smoothness.Set(image, m.IsSmoothness(slot));
+                if (smoothness.Size() > 0) o.Set("smoothness", std::move(smoothness));
                 if (textures.Size() > 0) o.Set("textures", textures);
                 return o;
             }
@@ -124,7 +150,7 @@ namespace DXEngine
                 if (!m.GetStandsFor().empty()) return Json::Parse(m.GetStandsFor()).value["material"];      // its model is not there: as it was
                 if (m.IsOverride())
                 {
-                    const std::string parentName = ctx.bridge.NameMaterial(*m.GetParent());
+                    const std::string parentName = ctx.NameMaterial(*m.GetParent());
                     if (!parentName.empty()) return OverrideToJson(m, parentName, ctx, owner);
                     // the material it overrides has no name a file can use: nothing to refer to, so the values are written in full
                 }
@@ -140,7 +166,7 @@ namespace DXEngine
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
                 const MaterialProperties usually;                          // the surface's layers: only what somebody set
                 for (const char* key : { "specularLevel", "clearCoat", "clearCoatRoughness", "lightThrough", "throughColor",
-                                         "transmission", "refraction", "thickness", "absorbDistance", "absorbColor" })
+                                         "transmission", "refraction", "thickness", "absorbDistance", "absorbColor", "packedChannels" })
                     for (const MaterialFieldInfo& field : MaterialFields::All())
                     {
                         if (std::strcmp(field.name, key) != 0 || !MaterialFields::Differs(field, usually, p)) continue;
@@ -278,13 +304,14 @@ namespace DXEngine
                 const std::string owner = "'" + name + "' (#" + std::to_string(index) + ")";
 
                 ShadingModel model = ShadingModel::Lit;
-                if (!parent && j.Has("shading") && !ShadingModels::Parse(j["shading"].AsString(), model))      // an override keeps the shading model of its parent
+                if (parent) model = parent->GetShadingModel();
+                if (j.Has("shading") && !ShadingModels::Parse(j["shading"].AsString(), model))
                 {
-                    ctx.warnings.push_back("material " + owner + ": unknown shading model '" + j["shading"].AsString() + "', used Lit");
-                    model = ShadingModel::Lit;
+                    ctx.warnings.push_back("material " + owner + ": unknown shading model '" + j["shading"].AsString() + "', used " + (parent ? "its model's" : "Lit"));
+                    model = parent ? parent->GetShadingModel() : ShadingModel::Lit;
                 }
                 std::shared_ptr<Material> m = parent ? MaterialFactory::CreateOverride(parent) : std::make_shared<Material>(name, model);
-                if (parent) m->SetName(name);
+                if (parent) { m->SetName(name); m->SetShadingModel(model); }
                 const MaterialProperties defaults = m->GetProperties();      // an override's defaults are its parent's values
                 const auto want = [&](const char* key) { return !parent || j.Has(key); };   // an override applies only what the file says
                 MaterialProperties p = defaults;
@@ -304,11 +331,19 @@ namespace DXEngine
                 num("normalScale", p.normalScale); num("heightScale", p.heightScale); num("occlusionStrength", p.occlusionStrength); num("emissiveIntensity", p.emissiveIntensity);
                 vec("textureScale", &p.textureScale.x, 2); vec("textureOffset", &p.textureOffset.x, 2);
                 vec("detailScale", &p.detailScale.x, 2); vec("detailOffset", &p.detailOffset.x, 2);
-                vec("dataChannels", &p.dataChannels.x, 4);
+                const auto parts = [&](const char* key, float* dst)                    // null: that one follows
+                {
+                    const Value& list = j[key];
+                    if (!parent || !list.IsArray() || list.Size() != 4) { vec(key, dst, 4); return; }
+                    for (size_t i = 0; i < 4; ++i)
+                        if (!list.At(i).IsNull() && !ReadFloat(list.At(i), dst[i])) ctx.warnings.push_back("material " + owner + ": '" + key + "' is not 4 numbers, kept the default");
+                };
+                parts("dataChannels", &p.dataChannels.x);
                 num("specularLevel", p.specularLevel); num("clearCoat", p.clearCoat); num("clearCoatRoughness", p.clearCoatRoughness);
                 num("lightThrough", p.lightThrough); vec("throughColor", &p.throughColor.x, 4);
                 num("transmission", p.transmission); num("refraction", p.refraction); num("thickness", p.thickness);
                 num("absorbDistance", p.absorbDistance); vec("absorbColor", &p.absorbColor.x, 4);
+                parts("packedChannels", &p.packedChannels.x);
                 vec("terrainTileA", &p.terrainTileA.x, 4); vec("terrainTileB", &p.terrainTileB.x, 4);
                 for (uint32_t i = 0; i < kTerrainLayers; ++i)
                 {
@@ -336,6 +371,20 @@ namespace DXEngine
                 if (want("transmission")) m->SetTransmission(p.transmission);
                 if (want("refraction") || want("thickness")) m->SetRefraction(p.refraction, p.thickness);
                 if (want("absorbDistance") || want("absorbColor")) m->SetAbsorption(p.absorbDistance, { p.absorbColor.x, p.absorbColor.y, p.absorbColor.z });
+                if (want("packedChannels"))
+                {
+                    m->SetPackedChannels(static_cast<int>(p.packedChannels.x), static_cast<int>(p.packedChannels.y), static_cast<int>(p.packedChannels.z));
+                    const int smooth = static_cast<int>(p.packedChannels.w);       // (1: the roughness map, 2: the packed one)
+                    m->SetSmoothness(TextureSlot::Roughness, (smooth & 1) != 0);
+                    m->SetSmoothness(TextureSlot::Specular, (smooth & 2) != 0);
+                }
+                // an image of its own, from before these were written: as it was read then, whatever the model's own image is
+                const Value& smoothness = j["smoothness"];
+                const bool all = j["packedChannels"].At(3).IsNumber();
+                if (parent && j["textures"]["Specular"].IsString() && !j.Has("packedChannels")) m->SetPackedChannels(0, 1, 2);
+                for (const auto& [slot, image] : { std::pair{ TextureSlot::Roughness, "Roughness" }, std::pair{ TextureSlot::Specular, "Specular" } })
+                    if (smoothness[image].IsBool()) m->SetSmoothness(slot, smoothness[image].AsBool());
+                    else if (parent && !all && j["textures"][image].IsString()) m->SetSmoothness(slot, false);
                 if (want("textureScale"))  m->SetTextureScale(p.textureScale);
                 if (want("textureOffset")) m->SetTextureOffset(p.textureOffset);
                 if (want("detailScale"))   m->SetDetailTextureScale(p.detailScale);
@@ -354,6 +403,8 @@ namespace DXEngine
                     m->SetDataChannel(TextureSlot::AmbientOcclusion, static_cast<int>(p.dataChannels.z));
                     m->SetNormalFlipY(p.dataChannels.w > 0.5f);
                 }
+                else if (j["textures"]["Roughness"].IsString() && m->GetDataChannel(TextureSlot::Roughness) == 3)      // (older as well: alpha was no model's then)
+                    m->SetDataChannel(TextureSlot::Roughness, 0);
 
                 RenderState state = m->GetRenderState();
                 ReadRenderState(j["state"], state, ctx, owner);
@@ -827,6 +878,8 @@ namespace DXEngine
                 for (const std::string& file : all)
                     if (const std::string version = bridge.Prefabs().Version(file); !version.empty()) texts.Set(file, version);
                 if (texts.Size() > 0) doc.Set("prefabs", std::move(texts));
+                // ... and the values of the material files: undoing a change to one takes it back
+                if (Value files = MaterialLibrary::ToSnapshot(ctx); files.Size() > 0) doc.Set("materialFiles", std::move(files));
             }
             result.text = doc.Dump(2);
             return result;
@@ -885,6 +938,7 @@ namespace DXEngine
                 CollectModels(root["entities"], {}, models);
                 bridge.Expect(models);
             }
+            if (options.snapshot) bridge.Materials().FromSnapshot(root["materialFiles"], ctx);
             MaterialTableFromJson(root["materials"], ctx);
 
             Scene fresh;                                   // built on the side: a failure half way leaves the caller's scene alone

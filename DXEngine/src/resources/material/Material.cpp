@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "Material.h"
+#include "MaterialFields.h"
 #include <algorithm>
 #include <cmath>
 
@@ -25,6 +26,44 @@ namespace DXEngine {
 		m_MissingTextures = source.m_MissingTextures;
 		m_State      = source.m_State;
 		m_Dirty      = true;            // our own constant buffer has not seen these values
+	}
+
+	void Material::Follow(const Material& before, const Material& now)
+	{
+		const auto own = [&](TextureSlot slot) { return GetTexture(slot) != before.GetTexture(slot) || GetMissingTexture(slot) != before.GetMissingTexture(slot); };
+		const auto part = [&](TextureSlot slot, const auto& mine, const auto& was, const auto& is)
+		{
+			if (own(slot)) return mine;
+			const bool another = now.GetTexture(slot) != before.GetTexture(slot) || now.GetMissingTexture(slot) != before.GetMissingTexture(slot);
+			return another || mine == was ? is : mine;
+		};
+		const DirectX::XMFLOAT4 c = m_Properties.dataChannels, &cWas = before.m_Properties.dataChannels, &cIs = now.m_Properties.dataChannels;
+		const DirectX::XMFLOAT4 p = m_Properties.packedChannels, &pWas = before.m_Properties.packedChannels, &pIs = now.m_Properties.packedChannels;
+		m_Properties.dataChannels = { part(TextureSlot::Roughness, c.x, cWas.x, cIs.x), part(TextureSlot::Metallic, c.y, cWas.y, cIs.y),
+		                              part(TextureSlot::AmbientOcclusion, c.z, cWas.z, cIs.z), part(TextureSlot::Normal, c.w, cWas.w, cIs.w) };
+		const bool smooth[] = { IsSmoothness(TextureSlot::Roughness), IsSmoothness(TextureSlot::Specular) };
+		m_Properties.packedChannels = { part(TextureSlot::Specular, p.x, pWas.x, pIs.x), part(TextureSlot::Specular, p.y, pWas.y, pIs.y), part(TextureSlot::Specular, p.z, pWas.z, pIs.z), 0.0f };
+		SetSmoothness(TextureSlot::Roughness, part(TextureSlot::Roughness, smooth[0], before.IsSmoothness(TextureSlot::Roughness), now.IsSmoothness(TextureSlot::Roughness)));
+		SetSmoothness(TextureSlot::Specular, part(TextureSlot::Specular, smooth[1], before.IsSmoothness(TextureSlot::Specular), now.IsSmoothness(TextureSlot::Specular)));
+		for (const MaterialFieldInfo& field : MaterialFields::All())
+		{
+			if (field.offset == offsetof(MaterialProperties, dataChannels) || field.offset == offsetof(MaterialProperties, packedChannels)) continue;      // (above)
+			if (MaterialFields::Differs(field, m_Properties, before.m_Properties)) continue;
+			float values[4] = {};
+			MaterialFields::Read(field, now.m_Properties, values);
+			MaterialFields::Write(field, m_Properties, values);
+		}
+		for (size_t i = 0; i < m_Textures.size(); ++i)
+		{
+			const TextureSlot slot = static_cast<TextureSlot>(i);
+			if (m_Textures[i] != before.m_Textures[i] || GetMissingTexture(slot) != before.GetMissingTexture(slot)) continue;
+			SetTexture(slot, now.m_Textures[i]);
+			SetMissingTexture(slot, now.GetMissingTexture(slot));
+		}
+		if (m_State == before.m_State) m_State = now.m_State;
+		if (m_Model == before.m_Model) m_Model = now.m_Model;
+		if (m_Name == before.m_Name)   m_Name = now.m_Name;
+		m_Dirty = true;
 	}
 
 	bool Material::HasSolidPart() const
@@ -160,6 +199,28 @@ namespace DXEngine {
 		case TextureSlot::AmbientOcclusion: return static_cast<int>(m_Properties.dataChannels.z);
 		default: return 0;
 		}
+	}
+
+	void Material::SetPackedChannels(int occlusion, int roughness, int metallic)
+	{
+		const auto channel = [](int c) { return static_cast<float>(std::clamp(c, 0, 4)); };
+		m_Properties.packedChannels = { channel(occlusion), channel(roughness), channel(metallic), m_Properties.packedChannels.w };
+		m_Dirty = true;
+	}
+
+	void Material::SetSmoothness(TextureSlot slot, bool smoothness)
+	{
+		if (slot != TextureSlot::Roughness && slot != TextureSlot::Specular) return;
+		const bool own = slot == TextureSlot::Roughness ? smoothness : IsSmoothness(TextureSlot::Roughness);
+		const bool packed = slot == TextureSlot::Specular ? smoothness : IsSmoothness(TextureSlot::Specular);
+		m_Properties.packedChannels.w = (own ? 1.0f : 0.0f) + (packed ? 2.0f : 0.0f);
+		m_Dirty = true;
+	}
+
+	bool Material::IsSmoothness(TextureSlot slot) const
+	{
+		const float w = m_Properties.packedChannels.w;
+		return slot == TextureSlot::Specular ? w > 1.5f : slot == TextureSlot::Roughness && (w > 2.5f || (w > 0.5f && w < 1.5f));
 	}
 
 	void Material::SetNormalFlipY(bool flip)
@@ -379,7 +440,7 @@ namespace DXEngine {
 		if (!source) return nullptr;
 		auto result = std::make_shared<Material>(source->GetName(), source->GetShadingModel());
 		result->CopyValuesFrom(*source);
-		result->m_Parent = source->m_Parent ? source->m_Parent : source;      // never a chain: an override of an override has the original as parent
+		result->m_Parent = source->m_Parent && source->m_File.empty() ? source->m_Parent : source;      // (an override of an override has the original as parent)
 		return result;
 	}
 }

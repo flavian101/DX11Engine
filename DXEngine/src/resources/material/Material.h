@@ -16,9 +16,11 @@ namespace DXEngine {
 		Material(const std::string& name = "DefaultMaterial", ShadingModel model = ShadingModel::Lit);
 		~Material();
 
-		// WHAT the pixels compute. Fixed for the life of the material: no setter changes it behind your back (Material used to
-		// turn itself from Lit into PBR when you set a metallic or roughness value).
+		// WHAT the pixels compute. Only SetShadingModel changes it: no other setter does behind your back (Material used to turn itself from
+		// Lit into PBR when you set a metallic or roughness value). Sky, Terrain and Water read the values in their own way: change
+		// between the others only (MaterialSetup::UseShading).
 		ShadingModel GetShadingModel() const { return m_Model; }
+		void SetShadingModel(ShadingModel model) { m_Model = model; }
 
 		const std::string& GetName()const { return m_Name; }
 		void SetName(const std::string& name) { m_Name = name; }
@@ -97,6 +99,12 @@ namespace DXEngine {
 		void SetDataChannel(TextureSlot slot, int channel);
 		int  GetDataChannel(TextureSlot slot) const;
 
+		// The packed data map (TextureSlot::Specular): the channel of each (0 R .. 3 A, PackedLayout::kNone = 4: the image does not have it).
+		void SetPackedChannels(int occlusion, int roughness, int metallic);
+		// The image of that slot holds smoothness, 1 - roughness: Roughness, or Specular (the packed one). Any other slot is ignored.
+		void SetSmoothness(TextureSlot slot, bool smoothness);
+		bool IsSmoothness(TextureSlot slot) const;
+
 		// A DirectX-style normal map (green channel pointing DOWN) is flipped to the engine's OpenGL style when it is sampled.
 		void SetNormalFlipY(bool flip);
 		bool GetNormalFlipY() const { return m_Properties.dataChannels.w > 0.5f; }
@@ -140,6 +148,9 @@ namespace DXEngine {
 		// scene file then saves "that model material + what differs" (SceneSerializer), so an edit survives a reload and
 		// whatever was not edited keeps following the model.
 		// Create one with MaterialFactory::CreateOverride. A material that is no override has no parent.
+		//
+		// A material FILE (MaterialLibrary) is shared in the same way, and may be changed: its overrides then follow in what they did not
+		// change themselves (Follow).
 		const std::shared_ptr<Material>& GetParent() const { return m_Parent; }
 		bool IsOverride() const { return m_Parent != nullptr; }
 
@@ -157,9 +168,20 @@ namespace DXEngine {
 		bool ModelLacksIt() const { return m_ModelLacksIt; }
 		const std::string& GetStandsFor() const { return m_StandsFor; }
 
-		// Takes over name, values, textures and render state of 'source'. NOT its shading model (fixed for the life of a
-		// material: it chooses the shader), its identity or its parent. The constant buffer is refreshed at the next draw.
+		// Takes over name, values, textures and render state of 'source'. NOT its shading model (it chooses the shader), its identity or
+		// its parent. The constant buffer is refreshed at the next draw.
 		void CopyValuesFrom(const Material& source);
+		// The same with the shading model.
+		void TakeOver(const Material& source) { CopyValuesFrom(source); m_Model = source.m_Model; }
+		// ... and with what it is based on (a file that was read again: it may be based on something else now).
+		void Become(const Material& source) { TakeOver(source); m_Parent = source.m_Parent; }
+		// What this one is based on was 'before' and is 'now': each value, texture and state that is still the one it had becomes the new one.
+		// (How an image is read, its channel and whether it is smoothness, belongs to the image: it stays with one of its own, and comes with one that follows.)
+		void Follow(const Material& before, const Material& now);
+
+		// The file of the project this material is ("assets/materials/brass.dxmat", MaterialLibrary); "" = it is no file's.
+		const std::string& GetFile() const { return m_File; }
+		void SetFile(const std::string& file) { m_File = file; }
 
 	private:
 		std::string m_Name;
@@ -176,6 +198,7 @@ namespace DXEngine {
 		std::shared_ptr<Material> m_Parent;   // the shared material this one overrides (null = not an override), see GetParent()
 		std::map<TextureSlot, std::string> m_MissingTextures;
 		std::string m_StandsFor;
+		std::string m_File;
 		bool m_ModelLacksIt = false;
 		friend class MaterialFactory;
 	};
@@ -202,8 +225,8 @@ namespace DXEngine {
 		static std::shared_ptr<Material> CreateCutoutMaterial(const std::string& name = "Cutout");      // Lit + RenderState::Cutout (leaves, grass, fences)
 
 		// An override of 'source' (see Material::GetParent): a new material with the same shading model, values, textures and render
-		// state. Overriding an override gives a COPY of it that has the same parent (the chain is never longer than one), which is
-		// what duplicating an object needs. Null in, null out.
+		// state. Overriding an override gives a COPY of it that has the same parent, which is what duplicating an object needs (a material
+		// file's material is a parent itself, also when it is based on a model's). Null in, null out.
 		static std::shared_ptr<Material> CreateOverride(const std::shared_ptr<Material>& source);
 
 

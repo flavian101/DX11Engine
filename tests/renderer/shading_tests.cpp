@@ -17,6 +17,8 @@
 #include "renderer/Environment/EnvironmentMap.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/material/Material.h"
+#include "resources/material/MaterialSetup.h"
+#include "resources/texture/ImageLoader.h"
 #include "resources/mesh/Mesh.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
@@ -287,6 +289,54 @@ int main(int argc, char** argv)
                     if (std::fabs(got - 0.5f) > 0.03f) std::printf("  roughness %.2f, metal %.1f, light from %.1f: %.3f, not 0.5\n", rough, metal, slant, got);
                     CHECK(std::fabs(got - 0.5f) <= 0.03f);
                 }
+    }
+
+    // ---------------- one image with occlusion, roughness and metallic, in any order: the same wall as with the numbers
+    {
+        const auto image = [&](uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+        {
+            const std::vector<uint8_t> pixels{ r, g, b, a };
+            return ImageLoader::CreateTexture2DFromRGBA8(*device, pixels.data(), 1, 1, "data", TextureColorSpace::Linear);
+        };
+        const uint8_t ao = 255, rough = 128, metal = 200, smooth = 255 - rough;
+        const auto drawn = [&](const std::shared_ptr<Material>& m) { Stage s(renderer); s.Add(wall, m); light(s, { 0.3f, 0.0f, -0.95f }, 1.0f); return s.Draw().Linear(mid, mid); };
+        const float numbers = drawn(Plain("numbers", 0.5f, metal / 255.0f, rough / 255.0f));
+        const std::shared_ptr<RHI::ITexture> images[] = { image(ao, rough, metal, 255), image(rough, metal, ao, 255), image(metal, rough, ao, 255), image(17, rough, metal, 255),
+                                                          image(metal, ao, 17, smooth), image(metal, 17, 17, smooth) };
+        const std::vector<PackedLayout>& layouts = PackedLayouts::All();
+        CHECK(layouts.size() == std::size(images));
+        for (size_t i = 0; i < layouts.size(); ++i)
+        {
+            auto m = Plain("packed", 0.5f, 1.0f, 1.0f);
+            m->SetTexture(TextureSlot::Specular, images[i]);
+            MaterialSetup::UseLayout(*m, layouts[i]);
+            const float got = drawn(m);
+            if (std::fabs(got - numbers) > 0.01f) std::printf("  %s: %.3f, not %.3f\n", layouts[i].name, got, numbers);
+            CHECK(std::fabs(got - numbers) <= 0.01f);
+        }
+        auto gloss = Plain("gloss", 0.5f, metal / 255.0f, 1.0f);                   // a glossiness map of its own
+        gloss->SetTexture(TextureSlot::Roughness, image(smooth, 0, 0, 255));
+        gloss->SetSmoothness(TextureSlot::Roughness, true);
+        CHECK(std::fabs(drawn(gloss) - numbers) <= 0.01f);
+    }
+
+    // ---------------- a material that is made to glow is bright without a light, in its own colour
+    {
+        const auto dark = [&](const std::shared_ptr<Material>& m) { Stage s(renderer); s.Add(wall, m); return s.Draw(); };
+        const auto green = Plain("green", 0.5f, 0.0f, 0.5f);
+        green->SetDiffuseColor({ 0.0f, 0.25f, 0.0f, 1 });
+        CHECK(dark(green).Linear(mid, mid) < 0.01f);
+        MaterialSetup::SetGlow(*green, true);                                      // lit, and glows as well
+        const Picture lit = dark(green);
+        CHECK(lit.Linear(mid, mid) > 0.6f && lit.Linear(mid, mid, 0) < 0.05f);
+        MaterialSetup::SetGlow(*green, false);
+        MaterialSetup::UseShading(*green, ShadingModel::Emissive);                 // the same material, with the other shader
+        const Picture glows = dark(green);
+        CHECK(glows.Linear(mid, mid) > 0.6f && glows.Linear(mid, mid, 0) < 0.05f);
+        MaterialSetup::UseShading(*green, ShadingModel::Unlit);
+        MaterialSetup::SetGlow(*green, false);
+        const float plain = dark(green).Linear(mid, mid);
+        CHECK(plain > 0.2f && plain < 0.3f);                                       // its colour as it is
     }
 
     // ---------------- an evenly bright sky

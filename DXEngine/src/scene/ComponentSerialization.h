@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -55,7 +56,13 @@ namespace DXEngine
         // Entities written as something else than they are (Prefab.cpp, which puts copies back built from a changed file).
         const EntriesInstead* instead = nullptr;
 
+        // The material files that were named (MaterialLibrary), by their stored names: a snapshot has their values.
+        std::map<std::string, const Material*> fileMaterials;
+
         ComponentSaveContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
+
+        // The name a material has for a file: its own file, or the model's it belongs to. "" = write its values.
+        std::string NameMaterial(const Material& material);
 
         void Warn(std::string text) { warnings.push_back(std::move(text)); }
 
@@ -82,6 +89,8 @@ namespace DXEngine
         std::unordered_map<std::string, std::shared_ptr<const void>> assets;
         // Materials written by value (a prefab's), by their text: every copy of a prefab draws with the same ones.
         std::unordered_map<std::string, std::shared_ptr<Material>> valueMaterials;
+        // Material files whose values the snapshot being loaded has (MaterialLibrary::FromSnapshot): not read from the disk.
+        std::unordered_map<std::string, std::shared_ptr<Material>> fileMaterials;
         // An undo step or the end of a play session is loading (SceneSerializer::LoadOptions::snapshot): an entity's own copy of a linked
         // asset is what it was, and the file is not read for it.
         bool snapshot = false;
@@ -105,10 +114,8 @@ namespace DXEngine
         {
             return Cached(m_Meshes, name, [&](const std::string& n) { return bridge.ResolveMesh(n); });
         }
-        std::shared_ptr<Material> ResolveMaterial(const std::string& name)
-        {
-            return Cached(m_Materials, name, [&](const std::string& n) { return bridge.ResolveMaterial(n); });
-        }
+        // A model's material, or a material file.
+        std::shared_ptr<Material> ResolveMaterial(const std::string& name);
         std::shared_ptr<ModelAsset> ResolveModel(const std::string& name)
         {
             return Cached(m_Models, name, [&](const std::string& n) { return bridge.ResolveModel(n); });

@@ -17,6 +17,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -64,6 +65,7 @@ namespace DXEngine
             case AssetKind::Texture:
             case AssetKind::Skybox:  return "a picture";
             case AssetKind::Prefab:  return "a prefab";
+            case AssetKind::Material: return "a material";
             default:                 return "a file of that kind";
             }
         }
@@ -89,6 +91,7 @@ namespace DXEngine
             case AssetKind::Model:   return PlatformDialogs::OpenModelFile();
             case AssetKind::Skybox:  return PlatformDialogs::OpenEnvironmentFile();
             case AssetKind::Texture: return PlatformDialogs::OpenImageFile();
+            case AssetKind::Material: return PlatformDialogs::OpenMaterialFile();
             default:                 return PlatformDialogs::OpenAnyFile("Find " + Utf8(ToPath(stored).filename()));
             }
         }
@@ -138,6 +141,30 @@ namespace DXEngine
             return files;
         };
 
+        // What a material file names is used by whoever uses the file. (Read from the disk: it is written with every change.)
+        std::map<size_t, std::set<size_t>> inside;
+        const auto withInside = [&](std::set<size_t> files)
+        {
+            const std::set<size_t> named = files;
+            for (const size_t f : named)
+            {
+                if (assets[f].kind != AssetKind::Material || assets[f].missing) continue;
+                const auto known = inside.find(f);
+                if (known == inside.end())
+                {
+                    std::ifstream in(ToPath(Whole(assets[f].stored, root)), std::ios::binary);
+                    std::ostringstream text;
+                    text << in.rdbuf();
+                    std::set<size_t> its = filesOf(Json::Parse(text.str()).value["material"]);
+                    for (const size_t i : its) assets[f].waits = assets[f].waits || (assets[i].missing && assets[i].kind == AssetKind::Model);
+                    files.insert(its.begin(), its.end());
+                    inside.emplace(f, std::move(its));
+                }
+                else files.insert(known->second.begin(), known->second.end());
+            }
+            return files;
+        };
+
         std::vector<std::set<size_t>> materials;
         for (size_t i = 0; i < scene["materials"].Size(); ++i) materials.push_back(filesOf(scene["materials"].At(i)));
         for (size_t i = 0; i < scene["entities"].Size(); ++i)
@@ -148,7 +175,7 @@ namespace DXEngine
             for (const size_t m : used) if (m < materials.size()) files.insert(materials[m].begin(), materials[m].end());
             Uuid id;
             if (!Uuid::Parse(entity["id"].AsString(), id)) continue;
-            for (const size_t f : files) assets[f].users.push_back(id);
+            for (const size_t f : withInside(std::move(files))) assets[f].users.push_back(id);
         }
         for (const size_t f : filesOf(scene["environment"])) assets[f].environment = true;
         return assets;
@@ -219,7 +246,7 @@ namespace DXEngine
     {
         std::unordered_map<std::string, SceneAsset*> byKey;
         for (SceneAsset& a : assets) byKey.emplace(KeyOf(a.stored, ctx.projectRoot), &a);
-        for (const SceneAsset& a : assets) if (a.missing) m_WasAway.insert(KeyOf(a.stored, ctx.projectRoot));
+        for (const SceneAsset& a : assets) if (a.missing || a.waits) m_WasAway.insert(KeyOf(a.stored, ctx.projectRoot));
         std::unordered_map<std::string, std::string> keys;        // (thousands of objects name a few files)
         std::set<const SceneAsset*> wanted;
         for (const UnloadedAssets::Thing& thing : UnloadedAssets::In(*ctx.scene))
@@ -236,7 +263,7 @@ namespace DXEngine
                 if (!first) first = it->second;
                 wanted.insert(it->second);
                 if (i >= thing.needs) continue;
-                away = away || it->second->missing;
+                away = away || it->second->missing || it->second->waits;
                 wasAway = wasAway || m_WasAway.count(key) > 0;
             }
             if (first && !away) (thing.lacks ? first->lacks : wasAway ? first->notLoaded : first->unreadable) = true;       // everything it needs is there
@@ -253,7 +280,7 @@ namespace DXEngine
 
         const auto same = [](const SceneAsset& a, const SceneAsset& b)
         {
-            return a.stored == b.stored && a.path == b.path && a.sizeBytes == b.sizeBytes && a.missing == b.missing && a.notLoaded == b.notLoaded && a.unreadable == b.unreadable && a.lacks == b.lacks && a.environment == b.environment && a.users == b.users;
+            return a.stored == b.stored && a.path == b.path && a.sizeBytes == b.sizeBytes && a.missing == b.missing && a.waits == b.waits && a.notLoaded == b.notLoaded && a.unreadable == b.unreadable && a.lacks == b.lacks && a.environment == b.environment && a.users == b.users;
         };
         if (assets.size() == m_Assets.size() && std::equal(assets.begin(), assets.end(), m_Assets.begin(), same)) return;
         std::set<std::string> known;
@@ -287,14 +314,14 @@ namespace DXEngine
     // ---------------------------------------------------------------- copying into the project
     void SceneAssets::CopyIn(EditorContext& ctx, const std::vector<std::string>& asked)
     {
-        // A prefab from outside that names one of them comes along: it is somebody else's, only a copy of it can name the copy.
+        // A prefab or a material file from outside that names one of them comes along: it is somebody else's, only a copy of it can name the copy.
         std::vector<std::string> stored = asked;
         std::set<std::string> keys;
         for (const std::string& name : stored) keys.insert(KeyOf(name, ctx.projectRoot));
         for (bool more = true; std::exchange(more, false);)
             for (const SceneAsset& a : m_Assets)
             {
-                if (a.kind != AssetKind::Prefab || !CanCopyIn(a) || keys.count(KeyOf(a.stored, ctx.projectRoot))) continue;
+                if ((a.kind != AssetKind::Prefab && a.kind != AssetKind::Material) || !CanCopyIn(a) || keys.count(KeyOf(a.stored, ctx.projectRoot))) continue;
                 std::ifstream in(ToPath(Whole(a.stored, ctx.projectRoot)), std::ios::binary);
                 std::ostringstream text;
                 text << in.rdbuf();

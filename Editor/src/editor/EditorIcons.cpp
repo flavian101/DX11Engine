@@ -388,6 +388,15 @@ namespace DXEngine
                 l->AddRectFilled(sp(-0.20f, -0.25f), sp(-0.04f, -0.09f), col);
                 l->AddLine(sp(-0.22f, 0.44f), sp(0.22f, 0.44f), col, th);
                 break;
+            case Icon::Material:     // a ball, its lit side filled
+            {
+                const float r = size * 0.38f;
+                const ImU32 soft = (col & 0x00FFFFFFu) | (((col >> 24) * 90u / 255u) << 24);
+                l->AddCircleFilled(sp(0.0f, 0.0f), r, soft);
+                l->AddCircle(sp(0.0f, 0.0f), r, col, 0, th);
+                l->AddCircleFilled(sp(-0.12f, -0.12f), size * 0.10f, col);
+                break;
+            }
             case Icon::States:       // two boxes, and a way from one to the other
                 l->AddRect(sp(-0.44f, -0.40f), sp(0.06f, -0.10f), col, 0.0f, th);
                 l->AddRect(sp(-0.06f, 0.10f), sp(0.44f, 0.40f), col, 0.0f, th);

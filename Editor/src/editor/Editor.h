@@ -23,6 +23,7 @@
 namespace DXEngine
 {
     class PrefabLibrary;
+    class MaterialLibrary;
     // ==================================================================
     // Editor: the main menu, the toolbar, the status bar, the dock space and the panels (Hierarchy, Inspector, Viewport,
     // Renderer), driven by one call.
@@ -140,6 +141,7 @@ namespace DXEngine
         void WatchShaders();                              // hot reload on, compile errors into the log (once, when the renderer is there)
         void StartHistory();                              // the scene as it is now is the first step
         void CommitEdits();                               // records the pending edits as one step
+        void SaveMaterialFiles();
         void TrackEdits();                                // end of every UI frame: notices edits, commits them once the gesture is over
         void ApplyHistory(bool undo);
         void ApplyHistoryRequests();
@@ -184,6 +186,7 @@ namespace DXEngine
         AnimationStatesPanel m_Animation;                   // the graph that chooses a character's animation (View > Animation)
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)
         SceneBrowser   m_SceneBrowser;                      // the project's scenes: the Scenes window, the Save Scene and Open Scene dialogs
+        std::shared_ptr<MaterialLibrary> m_Materials;            // the material files in use, in the same way
         std::shared_ptr<PrefabLibrary> m_Prefabs;                // the prefab files read so far: one for every bridge MakeBridge makes
         UndoHistory    m_History;
         bool           m_ShaderWatchStarted = false;

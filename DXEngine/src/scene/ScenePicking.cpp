@@ -150,6 +150,8 @@ namespace DXEngine
 
                 float hit = -1.0f;
                 bool onTriangles = true;
+                uint32_t submesh = 0;
+                bool part = false;
                 XMVECTOR hitNormal = XMVectorNegate(direction);                          // (a box hit: against the ray)
                 const bool exact = !reg.all_of<SkinnedMeshComponent>(c.entity)           // bind pose != the animated picture
                                 && resource.GetVertexData() && resource.GetVertexData()->GetVertexCount() > 0
@@ -178,6 +180,8 @@ namespace DXEngine
                     {
                         hit = h.t;
                         const MeshBvh::Triangle& tri = bvh->TriangleAt(h.triangle);
+                        submesh = tri.submesh;
+                        part = true;
                         const XMVECTOR a = XMLoadFloat3(&tri.a);
                         hitNormal = worldNormal(XMVector3Cross(XMLoadFloat3(&tri.b) - a, XMLoadFloat3(&tri.c) - a), inverse, direction);
                     }
@@ -188,6 +192,8 @@ namespace DXEngine
                     best.entity = scene.Wrap(c.entity);
                     best.distance = hit;
                     best.exact = onTriangles;
+                    best.submesh = submesh;
+                    best.part = part;
                     bestNormal = hitNormal;
                 }
             }

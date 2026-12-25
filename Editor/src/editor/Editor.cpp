@@ -16,6 +16,7 @@
 #include "PlatformDialogs.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
+#include "scene/material/MaterialLibrary.h"
 #include "scene/prefab/PrefabLibrary.h"
 #include "assets/EngineRoot.h"
 #include "assets/Project.h"
@@ -137,6 +138,9 @@ namespace DXEngine
         auto bridge = std::make_unique<EngineAssetBridge>(Device(), m_Ctx.models, m_Assets.Importer(), m_Assets.MutableLog(), ProjectRoot());
         if (!m_Prefabs) m_Prefabs = std::make_shared<PrefabLibrary>();
         bridge->SharePrefabs(m_Prefabs);
+        if (!m_Materials) m_Materials = std::make_shared<MaterialLibrary>();
+        bridge->ShareMaterials(m_Materials);
+        m_Materials->SetOpenScene(m_Ctx.scene);
         return bridge;
     }
 
@@ -358,10 +362,22 @@ namespace DXEngine
         // what was edited is what is selected: its linked copies take the change (one object in several places), in the same step
         LinkedCopies::SyncFrom(*m_Ctx.scene, m_Ctx.selection.All());
         WorldSystems::Settle(*m_Ctx.scene, m_Ctx.device);         // rivers whose course changed dig again: part of this step
-        if (!m_History.IsActive()) { StartHistory(); return; }      // refused earlier: the scene may be writable now
+        if (!m_History.IsActive()) { StartHistory(); SaveMaterialFiles(); return; }      // refused earlier: the scene may be writable now
 
         const UndoHistory::Outcome r = m_History.Record(*m_Ctx.scene, *MakeBridge());
         if (!r.ok) ReportHistoryRefusal(r);
+        SaveMaterialFiles();
+    }
+
+    // The material files say what is seen: they are written with every step, and with one that is undone.
+    void Editor::SaveMaterialFiles()
+    {
+        if (!m_Ctx.scene || IsPlaying()) return;
+        std::vector<std::string> problems;
+        const std::vector<std::string> written = MakeBridge()->Materials().WriteChanged(*m_Ctx.scene, *MakeBridge(), problems);
+        for (const std::string& p : problems) LogLine("materials: " + p, true);
+        if (!problems.empty()) Notify(problems.front());
+        if (!written.empty()) m_Assets.MaterialsChanged(written, ProjectRoot());
     }
 
     void Editor::TrackEdits()
@@ -369,7 +385,7 @@ namespace DXEngine
         ImGuiContext& g = *ImGui::GetCurrentContext();
         if (g.ActiveIdHasBeenEditedThisFrame) m_Ctx.editsPending = true;       // any widget that changed a value this frame
 
-        if (!InAGesture()) CommitEdits();
+        if (!InAGesture()) { CommitEdits(); m_Ctx.materialGesture.End(); }
         // A step was made, undone or done again: what the Reflection probes saw may have changed. (They wait until no more steps come.)
         if (m_History.Version() != m_ProbesSaw)
         {
@@ -402,7 +418,7 @@ namespace DXEngine
         m_Assets.Update(m_Ctx);
         if (!editing) CommitEdits();
         m_Ctx.sceneAssets.Update(m_Ctx, m_Assets.ShowsUsed());
-        if (m_Ctx.sceneAssets.TakeNewFiles()) m_Assets.Rescan();                 // they show in the Content Browser
+        if (m_Ctx.sceneAssets.TakeNewFiles() || std::exchange(m_Ctx.filesAdded, false)) m_Assets.Rescan();                 // they show in the Content Browser
     }
 
     void Editor::ApplyHistory(bool undo)
@@ -425,6 +441,7 @@ namespace DXEngine
         }
         if (!r.ok) Notify(std::string(undo ? "Undo" : "Redo") + " failed: " + r.error);
         m_Ctx.editsPending = false;
+        SaveMaterialFiles();
     }
 
     void Editor::ApplyPrefabRequests()

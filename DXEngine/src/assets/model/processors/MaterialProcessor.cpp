@@ -218,7 +218,9 @@ namespace DXEngine
 		}
 
 		// 2) the decision (pure, tested): which file feeds which slot, in which channel
-		const MapPlan plan = PlanMaps(files, fileFactors.metallic, fileFactors.roughness);
+		aiString alphaMode;                                                       // (only glTF has one: DetermineRenderState)
+		const bool isGltf = aiMat->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS;
+		const MapPlan plan = PlanMaps(files, fileFactors.metallic, fileFactors.roughness, isGltf);
 		for (const std::string& w : plan.warnings) warn(w);
 
 		// 3) load them
@@ -234,6 +236,9 @@ namespace DXEngine
 		}
 
 		mat->SetNormalFlipY(plan.normalMapIsDirectX && mat->GetTexture(TextureSlot::Normal));
+		if (plan.packing && mat->GetTexture(TextureSlot::Specular)) mat->SetPackedChannels(plan.packing->occlusion, plan.packing->roughness, plan.packing->metallic);
+		mat->SetSmoothness(TextureSlot::Specular, plan.packing && plan.packing->smoothness && mat->GetTexture(TextureSlot::Specular));
+		mat->SetSmoothness(TextureSlot::Roughness, plan.smoothness && mat->GetTexture(TextureSlot::Roughness));
 
 		// 4) a map multiplies its factor: do not let the engine's default silence it
 		if (plan.metallicFactorToOne  && mat->GetTexture(TextureSlot::Metallic))  mat->SetMetallic(1.0f);

@@ -64,6 +64,7 @@ namespace DXEngine::AssetPicker
             case Kind::Foliage:     return Icon::File;
             case Kind::Scatter:     return Icon::File;
             case Kind::Rock:        return Icon::Mesh;
+            case Kind::Material:    return Icon::Material;
             default:                return Icon::Image;
             }
         }
@@ -78,6 +79,7 @@ namespace DXEngine::AssetPicker
             case Kind::Foliage:     return "foliage assets";
             case Kind::Rock:        return "rock files";
             case Kind::Scatter:     return "scatter presets";
+            case Kind::Material:    return "materials";
             default:                return "textures";
             }
         }
@@ -92,6 +94,7 @@ namespace DXEngine::AssetPicker
             case Kind::Foliage:     return [] { return PlatformDialogs::OpenFoliageFile(); };
             case Kind::Rock:        return [] { return PlatformDialogs::OpenRockFile(); };
             case Kind::Scatter:     return [] { return PlatformDialogs::OpenScatterFile(); };
+            case Kind::Material:    return [] { return PlatformDialogs::OpenMaterialFile(); };
             default:                return [] { return PlatformDialogs::OpenImageFile(); };
             }
         }
@@ -288,6 +291,7 @@ namespace DXEngine::AssetPicker
         case Kind::Foliage:     return ext == ".dxfoliage";
         case Kind::Rock:        return ext == ".dxrock";
         case Kind::Scatter:     return ext == ".dxscatter";
+        case Kind::Material:    return k == Assets::AssetKind::Material;
         }
         return false;
     }

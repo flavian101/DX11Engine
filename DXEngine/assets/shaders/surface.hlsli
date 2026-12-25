@@ -13,9 +13,9 @@
 // THE RULES (glTF conventions: a material value is a FACTOR, a texture multiplies it, nothing is applied twice)
 //   baseColor : diffuseColor.rgb x diffuse texture x detail diffuse x vertex colour           (linear)
 //   alpha     : diffuseColor.a x alpha x diffuse texture.a x opacity map x vertex colour.a
-//   roughness : roughness x roughness map; or x the packed Specular map's G when there is no dedicated map
-//   metallic  : metallic x metallic map;    or x the packed Specular map's B when there is no dedicated map
-//   occlusion : lerp(1, ao, occlusionStrength), ao = packed Specular R x AO map
+//   roughness : roughness x roughness map; or x the packed map's when there is no dedicated map (SamplePackedMap)
+//   metallic  : metallic x metallic map;    or x the packed map's when there is no dedicated map
+//   occlusion : lerp(1, ao, occlusionStrength), ao = the packed map's x AO map
 //   emissive  : emissiveColor.rgb x emissiveIntensity x emissive map                          (always, map or not)
 //   normal    : the vertex normal, bent by the normal map when there is one (needs tangents)
 // Colour textures arrive LINEAR (they are sRGB textures); data textures are raw numbers. See the note in common.hlsli.
@@ -110,11 +110,10 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
 #endif
 
 #if HAS_SPECULAR_MAP && !HAS_METALLIC_MAP && !HAS_ROUGHNESS_MAP
-    // packed workflow: R = ambient occlusion, G = roughness, B = metallic
-    float3 packed = SampleSpecularMap(uv);
-    ao             *= packed.r;
-    roughnessValue *= packed.g;
-    metallicValue  *= packed.b;
+    const float3 packed = SamplePackedMap(uv);          // occlusion, roughness, metallic
+    ao             *= packed.x;
+    roughnessValue *= packed.y;
+    metallicValue  *= packed.z;
 #endif
 
 #if HAS_ROUGHNESS_MAP

@@ -3,6 +3,8 @@
 #include "resources/material/Material.h"
 #include "scene/ComponentSerialization.h"
 #include "scene/LinkedCopies.h"
+#include "scene/SceneMaterials.h"
+#include "scene/material/MaterialLibrary.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/prefab/PrefabLibrary.h"
 #include "scene/rock/RockComponent.h"
@@ -154,16 +156,6 @@ namespace DXEngine::Prefabs
             return key == "editor" || key == "link";
         }
 
-        template<class F>
-        void ForEachMaterial(Scene& scene, F&& visit)
-        {
-            for (auto [id, renderer] : scene.Registry().view<MeshRendererComponent>().each())
-                for (std::shared_ptr<Material>& m : renderer.materials) if (m) visit(scene.Wrap(id), m);
-            for (auto [id, scatter] : scene.Registry().view<ScatterComponent>().each())
-                for (ScatterItem& item : scatter.items)
-                    for (ScatterVariant& variant : item.variants)
-                        for (std::shared_ptr<Material>& m : variant.materials) if (m) visit(scene.Wrap(id), m);
-        }
     }
 
     // ---------------------------------------------------------------- asking
@@ -325,7 +317,7 @@ namespace DXEngine::Prefabs
                     pending.pop_back();
                     if (const MeshRendererComponent* renderer = e.TryGet<MeshRendererComponent>())
                         for (const std::shared_ptr<Material>& m : renderer->materials)
-                            if (m && seen.insert(m.get()).second && bridge.NameMaterial(*m).empty())
+                            if (m && seen.insert(m.get()).second && save.NameMaterial(*m).empty())
                                 load.valueMaterials.emplace(SceneSerializer::MaterialValueToJson(*m, save).Dump(0), m);
                     for (Entity c = scene.FirstChild(e); c.IsValid(); c = scene.NextSibling(c)) pending.push_back(c);
                 }
@@ -432,6 +424,8 @@ namespace DXEngine::Prefabs
             const Entity outer = Outermost(scene, scene.Wrap(id));
             if (!instead.of.count(outer.Id())) instead.of.emplace(outer.Id(), EntriesOf(scene, outer, ctx));
         }
+        // (what only the copies of a prefab name is in neither of the texts below)
+        const Value whole = Json::Parse(SceneSerializer::Save(scene, bridge, { .snapshot = true }).text).value;
         std::vector<std::string> written;
         if (!bridge.Prefabs().Rename(files, map, bridge, written, &outcome.error, leave)) return outcome;
         bridge.Prefabs().Refresh(bridge);                        // (they were read without what is there now)
@@ -440,7 +434,31 @@ namespace DXEngine::Prefabs
         std::vector<std::string> said;
         for (const std::string& file : files) bridge.Prefabs().Get(file, bridge, &said);
         const SceneSerializer::SaveResult text = SceneSerializer::Save(scene, bridge, { .snapshot = true, .instead = &instead });
-        const Value renamed = AssetReferences::Rewrite(Json::Parse(text.text).value, map);
+        const Value then = Json::Parse(text.text).value;
+        Value renamed = AssetReferences::Rewrite(then, map);
+        if (Value* materials = renamed.Find("materialFiles"))
+        {
+            Value stay = Value::MakeArray();
+            for (size_t i = 0; i < materials->Size(); ++i)
+            {
+                const Value& entry = then["materialFiles"].At(i);
+                const std::string file = entry["file"].AsString();
+                if (leave && leave(file)) stay.Push(entry);                                      // somebody else's material file stays as it is
+                else if (materials->At(i)["file"].AsString() == file) stay.Push(materials->At(i));    // (another file instead of it: that one says what it is)
+            }
+            *materials = std::move(stay);
+        }
+        // Material files whose text is on the disk only: another one instead (a copy of it), those that could not be read for want of their model,
+        // and those only prefabs use.
+        std::set<std::string> loaded, others;
+        for (size_t i = 0; i < then["materialFiles"].Size(); ++i) loaded.insert(then["materialFiles"].At(i)["file"].AsString());
+        for (const Value* text : { &then, &whole })
+            AssetReferences::ForEach(*text, [&](const AssetReferences::Reference& r) { if (MaterialLibrary::IsFile(r.file)) others.insert(r.file); });
+        for (const std::string& file : others)
+        {
+            const std::string now = AssetReferences::Rewrite(Value::MakeObject().Set("ref", file), map)["ref"].AsString();
+            if (now != file || (!loaded.count(file) && !(leave && leave(file)))) bridge.Materials().Rewrite(now, map, bridge);
+        }
 
         // A rock is its own copy of its file. That is read again where it is another one now, or was missing.
         std::set<std::string> asTheyAre, read;
@@ -662,14 +680,14 @@ namespace DXEngine::Prefabs
     std::shared_ptr<Material> OwnMaterial(Scene& scene, Entity entity, const std::shared_ptr<Material>& material)
     {
         const Entity copy = CopyOf(scene, entity);
-        if (!material || !copy.IsValid()) return material;
+        if (!material || !copy.IsValid() || !material->GetFile().empty()) return material;       // (a material file is everybody's)
         const auto inside = [&](Entity e)
         {
             for (; e.IsValid(); e = scene.GetParent(e)) if (e == copy) return true;
             return false;
         };
         bool shared = false;
-        ForEachMaterial(scene, [&](Entity e, const std::shared_ptr<Material>& m) { if (!shared && m == material && !inside(e)) shared = true; });
+        SceneMaterials::ForEach(scene, [&](Entity e, const std::shared_ptr<Material>& m) { if (!shared && m == material && !inside(e)) shared = true; });
         if (!shared) return material;
 
         std::shared_ptr<Material> own;
@@ -680,7 +698,7 @@ namespace DXEngine::Prefabs
             own->CopyValuesFrom(*material);
         }
         const std::shared_ptr<Material> old = material;                 // ('material' may be one of the slots written below)
-        ForEachMaterial(scene, [&](Entity e, std::shared_ptr<Material>& m) { if (m == old && inside(e)) m = own; });
+        SceneMaterials::ForEach(scene, [&](Entity e, std::shared_ptr<Material>& m) { if (m == old && inside(e)) m = own; });
         return own;
     }
 }

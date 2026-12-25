@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// FileUsers: who names a file. A project's scenes, prefabs, scatter and foliage presets, its .dxproject and game.json (the start scene) say which
+// FileUsers: who names a file. A project's scenes, prefabs, materials, scatter and foliage presets, its .dxproject and game.json (the start scene) say which
 // files they use in their text; a model names its pictures and parts in its own file, which the engine cannot change.
 //
 // FileMoves asks it to give files other names, the editor to say what a file that is to be deleted is used by.
@@ -14,7 +14,7 @@
 
 namespace DXEngine::FileUsers
 {
-    enum class Kind { Scene, Prefab, Scatter, Foliage, Project, Model };
+    enum class Kind { Scene, Prefab, Material, Scatter, Foliage, Project, Model };
     const char* KindName(Kind kind, bool several = false);           // "scene", "scenes"
 
     struct User

@@ -44,6 +44,7 @@ namespace DXEngine
         bool outside = false;               // not in the project's folder: whoever gets the project does not get it
         bool engine = false;                // one of the engine's own
         bool ground = false;                // a sculpted terrain's heights: the name cannot be another
+        bool waits = false;                 // a material file that is there, but not the model it is based on
         bool environment = false;           // the scene's sky or light uses it
         std::vector<Uuid> users;            // the entities that do
     };

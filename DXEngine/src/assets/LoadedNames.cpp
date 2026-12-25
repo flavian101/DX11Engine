@@ -39,7 +39,10 @@ namespace DXEngine::LoadedNames
             }
             void Of(const std::shared_ptr<Material>& material)
             {
-                if (material && seen.insert(material.get()).second) for (const auto& texture : material->GetTextures()) Of(texture);
+                if (!material || !seen.insert(material.get()).second) return;
+                for (const auto& texture : material->GetTextures()) Of(texture);
+                for (const auto& [slot, file] : std::map<TextureSlot, std::string>(material->GetMissingTextures())) material->SetMissingTexture(slot, renamed.Now(file));
+                Of(material->GetParent());                       // (a material file's: only its overrides may be in the scene)
             }
             void Of(std::vector<TerrainLayer>& layers)
             {

@@ -72,12 +72,17 @@ namespace DXEngine
 		float thickness = 0.0f;           // how thick the glass behind the surface is, in the mesh's own units: 0 = a thin pane or a hollow bulb, bends nothing
 		float absorbDistance = 0.0f;      // after this many metres of it, white light has absorbColor; 0 = it absorbs nothing
 		DirectX::XMFLOAT4 absorbColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+		// The packed data map (TextureSlot::Specular): which channel has x the occlusion, y the roughness, z the metallic (0 R, 1 G, 2 B, 3 A,
+		// 4 = the image does not have it). w: which images hold SMOOTHNESS, 1 - roughness: 1 the roughness map, 2 the packed one, 3 both.
+		// Default: ORM.
+		DirectX::XMFLOAT4 packedChannels = { 0.0f, 1.0f, 2.0f, 0.0f };
 	};
 
 	// This struct IS the constant buffer b2: the bytes are uploaded as they are and read by `cbuffer MaterialBufferData` in
 	// common.hlsli, field by field in this order. Nothing checks that automatically, so the layout is pinned here: an added,
 	// removed or reordered field fails the build instead of corrupting every material on screen.
-	static_assert(sizeof(MaterialProperties) == 368, "MaterialProperties must stay 368 bytes (23 x float4) to match cbuffer MaterialBufferData");
+	static_assert(sizeof(MaterialProperties) == 384, "MaterialProperties must stay 384 bytes (24 x float4) to match cbuffer MaterialBufferData");
 	static_assert(sizeof(MaterialProperties) % 16 == 0, "a constant buffer is a multiple of 16 bytes");
 	static_assert(offsetof(MaterialProperties, specularColor)    == 16, "MaterialProperties layout changed (specularColor)");
 	static_assert(offsetof(MaterialProperties, emissiveColor)    == 32, "MaterialProperties layout changed (emissiveColor)");
@@ -102,4 +107,5 @@ namespace DXEngine
 	static_assert(offsetof(MaterialProperties, throughColor)     == 320, "MaterialProperties layout changed (throughColor)");
 	static_assert(offsetof(MaterialProperties, transmission)     == 336, "MaterialProperties layout changed (transmission)");
 	static_assert(offsetof(MaterialProperties, absorbColor)      == 352, "MaterialProperties layout changed (absorbColor)");
+	static_assert(offsetof(MaterialProperties, packedChannels)   == 368, "MaterialProperties layout changed (packedChannels)");
 }

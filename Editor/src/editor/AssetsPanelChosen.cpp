@@ -216,6 +216,13 @@ namespace DXEngine
             if (action("Import only")) for (const std::string& path : chosen.models) RequestImport(path, false);
             if (action("Draw previews")) for (const std::string& path : chosen.models) { m_PreviewQueue.push_back(path); ++m_PreviewTotal; }
         }
+        std::vector<std::string> pictures;
+        for (const AssetEntry& e : chosen.files) if (e.kind == AssetKind::Texture && EntryNamed(e.path)) pictures.push_back(e.path);
+        if (!pictures.empty() && pictures.size() == chosen.files.size() && chosen.folders.empty())
+        {
+            if (action("Make a material")) MakeMaterialOf(ctx, pictures);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Of these pictures: their names say which is the colour, the normal map, the ORM map ...");
+        }
         if (m_View == View::Used)
         {
             std::vector<std::string> outside;
@@ -273,6 +280,7 @@ namespace DXEngine
         add(of(AssetKind::Skybox), "skybox", "skyboxes");
         add(of(AssetKind::Scene), "scene", "scenes");
         add(of(AssetKind::Prefab), "prefab", "prefabs");
+        add(of(AssetKind::Material), "material", "materials");
         add(of(AssetKind::Shader), "shader", "shaders");
         add(of(AssetKind::Other), "other file", "other files");
         return text;

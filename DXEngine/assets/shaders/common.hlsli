@@ -260,6 +260,10 @@ cbuffer MaterialBufferData : register(b2)
     float thickness;           // of the glass behind the surface, in the mesh's own units; 0 = a thin pane
     float absorbDistance;      // after this many metres white light has absorbColor; 0 = nothing is absorbed
     float4 absorbColor;
+
+    // The packed data map: which channel has x the occlusion, y the roughness, z the metallic (4: it does not have it).
+    // w: which images hold smoothness (1 - roughness): 1 the roughness map, 2 the packed one, 3 both.
+    float4 packedChannels;
 };
 
 float PickChannel(float4 texel, float channel)
@@ -593,11 +597,25 @@ float3 SampleNormalMap(float2 uv)
 #endif
 }
 
-float3 SampleSpecularMap(float2 uv)
+// The packed data map: x occlusion, y roughness, z metallic, whichever channels they are in (packedChannels).
+float PickPacked(float4 texel, float channel)
+{
+    return channel > 3.5 ? 1.0 : PickChannel(texel, channel);
+}
+
+float RoughnessFrom(float value, bool isSmoothness)
+{
+    return isSmoothness ? 1.0 - value : value;
+}
+
+float3 SamplePackedMap(float2 uv)
 {
 #if HAS_SPECULAR_MAP
     float2 scaledUV = uv * textureScale + textureOffset;
-    return specularTexture.Sample(standardSampler, scaledUV).rgb;
+    const float4 texel = specularTexture.Sample(standardSampler, scaledUV);
+    return float3(PickPacked(texel, packedChannels.x),
+                  packedChannels.y > 3.5 ? 1.0 : RoughnessFrom(PickChannel(texel, packedChannels.y), packedChannels.w > 1.5),
+                  PickPacked(texel, packedChannels.z));
 #else
     return float3(1.0, 1.0, 1.0);
 #endif
@@ -617,7 +635,7 @@ float SampleRoughnessMap(float2 uv)
 {
 #if HAS_ROUGHNESS_MAP
     float2 scaledUV = uv * textureScale + textureOffset;
-    return PickChannel(roughnessTexture.Sample(standardSampler, scaledUV), dataChannels.x);
+    return RoughnessFrom(PickChannel(roughnessTexture.Sample(standardSampler, scaledUV), dataChannels.x), abs(packedChannels.w - 2.0) > 0.5 && packedChannels.w > 0.5);
 #else
     return roughness;
 #endif

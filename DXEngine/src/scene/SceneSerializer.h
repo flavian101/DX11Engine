@@ -14,6 +14,7 @@ namespace DXEngine
     struct EntriesInstead;
     class Entity;
     class PrefabLibrary;
+    class MaterialLibrary;
     namespace Json { class Value; }
     class Mesh;
     class Material;
@@ -97,6 +98,10 @@ namespace DXEngine
         PrefabLibrary& Prefabs();
         void SharePrefabs(std::shared_ptr<PrefabLibrary> library) { m_Prefabs = std::move(library); }
 
+        // The material files in use, in the same way.
+        MaterialLibrary& Materials();
+        void ShareMaterials(std::shared_ptr<MaterialLibrary> library) { m_Materials = std::move(library); }
+
         // The device meshes made while loading are drawn with (a rock file a Scatter places is made into a mesh then). Null: the
         // meshes are made without one (tests, tools), with their triangles but nothing on a GPU.
         virtual std::shared_ptr<RHI::IGraphicsDevice> Device() { return nullptr; }
@@ -115,6 +120,7 @@ namespace DXEngine
 
     private:
         std::shared_ptr<PrefabLibrary> m_Prefabs;
+        std::shared_ptr<MaterialLibrary> m_Materials;
     };
 
     // ==================================================================

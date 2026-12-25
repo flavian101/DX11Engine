@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -23,6 +24,7 @@
 
 namespace DXEngine
 {
+    class Material;
     class ModelThumbnailRenderer;
 
     // ==================================================================
@@ -160,6 +162,9 @@ namespace DXEngine
         size_t VisibleAssetCount() const { return m_Items.size() - VisibleFolderCount(); }
         size_t PreviewsPending() const { return m_PreviewQueue.size() + (IsPreviewing() ? 1 : 0); }
 
+        // These material files were written (stored names): their pictures are drawn again.
+        void MaterialsChanged(const std::vector<std::string>& files, const std::string& projectRoot);
+
         void Update(EditorContext& ctx);
         void OnImGui(EditorContext& ctx, bool* open = nullptr);
 
@@ -213,7 +218,7 @@ namespace DXEngine
             bool ForScene() const { return addToScene || then; }
             bool Undisturbed(const EditorContext& ctx, const std::vector<Uuid>& selected) const;     // nothing has been done or chosen since
         };
-        enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Other };
+        enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Materials, Other };
         struct GridItem { const Assets::FolderNode* folder = nullptr; size_t asset = 0; };      // folder != null: a folder tile; else its place in Shown()
         // A file of "Used by this scene": as an entry (outside the assets folder: 'path' is the full one), and what the scene says about it.
         struct UsedEntry { Assets::AssetEntry entry; SceneAsset info; };
@@ -246,6 +251,10 @@ namespace DXEngine
         void ImportImageFile();
         bool RenderModelThumbnail(const std::string& path, const std::shared_ptr<ModelAsset>& asset);
         void RenderOneMissingModelThumbnail(EditorContext& ctx);
+        bool RenderOneMaterial(EditorContext& ctx);
+        void UseMaterial(EditorContext& ctx, const Assets::AssetEntry& entry);                      // on the selected objects
+        void MakeMaterialOf(EditorContext& ctx, const std::vector<std::string>& images);
+        void ShowMade(EditorContext& ctx, const std::shared_ptr<Material>& made);
         void AdvancePreviewBatch();
 
         // state helpers
@@ -363,6 +372,7 @@ namespace DXEngine
         ThumbnailCache                 m_Thumbs;
         ModelImportSettingsEditor      m_ImportSettings;      // the selected model's import settings (details pane)
         std::unique_ptr<ModelThumbnailRenderer> m_ModelRenderer;
+        std::map<std::string, std::string> m_MaterialWaits;      // a material file without a picture -> the model it is waiting for
         std::set<std::string>          m_RenderFailed;          // models whose picture could not be drawn (not tried again every frame)
         std::deque<std::string>        m_PreviewQueue;
         size_t                         m_PreviewTotal = 0;

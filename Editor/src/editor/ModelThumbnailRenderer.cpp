@@ -6,6 +6,8 @@
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
 #include "scene/AnimationSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
@@ -48,6 +50,7 @@ namespace DXEngine
     void ModelThumbnailRenderer::Release()
     {
         m_View.reset();
+        m_Ball.reset();
     }
 
     void ModelThumbnailRenderer::BuildScene()
@@ -62,8 +65,27 @@ namespace DXEngine
 
     bool ModelThumbnailRenderer::Render(const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out)
     {
-        using namespace DirectX;
         if (!asset || size <= 0 || !Renderer::HasInstance()) return false;
+        return Take(SceneEditing::InstantiateModel(m_Scene, asset, "Preview", { 0.0f, 0.0f, 0.0f }), size, out);          // at the origin
+    }
+
+    bool ModelThumbnailRenderer::Render(const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out)
+    {
+        if (!material || size <= 0 || !Renderer::HasInstance() || !Renderer::Get().GetDevice()) return false;
+        if (!m_Ball) m_Ball = Mesh::CreateSphere(Renderer::Get().GetDevice(), 0.5f, 48);
+        Entity ball = m_Scene.CreateEntity("Preview");
+        MeshRendererComponent& renderer = ball.Add<MeshRendererComponent>();
+        renderer.mesh = m_Ball;
+        renderer.materials = { material };
+        return Take(ball, size, out);
+    }
+
+    // The picture of 'root' and what is below it, which are gone afterwards.
+    bool ModelThumbnailRenderer::Take(Entity root, int size, Assets::Pixels8& out)
+    {
+        using namespace DirectX;
+        if (!root.IsValid()) return false;
+        struct Clear { Scene& scene; Entity root; ~Clear() { scene.DestroyEntity(root); } } clear{ m_Scene, root };       // the preview scene holds no reference to it then
         Renderer& renderer = Renderer::Get();
         const std::shared_ptr<RHI::IGraphicsDevice> device = renderer.GetDevice();
         if (!device) return false;
@@ -73,10 +95,6 @@ namespace DXEngine
         if (!m_View) return false;
         m_View->SetAntiAliasing(AntiAliasing::Fxaa);     // one picture each: there is nothing to smooth over time
         m_View->SetFixedExposure(0.0f);                  // and the same whichever scene is open
-
-        // the model, at the origin
-        Entity root = SceneEditing::InstantiateModel(m_Scene, asset, "Preview", { 0.0f, 0.0f, 0.0f });
-        if (!root.IsValid()) return false;
 
         AnimationSystem::Update(m_Scene, 0.0f);          // a skinned model gets its bone matrices (the first frame of its first clip)
         TransformSystem::Update(m_Scene);
@@ -101,8 +119,6 @@ namespace DXEngine
         bool ok = false;
         if (RHI::ITexture* texture = m_View->GetTexture())
             ok = device->ReadTexture(texture, 0, 0, pixels) && pixels.size() == size_t(size) * size_t(size) * 4;
-
-        m_Scene.DestroyEntity(root);                     // the preview scene holds no reference to the model afterwards
 
         if (!ok) return false;
         for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;       // what the shaders wrote to alpha is not meant for the UI

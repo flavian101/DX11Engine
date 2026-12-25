@@ -19,6 +19,8 @@ namespace DXEngine
         DirectX::XMFLOAT3 point{};     // where (world)
         DirectX::XMFLOAT3 normal{ 0.0f, 1.0f, 0.0f };   // the surface there (world, unit, facing back along the ray; a box hit: against the ray)
         ScatterThing thing;            // a scattered thing was hit: which ('entity' is then the Scatter)
+        uint32_t submesh = 0;          // which part of the mesh: the renderer's material slot
+        bool part = false;             // ... is known: a triangle was hit, not a box
         bool exact = true;             // false: a big mesh's triangles are still being sorted, and this is where the ray enters its box
         explicit operator bool() const { return entity.IsValid(); }
     };

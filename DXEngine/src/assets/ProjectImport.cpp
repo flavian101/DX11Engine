@@ -222,6 +222,7 @@ namespace DXEngine
             case Assets::AssetKind::Skybox:  return "skies";
             case Assets::AssetKind::Scene:   return "scenes";
             case Assets::AssetKind::Prefab:  return "prefabs";
+            case Assets::AssetKind::Material: return "materials";
             case Assets::AssetKind::Texture: return FacesWith(Whole(ToPath(file))).empty() ? "textures" : "skies";
             default:                         return "files";
             }

@@ -7,6 +7,8 @@
 namespace DXEngine
 {
     class Camera;
+    class Material;
+    class Mesh;
     class ModelAsset;
 
     // ==================================================================
@@ -32,15 +34,20 @@ namespace DXEngine
         // 'size' x 'size' RGBA8, alpha 255. False (nothing written) when there is no renderer, the asset is empty or the read-back fails.
         bool Render(const std::shared_ptr<ModelAsset>& asset, int size, Assets::Pixels8& out);
 
+        // The same of a material, on a ball.
+        bool Render(const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out);
+
         // Gives the view's textures back (the browser is closed or the renderer is going away).
         void Release();
 
     private:
         void BuildScene();
+        bool Take(Entity root, int size, Assets::Pixels8& out);
 
         Scene                       m_Scene;
         std::unique_ptr<RenderView> m_View;
         std::shared_ptr<Camera>     m_Camera;
+        std::shared_ptr<Mesh>       m_Ball;
         bool                        m_Built = false;
     };
 }

@@ -7,7 +7,12 @@
 #include "modes/EditorModes.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
+#include "MaterialTools.h"
 #include "ModelThumbnailRenderer.h"
+#include "resources/material/Material.h"
+#include "scene/SceneSerializer.h"
+#include "scene/material/MaterialLibrary.h"
+#include "serialization/Json.h"
 #include "PathPayload.h"
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
@@ -78,6 +83,7 @@ namespace DXEngine
             case AssetKind::Model:   return "Model";
             case AssetKind::Scene:   return "Scene";
             case AssetKind::Prefab:  return "Prefab";
+            case AssetKind::Material: return "Material";
             case AssetKind::Shader:  return "Shader";
             case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
             case AssetKind::Texture:
@@ -122,7 +128,7 @@ namespace DXEngine
     namespace
     {
         constexpr const char* kViewNames[] = { "folder", "used", "favourites", "recent" };                       // (in the order of AssetsPanel::View)
-        constexpr const char* kChipNames[] = { "all", "models", "textures", "skyboxes", "scenes", "prefabs", "other" };
+        constexpr const char* kChipNames[] = { "all", "models", "textures", "skyboxes", "scenes", "prefabs", "materials", "other" };
         template<size_t N> size_t IndexIn(const char* const (&names)[N], const std::string& name)
         {
             for (size_t i = 0; i < N; ++i) if (name == names[i]) return i;
@@ -139,6 +145,7 @@ namespace DXEngine
 
     void AssetsPanel::TakeView()
     {
+        static_assert(std::size(kChipNames) == static_cast<size_t>(Chip::Other) + 1 && std::size(kViewNames) == static_cast<size_t>(View::Recent) + 1);
         const BrowserMemory::View& v = m_Memory.Left();
         m_View = static_cast<View>(IndexIn(kViewNames, v.source));
         m_Chip = static_cast<Chip>(IndexIn(kChipNames, v.kind));
@@ -257,6 +264,7 @@ namespace DXEngine
         case Chip::Skyboxes: return KindBit(AssetKind::Skybox);
         case Chip::Scenes:   return KindBit(AssetKind::Scene);
         case Chip::Prefabs:  return KindBit(AssetKind::Prefab);
+        case Chip::Materials: return KindBit(AssetKind::Material);
         case Chip::Other:    return kMaskOther;
         case Chip::All:      break;
         }
@@ -771,7 +779,8 @@ namespace DXEngine
     {
         switch (e.kind)
         {
-        case AssetKind::Model:   return m_Thumbs.Model(FullPath(e.path));
+        case AssetKind::Model:
+        case AssetKind::Material: return m_Thumbs.Model(FullPath(e.path));
         case AssetKind::Texture: return m_Thumbs.Image(FullPath(e.path), ThumbnailCache::kTileSize);
         case AssetKind::Skybox:  return m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : FullPath(e.path), ThumbnailCache::kTileSize);
         default:                 return {};
@@ -970,7 +979,8 @@ namespace DXEngine
     // loading a scene all end up with a thumbnail.
     void AssetsPanel::RenderOneMissingModelThumbnail(EditorContext& ctx)
     {
-        if (!ctx.device || ctx.models.Count() == 0) return;
+        if (!ctx.device) return;
+        if (RenderOneMaterial(ctx)) return;
         for (const ImportedModel& model : ctx.models.All())
         {
             if (m_RenderFailed.count(Assets::NormalizePath(model.path))) continue;
@@ -980,6 +990,76 @@ namespace DXEngine
                 return;
             }
         }
+    }
+
+    // One of the material files that are shown. Those that are based on a model's material wait until that model is there: a picture is no
+    // reason to read a model.
+    bool AssetsPanel::RenderOneMaterial(EditorContext& ctx)
+    {
+        if (!ctx.makeBridge || IsBusy() || ctx.files.IsPending()) return false;
+        for (const GridItem& item : m_Items)
+        {
+            const AssetEntry* e = item.folder ? nullptr : ShownAt(item.asset);
+            if (!e || e->kind != AssetKind::Material) continue;
+            const std::string full = FullPath(e->path), key = Assets::NormalizePath(full);
+            if (m_RenderFailed.count(key) || m_Thumbs.Model(full).state != ThumbnailCache::State::Missing) continue;
+            if (const auto waits = m_MaterialWaits.find(key); waits != m_MaterialWaits.end() && !ctx.models.Contains(waits->second)) continue;
+            m_MaterialWaits.erase(key);
+
+            const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge();
+            std::string text, model;
+            if (!bridge || !bridge->ReadProjectFile(AssetNames::ToStoredPath(full, ctx.projectRoot), text)) { m_RenderFailed.insert(key); continue; }
+            AssetNames::ModelPart part;
+            size_t index = 0;
+            if (AssetNames::ParseModelPart(Json::Parse(text).value["material"]["ref"].AsString(), model, part, index))
+                if (model = AssetNames::FromStoredPath(model, ctx.projectRoot); !ctx.models.Contains(model)) { m_MaterialWaits[key] = model; continue; }
+
+            if (!m_ModelRenderer) m_ModelRenderer = std::make_unique<ModelThumbnailRenderer>();
+            Assets::Pixels8 pixels;
+            const std::shared_ptr<Material> material = bridge->Materials().Get(AssetNames::ToStoredPath(full, ctx.projectRoot), *bridge);
+            if (!material || !m_ModelRenderer->Render(material, ThumbnailCache::kModelSize, pixels) || !m_Thumbs.SetModelThumbnail(full, pixels)) m_RenderFailed.insert(key);
+            return true;
+        }
+        return false;
+    }
+
+    void AssetsPanel::MaterialsChanged(const std::vector<std::string>& files, const std::string& projectRoot)
+    {
+        for (const std::string& file : files)
+            if (const std::string relative = RelativeOf(AssetNames::FromStoredPath(file, projectRoot)); !relative.empty())
+            {
+                m_Thumbs.Invalidate(FullPath(relative));
+                m_RenderFailed.erase(Assets::NormalizePath(FullPath(relative)));
+            }
+    }
+
+    void AssetsPanel::UseMaterial(EditorContext& ctx, const AssetEntry& e)
+    {
+        const size_t count = MaterialTools::PutOn(ctx, ctx.selection.All(), AssetNames::ToStoredPath(FullPath(e.path), ctx.projectRoot));
+        if (count == 0) return;
+        NoteUsed(FullPath(e.path));
+        ctx.notice = e.Stem() + " is on " + std::to_string(count) + (count == 1 ? " object" : " objects");
+    }
+
+    // 'images': seen from the assets folder. The file goes beside the first.
+    void AssetsPanel::MakeMaterialOf(EditorContext& ctx, const std::vector<std::string>& images)
+    {
+        if (images.empty()) return;
+        std::vector<std::string> stored;
+        for (const std::string& image : images) stored.push_back(AssetNames::ToStoredPath(FullPath(image), ctx.projectRoot));
+        ShowMade(ctx, MaterialTools::MakeOf(ctx, stored, StoredFolder(ctx, Assets::ParentFolder(images.front()))));
+    }
+
+    void AssetsPanel::ShowMade(EditorContext& ctx, const std::shared_ptr<Material>& made)
+    {
+        if (!made) return;
+        const std::string relative = RelativeOf(AssetNames::FromStoredPath(made->GetFile(), ctx.projectRoot));
+        if (relative.empty()) return;
+        ctx.filesAdded = false;                                  // (seen here)
+        Rescan();
+        m_Memory.NoteUsed(relative);
+        NavigateTo(Assets::ParentFolder(relative));
+        SelectPath(relative);
     }
 
     void AssetsPanel::GeneratePreviews()
@@ -1411,6 +1491,9 @@ namespace DXEngine
         if (EditorIcons::Button("##rescan", Icon::Refresh, false, "Read the assets folder again")) m_RescanPending = true;
         ImGui::SameLine();
 
+        if (IconTextButton("newMaterial", Icon::Material, "Material")) ShowMade(ctx, MaterialTools::MakeNew(ctx, m_View == View::Folders ? StoredFolder(ctx, m_Current) : std::string()));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A new material file, for many objects");
+        ImGui::SameLine();
         if (IconTextButton("import", Icon::Download, "Import", true)) ImGui::OpenPopup("##importMenu");
         if (ImGui::BeginPopup("##importMenu"))
         {
@@ -1543,7 +1626,7 @@ namespace DXEngine
         const bool folders = m_View == View::Folders;
         const auto counts = !folders ? m_Counts : Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
-        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab);
+        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
@@ -1554,6 +1637,7 @@ namespace DXEngine
             { Chip::Skyboxes, "Skyboxes", at(AssetKind::Skybox) },
             { Chip::Scenes,   "Scenes",   at(AssetKind::Scene) },
             { Chip::Prefabs,  "Prefabs",  at(AssetKind::Prefab) },
+            { Chip::Materials, "Materials", at(AssetKind::Material) },
             { Chip::Other,    "Other",    other },
         };
         for (size_t i = 0; i < std::size(chips); ++i)
@@ -1846,6 +1930,7 @@ namespace DXEngine
             if (ImGui::MenuItem("Import model...")) PickAndImport();
             if (ImGui::MenuItem("Import texture or image...")) ImportImageFile();
             ImGui::Separator();
+            if (m_View == View::Folders && ImGui::MenuItem("New material")) ShowMade(ctx, MaterialTools::MakeNew(ctx, StoredFolder(ctx, m_Current)));
             if (m_View == View::Folders) ctx.files.DrawFolderItems(ctx, StoredFolder(ctx, m_Current));
             if (ImGui::MenuItem("Refresh")) m_RescanPending = true;
             ImGui::EndPopup();
@@ -1890,7 +1975,8 @@ namespace DXEngine
         ThumbnailCache::Thumb thumb;
         if (!used || !used->missing) switch (e.kind)
         {
-        case AssetKind::Model:   thumb = m_Thumbs.Model(full); break;
+        case AssetKind::Model:
+        case AssetKind::Material: thumb = m_Thumbs.Model(full); break;
         case AssetKind::Texture: thumb = m_Thumbs.Image(full, ThumbnailCache::kTileSize); break;
         case AssetKind::Skybox:  thumb = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kTileSize); break;
         default: break;
@@ -1944,6 +2030,7 @@ namespace DXEngine
             ImGui::TextUnformatted(several ? Describe(AllChosen(ctx)).c_str() : v.title.c_str());
             ImGui::TextColored(EditorTheme::Colors().textDim, several ? (e.kind == AssetKind::Model || e.kind == AssetKind::Prefab ? "Drop on the viewport to add the models and prefabs" : "Drop on Favourites to add them there") : e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
                                                                : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
+                                                               : e.kind == AssetKind::Material ? "Drop on an object, or on a material in the Inspector"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
             if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, several ? "Drop on a folder to move them there" : "Drop on a folder to move it there");
             ImGui::EndTooltip();
@@ -1998,6 +2085,9 @@ namespace DXEngine
             break;
         case AssetKind::Prefab:
             AddAllToScene(ctx, { FullPath(e.path) });
+            break;
+        case AssetKind::Material:
+            UseMaterial(ctx, e);
             break;
         case AssetKind::Texture:
             m_ShowDetails = true;                                // the details pane has the big picture
@@ -2080,8 +2170,13 @@ namespace DXEngine
             if (ImGui::MenuItem("Select its copies", nullptr, false, ctx.scene != nullptr)) ctx.selection.SetMany(Prefabs::Copies(*ctx.scene, stored));
             break;
         }
+        case AssetKind::Material:
+            if (ImGui::MenuItem("Put on the selected objects", nullptr, false, ctx.scene && ctx.selection.Get().IsValid())) UseMaterial(ctx, e);
+            break;
         case AssetKind::Texture:
             if (ImGui::MenuItem("Show details")) { SelectPath(e.path); m_ShowDetails = true; }
+            if (EntryNamed(e.path) && ImGui::MenuItem("Make a material")) MakeMaterialOf(ctx, MaterialTools::SetOf(e, m_Entries));
+            if (EntryNamed(e.path) && ImGui::IsItemHovered()) ImGui::SetTooltip("With the pictures beside it that belong to it: normal, roughness, ORM ...");
             break;
         default:
             break;
@@ -2149,6 +2244,9 @@ namespace DXEngine
         case AssetKind::Prefab:
             ImGui::TextColored(c.textDim, "Double click or drag it into the viewport to place a copy.");
             break;
+        case AssetKind::Material:
+            ImGui::TextColored(c.textDim, "Drag it onto an object. Double click puts it on the selected ones.");
+            break;
         default:
             break;
         }
@@ -2178,7 +2276,8 @@ namespace DXEngine
         ThumbnailCache::Thumb thumb;
         if (!missing) switch (e.kind)
         {
-        case AssetKind::Model:   thumb = m_Thumbs.Model(full); break;
+        case AssetKind::Model:
+        case AssetKind::Material: thumb = m_Thumbs.Model(full); break;
         case AssetKind::Texture: thumb = m_Thumbs.Image(full, ThumbnailCache::kPreviewSize); break;
         case AssetKind::Skybox:  thumb = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kPreviewSize); break;
         default: break;
@@ -2323,6 +2422,16 @@ namespace DXEngine
             ImGui::EndDisabled();
             break;
         }
+        case AssetKind::Material:
+            ImGui::BeginDisabled(!ctx.scene || !ctx.selection.Get().IsValid());
+            ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            if (ImGui::Button("Put on the selected objects", wide)) UseMaterial(ctx, e);
+            ImGui::PopStyleColor();
+            ImGui::EndDisabled();
+            break;
+        case AssetKind::Texture:
+            if (EntryNamed(e.path) && ImGui::Button("Make a material", ImVec2(-1.0f, 0.0f))) MakeMaterialOf(ctx, MaterialTools::SetOf(e, m_Entries));
+            break;
         default:
             break;
         }

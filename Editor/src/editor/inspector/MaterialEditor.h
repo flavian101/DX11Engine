@@ -7,15 +7,20 @@
 // the owner an OVERRIDE (MaterialFactory::CreateOverride, copy on write) and edits that; Reset drops it again. The scene file saves an
 // override as "the model's material + what differs", so the edit survives a reload, an undo and Play.
 //
-//     MaterialEditor::Slots(overrides, count, [&](size_t i) { return mesh->GetMaterial(i); }, device, hasTangents);
+// A slot may also use a material FILE (MaterialLibrary, MaterialTools): one material for many objects. An edit of it is seen on all of them,
+// unless "Only for this object" makes an override of it first.
+//
+//     MaterialEditor::Slots(ctx, overrides, count, [&](size_t i) { return mesh->GetMaterial(i); }, hasTangents);
 // ============================================================================
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace DXEngine
 {
+    struct EditorContext;
     class Material;
     namespace RHI { class IGraphicsDevice; }
 
@@ -33,17 +38,33 @@ namespace DXEngine
             Override,       // the owner's override of an asset's material
             Own,            // set on the owner itself: edited in place (shared with whatever else uses the same object)
             Copy,           // the same in a copy of a prefab: a change is that copy's
+            File,           // a material file's: edited in place, for everybody
+            FileOverride,   // the owner's override of a material file's
+        };
+
+        // What was asked for besides an edit: the caller does it AFTER the call (the block may still be using the material).
+        struct Wish
+        {
+            enum class What
+            {
+                Nothing,
+                Reset,      // drop the override
+                UseFile,    // the material of 'file' instead
+                LeaveFile,  // no file any more
+                MakeFile,   // a new file that looks like this
+                OnlyHere,   // an override of the file's material
+                IntoFile,   // what the override changed goes into the file
+            } what = What::Nothing;
+            std::string file;
         };
 
         // One material's block (a tree node titled with its name and a colour swatch). 'index' keeps blocks apart (ImGui ids); 'meshHasTangents'
-        // decides whether a normal map gets a warning. 'resetRequested' is set when Reset was clicked: the caller drops the override AFTER
-        // the call (the block may still be using it).
-        void Draw(Material& shown, const Edit& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, Origin origin,
-                  bool& resetRequested, int index, bool meshHasTangents);
+        // decides whether a normal map gets a warning.
+        Wish Draw(Material& shown, const Edit& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, Origin origin, int index, bool meshHasTangents);
 
         struct SlotsResult
         {
-            bool   changed = false;       // something was edited, an override made or reset
+            bool   changed = false;       // something was edited, an override made or reset, a file taken
             size_t shown = 0;             // blocks drawn (a slot with no material at all draws none)
         };
         // A block per slot 0..count-1 (or per entry of 'overrides' when it has more). Slot i shows overrides[i] when set, else base(i). The
@@ -51,8 +72,7 @@ namespace DXEngine
         // Reset makes overrides[i] null again. 'own' (when given) is asked before a slot's own material is written to, for the one to write
         // to instead: copies of a prefab share theirs (Prefabs::OwnMaterial). It may change 'overrides' itself.
         using OwnOf = std::function<std::shared_ptr<Material>(const std::shared_ptr<Material>&)>;
-        SlotsResult Slots(std::vector<std::shared_ptr<Material>>& overrides, size_t count,
-                          const std::function<std::shared_ptr<Material>(size_t)>& base,
-                          const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase = 0, const OwnOf& own = {});
+        SlotsResult Slots(EditorContext& ctx, std::vector<std::shared_ptr<Material>>& overrides, size_t count,
+                          const std::function<std::shared_ptr<Material>(size_t)>& base, bool meshHasTangents, int idBase = 0, const OwnOf& own = {});
     }
 }

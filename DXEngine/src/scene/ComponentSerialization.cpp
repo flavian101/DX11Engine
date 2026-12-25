@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ComponentSerialization.h"
+#include "scene/material/MaterialLibrary.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
 #include "resources/material/Material.h"
@@ -35,6 +36,26 @@ namespace DXEngine
                 }
             }
         }
+    }
+
+    std::string ComponentSaveContext::NameMaterial(const Material& material)
+    {
+        if (material.GetFile().empty()) return bridge.NameMaterial(material);
+        fileMaterials.emplace(material.GetFile(), &material);
+        return material.GetFile();
+    }
+
+    std::shared_ptr<Material> ComponentLoadContext::ResolveMaterial(const std::string& name)
+    {
+        return Cached(m_Materials, name, [&](const std::string& n) -> std::shared_ptr<Material>
+        {
+            if (!MaterialLibrary::IsFile(n)) return bridge.ResolveMaterial(n);
+            if (const auto known = fileMaterials.find(n); known != fileMaterials.end()) return known->second;
+            std::string why;
+            const std::shared_ptr<Material> m = bridge.Materials().Get(n, *this, &why);
+            if (!m) Missing(why);
+            return m;
+        });
     }
 
     bool ComponentLoadContext::ModelIsThere(const std::string& partName)
@@ -115,7 +136,7 @@ namespace DXEngine::SceneJson
                 materials.Push(std::move(entry));
                 continue;
             }
-            const std::string ref = ctx.bridge.NameMaterial(*m);
+            const std::string ref = ctx.NameMaterial(*m);
             Value entry = Value::MakeObject();
             if (!ref.empty())             entry.Set("ref", ref);
             else if (ctx.materialsByValue) entry.Set("material", SceneSerializer::MaterialValueToJson(*m, ctx));
@@ -167,11 +188,11 @@ namespace DXEngine::SceneJson
     }
 
     // A copy that may be edited apart from the original: an override gets an override of its own (one object, one override), any other
-    // material stays shared (as Duplicate always kept them).
+    // material stays shared (as Duplicate always kept them). So does a material file's, which may be based on a model's material itself.
     std::vector<std::shared_ptr<Material>> OwnOverrides(std::vector<std::shared_ptr<Material>> list)
     {
         for (std::shared_ptr<Material>& material : list)
-            if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
+            if (material && material->IsOverride() && material->GetFile().empty()) material = MaterialFactory::CreateOverride(material);
             else if (material && !material->GetStandsFor().empty())
             {
                 const std::shared_ptr<Material> copy = MakeStandIn(Json::Parse(material->GetStandsFor()).value, material->ModelLacksIt());

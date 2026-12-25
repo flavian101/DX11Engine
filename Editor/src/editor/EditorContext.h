@@ -14,6 +14,7 @@
 #include "ViewportNavigation.h"
 #include "CameraPilot.h"
 #include "scene/Scene.h"
+#include "scene/material/MaterialLibrary.h"
 #include "ViewportMath.h"
 #include "assets/model/ModelLibrary.h"
 #include "scene/terrain/TerrainSettings.h"
@@ -128,6 +129,12 @@ namespace DXEngine
         // Models and prefabs were dropped onto the viewport from the Content Browser (their paths). The browser imports the models and adds all of
         // it to the scene on its next Update, then clears this.
         std::vector<std::string> droppedAssets;
+
+        // The material file a value of which is being dragged (MaterialEditor begins it, the host ends it with the gesture).
+        MaterialGesture materialGesture;
+
+        // A tool wrote a new file into the assets folder: the Content Browser looks again, then this is cleared.
+        bool filesAdded = false;
 
         // written by the viewport panel every frame, read by the host and the other panels
         bool viewportHovered = false;

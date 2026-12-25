@@ -73,6 +73,7 @@ dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a 
 dx_add_test(scene/prefab_tests)                 # prefabs: copies, their own changes, updating the file, reverting, prefabs in prefabs, undo, missing files
 add_test(NAME prefab_tests_more_edits COMMAND prefab_tests --more-edits)       # the other half of its random edits
 set_tests_properties(prefab_tests_more_edits PROPERTIES LABELS unit TIMEOUT 120)
+dx_add_test(scene/material_file_tests)          # material files: one for many objects, changes, undo, overrides, a model's material, bad files, other names
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
 dx_add_test(scene/missing_assets_tests)         # files a scene names: finding and replacing them, and keeping what could not be loaded
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
@@ -173,6 +174,7 @@ dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, dup
 dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window with the mouse: boxes, arrows, trying the values; --look writes pictures
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
+dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked

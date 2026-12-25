@@ -13,6 +13,7 @@
 // ============================================================================
 #include "resources/material/MaterialSlots.h"
 #include "resources/material/MaterialTypes.h"
+#include "resources/material/TextureNames.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -43,6 +44,8 @@ namespace DXEngine
         // would silence the map: these ask for factor 1 instead (glTF's rule: no factor = 1 when there is a map). A roughness
         // map that came from FBX "shininess" also asks for 1: the factor assimp derived from that number is not a multiplier.
         bool normalMapIsDirectX = false;           // the normal map's file name says DirectX style ("..._nor_dx_...")
+        bool smoothness = false;                   // the roughness map is 1 - roughness (Material::SetSmoothness; of a packed one 'packing' says it)
+        const PackedLayout* packing = nullptr;     // of the map in TextureSlot::Specular
 
         bool metallicFactorToOne  = false;
         bool roughnessFactorToOne = false;
@@ -51,15 +54,9 @@ namespace DXEngine
     };
 
     // 'files': the file of each kind the material has (a kind it does not have is absent). 'fileGave...Factor': the file
-    // itself carried an explicit factor (glTF always does; FBX does not).
-    MapPlan PlanMaps(const std::map<SourceMap, std::string>& files, bool fileGaveMetallicFactor, bool fileGaveRoughnessFactor);
-
-    // ---- file name hints (lower case tokens split at anything that is not a letter or digit)
-    bool NameHintsPackedData(const std::string& file);   // "x_orm.png", "x_arm.jpg": occlusion / roughness / metallic in R / G / B
-    bool NameHintsGloss(const std::string& file);        // "x_gloss.png", "smoothness": 1 - roughness
-    bool NameHintsRoughness(const std::string& file);    // "x_rough.exr", "roughness"
-    bool NameHintsNormal(const std::string& file);       // "x_nor_gl.exr", "normal", "nrm"
-    bool NameHintsDirectX(const std::string& file);      // "x_nor_dx.png", "directx": green channel points down
+    // itself carried an explicit factor (glTF always does; FBX does not). 'channelsAreFixed': the format itself says which channel has what
+    // (glTF: roughness in green, metallic in blue), so the files' names are not asked (TextureNames.h).
+    MapPlan PlanMaps(const std::map<SourceMap, std::string>& files, bool fileGaveMetallicFactor, bool fileGaveRoughnessFactor, bool channelsAreFixed = false);
 
     // ---- numbers the engine's material does not have under the same name
     // glTF's "specular" and "index of refraction" as MaterialProperties::specularLevel (1 = the usual 4 %, an index of 1.5).

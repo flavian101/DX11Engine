@@ -78,6 +78,7 @@ namespace DXEngine::Assets
         case AssetKind::Skybox:  return "Skybox";
         case AssetKind::Scene:   return "Scene";
         case AssetKind::Prefab:  return "Prefab";
+        case AssetKind::Material: return "Material";
         case AssetKind::Shader:  return "Shader";
         case AssetKind::Other:   return "File";
         }
@@ -93,6 +94,7 @@ namespace DXEngine::Assets
         case AssetKind::Skybox:  return "Skyboxes";
         case AssetKind::Scene:   return "Scenes";
         case AssetKind::Prefab:  return "Prefabs";
+        case AssetKind::Material: return "Materials";
         case AssetKind::Shader:  return "Shaders";
         case AssetKind::Other:   return "Files";
         }
@@ -129,6 +131,7 @@ namespace DXEngine::Assets
         if (IsTextureExtension(e)) return AssetKind::Texture;
         if (e == ".dxscene") return AssetKind::Scene;
         if (e == ".dxprefab") return AssetKind::Prefab;
+        if (e == ".dxmat") return AssetKind::Material;
         if (OneOf(e, { ".hlsl", ".hlsli", ".fx", ".fxh" })) return AssetKind::Shader;
         return AssetKind::Other;
     }

@@ -3,10 +3,14 @@
 #include "editor/AssetPicker.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
+#include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
+#include "editor/MaterialTools.h"
 #include "editor/PropertyGrid.h"
 #include "resources/material/Material.h"
+#include "resources/material/MaterialSetup.h"
 #include "resources/texture/ImageLoader.h"
+#include "scene/material/MaterialLibrary.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -57,12 +61,12 @@ namespace DXEngine::MaterialEditor
             ImGui::PushID(static_cast<int>(slot));
             if (AssetPicker::Row(label, path, options))
             {
-                if (path.empty()) edit().SetTexture(slot, nullptr);
+                if (path.empty()) MaterialSetup::UseTexture(edit(), slot, nullptr, {});
                 else if (device)
                 {
                     std::error_code ec;
                     if (auto texture = ImageLoader::LoadForSlot(*device, AssetNames::FromStoredPath(path, std::filesystem::current_path(ec).generic_string()), slot))
-                        edit().SetTexture(slot, texture);
+                        MaterialSetup::UseTexture(edit(), slot, texture, path);
                 }
             }
             ImGui::PopID();
@@ -75,6 +79,77 @@ namespace DXEngine::MaterialEditor
             int channel = m.GetDataChannel(slot);
             if (PropertyGrid::Combo(label, channel, kChannelNames, 4))
                 edit().SetDataChannel(slot, channel);
+        }
+
+        // The packed map: which channel has what. An order that is known is one choice; each channel can also be said by itself.
+        void PackingRows(Material& m, const EditMaterial& edit)
+        {
+            if (!m.GetTexture(TextureSlot::Specular)) return;
+            if (m.GetTexture(TextureSlot::Roughness) || m.GetTexture(TextureSlot::Metallic))
+            {
+                PropertyGrid::Text("  Channels", "not used: a roughness or metallic map is set");
+                return;
+            }
+            const std::vector<PackedLayout>& layouts = PackedLayouts::All();
+            const PackedLayout* const now = MaterialSetup::LayoutOf(m);
+            std::vector<const char*> names;
+            for (const PackedLayout& layout : layouts) names.push_back(layout.name);
+            if (!now) names.push_back("An order of its own");
+            int index = now ? static_cast<int>(now - layouts.data()) : static_cast<int>(layouts.size());
+            if (PropertyGrid::Combo("  Channels", index, names.data(), static_cast<int>(names.size())) && index < static_cast<int>(layouts.size()))
+                MaterialSetup::UseLayout(edit(), layouts[static_cast<size_t>(index)]);
+
+            static const char* const kPacked[] = { "R", "G", "B", "A", "Not in it" };
+            const DirectX::XMFLOAT4& c = m.GetProperties().packedChannels;
+            int occlusion = static_cast<int>(c.x), roughness = static_cast<int>(c.y), metallic = static_cast<int>(c.z);
+            const bool changed = PropertyGrid::Combo("  Occlusion in", occlusion, kPacked, 5) | PropertyGrid::Combo("  Roughness in", roughness, kPacked, 5)
+                               | PropertyGrid::Combo("  Metallic in", metallic, kPacked, 5);
+            if (changed) edit().SetPackedChannels(occlusion, roughness, metallic);
+        }
+
+        void SmoothnessRow(Material& m, const EditMaterial& edit, TextureSlot slot)
+        {
+            if (!m.GetTexture(slot)) return;
+            bool smoothness = m.IsSmoothness(slot);
+            if (PropertyGrid::Checkbox(slot == TextureSlot::Specular ? "  Holds smoothness##packed" : "  Holds smoothness", smoothness, "The image has 1 - roughness: white is polished. Unity's maps and \"gloss\" maps do."))
+                edit().SetSmoothness(slot, smoothness);
+        }
+
+        // Light of its own.
+        void GlowRows(Material& m, const EditMaterial& edit)
+        {
+            // (a value that is dragged to black or to 0 on the way: its row stays until it is let go)
+            const ImGuiID heldId = ImGui::GetID("glow held");
+            const bool held = ImGui::GetStateStorage()->GetBool(heldId);
+            bool holds = false;
+            if (m.GetShadingModel() != ShadingModel::Emissive)
+            {
+                bool glows = MaterialSetup::Glows(m);
+                if (PropertyGrid::Checkbox("Glows", glows, "It gives light of its own, on top of what falls on it. It does not light what is around it: add a light for that."))
+                    MaterialSetup::SetGlow(edit(), glows);
+                if (!glows && !held) return;
+            }
+            const MaterialProperties& p = m.GetProperties();
+            DirectX::XMFLOAT4 emissive = p.emissiveColor;
+            if (PropertyGrid::Color3("Emissive", &emissive.x, true)) edit().SetEmissiveColor(emissive);
+            holds = ImGui::IsItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+            float intensity = p.emissiveIntensity;
+            if (PropertyGrid::Float("Emissive power", intensity, 0.05f, 0.0f, 100.0f)) edit().SetEmissiveIntensity(intensity);
+            ImGui::GetStateStorage()->SetBool(heldId, holds || ImGui::IsItemActive());
+        }
+
+        // The material file this one is, or is based on.
+        const std::string& FileOf(const Material& m) { return !m.GetFile().empty() || !m.GetParent() ? m.GetFile() : m.GetParent()->GetFile(); }
+
+        void FileRow(const Material& m, Wish& wish)
+        {
+            std::string path = FileOf(m);
+            AssetPicker::Options options;
+            options.kind = AssetPicker::Kind::Material;
+            options.importFolder = "materials";
+            options.emptyText = "None (a material of its own)";
+            options.tooltip = "A material file: one material for many objects, in any scene.";
+            if (AssetPicker::Row("Material file", path, options)) wish = { path.empty() ? Wish::What::LeaveFile : Wish::What::UseFile, path };
         }
 
         // The water shading model keeps its settings in the material's ordinary values (Water.ps.hlsl): here under their own names.
@@ -97,8 +172,9 @@ namespace DXEngine::MaterialEditor
         }
     }
 
-    void Draw(Material& m, const Edit& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, Origin origin, bool& resetRequested, int index, bool meshHasTangents)
+    Wish Draw(Material& m, const Edit& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, Origin origin, int index, bool meshHasTangents)
     {
+        Wish wish;
         MaterialProperties& p = m.GetProperties();       // read here, written only through the setters below
         const bool lit = m.GetShadingModel() == ShadingModel::Lit;
         const bool terrainModel = m.GetShadingModel() == ShadingModel::Terrain;
@@ -108,18 +184,26 @@ namespace DXEngine::MaterialEditor
         // the title carries a colour swatch, so a long list can be told apart at a glance
         const float h = ImGui::GetTextLineHeight();
         const std::string gap(static_cast<size_t>(std::ceil((h * 1.3f + 6.0f) / std::max(ImGui::CalcTextSize(" ").x, 1.0f))), ' ');   // room for the swatch
-        const std::string title = gap + m.GetName() + (origin == MaterialOrigin::Override ? "  (edited)" : "") + "###mat" + std::to_string(index);   // "###": the ID ignores the label, so the node keeps its open state and a drag in progress when the first edit makes the override
+        const std::string title = gap + m.GetName() + (origin == MaterialOrigin::Override || origin == MaterialOrigin::FileOverride ? "  (edited)" : "") + "###mat" + std::to_string(index);   // "###": the ID ignores the label, so the node keeps its open state and a drag in progress when the first edit makes the override
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const bool open = ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
         const float x0 = start.x + ImGui::GetTreeNodeToLabelSpacing();           // where the label begins: the swatch goes in the blank we left
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x0, start.y + 1.0f), ImVec2(x0 + h * 1.3f, start.y + 1.0f + h),
                                                   ImGui::ColorConvertFloat4ToU32(ImVec4(p.diffuseColor.x, p.diffuseColor.y, p.diffuseColor.z, 1.0f)), 3.0f);
-        if (!open) return;
+        if (!open) return wish;
 
         // ---------------- surface ----------------
         if (PropertyGrid::Begin("material"))
         {
-            PropertyGrid::Text("Shading", "%s", ShadingModelName(m.GetShadingModel()));
+            if (shaded) FileRow(m, wish);
+            if (shaded)
+            {
+                static constexpr ShadingModel kModels[] = { ShadingModel::Lit, ShadingModel::Emissive, ShadingModel::Unlit };
+                static const char* const kNames[] = { "Lit (PBR)", "Emissive (glows)", "Unlit (its colour as it is)" };
+                int model = static_cast<int>(std::find(std::begin(kModels), std::end(kModels), m.GetShadingModel()) - std::begin(kModels));
+                if (PropertyGrid::Combo("Shading", model, kNames, 3)) MaterialSetup::UseShading(edit(), kModels[model]);
+            }
+            else PropertyGrid::Text("Shading", "%s", ShadingModelName(m.GetShadingModel()));
 
             if (water)
                 WaterRows(m, edit);
@@ -128,6 +212,7 @@ namespace DXEngine::MaterialEditor
                 DirectX::XMFLOAT4 diffuse = p.diffuseColor;
                 if (PropertyGrid::Color4("Colour", &diffuse.x)) edit().SetDiffuseColor(diffuse);
             }
+            if (shaded) GlowRows(m, edit);
 
             if (terrainModel)
             {
@@ -191,14 +276,6 @@ namespace DXEngine::MaterialEditor
                 if (PropertyGrid::Checkbox("Flip normal Y", flipY)) edit().SetNormalFlipY(flipY);
             }
 
-            if (shaded)
-            {
-                DirectX::XMFLOAT4 emissive = p.emissiveColor;
-                if (PropertyGrid::Color3("Emissive", &emissive.x, true)) edit().SetEmissiveColor(emissive);
-                float intensity = p.emissiveIntensity;
-                if (PropertyGrid::Float("Emissive power", intensity, 0.05f, 0.0f, 100.0f)) edit().SetEmissiveIntensity(intensity);
-            }
-
             if (lit && !m.IsGlass())
             {
                 PropertyGrid::Note("Clear glass, for a filled thing. A hollow one or a window pane: set its Thickness to 0.");
@@ -245,9 +322,12 @@ namespace DXEngine::MaterialEditor
                 if (lit)
                 {
                     TextureRow(m, edit, device, TextureSlot::Normal, "Normal");
-                    TextureRow(m, edit, device, TextureSlot::Specular, "Packed (ORM)", "R = occlusion, G = roughness, B = metallic (glTF style). Ignored when a roughness or metallic map is set.");
+                    TextureRow(m, edit, device, TextureSlot::Specular, "Packed (ORM)", "Occlusion, roughness and metallic in one image: ORM, ARM, RMA, a mask map. Its name says the order, or choose it below.");
+                    PackingRows(m, edit);
+                    SmoothnessRow(m, edit, TextureSlot::Specular);
                     TextureRow(m, edit, device, TextureSlot::Roughness, "Roughness");
                     ChannelRow(m, edit, TextureSlot::Roughness, "  Roughness channel");
+                    SmoothnessRow(m, edit, TextureSlot::Roughness);
                     TextureRow(m, edit, device, TextureSlot::Metallic, "Metallic");
                     ChannelRow(m, edit, TextureSlot::Metallic, "  Metallic channel");
                     TextureRow(m, edit, device, TextureSlot::AmbientOcclusion, "Occlusion");
@@ -312,7 +392,19 @@ namespace DXEngine::MaterialEditor
             break;
         case MaterialOrigin::Override:
             PropertyGrid::Note("Changed for this object only.");
-            if (ImGui::Button("Reset to the model's material")) resetRequested = true;
+            if (ImGui::Button("Reset to the model's material")) wish.what = Wish::What::Reset;
+            break;
+        case MaterialOrigin::File:
+            PropertyGrid::Note("A material file: a change is seen on every object that uses it, and saved at once.");
+            if (ImGui::Button("Only for this object")) wish.what = Wish::What::OnlyHere;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("This object gets changes of its own; what you do not change follows the file.");
+            break;
+        case MaterialOrigin::FileOverride:
+            PropertyGrid::Note("Changed for this object only. What is not changed follows the file.");
+            if (ImGui::Button("Reset to the file")) wish.what = Wish::What::Reset;
+            PropertyGrid::SameLineIfFits("Put into the file");
+            if (ImGui::Button("Put into the file")) wish.what = Wish::What::IntoFile;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every object that uses the file gets these changes.");
             break;
         case MaterialOrigin::Copy:
             PropertyGrid::Note("The prefab's. A change is this copy's only, until Update prefab.");
@@ -321,12 +413,18 @@ namespace DXEngine::MaterialEditor
             PropertyGrid::Note("Shared: this changes every object that uses it.");
             break;
         }
+        if (shaded && origin != MaterialOrigin::File && origin != MaterialOrigin::FileOverride)
+        {
+            if (origin == MaterialOrigin::Override) PropertyGrid::SameLineIfFits("Make a material file");
+            if (ImGui::Button("Make a material file")) wish.what = Wish::What::MakeFile;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Saves it in assets/materials, for other objects to use too.");
+        }
         ImGui::TreePop();
+        return wish;
     }
 
-    SlotsResult Slots(std::vector<std::shared_ptr<Material>>& overrides, size_t count,
-                      const std::function<std::shared_ptr<Material>(size_t)>& base,
-                      const std::shared_ptr<RHI::IGraphicsDevice>& device, bool meshHasTangents, int idBase, const OwnOf& own)
+    SlotsResult Slots(EditorContext& ctx, std::vector<std::shared_ptr<Material>>& overrides, size_t count,
+                      const std::function<std::shared_ptr<Material>(size_t)>& base, bool meshHasTangents, int idBase, const OwnOf& own)
     {
         SlotsResult result;
         const size_t rows = std::max(count, overrides.size());
@@ -336,11 +434,19 @@ namespace DXEngine::MaterialEditor
             const std::shared_ptr<Material> shown = hasEntry ? overrides[i] : (i < count ? base(i) : nullptr);   // (a copy: alive through the frame)
             if (!shown) continue;
             ++result.shown;
-            const Origin origin = !hasEntry ? Origin::FromModel : shown->IsOverride() ? Origin::Override : own ? Origin::Copy : Origin::Own;
+            const bool isFile = hasEntry && !shown->GetFile().empty(), ofFile = hasEntry && !isFile && shown->GetParent() && !shown->GetParent()->GetFile().empty();
+            const Origin origin = !hasEntry ? Origin::FromModel : isFile ? Origin::File : ofFile ? Origin::FileOverride : shown->IsOverride() ? Origin::Override : own ? Origin::Copy : Origin::Own;
 
+            bool ofAFile = false;                                      // a file's was changed: what is based on it follows
             const Edit edit = [&, i]() -> Material&
             {
                 result.changed = true;
+                if (isFile)
+                {
+                    if (ctx.scene) ctx.materialGesture.Begin(*ctx.scene, shown);
+                    ofAFile = true;
+                    return *shown;
+                }
                 if (overrides.size() <= i) overrides.resize(i + 1);        // entries before it stay "the asset's own" (null)
                 std::shared_ptr<Material>& slot = overrides[i];
                 if (!slot) slot = MaterialFactory::CreateOverride(base(i));
@@ -348,26 +454,44 @@ namespace DXEngine::MaterialEditor
                 return *slot;
             };
 
-            bool resetRequested = false;
             if (hasEntry && !shown->GetStandsFor().empty())      // its model is missing: what is said about it is kept, not edited
             {
                 std::string file;
                 AssetReferences::ForEach(Json::Parse(shown->GetStandsFor()).value, [&](const AssetReferences::Reference& r) { if (file.empty() && r.certain) file = r.file; });
                 ImGui::PushID(idBase + static_cast<int>(i));
                 ImGui::PushTextWrapPos();
-                ImGui::TextColored(EditorTheme::Colors().danger, shown->ModelLacksIt() ? "Material %zu is not in its model any more:" : "Material %zu comes from a model that could not be loaded:", i + 1);
+                ImGui::TextColored(EditorTheme::Colors().danger, shown->ModelLacksIt() ? "Material %zu is not in its model any more:" : "Material %zu could not be loaded:", i + 1);
                 ImGui::TextUnformatted(file.c_str());
                 ImGui::PopTextWrapPos();
                 if (ImGui::Button("Use the mesh's own instead")) { overrides[i].reset(); result.changed = true; }
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forgets the missing material. (Content Browser > Used by this scene finds the model again.)");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forgets the missing material. (Content Browser > Used by this scene finds what is missing.)");
                 ImGui::PopID();
                 continue;
             }
-            Draw(*shown, edit, device, origin, resetRequested, idBase + static_cast<int>(i), meshHasTangents);
-            if (resetRequested && i < overrides.size())        // after the call: the block above may still be using the override
+            const Wish wish = Draw(*shown, edit, ctx.device, origin, idBase + static_cast<int>(i), meshHasTangents);
+            if (ofAFile) ctx.materialGesture.Follow();
+            if (wish.what == Wish::What::Nothing) continue;
+
+            // after the call: the block above may still have been using the material
+            const auto put = [&](std::shared_ptr<Material> material)
             {
-                overrides[i].reset();
+                if (overrides.size() <= i) overrides.resize(i + 1);
+                overrides[i] = std::move(material);
                 result.changed = true;
+            };
+            const std::shared_ptr<Material> usual = i < count ? base(i) : nullptr;
+            switch (wish.what)
+            {
+            case Wish::What::Reset:     put(ofFile ? shown->GetParent() : nullptr); break;
+            case Wish::What::UseFile:   if (auto material = MaterialTools::Load(ctx, wish.file)) put(std::move(material)); break;
+            case Wish::What::LeaveFile: put(usual ? nullptr : MaterialTools::Detached(shown)); break;
+            case Wish::What::MakeFile:  if (auto material = MaterialTools::MakeFile(ctx, shown)) put(std::move(material)); break;
+            case Wish::What::OnlyHere:  put(MaterialFactory::CreateOverride(shown)); break;
+            case Wish::What::IntoFile:
+                if (ctx.scene) MaterialLibrary::Apply(*ctx.scene, shown->GetParent(), *shown);
+                put(shown->GetParent());
+                break;
+            default: break;
             }
         }
         return result;

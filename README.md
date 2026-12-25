@@ -88,6 +88,10 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
 * A **prefab** is something built once and placed many times. Right click an object in the Hierarchy > **Make prefab...**, then double click
   its file in the Content Browser (or drag it onto the viewport) for each copy. Change any copy, and **Update prefab** in the Inspector gives
   the change to all of them; without it the change stays that copy's own, and **Revert** drops it.
+* A **material** is edited in the Inspector: **Shading** chooses between Lit, Emissive and Unlit, **Glows** makes a lit one glow as well, and one
+  image that holds occlusion, roughness and metallic (ORM, RMA, a Unity mask map) goes into its row under Textures, with its channel order below.
+  **Make a material file** turns it into a `.dxmat` that many objects can share: a change is seen on all of them. The Content Browser's **Material**
+  button makes a new one, a right click on a texture makes one of the whole set, and a tile dragged onto an object puts it there.
 * **File > Save / Open / New** (Ctrl+S / Ctrl+O / Ctrl+N, Ctrl+Shift+S for Save As) write and read the scene as a `.dxscene` text file. It stores
   names for meshes, models and textures, not the assets themselves, so keep the files it names where they were. Problems found while loading
   are listed in the Console.

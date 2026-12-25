@@ -15,6 +15,7 @@
 #include "scene/UnloadedAssets.h"
 #include "scene/prefab/Prefab.h"
 #include "scene/prefab/PrefabLibrary.h"
+#include "scene/material/MaterialLibrary.h"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -38,7 +39,8 @@ struct Disk : FakeFiles::Project
 {
     std::string root;
     std::shared_ptr<PrefabLibrary> library = std::make_shared<PrefabLibrary>();
-    explicit Disk(std::string r) : root(std::move(r)) { models.clear(); SharePrefabs(library); }
+    std::shared_ptr<MaterialLibrary> materials = std::make_shared<MaterialLibrary>();
+    explicit Disk(std::string r) : root(std::move(r)) { models.clear(); SharePrefabs(library); ShareMaterials(materials); }
     std::string Where(const std::string& name) const { return AssetNames::FromStoredPath(name, root); }
     bool IsThere(const std::string& name) override { return fs::exists(P(Where(name))); }
     std::shared_ptr<Mesh> ResolveMesh(const std::string& n) override { Know(n); return Project::ResolveMesh(n); }
@@ -76,7 +78,7 @@ private:
 struct Through : IAssetBridge
 {
     Disk& d;
-    explicit Through(Disk& disk) : d(disk) { SharePrefabs(d.library); }
+    explicit Through(Disk& disk) : d(disk) { SharePrefabs(d.library); ShareMaterials(d.materials); }
     std::string NameMesh(const Mesh& m) override { return d.NameMesh(m); }
     std::string NameMaterial(const Material& m) override { return d.NameMaterial(m); }
     std::string NameTexture(const RHI::ITexture& t, TextureSlot s) override { return d.NameTexture(t, s); }
@@ -129,6 +131,7 @@ struct Bench
         AssetPicker::SetSource(&panel);
 
         ctx.scene = &scene;
+        disk->materials->SetOpenScene(&scene);
         ctx.projectRoot = root;
         ctx.makeBridge = [this] { return std::make_unique<Through>(*disk); };
         ctx.sceneText = [this] { return history.Text(); };

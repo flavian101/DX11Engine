@@ -43,6 +43,8 @@ namespace DXEngine::PlatformDialogs
     std::string OpenRockFile();
     // A scatter preset (*.dxscatter, ScatterPreset).
     std::string OpenScatterFile();
+    // A material file (*.dxmat, MaterialLibrary).
+    std::string OpenMaterialFile();
 
     // Any file, for a kind that has no dialog of its own. 'title' is the dialog's caption.
     std::string OpenAnyFile(const std::string& title);

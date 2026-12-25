@@ -212,7 +212,7 @@ namespace DXEngine
                     if (fs::is_regular_file(file, ec))
                     {
                         destination = Destination(file, m_Root);
-                        if (ExtensionOf(file) == ".dxprefab") { if (!TakePrefab(stored, file, destination)) destination.clear(); }
+                        if (ExtensionOf(file) == ".dxprefab" || ExtensionOf(file) == ".dxmat") { if (!TakeDocument(stored, file, destination)) destination.clear(); }
                         else if (!Copy(file, destination)) destination.clear();
                         else if (ModelFiles::IsModel(file))
                         {
@@ -238,14 +238,14 @@ namespace DXEngine
                     return destination;
                 }
 
-                // A prefab names files as a scene does (and other prefabs): it goes along with the names that point at the copies.
-                bool TakePrefab(const std::string& stored, const fs::path& file, const std::string& destination)
+                // A prefab names files as a scene does (and other prefabs), a material file its pictures: it goes along with the names that point at the copies.
+                bool TakeDocument(const std::string& stored, const fs::path& file, const std::string& destination)
                 {
                     m_Mapped[stored] = destination;                      // (known before what is in it is read: one inside itself ends here)
                     std::string text;
-                    if (!ReadBytes(file, text)) { Warn("the prefab '" + stored + "' cannot be read"); return false; }
+                    if (!ReadBytes(file, text)) { Warn("'" + stored + "' cannot be read"); return false; }
                     const Json::ParseResult parsed = Json::Parse(text);
-                    if (!parsed.ok) { Warn("the prefab '" + stored + "' is not valid: " + parsed.error); return false; }
+                    if (!parsed.ok) { Warn("'" + stored + "' is not valid: " + parsed.error); return false; }
                     return Write(destination, Rewrite(parsed.value).Dump() + "\n");
                 }
 

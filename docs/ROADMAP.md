@@ -151,9 +151,17 @@ assets.
   material's name plus ONLY the keys that differ: `{"ref": "model/horse.fbx#material/0", "roughness": 0.35, "state": {..}, "textures":
   {"Normal": null}}` (a texture of `null` was taken away). Loading starts from a copy of the named material, so every key that is not
   there keeps following the model; a model that cannot be loaded drops the override with a warning (the entity falls back to the mesh's own
-  material). An override of a material the bridge has no name for is written in full. Decision: names, like Godot's `res://`
+  material). An override of a material the bridge has no name for is written in full; one whose shading was changed also says `"shading"`. Decision: names, like Godot's `res://`
   paths, because they need no extra files; an asset id (a `.meta` file next to each asset) is the upgrade when moving or renaming files
   becomes a daily pain.
+* **A material file** (`*.dxmat`, `"format": "dxengine.material"`, `scene/material/MaterialLibrary`) is one material for many objects: the same keys as an
+  entry of the `materials` table, below `"material"`, and its name is the file's name. A scene and a prefab write `{"ref": "assets/materials/Brass.dxmat"}`. One host has
+  one `Material` object per file, so a change is seen everywhere at once; the editor writes the file at each undo step, and Undo and Play put the values back
+  (a snapshot holds them under `"materialFiles"`). An object can have changes of its own on top (an override whose parent is the file's material);
+  what it did not change follows the file (`Material::Follow`). A file made of a model's material whose pictures are inside the model says `"ref"` and
+  what differs. A file that is away is kept by name like everything else. When another program writes the file, that version wins over older undo steps
+  (`age` in the snapshot): undoing goes back to what the other one wrote, never past it. An image an object has of its own keeps the way it is read
+  (channel, smoothness), whatever the file's image is.
 * **The names the engine writes** (`AssetNames`, `EngineAssetBridge`): generated meshes carry all their parameters
   (`primitive/cube?size=2`, `primitive/sphere?radius=1&segments=32`, `primitive/plane?...`, `primitive/quad?...`); parts of an imported model are
   `model/<path>#mesh/<i>` and `model/<path>#material/<j>` (the model is imported on demand when the library does not have it); a texture is its
@@ -238,7 +246,13 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
 * Material colours, light colours and ambient are linear. Colour textures are sRGB formats, data textures are UNORM; the
   colour space belongs to the slot and `ImageLoader` requires it as an argument.
 * `ShadingModel` picks the shader file; `RenderState` (blend, cull, depth, queue) picks the pipeline and draw order.
-  A material never changes its own shading model.
+  A material never changes its own shading model because a value was set; the Inspector's Shading choice does it through `MaterialSetup::UseShading`
+  (Lit, Emissive and Unlit only: the others read the values in their own way), which also makes the change visible (a glow gets a colour and a power).
+* Occlusion, roughness and metallic can be one image. Which channel holds which is `packedChannels` of the material (4 = not in the image); the known
+  orders (ORM, RMA, MRA, glTF, Unity's mask map and metallic map) and how files are named are in `TextureNames.h`, used by the importer and the
+  editor alike. A glossiness map is read as 1 - roughness when the material says "holds smoothness", said separately for
+  the roughness map (`packedChannels.w` bit 1) and the packed one (bit 2). An override writes only the channels it says itself, `null` for the others,
+  and `"smoothness": {"Roughness": true}`.
 * One BRDF (`EvaluateDirectLight`), one place that finds lights (`ShadeLocalLights`), one surface evaluation
   (`EvaluateSurface` in `surface.hlsli`).
 * Shadows: one atlas texture, all views in one structured buffer; a light gets all its tiles or none; casters are not

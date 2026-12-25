@@ -665,7 +665,7 @@ namespace DXEngine
                     ImGui::PushID(static_cast<int>(v));
                     if (item.variants.size() > 1) ImGui::TextDisabled("Variant %zu", v + 1);
                     if (item.variants[v].object) PropertyGrid::Note("It looks like the object: edit that one's materials.");
-                    else if (MaterialEditor::Slots(item.variants[v].materials, model->materials.size(), [&](size_t i) { return model->materials[i]; }, ctx.device, true, static_cast<int>(1000 + v * 100),
+                    else if (MaterialEditor::Slots(ctx, item.variants[v].materials, model->materials.size(), [&](size_t i) { return model->materials[i]; }, true, static_cast<int>(1000 + v * 100),
                              ctx.scene && Prefabs::CopyOf(*ctx.scene, self).IsValid() ? MaterialEditor::OwnOf([&](const std::shared_ptr<Material>& m) { return Prefabs::OwnMaterial(*ctx.scene, self, m); }) : MaterialEditor::OwnOf()).changed)
                         ctx.MarkEdited();
                     ImGui::PopID();

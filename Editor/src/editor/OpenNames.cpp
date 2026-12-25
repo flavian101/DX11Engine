@@ -3,6 +3,7 @@
 #include "SceneFileController.h"
 #include "assets/LoadedNames.h"
 #include "scene/SceneSerializer.h"
+#include "scene/material/MaterialLibrary.h"
 #include "scene/prefab/PrefabLibrary.h"
 
 namespace DXEngine
@@ -18,6 +19,7 @@ namespace DXEngine
         const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge ? ctx.makeBridge() : nullptr;
         if (bridge)
         {
+            bridge->Materials().Renamed(renamed);                      // (first: reading the prefabs again reads their materials)
             bridge->Prefabs().Renamed(renamed, *bridge);
             if (history.IsActive()) out = history.Rename(ctx, *bridge, renamed, keep);
         }
