@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "assets/FileMoves.h"
+#include "core/LoadProgress.h"
 #include "assets/FileOps.h"
 #include "assets/AssetIndex.h"
 #include "assets/SameBytes.h"
@@ -323,8 +324,10 @@ namespace DXEngine::FileMoves
             }
 
             std::set<std::string> inFolders;                             // files that move with their folder
+            size_t done = 0;
             for (const Move& m : plan.asked)
             {
+                if (plan.asked.size() > 1) LoadProgress::Report("changing names", done++, plan.asked.size());
                 const bool folder = fs::is_directory(project.Whole(m.from), ec);
                 if (project.KeyOf(m.from) != project.KeyOf(m.to) && fs::exists(project.Whole(m.to), ec)) throw Failed{ "there is " + Quoted(m.to) + " already" };
                 move(m.from, m.to);

@@ -1407,7 +1407,18 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * File names are UTF-8 in every program of the engine (`cmake/Utf8.manifest`), so any letters work whatever the system's language is.
   * Tests: `file_moves_tests`, `asset_file_tools_tests` (`--look <folder>` writes pictures). *Not in C3:* renaming a model means it is prepared once more
     when it is loaded next; changes made in the Explorer are seen as missing files (C1's "Find file...").
-* C4 (not done): faster daily use (favourites, recent files, filters that stay).
+* C4 (done, tested natively): **faster daily use.** The left column also has *Favourites* (files and folders with a star: on the tile, in the menu, or
+  dropped there) and *Recent* (the last 40 files that were added to a scene, opened, imported or chosen for something). The lists of the asset fields show
+  both first. The folder, the view, the filter, list or tiles and the sizes are as they were left at the next start; what was typed into the search is not.
+  * Several at once: Ctrl or Shift + click, Ctrl + A, a box drawn from an empty place. They are dragged, moved, deleted, starred, imported and added to
+    the scene together; what does not lie in the project's folder stays, and the dialog says so. "Take back" undoes the whole move. Of several, only what is
+    still among the tiles stays chosen: nothing is deleted that is not seen.
+  * Models that are added together come in when the last one is loaded, side by side and as one undo step; prefabs with them follow in the same row.
+  * The parts, each on its own: `BrowserMemory` (the project's `.editor/content_browser.json`; renames are followed, a file that is gone keeps its star
+    until it is back), `PathSelection` (what a click means), `RowPlacement` (side by side), `PathPayload` (several paths dragged; a field takes the first).
+    `AssetFileTools` takes any number of files and folders.
+  * Tests: `content_browser_tests` (`--look <folder>` writes pictures). *Not in C4:* a new name for several files at once; moving through the tiles with
+    the arrow keys.
 
 ## 5. Verification status
 

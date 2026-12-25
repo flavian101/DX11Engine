@@ -103,6 +103,7 @@ namespace DXEngine
             Application::Get().GetWindow().RequestClose();
         };
         m_SceneFile = std::make_unique<SceneFileController>(std::move(hooks));
+        m_Assets.OpenMemory(BrowserMemory::kFile);                     // favourites, recent files, how it was left
         AssetPicker::SetSource(&m_Assets);                             // every asset field lists what the Content Browser has
 
         SceneBrowser::Hooks scenes;
@@ -228,6 +229,7 @@ namespace DXEngine
     void Editor::RememberScene(const std::string& path)
     {
         const std::string stored = path.empty() ? std::string() : AssetNames::ToStoredPath(path, ProjectRoot());
+        m_Assets.NoteUsed(path);
         if (stored == m_Prefs.lastScene) return;
         m_Prefs.lastScene = stored;
         SaveEditorPrefs(m_Prefs);
@@ -927,7 +929,7 @@ namespace DXEngine
                 else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) m_SceneFile->New(m_Ctx);
                 else if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { if (io.KeyShift) RequestRedo(); else RequestUndo(); }
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) RequestRedo();
-                else if (ImGui::IsKeyPressed(ImGuiKey_A, false)) SelectAll();
+                else if (ImGui::IsKeyPressed(ImGuiKey_A, false)) { if (!m_Assets.HasKeyboard()) SelectAll(); }      // (the Content Browser: its tiles)
                 else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F, false) && !IsPlaying()) ViewAlignment::AlignSelectionToView(m_Ctx);
                 else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false) && !IsPlaying()) ViewAlignment::TogglePilot(m_Ctx);
             }
@@ -1250,7 +1252,7 @@ namespace DXEngine
                 { "End   (Shift: Drop to rest)", "The selection falls straight down onto what is under it;  Shift: it tumbles until it lies still" },
                 { "Ctrl / Shift + click", "Add to the selection (Ctrl: take out); in the hierarchy Shift selects a range" },
                 { "Left drag (viewport)", "Select everything inside the box" },
-                { "Ctrl + A", "Select all" },
+                { "Ctrl + A", "Select all (Content Browser: every tile shown; there too: Ctrl or Shift + click, or draw a box)" },
                 { "Q  W  E  R", "Select / move / rotate / scale tool (and back to Select mode)" },
                 { "Shift + 1  2  3  4  5", "Select / Landscape / Scatter / Water / Rock mode (or the mode bar over the viewport)" },
                 { "T", "Landscape mode on / off (a terrain is selected)" },
@@ -1263,7 +1265,7 @@ namespace DXEngine
                 { "F2", "Rename (Hierarchy; Content Browser: the file or folder)" },
                 { "Ctrl + Z  /  Ctrl + Y", "Undo / redo (Ctrl + Shift + Z also redoes)" },
                 { "Ctrl + D", "Duplicate" },
-                { "Delete", "Delete (Content Browser: the file or folder, into the Recycle Bin)" },
+                { "Delete", "Delete (Content Browser: the files or folders, into the Recycle Bin)" },
                 { "F1", "Play / Stop (Stop puts the scene back as it was)" },
                 { "Esc", "Back to Select mode;  in Select mode: quit (not while typing in a field)" },
             };

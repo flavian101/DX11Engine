@@ -8,12 +8,14 @@
 // ============================================================================
 #include "scene/Scene.h"
 #include "scene/prefab/Prefab.h"
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace DXEngine
 {
     struct EditorContext;
+    class RowPlacement;
 
     class PrefabTools
     {
@@ -24,7 +26,9 @@ namespace DXEngine
         // ---- asking
         void AskName(EditorContext& ctx, Entity root);                          // the dialog, then Make
         void Make(EditorContext& ctx, Entity root, const std::string& file);
-        void Place(const std::string& file, Uuid parent = {});                  // ahead of the camera; 'file' as the project stores paths
+        // Ahead of the camera; 'file' as the project stores paths. Several that are asked for at once stand beside each other; 'row': beside what stands
+        // in it already. 'select': it is selected then, with the others of its row; else the selection stays (the user has gone on to something else).
+        void Place(const std::string& file, Uuid parent = {}, std::shared_ptr<RowPlacement> row = {}, bool select = true);
         void Update(EditorContext& ctx, Entity copy);
         void Revert(EditorContext& ctx, Entity copy);
         void RevertChange(EditorContext& ctx, Entity copy, const Prefabs::Change& change);
@@ -63,6 +67,8 @@ namespace DXEngine
             Uuid entity;
             std::string file;
             Prefabs::Change change;
+            std::shared_ptr<RowPlacement> row;
+            bool select = true;
         };
         const std::vector<Prefabs::Change>& ChangesOf(EditorContext& ctx, Entity copy);
 

@@ -16,8 +16,9 @@ namespace DXEngine::FileOps
     std::string Key(const std::filesystem::path& path);
 
     bool Read(const std::filesystem::path& file, std::string& text);
-    // Beside its place first, then into it: what was there is whole until the new text is.
-    bool Write(const std::filesystem::path& file, const std::string& text, std::string* error = nullptr);
+    // Beside its place first, then into it: what was there is whole until the new text is. 'tries': how often, with a twentieth of a second between them,
+    // while another program holds it.
+    bool Write(const std::filesystem::path& file, const std::string& text, std::string* error = nullptr, int tries = 40);
     // Windows holds a file that was just written for a moment (it is looked at for viruses): a move is tried for two seconds. Never over another file.
     bool Move(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec);
     bool IsReadOnly(const std::filesystem::path& file);

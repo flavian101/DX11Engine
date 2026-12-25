@@ -87,7 +87,7 @@ namespace DXEngine::FileOps
         return !in.bad();
     }
 
-    bool Write(const fs::path& file, const std::string& text, std::string* error)
+    bool Write(const fs::path& file, const std::string& text, std::string* error, int tries)
     {
         std::error_code ec;
         if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
@@ -100,11 +100,11 @@ namespace DXEngine::FileOps
             out.flush();
             written = static_cast<bool>(out);
         }
-        for (int i = 0; written && i < 40; ++i)
+        for (int i = 0; written && i < tries; ++i)
         {
             fs::rename(beside, file, ec);                            // (replaces what is there)
             if (!ec) return true;
-            if (IsReadOnly(file)) break;
+            if (IsReadOnly(file) || i + 1 == tries) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         std::error_code ignore;

@@ -6,6 +6,7 @@
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
 #include "MetreGrid.h"
+#include "PathPayload.h"
 #include "EditorTheme.h"
 #include "SceneEditing.h"
 #include "ScenePlacement.h"
@@ -142,20 +143,10 @@ namespace DXEngine
         else
             ImGui::Dummy(avail);                      // the first frame: the texture does not exist yet
         const bool overImage = ImGui::IsItemHovered();
-        if (ImGui::BeginDragDropTarget())                 // a model dragged here from the Content Browser
+        if (ImGui::BeginDragDropTarget())                 // models and prefabs dragged here from the Content Browser
         {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(AssetsPanel::kModelPayload))
-            {
-                const char* text = static_cast<const char*>(payload->Data);
-                size_t length = 0;
-                while (length < static_cast<size_t>(payload->DataSize) && text[length] != '\0') ++length;
-                ctx.droppedModelPath.assign(text, length);
-            }
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(PrefabTools::kPayload))
-            {
-                const char* text = static_cast<const char*>(payload->Data);
-                ctx.prefabs.Place(AssetNames::ToStoredPath(std::string(text, strnlen(text, static_cast<size_t>(payload->DataSize))), ctx.projectRoot));
-            }
+            for (const char* type : { AssetsPanel::kModelPayload, PrefabTools::kPayload })
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) ctx.droppedAssets = PathPayload::Read(*payload);
             ImGui::EndDragDropTarget();
         }
         const ImVec2 imageMin = ImGui::GetItemRectMin();

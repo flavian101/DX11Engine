@@ -12,6 +12,7 @@ namespace DXEngine::BrowserUi
     // ==================================================================
     ImVec4 KindColor(Assets::AssetKind kind);
     Icon   KindIcon(Assets::AssetKind kind);
+    ImVec4 StarColor();
     ImU32  Tint(const ImVec4& color, float alphaScale = 1.0f);
 
     // 'text' cut to 'maxWidth' pixels, with "..." where it was cut.
@@ -36,6 +37,8 @@ namespace DXEngine::BrowserUi
         bool        badgeCheck = false;      // a model that is imported
         bool        dimmed = false;          // not available (drawn faded)
         bool        missing = false;         // the file is not there (drawn in red)
+        bool        canStar = false;         // it can be a favourite: a star to press while the mouse is over it
+        bool        starred = false;         // it is one: the star is always there
     };
 
     struct ItemResult
@@ -43,6 +46,7 @@ namespace DXEngine::BrowserUi
         bool hovered = false;
         bool clicked = false;                // pressed
         bool doubleClicked = false;
+        bool star = false;                   // its star was pressed (and nothing else)
     };
 
     // The caller has done PushID. The tile is the LAST ITEM afterwards: BeginPopupContextItem / BeginDragDropSource work on it.

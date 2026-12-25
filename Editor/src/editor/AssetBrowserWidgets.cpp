@@ -93,7 +93,22 @@ namespace DXEngine::BrowserUi
             list->AddCircleFilled(center, radius, Tint(fill));
             EditorIcons::Draw(list, icon, center, radius * 1.25f, iconColor);
         }
+
+        // The star of a tile or row that has just been drawn. A press on it is about nothing else.
+        void DrawStar(ImDrawList* list, const ItemVisual& item, ItemResult& result, ImVec2 center, float radius, bool plate)
+        {
+            if (!item.canStar || (!item.starred && !result.hovered)) return;
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const bool over = result.hovered && std::fabs(mouse.x - center.x) <= radius * 1.2f && std::fabs(mouse.y - center.y) <= radius * 1.2f;
+            if (plate) list->AddCircleFilled(center, radius, IM_COL32(12, 13, 16, over ? 230 : 170));
+            EditorIcons::Draw(list, item.starred ? Icon::Star : Icon::StarOutline, center, radius * (over ? 1.6f : 1.35f), Tint(item.starred || over ? StarColor() : ImVec4(1, 1, 1, 0.8f)));
+            if (!over) return;
+            result.star = result.clicked;
+            result.clicked = result.doubleClicked = false;
+        }
     }
+
+    ImVec4 StarColor() { return ImVec4(1.0f, 0.79f, 0.28f, 1.0f); }
 
     float TileHeight(float tileSize)
     {
@@ -166,6 +181,8 @@ namespace DXEngine::BrowserUi
         else if (item.failed)
             DrawBadge(list, ImVec2(imgMax.x - badge - 3.0f * scale, imgMin.y + badge + 3.0f * scale), badge, c.warning, Icon::Warning, IM_COL32(40, 28, 6, 255));
 
+        DrawStar(list, item, result, ImVec2(imgMax.x - badge - 3.0f * scale, imgMax.y - badge - 6.0f * scale), badge, true);
+
         // the two lines under it
         const float textW = tileSize - 2.0f * pad;
         const float textY = imgMax.y + 5.0f * scale;
@@ -213,7 +230,7 @@ namespace DXEngine::BrowserUi
         const float nameX = tMax.x + 10.0f * scale;
         const float typeX = min.x + width * 0.58f;
         const float sizeRight = max.x - 12.0f * scale;
-        list->AddText(ImVec2(nameX, textY), Tint(c.text, item.dimmed ? 0.5f : 1.0f), FitText(item.title, typeX - nameX - 8.0f * scale).c_str());
+        list->AddText(ImVec2(nameX, textY), Tint(c.text, item.dimmed ? 0.5f : 1.0f), FitText(item.title, typeX - nameX - 46.0f * scale).c_str());
         if (!item.caption.empty())
             list->AddText(ImVec2(typeX, textY), Tint(item.missing ? c.danger : c.textDim), FitText(item.caption, sizeRight - typeX - 70.0f * scale).c_str());
         if (!item.detail.empty())
@@ -223,6 +240,7 @@ namespace DXEngine::BrowserUi
         }
         if (item.badgeCheck)
             EditorIcons::Draw(list, Icon::Check, ImVec2(typeX - 14.0f * scale, min.y + height * 0.5f), 12.0f * scale, Tint(c.success));
+        DrawStar(list, item, result, ImVec2(typeX - 33.0f * scale, min.y + height * 0.5f), 8.5f * scale, false);
         return result;
     }
 

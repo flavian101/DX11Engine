@@ -3,6 +3,7 @@
 #include "AssetsPanel.h"
 #include "EditorContext.h"
 #include "EditorTheme.h"
+#include "PathPayload.h"
 #include "PlatformDialogs.h"
 #include "ProjectScenes.h"
 #include "assets/AssetIndex.h"
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -37,6 +39,24 @@ namespace DXEngine
         std::string StemOf(const AssetFileTools::Target& t) { const std::string name = NameOf(t.path); return name.substr(0, name.size() - EndingOf(t).size()); }
         std::string Shown(const std::string& folder) { return folder == "assets" ? std::string("Assets") : folder.rfind("assets/", 0) == 0 ? folder.substr(7) : folder; }
         fs::path Whole(const EditorContext& ctx, const std::string& path) { return ToPath(AssetNames::FromStoredPath(path, ctx.projectRoot)); }
+
+        std::string Count(size_t files, size_t folders)
+        {
+            const auto some = [](size_t n, const char* one) { return std::to_string(n) + " " + one + (n == 1 ? "" : "s"); };
+            return !folders ? some(files, "file") : !files ? some(folders, "folder") : some(files, "file") + " and " + some(folders, "folder");
+        }
+        // Without what lies in a folder that is there itself: it goes with the folder.
+        template<class T, class F> void OnlyOutermost(std::vector<T>& all, F pathOf)
+        {
+            std::unordered_set<std::string> keys, taken;
+            for (const T& t : all) keys.insert(FileOps::Lower(pathOf(t)));
+            std::erase_if(all, [&](const T& t)
+            {
+                const std::string key = FileOps::Lower(pathOf(t));
+                for (size_t slash = key.rfind('/'); slash != std::string::npos && slash > 0; slash = key.rfind('/', slash - 1)) if (keys.count(key.substr(0, slash))) return true;
+                return !taken.insert(key).second;
+            });
+        }
 
         template<class T> bool IsReady(const std::future<T>& f) { return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
 
@@ -59,12 +79,21 @@ namespace DXEngine
     }
 
     // ---------------------------------------------------------------- asking
-    void AssetFileTools::Open(Asking what, const Target& target)
+    std::string AssetFileTools::Describe(const Targets& targets)
+    {
+        if (targets.size() == 1) return "'" + NameOf(targets.front().path) + "'";
+        const size_t folders = static_cast<size_t>(std::count_if(targets.begin(), targets.end(), [](const Target& t) { return t.folder; }));
+        return Count(targets.size() - folders, folders);
+    }
+
+    void AssetFileTools::Open(Asking what, Targets targets, size_t others)
     {
         Close();
         m_Asking = what;
         m_Appearing = true;
-        m_Target = target;
+        if (targets.empty()) targets.push_back({});
+        m_Targets = std::move(targets);
+        m_Others = others;
         m_Problems.clear();
     }
 
@@ -81,57 +110,85 @@ namespace DXEngine
         return false;
     }
 
-    void AssetFileTools::LookWhoUses(EditorContext& ctx, const Target& target)
+    void AssetFileTools::LookWhoUses(EditorContext& ctx)
     {
+        std::vector<std::string> paths;
+        for (const Target& t : m_Targets) paths.push_back(t.path);
         m_UsersKnown = false;
         m_CameUsers = m_Came;
         m_Users = {};
         m_StopUsers = std::make_shared<Stop>();
-        m_LookUsers = std::async(std::launch::async, [stop = m_StopUsers, root = ctx.projectRoot, path = target.path] { return FileMoves::LookAtDeleting(root, { path }, &stop->flag); });
+        m_LookUsers = std::async(std::launch::async, [stop = m_StopUsers, root = ctx.projectRoot, paths = std::move(paths)] { return FileMoves::LookAtDeleting(root, paths, &stop->flag); });
         m_OpenSceneUses = false;
     }
 
     void AssetFileTools::AskRename(EditorContext& ctx, const Target& target)
     {
         if (!IsFree(ctx)) return;
-        Open(Asking::Rename, target);
+        Open(Asking::Rename, { target });
         std::snprintf(m_Name, sizeof m_Name, "%s", StemOf(target).c_str());
-        LookWhoUses(ctx, target);
+        LookWhoUses(ctx);
     }
 
-    void AssetFileTools::AskMove(EditorContext& ctx, const Target& target)
+    void AssetFileTools::AskMove(EditorContext& ctx, Targets targets, size_t others)
     {
-        if (!IsFree(ctx)) return;
-        Open(Asking::Move, target);
+        OnlyOutermost(targets, [](const Target& t) { return t.path; });
+        if (targets.empty() || !IsFree(ctx)) return;
+        Open(Asking::Move, std::move(targets), others);
         m_Folder.clear();
         m_Folders = { "assets" };
         const std::string root = Utf8(Whole(ctx, "assets"));
         std::set<std::string> cubes;                                 // (the six pictures of a sky are one thing: nothing goes in there)
         for (const Assets::AssetEntry& e : Assets::ScanAssets(root)) if (e.isCubeMap) cubes.insert(e.path);
         for (const std::string& f : Assets::ScanFolders(root)) if (!cubes.count(f)) m_Folders.push_back("assets/" + f);
-        LookWhoUses(ctx, target);
+        // Where they cannot go: where all of them are, and into one of them.
+        m_NotThere.clear();
+        const std::string first = FileOps::Lower(FolderOf(m_Targets.front().path));
+        if (std::all_of(m_Targets.begin(), m_Targets.end(), [&](const Target& t) { return FileOps::Lower(FolderOf(t.path)) == first; })) m_NotThere.insert(first);
+        for (const Target& t : m_Targets) if (t.folder) for (const std::string& f : m_Folders) if (Assets::IsSameOrInside(f, t.path)) m_NotThere.insert(FileOps::Lower(f));
+        LookWhoUses(ctx);
     }
 
     void AssetFileTools::AskNewFolder(EditorContext& ctx, const std::string& parent)
     {
         if (!IsFree(ctx)) return;
-        Open(Asking::NewFolder, { parent, true });
+        Open(Asking::NewFolder, { Target{ parent, true } });
         std::snprintf(m_Name, sizeof m_Name, "%s", "New folder");
     }
 
-    void AssetFileTools::AskDelete(EditorContext& ctx, const Target& target)
+    void AssetFileTools::AskDelete(EditorContext& ctx, Targets targets, size_t others)
     {
-        if (!IsFree(ctx)) return;
-        Open(Asking::Delete, target);
+        OnlyOutermost(targets, [](const Target& t) { return t.path; });
+        if (targets.empty() || !IsFree(ctx)) return;
+        Open(Asking::Delete, std::move(targets), others);
         m_WithTheirs = true;
-        LookWhoUses(ctx, target);
+        LookWhoUses(ctx);
     }
 
-    void AssetFileTools::MoveTo(EditorContext& ctx, const std::string& path, const std::string& folder)
+    void AssetFileTools::MoveTo(EditorContext& ctx, const std::vector<std::string>& paths, const std::string& folder)
     {
-        const std::string from = AssetNames::ToStoredPath(AssetNames::FromStoredPath(path, ctx.projectRoot), ctx.projectRoot);
-        if (from.empty() || FileOps::Lower(FolderOf(from)) == FileOps::Lower(folder) || FileOps::Lower(from) == FileOps::Lower(folder)) return;     // it is there, or is it
-        Look(ctx, { { from, folder + "/" + NameOf(from) } }, NameOf(from) + " moved to " + Shown(folder));
+        std::vector<std::string> names;
+        size_t others = 0;
+        for (const std::string& path : paths)
+        {
+            std::string from = AssetNames::ToStoredPath(AssetNames::FromStoredPath(path, ctx.projectRoot), ctx.projectRoot);
+            if (from.empty()) continue;
+            if (paths.size() > 1 && (AssetNames::IsEngineName(from) || ToPath(from).is_absolute())) { ++others; continue; }          // not the project's own: it stays
+            names.push_back(std::move(from));
+        }
+        OnlyOutermost(names, [](const std::string& n) { return n; });
+        std::vector<FileMoves::Move> moves;
+        size_t folders = 0;
+        for (const std::string& from : names)
+        {
+            if (FileOps::Lower(FolderOf(from)) == FileOps::Lower(folder) || FileOps::Lower(from) == FileOps::Lower(folder)) continue;     // it is there, or is it
+            std::error_code ec;
+            if (fs::is_directory(Whole(ctx, from), ec)) ++folders;
+            moves.push_back({ from, folder + "/" + NameOf(from) });
+        }
+        if (moves.empty()) return;
+        const std::string what = moves.size() == 1 ? NameOf(moves.front().from) : Count(moves.size() - folders, folders);
+        if (Look(ctx, std::move(moves), what + " moved to " + Shown(folder)) && others) ctx.notice = std::to_string(others) + (others == 1 ? " is" : " are") + " not in the project's folder: moving the rest";
     }
 
     void AssetFileTools::TakeBack(EditorContext& ctx)
@@ -154,7 +211,7 @@ namespace DXEngine
         {
             m_DeleteWas = std::move(m_Users);
             m_DeleteWasUsed = m_OpenSceneUses;
-            LookWhoUses(ctx, m_Target);
+            LookWhoUses(ctx);
             m_DeleteAgain = true;
         }
     }
@@ -171,7 +228,7 @@ namespace DXEngine
         m_StopLook = std::make_shared<Stop>();
         m_Look = std::async(std::launch::async, [stop = m_StopLook, root = ctx.projectRoot, moves = std::move(moves), copies = std::move(copies)]
         {
-            const LoadProgress::Scope looking("looking for what uses " + NameOf(moves.front().from));
+            const LoadProgress::Scope looking("looking for what uses " + (moves.size() == 1 ? NameOf(moves.front().from) : std::to_string(moves.size()) + " files"));
             return FileMoves::Look(root, moves, &stop->flag, copies);
         });
         return true;
@@ -229,7 +286,7 @@ namespace DXEngine
                 else
                 {
                     const std::vector<std::string> problems = m_Problems;
-                    Open(Asking::Delete, Target(m_Target));
+                    Open(Asking::Delete, Targets(m_Targets), m_Others);
                     m_Problems = problems;
                     ctx.notice = "Something has changed since: delete it all the same?";
                 }
@@ -242,17 +299,18 @@ namespace DXEngine
             m_Finished = m_Plan.problems.empty();                    // (with nothing to do: it has that name already)
             if (m_Plan.Can()) m_Do = What::Move;
             if (m_Finished) return;
-            if (m_Asking == Asking::Nothing) Open(Asking::Refused, { m_Plan.asked.empty() ? std::string() : m_Plan.asked.front().from, false });
+            if (m_Asking == Asking::Nothing) Open(Asking::Refused, {});
             m_Problems = m_Plan.problems;
         }
     }
 
     // ---------------------------------------------------------------- drawing
-    void AssetFileTools::DrawMenuItems(EditorContext& ctx, const Target& target)
+    void AssetFileTools::DrawMenuItems(EditorContext& ctx, const Targets& targets, size_t others)
     {
-        if (ImGui::MenuItem("Rename...", "F2")) AskRename(ctx, target);
-        if (ImGui::MenuItem("Move to...")) AskMove(ctx, target);
-        if (ImGui::MenuItem("Delete...", "Del")) AskDelete(ctx, target);
+        if (targets.empty()) return;
+        if (targets.size() + others == 1 && ImGui::MenuItem("Rename...", "F2")) AskRename(ctx, targets.front());
+        if (ImGui::MenuItem("Move to...")) AskMove(ctx, targets, others);
+        if (ImGui::MenuItem("Delete...", "Del")) AskDelete(ctx, targets, others);
     }
 
     void AssetFileTools::DrawFolderItems(EditorContext& ctx, const std::string& folder)
@@ -265,15 +323,19 @@ namespace DXEngine
     {
         if (!ImGui::BeginDragDropTarget()) return;
         for (const char* type : { AssetsPanel::kModelPayload, PrefabTools::kPayload, AssetsPanel::kFilePayload, kFolderPayload })
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) MoveTo(ctx, static_cast<const char*>(payload->Data), folder);
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) MoveTo(ctx, PathPayload::Read(*payload), folder);
         ImGui::EndDragDropTarget();
     }
 
-    void AssetFileTools::HandleKeys(EditorContext& ctx, const Target& target)
+    void AssetFileTools::HandleKeys(EditorContext& ctx, const Targets& targets, size_t others)
     {
-        if (!target.Has() || IsDialogOpen()) return;
-        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) AskRename(ctx, target);
-        else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) AskDelete(ctx, target);
+        if (targets.empty() || IsDialogOpen()) return;
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+        {
+            if (targets.size() + others == 1) AskRename(ctx, targets.front());
+            else ctx.notice = "One at a time: a new name is for one file or folder";
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) AskDelete(ctx, targets, others);
     }
 
     void AssetFileTools::DrawProblems() { for (const std::string& p : m_Problems) Red(p); }
@@ -323,7 +385,16 @@ namespace DXEngine
         const float scale = EditorTheme::Scale();
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(460.0f * scale, 0.0f), ImVec2(460.0f * scale, 640.0f * scale));
-        const std::string name = NameOf(m_Target.path);
+        const std::string name = Describe(m_Targets);
+        const bool one = m_Targets.size() == 1;
+        const bool folders = std::any_of(m_Targets.begin(), m_Targets.end(), [](const Target& t) { return t.folder; });
+        const auto listed = [&]                                      // several: which
+        {
+            constexpr size_t kMost = 6;
+            for (size_t i = 0; !one && i < m_Targets.size() && i < kMost; ++i) ImGui::BulletText("%s", m_Targets[i].path.c_str());
+            if (!one && m_Targets.size() > kMost) Dim("... and " + std::to_string(m_Targets.size() - kMost) + " more");
+            if (m_Others) Dim(std::to_string(m_Others) + (m_Others == 1 ? " more is" : " more are") + " chosen, but not in the project's folder: " + (m_Others == 1 ? "it stays." : "they stay."));
+        };
         const char* title = m_Asking == Asking::Rename ? "Rename###assetFiles" : m_Asking == Asking::Move ? "Move###assetFiles" : m_Asking == Asking::NewFolder ? "New folder###assetFiles"
                           : m_Asking == Asking::Delete ? "Delete###assetFiles" : "It stays where it is###assetFiles";
         if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) { if (!m_Appearing) Close(); m_Appearing = false; return; }
@@ -347,19 +418,19 @@ namespace DXEngine
         switch (m_Asking)
         {
         case Asking::Rename:
-            Dim(m_Target.path);
-            can = askName(EndingOf(m_Target)) && StemOf(m_Target) != m_Name;
+            Dim(One().path);
+            can = askName(EndingOf(One())) && StemOf(One()) != m_Name;
             DrawUsers(true);
             go = "Rename";
             break;
         case Asking::Move:
         {
-            ImGui::TextWrapped("Move '%s' to:", name.c_str());
+            ImGui::TextWrapped("Move %s to:", name.c_str());
+            listed();
             if (ImGui::BeginChild("##folders", ImVec2(0.0f, 200.0f * scale), ImGuiChildFlags_Borders))
                 for (const std::string& f : m_Folders)
                 {
-                    const bool here = FileOps::Lower(f) == FileOps::Lower(FolderOf(m_Target.path)) || (m_Target.folder && Assets::IsSameOrInside(f, m_Target.path));
-                    ImGui::BeginDisabled(here);
+                    ImGui::BeginDisabled(m_NotThere.count(FileOps::Lower(f)) != 0);
                     const std::string label = Shown(f) + "##" + f;
                     if (ImGui::Selectable(label.c_str(), f == m_Folder, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_NoAutoClosePopups))
                     {
@@ -378,20 +449,21 @@ namespace DXEngine
         }
         case Asking::NewFolder:
         {
-            Dim("In " + Shown(m_Target.path));
+            Dim("In " + Shown(One().path));
             can = askName({});
             std::error_code ec;
-            if (can && fs::exists(Whole(ctx, m_Target.path + "/" + m_Name), ec)) { Red("There is one of that name already."); can = false; }
+            if (can && fs::exists(Whole(ctx, One().path + "/" + m_Name), ec)) { Red("There is one of that name already."); can = false; }
             go = "Make it";
             break;
         }
         case Asking::Delete:
         {
-            ImGui::TextWrapped("Move '%s' to the Recycle Bin?", name.c_str());
-            if (m_UsersKnown && m_Target.folder) Dim(std::to_string(m_Users.files.size()) + (m_Users.files.size() == 1 ? " file in it (" : " files in it (") + Assets::FormatBytes(m_Users.bytes) + ")");
+            ImGui::TextWrapped("Move %s to the Recycle Bin?", name.c_str());
+            listed();
+            if (m_UsersKnown && (folders || !one)) Dim(std::to_string(m_Users.files.size()) + (m_Users.files.size() == 1 ? " file" : " files") + (one ? " in it (" : " in all (") + Assets::FormatBytes(m_Users.bytes) + ")");
             if (m_Problems.empty()) DrawUsers(false);
             if (m_UsersKnown && (!m_Users.users.empty() || m_OpenSceneUses)) Dim("What uses it keeps the name: put it back from the Recycle Bin, and it is found again.");
-            if (m_Target.path.ends_with(".dxscene")) Dim("Its sculpted ground (terrains/) stays: other scenes may use it.");
+            if (std::any_of(m_Targets.begin(), m_Targets.end(), [](const Target& t) { return t.path.ends_with(".dxscene"); })) Dim(one ? "Its sculpted ground (terrains/) stays: other scenes may use it." : "The sculpted ground of the scenes (terrains/) stays: others may use it.");
             if (m_UsersKnown && !m_Users.along.empty())
             {
                 const size_t n = m_Users.along.size();
@@ -429,26 +501,34 @@ namespace DXEngine
                 {
                 case Asking::Rename:
                 {
-                    const std::string now = m_Name + EndingOf(m_Target);
-                    Look(ctx, { { m_Target.path, (FolderOf(m_Target.path).empty() ? std::string() : FolderOf(m_Target.path) + "/") + now } }, name + " renamed to " + now);
+                    const std::string from = One().path, now = m_Name + EndingOf(One());
+                    Look(ctx, { { from, (FolderOf(from).empty() ? std::string() : FolderOf(from) + "/") + now } }, NameOf(from) + " renamed to " + now);
                     break;
                 }
                 case Asking::Move:
-                    MoveTo(ctx, m_Target.path, m_Folder);
+                {
+                    std::vector<std::string> paths;
+                    for (const Target& t : m_Targets) paths.push_back(t.path);
+                    MoveTo(ctx, paths, m_Folder);
                     break;
+                }
                 case Asking::NewFolder:
-                    m_Make = m_Target.path + "/" + m_Name;
+                    m_Make = One().path + "/" + m_Name;
                     m_Do = What::NewFolder;
                     close = true;
                     break;
                 case Asking::Delete:
+                {
                     m_Delete = m_Users.asked;
+                    const std::unordered_set<std::string> asked(m_Users.asked.begin(), m_Users.asked.end());
                     for (const std::string& f : m_Users.files)       // (import settings, which lie beside the model)
-                        if (f.ends_with(".import") && std::find(m_Users.asked.begin(), m_Users.asked.end(), f.substr(0, f.size() - 7)) != m_Users.asked.end()) m_Delete.push_back(f);
+                        if (f.ends_with(".import") && asked.count(f.substr(0, f.size() - 7))) m_Delete.push_back(f);
+                    m_DeleteTargets = m_Targets;
                     m_DeleteAlong = m_WithTheirs ? m_Users.along : std::vector<std::string>{};
                     m_Do = What::Delete;
                     close = true;
                     break;
+                }
                 default: break;
                 }
         }
@@ -514,28 +594,57 @@ namespace DXEngine
         else if (what == What::Delete)
         {
             const Recycler recycle = m_Recycle ? m_Recycle : Recycler([](const std::string& path) { return PlatformDialogs::MoveToRecycleBin(path); });
+            const LoadProgress::Scope deleting("moving files to the Recycle Bin");
+            const size_t all = m_Delete.size() + m_DeleteAlong.size();
+            size_t done = 0;
+            const auto next = [&] { LoadProgress::Report("moving files to the Recycle Bin", done++, all); };
+            Targets there, gone;                                     // (somebody may have been faster)
+            for (const Target& t : m_DeleteTargets) (fs::exists(Whole(ctx, t.path), ec) ? there : gone).push_back(t);
             std::vector<std::string> left;
+            std::unordered_set<std::string> stays;
             bool forGood = false;
             const auto remove = [&](const std::string& path)
             {
                 const fs::path whole = Whole(ctx, path);
+                if (!fs::exists(whole, ec)) { out.deleted.push_back(path); return; }
                 std::vector<std::string> files;
                 if (fs::is_directory(whole, ec))
                     for (fs::recursive_directory_iterator it(whole, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) files.push_back(path + "/" + Utf8(it->path().lexically_relative(whole)));
                 else files.push_back(path);
                 const bool binned = recycle(Utf8(whole));
-                if (fs::exists(whole, ec)) left.push_back(path);
+                if (fs::exists(whole, ec)) { left.push_back(path); stays.insert(path); }
                 else forGood = forGood || !binned;
                 // (what the system says about it is not reliable: a folder may go in part)
                 for (std::string& f : files) if (!fs::exists(Whole(ctx, f), ec)) out.deleted.push_back(std::move(f));
             };
-            const std::string name = m_Delete.empty() ? std::string() : NameOf(m_Delete.front());
-            for (const std::string& path : m_Delete) remove(path);
-            if (left.empty()) for (const std::string& path : m_DeleteAlong) remove(path);
-            if (!m_Delete.empty()) FileMoves::RemoveEmptied(ctx.projectRoot, m_DeleteAlong, FolderOf(m_Delete.front()));
+            for (const std::string& path : m_Delete)
+            {
+                next();
+                if (path.ends_with(".import") && stays.count(path.substr(0, path.size() - 7))) continue;      // a model that stays keeps its settings
+                remove(path);
+            }
+            if (left.empty()) for (const std::string& path : m_DeleteAlong) { next(); remove(path); }
+            std::map<std::string, std::string> folders;              // in small letters -> as they are written
+            for (const std::string& path : m_Delete) folders.emplace(FileOps::Lower(FolderOf(path)), FolderOf(path));
+            for (const std::string& file : m_DeleteAlong)            // the folders they were in, up to the one of the model that needed them
+            {
+                std::string above = FileOps::Lower(FolderOf(file));
+                while (!above.empty() && !folders.count(above)) above = FolderOf(above);
+                if (!above.empty()) FileMoves::RemoveEmptied(ctx.projectRoot, { file }, folders[above]);
+            }
             out.ok = left.empty();
-            out.message = left.empty() ? "'" + name + (forGood ? "' is deleted, and not all of it is in the Recycle Bin" : "' is in the Recycle Bin") + (m_DeleteAlong.empty() ? std::string() : ", with " + (m_DeleteAlong.size() == 1 ? std::string("the file") : "the " + std::to_string(m_DeleteAlong.size()) + " files") + " only it needed")
-                                       : "'" + NameOf(left.front()) + "' was not deleted: it is open in another program, or its drive has no Recycle Bin, or not enough room in it";
+            const auto were = [](const Targets& some) { return some.size() == 1 ? " was" : " were"; };
+            if (!left.empty())
+                out.message = "'" + NameOf(left.front()) + "'" + (left.size() > 1 ? " and " + std::to_string(left.size() - 1) + " more were" : " was") + " not deleted: it is open in another program, or its drive has no Recycle Bin, or not enough room in it"
+                            + (there.size() <= left.size() ? "" : forGood ? ". The others are deleted, and not all of it is in the Recycle Bin" : ". The others are in the Recycle Bin");
+            else if (there.empty()) out.message = Describe(gone) + were(gone) + " not there any more";
+            else
+            {
+                out.message = Describe(there) + (there.size() == 1 ? " is " : " are ") + (forGood ? "deleted, and not all of it is in the Recycle Bin" : "in the Recycle Bin");
+                if (!m_DeleteAlong.empty()) out.message += ", with " + (m_DeleteAlong.size() == 1 ? std::string("the file") : "the " + std::to_string(m_DeleteAlong.size()) + " files") + " only it needed";
+                if (!gone.empty()) out.message += ". " + Describe(gone) + were(gone) + " not there any more";
+            }
+            m_DeleteTargets.clear();
             m_Delete.clear();
             m_DeleteAlong.clear();
         }

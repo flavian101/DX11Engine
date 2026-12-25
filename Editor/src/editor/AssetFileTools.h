@@ -5,6 +5,7 @@
 //
 //   asking   AskRename, AskMove, AskNewFolder, AskDelete open a dialog. MoveTo is a file dropped on a folder: it is done without a question.
 //   looking  FileMoves::Look on another thread: it reads every scene, prefab and model of the project.
+//            Any number of files and folders at once: they go together, or none of them.
 //   doing    the editor calls Apply between two frames, when nothing is in the middle of something (EditorContext, OpenNames).
 //
 // A name is changed wherever it stands, all of it or nothing; TakeBack undoes the last one. What is deleted goes to the Recycle Bin, and who used it keeps
@@ -14,6 +15,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,7 +27,7 @@ namespace DXEngine
     {
     public:
         // A folder of the Content Browser that is dragged: its path as text (as AssetsPanel::kModelPayload).
-        static constexpr const char* kFolderPayload = "DX_ASSET_FOLDER";
+        static constexpr const char* kFolderPayload = "DX_ASSET_FOLDER";              // (what else is dragged with it follows: PathPayload)
 
         struct Target
         {
@@ -33,6 +35,8 @@ namespace DXEngine
             bool folder = false;                                     // (the folder of a cube map, too)
             bool Has() const { return !path.empty(); }
         };
+        using Targets = std::vector<Target>;
+        static std::string Describe(const Targets& targets);         // "'oak.glb'", "3 files and 1 folder"
 
         ~AssetFileTools();
         using Recycler = std::function<bool(const std::string& path)>;
@@ -41,11 +45,15 @@ namespace DXEngine
         void SetOpenScene(OpenScene path) { m_OpenScene = std::move(path); }            // the open scene's file, or ""
 
         // ---- asking
+        // 'others': how many more were chosen that are not the project's own, and stay (the dialog says so).
         void AskRename(EditorContext& ctx, const Target& target);
-        void AskMove(EditorContext& ctx, const Target& target);
+        void AskMove(EditorContext& ctx, const Target& target) { AskMove(ctx, Targets{ target }); }
+        void AskMove(EditorContext& ctx, Targets targets, size_t others = 0);
         void AskNewFolder(EditorContext& ctx, const std::string& parent);
-        void AskDelete(EditorContext& ctx, const Target& target);
-        void MoveTo(EditorContext& ctx, const std::string& path, const std::string& folder);
+        void AskDelete(EditorContext& ctx, const Target& target) { AskDelete(ctx, Targets{ target }); }
+        void AskDelete(EditorContext& ctx, Targets targets, size_t others = 0);
+        void MoveTo(EditorContext& ctx, const std::string& path, const std::string& folder) { MoveTo(ctx, std::vector<std::string>{ path }, folder); }
+        void MoveTo(EditorContext& ctx, const std::vector<std::string>& paths, const std::string& folder);
         bool CanTakeBack() const { return !m_Back.empty(); }
         // A name that was noted when so many renames were done (Renames), as it is now: for who holds one while a model is loading.
         size_t Renames() const { return m_Renames.size(); }
@@ -54,10 +62,11 @@ namespace DXEngine
         void TakeBack(EditorContext& ctx);
 
         // ---- drawing
-        void DrawMenuItems(EditorContext& ctx, const Target& target);                    // inside an open menu
+        void DrawMenuItems(EditorContext& ctx, const Target& target) { DrawMenuItems(ctx, Targets{ target }); }          // inside an open menu
+        void DrawMenuItems(EditorContext& ctx, const Targets& targets, size_t others = 0);
         void DrawFolderItems(EditorContext& ctx, const std::string& folder);             // ... a folder's: New folder, Take back
         void DropTarget(EditorContext& ctx, const std::string& folder);                  // right after the item of a folder
-        void HandleKeys(EditorContext& ctx, const Target& target);                       // F2, Del: the caller's window has the keyboard
+        void HandleKeys(EditorContext& ctx, const Targets& targets, size_t others = 0);  // F2, Del: the caller's window has the keyboard
         void DrawDialog(EditorContext& ctx);                                             // once a frame, outside every window
         bool IsDialogOpen() const { return m_Asking != Asking::Nothing; }
 
@@ -90,12 +99,13 @@ namespace DXEngine
         enum class Asking { Nothing, Rename, Move, NewFolder, Delete, Refused };
         enum class What { Nothing, Move, Delete, NewFolder };
 
-        void Open(Asking what, const Target& target);
+        void Open(Asking what, Targets targets, size_t others = 0);
+        const Target& One() const { return m_Targets.front(); }
         void Close();
         bool IsFree(EditorContext& ctx) const;                        // nothing else is under way (else it says so)
         bool Look(EditorContext& ctx, std::vector<FileMoves::Move> moves, std::string says, std::vector<FileMoves::Move> copies = {});
         void NoteOpenScene(EditorContext& ctx);
-        void LookWhoUses(EditorContext& ctx, const Target& target);
+        void LookWhoUses(EditorContext& ctx);
         void TakeLooks(EditorContext& ctx);
         void DrawUsers(bool changed);
         void DrawProblems();
@@ -106,10 +116,12 @@ namespace DXEngine
         // the dialog
         Asking m_Asking = Asking::Nothing;
         bool m_Appearing = false;
-        Target m_Target;
+        Targets m_Targets{ Target{} };                               // (never empty)
+        size_t m_Others = 0;
         char m_Name[160] = {};
         std::string m_Folder;                                        // Move: the one chosen
         std::vector<std::string> m_Folders;
+        std::set<std::string> m_NotThere;                            // ... and those that cannot be, in small letters
         std::vector<std::string> m_Problems;
         bool m_WithTheirs = true;                                    // Delete: also the files only it needs
 
@@ -134,6 +146,7 @@ namespace DXEngine
         What m_Do = What::Nothing;
         FileMoves::Plan m_Plan;
         std::vector<std::string> m_Delete, m_DeleteAlong;
+        Targets m_DeleteTargets;                                     // what was asked for
         bool m_DeleteAgain = false;                                  // it had to wait: who uses it is looked at once more ...
         FileMoves::Deletion m_DeleteWas;                             // ... and was this when the user said yes
         bool m_DeleteWasUsed = false;

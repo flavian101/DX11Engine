@@ -2,6 +2,7 @@
 #include "editor/PrefabTools.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
+#include "editor/RowPlacement.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/SceneSerializer.h"
 #include "scene/SceneSnapshot.h"
@@ -91,7 +92,7 @@ namespace DXEngine
     }
 
     void PrefabTools::Make(EditorContext& ctx, Entity root, const std::string& file) { if (ctx.scene && root.IsValid()) m_Asked.push_back({ What::Make, ctx.scene->GetUuid(root), file, {} }); }
-    void PrefabTools::Place(const std::string& file, Uuid parent)                    { m_Asked.push_back({ What::Place, parent, file, {} }); }
+    void PrefabTools::Place(const std::string& file, Uuid parent, std::shared_ptr<RowPlacement> row, bool select) { m_Asked.push_back({ What::Place, parent, file, {}, std::move(row), select }); }
     void PrefabTools::Update(EditorContext& ctx, Entity copy)                        { if (ctx.scene && copy.IsValid()) m_Asked.push_back({ What::Update, ctx.scene->GetUuid(copy), {}, {} }); }
     void PrefabTools::Revert(EditorContext& ctx, Entity copy)                        { if (ctx.scene && copy.IsValid()) m_Asked.push_back({ What::Revert, ctx.scene->GetUuid(copy), {}, {} }); }
     void PrefabTools::Unpack(EditorContext& ctx, Entity copy)                        { if (ctx.scene && copy.IsValid()) m_Asked.push_back({ What::Unpack, ctx.scene->GetUuid(copy), {}, {} }); }
@@ -118,6 +119,8 @@ namespace DXEngine
         for (const Entity& e : selected) pins.Pin(scene, e);
         for (const Entity& e : keep) pins.Pin(scene, e);
         std::vector<Uuid> placed;
+        RowPlacement together(ctx);
+        size_t count = 0;
 
         for (const Request& request : asked)
         {
@@ -136,10 +139,16 @@ namespace DXEngine
                 Entity copy = Prefabs::Place(scene, request.file, *bridge, e, &r);
                 if (copy.IsValid())
                 {
-                    if (!e.IsValid()) copy.Get<TransformComponent>().position = ctx.SpawnPoint();
-                    placed.push_back(scene.GetUuid(copy));
+                    if (!e.IsValid())
+                    {
+                        copy.Get<TransformComponent>().position = ctx.SpawnPoint();
+                        (request.row ? *request.row : together).Put(scene, copy);
+                    }
+                    if (request.select && request.row) for (const Uuid id : request.row->All()) if (std::find(placed.begin(), placed.end(), id) == placed.end()) placed.push_back(id);     // (all of the row is chosen)
+                    if (const Uuid id = scene.GetUuid(copy); request.select && std::find(placed.begin(), placed.end(), id) == placed.end()) placed.push_back(id);
+                    ++count;
                 }
-                out.message = r.ok ? "Placed " + NameOfFile(request.file) : "The prefab could not be placed: " + r.error;
+                out.message = r.ok ? "Placed " + (count > 1 ? Count(count, "prefab") : NameOfFile(request.file)) : "The prefab could not be placed: " + r.error;
                 break;
             }
             case What::Update:
@@ -175,7 +184,7 @@ namespace DXEngine
         if (!placed.empty())
         {
             stillThere.clear();
-            for (const Uuid id : placed) stillThere.push_back(scene.FindByUuid(id));
+            for (const Uuid id : placed) if (const Entity e = scene.FindByUuid(id); e.IsValid()) stillThere.push_back(e);
             ctx.revealSelection = true;
         }
         ctx.selection.SetMany(stillThere);

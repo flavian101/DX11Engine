@@ -23,7 +23,8 @@ namespace DXEngine
         Trigger,                                              // an area that notices who walks in
         Prefab,                                               // a copy of something kept in a file
         Probe,                                                // a place's own reflections
-        States                                                // which animation plays, and when
+        States,                                               // which animation plays, and when
+        Star, StarOutline, Clock                              // favourites (or not one yet), used last
     };
 
     namespace EditorIcons

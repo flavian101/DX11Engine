@@ -25,6 +25,11 @@ namespace DXEngine
         virtual std::string CopyIntoProject(const std::string& source, const std::string& folder) = 0;
         // Shows the asset in the Content Browser (its folder opened, the asset selected).
         virtual void Reveal(const std::string& fullPath) = 0;
+        // What the lists show first: the files that were used last (the newest first) and the favourites, those of them that are among the Entries.
+        // NoteUsed: this one was used just now.
+        virtual std::vector<const Assets::AssetEntry*> UsedLast() const { return {}; }
+        virtual std::vector<const Assets::AssetEntry*> Favourites() const { return {}; }
+        virtual void NoteUsed(const std::string& fullPath) { (void)fullPath; }
     };
 
     // ==================================================================
@@ -33,7 +38,7 @@ namespace DXEngine
     //    Colour    [pic] grass_albedo          [v] [x]
     //
     //   * a click on the field opens a list of the project's assets of that kind, with pictures and a search box (type to filter;
-    //     Enter takes the first match)
+    //     Enter takes the first match); the ones used last and the favourites come first
     //   * an asset dragged from the Content Browser can be dropped on the field
     //   * "Import from disk..." copies a file into the project first (so the scene never names a file outside it), a model with the files it needs
     //   * the small arrow shows the asset in the Content Browser; the cross clears the field

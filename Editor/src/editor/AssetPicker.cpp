@@ -191,11 +191,32 @@ namespace DXEngine::AssetPicker
             const bool enter = ImGui::InputTextWithHint("##search", "Search...", g_Search, sizeof(g_Search), ImGuiInputTextFlags_EnterReturnsTrue);
             const std::string needle = Lower(g_Search);
 
+            const auto fits = [&](const Assets::AssetEntry& e) { return !e.isCubeMap && Accepts(options.kind, e.name); };
             std::vector<const Assets::AssetEntry*> shown;
             if (g_Source)
                 for (const Assets::AssetEntry& e : g_Source->Entries())
-                    if (!e.isCubeMap && Accepts(options.kind, e.name) && (needle.empty() || Lower(e.path).find(needle) != std::string::npos))
+                    if (fits(e) && (needle.empty() || Lower(e.path).find(needle) != std::string::npos))
                         shown.push_back(&e);
+            // Nothing typed yet: what was used last, then the favourites, then all the others as they are.
+            std::unordered_map<const Assets::AssetEntry*, bool> marked;          // -> it is a favourite
+            if (needle.empty() && g_Source)
+            {
+                std::vector<const Assets::AssetEntry*> first;
+                const auto take = [&](const std::vector<const Assets::AssetEntry*>& entries, size_t most, bool favourite)
+                {
+                    for (size_t i = 0, n = 0; i < entries.size() && n < most; ++i)
+                    {
+                        if (!fits(*entries[i])) continue;
+                        const auto [mark, fresh] = marked.emplace(entries[i], favourite);
+                        if (fresh) { first.push_back(entries[i]); ++n; }
+                        else mark->second = mark->second || favourite;
+                    }
+                };
+                take(g_Source->UsedLast(), 6, false);
+                take(g_Source->Favourites(), shown.size(), true);
+                if (!marked.empty()) std::erase_if(shown, [&](const Assets::AssetEntry* e) { return marked.count(e) != 0; });
+                shown.insert(shown.begin(), first.begin(), first.end());
+            }
             if (enter && !shown.empty()) { chosen = g_Source->FullPath(*shown.front()); return true; }
 
             const float rowH = 38.0f * scale;
@@ -229,6 +250,9 @@ namespace DXEngine::AssetPicker
                         dl->AddText(ImVec2(textX, at.y + rowH * 0.5f - line), ImGui::GetColorU32(ImGuiCol_Text), e.Stem().c_str());
                         const std::string where = (e.folder.empty() ? std::string("assets") : "assets/" + e.folder) + "   " + Assets::FormatBytes(e.sizeBytes);
                         dl->AddText(ImVec2(textX, at.y + rowH * 0.5f), ImGui::ColorConvertFloat4ToU32(c.textDim), where.c_str());
+                        if (const auto mark = marked.find(&e); mark != marked.end())
+                            EditorIcons::Draw(dl, mark->second ? Icon::Star : Icon::Clock, ImVec2(ImGui::GetItemRectMax().x - 12.0f * scale, at.y + rowH * 0.5f), 13.0f * scale,
+                                              BrowserUi::Tint(mark->second ? BrowserUi::StarColor() : c.textDim));
                         ImGui::PopID();
                     }
             }
@@ -392,6 +416,7 @@ namespace DXEngine::AssetPicker
             if (EditorIcons::Button("##clear", Icon::Close, false, "Clear", button)) { path.clear(); changed = true; }
         }
         ImGui::PopID();
+        if (changed && !path.empty() && g_Source) g_Source->NoteUsed(path);
         return changed;
     }
 
@@ -415,6 +440,7 @@ namespace DXEngine::AssetPicker
             chosen = Import(options);
             took = !chosen.empty();
         }
+        if (took && g_Source) g_Source->NoteUsed(chosen);
         return took;
     }
 

@@ -8,9 +8,11 @@
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 #include "ModelThumbnailRenderer.h"
+#include "PathPayload.h"
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
+#include "assets/FileOps.h"
 #include "assets/model/ModelAsset.h"
 #include "core/LoadProgress.h"
 #include "resources/material/Material.h"
@@ -27,6 +29,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <unordered_set>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -41,7 +44,7 @@ namespace DXEngine
         // file names are UTF-8 everywhere in the engine; std::filesystem would read a narrow string in the ANSI code page on Windows
         fs::path ToPath(const std::string& utf8)
         {
-            return fs::path(std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+            return FileOps::ToPath(utf8);
         }
 
         std::string Utf8(const fs::path& p)
@@ -109,7 +112,120 @@ namespace DXEngine
         if (!ec) m_Thumbs.SetCacheFolder(Utf8(cache));
     }
 
-    AssetsPanel::~AssetsPanel() = default;
+    AssetsPanel::~AssetsPanel()
+    {
+        KeepView();
+        m_Memory.SaveIfChanged();
+    }
+
+    // ---------------------------------------------------------------- what is remembered
+    namespace
+    {
+        constexpr const char* kViewNames[] = { "folder", "used", "favourites", "recent" };                       // (in the order of AssetsPanel::View)
+        constexpr const char* kChipNames[] = { "all", "models", "textures", "skyboxes", "scenes", "prefabs", "other" };
+        template<size_t N> size_t IndexIn(const char* const (&names)[N], const std::string& name)
+        {
+            for (size_t i = 0; i < N; ++i) if (name == names[i]) return i;
+            return 0;
+        }
+    }
+
+    void AssetsPanel::OpenMemory(const std::string& file)
+    {
+        std::error_code ec;
+        m_Memory.Open(Utf8(fs::absolute(ToPath(file), ec)));
+        TakeView();
+    }
+
+    void AssetsPanel::TakeView()
+    {
+        const BrowserMemory::View& v = m_Memory.Left();
+        m_View = static_cast<View>(IndexIn(kViewNames, v.source));
+        m_Chip = static_cast<Chip>(IndexIn(kChipNames, v.kind));
+        m_Current = v.folder;                                    // (one that is gone: Rescan goes up to one that is not)
+        m_ListView = v.list;
+        m_ShowTree = v.tree;
+        m_ShowDetails = v.details;
+        m_TileSize = v.tile;
+        m_TreeWidth = v.treeWidth;
+        m_DetailsWidth = v.detailsWidth;
+        m_RevealCurrent = true;
+        m_ItemsKey.clear();
+    }
+
+    void AssetsPanel::KeepView()
+    {
+        BrowserMemory::View v;
+        v.source = kViewNames[static_cast<size_t>(m_View)];
+        v.kind = kChipNames[static_cast<size_t>(m_Chip)];
+        v.folder = m_Current;
+        v.list = m_ListView;
+        v.tree = m_ShowTree;
+        v.details = m_ShowDetails;
+        v.tile = m_TileSize;
+        v.treeWidth = m_TreeWidth;
+        v.detailsWidth = m_DetailsWidth;
+        m_Memory.SetLeft(v);
+    }
+
+    void AssetsPanel::Show(View view)
+    {
+        m_PressedOn.clear();
+        m_Box = false;
+        if (view == View::Recent) m_RecentOrder.clear();         // (the newest first again)
+        if (view != m_View || view == View::Recent) m_ItemsKey.clear();
+        m_View = view;
+    }
+
+    // The favourites and the recent files that are there right now.
+    void AssetsPanel::RefreshLists()
+    {
+        if (m_ListsVersion == m_Memory.Version() && m_ListsGeneration == m_Generation) return;
+        m_ListsVersion = m_Memory.Version();
+        m_ListsGeneration = m_Generation;
+        if (m_View == View::Favourites || m_View == View::Recent) m_ItemsKey.clear();
+
+        std::map<std::string, std::string> folderNames;
+        for (const std::string& f : m_Folders) folderNames.emplace(FileOps::Lower(f), f);
+        std::vector<std::string> files;
+        m_FavouriteNames.clear();
+        for (const std::string& name : m_Memory.Favourites())
+            if (const AssetEntry* e = EntryNamed(name)) files.push_back(e->path);
+            else if (const auto it = folderNames.find(FileOps::Lower(name)); it != folderNames.end()) m_FavouriteNames.push_back(it->second);
+        const auto byName = [](const std::string& a, const std::string& b)
+        {
+            const std::string x = FileOps::Lower(a.substr(a.rfind('/') + 1)), y = FileOps::Lower(b.substr(b.rfind('/') + 1));
+            return x != y ? x < y : a < b;
+        };
+        std::sort(m_FavouriteNames.begin(), m_FavouriteNames.end(), byName);     // the folders, then the files
+        std::sort(files.begin(), files.end(), byName);
+        m_FavouriteNames.insert(m_FavouriteNames.end(), files.begin(), files.end());
+
+        m_RecentNames.clear();
+        for (const std::string& name : m_Memory.Recent()) if (const AssetEntry* e = EntryNamed(name)) m_RecentNames.push_back(e->path);
+    }
+
+    std::vector<const AssetEntry*> AssetsPanel::UsedLast() const
+    {
+        std::vector<const AssetEntry*> all;
+        for (const std::string& name : m_Memory.Recent()) if (const AssetEntry* e = EntryNamed(name)) all.push_back(e);
+        return all;
+    }
+
+    std::vector<const AssetEntry*> AssetsPanel::Favourites() const
+    {
+        std::vector<const AssetEntry*> all;
+        for (const std::string& name : m_Memory.Favourites()) if (const AssetEntry* e = EntryNamed(name)) all.push_back(e);
+        return all;
+    }
+
+    void AssetsPanel::NoteUsed(const std::string& fullPath)
+    {
+        std::string name = fullPath.empty() ? std::string() : RelativeOf(fullPath);
+        for (const AssetEntry& e : m_Entries)                    // one of the six pictures of a sky: the sky
+            if (e.isCubeMap && std::find(e.faces.begin(), e.faces.end(), name) != e.faces.end()) { name = e.path; break; }
+        m_Memory.NoteUsed(name);
+    }
 
     void AssetsPanel::SetAssetsFolder(const std::string& folder)
     {
@@ -118,7 +234,7 @@ namespace DXEngine
         m_Current.clear();
         m_Back.clear();
         m_Forward.clear();
-        m_Selected.clear();
+        m_Selection.Clear();
     }
 
     void AssetsPanel::SetFilePicker(FilePicker picker)
@@ -151,6 +267,8 @@ namespace DXEngine
     {
         m_LastScan = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
         m_Entries = Assets::ScanAssets(m_Folder);
+        m_ByName.clear();
+        for (size_t i = 0; i < m_Entries.size(); ++i) m_ByName.emplace(FileOps::Lower(m_Entries[i].path), i);
         std::set<std::string> cubes;                             // (a cube map's folder is one thing, not a place)
         for (const AssetEntry& e : m_Entries) if (e.isCubeMap) cubes.insert(e.path);
         m_Folders = Assets::ScanFolders(m_Folder);
@@ -159,11 +277,12 @@ namespace DXEngine
         ++m_Generation;
         m_Scanned = true;
         m_ItemsKey.clear();
+        m_Items.clear();                                         // (they point into what was read before; it may be the middle of a frame)
+        ++m_ItemsVersion;
 
         while (!m_Current.empty() && !Assets::FindFolder(m_TreeAll, m_Current))       // the folder is gone: go up to one that is not
             m_Current = Assets::ParentFolder(m_Current);
-        if (!m_Selected.empty() && !Selected()) m_Selected.clear();
-        if (!m_SelectedFolder.empty() && !Assets::FindFolder(m_TreeAll, m_SelectedFolder)) m_SelectedFolder.clear();
+        m_Selection.KeepOnly([&](const std::string& name) { return AnyNamed(name) || IsFolder(name); });
     }
 
     std::string AssetsPanel::StoredFolder(const EditorContext& ctx, const std::string& folder) const
@@ -180,35 +299,35 @@ namespace DXEngine
         return { stored, e.isCubeMap };
     }
 
-    bool AssetsPanel::ShowsSelected() const
-    {
-        return std::any_of(m_Items.begin(), m_Items.end(), [&](const GridItem& item)
-        {
-            if (item.folder) return !m_SelectedFolder.empty() && item.folder->path == m_SelectedFolder;
-            const AssetEntry* e = m_SelectedFolder.empty() || m_ShowUsed ? ShownAt(item.asset) : nullptr;
-            return e && !m_Selected.empty() && e->path == m_Selected;
-        });
-    }
-
     AssetFileTools::Target AssetsPanel::SelectedTarget(const EditorContext& ctx) const
     {
-        if (!m_SelectedFolder.empty() && !m_ShowUsed) return { StoredFolder(ctx, m_SelectedFolder), true };
-        const AssetEntry* e = Selected();
-        return e ? TargetOf(ctx, *e) : AssetFileTools::Target{};
+        if (const AssetEntry* e = Selected()) return TargetOf(ctx, *e);
+        const std::string folder = m_Selection.Primary();
+        return IsFolder(folder) && m_View != View::Used ? AssetFileTools::Target{ StoredFolder(ctx, folder), true } : AssetFileTools::Target{};
     }
 
     void AssetsPanel::FilesChanged(EditorContext& ctx, const AssetFileTools::Outcome& what)
     {
         const std::string base = StoredFolder(ctx, {}) + "/";
+        std::unordered_map<std::string, const FileMoves::Move*> moved;               // in small letters: a name may have been kept with others
+        for (const FileMoves::Move& m : what.moved) if (m.to.rfind(base, 0) == 0) moved.emplace(FileOps::Lower(m.from), &m);
         // a file or folder seen from the assets folder
         const auto now = [&](std::string& name)
         {
-            if (name.empty()) return;
+            if (name.empty() || moved.empty()) return;
             const std::string stored = ToPath(name).is_absolute() ? name : base + name;
-            for (const FileMoves::Move& m : what.moved)
-                if (Assets::IsSameOrInside(stored, m.from) && m.to.rfind(base, 0) == 0) { name = m.to.substr(base.size()) + stored.substr(m.from.size()); return; }
+            for (size_t end = stored.size(); end != std::string::npos && end > 0; end = stored.rfind('/', end - 1))      // it, or a folder it is in
+                if (const auto it = moved.find(FileOps::Lower(stored.substr(0, end))); it != moved.end()) { name = it->second->to.substr(base.size()) + stored.substr(end); return; }
         };
         const auto path = [&](std::string& p) { if (!p.empty()) p = what.renamed.Path(p); };
+        // ... and one that went along with another
+        const auto any = [&](std::string& name)
+        {
+            const std::string was = name, prefix = m_Folder + "/";
+            now(name);
+            if (name.empty() || name != was || what.renamed.Empty()) return;
+            if (const std::string from = FullPath(name), to = what.renamed.Path(from); to != from && to.rfind(prefix, 0) == 0) name = to.substr(prefix.size());
+        };
         if (!what.renamed.Empty())
         {
             const auto picture = [&](const std::string& relative) { const std::string from = FullPath(relative), to = what.renamed.Path(from); if (to != from) m_Thumbs.Renamed(from, to); };
@@ -225,10 +344,16 @@ namespace DXEngine
             {
                 path(r.path);
                 r.key = Assets::NormalizePath(r.path);
-                for (std::string* name : { &r.bringTo, &r.bringFrom, &r.folderThen, &r.selectedThen }) now(*name);
+                for (std::string* name : { &r.bringTo, &r.bringFrom, &r.folderThen }) now(*name);
+                for (std::string& name : r.selectedThen) now(name);
+                if (r.together) for (std::string& prefab : r.together->prefabs) prefab = what.renamed.Now(prefab);
             }
         }
-        for (std::string* name : { &m_Current, &m_Selected, &m_SelectedFolder, &m_BroughtTo, &m_BroughtFrom }) now(*name);
+        for (std::string* name : { &m_Current, &m_BroughtTo, &m_BroughtFrom }) now(*name);
+        m_Selection.Rename(any);
+        m_Memory.Rename(any);
+        for (std::string& name : m_RecentOrder) any(name);
+        BrowserMemory::OnlyOnce(m_RecentOrder);
         for (std::vector<std::string>* list : { &m_Back, &m_Forward }) for (std::string& name : *list) now(name);
         for (const std::string& file : what.deleted) m_Thumbs.Invalidate(AssetNames::FromStoredPath(file, ctx.projectRoot));
         Rescan();
@@ -243,6 +368,7 @@ namespace DXEngine
         m_UsedVersion = ctx.sceneAssets.Version();
         m_UsedGeneration = m_Generation;
         m_Used.clear();
+        m_UsedByPath.clear();
         m_ItemsKey.clear();
 
         const std::string prefix = m_Folder + "/";
@@ -276,23 +402,26 @@ namespace DXEngine
             e.sizeBytes = asset.sizeBytes;
             m_Used.push_back({ std::move(e), asset });
         }
+        for (size_t i = 0; i < m_Used.size(); ++i) m_UsedByPath.emplace(m_Used[i].entry.path, i);
     }
 
     const AssetEntry* AssetsPanel::ShownAt(size_t index) const
     {
-        if (m_ShowUsed) return index < m_Used.size() ? &m_Used[index].entry : nullptr;
+        if (m_View == View::Used) return index < m_Used.size() ? &m_Used[index].entry : nullptr;
         return index < m_Entries.size() ? &m_Entries[index] : nullptr;
     }
 
     const SceneAsset* AssetsPanel::UsedInfo(const AssetEntry& entry) const
     {
-        if (m_ShowUsed) for (const UsedEntry& u : m_Used) if (u.entry.path == entry.path) return &u.info;
-        return nullptr;
+        if (m_View != View::Used) return nullptr;
+        const auto it = m_UsedByPath.find(entry.path);
+        return it != m_UsedByPath.end() ? &m_Used[it->second].info : nullptr;
     }
 
     void AssetsPanel::RefreshItems(EditorContext& ctx)
     {
         RefreshUsed(ctx);
+        RefreshLists();
         if (!m_RevealUsed.empty())
         {
             for (const UsedEntry& u : m_Used)
@@ -305,16 +434,25 @@ namespace DXEngine
             }
         }
 
-        const std::string key = (m_ShowUsed ? "used\x1f" : "") + m_Current + '\x1f' + m_Filter + '\x1f' + std::to_string(static_cast<int>(m_Chip)) + '\x1f' + std::to_string(m_Generation);
+        const std::string key = std::to_string(static_cast<int>(m_View)) + '\x1f' + m_Current + '\x1f' + m_Filter + '\x1f' + std::to_string(static_cast<int>(m_Chip)) + '\x1f' + std::to_string(m_Generation);
         if (key == m_ItemsKey) return;
         m_ItemsKey = key;
+        ++m_ItemsVersion;
 
-        const Assets::KindMask mask = m_ShowUsed && m_Chip == Chip::All ? Assets::kMaskEverything : ChipMask();
-        if (m_ShowUsed)                                          // no folders: they lie anywhere
+        // What is chosen is what is seen: of several, those that are not among the tiles any more are not.
+        struct Prune
+        {
+            AssetsPanel& panel;
+            ~Prune() { if (panel.m_Selection.Count() > 1) panel.ForgetUnseen(); }
+        } prune{ *this };
+
+        const Assets::KindMask mask = m_View != View::Folders && m_Chip == Chip::All ? Assets::kMaskEverything : ChipMask();
+        if (m_View == View::Used)                                          // no folders: they lie anywhere
         {
             m_Items.clear();
             std::vector<AssetEntry> entries;
             for (const UsedEntry& u : m_Used) entries.push_back(u.entry);
+            m_Counts = Assets::CountByKind(entries, "", true);
             Assets::AssetQuery query;
             query.recursive = true;
             query.text = m_Filter;
@@ -329,6 +467,29 @@ namespace DXEngine
             for (const std::string& f : m_Folders) if (const Assets::FolderNode* node = Assets::FindFolder(m_TreeAll, f); node && node->itemCount == 0) empty.push_back(f);
         m_TreeShown = Assets::BuildFolderTree(m_Entries, mask, empty);
         m_Items.clear();
+
+        if (m_View != View::Folders)                             // the favourites, or the files used last: they lie anywhere, too
+        {
+            if (m_View == View::Recent)                          // in the order they had when the list was opened; what is new since comes first
+            {
+                const auto has = [](const std::vector<std::string>& list, const std::string& n) { return std::find(list.begin(), list.end(), n) != list.end(); };
+                std::vector<std::string> order;
+                for (const std::string& n : m_RecentNames) if (!has(m_RecentOrder, n)) order.push_back(n);
+                for (const std::string& n : m_RecentOrder) if (has(m_RecentNames, n)) order.push_back(n);
+                m_RecentOrder = std::move(order);
+            }
+            m_Counts = {};
+            const std::string text = FileOps::Lower(m_Filter);
+            for (const std::string& name : m_View == View::Recent ? m_RecentOrder : m_FavouriteNames)
+            {
+                const AssetEntry* e = EntryNamed(name);
+                if (e) ++m_Counts[static_cast<size_t>(e->kind)];
+                if (!text.empty() && FileOps::Lower(name).find(text) == std::string::npos) continue;
+                if (e) { if (Assets::KindBit(e->kind) & mask) m_Items.push_back({ nullptr, static_cast<size_t>(e - m_Entries.data()) }); }
+                else if (const Assets::FolderNode* node = Assets::FindFolder(m_Chip == Chip::All ? m_TreeAll : m_TreeShown, name)) m_Items.push_back({ node, 0 });
+            }
+            return;
+        }
 
         const bool searching = m_Filter[0] != '\0';
         if (!searching)                                          // folders are tiles too, but not in the middle of a search
@@ -347,22 +508,30 @@ namespace DXEngine
 
     const AssetEntry* AssetsPanel::Selected() const
     {
-        if (m_Selected.empty()) return nullptr;
-        if (m_ShowUsed) for (const UsedEntry& u : m_Used) if (u.entry.path == m_Selected) return &u.entry;
-        for (const AssetEntry& e : m_Entries)
-            if (e.path == m_Selected) return &e;
-        return nullptr;
+        return m_Selection.Empty() ? nullptr : AnyNamed(m_Selection.Primary());
     }
 
-    void AssetsPanel::Select(const AssetEntry* entry)
+    const AssetEntry* AssetsPanel::EntryNamed(const std::string& name) const
     {
-        m_Selected = entry ? entry->path : std::string();
-        m_SelectedFolder.clear();
+        const auto it = m_ByName.find(FileOps::Lower(name));
+        return it != m_ByName.end() && it->second < m_Entries.size() ? &m_Entries[it->second] : nullptr;
+    }
+
+    const AssetEntry* AssetsPanel::AnyNamed(const std::string& name) const
+    {
+        if (m_View == View::Used) if (const auto it = m_UsedByPath.find(name); it != m_UsedByPath.end()) return &m_Used[it->second].entry;
+        const AssetEntry* e = EntryNamed(name);
+        return e && e->path == name ? e : nullptr;
+    }
+
+    bool AssetsPanel::IsFolder(const std::string& name) const
+    {
+        return !name.empty() && !EntryNamed(name) && Assets::FindFolder(m_TreeAll, name) != nullptr;
     }
 
     void AssetsPanel::NavigateTo(const std::string& folder, bool recordHistory)
     {
-        m_ShowUsed = false;
+        if (m_View != View::Folders) Show(View::Folders);
         m_BroughtTo.clear();
         if (folder == m_Current) return;
         if (recordHistory)
@@ -371,7 +540,7 @@ namespace DXEngine
             m_Forward.clear();
         }
         m_Current = folder;
-        m_SelectedFolder.clear();                                // (its tile was in the folder before)
+        m_Selection.KeepOnly([&](const std::string& n) { return !IsFolder(n); });     // (its tile was in the folder before)
         m_RevealCurrent = true;
         m_ItemsKey.clear();
     }
@@ -424,6 +593,11 @@ namespace DXEngine
             const Request r = std::move(m_Requests[i]);
             m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
             if (r.then) r.then(ctx, nullptr, false);
+            if (r.together)                                      // they came together, and go together
+            {
+                const size_t n = 1 + r.together->prefabs.size() + std::erase_if(m_Requests, [&](const Request& other) { return other.together == r.together; });
+                return n == 1 ? Assets::FileStem(r.path) : Assets::FileStem(r.path) + " and " + std::to_string(n - 1) + " more";
+            }
             return Assets::FileStem(r.path);                     // (it goes on being imported, and is there when it is asked for again)
         }
         return {};
@@ -448,6 +622,7 @@ namespace DXEngine
             if (!r.ForScene()) continue;
             ++dropped;
             r.addToScene = false;
+            r.together.reset();
             if (r.then) gone.push_back(std::exchange(r.then, nullptr));
         }
         std::erase_if(m_Requests, [](const Request& r) { return r.failed; });      // (nobody is left to be told)
@@ -469,7 +644,75 @@ namespace DXEngine
         r.bringTo = FolderFor(path);
         r.bringFrom = ImportsGoTo();
         r.folderThen = m_Current;
-        r.selectedThen = m_Selected;
+        r.selectedThen = m_Selection.All();
+    }
+
+    void AssetsPanel::AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths)
+    {
+        std::vector<std::string> models, prefabs;
+        for (const std::string& path : paths)
+        {
+            const AssetKind kind = Assets::ClassifyFile(path.substr(path.find_last_of("/\\") + 1));
+            if (kind == AssetKind::Model) models.push_back(path);
+            else if (kind == AssetKind::Prefab) prefabs.push_back(path);
+        }
+        if (models.size() + prefabs.size() == 1)
+        {
+            if (!models.empty()) { RequestImport(models.front(), true); return; }
+            ctx.prefabs.Place(AssetNames::ToStoredPath(prefabs.front(), ctx.projectRoot));
+            NoteUsed(prefabs.front());
+            return;
+        }
+        if (models.empty() && prefabs.empty()) return;
+
+        // Asked for once more while they are being loaded: they would stand in the very same places.
+        const DirectX::XMFLOAT3 at = ctx.SpawnPoint();
+        std::set<std::string> keys;
+        for (const std::string& path : models) keys.insert(Assets::NormalizePath(path));
+        for (std::string& path : prefabs) path = AssetNames::ToStoredPath(path, ctx.projectRoot);
+        struct Waiting { std::set<std::string> keys; bool here = true, held = false, loading = false; };
+        std::map<std::shared_ptr<Together>, Waiting> waiting;
+        for (const Request& r : m_Requests)
+        {
+            if (!r.together || keys.empty()) continue;
+            Waiting& w = waiting[r.together];
+            w.keys.insert(r.key);
+            w.here = w.here && (!r.waited || std::memcmp(&r.at, &at, sizeof(at)) == 0);
+            w.held = w.held || r.held;
+            w.loading = w.loading || (!r.ready && !ctx.models.Contains(r.path));
+        }
+        for (const auto& [group, w] : waiting)
+        {
+            if (!w.here || !(w.loading || w.held) || !std::includes(w.keys.begin(), w.keys.end(), keys.begin(), keys.end())) continue;
+            for (const std::string& file : prefabs)              // (one that is new comes with them)
+                if (std::find(group->prefabs.begin(), group->prefabs.end(), file) == group->prefabs.end()) group->prefabs.push_back(file);
+            for (Request& r : m_Requests)                        // wanted now, whatever there is to redo, and asked for as things stand now
+            {
+                if (r.together != group) continue;
+                r.held = r.saidSo = r.noted = false;
+                if (r.failed) r.ready = r.failed = r.asked = false;       // (the file may be another one by now)
+            }
+            if (w.loading) ctx.notice = "They are still loading";
+            return;
+        }
+
+        const auto together = std::make_shared<Together>(ctx);
+        together->prefabs = std::move(prefabs);
+        if (models.empty()) { PlacePrefabs(ctx, together, true); return; }
+        for (const std::string& path : models)
+        {
+            RequestImport(path, true);
+            m_Requests.back().together = together;
+        }
+    }
+
+    void AssetsPanel::PlacePrefabs(EditorContext& ctx, const std::shared_ptr<Together>& together, bool select)
+    {
+        for (const std::string& file : together->prefabs)
+        {
+            ctx.prefabs.Place(file, {}, std::shared_ptr<RowPlacement>(together, &together->row), select);
+            NoteUsed(AssetNames::FromStoredPath(file, ctx.projectRoot));
+        }
     }
 
     bool AssetsPanel::IsOwn(const std::string& path) const
@@ -500,6 +743,7 @@ namespace DXEngine
         if (source.empty()) return;
         const std::string askedIn = ImportsGoTo(), relative = RelativeOf(CopyIntoProject(source, FolderFor(source)));
         if (relative.empty()) return;
+        m_Memory.NoteUsed(relative);
         ShowFile(relative, askedIn);
     }
 
@@ -568,10 +812,10 @@ namespace DXEngine
             {
                 r.path = FullPath(RelativeOf(result.file));
                 r.key = Assets::NormalizePath(r.path);
-                if (!m_ShowUsed && m_Current == r.folderThen && m_Selected == r.selectedThen) ShowFile(RelativeOf(r.path), r.bringFrom);
+                if (m_View == View::Folders && m_Current == r.folderThen && m_Selection.All() == r.selectedThen) ShowFile(RelativeOf(r.path), r.bringFrom);
                 // An impatient second import of it, while the first one is being read: it would put two into the very same place.
                 const bool twice = r.addToScene && !ctx.models.Contains(r.path) && std::any_of(m_Requests.begin(), m_Requests.begin() + static_cast<std::ptrdiff_t>(i), [&](const Request& other)
-                    { return other.addToScene && other.key == r.key && std::memcmp(&other.at, &r.at, sizeof(r.at)) == 0; });
+                    { return other.addToScene && !other.failed && other.key == r.key && std::memcmp(&other.at, &r.at, sizeof(r.at)) == 0; });
                 if (!twice) return;
                 ctx.notice = Assets::FileStem(r.path) + " is still loading";
                 m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
@@ -601,7 +845,7 @@ namespace DXEngine
         // not in the assets folder, or not there at all: the scene names it
         SetSearch("");
         m_Chip = Chip::All;
-        m_ShowUsed = true;
+        Show(View::Used);
         m_RevealUsed = fullPath;
         m_RevealUntil = 0.0;
         m_ShowRequested = m_FocusRequested = true;
@@ -622,6 +866,7 @@ namespace DXEngine
 
         Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, request.at);
         ctx.MarkEdited();
+        if (request.together) request.together->row.Put(*ctx.scene, root);
         if (!root.IsValid())
         {
             m_Status = "Could not add " + model->name + ": the model is empty";
@@ -633,6 +878,8 @@ namespace DXEngine
         ctx.models.NoteInstance(request.path);
         ColliderTools::Placed(ctx, root);
         m_Log.Info("Added " + name + " to the scene");
+        NoteUsed(request.path);
+        if (request.together) return;                            // (UseTogether selects them all)
         if (!select) { ctx.notice = "Added " + name + " to the scene"; return; }
         ctx.selection.Set(root);
         ctx.revealSelection = true;
@@ -646,6 +893,7 @@ namespace DXEngine
         {
             SceneEnvironment environment = ctx.scene->GetEnvironment();
             environment.sky = SceneEnvironment::Sky::Image;
+            NoteUsed(FullPath(entry.path));
             environment.imagePath = Environment::StoredPath(FullPath(entry.path), std::filesystem::current_path().generic_string());
             ctx.scene->SetEnvironment(environment);
             ctx.MarkEdited();
@@ -696,6 +944,7 @@ namespace DXEngine
         ctx.scene->SetEnvironment(environment);
 
         ctx.MarkEdited();
+        NoteUsed(FullPath(entry.path));
         m_Status = "The sky is now " + entry.name + " (it lights the scene too)";
         m_Log.Info(m_Status);
     }
@@ -781,8 +1030,8 @@ namespace DXEngine
             r.waited = true;
             r.at = ctx.SpawnPoint();
             // An impatient second click while the model loads would put two into the very same place.
-            const bool twice = r.addToScene && !ctx.models.Contains(r.path) && std::any_of(m_Requests.begin(), m_Requests.begin() + static_cast<std::ptrdiff_t>(i), [&](const Request& other)
-                { return other.addToScene && other.key == r.key && std::memcmp(&other.at, &r.at, sizeof(r.at)) == 0; });
+            const bool twice = r.addToScene && !r.together && !ctx.models.Contains(r.path) && std::any_of(m_Requests.begin(), m_Requests.begin() + static_cast<std::ptrdiff_t>(i), [&](const Request& other)
+                { return other.addToScene && !other.failed && other.key == r.key && std::memcmp(&other.at, &r.at, sizeof(r.at)) == 0; });
             if (!twice) continue;
             ctx.notice = Assets::FileStem(r.path) + " is still loading";
             m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i--));
@@ -845,6 +1094,12 @@ namespace DXEngine
             if (r.key != key || (r.reload && !reload)) { ++i; continue; }       // (a reload is still to come)
             if (asset && r.ForScene()) { r.ready = true; r.failed = r.reload = false; ++i; continue; }
             if (r.then) { r.ready = r.failed = true; ++i; continue; }           // (told in its turn, like the ones that can be read)
+            if (r.together && !r.together->prefabs.empty() && std::none_of(m_Requests.begin(), m_Requests.end(), [&](const Request& other) { return &other != &r && other.together == r.together; }))
+            {
+                r.ready = r.failed = true;                       // none of the models could be read: the prefabs come all the same, in their turn
+                ++i;
+                continue;
+            }
             m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
         }
     }
@@ -857,6 +1112,7 @@ namespace DXEngine
     // The oldest request whose model is there does what it was made for. One per frame: each is an undo step of its own.
     void AssetsPanel::UseOne(EditorContext& ctx)
     {
+        std::set<const Together*> incomplete;                    // (each is asked once, however many of its models are there)
         for (size_t i = 0; i < m_Requests.size(); ++i)
         {
             if (!m_Requests[i].ready) continue;
@@ -868,10 +1124,24 @@ namespace DXEngine
             }
             if (m_Requests[i].failed)
             {
-                const EditorContext::ModelReady then = std::move(m_Requests[i].then);
+                const Request r = std::move(m_Requests[i]);
                 m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
-                if (then) then(ctx, nullptr, true);
+                if (r.then) r.then(ctx, nullptr, true);
+                else if (r.together)
+                {
+                    const std::vector<Uuid> selected = SelectedIds(ctx);
+                    for (Request& other : m_Requests) if (other.Undisturbed(ctx, selected)) other.noted = false;     // (as below)
+                    PlacePrefabs(ctx, r.together, r.Undisturbed(ctx, selected) && ctx.Modes().Active() == EditorModeId::Select);
+                }
                 return;
+            }
+            if (m_Requests[i].together)
+            {
+                const std::shared_ptr<Together> together = m_Requests[i].together;
+                if (incomplete.count(together.get())) continue;
+                if (UseTogether(ctx, together)) return;
+                incomplete.insert(together.get());
+                continue;
             }
             const ImportedModel* model = ctx.models.Find(m_Requests[i].path);
             if (!model) { m_Requests[i].ready = m_Requests[i].asked = false; continue; }     // unloaded since: read again
@@ -894,12 +1164,54 @@ namespace DXEngine
         }
     }
 
+    // Those that come together: when the last one is there, all of them, in the order they were asked for. False: not yet.
+    bool AssetsPanel::UseTogether(EditorContext& ctx, const std::shared_ptr<Together>& together)
+    {
+        if (std::any_of(m_Requests.begin(), m_Requests.end(), [&](const Request& r) { return r.together == together && !r.ready; })) return false;
+        bool all = true;
+        for (Request& r : m_Requests)
+        {
+            if (r.together != together) continue;
+            if (r.ready && !ctx.models.Find(r.path)) r.ready = r.asked = false;       // unloaded since: read again
+            all = all && r.ready;
+        }
+        if (!all) return false;
+        std::vector<Request> mine;
+        for (size_t i = 0; i < m_Requests.size();)
+        {
+            if (m_Requests[i].together != together) { ++i; continue; }
+            mine.push_back(std::move(m_Requests[i]));
+            m_Requests.erase(m_Requests.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        const std::vector<Uuid> selected = SelectedIds(ctx);
+        const bool select = mine.front().Undisturbed(ctx, selected) && ctx.Modes().Active() == EditorModeId::Select;
+        for (Request& other : m_Requests) if (other.Undisturbed(ctx, selected)) other.noted = false;       // (as in UseOne)
+        for (const Request& r : mine) AddToScene(ctx, r, false);
+        if (select && ctx.scene)
+        {
+            std::vector<Entity> placed;
+            for (const Uuid id : together->row.All()) if (const Entity e = ctx.scene->FindByUuid(id); e.IsValid()) placed.push_back(e);
+            ctx.selection.SetMany(placed);
+            ctx.revealSelection = true;
+        }
+        else if (const size_t n = together->row.All().size()) ctx.notice = "Added " + std::to_string(n) + (n == 1 ? " model" : " models") + " to the scene";
+        PlacePrefabs(ctx, together, select);
+        return true;
+    }
+
     void AssetsPanel::Update(EditorContext& ctx)
     {
+        if (const double time = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0; time - m_MemoryLooked > 1.0 && !ImGui::IsAnyItemActive())
+        {
+            m_MemoryLooked = time;
+            if (m_Memory.ReadLate()) TakeView();
+            KeepView();
+            m_Memory.SaveIfChanged();
+        }
         m_Thumbs.BeginFrame(ctx.device);
 
-        if (!ctx.droppedModelPath.empty())                       // dropped onto the viewport
-            RequestImport(std::exchange(ctx.droppedModelPath, {}), true);
+        if (!ctx.droppedAssets.empty())                          // dropped onto the viewport
+            AddAllToScene(ctx, std::exchange(ctx.droppedAssets, {}));
 
         const bool fresh = !m_Requests.empty() && !m_Requests.front().waited;
         NoteRequests(ctx);
@@ -917,14 +1229,16 @@ namespace DXEngine
         }
         else if (!m_Requests.empty() && !fresh)                  // here and now, one per frame; not in the frame it was asked for in
         {
-            if (const Request& next = m_Requests.front(); !next.bringTo.empty())
+            // (some that are read may be waiting for the others they come with)
+            const auto next = [&]() -> Request& { const auto it = std::find_if(m_Requests.begin(), m_Requests.end(), [](const Request& r) { return !r.ready; }); return it != m_Requests.end() ? *it : m_Requests.front(); };
+            if (Request& bring = next(); !bring.bringTo.empty())
             {
-                const std::string source = next.path;
-                m_Requests.front().bringing = ++m_LastCopy;
-                BroughtIn(ctx, m_LastCopy, source, ProjectImport::Bring(source, FullPath(next.bringTo)));
+                const std::string source = bring.path;
+                bring.bringing = ++m_LastCopy;
+                BroughtIn(ctx, m_LastCopy, source, ProjectImport::Bring(source, FullPath(bring.bringTo)));
                 if (m_Requests.empty()) return;
             }
-            Request& first = m_Requests.front();
+            Request& first = next();
             if (!first.reload && ctx.models.Contains(first.path)) first.ready = true;
             if (!first.ready)
             {
@@ -1024,7 +1338,7 @@ namespace DXEngine
     // ============================================================================ the window
     void AssetsPanel::OnImGui(EditorContext& ctx, bool* open)
     {
-        m_Visible = false;
+        m_Visible = m_HasKeyboard = false;
         if (open && !*open) return;
         const float scale = EditorTheme::Scale();
         ImGui::SetNextWindowSize(ImVec2(1100.0f * scale, 340.0f * scale), ImGuiCond_FirstUseEver);
@@ -1047,9 +1361,18 @@ namespace DXEngine
         if (m_LogOpen) DrawLogDrawer();
         DrawFooter(ctx);
         // The keys of the selected file or folder, while the keyboard is in this window and not in a field of it.
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive()
-            && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
-            ctx.files.HandleKeys(ctx, ShowsSelected() ? SelectedTarget(ctx) : AssetFileTools::Target{});
+        m_HasKeyboard = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
+        if (m_HasKeyboard && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        {
+            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) SelectAll();
+            if (ImGui::IsKeyPressed(ImGuiKey_F2, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+            {
+                size_t others = 0;
+                AssetFileTools::Targets targets;
+                if (ShowsSelected()) targets = SelectedTargets(ctx, &others);
+                ctx.files.HandleKeys(ctx, targets, others);
+            }
+        }
         ImGui::End();
     }
 
@@ -1062,10 +1385,10 @@ namespace DXEngine
         const bool searching = m_Filter[0] != '\0';
 
         // ---- left: back, forward, rescan, import
-        ImGui::BeginDisabled(m_Back.empty() && !m_ShowUsed);
+        ImGui::BeginDisabled(m_Back.empty() && m_View == View::Folders);
         if (EditorIcons::Button("##back", Icon::ChevronLeft, false, "Back"))
         {
-            if (m_ShowUsed) m_ShowUsed = false;                  // back to the folder it was opened from
+            if (m_View != View::Folders) Show(View::Folders);    // back to the folder it was opened from
             else {
             const std::string target = m_Back.back();
             m_Back.pop_back();
@@ -1109,8 +1432,8 @@ namespace DXEngine
         // ---- breadcrumbs: Assets > textures > grass (the front ones are dropped when there is no room)
         struct Crumb { std::string name, path; };
         std::vector<Crumb> crumbs;
-        crumbs.push_back({ m_ShowUsed ? "Used by this scene" : "Assets", "" });
-        if (!m_ShowUsed)
+        crumbs.push_back({ m_View == View::Used ? "Used by this scene" : m_View == View::Favourites ? "Favourites" : m_View == View::Recent ? "Recent" : "Assets", "" });
+        if (m_View == View::Folders)
         {
             std::string path;
             size_t start = 0;
@@ -1148,8 +1471,8 @@ namespace DXEngine
             const bool last = i + 1 == crumbs.size();
             ImGui::PushID(static_cast<int>(i));
             ImGui::PushStyleColor(ImGuiCol_Text, last ? c.text : c.textDim);
-            if (ImGui::Button(crumbs[i].name.c_str()) && !m_ShowUsed) NavigateTo(crumbs[i].path);
-            if (!m_ShowUsed) ctx.files.DropTarget(ctx, StoredFolder(ctx, crumbs[i].path));
+            if (ImGui::Button(crumbs[i].name.c_str()) && m_View == View::Folders) NavigateTo(crumbs[i].path);
+            if (m_View == View::Folders) ctx.files.DropTarget(ctx, StoredFolder(ctx, crumbs[i].path));
             ImGui::PopStyleColor();
             ImGui::PopID();
             if (!last)
@@ -1172,7 +1495,7 @@ namespace DXEngine
         ImGui::SetNextItemWidth(searchW);
         const ImVec2 fieldMin = ImGui::GetCursorScreenPos();
         ImGui::SetNextItemAllowOverlap();                    // the clear button sits inside the field and must get the click
-        ImGui::InputTextWithHint("##search", searching ? "" : m_ShowUsed ? "Search the scene's files" : "Search this folder and below", m_Filter, sizeof(m_Filter));
+        ImGui::InputTextWithHint("##search", searching ? "" : m_View == View::Used ? "Search the scene's files" : m_View == View::Favourites ? "Search the favourites" : m_View == View::Recent ? "Search the recent files" : "Search this folder and below", m_Filter, sizeof(m_Filter));
         ImGui::PopStyleVar();
         EditorIcons::Draw(ImGui::GetWindowDrawList(), Icon::Search, ImVec2(fieldMin.x + 14.0f * scale, fieldMin.y + frame * 0.5f), 14.0f * scale, BrowserUi::Tint(c.textDim));
         if (searching)
@@ -1217,16 +1540,15 @@ namespace DXEngine
     void AssetsPanel::DrawChips(EditorContext& ctx)
     {
         const bool searching = m_Filter[0] != '\0';
-        std::vector<AssetEntry> used;
-        if (m_ShowUsed) for (const UsedEntry& u : m_Used) used.push_back(u.entry);
-        const auto counts = m_ShowUsed ? Assets::CountByKind(used, "", true) : Assets::CountByKind(m_Entries, m_Current, searching);
+        const bool folders = m_View == View::Folders;
+        const auto counts = !folders ? m_Counts : Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
         const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
         const ChipInfo chips[] = {
-            { Chip::All,      "All",      m_ShowUsed ? content + other : content },
+            { Chip::All,      "All",      folders ? content : content + other },
             { Chip::Models,   "Models",   at(AssetKind::Model) },
             { Chip::Textures, "Textures", at(AssetKind::Texture) },
             { Chip::Skyboxes, "Skyboxes", at(AssetKind::Skybox) },
@@ -1240,7 +1562,7 @@ namespace DXEngine
             if (BrowserUi::DrawChip(chips[i].label, chips[i].label, chips[i].count, m_Chip == chips[i].chip))
                 m_Chip = chips[i].chip;
         }
-        if (m_ShowUsed) DrawUsedHead(ctx);
+        if (m_View == View::Used) DrawUsedHead(ctx);
         ImGui::Spacing();
     }
 
@@ -1292,22 +1614,44 @@ namespace DXEngine
     {
         const EditorTheme::Palette& c = EditorTheme::Colors();
         ImGui::TextColored(c.textDim, "SOURCES");
-        if (SelectableWithIcon("Local", Icon::Folder, c.kindFolder, !m_ShowUsed)) NavigateTo(m_ShowUsed ? m_Current : std::string());
+        if (SelectableWithIcon("Local", Icon::Folder, c.kindFolder, m_View == View::Folders)) NavigateTo(m_View != View::Folders ? m_Current : std::string());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The '%s' folder of this project", m_Folder.c_str());
 
         const size_t missing = ctx.sceneAssets.MissingCount();
-        if (SelectableWithIcon("Used by this scene", missing ? Icon::Warning : Icon::Check, missing ? c.danger : c.kindScene, m_ShowUsed)) m_ShowUsed = true;
+        if (SelectableWithIcon("Used by this scene", missing ? Icon::Warning : Icon::Check, missing ? c.danger : c.kindScene, m_View == View::Used)) Show(View::Used);
         if (ImGui::IsItemHovered())
         {
             if (missing) ImGui::SetTooltip("%s", SceneAssets::Describe(missing).c_str());
             else ImGui::SetTooltip("Every file the open scene uses, also the ones outside the project's folder");
         }
+        const auto number = [&](const char* label, size_t count, const ImVec4& color)      // at the right end of the row
         {
-            const std::string number = std::to_string(missing ? missing : m_Used.size());
+            const std::string number = std::to_string(count);
             const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
             const float x = max.x - ImGui::CalcTextSize(number.c_str()).x - 4.0f * EditorTheme::Scale();
-            if (x > min.x + ImGui::CalcTextSize(IconPad("Used by this scene ").c_str()).x)
-                ImGui::GetWindowDrawList()->AddText(ImVec2(x, min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f), BrowserUi::Tint(missing ? c.danger : c.textDim), number.c_str());
+            if (x > min.x + ImGui::CalcTextSize(IconPad((std::string(label) + " ").c_str()).c_str()).x)
+                ImGui::GetWindowDrawList()->AddText(ImVec2(x, min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f), BrowserUi::Tint(color), number.c_str());
+        };
+        number("Used by this scene", missing ? missing : m_Used.size(), missing ? c.danger : c.textDim);
+
+        if (SelectableWithIcon("Favourites", Icon::Star, BrowserUi::StarColor(), m_View == View::Favourites)) Show(View::Favourites);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Files and folders you marked with the star. Drop some here to add them");
+        number("Favourites", m_FavouriteNames.size(), c.textDim);
+        if (ImGui::BeginDragDropTarget())
+        {
+            for (const char* type : { kModelPayload, PrefabTools::kPayload, kFilePayload, AssetFileTools::kFolderPayload })
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type))
+                    for (const std::string& path : PathPayload::Read(*payload))
+                        if (const std::string name = RelativeOf(AssetNames::FromStoredPath(path, ctx.projectRoot)); EntryNamed(name) || IsFolder(name)) m_Memory.SetFavourite(name, true);
+            ImGui::EndDragDropTarget();
+        }
+        if (SelectableWithIcon("Recent", Icon::Clock, c.text, m_View == View::Recent)) Show(View::Recent);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The files you used last: added to a scene, opened, or chosen for something");
+        number("Recent", m_RecentNames.size(), c.textDim);
+        if (ImGui::BeginPopupContextItem("##recentMenu"))
+        {
+            if (ImGui::MenuItem("Clear this list", nullptr, false, !m_Memory.Recent().empty())) m_Memory.ForgetRecent();
+            ImGui::EndPopup();
         }
 
         // Not available yet: a remote source fills the same grid later (search and download, then it is a local asset).
@@ -1356,7 +1700,7 @@ namespace DXEngine
     {
         const EditorTheme::Palette& c = EditorTheme::Colors();
         const bool leaf = node.children.empty();
-        const bool selected = node.path == m_Current && !m_ShowUsed;
+        const bool selected = node.path == m_Current && m_View == View::Folders;
 
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
         if (leaf) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
@@ -1385,19 +1729,21 @@ namespace DXEngine
     }
 
     // What a folder is to the mouse, in the tree and as a tile: it can be dragged, takes what is dropped on it, and has a menu.
-    void AssetsPanel::DrawFolderMenu(EditorContext& ctx, const std::string& folder)
+    void AssetsPanel::DrawFolderMenu(EditorContext& ctx, const std::string& folder, bool tile)
     {
         const std::string stored = StoredFolder(ctx, folder);
+        const bool several = tile && m_Selection.Count() > 1 && m_Selection.Has(folder);
         if (!folder.empty() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip))
         {
-            char payload[kPayloadSize] = {};
-            std::strncpy(payload, stored.c_str(), sizeof(payload) - 1);
-            ImGui::SetDragDropPayload(AssetFileTools::kFolderPayload, payload, sizeof(payload));
-            ImGui::SetTooltip("%s\nDrop on a folder to move it there", folder.c_str());
+            if (tile) Drag(ctx, AssetFileTools::kFolderPayload, folder);
+            else PathPayload::Set(AssetFileTools::kFolderPayload, { stored });
+            if (several) ImGui::SetTooltip("%s\nDrop on a folder to move them there", Describe(AllChosen(ctx)).c_str());
+            else ImGui::SetTooltip("%s\nDrop on a folder to move it there", folder.c_str());
             ImGui::EndDragDropSource();
         }
         ctx.files.DropTarget(ctx, stored);
         if (!ImGui::BeginPopupContextItem("##folderMenu")) return;
+        if (several) { DrawChosenActions(ctx, AllChosen(ctx), true); ImGui::EndPopup(); return; }
         if (!folder.empty())
         {
             if (ImGui::MenuItem("Open")) NavigateTo(folder);
@@ -1407,7 +1753,8 @@ namespace DXEngine
         if (!folder.empty())
         {
             ImGui::Separator();
-            ctx.files.DrawMenuItems(ctx, { stored, true });
+            if (IsFolder(folder)) DrawFavouriteItem({ folder });
+            ctx.files.DrawMenuItems(ctx, AssetFileTools::Target{ stored, true });
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Show in file explorer")) PlatformDialogs::RevealInFileBrowser(Utf8(fs::absolute(ToPath(folder.empty() ? m_Folder : FullPath(folder)))));
@@ -1421,13 +1768,27 @@ namespace DXEngine
         const EditorTheme::Palette& c = EditorTheme::Colors();
         const ImGuiIO& io = ImGui::GetIO();
 
+        const ImVec2 origin = ImGui::GetCursorPos();
+        const float wide = ImGui::GetContentRegionAvail().x;
         if (m_Items.empty())
         {
             const bool searching = m_Filter[0] != '\0';
             ImGui::Dummy(ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.30f));
-            if (m_ShowUsed && m_Used.empty())
+            if (m_View == View::Favourites && m_FavouriteNames.empty())
+            {
+                CenteredText("There are no favourites yet.", c.text);
+                CenteredText("Press the star of a file or folder, or drag it onto Favourites.", c.textDim);
+            }
+            else if (m_View == View::Recent && m_RecentNames.empty())
+            {
+                CenteredText("No files were used yet.", c.text);
+                CenteredText("What you add to a scene, open, or choose for something is listed here.", c.textDim);
+            }
+            else if (m_View == View::Favourites || m_View == View::Recent)
+                CenteredText(searching ? ("Nothing matches '" + std::string(m_Filter) + "'.").c_str() : "There is nothing of the kind chosen above.", c.textDim);
+            else if (m_View == View::Used && m_Used.empty())
                 CenteredText("The scene uses no files yet.", c.textDim);
-            else if (m_ShowUsed)
+            else if (m_View == View::Used)
                 CenteredText(searching ? ("Nothing matches '" + std::string(m_Filter) + "'.").c_str() : "The scene uses nothing of the kind chosen above.", c.textDim);
             else if (m_Entries.empty())
             {
@@ -1454,14 +1815,14 @@ namespace DXEngine
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, 2.0f * scale));
                 clipper.Begin(static_cast<int>(m_Items.size()), BrowserUi::RowHeight() + 2.0f * scale);
                 while (clipper.Step())
-                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd && static_cast<size_t>(i) < m_Items.size(); ++i)
                         DrawItem(ctx, m_Items[static_cast<size_t>(i)], tile, width);
                 ImGui::PopStyleVar();
             }
             else
             {
                 ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-                const int columns = std::max(1, static_cast<int>((width + gap) / (tile + gap)));
+                const int columns = TileColumns(width, tile, gap);
                 const int rows = (static_cast<int>(m_Items.size()) + columns - 1) / columns;
                 clipper.Begin(rows, BrowserUi::TileHeight(tile) + gap);
                 while (clipper.Step())
@@ -1477,15 +1838,15 @@ namespace DXEngine
             }
         }
 
-        // empty space: deselect; right click: the import menu
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
-            Select(nullptr);
+        BoxSelect(origin, wide, m_TileSize * scale);              // (empty space: nothing is chosen)
+        if (!m_PressedOn.empty() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_Selection.Set(std::exchange(m_PressedOn, {}));
+        // right click: the import menu
         if (ImGui::BeginPopupContextWindow("##contentMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
         {
             if (ImGui::MenuItem("Import model...")) PickAndImport();
             if (ImGui::MenuItem("Import texture or image...")) ImportImageFile();
             ImGui::Separator();
-            if (!m_ShowUsed) ctx.files.DrawFolderItems(ctx, StoredFolder(ctx, m_Current));
+            if (m_View == View::Folders) ctx.files.DrawFolderItems(ctx, StoredFolder(ctx, m_Current));
             if (ImGui::MenuItem("Refresh")) m_RescanPending = true;
             ImGui::EndPopup();
         }
@@ -1505,12 +1866,15 @@ namespace DXEngine
             v.caption = std::to_string(node.itemCount) + (node.itemCount == 1 ? " item" : " items");
             v.detail = "";
             const std::string path = node.path;                    // (a copy: the menu may show another folder)
-            v.selected = path == m_SelectedFolder;
+            v.selected = m_Selection.Has(path);
+            v.canStar = true;
+            v.starred = m_Memory.IsFavourite(path);
             ImGui::PushID(path.c_str());
             const BrowserUi::ItemResult r = m_ListView ? BrowserUi::DrawRow(v, rowWidth) : BrowserUi::DrawTile(v, tile);
-            if (r.clicked || ImGui::IsItemClicked(ImGuiMouseButton_Right)) SelectFolder(path);
-            if (r.doubleClicked) NavigateTo(path);
-            DrawFolderMenu(ctx, path);
+            Pressed(path, r);
+            if (r.star) m_Memory.SetFavourite(path, !v.starred);
+            if (r.doubleClicked && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) NavigateTo(path);
+            DrawFolderMenu(ctx, path, true);
             ImGui::PopID();
             return;
         }
@@ -1542,7 +1906,9 @@ namespace DXEngine
         v.thumbHeight = thumb.height;
         v.loading = thumb.state == ThumbnailCache::State::Loading;
         v.failed = thumb.state == ThumbnailCache::State::Failed;
-        v.selected = e.path == m_Selected;
+        v.selected = m_Selection.Has(e.path);
+        v.canStar = EntryNamed(e.path) != nullptr && !(used && used->missing);
+        v.starred = v.canStar && m_Memory.IsFavourite(e.path);
         v.badgeCheck = imported != nullptr;
         if (used)
         {
@@ -1557,16 +1923,15 @@ namespace DXEngine
 
         ImGui::PushID(e.path.c_str());
         const BrowserUi::ItemResult r = m_ListView ? BrowserUi::DrawRow(v, rowWidth) : BrowserUi::DrawTile(v, tile);
-        if (r.clicked) Select(&e);
-        if (r.doubleClicked) PrimaryAction(ctx, e);
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) Select(&e);
+        Pressed(e.path, r);
+        if (r.star) m_Memory.SetFavourite(e.path, !v.starred);
+        if (r.doubleClicked && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) PrimaryAction(ctx, e);
+        const bool several = m_Selection.Count() > 1 && m_Selection.Has(e.path);
 
         // drag: a model onto the viewport adds it there
         if (!v.missing && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip))
         {
-            char payload[kPayloadSize] = {};
-            std::strncpy(payload, full.c_str(), sizeof(payload) - 1);
-            ImGui::SetDragDropPayload(e.kind == AssetKind::Model ? kModelPayload : e.kind == AssetKind::Prefab ? PrefabTools::kPayload : kFilePayload, payload, sizeof(payload));
+            Drag(ctx, e.kind == AssetKind::Model ? kModelPayload : e.kind == AssetKind::Prefab ? PrefabTools::kPayload : kFilePayload, e.path);
             ImGui::BeginTooltip();
             if (v.thumb != 0)
             {
@@ -1576,18 +1941,18 @@ namespace DXEngine
                 ImGui::Dummy(ImVec2(side, side));
                 ImGui::SameLine();
             }
-            ImGui::TextUnformatted(v.title.c_str());
-            ImGui::TextColored(EditorTheme::Colors().textDim, e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
+            ImGui::TextUnformatted(several ? Describe(AllChosen(ctx)).c_str() : v.title.c_str());
+            ImGui::TextColored(EditorTheme::Colors().textDim, several ? (e.kind == AssetKind::Model || e.kind == AssetKind::Prefab ? "Drop on the viewport to add the models and prefabs" : "Drop on Favourites to add them there") : e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
                                                                : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
-            if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, "Drop on a folder to move it there");
+            if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, several ? "Drop on a folder to move them there" : "Drop on a folder to move it there");
             ImGui::EndTooltip();
             ImGui::EndDragDropSource();
         }
 
         if (ImGui::BeginPopupContextItem("##assetMenu"))
         {
-            DrawAssetMenu(ctx, e);
+            if (several) DrawChosenActions(ctx, AllChosen(ctx), true); else DrawAssetMenu(ctx, e);
             ImGui::EndPopup();
         }
         else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) && ImGui::BeginTooltip())
@@ -1611,7 +1976,7 @@ namespace DXEngine
 
     bool AssetsPanel::Activate(EditorContext& ctx, const std::string& path)
     {
-        if (m_ShowUsed) for (const UsedEntry& u : m_Used) if (u.entry.path == path) { PrimaryAction(ctx, AssetEntry(u.entry)); return true; }
+        if (m_View == View::Used) for (const UsedEntry& u : m_Used) if (u.entry.path == path) { PrimaryAction(ctx, AssetEntry(u.entry)); return true; }
         for (const AssetEntry& e : m_Entries)
             if (e.path == path) { PrimaryAction(ctx, e); return true; }
         return false;
@@ -1632,7 +1997,7 @@ namespace DXEngine
             if (m_OpenScene) m_OpenScene(ctx, FullPath(e.path));
             break;
         case AssetKind::Prefab:
-            ctx.prefabs.Place(AssetNames::ToStoredPath(FullPath(e.path), ctx.projectRoot));
+            AddAllToScene(ctx, { FullPath(e.path) });
             break;
         case AssetKind::Texture:
             m_ShowDetails = true;                                // the details pane has the big picture
@@ -1711,17 +2076,18 @@ namespace DXEngine
         case AssetKind::Prefab:
         {
             const std::string stored = AssetNames::ToStoredPath(full, ctx.projectRoot);
-            if (ImGui::MenuItem("Place in the scene", nullptr, false, ctx.scene != nullptr)) ctx.prefabs.Place(stored);
+            if (ImGui::MenuItem("Place in the scene", nullptr, false, ctx.scene != nullptr)) AddAllToScene(ctx, { full });
             if (ImGui::MenuItem("Select its copies", nullptr, false, ctx.scene != nullptr)) ctx.selection.SetMany(Prefabs::Copies(*ctx.scene, stored));
             break;
         }
         case AssetKind::Texture:
-            if (ImGui::MenuItem("Show details")) { Select(&e); m_ShowDetails = true; }
+            if (ImGui::MenuItem("Show details")) { SelectPath(e.path); m_ShowDetails = true; }
             break;
         default:
             break;
         }
         ImGui::Separator();
+        if (EntryNamed(e.path)) DrawFavouriteItem({ e.path });
         if (const AssetFileTools::Target target = TargetOf(ctx, e); target.Has())
         {
             ctx.files.DrawMenuItems(ctx, target);
@@ -1793,6 +2159,7 @@ namespace DXEngine
     {
         const float scale = EditorTheme::Scale();
         const EditorTheme::Palette& c = EditorTheme::Colors();
+        if (m_Selection.Count() > 1) { DrawChosenDetails(ctx); return; }
         const AssetEntry* selected = Selected();
         if (!selected)
         {
@@ -1951,7 +2318,7 @@ namespace DXEngine
             if (ctx.scene) Field("Copies in this scene", std::to_string(Prefabs::Copies(*ctx.scene, stored).size()));
             ImGui::BeginDisabled(!ctx.scene);
             ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
-            if (ImGui::Button("Place in the scene", wide)) ctx.prefabs.Place(stored);
+            if (ImGui::Button("Place in the scene", wide)) AddAllToScene(ctx, { full });
             ImGui::PopStyleColor();
             ImGui::EndDisabled();
             break;
@@ -1978,7 +2345,12 @@ namespace DXEngine
         const size_t folders = static_cast<size_t>(std::count_if(m_Items.begin(), m_Items.end(), [](const GridItem& g) { return g.folder != nullptr; }));
         const size_t assets = m_Items.size() - folders;
         ImGui::TextColored(c.textDim, "%zu %s", assets, assets == 1 ? "item" : "items");
-        if (const AssetEntry* selected = Selected())
+        if (m_Selection.Count() > 1)
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(c.textDim, " |  %zu selected", m_Selection.Count());
+        }
+        else if (const AssetEntry* selected = Selected())
         {
             ImGui::SameLine();
             ImGui::TextColored(c.textDim, " |  %s selected", selected->name.c_str());

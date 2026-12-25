@@ -70,6 +70,9 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   them). Pictures are kept in `.cache/thumbnails`, which is safe to delete.
   **Rename, move and delete files there, not in the Explorer:** F2, Del, or drag a file or a folder onto another folder. Every scene and prefab that
   uses it is updated with it (**Take back** in a folder's menu undoes the last one). Deleting says first who uses the file, and goes to the Recycle Bin.
+  **Several at once:** Ctrl or Shift + click, **Ctrl + A**, or draw a box from an empty place; then drag, move, delete or add them to the scene together
+  (models and prefabs come in side by side). The **star** on a tile makes a file or folder a favourite; **Favourites** and **Recent** on the left list
+  them, and the asset fields show them first. The browser opens the way you left it (`.editor/content_browser.json`).
 * A **prefab** is something built once and placed many times. Right click an object in the Hierarchy > **Make prefab...**, then double click
   its file in the Content Browser (or drag it onto the viewport) for each copy. Change any copy, and **Update prefab** in the Inspector gives
   the change to all of them; without it the change stays that copy's own, and **Revert** drops it.

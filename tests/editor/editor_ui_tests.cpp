@@ -2371,9 +2371,9 @@ static void TestContentBrowser()
     CHECK(panel.PreviewsPending() == 0 && !panel.IsBusy() && ctx.models.Count() == 0 && loads == 3);
 
     // a model dropped on the viewport is imported and added
-    ctx.droppedModelPath = panel.AssetsFolder() + "/models/tree.fbx";
+    ctx.droppedAssets = { panel.AssetsFolder() + "/models/tree.fbx" };
     frame(3);
-    CHECK(ctx.droppedModelPath.empty() && ctx.models.Count() == 1);
+    CHECK(ctx.droppedAssets.empty() && ctx.models.Count() == 1);
 
     // the folder being shown disappears: the browser goes up to one that exists
     panel.OpenFolder("textures");

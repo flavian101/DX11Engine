@@ -308,6 +308,23 @@ namespace DXEngine
                 l->AddLine(sp(-0.16f, -0.16f), sp(0.16f, 0.16f), col, th * 1.2f);
                 l->AddLine(sp(-0.16f, 0.16f), sp(0.16f, -0.16f), col, th * 1.2f);
                 break;
+            case Icon::Star:
+            case Icon::StarOutline:
+            {
+                ImVec2 tips[10];
+                for (int i = 0; i < 10; ++i)
+                {
+                    const float a = kPi * static_cast<float>(i) / 5.0f - 0.5f * kPi, r = i % 2 ? 0.19f : 0.46f;
+                    tips[i] = sp(std::cos(a) * r, std::sin(a) * r + 0.03f);
+                }
+                if (icon == Icon::Star) l->AddConcavePolyFilled(tips, 10, col);
+                else l->AddPolyline(tips, 10, col, ImDrawFlags_Closed, th);
+                break;
+            }
+            case Icon::Clock:
+                l->AddCircle(sp(0, 0), size * 0.40f, col, 24, th);
+                Lines(l, { sp(0, -0.24f), sp(0, 0.02f), sp(0.18f, 0.12f) }, col, th * 1.2f);
+                break;
             case Icon::Check:
                 Lines(l, { sp(-0.32f, 0.02f), sp(-0.10f, 0.26f), sp(0.34f, -0.24f) }, col, th * 1.4f);
                 break;
