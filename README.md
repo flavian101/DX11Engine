@@ -92,6 +92,10 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   image that holds occlusion, roughness and metallic (ORM, RMA, a Unity mask map) goes into its row under Textures, with its channel order below.
   **Make a material file** turns it into a `.dxmat` that many objects can share: a change is seen on all of them. The Content Browser's **Material**
   button makes a new one, a right click on a texture makes one of the whole set, and a tile dragged onto an object puts it there.
+* A **material graph** adds an effect that settings cannot do: a glow that moves, a blend of two looks, a dissolve. In the Inspector, under a
+  material's **Graph**, **New graph** offers those three to begin with, and **Open the graph** shows its nodes (View > Material graph). A right click
+  on the sheet adds a node, a drag from pin to pin joins two, and a wire let go over nothing asks for the node at its end. A Number or a Colour
+  that has a name shows up in the Inspector of every material that uses the graph, and each material can set its own value.
 * **File > Save / Open / New** (Ctrl+S / Ctrl+O / Ctrl+N, Ctrl+Shift+S for Save As) write and read the scene as a `.dxscene` text file. It stores
   names for meshes, models and textures, not the assets themselves, so keep the files it names where they were. Problems found while loading
   are listed in the Console.

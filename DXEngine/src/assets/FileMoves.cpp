@@ -57,7 +57,7 @@ namespace DXEngine::FileMoves
         bool IsDocument(const std::string& name)
         {
             const std::string e = Lower(Utf8(ToPath(name).extension()));
-            return e == ".dxscene" || e == ".dxprefab" || e == ".dxmat" || e == ".dxscatter" || e == ".dxfoliage" || e == ".dxrock" || e == ".dxproject" || e == ".terrain" || e == ".import" || e == ".bak";
+            return e == ".dxscene" || e == ".dxprefab" || e == ".dxmat" || e == ".dxgraph" || e == ".dxscatter" || e == ".dxfoliage" || e == ".dxrock" || e == ".dxproject" || e == ".terrain" || e == ".import" || e == ".bak";
         }
         bool IsGltf(const fs::path& file) { const std::string e = Lower(Utf8(file.extension())); return e == ".gltf" || e == ".glb"; }
 

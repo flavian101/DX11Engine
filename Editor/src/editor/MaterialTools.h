@@ -15,6 +15,8 @@ namespace DXEngine
     struct EditorContext;
     struct PickResult;
     class Material;
+    class MaterialGraph;
+    class MaterialGraphAsset;
     namespace Assets { struct AssetEntry; }
 
     namespace MaterialTools
@@ -35,6 +37,13 @@ namespace DXEngine
         size_t PutOn(EditorContext& ctx, const std::vector<Entity>& entities, const std::string& file);
         // The one material that was hit.
         bool PutOnHit(EditorContext& ctx, const PickResult& hit, const std::string& file);
+
+        // ---- graphs (scene/material/MaterialGraphLibrary.h)
+        std::shared_ptr<MaterialGraphAsset> LoadGraph(EditorContext& ctx, const std::string& file);        // null: it could not be read
+        std::shared_ptr<MaterialGraphAsset> MakeGraph(EditorContext& ctx, const MaterialGraph& graph, const std::string& name, const std::string& folder = {});
+        void OpenGraph(EditorContext& ctx, const std::string& file);                                       // in the Material graph window
+        // A material whose holes show: a file's is changed for all who use it.
+        void MakeCutout(EditorContext& ctx, const std::shared_ptr<Material>& material);
 
         // The same look, without the file.
         std::shared_ptr<Material> Detached(const std::shared_ptr<Material>& material);

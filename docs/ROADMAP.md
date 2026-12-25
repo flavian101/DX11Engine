@@ -162,6 +162,15 @@ assets.
   what differs. A file that is away is kept by name like everything else. When another program writes the file, that version wins over older undo steps
   (`age` in the snapshot): undoing goes back to what the other one wrote, never past it. An image an object has of its own keeps the way it is read
   (channel, smoothness), whatever the file's image is.
+* **A material graph** (`*.dxgraph`, `"format": "dxengine.materialgraph"`, `resources/material/graph`, files: `scene/material/MaterialGraphLibrary`) is an effect on top of
+  the standard material, and many materials can use one. The material says `"graph": { "file": ..., "values": [ { "id": 4, "value": ... } ] }`, with only the values that
+  it has changed; the number of the node counts, so a new name loses nothing. Its pictures are ordinary texture slots of the material (`GraphColor0..3`, `GraphData0..3`).
+  * *HLSL:* `GenerateMaterialGraph` writes one function that stands before the shader's own text; `EvaluateSurface` calls it last (`HAS_MATERIAL_GRAPH`). A material without a
+    graph gets the shader it always had. **All numbers and colours are in the material's constant buffer, so changing one never compiles;** only wiring does.
+  * *Shadows:* a cut-out whose graph drives Opacity casts the shadow of its holes, with a caster that runs only that part of the graph. Vertex colour counts as white there.
+  * *Compiling:* a game makes the shaders while it loads. The editor makes them on a worker (`ShaderCacheConfig::compileGraphsAside`) and draws the last version that worked
+    until then, or the material without its graph. A compiler's message finds its node by the line (`#line <node> "graph"`).
+  * *Not yet:* moving vertices, nodes with HLSL of one's own, groups and comments, a small picture on each node, terrain, water and sky.
 * **The names the engine writes** (`AssetNames`, `EngineAssetBridge`): generated meshes carry all their parameters
   (`primitive/cube?size=2`, `primitive/sphere?radius=1&segments=32`, `primitive/plane?...`, `primitive/quad?...`); parts of an imported model are
   `model/<path>#mesh/<i>` and `model/<path>#material/<j>` (the model is imported on demand when the library does not have it); a texture is its
@@ -263,6 +272,8 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   something others read, add one typed `FrameContext` field. `graph.AddPass<>` in `Renderer::Init` at the position it runs.
 * *Add a material texture slot:* one enumerator before `TextureSlot::Count` (its value is its register) and one row in
   `MaterialSlots.cpp`; use the variable and define in `surface.hlsli`. Everything else follows. `material_tests` checks the table.
+* *Add a node for material graphs:* one row in `MaterialGraphNodes.cpp` (pins, one HLSL expression, a tooltip); what is longer than an expression is a function in
+  `materialgraph.hlsli`. `material_graph_tests` compiles every node.
 * *Add a shading model:* one enumerator and one row in `MaterialTypes.cpp`; the pixel shader is a thin function over
   `EvaluateSurface()`. A test checks that the files exist and that no shader file is unreferenced.
 

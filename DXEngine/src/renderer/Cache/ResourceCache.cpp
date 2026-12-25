@@ -567,6 +567,15 @@ namespace DXEngine
         m_Pipelines.clear();   // wireframe is part of the key; old entries would just waste memory
     }
 
+    void ResourceCache::DropReplacedPrograms()
+    {
+        std::unordered_map<const ShaderProgram*, long> here;
+        for (const auto& [key, entry] : m_Pipelines) ++here[entry.program.get()];
+        // decided for all of them first: each entry that goes takes one owner away
+        std::erase_if(here, [&](const auto& item) { return std::none_of(m_Pipelines.begin(), m_Pipelines.end(), [&](const auto& e) { return e.second.program.get() == item.first && e.second.program.use_count() == item.second; }); });
+        std::erase_if(m_Pipelines, [&](const auto& item) { return here.contains(item.second.program.get()); });
+    }
+
     std::string ResourceCache::GetDebugInfo() const
     {
         std::ostringstream oss;

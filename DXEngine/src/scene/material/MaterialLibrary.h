@@ -17,6 +17,7 @@
 // One library per host, whatever makes the bridges (IAssetBridge::ShareMaterials). It keeps nothing alive. Main thread only.
 // ============================================================================
 #include "assets/AssetReferences.h"
+#include "scene/material/MaterialGraphLibrary.h"
 #include "serialization/Json.h"
 #include <functional>
 #include <map>
@@ -44,8 +45,11 @@ namespace DXEngine
 
         static bool IsFile(const std::string& name);                    // ends with .dxmat, in any case
         static std::string NameOf(const std::string& file);             // "assets/materials/Brass.dxmat" -> "Brass"
-        // A stored name in 'folder' that no file has yet, and none that is gone but still in use: "<folder><name>.dxmat", "<name> 2.dxmat" ...
-        static std::string FreeName(const std::string& name, IAssetBridge& bridge, const std::string& folder = kFolder);
+        // A stored name in 'folder' that no file has yet, and none that is gone but still in use: "<folder><name>.dxmat", "<name> 2.dxmat" ... (or another extension)
+        static std::string FreeName(const std::string& name, IAssetBridge& bridge, const std::string& folder = kFolder, const char* extension = kExtension);
+
+        // The files of the graphs that materials draw with.
+        MaterialGraphLibrary& Graphs() { return m_Graphs; }
 
         // The material of a file. The one that is in use, if any is; its values are read again when the file is another one than when it was read
         // (another program, a version control system). Null when there is no such file, or it is no material: 'why' says so.
@@ -94,6 +98,7 @@ namespace DXEngine
             bool rewritten = false;                                     // Rewrite: to be read again, though nobody else changed it
         };
         std::map<std::string, File> m_Files;
+        MaterialGraphLibrary m_Graphs;
         Scene* m_Open = nullptr;
     };
 

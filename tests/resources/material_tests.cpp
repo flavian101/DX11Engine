@@ -127,6 +127,7 @@ static void TestColourSpaceRule()
                                      TextureSlot::Environment };
     for (uint32_t layer = 0; layer < kTerrainLayers; ++layer) colour.insert(TerrainAlbedoSlot(layer));      // a terrain layer's colour (its normal map and the splat weights are data)
     colour.insert(TextureSlot::TerrainLayerColor);                // the layers' colour array (its alpha, the height, is never converted; the surface array is data)
+    for (int i = 0; i < 4; ++i) colour.insert(GraphPictureSlot(i, false));      // the pictures of a material graph: four of each kind
     for (const SlotInfo& r : MaterialSlots::All())
         CHECK((r.colorSpace == TextureColorSpace::SRGB) == (colour.count(r.slot) == 1));
 }
@@ -137,7 +138,7 @@ static void TestMask()
     CHECK(MaterialSlots::MaskBit(TextureSlot::Diffuse) == 1u);
     CHECK(MaterialSlots::MaskBit(TextureSlot::Normal) == 2u);
     CHECK(MaterialSlots::MaskBit(TextureSlot::Environment) == (1u << 11));
-    std::set<uint32_t> bits;
+    std::set<uint64_t> bits;
     for (const SlotInfo& r : MaterialSlots::All()) CHECK(bits.insert(MaterialSlots::MaskBit(r.slot)).second);   // one bit each
     const uint32_t m = MaterialSlots::MaskBit(TextureSlot::Normal) | MaterialSlots::MaskBit(TextureSlot::Height);
     CHECK(MaterialSlots::Has(m, TextureSlot::Normal) && MaterialSlots::Has(m, TextureSlot::Height) && !MaterialSlots::Has(m, TextureSlot::Diffuse));

@@ -67,6 +67,12 @@ namespace DXEngine
         // ---- from here on the register is not the slot's number (MaterialSlots::Register): t32 up to there belong to the engine ----
         Transmission = 32,      // glass: R = how much of it light goes through (multiplies MaterialProperties::transmission)
 
+        // ---- the pictures of a material's graph (resources/material/graph): the graph says what each is for ----
+        GraphColor0 = 33,       // colours
+        GraphColor1, GraphColor2, GraphColor3,
+        GraphData0 = 37,        // numbers: masks, noises, heights
+        GraphData1, GraphData2, GraphData3,
+
         Count                   // number of slots; not a slot. (Shadow = 14, Irradiance = 12 and BRDF_LUT = 13 are gone: engine-wide resources.)
     };
 
@@ -98,6 +104,8 @@ namespace DXEngine
     constexpr uint32_t kTerrainLayers = 8;
     constexpr TextureSlot TerrainAlbedoSlot(uint32_t layer) { return static_cast<TextureSlot>(static_cast<uint32_t>(TextureSlot::TerrainAlbedo0) + layer); }
     constexpr TextureSlot TerrainNormalSlot(uint32_t layer) { return static_cast<TextureSlot>(static_cast<uint32_t>(TextureSlot::TerrainNormal0) + layer); }
+    // The pictures of a material graph: GraphNode::picture of its kind.
+    constexpr TextureSlot GraphPictureSlot(int place, bool data) { return static_cast<TextureSlot>(static_cast<uint32_t>(data ? TextureSlot::GraphData0 : TextureSlot::GraphColor0) + static_cast<uint32_t>(place)); }
 
     namespace MaterialSlots
     {

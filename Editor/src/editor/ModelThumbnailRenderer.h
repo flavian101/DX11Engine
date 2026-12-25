@@ -10,6 +10,7 @@ namespace DXEngine
     class Material;
     class Mesh;
     class ModelAsset;
+    namespace RHI { class ITexture; }
 
     // ==================================================================
     // ModelThumbnailRenderer: a picture of an imported model, drawn by the engine's own renderer.
@@ -37,11 +38,17 @@ namespace DXEngine
         // The same of a material, on a ball.
         bool Render(const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out);
 
+        // The ball as it is now, turned by so many radians, for a picture that is shown every frame: nothing is read back. Null: no renderer.
+        // The texture is this object's, and is another one after the next call with another size.
+        RHI::ITexture* Live(const std::shared_ptr<Material>& material, int size, float turn);
+
         // Gives the view's textures back (the browser is closed or the renderer is going away).
         void Release();
 
     private:
         void BuildScene();
+        Entity Ball(const std::shared_ptr<Material>& material);
+        bool Draw(Entity root, int size);                    // into the view; 'root' and what is below it are gone afterwards
         bool Take(Entity root, int size, Assets::Pixels8& out);
 
         Scene                       m_Scene;

@@ -17,6 +17,7 @@
 #include "assets/EngineAssetBridge.h"
 #include "assets/AssetNames.h"
 #include "scene/material/MaterialLibrary.h"
+#include "scene/SceneMaterials.h"
 #include "scene/prefab/PrefabLibrary.h"
 #include "assets/EngineRoot.h"
 #include "assets/Project.h"
@@ -307,6 +308,9 @@ namespace DXEngine
         if (!m_ShaderWatchStarted)
         {
             m_ShaderWatchStarted = true;
+            ShaderCacheConfig config = shaders->GetConfig();
+            config.compileGraphsAside = true;                          // a graph is wired while it is seen: nobody waits for its shader
+            shaders->SetConfig(config);
             shaders->EnableHotReload(true);                            // a saved shader (or a file it #includes) is rebuilt within half a second
             // Called when a shader fails to compile (possibly in the middle of drawing): the status bar says so (the cache has already put the
             // error in the Log, so the Console lists it). The old program
@@ -374,7 +378,12 @@ namespace DXEngine
     {
         if (!m_Ctx.scene || IsPlaying()) return;
         std::vector<std::string> problems;
-        const std::vector<std::string> written = MakeBridge()->Materials().WriteChanged(*m_Ctx.scene, *MakeBridge(), problems);
+        std::vector<std::string> written = MakeBridge()->Materials().WriteChanged(*m_Ctx.scene, *MakeBridge(), problems);
+        if (const std::vector<std::string> graphs = MakeBridge()->Materials().Graphs().WriteChanged(*MakeBridge(), problems); !graphs.empty())
+            SceneMaterials::ForEach(*m_Ctx.scene, [&](Entity, const std::shared_ptr<Material>& material)
+            {   // (the file of such a material is the same as before, but it looks different)
+                if (material && !material->GetFile().empty() && std::ranges::find(graphs, material->GetGraphFile()) != graphs.end()) written.push_back(material->GetFile());
+            });
         for (const std::string& p : problems) LogLine("materials: " + p, true);
         if (!problems.empty()) Notify(problems.front());
         if (!written.empty()) m_Assets.MaterialsChanged(written, ProjectRoot());
@@ -386,6 +395,12 @@ namespace DXEngine
         if (g.ActiveIdHasBeenEditedThisFrame) m_Ctx.editsPending = true;       // any widget that changed a value this frame
 
         if (!InAGesture()) { CommitEdits(); m_Ctx.materialGesture.End(); }
+        // The shader of a material graph is ready, which was not when the probes looked: they look again.
+        if (const auto shaders = Renderer::HasInstance() ? Renderer::Get().GetShaderCache() : nullptr; shaders && shaders->GraphGeneration() != m_GraphsSeen)
+        {
+            m_GraphsSeen = shaders->GraphGeneration();
+            Renderer::Get().RequestReflectionProbes();
+        }
         // A step was made, undone or done again: what the Reflection probes saw may have changed. (They wait until no more steps come.)
         if (m_History.Version() != m_ProbesSaw)
         {
@@ -1025,6 +1040,21 @@ namespace DXEngine
                 ImGui::SetNextWindowSize(ImVec2(900.0f * EditorTheme::Scale(), 420.0f * EditorTheme::Scale()), ImGuiCond_FirstUseEver);
             m_Animation.OnImGui(m_Ctx, &m_ShowAnimation);
         }
+        {
+            DX_CPU_SCOPE("Material graph");
+            const ImGuiWindow* window = ImGui::FindWindowByName(MaterialGraphPanel::kWindowTitle);
+            if (MaterialGraphPanel::ShowRequested())
+            {
+                m_ShowMaterialGraph = true;
+                if (window && window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+                else ImGui::SetNextWindowFocus();
+            }
+            if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
+                ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);
+            else
+                ImGui::SetNextWindowSize(ImVec2(1000.0f * EditorTheme::Scale(), 480.0f * EditorTheme::Scale()), ImGuiCond_FirstUseEver);
+            m_MaterialGraph.OnImGui(m_Ctx, &m_ShowMaterialGraph);
+        }
         DrawShortcutsWindow();
 
         // Over the scene picture the mouse belongs to the scene (picking, cursor capture); everywhere else to the panels.
@@ -1183,6 +1213,7 @@ namespace DXEngine
             ImGui::MenuItem(SceneBrowser::kWindowTitle, nullptr, &m_ShowScenes);
             ImGui::MenuItem(ConsolePanel::kWindowTitle, nullptr, &m_ShowConsole);
             ImGui::MenuItem(AnimationStatesPanel::kWindowTitle, nullptr, &m_ShowAnimation);
+            ImGui::MenuItem(MaterialGraphPanel::kWindowTitle, nullptr, &m_ShowMaterialGraph);
             ImGui::Separator();
             ImGui::MenuItem("Collision", nullptr, &m_Ctx.showCollision);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("What is solid while the game runs, as lines (also during Play). Green: stands still, blue: moves");
@@ -1350,6 +1381,7 @@ namespace DXEngine
             ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(ConsolePanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(AnimationStatesPanel::kWindowTitle, bottom);
+            ImGui::DockBuilderDockWindow(MaterialGraphPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
             ImGui::DockBuilderDockWindow("Environment", right);

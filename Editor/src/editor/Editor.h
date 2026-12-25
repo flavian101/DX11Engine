@@ -8,6 +8,7 @@
 #include "assets/model/ModelLoader.h"
 #include <filesystem>
 #include "AnimationStatesPanel.h"
+#include "MaterialGraphPanel.h"
 #include "ConsolePanel.h"
 #include "HierarchyPanel.h"
 #include "SceneFileController.h"
@@ -221,6 +222,9 @@ namespace DXEngine
         bool  m_ShowAssets    = true;
         bool  m_ShowScenes    = true;       // View > Scenes
         bool  m_ShowConsole   = true;       // the engine's Log, filtered (View > Console)
+        MaterialGraphPanel m_MaterialGraph;                // the effect of a material (View > Material graph)
+        bool  m_ShowMaterialGraph = false;  // View > Material graph, or "Open the graph" in the Inspector
+        uint64_t m_GraphsSeen = 0;          // the shader cache's GraphGeneration() that the probes and the small pictures know
         bool  m_ShowAnimation = false;      // View > Animation, or "Open the graph" in the Inspector
         bool  m_ShowShortcuts = false;
         bool  m_ResetLayout   = false;

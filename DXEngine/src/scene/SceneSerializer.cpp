@@ -73,6 +73,63 @@ namespace DXEngine
                 return o;
             }
 
+            // "graph": { "file": ..., "values": [ { "id": 4, "value": [1, 0.4, 0, 1] } ] }: the effect a material draws with,
+            // and which of its values are the material's own (by the number of the node, so another name for it changes no material). An override ("base") says the file only when
+            // it is another one (null: it has none), and only the values that differ (null: the graph's again).
+            Value GraphToJson(const Material& m, const Material* base)
+            {
+                const std::string& file = m.GetGraphFile();
+                const bool another = !base || file != base->GetGraphFile();
+                if (another && file.empty()) return Value();
+                Value o = Value::MakeObject();
+                if (another) o.Set("file", file);
+                std::map<uint32_t, Value> values;
+                for (const auto& [node, v] : m.GetGraphValues())
+                {
+                    if (!another)
+                        if (const auto theirs = base->GetGraphValues().find(node); theirs != base->GetGraphValues().end() && std::memcmp(&theirs->second, &v, sizeof(v)) == 0) continue;
+                    values[node] = v.y == 0.0f && v.z == 0.0f && v.w == 0.0f ? Value(v.x) : Floats(&v.x, 4);
+                }
+                if (!another)
+                    for (const auto& [node, v] : base->GetGraphValues()) if (!m.GetGraphValues().contains(node)) values[node] = Value();
+                Value list = Value::MakeArray();
+                for (auto& [node, value] : values)
+                {
+                    Value entry = Value::MakeObject();
+                    entry.Set("id", node);
+                    list.Push(entry.Set("value", std::move(value)));
+                }
+                if (list.Size() > 0) o.Set("values", std::move(list));
+                return o;
+            }
+
+            void GraphFromJson(const Value& j, Material& m, LoadContext& ctx, const std::string& owner)
+            {
+                if (!j.IsObject()) { m.SetGraph(nullptr); return; }
+                if (const std::string file = j["file"].AsString(); !file.empty())
+                {
+                    std::string why;
+                    std::shared_ptr<MaterialGraphAsset> graph = ctx.bridge.Materials().Graphs().Get(file, ctx, &why);
+                    m.SetGraph(graph);
+                    if (!graph)
+                    {
+                        ctx.Missing("material " + owner + ": its graph '" + file + "' could not be loaded: " + why);
+                        m.SetMissingGraph(file);
+                    }
+                }
+                const Value& values = j["values"];
+                for (size_t i = 0; i < values.Size(); ++i)
+                {
+                    const int node = values.At(i)["id"].AsInt();
+                    const Value& value = values.At(i)["value"];
+                    if (node <= 0 || node > static_cast<int>(MaterialGraph::kMostId)) continue;
+                    DirectX::XMFLOAT4 v{};
+                    if (value.IsNull()) m.ResetGraphValue(static_cast<uint32_t>(node));
+                    else if (value.IsArray() ? ReadFloats(value, &v.x, 4) : ReadFloat(value, v.x)) m.SetGraphValue(static_cast<uint32_t>(node), v);
+                    else ctx.warnings.push_back("material " + owner + ": the graph's value #" + std::to_string(node) + " is not a number or a colour, kept the graph's");
+                }
+            }
+
             // A material OVERRIDE (Material::GetParent) of a material the bridge can name is written as that name and only what
             // differs from it: { "ref": "model/horse.fbx#material/0", "roughness": 0.9, "textures": { "Normal": null } }.
             // Everything not written follows the model's material when the file is loaded again. A value is "different" when
@@ -142,6 +199,7 @@ namespace DXEngine
                     if (textures[image].IsString() || m.IsSmoothness(slot) != base.IsSmoothness(slot)) smoothness.Set(image, m.IsSmoothness(slot));
                 if (smoothness.Size() > 0) o.Set("smoothness", std::move(smoothness));
                 if (textures.Size() > 0) o.Set("textures", textures);
+                if (Value graph = GraphToJson(m, &base); graph.Size() > 0 || m.GetGraphFile() != base.GetGraphFile()) o.Set("graph", std::move(graph));
                 return o;
             }
 
@@ -202,6 +260,7 @@ namespace DXEngine
                         textures.Set(info.name, name);
                 }
                 if (textures.Size() > 0) o.Set("textures", textures);
+                if (Value graph = GraphToJson(m, nullptr); graph.Size() > 0) o.Set("graph", std::move(graph));
                 return o;
             }
 
@@ -425,6 +484,7 @@ namespace DXEngine
                     }
                     else m->SetTexture(slot, texture);
                 }
+                if (j.Has("graph")) GraphFromJson(j["graph"], *m, ctx, owner);
                 return m;
             }
 
@@ -879,6 +939,7 @@ namespace DXEngine
                     if (const std::string version = bridge.Prefabs().Version(file); !version.empty()) texts.Set(file, version);
                 if (texts.Size() > 0) doc.Set("prefabs", std::move(texts));
                 // ... and the values of the material files: undoing a change to one takes it back
+                if (Value graphs = bridge.Materials().Graphs().ToSnapshot(); graphs.Size() > 0) doc.Set("materialGraphs", std::move(graphs));
                 if (Value files = MaterialLibrary::ToSnapshot(ctx); files.Size() > 0) doc.Set("materialFiles", std::move(files));
             }
             result.text = doc.Dump(2);
@@ -938,7 +999,11 @@ namespace DXEngine
                 CollectModels(root["entities"], {}, models);
                 bridge.Expect(models);
             }
-            if (options.snapshot) bridge.Materials().FromSnapshot(root["materialFiles"], ctx);
+            if (options.snapshot)
+            {
+                bridge.Materials().Graphs().FromSnapshot(root["materialGraphs"], ctx);      // (the materials draw with them)
+                bridge.Materials().FromSnapshot(root["materialFiles"], ctx);
+            }
             MaterialTableFromJson(root["materials"], ctx);
 
             Scene fresh;                                   // built on the side: a failure half way leaves the caller's scene alone

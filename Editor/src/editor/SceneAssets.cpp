@@ -66,6 +66,7 @@ namespace DXEngine
             case AssetKind::Skybox:  return "a picture";
             case AssetKind::Prefab:  return "a prefab";
             case AssetKind::Material: return "a material";
+            case AssetKind::MaterialGraph: return "a material graph";
             default:                 return "a file of that kind";
             }
         }
@@ -92,6 +93,7 @@ namespace DXEngine
             case AssetKind::Skybox:  return PlatformDialogs::OpenEnvironmentFile();
             case AssetKind::Texture: return PlatformDialogs::OpenImageFile();
             case AssetKind::Material: return PlatformDialogs::OpenMaterialFile();
+            case AssetKind::MaterialGraph: return PlatformDialogs::OpenMaterialGraphFile();
             default:                 return PlatformDialogs::OpenAnyFile("Find " + Utf8(ToPath(stored).filename()));
             }
         }

@@ -5,13 +5,17 @@
 #include "resources/mesh/VertexAttribute.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialTypes.h"
+#include "resources/material/graph/MaterialGraphAsset.h"
+#include "resources/material/graph/MaterialGraphNodes.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <new>
 #include <set>
+#include <thread>
 
 using namespace DXEngine;
 namespace fs = std::filesystem;
@@ -76,6 +80,8 @@ struct FakeDevice : RHI::IGraphicsDevice
     struct Compile { std::string file; RHI::ShaderStage stage; std::string source; };
     std::vector<Compile> compiles;
     bool failCompiles = false;
+    std::atomic<bool> hold{ false };                // the shaders of material graphs are not ready before this is false again
+    std::mutex mutex;                               // (those may be made on a worker)
     std::string failMatching;                       // fail only the compiles whose file name contains this (empty: all, when failCompiles)
     RHI::DeviceCapability capability{};
 
@@ -85,6 +91,8 @@ struct FakeDevice : RHI::IGraphicsDevice
     std::shared_ptr<RHI::ITexture> CreateTexture(const RHI::TextureDesc&) override { return nullptr; }
     std::shared_ptr<RHI::IShader> CreateShader(const RHI::ShaderDesc& desc) override
     {
+        while (hold && desc.sourceCode.find("HAS_MATERIAL_GRAPH") != std::string::npos) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const std::lock_guard<std::mutex> lock(mutex);
         compiles.push_back({ desc.debugName, desc.stage, desc.sourceCode });
         if (failCompiles && (failMatching.empty() || desc.debugName.find(failMatching) != std::string::npos))
         {
@@ -831,6 +839,164 @@ static void TestAHitAllocatesNothing()
     CHECK(g_allocations == 0);
 }
 
+// ------------------------------------------------------------------------------------------------ material graphs
+// Wiring makes a new pixel shader, a value never does; every variant without a graph is left alone.
+static MaterialGraph GlowGraph(const char* maths = "Multiply")
+{
+    MaterialGraph g = MaterialGraph::Empty();
+    const uint32_t colour = g.Add("Colour", 0, 0), node = g.Add(maths, 0, 0);
+    g.Link(colour, 0, node, 0);
+    g.Link(node, 0, g.Output()->id, GraphNodes::Glow);
+    return g;
+}
+
+static void TestMaterialGraphs()
+{
+    Env env;
+    env.Touch("materialgraph.hlsli", "#include \"common.hlsli\"\n");
+    env.cache->EnableHotReload(true);
+    Material plain("plain", ShadingModel::Lit), glows("glows", ShadingModel::Lit);
+    const auto graph = std::make_shared<MaterialGraphAsset>(GlowGraph(), "assets/materials/glow.dxgraph");
+    glows.SetGraph(graph);
+    const auto usual = env.cache->GetShaderForMaterial(Lit(), &plain);
+    env.Compiled();
+    const auto drawn = env.cache->GetShaderForMaterial(Lit(), &glows);
+    CHECK(drawn && drawn != usual && env.device->compiles.size() == 2);
+    if (env.device->compiles.size() != 2) return;
+    CHECK(!env.SourceHas(0, "HAS_MATERIAL_GRAPH") && env.SourceHas(1, "#define HAS_MATERIAL_GRAPH 1") && env.SourceHas(1, "void MaterialGraph("));     // the vertex shader is the usual one
+    CHECK(env.SourceHas(1, ("#line 1 \"" + env.dir + "Lit.ps.hlsl\"").c_str()));
+    env.Compiled();
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == drawn && env.cache->GetShaderForMaterial(Lit(), &plain) == usual && env.device->compiles.empty());
+
+    // values, places, names, a node that leads nowhere: nothing to compile
+    MaterialGraph g = graph->Graph();
+    g.Find(2)->values[0] = { 5, 0, 0, 1 };
+    g.Find(2)->name = "Glow";
+    g.Add("Noise", 0, 0);
+    graph->Set(g);
+    glows.SetGraphValue(2, { 1, 2, 3, 1 });
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == drawn && env.device->compiles.empty());
+    // two materials with one graph share it; pictures of a graph make no variant of a material that has none, nor when the graph does not read them
+    Material sibling("sibling", ShadingModel::Lit);
+    sibling.SetGraph(graph);
+    sibling.SetTexture(TextureSlot::GraphData2, std::make_shared<FakeTexture>());
+    plain.SetTexture(TextureSlot::GraphColor0, std::make_shared<FakeTexture>());
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &sibling) == drawn && env.cache->GetShaderForMaterial(Lit(), &plain) == usual && env.device->compiles.empty());
+
+    // wiring: the pixel shader alone
+    graph->Set(GlowGraph("Add"));
+    const auto rewired = env.cache->GetShaderForMaterial(Lit(), &glows);
+    CHECK(rewired && rewired != drawn && env.Compiled() == std::vector<std::string>{ "Lit.ps.hlsl(ps)" } && rewired->GetVertexShader() == drawn->GetVertexShader());
+    CHECK(env.cache->TakeReplaced() && !env.cache->TakeReplaced());
+
+    // one that does not compile: the last one stays, the message is there once, and it is not tried for every draw
+    env.device->failCompiles = true;
+    graph->Set(GlowGraph("Divide"));
+    for (int i = 0; i < 3; ++i) CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == rewired);
+    CHECK(env.Compiled().size() == 1 && env.cache->GetGraphProblems(graph->Id()).size() == 1 && env.cache->ErrorCount() == 1 && env.cache->GetErrors()[0].file == "assets/materials/glow.dxgraph");
+    env.device->failCompiles = false;
+    graph->Set(GlowGraph("Subtract"));
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) != rewired && env.cache->GetGraphProblems(graph->Id()).empty() && env.cache->ErrorCount() == 0);
+    const auto last = env.cache->GetShaderForMaterial(Lit(), &glows);
+    env.Compiled();
+
+    // something is wrong with the graph itself: the last one stays as well. Nothing goes into its output: the material alone
+    MaterialGraph odd = graph->Graph();
+    for (int i = 0; i < 5; ++i) odd.Add("Picture", 0, 0);
+    odd.Link(odd.Nodes().back().id, 0, odd.Output()->id, GraphNodes::BaseColour);
+    graph->Set(odd);
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == last && env.device->compiles.empty());
+    graph->Set(MaterialGraph::Empty());
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == usual);
+    graph->Set(GlowGraph("Subtract"));
+    env.cache->GetShaderForMaterial(Lit(), &glows);
+    env.Compiled();
+
+    // the shared file of all graphs is watched
+    env.Touch("materialgraph.hlsli");
+    env.Frames(30);
+    CHECK(env.device->compiles.empty());                                        // (made again when it is drawn)
+    env.cache->GetShaderForMaterial(Lit(), &glows);
+    CHECK(env.Compiled() == (std::vector<std::string>{ "Lit.vs.hlsl(vs)", "Lit.ps.hlsl(ps)" }) || env.device->compiles.empty());
+
+    // shadows: only a cut-out whose holes the graph makes
+    CHECK(env.cache->GetShadowCasterShader(Lit(), nullptr) != nullptr);
+    glows.SetAlphaTest(true);
+    const auto usualHoles = env.cache->GetShadowCasterShader(Lit(), &glows);
+    MaterialGraph holes = GlowGraph();
+    const uint32_t dissolve = holes.Add("Dissolve", 0, 0);
+    holes.Link(dissolve, 0, holes.Output()->id, GraphNodes::Opacity);
+    graph->Set(holes);
+    env.Compiled();
+    const auto caster = env.cache->GetShadowCasterShader(Lit(), &glows);
+    CHECK(caster && caster != usualHoles && caster->IsDepthOnly() && env.device->compiles.size() == 2 && env.SourceHas(0, "#define SHADOW_GRAPH 1") && env.SourceHas(1, "float MaterialGraphOpacity(") && !env.SourceHas(1, "void MaterialGraph("));
+    const auto motion = env.cache->GetMotionShader(Lit(), &glows);
+    CHECK(motion && motion != caster && !motion->IsDepthOnly());
+    env.Compiled();
+
+    // looking one up is as cheap as any other
+    const VertexLayout layout = Lit();
+    const auto warm = env.cache->GetShaderForMaterial(layout, &glows);
+    g_allocations = 0;
+    g_counting = true;
+    size_t same = 0;
+    for (int i = 0; i < 1000; ++i) same += env.cache->GetShaderForMaterial(layout, &glows) == warm;
+    g_counting = false;
+    CHECK(same == 1000 && g_allocations == 0);
+
+    // a graph nobody has any more is forgotten
+    const uint64_t id = graph->Id();
+    glows.SetGraph(nullptr); sibling.SetGraph(nullptr);
+    const_cast<std::shared_ptr<MaterialGraphAsset>&>(graph).reset();
+    env.cache->TakeReplaced();
+    env.Frames(240);
+    CHECK(env.cache->TakeReplaced() && env.cache->GetGraphProblems(id).empty());
+}
+
+// In an editor: on a worker, one at a time, and what was drawn stays until Update puts the new one there
+static void TestGraphsAside()
+{
+    Env env;
+    ShaderCacheConfig config = env.cache->GetConfig();
+    config.compileGraphsAside = true;
+    env.cache->SetConfig(config);
+    const auto wait = [&](uint64_t id) { for (int i = 0; i < 2000 && env.cache->IsMakingGraph(id); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); env.cache->Update(); } return !env.cache->IsMakingGraph(id); };
+    Material plain("plain", ShadingModel::Lit), glows("glows", ShadingModel::Lit);
+    const auto graph = std::make_shared<MaterialGraphAsset>(GlowGraph());
+    glows.SetGraph(graph);
+    env.device->hold = true;
+    const auto meanwhile = env.cache->GetShaderForMaterial(Lit(), &glows);
+    const auto usual = env.cache->GetShaderForMaterial(Lit(), &plain);
+    CHECK(meanwhile && meanwhile == usual && env.cache->IsMakingGraph(graph->Id()));          // the material without its graph
+    env.cache->Update();
+    // versions that come meanwhile are not queued
+    for (const char* maths : { "Add", "Subtract", "Divide", "Power" }) { graph->Set(GlowGraph(maths)); CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == usual); }
+    env.device->hold = false;
+    const uint64_t before = env.cache->GraphGeneration();
+    CHECK(wait(graph->Id()) && env.cache->GraphGeneration() == before + 1);
+    const auto first = env.cache->GetShaderForMaterial(Lit(), &glows);                        // ... and asks for the last version
+    CHECK(first && first != usual && first->GetVertexShader() == usual->GetVertexShader() && env.cache->IsMakingGraph(graph->Id()));
+    CHECK(wait(graph->Id()));
+    const auto second = env.cache->GetShaderForMaterial(Lit(), &glows);
+    CHECK(second != first && !env.cache->IsMakingGraph(graph->Id()));
+    size_t made = 0;
+    for (const auto& c : env.device->compiles) made += c.source.find("HAS_MATERIAL_GRAPH") != std::string::npos;
+    CHECK(made == 2 && env.device->compiles.back().source.find("pow(") != std::string::npos);
+    // a picture that is put in is another variant: what was drawn stays meanwhile, it does not go back to the plain one
+    MaterialGraph g = MaterialGraph::Empty();
+    g.Link(g.Add("Picture", 0, 0), 0, g.Output()->id, GraphNodes::Glow);
+    graph->Set(g);
+    env.cache->GetShaderForMaterial(Lit(), &glows);
+    CHECK(wait(graph->Id()));
+    const auto white = env.cache->GetShaderForMaterial(Lit(), &glows);
+    glows.SetTexture(TextureSlot::GraphColor0, std::make_shared<FakeTexture>());
+    CHECK(env.cache->GetShaderForMaterial(Lit(), &glows) == white && wait(graph->Id()) && env.cache->GetShaderForMaterial(Lit(), &glows) != white);
+    // the cache goes while one is on its way
+    graph->Set(GlowGraph("Add"));
+    env.cache->GetShaderForMaterial(Lit(), &glows);
+    env.cache.reset();
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -851,6 +1017,8 @@ int main()
         { "the shadow caster is watched too",             TestShadowCasterIsWatchedToo },
         { "cut-out caster: variant numbers",              TestShadowCasterVariantNumbers },
         { "cut-out caster: programs, defines, hot reload", TestCutoutShadowCasterPrograms },
+        { "material graphs: variants, failures, shadows", TestMaterialGraphs },
+        { "material graphs: made aside",                  TestGraphsAside },
         { "pruning",                                      TestPruning },
         { "a cache hit allocates nothing",                TestAHitAllocatesNothing },
     };

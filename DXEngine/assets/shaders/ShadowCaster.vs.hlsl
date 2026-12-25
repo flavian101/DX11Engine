@@ -19,6 +19,7 @@
 //   SHADOW_ALPHA_TEST        the caster is a CUT-OUT (RenderState::alphaTest): ShadowCaster.ps.hlsl discards the holes of its picture
 //   HAS_TEXCOORDS_ATTRIBUTE  (cut-out only) the picture is read, so the UV is passed on (raw: the pixel shader applies the
 //                            material's scale and offset, like the colour pass does)
+//   SHADOW_GRAPH             (cut-out only) a material graph makes the holes: it may ask where in the world a point is
 //   MOTION_VECTORS           (ShaderCache::GetMotionShader) the object is TWO instances: where it is, then where it was; and it has a second
 //                            pose. ShadowCaster.ps.hlsl writes how far each pixel went.
 
@@ -29,6 +30,9 @@
 #endif
 #ifndef MOTION_VECTORS
 #define MOTION_VECTORS 0
+#endif
+#ifndef SHADOW_GRAPH
+#define SHADOW_GRAPH 0
 #endif
 #define SHADOW_PASSES_UV (SHADOW_ALPHA_TEST && HAS_TEXCOORDS_ATTRIBUTE)
 
@@ -66,6 +70,9 @@ struct ShadowVSOutput
     float4 position : SV_POSITION;
 #if SHADOW_PASSES_UV
     float2 texCoord : TEXCOORD0;
+#endif
+#if SHADOW_GRAPH
+    float3 worldPos : TEXCOORD3;
 #endif
 #if MOTION_VECTORS
     float4 now : TEXCOORD1;
@@ -110,12 +117,18 @@ ShadowVSOutput main(ShadowVSInput input)
         }
     }
     output.position = mul(mul(skinnedPos, world), ViewProjection);
+#if SHADOW_GRAPH
+    output.worldPos = mul(skinnedPos, world).xyz;
+#endif
 #else
     const float4 skinnedPos = localPos;
 #if MOTION_VECTORS
     const float4 skinnedBefore = localPos;
 #endif
     output.position = mul(mul(localPos, world), ViewProjection);
+#if SHADOW_GRAPH
+    output.worldPos = mul(localPos, world).xyz;
+#endif
 #endif
 #if MOTION_VECTORS
     output.now = mul(mul(skinnedPos, world), CurrentViewProjection);

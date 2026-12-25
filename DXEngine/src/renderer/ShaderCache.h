@@ -3,15 +3,20 @@
 #include "resources/mesh/VertexAttribute.h"
 #include "resources/material/Material.h"
 #include "resources/shader/ShaderProgram.h"
+#include "resources/material/graph/MaterialGraph.h"
+#include <atomic>
 #include <functional>
 #include <set>
 #include <memory>
 #include <unordered_map>
 #include <string>
+#include <utility>
 #include <mutex>
 #include <vector>
 
 namespace DXEngine {
+
+    class MaterialGraphAsset;
 
     // ========== SHADER FEATURE FLAGS ==========
     // What a shader variant is compiled WITH, besides the textures. (Which textures a material has is not a feature
@@ -89,6 +94,8 @@ namespace DXEngine {
         bool precompileCommonVariants = false; // nine variants without any texture, whether a scene uses them or not: a start does not wait for them
         size_t maxCachedVariants = 256;
         size_t hotReloadCheckFrames = 30;      // with hot reload on: look at the files' modification times every this many Update() calls
+        bool compileGraphsAside = false;       // the shaders of material graphs (ShaderCacheGraphs.cpp): on a worker, with what was there before drawn until they
+                                               // are ready. For an editor; a game makes them while it loads, like all others
 
         // Fallback shaders
         std::string fallbackVertexShader = "Standard.vs.hlsl";
@@ -217,6 +224,16 @@ namespace DXEngine {
         std::vector<ShaderCompileError> GetErrors() const;
         size_t ErrorCount() const;
 
+        // ========== MATERIAL GRAPHS (ShaderCacheGraphs.cpp) ==========
+        // What the compiler said about a graph (MaterialGraphAsset::Id), by node. Empty: its last version compiles, or was not made yet.
+        std::vector<GraphProblem> GetGraphProblems(uint64_t graph) const;
+        // Is a shader of it being made? (compileGraphsAside)
+        bool IsMakingGraph(uint64_t graph) const;
+        // True once after Update() replaced programs: what was made for the old ones can go (ResourceCache::DropReplacedPrograms).
+        bool TakeReplaced() { return std::exchange(m_GraphsReplaced, false); }
+        // Changes when a program of a graph takes the place of what was drawn: pictures taken before (a thumbnail) are old then.
+        uint64_t GraphGeneration() const { return m_GraphGeneration; }
+
         // Feature Analysis
         uint32_t AnalyzeVertexLayout(const VertexLayout& layout);
         // blended: the material's RenderState alpha-blends (it needs the Blended feature, whatever the shading model)
@@ -268,6 +285,43 @@ namespace DXEngine {
 
         std::shared_ptr<ShaderProgram> BuildPostProcess(const std::string& pixelShaderFile, std::vector<std::string>* dependencies);
         static std::string VertexShaderOfPostProgram(const std::string& pixelShaderFile);   // Fullscreen.vs.hlsl, or Particle.vs.hlsl for the particle pixel shader
+        // The variants with a graph have a table of their own, so that no other lookup knows of them. One entry per variant and graph; it draws
+        // its last program that compiled while a newer one is made. Shadow casters and MotionPass's (what a cut-out leaves out) are in it, too.
+        struct GraphKey
+        {
+            ShaderVariantKey variant;              // (kGraphCaster in the feature flags: a caster, the rest of them say which)
+            uint64_t graph = 0;                    // MaterialGraphAsset::Id
+            bool operator==(const GraphKey&) const = default;
+        };
+        struct GraphKeyHash { size_t operator()(const GraphKey& key) const { return ShaderVariantKeyHash{}(key.variant) ^ (static_cast<size_t>(key.graph) * 0x9E3779B97F4A7C15ull); } };
+        struct GraphJob
+        {
+            RHI::ShaderDesc desc;
+            uint32_t version = 0;                  // MaterialGraphAsset::CodeVersion
+            std::string message;
+            std::shared_ptr<RHI::IShader> shader;
+            std::atomic<bool> done{ false };
+        };
+        struct GraphEntry
+        {
+            std::weak_ptr<const MaterialGraphAsset> graph;
+            std::shared_ptr<ShaderProgram> program;        // null: none is ready
+            std::shared_ptr<RHI::IShader> vertexShader;
+            std::shared_ptr<GraphJob> job;                 // being made
+            uint32_t asked = 0;                            // the version that was tried last (0: none)
+            std::vector<std::string> dependencies;
+        };
+        static constexpr uint32_t kGraphCaster = 1u << 31, kGraphCasterSkinned = 1, kGraphCasterUV = 2, kGraphCasterMotion = 4;
+        std::shared_ptr<ShaderProgram> GraphVariant(const ShaderVariantKey& key, const VertexLayout& layout, const Material& material);
+        std::shared_ptr<ShaderProgram> GraphCaster(const VertexLayout& layout, const Material& cutout, bool motion);
+        // The program of an entry, with the making of a newer one started. 'make': the vertex shader (once) and what stands before the pixel shader.
+        struct GraphParts { std::string pixelShader, defines, vertexShader; std::shared_ptr<RHI::IShader> readyVertexShader; };
+        std::shared_ptr<ShaderProgram> GraphProgram(const GraphKey& key, const std::shared_ptr<const MaterialGraphAsset>& graph, const std::string& code, const std::function<GraphParts()>& parts);
+        void FinishGraphJob(const GraphKey& key, GraphEntry& entry);
+        void UpdateGraphs();
+        void RetryGraphs(const std::function<bool(const std::vector<std::string>&)>& wanted);
+        RHI::ShaderDesc DescribeShader(const std::string& path, RHI::ShaderStage stage, std::string source) const;
+
         void CollectDependencies(const std::string& path, const std::string& source, std::vector<std::string>& out, int depth);
         void RecordCompileResult(const std::string& file, const std::string& defines, bool ok, const std::string& message);
         void WatchFiles(const std::vector<std::string>& files);
@@ -319,6 +373,12 @@ namespace DXEngine {
         struct ErrorRecord { ShaderCompileError error; };
         std::unordered_map<std::string, ErrorRecord> m_Errors;
         std::function<void(const ShaderCompileError&)> m_ErrorHandler;
+
+        std::unordered_map<GraphKey, GraphEntry, GraphKeyHash> m_Graphs;
+        std::unordered_map<uint64_t, std::vector<GraphProblem>> m_GraphProblems;       // by graph
+        size_t m_GraphJobs = 0;                                    // on their way
+        bool m_GraphsReplaced = false;
+        uint64_t m_GraphGeneration = 0;
 
         // Hot Reload Tracking
         std::unordered_map<std::string, uint64_t> m_FileTimestamps;

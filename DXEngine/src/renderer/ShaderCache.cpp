@@ -9,6 +9,13 @@
 
 namespace DXEngine
 {
+	namespace
+	{
+		// a material that has no graph (any more) may still have pictures that were chosen for one: they make no variants
+		constexpr uint64_t kGraphPictures = 0xFFull << static_cast<uint32_t>(TextureSlot::GraphColor0);
+		static_assert(static_cast<uint32_t>(TextureSlot::GraphData3) - static_cast<uint32_t>(TextureSlot::GraphColor0) == 7);
+	}
+
 	std::string ShaderCacheStats::ToString() const {
 		std::ostringstream oss;
 		oss << "Shader Cache Statistics:\n";
@@ -87,6 +94,10 @@ namespace DXEngine
 		m_FallbackShaders.clear();
 		for (auto& program : m_ShadowCasterPrograms) program.reset();
 		m_PostPrograms.clear();
+		for (auto& [key, entry] : m_Graphs) if (entry.job) entry.job->done.wait(false);      // (they use the device)
+		m_Graphs.clear();
+		m_GraphProblems.clear();
+		m_GraphJobs = 0;
 		m_FileTimestamps.clear();
 
 		m_Initialized = false;
@@ -105,6 +116,7 @@ namespace DXEngine
 		if (m_Config.enableHotReload && (m_CurrentFrame % every == 0)) {
 			CheckForFileChanges();
 		}
+		UpdateGraphs();
 	}
 
 	std::shared_ptr<ShaderProgram> ShaderCache::GetShaderForMaterial(const VertexLayout& layout, const Material* material, uint32_t passFeatures)
@@ -125,7 +137,10 @@ namespace DXEngine
 		key.layoutHash = layout.GetHash();
 		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended(), material->IsAlphaTest()) | passFeatures;
 		if (material->IsGlass()) key.featureFlags |= ShaderFeature::Glass;
-		key.textureMask = material->GetTextureMask();      // which textures it has: decided by the slot table
+		key.textureMask = material->GetTextureMask() & ~kGraphPictures;      // which textures it has: decided by the slot table (a graph's: GraphVariant)
+
+		if (material->DrawnGraph())                        // (one test for all the others)
+			if (auto program = GraphVariant(key, layout, *material)) return program;
 
 		// Try to get cached variant (the layout is only read when it has to be compiled)
 		auto shader = GetShaderVariant(key, layout);
@@ -153,6 +168,8 @@ namespace DXEngine
 
 	std::shared_ptr<ShaderProgram> ShaderCache::GetShadowCasterShader(const VertexLayout& layout, const Material* cutout)
 	{
+		if (cutout && cutout->GraphMakesHoles())
+			if (auto program = GraphCaster(layout, *cutout, false)) return program;
 		const bool skinned = layout.HasAttribute(RHI::VertexAttributeType::BlendWeights);
 		const bool hasUV   = layout.HasAttribute(RHI::VertexAttributeType::TexCoord0);
 		const size_t index = layout.IsTerrainPatch() ? (cutout ? kTerrainPatchHoleCaster : kTerrainPatchCaster)
@@ -164,6 +181,8 @@ namespace DXEngine
 	std::shared_ptr<ShaderProgram> ShaderCache::GetMotionShader(const VertexLayout& layout, const Material* cutout)
 	{
 		if (layout.IsTerrainPatch()) return nullptr;            // the ground does not move
+		if (cutout && cutout->GraphMakesHoles())
+			if (auto program = GraphCaster(layout, *cutout, true)) return program;
 		return ShadowCasterProgram(kFirstMotionProgram + ShadowCasterVariant(layout.HasAttribute(RHI::VertexAttributeType::BlendWeights), cutout != nullptr,
 		                                                                     layout.HasAttribute(RHI::VertexAttributeType::TexCoord0), cutout ? cutout->GetTextureMask() : 0));
 	}
@@ -513,26 +532,7 @@ namespace DXEngine
 		std::string finalSource = MaterialSlots::GenerateHlslDeclarations() + defines + "\n#line 1\n" + source;
 
 		//Shader Desc
-		RHI::ShaderDesc desc;
-		desc.debugName = path;
-		desc.sourceCode = finalSource;
-		desc.stage = stage;
-		desc.entryPoint = "main";
-
-		
-		// Set compilation flags based on config
-		if (m_Config.enableDebugInfo) {
-			desc.enableDebug = true;
-			desc.optimizationLevel = RHI::OptimizationLevel::None;
-		}
-		else if (m_Config.enableOptimization) {
-			desc.enableDebug = false;													//TO-DO Improve optimization Selection
-			desc.optimizationLevel = RHI::OptimizationLevel::Level3;
-		}
-		else {
-			desc.enableDebug = false;
-			desc.optimizationLevel = RHI::OptimizationLevel::Level1;
-		}
+		RHI::ShaderDesc desc = DescribeShader(path, stage, std::move(finalSource));
 
 		std::string message;
 		desc.errorOutput = &message;
@@ -551,6 +551,31 @@ namespace DXEngine
 		}
 		return shader;
 	}
+
+	RHI::ShaderDesc ShaderCache::DescribeShader(const std::string& path, RHI::ShaderStage stage, std::string source) const
+	{
+		RHI::ShaderDesc desc;
+		desc.debugName = path;
+		desc.sourceCode = std::move(source);
+		desc.stage = stage;
+		desc.entryPoint = "main";
+
+		// Set compilation flags based on config
+		if (m_Config.enableDebugInfo) {
+			desc.enableDebug = true;
+			desc.optimizationLevel = RHI::OptimizationLevel::None;
+		}
+		else if (m_Config.enableOptimization) {
+			desc.enableDebug = false;													//TO-DO Improve optimization Selection
+			desc.optimizationLevel = RHI::OptimizationLevel::Level3;
+		}
+		else {
+			desc.enableDebug = false;
+			desc.optimizationLevel = RHI::OptimizationLevel::Level1;
+		}
+		return desc;
+	}
+
 	uint32_t ShaderCache::AnalyzeVertexLayout(const VertexLayout& layout) {
 		// one mask for the whole layout (computed once, in VertexLayout::Finalize): six bit tests per draw, no search
 		const uint32_t mask = layout.GetAttributeMask();
@@ -698,6 +723,7 @@ namespace DXEngine
 		for (auto& program : m_ShadowCasterPrograms) program.reset();
 		for (auto& dependencies : m_ShadowCasterDependencies) dependencies.clear();
 		m_PostPrograms.clear();
+		RetryGraphs([](const std::vector<std::string>&) { return true; });
 		m_FallbackShaders.clear();
 		m_FailedVariants.clear();
 		m_FailedFallbacks.clear();
@@ -811,6 +837,7 @@ namespace DXEngine
 			entry.dependencies = std::move(dependencies);
 		}
 		RetryFailedVariants(dependsOn, rebuilt, failed);           // the ones that did not compile before may compile now
+		RetryGraphs(dependsOn);
 		m_FallbackShaders.clear();                                 // (only used after a failure: rebuilt from the files as they are, when needed)
 		m_FailedFallbacks.clear();
 
@@ -843,6 +870,7 @@ namespace DXEngine
 			entry.dependencies = std::move(dependencies);
 		}
 		RetryFailedVariants([](const std::vector<std::string>&) { return true; }, rebuilt, failed);
+		RetryGraphs([](const std::vector<std::string>&) { return true; });
 		m_FallbackShaders.clear();
 		m_FailedFallbacks.clear();
 

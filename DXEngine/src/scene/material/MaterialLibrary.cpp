@@ -79,7 +79,7 @@ namespace DXEngine
         return name.substr(0, name.rfind('.'));
     }
 
-    std::string MaterialLibrary::FreeName(const std::string& name, IAssetBridge& bridge, const std::string& folder)
+    std::string MaterialLibrary::FreeName(const std::string& name, IAssetBridge& bridge, const std::string& folder, const char* extension)
     {
         std::string base = name;
         for (char& c : base) if (std::strchr("<>:\"/\\|?*", c) || static_cast<unsigned char>(c) < 32) c = '_';
@@ -88,10 +88,10 @@ namespace DXEngine
         std::string bytes, file;
         for (int n = 1; n < 10000; ++n)
         {
-            file = folder + base + (n == 1 ? std::string() : " " + std::to_string(n)) + kExtension;
+            file = folder + base + (n == 1 ? std::string() : " " + std::to_string(n)) + extension;
             const auto inUse = [&](const auto& known) { return !known.second.material.expired() && Lower(known.first) == Lower(file); };
             const std::map<std::string, File>& files = bridge.Materials().m_Files;
-            if (!bridge.ReadProjectFile(file, bytes) && std::none_of(files.begin(), files.end(), inUse)) break;
+            if (!bridge.ReadProjectFile(file, bytes) && std::none_of(files.begin(), files.end(), inUse) && !bridge.Materials().m_Graphs.InUse(file)) break;
         }
         return file;
     }
@@ -106,7 +106,7 @@ namespace DXEngine
         std::shared_ptr<Material> live = known != m_Files.end() ? known->second.material.lock() : nullptr;
         const bool same = known != m_Files.end() && known->second.disk == text;
         // (a picture that was missing may be there now; but not while there are changes that are not written)
-        if (live && same && !known->second.rewritten && (live->GetMissingTextures().empty() || Said(*live, ctx.bridge) != known->second.values)) return live;
+        if (live && same && !known->second.rewritten && ((live->GetMissingTextures().empty() && live->GetMissingGraph().empty()) || Said(*live, ctx.bridge) != known->second.values)) return live;
 
         const Json::ParseResult parsed = Json::Parse(text);
         if (!parsed.ok) return fail("'" + name + "' is not a valid material file: " + parsed.error);
@@ -287,7 +287,7 @@ namespace DXEngine
             File& file = m_Files[name];
             const Value values = files.At(i)["age"].AsInt(0) < file.age ? Json::Parse(file.base).value : files.At(i)["material"];
             std::shared_ptr<Material> live = file.material.lock();
-            if (!live || Said(*live, ctx.bridge) != values.Dump(0) || !live->GetMissingTextures().empty())
+            if (!live || Said(*live, ctx.bridge) != values.Dump(0) || !live->GetMissingTextures().empty() || !live->GetMissingGraph().empty())
             {
                 const std::shared_ptr<Material> then = Parse(values, name, ctx);
                 if (!then && !live) continue;
@@ -314,6 +314,7 @@ namespace DXEngine
 
     void MaterialLibrary::Renamed(const RenamedFiles& renamed)
     {
+        m_Graphs.Renamed(renamed);
         std::map<std::string, File> files;
         for (auto& [was, file] : m_Files)
         {

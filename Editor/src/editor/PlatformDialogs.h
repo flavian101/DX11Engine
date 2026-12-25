@@ -45,6 +45,7 @@ namespace DXEngine::PlatformDialogs
     std::string OpenScatterFile();
     // A material file (*.dxmat, MaterialLibrary).
     std::string OpenMaterialFile();
+    std::string OpenMaterialGraphFile();
 
     // Any file, for a kind that has no dialog of its own. 'title' is the dialog's caption.
     std::string OpenAnyFile(const std::string& title);

@@ -218,6 +218,7 @@ namespace DXEngine
         if (cutout && caster.material != m_LastMaterial)
         {
             BindMaterial(ctx, *caster.material);
+            if (caster.material->GraphMakesHoles()) m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Pixel);      // (a graph reads the time)
             m_LastMaterial = caster.material;
         }
 
@@ -318,6 +319,7 @@ namespace DXEngine
         if (state.alphaTest && item.material.get() != m_LastMaterial)      // a cut-out: its picture says where it has holes
         {
             BindMaterial(ctx, *item.material);
+            if (item.material->GraphMakesHoles()) m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Pixel);
             if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler()) m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
             m_LastMaterial = item.material.get();
         }

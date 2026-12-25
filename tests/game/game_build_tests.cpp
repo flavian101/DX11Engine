@@ -472,6 +472,25 @@ static void TestPrefabs()
     CHECK(Json::Parse(ReadFile(r.startScene)).value["entities"].At(0)["prefab"]["file"].AsString() == "assets/prefabs/room.dxprefab");
 }
 
+// A material file names a graph, and the picture that the graph reads.
+static void TestMaterialGraphs()
+{
+    Project p;
+    WriteFile(p.root / "assets/textures/noise.png", "picture");
+    WriteFile(p.root / "assets/materials/Fire.dxgraph", R"({ "format": "dxengine.materialgraph", "version": 1, "nodes": [ { "id": 1, "type": "Output", "at": [0, 0] } ], "links": [] })");
+    WriteFile(p.root / "assets/materials/Torch.dxmat", R"({ "format": "dxengine.material", "version": 1, "material": { "shading": "Lit", "graph": { "file": "assets/materials/Fire.dxgraph" }, "textures": { "GraphColor0": "assets/textures/noise.png" } } })");
+    WriteFile(p.root / "scenes/torch.dxscene", R"({ "format": "dxengine.scene", "version": 3, "entities": [
+        { "id": "0000000000000001", "name": "Torch", "meshRenderer": { "mesh": "primitive/cube?size=1", "materials": [ { "ref": "assets/materials/Torch.dxmat" } ] } } ] })");
+    GameBuild::Options options;
+    options.output = p.output;
+    options.scene = p.root / "scenes/torch.dxscene";
+    options.projectRoot = p.root;
+    const GameBuild::Result r = GameBuild::Build(options);
+    CHECK(r.ok && r.warnings.empty());
+    CHECK(fs::is_regular_file(p.output / "assets/materials/Torch.dxmat") && fs::is_regular_file(p.output / "assets/materials/Fire.dxgraph") && fs::is_regular_file(p.output / "assets/textures/noise.png"));
+    CHECK(Json::Parse(ReadFile(p.output / "assets/materials/Torch.dxmat")).value["material"]["graph"]["file"].AsString() == "assets/materials/Fire.dxgraph");
+}
+
 static void TestRefusals()
 {
     Project p;
@@ -568,6 +587,7 @@ int main(int argc, char** argv)
         { "textures beside the model's folder (the horse)",   TestTexturesBesideTheModelsFolder },
         { "sculpted ground, missing files",                    TestSculptedGroundAndMissingFiles },
         { "prefabs: what they name, prefabs inside them",      TestPrefabs },
+        { "material graphs: the file, and its pictures",       TestMaterialGraphs },
         { "refusals: the project itself, no runtime, bad scene", TestRefusals },
         { "where files go",                                    TestDestinations },
     };

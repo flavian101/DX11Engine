@@ -12,6 +12,10 @@
 #include "resources/material/Material.h"
 #include "scene/SceneSerializer.h"
 #include "scene/material/MaterialLibrary.h"
+#include "renderer/Renderer.h"
+#include "renderer/ShaderCache.h"
+#include "resources/material/graph/MaterialGraphAsset.h"
+#include "MaterialGraphPanel.h"
 #include "serialization/Json.h"
 #include "PathPayload.h"
 #include "PlatformDialogs.h"
@@ -84,6 +88,7 @@ namespace DXEngine
             case AssetKind::Scene:   return "Scene";
             case AssetKind::Prefab:  return "Prefab";
             case AssetKind::Material: return "Material";
+            case AssetKind::MaterialGraph: return "Material graph";
             case AssetKind::Shader:  return "Shader";
             case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
             case AssetKind::Texture:
@@ -264,7 +269,7 @@ namespace DXEngine
         case Chip::Skyboxes: return KindBit(AssetKind::Skybox);
         case Chip::Scenes:   return KindBit(AssetKind::Scene);
         case Chip::Prefabs:  return KindBit(AssetKind::Prefab);
-        case Chip::Materials: return KindBit(AssetKind::Material);
+        case Chip::Materials: return KindBit(AssetKind::Material) | KindBit(AssetKind::MaterialGraph);
         case Chip::Other:    return kMaskOther;
         case Chip::All:      break;
         }
@@ -1017,7 +1022,10 @@ namespace DXEngine
             if (!m_ModelRenderer) m_ModelRenderer = std::make_unique<ModelThumbnailRenderer>();
             Assets::Pixels8 pixels;
             const std::shared_ptr<Material> material = bridge->Materials().Get(AssetNames::ToStoredPath(full, ctx.projectRoot), *bridge);
-            if (!material || !m_ModelRenderer->Render(material, ThumbnailCache::kModelSize, pixels) || !m_Thumbs.SetModelThumbnail(full, pixels)) m_RenderFailed.insert(key);
+            const bool drawn = material && m_ModelRenderer->Render(material, ThumbnailCache::kModelSize, pixels);
+            // (the shader of its graph is still being made: this was the material without it. Again in the next frame)
+            if (const auto shaders = drawn && material->DrawnGraph() ? Renderer::Get().GetShaderCache() : nullptr; shaders && shaders->IsMakingGraph(material->DrawnGraph()->Id())) return true;
+            if (!drawn || !m_Thumbs.SetModelThumbnail(full, pixels)) m_RenderFailed.insert(key);
             return true;
         }
         return false;
@@ -1626,7 +1634,7 @@ namespace DXEngine
         const bool folders = m_View == View::Folders;
         const auto counts = !folders ? m_Counts : Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
-        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material);
+        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material) + at(AssetKind::MaterialGraph);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
@@ -1637,7 +1645,7 @@ namespace DXEngine
             { Chip::Skyboxes, "Skyboxes", at(AssetKind::Skybox) },
             { Chip::Scenes,   "Scenes",   at(AssetKind::Scene) },
             { Chip::Prefabs,  "Prefabs",  at(AssetKind::Prefab) },
-            { Chip::Materials, "Materials", at(AssetKind::Material) },
+            { Chip::Materials, "Materials", at(AssetKind::Material) + at(AssetKind::MaterialGraph) },
             { Chip::Other,    "Other",    other },
         };
         for (size_t i = 0; i < std::size(chips); ++i)
@@ -2031,6 +2039,7 @@ namespace DXEngine
             ImGui::TextColored(EditorTheme::Colors().textDim, several ? (e.kind == AssetKind::Model || e.kind == AssetKind::Prefab ? "Drop on the viewport to add the models and prefabs" : "Drop on Favourites to add them there") : e.kind == AssetKind::Model ? "Drop on the viewport to add it, or on a model field"
                                                                : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
                                                                : e.kind == AssetKind::Material ? "Drop on an object, or on a material in the Inspector"
+                                                               : e.kind == AssetKind::MaterialGraph ? "Drop on a material's Graph in the Inspector"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
             if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, several ? "Drop on a folder to move them there" : "Drop on a folder to move it there");
             ImGui::EndTooltip();
@@ -2088,6 +2097,9 @@ namespace DXEngine
             break;
         case AssetKind::Material:
             UseMaterial(ctx, e);
+            break;
+        case AssetKind::MaterialGraph:
+            MaterialTools::OpenGraph(ctx, FullPath(e.path));
             break;
         case AssetKind::Texture:
             m_ShowDetails = true;                                // the details pane has the big picture
@@ -2173,6 +2185,9 @@ namespace DXEngine
         case AssetKind::Material:
             if (ImGui::MenuItem("Put on the selected objects", nullptr, false, ctx.scene && ctx.selection.Get().IsValid())) UseMaterial(ctx, e);
             break;
+        case AssetKind::MaterialGraph:
+            if (ImGui::MenuItem("Open the graph")) MaterialTools::OpenGraph(ctx, full);
+            break;
         case AssetKind::Texture:
             if (ImGui::MenuItem("Show details")) { SelectPath(e.path); m_ShowDetails = true; }
             if (EntryNamed(e.path) && ImGui::MenuItem("Make a material")) MakeMaterialOf(ctx, MaterialTools::SetOf(e, m_Entries));
@@ -2246,6 +2261,9 @@ namespace DXEngine
             break;
         case AssetKind::Material:
             ImGui::TextColored(c.textDim, "Drag it onto an object. Double click puts it on the selected ones.");
+            break;
+        case AssetKind::MaterialGraph:
+            ImGui::TextColored(c.textDim, "An effect for materials. Double click to open it; a material takes it in the Inspector, under Graph.");
             break;
         default:
             break;
@@ -2428,6 +2446,9 @@ namespace DXEngine
             if (ImGui::Button("Put on the selected objects", wide)) UseMaterial(ctx, e);
             ImGui::PopStyleColor();
             ImGui::EndDisabled();
+            break;
+        case AssetKind::MaterialGraph:
+            if (ImGui::Button("Open the graph", wide)) MaterialTools::OpenGraph(ctx, full);
             break;
         case AssetKind::Texture:
             if (EntryNamed(e.path) && ImGui::Button("Make a material", ImVec2(-1.0f, 0.0f))) MakeMaterialOf(ctx, MaterialTools::SetOf(e, m_Entries));

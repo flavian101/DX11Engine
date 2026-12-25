@@ -173,6 +173,8 @@ namespace DXEngine
         RHI::ISampler* GetLinearClampSampler();
 
         void SetWireframeMode(bool enable);   // invalidates pipelines when the value changes
+        // Shader programs were replaced (ShaderCache::TakeReplaced): the pipelines of those that only this cache still has go.
+        void DropReplacedPrograms();
         bool GetWireframeMode() const { return m_Wireframe; }
 
         std::string GetDebugInfo() const;

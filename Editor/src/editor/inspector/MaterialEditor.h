@@ -54,8 +54,12 @@ namespace DXEngine
                 MakeFile,   // a new file that looks like this
                 OnlyHere,   // an override of the file's material
                 IntoFile,   // what the override changed goes into the file
+                UseGraph,   // the material graph of 'file'; "": none any more
+                MakeGraph,  // a new one: 'starter' says which (-1: an empty one)
+                OpenGraph,  // the one it has, in its window
             } what = What::Nothing;
             std::string file;
+            int starter = -1;
         };
 
         // One material's block (a tree node titled with its name and a colour swatch). 'index' keeps blocks apart (ImGui ids); 'meshHasTangents'

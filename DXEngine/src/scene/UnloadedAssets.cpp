@@ -41,6 +41,7 @@ namespace DXEngine::UnloadedAssets
             if (!m || !seen.insert(m.get()).second) return;
             if (!m->GetStandsFor().empty()) { add(FilesIn(Json::Parse(m->GetStandsFor()).value), m->ModelLacksIt(), 1); return; }
             for (const auto& [slot, file] : m->GetMissingTextures()) add(FilesIn(Json::Value(file)));        // (a cube map is six)
+            if (!m->GetMissingGraph().empty()) add({ m->GetMissingGraph() });
         };
         const auto layers = [&](const std::vector<TerrainLayer>& list)
         {

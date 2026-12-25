@@ -32,6 +32,7 @@ namespace DXEngine
 {
     class Mesh;
     class Material;
+    class MaterialGraphAsset;
     class ModelAsset;
 
     // For these entities and everything below them, the entries to write in place of what they are now.
@@ -91,6 +92,8 @@ namespace DXEngine
         std::unordered_map<std::string, std::shared_ptr<Material>> valueMaterials;
         // Material files whose values the snapshot being loaded has (MaterialLibrary::FromSnapshot): not read from the disk.
         std::unordered_map<std::string, std::shared_ptr<Material>> fileMaterials;
+        // Material graphs already looked for (MaterialGraphLibrary; null: there is none), a snapshot's among them.
+        std::unordered_map<std::string, std::shared_ptr<MaterialGraphAsset>> graphs;
         // An undo step or the end of a play session is loading (SceneSerializer::LoadOptions::snapshot): an entity's own copy of a linked
         // asset is what it was, and the file is not read for it.
         bool snapshot = false;

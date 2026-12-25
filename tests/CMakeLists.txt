@@ -147,6 +147,7 @@ dx_add_test(particles/particle_scene_tests)     # the emitter COMPONENT: Particl
 dx_add_test(rhi/rhi_tests)                      # RHI rules that need no device (buffer description validation)
 
 dx_add_test(resources/material_tests)           # texture slot table, Material's derived texture mask, colour-space aware mips; reads the HLSL (SHADER_DIR)
+dx_add_test(resources/material_graph_tests)     # material graphs: nodes and wires, the file, the HLSL made from them (every node is compiled), messages that find their node
 dx_add_test(resources/mesh_optimizer_tests)     # the wrapper around meshoptimizer, against the real library
 dx_add_test(resources/depth_mesh_tests)        # a mesh's shape alone for the shadow maps: the same triangles, points that are the same are one
 dx_add_test(resources/mesh_bvh_tests)          # rays through a mesh's tree of boxes: the same triangle as testing all, sides, dropped on change, built on a worker; the loading bar's registry
@@ -175,6 +176,7 @@ dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window w
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
+dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph window with the mouse: nodes, wires, undo; the Graph of a material in the Inspector; --look
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked
@@ -192,6 +194,10 @@ dx_add_test(renderer/shading_tests GPU)                 # highlights against the
 dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: the same picture in any light, over time, at a cut; off is off
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards
+dx_add_test(renderer/material_graph_render_tests GPU)   # node graphs of materials: nothing changed is no pixel changed; glow over time, values without shaders, a dissolve and its shadow
+add_test(NAME material_graph_render_tests_glass COMMAND material_graph_render_tests --holes-and-glass)      # its other two parts: each makes many shaders
+add_test(NAME material_graph_render_tests_dissolve COMMAND material_graph_render_tests --dissolve)
+set_tests_properties(material_graph_render_tests_glass material_graph_render_tests_dissolve PROPERTIES LABELS gpu TIMEOUT 120)
 dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the right wall at the right place, blurred and summed as the exact sums say; no sky in a closed room; when they are taken
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/scene_benchmark GPU)      # not a test: what the frames of a real project's scene cost, standing, turning and walking; writes the pictures

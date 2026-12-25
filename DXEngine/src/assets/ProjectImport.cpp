@@ -211,6 +211,7 @@ namespace DXEngine
         {
             const std::string name = NameOf(file), extension = Lower(Utf8(ToPath(file).extension()));
             if (extension == ".dxrock")    return "rocks";
+            if (extension == ".dxgraph")   return "materials";
             if (extension == ".dxscatter") return "scatter";
             if (extension == ".dxfoliage") return "foliage";
             if (extension == ".r16" || extension == ".raw") return "heightmaps";
@@ -223,6 +224,7 @@ namespace DXEngine
             case Assets::AssetKind::Scene:   return "scenes";
             case Assets::AssetKind::Prefab:  return "prefabs";
             case Assets::AssetKind::Material: return "materials";
+            case Assets::AssetKind::MaterialGraph: return "materials";
             case Assets::AssetKind::Texture: return FacesWith(Whole(ToPath(file))).empty() ? "textures" : "skies";
             default:                         return "files";
             }

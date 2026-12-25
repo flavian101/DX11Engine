@@ -11,6 +11,7 @@
 // It reuses the colour pass's bindings: b2 MaterialBufferData and the material's textures (Material binding of MeshDrawer),
 // sampler s0. Defines (ShaderCache::GetShadowCasterShader), only those that this material has:
 //   HAS_TEXCOORDS_ATTRIBUTE, HAS_DIFFUSE_TEXTURE, HAS_OPACITY_MAP
+// With SHADOW_GRAPH the material's graph has the last word about the alpha, as in surface.hlsli (its text, MaterialGraphOpacity, stands before this file).
 // With MOTION_VECTORS (MotionPass) it also writes how far the pixel went, and then a solid object has it too (no SHADOW_ALPHA_TEST).
 // Or, for the GPU terrain's patch with holes (TerrainPatch.vs.hlsl): TERRAIN_PATCH, TERRAIN_PATCH_HOLES, and only the holes are discarded.
 
@@ -23,6 +24,10 @@
 #define SHADOW_ALPHA_TEST 0
 #endif
 
+#ifndef SHADOW_GRAPH
+#define SHADOW_GRAPH 0
+#endif
+
 struct ShadowPSInput
 {
     float4 position : SV_POSITION;
@@ -31,6 +36,9 @@ struct ShadowPSInput
 #endif
 #if HAS_TEXCOORDS_ATTRIBUTE
     float2 texCoord : TEXCOORD0;
+#endif
+#if SHADOW_GRAPH
+    float3 worldPos : TEXCOORD3;
 #endif
 #if MOTION_VECTORS
     float4 now : TEXCOORD1;
@@ -51,6 +59,26 @@ void main(ShadowPSInput input)
 #if HAS_TEXCOORDS_ATTRIBUTE
     a *= SampleDiffuseTexture(input.texCoord).a;      // 1 when the material has no diffuse picture
     a *= SampleOpacityMap(input.texCoord);             // 1 when it has no opacity map
+#endif
+#if SHADOW_GRAPH
+    GraphInput g;
+#if HAS_TEXCOORDS_ATTRIBUTE
+    g.uv = input.texCoord;
+    g.baseColor = diffuseColor.rgb * SampleDiffuseTexture(input.texCoord).rgb;
+#else
+    g.uv = float2(0.0, 0.0);
+    g.baseColor = diffuseColor.rgb;
+#endif
+    g.time = Time;
+    g.worldPos = input.worldPos;
+    g.normal = normalize(cross(ddy(input.worldPos), ddx(input.worldPos)));
+    g.view = g.normal;
+    g.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+    g.glow = emissiveColor.rgb * emissiveIntensity;
+    g.opacity = a;
+    g.roughness = roughness;
+    g.metallic = metallic;
+    a = saturate(MaterialGraphOpacity(g));
 #endif
     clip(a - ALPHA_TEST_THRESHOLD);
 #endif

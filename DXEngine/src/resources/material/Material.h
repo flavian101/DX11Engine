@@ -9,6 +9,7 @@
 namespace DXEngine {
 
 	class ShaderProgram;
+	class MaterialGraphAsset;
 
 	class Material
 	{
@@ -161,6 +162,24 @@ namespace DXEngine {
 		const std::string& GetMissingTexture(TextureSlot slot) const;                       // "" = none
 		const std::map<TextureSlot, std::string>& GetMissingTextures() const { return m_MissingTextures; }
 
+		// ========== The graph: an effect on top of all of the above (resources/material/graph) ==========
+		// Many materials can draw with one graph. The values of its named nodes are the graph's, unless a material has its own. Which
+		// pictures it reads are ordinary textures of the material (TextureSlot::GraphColor0 ...). Another graph: the own values are gone.
+		const std::shared_ptr<const MaterialGraphAsset>& GetGraph() const { return m_Graph; }
+		void SetGraph(std::shared_ptr<const MaterialGraphAsset> graph);
+		// The one the shaders are made with: null for a shading model that knows no graphs, and while the graph does nothing.
+		const MaterialGraphAsset* DrawnGraph() const { return m_Graph ? UsableGraph() : nullptr; }
+		const std::map<uint32_t, DirectX::XMFLOAT4>& GetGraphValues() const { return m_GraphValues; }      // its own, by the number of the node
+		void SetGraphValue(uint32_t node, const DirectX::XMFLOAT4& value);
+		void ResetGraphValue(uint32_t node);                                                // the graph's again
+		DirectX::XMFLOAT4 GetGraphValue(uint32_t node) const;                               // its own, or else the graph's
+		// The file of the graph it draws with, or should (SetMissingGraph: it could not be read; SetGraph ends that). "" = no graph.
+		const std::string& GetGraphFile() const;
+		void SetMissingGraph(const std::string& file);
+		const std::string& GetMissingGraph() const { return m_MissingGraph; }
+		// Do its holes come from the graph? Then what it casts and how it moved need the graph as well.
+		bool GraphMakesHoles() const;
+
 		// Not a material of its own: it stands where one belongs whose model could not be loaded. The text is that one's entry in the scene
 		// file (SceneJson::MaterialListToJson), which is written again as it was. "" = an ordinary material. 'lacks': the model is there, but
 		// has no such material.
@@ -197,6 +216,12 @@ namespace DXEngine {
 
 		std::shared_ptr<Material> m_Parent;   // the shared material this one overrides (null = not an override), see GetParent()
 		std::map<TextureSlot, std::string> m_MissingTextures;
+		const MaterialGraphAsset* UsableGraph() const;
+		std::shared_ptr<const MaterialGraphAsset> m_Graph;
+		std::map<uint32_t, DirectX::XMFLOAT4> m_GraphValues;
+		std::string m_MissingGraph;
+		uint32_t m_GraphVersion = 0;          // of the graph whose values the constant buffer has
+		size_t   m_BufferSize = 0;            // (it only grows: the shader made before a node went still reads that far)
 		std::string m_StandsFor;
 		std::string m_File;
 		bool m_ModelLacksIt = false;

@@ -119,7 +119,7 @@ namespace DXEngine
             if (kind != Assets::AssetKind::Other && kind != Assets::AssetKind::Shader) return true;
             std::string extension = file.substr(dot);
             for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            for (const char* known : { ".dxrock", ".dxfoliage", ".dxscatter", ".terrain", ".r16", ".raw", ".dds", ".tif", ".tiff", ".wav", ".mp3", ".ogg", ".flac" })
+            for (const char* known : { ".dxgraph", ".dxrock", ".dxfoliage", ".dxscatter", ".terrain", ".r16", ".raw", ".dds", ".tif", ".tiff", ".wav", ".mp3", ".ogg", ".flac" })
                 if (extension == known) return true;
             return false;
         }

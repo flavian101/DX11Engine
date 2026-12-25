@@ -306,6 +306,7 @@ namespace DXEngine
             g.frameDelta = std::max(0.0f, g.time - g.lastFrameTime);
             g.lastFrameTime = g.time;
             if (g.services.shaders) g.services.shaders->Update();     // counts the frame; with hot reload on, notices changed shader files
+            if (g.services.shaders && g.services.shaders->TakeReplaced() && g.services.resources) g.services.resources->DropReplacedPrograms();      // (a material graph's)
         }
 
         f.BeginFrame(g.frameDelta, g.time);

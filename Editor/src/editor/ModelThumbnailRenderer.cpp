@@ -72,24 +72,33 @@ namespace DXEngine
     bool ModelThumbnailRenderer::Render(const std::shared_ptr<Material>& material, int size, Assets::Pixels8& out)
     {
         if (!material || size <= 0 || !Renderer::HasInstance() || !Renderer::Get().GetDevice()) return false;
+        return Take(Ball(material), size, out);
+    }
+
+    RHI::ITexture* ModelThumbnailRenderer::Live(const std::shared_ptr<Material>& material, int size, float turn)
+    {
+        if (!material || size <= 0 || !Renderer::HasInstance() || !Renderer::Get().GetDevice()) return nullptr;
+        Entity ball = Ball(material);
+        ball.Get<TransformComponent>().rotation = { 0.0f, std::sin(turn * 0.5f), 0.0f, std::cos(turn * 0.5f) };
+        return Draw(ball, size) ? m_View->GetTexture() : nullptr;
+    }
+
+    Entity ModelThumbnailRenderer::Ball(const std::shared_ptr<Material>& material)
+    {
         if (!m_Ball) m_Ball = Mesh::CreateSphere(Renderer::Get().GetDevice(), 0.5f, 48);
         Entity ball = m_Scene.CreateEntity("Preview");
         MeshRendererComponent& renderer = ball.Add<MeshRendererComponent>();
         renderer.mesh = m_Ball;
         renderer.materials = { material };
-        return Take(ball, size, out);
+        return ball;
     }
 
-    // The picture of 'root' and what is below it, which are gone afterwards.
-    bool ModelThumbnailRenderer::Take(Entity root, int size, Assets::Pixels8& out)
+    bool ModelThumbnailRenderer::Draw(Entity root, int size)
     {
         using namespace DirectX;
         if (!root.IsValid()) return false;
         struct Clear { Scene& scene; Entity root; ~Clear() { scene.DestroyEntity(root); } } clear{ m_Scene, root };       // the preview scene holds no reference to it then
         Renderer& renderer = Renderer::Get();
-        const std::shared_ptr<RHI::IGraphicsDevice> device = renderer.GetDevice();
-        if (!device) return false;
-
         BuildScene();
         if (!m_View) m_View = renderer.CreateView("Asset thumbnails");
         if (!m_View) return false;
@@ -114,7 +123,13 @@ namespace DXEngine
         m_View->SetSize(size, size);
         m_View->SetClearColor(Look::kBackground[0], Look::kBackground[1], Look::kBackground[2], Look::kBackground[3]);
         renderer.Render(*m_View, &m_Scene, m_Camera);
+        return true;
+    }
 
+    bool ModelThumbnailRenderer::Take(Entity root, int size, Assets::Pixels8& out)
+    {
+        const std::shared_ptr<RHI::IGraphicsDevice> device = Renderer::Get().GetDevice();
+        if (!device || !Draw(root, size)) return false;
         std::vector<uint8_t> pixels;
         bool ok = false;
         if (RHI::ITexture* texture = m_View->GetTexture())

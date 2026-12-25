@@ -5,10 +5,14 @@
 #include "assets/AssetReferences.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
+#include "editor/MaterialGraphPanel.h"
 #include "editor/MaterialTools.h"
 #include "editor/PropertyGrid.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSetup.h"
+#include "resources/material/graph/MaterialGraphAsset.h"
+#include "resources/material/graph/MaterialGraphNodes.h"
+#include "resources/material/graph/MaterialGraphStarters.h"
 #include "resources/texture/ImageLoader.h"
 #include "scene/material/MaterialLibrary.h"
 
@@ -150,6 +154,94 @@ namespace DXEngine::MaterialEditor
             options.emptyText = "None (a material of its own)";
             options.tooltip = "A material file: one material for many objects, in any scene.";
             if (AssetPicker::Row("Material file", path, options)) wish = { path.empty() ? Wish::What::LeaveFile : Wish::What::UseFile, path };
+        }
+
+        // The value of a named node of the graph: the graph's, or this material's own. A way back beside it while it is its own.
+        void GraphValueRow(Material& m, const EditMaterial& edit, const GraphNode& node, const GraphPin& pin)
+        {
+            DirectX::XMFLOAT4 value = m.GetGraphValue(node.id);
+            const bool own = m.GetGraphValues().contains(node.id);
+            const char* const reset = "Reset";
+            PropertyGrid::Label(node.name.c_str(), own ? "This material's own value." : "The graph's value. A change is this material's own.");
+            ImGui::PushID(static_cast<int>(node.id));
+            ImGui::SetNextItemWidth(own ? -(ImGui::CalcTextSize(reset).x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemInnerSpacing.x) : -FLT_MIN);
+            if (pin.color ? ImGui::ColorEdit3("##v", &value.x, ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_Float) : ImGui::DragFloat("##v", &value.x, 0.01f, pin.least, pin.most, "%.3f"))
+                edit().SetGraphValue(node.id, value);
+            if (own)
+            {
+                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+                if (ImGui::Button(reset)) edit().ResetGraphValue(node.id);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The graph's value again");
+            }
+            ImGui::PopID();
+        }
+
+        // The graph, and what it lets a material say: its named numbers and colours, and its pictures.
+        void GraphRows(Material& m, const EditMaterial& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, Wish& wish)
+        {
+            std::string path = m.GetGraphFile();
+            AssetPicker::Options options;
+            options.kind = AssetPicker::Kind::MaterialGraph;
+            options.importFolder = "materials";
+            options.emptyText = "None";
+            options.tooltip = "An effect on top of the settings above: a glow that moves, a blend of two looks, a dissolve.";
+            options.notLoaded = !m.GetMissingGraph().empty();
+            if (AssetPicker::Row("Graph", path, options)) { wish.what = Wish::What::UseGraph; wish.file = path; }
+            const std::shared_ptr<const MaterialGraphAsset> graph = m.GetGraph();       // (a copy: an edit may change what the material has)
+            if (!graph) return;
+            for (const GraphNode* node : graph->Graph().Parameters())
+            {
+                const GraphNodeType& type = *node->Type();
+                if (type.picture)
+                    TextureRow(m, edit, device, GraphPictureSlot(static_cast<int>(node->picture), type.dataPicture), node->Label().c_str(), type.tooltip);
+                else if (!type.in.empty())
+                    GraphValueRow(m, edit, *node, type.in.front());
+            }
+        }
+
+        void GraphButtons(const Material& m, Wish& wish)
+        {
+            if (m.GetGraph())
+            {
+                if (ImGui::Button("Open the graph")) wish.what = Wish::What::OpenGraph;
+                return;
+            }
+            if (!m.GetGraphFile().empty()) return;               // (missing: the row above says so)
+            if (ImGui::Button("New graph")) ImGui::OpenPopup("New graph");
+            if (!ImGui::BeginPopup("New graph")) return;
+            const std::vector<MaterialGraphStarter>& starters = MaterialGraphStarters::All();
+            for (size_t i = 0; i < starters.size(); ++i)
+            {
+                if (ImGui::MenuItem(starters[i].name)) { wish.what = Wish::What::MakeGraph; wish.starter = static_cast<int>(i); }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", starters[i].tooltip);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Empty")) { wish.what = Wish::What::MakeGraph; wish.starter = -1; }
+            ImGui::EndPopup();
+        }
+
+        // What was asked for about its graph. An ordinary edit: of the file, or of the object's own ('now': the material that has it then).
+        void ChangeGraph(EditorContext& ctx, const Wish& wish, const std::shared_ptr<Material>& shown, const EditMaterial& edit, const std::function<std::shared_ptr<Material>()>& now)
+        {
+            if (wish.what == Wish::What::OpenGraph) { MaterialGraphPanel::Show(MaterialTools::LoadGraph(ctx, shown->GetGraphFile()), shown); return; }
+            if (wish.what == Wish::What::UseGraph)
+            {
+                if (wish.file.empty()) edit().SetGraph(nullptr);
+                else if (auto graph = MaterialTools::LoadGraph(ctx, wish.file)) edit().SetGraph(std::move(graph));
+                return;
+            }
+            const MaterialGraphStarter* starter = wish.starter >= 0 ? &MaterialGraphStarters::All()[static_cast<size_t>(wish.starter)] : nullptr;
+            const std::shared_ptr<MaterialGraphAsset> graph = MaterialTools::MakeGraph(ctx, starter ? starter->make() : MaterialGraph::Empty(), starter ? starter->name : "New graph");
+            if (!graph) return;
+            Material& made = edit();
+            made.SetGraph(graph);
+            if (starter && starter->cutout && !made.IsAlphaTest() && !made.IsBlended())
+            {
+                RenderState state = made.GetRenderState();
+                state.alphaTest = true;
+                made.SetRenderState(state);
+            }
+            MaterialGraphPanel::Show(graph, now());
         }
 
         // The water shading model keeps its settings in the material's ordinary values (Water.ps.hlsl): here under their own names.
@@ -363,6 +455,18 @@ namespace DXEngine::MaterialEditor
             ImGui::TreePop();
         }
 
+        // ---------------- the graph ----------------
+        if (shaded && ImGui::TreeNodeEx("Graph##graph", ImGuiTreeNodeFlags_SpanAvailWidth | (m.GetGraphFile().empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)))
+        {
+            if (PropertyGrid::Begin("graph"))
+            {
+                GraphRows(m, edit, device, wish);
+                PropertyGrid::End();
+            }
+            GraphButtons(m, wish);
+            ImGui::TreePop();
+        }
+
         // ---------------- render state ----------------
         if (shaded && ImGui::TreeNodeEx("Render state##state", ImGuiTreeNodeFlags_SpanAvailWidth))
         {
@@ -469,8 +573,10 @@ namespace DXEngine::MaterialEditor
                 continue;
             }
             const Wish wish = Draw(*shown, edit, ctx.device, origin, idBase + static_cast<int>(i), meshHasTangents);
+            const bool aboutGraph = wish.what == Wish::What::UseGraph || wish.what == Wish::What::MakeGraph || wish.what == Wish::What::OpenGraph;
+            if (aboutGraph) ChangeGraph(ctx, wish, shown, edit, [&] { return isFile ? shown : overrides[i]; });
             if (ofAFile) ctx.materialGesture.Follow();
-            if (wish.what == Wish::What::Nothing) continue;
+            if (wish.what == Wish::What::Nothing || aboutGraph) continue;
 
             // after the call: the block above may still have been using the material
             const auto put = [&](std::shared_ptr<Material> material)

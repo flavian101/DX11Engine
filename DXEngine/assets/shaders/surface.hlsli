@@ -18,6 +18,7 @@
 //   occlusion : lerp(1, ao, occlusionStrength), ao = the packed map's x AO map
 //   emissive  : emissiveColor.rgb x emissiveIntensity x emissive map                          (always, map or not)
 //   normal    : the vertex normal, bent by the normal map when there is one (needs tangents)
+// A material with a graph (materialgraph.hlsli) hands all of these to it, and it writes over what its output has a wire for.
 // Colour textures arrive LINEAR (they are sRGB textures); data textures are raw numbers. See the note in common.hlsli.
 //
 // Include after common.hlsli.
@@ -146,6 +147,42 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
 #endif
 #if HAS_NORMAL_MAP && HAS_TANGENT_ATTRIBUTE && HAS_TEXCOORDS_ATTRIBUTE
     N = CalculateWorldNormal(N, input.tangent, uv);
+#endif
+
+    // ---------------- the material's graph has the last word ----------------
+#if HAS_MATERIAL_GRAPH
+    {
+        GraphInput g;
+        g.uv = uv;
+        g.time = Time;
+        g.worldPos = input.worldPos.xyz;
+        g.normal = N;
+        g.view = V;
+#if HAS_VERTEX_COLOR_ATTRIBUTE
+        g.vertexColor = input.color;
+#else
+        g.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+#endif
+        g.baseColor = baseColor.rgb;
+        g.glow = emissiveValue;
+        g.opacity = baseColor.a * opacity;
+        g.roughness = roughnessValue;
+        g.metallic = metallicValue;
+        GraphOutput o;
+        o.baseColor = g.baseColor;
+        o.glow = g.glow;
+        o.opacity = g.opacity;
+        o.roughness = g.roughness;
+        o.metallic = g.metallic;
+        o.normal = g.normal;
+        MaterialGraph(g, o);
+        baseColor = float4(max(o.baseColor, 0.0), 1.0);
+        opacity = saturate(o.opacity);
+        emissiveValue = max(o.glow, 0.0);
+        roughnessValue = o.roughness;
+        metallicValue = o.metallic;
+        N = dot(o.normal, o.normal) > 0.000001 ? normalize(o.normal) : N;
+    }
 #endif
 
     // ---------------- result ----------------

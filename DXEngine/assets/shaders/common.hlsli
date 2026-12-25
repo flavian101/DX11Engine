@@ -264,6 +264,10 @@ cbuffer MaterialBufferData : register(b2)
     // The packed data map: which channel has x the occlusion, y the roughness, z the metallic (4: it does not have it).
     // w: which images hold smoothness (1 - roughness): 1 the roughness map, 2 the packed one, 3 both.
     float4 packedChannels;
+#if HAS_MATERIAL_GRAPH
+    // The numbers and colours of the material's graph (materialgraph.hlsli): four per node, at a place its id says (MaterialGraph::ValueAt).
+    float4 graphValues[GRAPH_VALUES];
+#endif
 };
 
 float PickChannel(float4 texel, float channel)

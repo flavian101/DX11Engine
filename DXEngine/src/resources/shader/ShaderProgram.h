@@ -18,6 +18,7 @@ namespace DXEngine {
 
 
 		RHI::IShader* GetVertexShader() const { return m_VertexShader.get(); }
+		const std::shared_ptr<RHI::IShader>& ShareVertexShader() const { return m_VertexShader; }      // (for another program with the same one)
 		RHI::IShader* GetPixelShader() const { return m_PixelShader.get(); }
 
 		bool IsValid() const {

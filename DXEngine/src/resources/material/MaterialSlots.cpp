@@ -48,10 +48,18 @@ namespace DXEngine
                 { TextureSlot::TerrainLayerColor,   "TerrainLayerColor",   "Texture2DArray", "terrainLayerColor",   "HAS_TERRAIN_LAYER_ARRAYS", TextureColorSpace::SRGB,   false, false },
                 { TextureSlot::TerrainLayerSurface, "TerrainLayerSurface", "Texture2DArray", "terrainLayerSurface", "HAS_TERRAIN_LAYER_SURFACE", TextureColorSpace::Linear, false, false },
                 { TextureSlot::Transmission,        "Transmission",        "Texture2D",      "transmissionTexture", "HAS_TRANSMISSION_MAP",     TextureColorSpace::Linear, false },
+                { TextureSlot::GraphColor0,         "GraphColor0",         "Texture2D",      "graphColor0",         "HAS_GRAPH_COLOR_0",        TextureColorSpace::SRGB,   false },
+                { TextureSlot::GraphColor1,         "GraphColor1",         "Texture2D",      "graphColor1",         "HAS_GRAPH_COLOR_1",        TextureColorSpace::SRGB,   false },
+                { TextureSlot::GraphColor2,         "GraphColor2",         "Texture2D",      "graphColor2",         "HAS_GRAPH_COLOR_2",        TextureColorSpace::SRGB,   false },
+                { TextureSlot::GraphColor3,         "GraphColor3",         "Texture2D",      "graphColor3",         "HAS_GRAPH_COLOR_3",        TextureColorSpace::SRGB,   false },
+                { TextureSlot::GraphData0,         "GraphData0",         "Texture2D",      "graphData0",         "HAS_GRAPH_DATA_0",        TextureColorSpace::Linear, false },
+                { TextureSlot::GraphData1,         "GraphData1",         "Texture2D",      "graphData1",         "HAS_GRAPH_DATA_1",        TextureColorSpace::Linear, false },
+                { TextureSlot::GraphData2,         "GraphData2",         "Texture2D",      "graphData2",         "HAS_GRAPH_DATA_2",        TextureColorSpace::Linear, false },
+                { TextureSlot::GraphData3,         "GraphData3",         "Texture2D",      "graphData3",         "HAS_GRAPH_DATA_3",        TextureColorSpace::Linear, false },
                 };
                 return kTable;
             }
-            static_assert(static_cast<uint32_t>(TextureSlot::Transmission) + 1 == kTextureSlotCount, "the last row must be the last slot");
+            static_assert(static_cast<uint32_t>(TextureSlot::GraphData3) + 1 == kTextureSlotCount, "the last row must be the last slot");
         }
 
         const std::vector<SlotInfo>& All() { return Table(); }

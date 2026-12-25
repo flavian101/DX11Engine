@@ -2,8 +2,11 @@
 #include "core/Log.h"
 #include "Material.h"
 #include "MaterialFields.h"
+#include "graph/MaterialGraphAsset.h"
+#include "graph/MaterialGraphNodes.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace DXEngine {
 
@@ -24,6 +27,9 @@ namespace DXEngine {
 		m_Textures   = source.m_Textures;
 		m_TextureMask = source.m_TextureMask;
 		m_MissingTextures = source.m_MissingTextures;
+		m_Graph      = source.m_Graph;
+		m_GraphValues = source.m_GraphValues;
+		m_MissingGraph = source.m_MissingGraph;
 		m_State      = source.m_State;
 		m_Dirty      = true;            // our own constant buffer has not seen these values
 	}
@@ -60,6 +66,23 @@ namespace DXEngine {
 			SetTexture(slot, now.m_Textures[i]);
 			SetMissingTexture(slot, now.GetMissingTexture(slot));
 		}
+		if (GetGraphFile() == before.GetGraphFile() && m_Graph == before.m_Graph)
+		{
+			const auto own = [](const Material& m, uint32_t node) { const auto it = m.m_GraphValues.find(node); return it == m.m_GraphValues.end() ? nullptr : &it->second; };
+			const auto same = [](const DirectX::XMFLOAT4* a, const DirectX::XMFLOAT4* b) { return a && b ? std::memcmp(a, b, sizeof(*a)) == 0 : a == b; };
+			std::map<uint32_t, DirectX::XMFLOAT4> values = now.m_GraphValues;
+			const bool another = now.m_Graph != before.m_Graph || now.m_MissingGraph != before.m_MissingGraph;
+			const auto keep = [&](uint32_t node)                      // (values of a graph that is not used any more mean nothing)
+			{
+				if (another || same(own(*this, node), own(before, node))) return;
+				if (const DirectX::XMFLOAT4* mine = own(*this, node)) values[node] = *mine; else values.erase(node);
+			};
+			for (const auto& [node, value] : m_GraphValues) keep(node);
+			for (const auto& [node, value] : before.m_GraphValues) keep(node);
+			m_Graph = now.m_Graph;
+			m_MissingGraph = now.m_MissingGraph;
+			m_GraphValues = std::move(values);
+		}
 		if (m_State == before.m_State) m_State = now.m_State;
 		if (m_Model == before.m_Model) m_Model = now.m_Model;
 		if (m_Name == before.m_Name)   m_Name = now.m_Name;
@@ -73,6 +96,7 @@ namespace DXEngine {
 		if (m_State.depthWrite != DepthWriteMode::Auto) return false;
 		if (m_State.depthTest != RHI::DepthTestMode::Less && m_State.depthTest != RHI::DepthTestMode::LessEqual) return false;
 		if (m_Model != ShadingModel::Lit && m_Model != ShadingModel::Unlit && m_Model != ShadingModel::Emissive) return false;    // the ones with the alpha test
+		if (const MaterialGraphAsset* graph = DrawnGraph(); graph && !graph->Code().opacityText.empty()) return true;      // (it says itself how solid it is)
 		return m_Properties.diffuseColor.w * m_Properties.alpha >= kSolidAlpha;         // (a picture only makes it less)
 	}
 
@@ -116,24 +140,96 @@ namespace DXEngine {
 
 	void Material::UpdateConstantBuffer(RHI::IGraphicsDevice* device)
 	{
-		if (!m_Dirty) return;
+		if (!m_Dirty && !(m_Graph && m_GraphVersion != m_Graph->Version())) return;
 
-		if (!m_ConstantBuffer)
+		// A material with a graph has the numbers of its nodes after its own (graphValues in common.hlsli). Only such a one pays for them.
+		static_assert(sizeof(MaterialProperties) % 16 == 0 && sizeof(MaterialProperties) + (MaterialGraph::kMostId + 1) * GraphNode::kValues * 16 <= 65536);
+		std::vector<DirectX::XMFLOAT4> all;
+		const void* data = &m_Properties;
+		size_t size = sizeof(MaterialProperties);
+		if (m_Graph)
 		{
+			constexpr size_t own = sizeof(MaterialProperties) / sizeof(DirectX::XMFLOAT4);
+			all.resize(std::max(own + m_Graph->Graph().ValueCount(), m_BufferSize / sizeof(DirectX::XMFLOAT4)));
+			std::memcpy(all.data(), &m_Properties, sizeof(MaterialProperties));
+			for (const GraphNode& node : m_Graph->Graph().Nodes())
+				std::copy(node.values.begin(), node.values.end(), all.begin() + own + MaterialGraph::ValueAt(node.id, 0));
+			for (const GraphNode* node : m_Graph->Graph().Parameters())
+				if (const auto it = m_GraphValues.find(node->id); it != m_GraphValues.end()) all[own + MaterialGraph::ValueAt(node->id, 0)] = it->second;
+			data = all.data();
+			size = all.size() * sizeof(DirectX::XMFLOAT4);
+		}
+
+		if (!m_ConstantBuffer || size > m_BufferSize)
+		{
+			// (a graph that is being made gets node after node: some room, not a new buffer for each)
+			if (m_Graph) { all.resize(std::min<size_t>(all.size() + 16 * GraphNode::kValues, 4096)); data = all.data(); size = all.size() * sizeof(DirectX::XMFLOAT4); }
 			RHI::BufferDesc desc;
 			desc.type = RHI::BufferType::Uniform;
 			desc.usage = RHI::BufferUsage::Dynamic;
-			desc.size = sizeof(MaterialProperties);
+			desc.size = static_cast<uint32_t>(size);
 			desc.debugName = "Material_" + m_Name;
 			m_ConstantBuffer = device->CreateBuffer(desc);
+			m_BufferSize = size;
 		}
 
 		if (m_ConstantBuffer)
 		{
-			m_ConstantBuffer->Update(&m_Properties, sizeof(MaterialProperties));
+			m_ConstantBuffer->Update(data, static_cast<uint32_t>(size));
 			m_Dirty = false;
+			m_GraphVersion = m_Graph ? m_Graph->Version() : 0;
 		}
 	}
+
+	// ========== the graph ==========
+	void Material::SetGraph(std::shared_ptr<const MaterialGraphAsset> graph)
+	{
+		if (graph != m_Graph) m_GraphValues.clear();
+		m_Graph = std::move(graph);
+		m_MissingGraph.clear();
+		m_Dirty = true;
+	}
+
+	const MaterialGraphAsset* Material::UsableGraph() const
+	{
+		const bool knows = m_Model == ShadingModel::Lit || m_Model == ShadingModel::Unlit || m_Model == ShadingModel::Emissive;      // (EvaluateSurface)
+		return knows && !m_Graph->DoesNothing() ? m_Graph.get() : nullptr;
+	}
+
+	void Material::SetGraphValue(uint32_t node, const DirectX::XMFLOAT4& value)
+	{
+		m_GraphValues[node] = value;
+		m_Dirty = true;
+	}
+
+	void Material::ResetGraphValue(uint32_t node)
+	{
+		m_GraphValues.erase(node);
+		m_Dirty = true;
+	}
+
+	DirectX::XMFLOAT4 Material::GetGraphValue(uint32_t node) const
+	{
+		if (const auto it = m_GraphValues.find(node); it != m_GraphValues.end()) return it->second;
+		const GraphNode* found = m_Graph ? m_Graph->Graph().Find(node) : nullptr;
+		return found ? found->values[0] : DirectX::XMFLOAT4{};
+	}
+
+	const std::string& Material::GetGraphFile() const { return m_Graph ? m_Graph->File() : m_MissingGraph; }
+
+	void Material::SetMissingGraph(const std::string& file)
+	{
+		m_MissingGraph = file;
+		if (!file.empty()) m_Graph.reset();
+		m_Dirty = true;
+	}
+
+	bool Material::GraphMakesHoles() const
+	{
+		const MaterialGraphAsset* graph = m_State.alphaTest ? DrawnGraph() : nullptr;
+		return graph && !graph->Code().opacityText.empty();
+	}
+
 	void Material::SetDiffuseColor(const DirectX::XMFLOAT4& color)
 	{
 		m_Properties.diffuseColor = color;

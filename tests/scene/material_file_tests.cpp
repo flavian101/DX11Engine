@@ -2,6 +2,8 @@
 #include "FakeProject.h"
 #include "assets/RenamedFiles.h"
 #include "resources/material/MaterialSetup.h"
+#include "resources/material/graph/MaterialGraphAsset.h"
+#include "resources/material/graph/MaterialGraphNodes.h"
 #include "scene/ComponentSerialization.h"
 #include "scene/SceneMaterials.h"
 #include "scene/material/MaterialLibrary.h"
@@ -550,12 +552,185 @@ static void OlderScenes()
     CHECK(SceneSerializer::Load(old.Dump(2), older, p).ok && !On(older, "A")->IsSmoothness(TextureSlot::Roughness));
 }
 
+// ---------------------------------------------------------------- graphs (*.dxgraph, MaterialGraphLibrary)
+static const char* const kDissolve = "assets/materials/Dissolve.dxgraph";
+struct Nodes { uint32_t amount = 0, edge = 0; };
+static MaterialGraph DissolveGraph(Nodes& n)
+{
+    MaterialGraph g = MaterialGraph::Empty();
+    n.amount = g.Add("Number", 0, 0); n.edge = g.Add("Colour", 0, 100);
+    const uint32_t dissolve = g.Add("Dissolve", 200, 0), glow = g.Add("Multiply", 300, 100);
+    g.Find(n.amount)->name = "Amount"; g.Find(n.edge)->name = "Edge colour";
+    g.Link(n.amount, 0, dissolve, 0); g.Link(dissolve, 0, 1, GraphNodes::Opacity); g.Link(dissolve, 1, glow, 0); g.Link(n.edge, 0, glow, 1); g.Link(glow, 0, 1, GraphNodes::Glow);
+    return g;
+}
+static float Own(const std::shared_ptr<Material>& m, uint32_t node) { return m->GetGraphValue(node).x; }
+
+static void GraphOfAMaterial()
+{
+    Project p;
+    Nodes n;
+    const auto graph = p.Materials().Graphs().Make(kDissolve, DissolveGraph(n), p);
+    CHECK(graph && p.files.count(kDissolve) && MaterialGraphLibrary::IsFile("A.DXGRAPH") && !MaterialGraphLibrary::IsFile(".dxgraph"));
+    CHECK(MaterialLibrary::FreeName("Dissolve", p, MaterialLibrary::kFolder, MaterialGraphLibrary::kExtension) == "assets/materials/Dissolve 2.dxgraph");
+    Scene s;
+    const auto brass = Brass(p);
+    const std::string plain = p.files[kBrass];
+    CHECK(plain.find("graph") == std::string::npos);                            // one without a graph says nothing of it
+    brass->SetGraph(graph);
+    brass->SetGraphValue(n.amount, { 0.25f, 0, 0, 0 });
+    CHECK(brass->DrawnGraph() == graph.get() && !brass->GraphMakesHoles());
+    brass->SetAlphaTest(true);
+    CHECK(brass->GraphMakesHoles());
+    brass->SetShadingModel(ShadingModel::Water);
+    CHECK(!brass->DrawnGraph());                                                // (that one knows no graphs)
+    brass->SetShadingModel(ShadingModel::Lit);
+    Box(s, p, "A", brass);
+    // an override: its own colour, and the amount of the graph instead of the file's
+    const auto own = MaterialFactory::CreateOverride(brass);
+    own->SetGraphValue(n.edge, { 0, 2, 0, 1 });
+    own->ResetGraphValue(n.amount);
+    Box(s, p, "C", own);
+    // ... and one with no graph at all, and one with the same one and nothing of its own
+    const auto none = MaterialFactory::CreateOverride(brass);
+    none->SetGraph(nullptr);
+    Box(s, p, "D", none);
+    Box(s, p, "E", MaterialFactory::CreateOverride(brass));
+
+    std::vector<std::string> problems;
+    CHECK(p.Materials().WriteChanged(s, p, problems).size() == 1 && problems.empty());
+    const Json::Value written = Json::Parse(p.files[kBrass]).value["material"]["graph"];
+    CHECK(written["file"].AsString() == kDissolve && written["values"].Size() == 1 && written["values"].At(0)["value"].AsFloat() == 0.25f);
+
+    const std::string text = SceneSerializer::Save(s, p).text;
+    CHECK(text.find("materialGraphs") == std::string::npos);
+    Project q;
+    q.files = p.files;
+    Scene back;
+    const auto loaded = SceneSerializer::Load(text, back, q);
+    CHECK(loaded.ok && loaded.warnings.empty() && loaded.missing.empty());
+    CHECK(On(back, "A")->GetGraph() && On(back, "A")->GetGraph() == On(back, "C")->GetGraph() && Own(On(back, "A"), n.amount) == 0.25f && Own(On(back, "A"), n.edge) == 1.0f);
+    CHECK(!On(back, "C")->GetGraphValues().contains(n.amount) && Own(On(back, "C"), n.amount) == 1.0f && On(back, "C")->GetGraphValue(n.edge).y == 2.0f);
+    CHECK(!On(back, "D")->GetGraph() && On(back, "E")->GetGraph() && Own(On(back, "E"), n.amount) == 0.25f);
+    CHECK(SceneSerializer::Save(back, q).text == text);
+
+    // the file changes: what an override did not say follows
+    const auto was = MaterialLibrary::CopyOf(*brass);
+    brass->SetGraphValue(n.amount, { 0.5f, 0, 0, 0 });
+    brass->SetGraphValue(n.edge, { 9, 9, 9, 1 });
+    MaterialLibrary::Follow(s, brass, *was);
+    CHECK(Own(On(s, "E"), n.amount) == 0.5f && Own(On(s, "E"), n.edge) == 9.0f && Own(own, n.amount) == 1.0f && own->GetGraphValue(n.edge).y == 2.0f && !none->GetGraph());
+    // another graph: the old values mean nothing there
+    Nodes other;
+    const auto second = p.Materials().Graphs().Make("assets/materials/Other.dxgraph", DissolveGraph(other), p);
+    const auto then = MaterialLibrary::CopyOf(*brass);
+    brass->SetGraph(second);
+    CHECK(brass->GetGraphValues().empty());
+    MaterialLibrary::Follow(s, brass, *then);
+    CHECK(On(s, "E")->GetGraph() == second && own->GetGraph() == second && own->GetGraphValues().empty() && !none->GetGraph());
+}
+
+static void GraphUndo()
+{
+    Project p;
+    Nodes n;
+    const auto graph = p.Materials().Graphs().Make(kDissolve, DissolveGraph(n), p);
+    Scene s;
+    const auto brass = Brass(p);
+    brass->SetGraph(graph);
+    Box(s, p, "A", brass);
+    std::vector<std::string> problems;
+    p.Materials().WriteChanged(s, p, problems);
+    SceneSerializer::SaveOptions whole; whole.snapshot = true;
+    SceneSerializer::LoadOptions back; back.snapshot = true;
+    const std::string then = SceneSerializer::Save(s, p, whole).text, file = p.files[kDissolve];
+    CHECK(then.find("materialGraphs") != std::string::npos);
+
+    const uint32_t code = graph->CodeVersion(), version = graph->Version();
+    MaterialGraph g = graph->Graph();
+    g.Find(n.edge)->values[0] = { 3, 0, 0, 1 };
+    graph->Set(g);
+    CHECK(graph->CodeVersion() == code && graph->Version() == version + 1);     // a value: nothing to compile
+    g.Remove(n.edge);
+    graph->Set(g);
+    CHECK(graph->CodeVersion() == code + 1);
+    CHECK(p.Materials().Graphs().WriteChanged(p, problems) == std::vector<std::string>{ kDissolve } && problems.empty() && p.files[kDissolve] != file);
+    CHECK(p.Materials().Graphs().WriteChanged(p, problems).empty());
+    const std::string now = SceneSerializer::Save(s, p, whole).text;
+
+    CHECK(SceneSerializer::Load(then, s, p, back).ok && On(s, "A")->GetGraph() == graph && graph->Graph().Find(n.edge));     // the very same one, changed back
+    CHECK(SceneSerializer::Save(s, p, whole).text == then);
+    CHECK(p.Materials().Graphs().WriteChanged(p, problems).size() == 1 && p.files[kDissolve] == file);
+    CHECK(SceneSerializer::Load(now, s, p, back).ok && !graph->Graph().Find(n.edge));
+    p.Materials().Graphs().WriteChanged(p, problems);
+
+    // somebody else wrote it: an older step does not take that away
+    MaterialGraph theirs = graph->Graph();
+    theirs.Find(n.amount)->values[0].x = 0.125f;
+    p.files[kDissolve] = theirs.ToJson().Dump(2);
+    CHECK(SceneSerializer::Load(then, s, p, back).ok && graph->Graph().Find(n.amount)->values[0].x == 0.125f && !graph->Graph().Find(n.edge));
+    CHECK(p.Materials().Graphs().WriteChanged(p, problems).empty() && problems.empty());
+
+    // gone from the disk: said once, not made again
+    p.files.erase(kDissolve);
+    theirs.Add("Noise", 0, 0);
+    graph->Set(theirs);
+    CHECK(p.Materials().Graphs().WriteChanged(p, problems).empty() && problems.size() == 1 && p.Materials().Graphs().WriteChanged(p, problems).empty() && problems.size() == 1 && !p.files.count(kDissolve));
+}
+
+static void GraphIsMissing()
+{
+    Project p;
+    Nodes n;
+    const auto graph = p.Materials().Graphs().Make(kDissolve, DissolveGraph(n), p);
+    Scene s;
+    const auto brass = Brass(p);
+    brass->SetGraph(graph);
+    brass->SetGraphValue(n.amount, { 0.25f, 0, 0, 0 });
+    brass->SetGraphValue(n.edge, { 0, 0, 1, 1 });
+    Box(s, p, "A", brass);
+    const auto own = MaterialFactory::CreateOverride(brass);
+    own->SetGraphValue(n.edge, { 1, 0, 0, 1 });
+    Box(s, p, "C", own);
+    std::vector<std::string> problems;
+    p.Materials().WriteChanged(s, p, problems);
+    const std::string text = SceneSerializer::Save(s, p).text;
+    for (const char* bad : { "", "not json", "{}", "{\"format\":\"dxengine.materialgraph\",\"version\":99}" })
+    {
+        Project q;
+        q.files = p.files;
+        q.files.erase(kDissolve);
+        if (*bad) q.files[kDissolve] = bad;
+        Scene back;
+        const auto r = SceneSerializer::Load(text, back, q);
+        const auto m = On(back, "A");
+        CHECK(r.ok && r.missing.size() == 1 && m->GetStandsFor().empty() && !m->GetGraph() && m->GetMissingGraph() == kDissolve && !m->DrawnGraph());
+        CHECK(SceneSerializer::Save(back, q).text == text && q.Materials().WriteChanged(back, q, problems).empty() && problems.empty());         // nothing is lost
+        // and there again
+        q.files[kDissolve] = p.files[kDissolve];
+        Scene again;
+        CHECK(SceneSerializer::Load(text, again, q).ok && On(again, "A") == m && m->GetGraph() && Own(m, n.amount) == 0.25f && Own(On(again, "C"), n.edge) == 1.0f);
+    }
+
+    // another name: the material's file and the graph's, and one that is missing
+    RenamedFiles renamed("");
+    renamed.Add(kDissolve, "assets/materials/Burn.dxgraph");
+    p.files["assets/materials/Burn.dxgraph"] = renamed.In(p.files[kDissolve]);
+    p.files.erase(kDissolve);
+    p.files[kBrass] = renamed.In(p.files[kBrass]);
+    CHECK(p.files[kBrass].find("Burn.dxgraph") != std::string::npos);
+    p.Materials().Renamed(renamed);
+    CHECK(brass->GetGraphFile() == "assets/materials/Burn.dxgraph" && p.Materials().WriteChanged(s, p, problems).empty() && p.Materials().Graphs().WriteChanged(p, problems).empty() && problems.empty());
+    CHECK(p.Materials().Graphs().Get("assets/materials/Burn.dxgraph", p) == graph);
+}
+
 int main()
 {
     const std::pair<const char*, void (*)()> tests[] = { { "one for many", OneForMany }, { "changes", ChangesAreWrittenAndFollowed }, { "undo", UndoTakesAChangeBack },
         { "of a model's", OfAModelsMaterial }, { "cannot be read", WhatCannotBeRead }, { "other names", OtherNames }, { "in a prefab", InAPrefab }, { "somebody else wrote it", SomebodyElseWroteIt },
         { "deleted and made again", DeletedAndMadeAgain }, { "missing and back", WhatWasMissingIsBack }, { "the name of another", TheNameOfAnother },
-        { "its own image", ItsOwnImage }, { "copied from outside", CopiedFromOutside }, { "another instead", AnotherInstead }, { "only in a prefab", OnlyInAPrefab }, { "copies", Copies }, { "dragging", Dragging }, { "older scenes", OlderScenes } };
+        { "its own image", ItsOwnImage }, { "copied from outside", CopiedFromOutside }, { "another instead", AnotherInstead }, { "only in a prefab", OnlyInAPrefab }, { "copies", Copies }, { "dragging", Dragging }, { "older scenes", OlderScenes },
+        { "graphs: of a material", GraphOfAMaterial }, { "graphs: undo", GraphUndo }, { "graphs: missing, another name", GraphIsMissing } };
     for (const auto& [name, test] : tests) { std::printf("%s\n", name); test(); }
     std::printf(g_failed ? "%d FAILED\n" : "all passed\n", g_failed);
     return g_failed != 0;

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "MaterialTools.h"
 #include "EditorContext.h"
+#include "MaterialGraphPanel.h"
 #include "assets/AssetIndex.h"
 #include "assets/AssetNames.h"
 #include "resources/material/Material.h"
@@ -165,6 +166,49 @@ namespace DXEngine::MaterialTools
         LinkedCopies::Sync(*ctx.scene, entity);
         ctx.MarkEdited();
         return true;
+    }
+
+    // ---------------------------------------------------------------- graphs
+    std::shared_ptr<MaterialGraphAsset> LoadGraph(EditorContext& ctx, const std::string& file)
+    {
+        const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge ? ctx.makeBridge() : nullptr;
+        if (!bridge) return nullptr;
+        std::vector<std::string> warnings;
+        std::string why;
+        std::shared_ptr<MaterialGraphAsset> graph = bridge->Materials().Graphs().Get(AssetNames::ToStoredPath(file, Root(ctx)), *bridge, &warnings, &why);
+        if (!graph) ctx.notice = "The graph could not be used: " + why;
+        else if (!warnings.empty()) ctx.notice = warnings.front();
+        return graph;
+    }
+
+    std::shared_ptr<MaterialGraphAsset> MakeGraph(EditorContext& ctx, const MaterialGraph& graph, const std::string& name, const std::string& folder)
+    {
+        const std::unique_ptr<IAssetBridge> bridge = ctx.makeBridge ? ctx.makeBridge() : nullptr;
+        if (!bridge) return nullptr;
+        std::string why;
+        const std::string file = MaterialLibrary::FreeName(name, *bridge, InFolder(folder), MaterialGraphLibrary::kExtension);
+        std::shared_ptr<MaterialGraphAsset> made = bridge->Materials().Graphs().Make(file, graph, *bridge, &why);
+        if (!made) { ctx.notice = "The graph could not be saved: " + why; return nullptr; }
+        ctx.filesAdded = true;
+        ctx.notice = "Made " + file;
+        return made;
+    }
+
+    void OpenGraph(EditorContext& ctx, const std::string& file)
+    {
+        if (std::shared_ptr<MaterialGraphAsset> graph = LoadGraph(ctx, file)) MaterialGraphPanel::Show(std::move(graph));
+    }
+
+    void MakeCutout(EditorContext& ctx, const std::shared_ptr<Material>& material)
+    {
+        if (!material) return;
+        RenderState state = material->GetRenderState();
+        state.alphaTest = true;
+        const bool file = !material->GetFile().empty() && ctx.scene;
+        if (file) ctx.materialGesture.Begin(*ctx.scene, material);
+        material->SetRenderState(state);
+        if (file) ctx.materialGesture.Follow();
+        ctx.MarkEdited();
     }
 
     std::shared_ptr<Material> Detached(const std::shared_ptr<Material>& material)

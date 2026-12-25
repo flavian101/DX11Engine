@@ -116,6 +116,7 @@ namespace DXEngine::PlatformDialogs
         constexpr FileKind kRock    { L"Rock files", L"dxrock", L"Use a rock file", L"Save the rock as a file" };
 
         constexpr FileKind kMaterial { L"Material files", L"dxmat", L"Use a material file", L"" };
+        constexpr FileKind kMaterialGraph { L"Material graphs", L"dxgraph", L"Use a material graph", L"" };
 
         std::wstring Filter(const FileKind& kind)
         {
@@ -212,6 +213,7 @@ namespace DXEngine::PlatformDialogs
     std::string OpenRockFile() { return OpenFileOfKind(kRock); }
     std::string OpenScatterFile() { return OpenFileOfKind(kScatter); }
     std::string OpenMaterialFile() { return OpenFileOfKind(kMaterial); }
+    std::string OpenMaterialGraphFile() { return OpenFileOfKind(kMaterialGraph); }
 
     std::string OpenHeightmapFile()
     {
