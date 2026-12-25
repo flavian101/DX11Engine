@@ -27,10 +27,10 @@ target_compile_definitions(DXEngineCore PUBLIC
     # <Windows.h> defines min and max as macros, which breaks std::min / std::max in any file that reaches it. dxpch.h used to
     # define this, but tests and anything else that skips the precompiled header include <d3d11.h> without it.
     NOMINMAX
-    # The diagnostics under #ifdef DX_DEBUG (D3D11 debug names, import logging) are on in Debug builds, as they were in the
-    # Visual Studio projects.
-    $<$<CONFIG:Debug>:DX_DEBUG>
-    $<$<NOT:$<CONFIG:Debug>>:DX_RELEASE>
+    # The diagnostics under #ifdef DX_DEBUG (each mesh, material and bone of an import: the Console's "Verbose") are for whoever works on
+    # the engine: not in Release.
+    $<$<CONFIG:Debug,Development>:DX_DEBUG>
+    $<$<NOT:$<CONFIG:Debug,Development>>:DX_RELEASE>
 )
 
 # assimp and meshoptimizer bring their own include folders; dx_vendor_headers is EnTT, stb and tinyexr (ThirdParty.cmake)
@@ -52,5 +52,6 @@ if(WIN32)
 endif()
 
 dx_enable_pch(DXEngineCore)
+dx_dynamic_debugging(DXEngineCore)
  
 set_target_properties(DXEngineCore PROPERTIES FOLDER "Engine")

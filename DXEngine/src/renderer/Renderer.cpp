@@ -289,7 +289,7 @@ namespace DXEngine
 
         // The renderer only READS the scene. World matrices are the application's to bring up to date
         // (TransformSystem::Update, after gameplay and animation, before Render); a stale one is drawn where it was.
-#ifdef _DEBUG
+#ifndef NDEBUG
         if (scene)
             assert(TransformSystem::IsCurrent(*scene) && "call TransformSystem::Update(scene) before drawing it");
 #endif

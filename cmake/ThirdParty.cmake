@@ -3,6 +3,13 @@
 
 set(DXENGINE_VENDOR_DIR "${CMAKE_SOURCE_DIR}/DXEngine/vendor")
 
+# In Development the libraries with a CMakeLists.txt of their own are built as in Release: their asserts are for their authors. (ImGui and
+# ImGuizmo, defined here, keep theirs: they tell of mistakes in OUR panels.)
+foreach(language C CXX)
+    set(DXENGINE_SAVED_${language}_FLAGS_DEVELOPMENT "${CMAKE_${language}_FLAGS_DEVELOPMENT}")
+    string(APPEND CMAKE_${language}_FLAGS_DEVELOPMENT " -DNDEBUG")
+endforeach()
+
 # ---- assimp: model import ---------------------------------------------------------------------------------------------
 # Only the library: its unit tests, command line tools and install rules would be built (and its warnings treated as
 # errors) on every build of this project for nothing.
@@ -56,6 +63,10 @@ set(BUILD_DX11 ON CACHE BOOL "" FORCE)
 set(BUILD_DX12 OFF CACHE BOOL "" FORCE)
 set(BC_USE_OPENMP OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DXENGINE_VENDOR_DIR}/DirectXTex)
+
+foreach(language C CXX)
+    set(CMAKE_${language}_FLAGS_DEVELOPMENT "${DXENGINE_SAVED_${language}_FLAGS_DEVELOPMENT}")
+endforeach()
 
 # ---- Dear ImGui, DOCKING branch ----------------------------------------------------------------------------------------
 # (the submodule follows the 'docking' branch of the fork, see .gitmodules)

@@ -9,6 +9,7 @@ add_executable(Game
 target_link_libraries(Game PRIVATE DXEngineCore)
 dx_embed_windows_resources(Game)
 dx_utf8_names(Game)
+dx_dynamic_debugging(Game)
 dx_windows_application(Game)
 
 # The engine finds its shaders at assets/shaders under the project root: the nearest folder above the exe (or the working

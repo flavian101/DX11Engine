@@ -1381,6 +1381,12 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * The editor: the camera preview is drawn every third frame; the selection outline is looked for only around what is selected.
   * A Debug build needs about ten times the processor time of Release (22 against 2.3 ms a frame in that scene): there the processor is the limit, and the
     graphics card waits. Judge speed in Release.
+  * **The Development configuration** (done, `cmake/DevelopmentConfig.cmake`; README, "Build"): Debug, Development, Release; CMake's MinSizeRel and
+    RelWithDebInfo are gone from the drop-down. Optimised, asserts on (off in the third-party libraries), C++ Dynamic Debugging: checked with a breakpoint in
+    an engine function of the running editor, which stopped in the unoptimised copy with every variable there.
+    - The editor in the same scene, processor time a frame: Debug 20.5 ms, Development 2.7, Release 2.2; `prefab_tests`, 1000 copies saved / opened / undone:
+      1800 / 1670 / 1110 ms, 83 / 90 / 62, 74 / 77 / 57. `frame_benchmark`: the same 15 ms in Development and Release.
+    - The D3D11 debug layer's messages, checked iterators and the debug heap are in Debug only: run that after a change to the renderer.
   * Still to look at: a cascade far away need not be drawn anew every frame; coarser levels made for shadows alone (the ones there keep normals and
     texture seams that a shadow does not need); ambient occlusion (2.3 ms) and tone mapping (1.3 ms).
 

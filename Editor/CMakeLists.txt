@@ -27,6 +27,7 @@ target_link_libraries(DXEngineEditor
 )
 
 dx_enable_pch(DXEngineEditor)
+dx_dynamic_debugging(DXEngineEditor)
 
 # File > Build Game copies Game.exe: in the build tree it is the Game target's output (a shipped editor finds it next to itself)
 target_compile_definitions(DXEngineEditor PRIVATE DX_GAME_EXE="$<TARGET_FILE:Game>")
@@ -44,6 +45,7 @@ target_link_libraries(Editor PRIVATE DXEngineEditor)
 add_dependencies(Editor Game)          # Build Game needs a current Game.exe
 dx_embed_windows_resources(Editor)
 dx_utf8_names(Editor)
+dx_dynamic_debugging(Editor)
 dx_windows_application(Editor)         # no console window: the Console panel and the log file have the messages
 
 # Copy what the engine needs next to the executable (multi-config safe): its shaders and its own content, a few MB. That makes the

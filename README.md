@@ -20,11 +20,23 @@ git clone https://github.com/flavian101/DX11Engine.git
 cd DX11Engine
 git submodule update --init --recursive    # ImGui follows the 'docking' branch of the fork (see .gitmodules)
 cmake --preset vs2022                       # or vs2026 (CMake 4.2+), or ninja from a Developer PowerShell: see CMakePresets.json
-cmake --build --preset vs2022-release --target Editor
+cmake --build --preset vs2022-development --target Editor
 ```
 
+There are three configurations (Visual Studio's drop-down, or the end of a build preset's name):
+
+| Configuration | What it is | Use it for |
+|---|---|---|
+| **Development** | optimised like Release: the same frame rate, about a tenth slower at opening and saving; asserts and debug information are on | everyday work in the editor |
+| **Debug** | nothing optimised, every check: checked iterators and heap, the D3D11 debug layer's messages. About ten times the processor time a frame, twenty times at opening and saving | hunting a bug, after a change to the renderer |
+| **Release** | no asserts, no debug information | what a game ships (File > Build Game copies the `Game.exe` of the editor's own configuration), measuring |
+
+Development can be debugged like Debug: with Visual Studio 2022 17.14 or newer it is built for C++ Dynamic Debugging. Set a breakpoint or step in, and
+that function goes on in an unoptimised copy, with all its variables; the rest of the program stays fast. (The copy is `Editor.alt.exe`, beside
+`Editor.exe`: it is for the debugger, do not start it. Third-party libraries and the tests have none.) Building takes longer for it: after a change to one file 22 s against 13 s in Debug.
+
 Without presets: `cmake -S . -B build -A x64` picks the newest Visual Studio (add `-G "<generator>"` to choose), then
-`cmake --build build --config Release --target Editor`. The Visual Studio solution is `build/vs2022/DX11Engine.sln` (or `build/DX11Engine.sln`).
+`cmake --build build --config Development --target Editor`. The Visual Studio solution is `build/vs2022/DX11Engine.sln` (or `build/DX11Engine.sln`).
 
 You can also open the folder in Visual Studio ("Open a local folder") and let it configure CMake. After pulling a commit
 that moves a submodule, run the `git submodule update` line again.
@@ -92,7 +104,7 @@ Most of the engine's logic is tested without a GPU or a window:
 
 ```bash
 cmake --preset vs2022                              # the presets switch the tests on (-DDXENGINE_BUILD_TESTS=ON without presets)
-cmake --build --preset vs2022-release --target dx_tests
+cmake --build --preset vs2022-debug --target dx_tests      # Debug is what the two lines below run
 ctest --preset vs2022-unit                         # the tests that need no GPU; vs2022-gpu runs the ones that need a D3D11 device
 ```
 
