@@ -161,6 +161,7 @@ namespace DXEngine
             DirectX::XMFLOAT4X4 world{};        // of what it stands on: the tiles' matrices are within that
             const FoliageModel* model = nullptr;
             const std::vector<std::shared_ptr<Material>>* own = nullptr;     // materials in place of the model's, by slot; null = none
+            bool  shape = false;                // the built-in shape stands for a model that is not there
             float largest = 1.0f;               // the largest size one grows to
             float viewDistance = 0.0f;
             bool  receivesShadows = true, castsShadows = true;

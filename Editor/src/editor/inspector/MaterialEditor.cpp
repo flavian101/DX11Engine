@@ -2,6 +2,8 @@
 #include "MaterialEditor.h"
 #include "editor/AssetPicker.h"
 #include "assets/AssetNames.h"
+#include "assets/AssetReferences.h"
+#include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
 #include "resources/material/Material.h"
 #include "resources/texture/ImageLoader.h"
@@ -44,12 +46,14 @@ namespace DXEngine::MaterialEditor
         void TextureRow(Material& m, const EditMaterial& edit, const std::shared_ptr<RHI::IGraphicsDevice>& device, TextureSlot slot, const char* label, const char* tooltip = nullptr)
         {
             const std::shared_ptr<RHI::ITexture>& bound = m.GetTexture(slot);
-            std::string path = bound ? bound->GetDebugName() : std::string();
+            const std::string missing = m.GetMissingTexture(slot);              // named, but not there: the field says so
+            std::string path = !missing.empty() ? missing : bound ? bound->GetDebugName() : std::string();
             AssetPicker::Options options;
             options.kind = AssetPicker::Kind::Texture;
             options.importFolder = "textures";
             options.tooltip = tooltip;
-            options.preview = bound && bound->GetNativeHandle() ? static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(bound->GetNativeHandle())) : 0;
+            options.notLoaded = !missing.empty();
+            options.preview = missing.empty() && bound && bound->GetNativeHandle() ? static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(bound->GetNativeHandle())) : 0;
             ImGui::PushID(static_cast<int>(slot));
             if (AssetPicker::Row(label, path, options))
             {
@@ -345,6 +349,20 @@ namespace DXEngine::MaterialEditor
             };
 
             bool resetRequested = false;
+            if (hasEntry && !shown->GetStandsFor().empty())      // its model is missing: what is said about it is kept, not edited
+            {
+                std::string file;
+                AssetReferences::ForEach(Json::Parse(shown->GetStandsFor()).value, [&](const AssetReferences::Reference& r) { if (file.empty() && r.certain) file = r.file; });
+                ImGui::PushID(idBase + static_cast<int>(i));
+                ImGui::PushTextWrapPos();
+                ImGui::TextColored(EditorTheme::Colors().danger, shown->ModelLacksIt() ? "Material %zu is not in its model any more:" : "Material %zu comes from a model that could not be loaded:", i + 1);
+                ImGui::TextUnformatted(file.c_str());
+                ImGui::PopTextWrapPos();
+                if (ImGui::Button("Use the mesh's own instead")) { overrides[i].reset(); result.changed = true; }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Forgets the missing material. (Content Browser > Used by this scene finds the model again.)");
+                ImGui::PopID();
+                continue;
+            }
             Draw(*shown, edit, device, origin, resetRequested, idBase + static_cast<int>(i), meshHasTangents);
             if (resetRequested && i < overrides.size())        // after the call: the block above may still be using the override
             {

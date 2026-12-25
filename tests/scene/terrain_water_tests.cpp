@@ -198,6 +198,54 @@ static void TestARiverRunsDownAndFalls()
 }
 
 
+// The river is changed while its ground is not loaded (the file is missing): when it is there again, the old bed is put back and the new one dug.
+static void TestARiverWaitsForItsGround()
+{
+    Scene scene;
+    Entity ground = MakeGround(scene, TwoHollows);
+    const std::vector<float> before = Heights(ground);
+    Entity river = TerrainWater::CreateRiver(scene, { { 0, 0, -40 }, { 0, 0, 40 } }, nullptr);
+    CHECK(river.Get<RiverComponent>().bed && !SameGround(ground, before));
+    const TerrainComponent land = ground.Get<TerrainComponent>();
+    char file[48];
+    std::snprintf(file, sizeof file, "terrains/%016llx.terrain", static_cast<unsigned long long>(land.settings.dataId));
+    ground.Remove<TerrainComponent>();
+    ground.Add<UnloadedComponent>().parts.push_back({ "terrain", "{}", { file } });
+
+    river.Get<TransformComponent>().position.x += 20.0f;
+    river.Get<TransformComponent>().MarkDirty();
+    TransformSystem::Update(scene);
+    TerrainWater::DigChanged(scene, nullptr);
+    const auto bed = river.Get<RiverComponent>().bed;
+    CHECK(bed && bed->terrains.size() == 1 && bed->terrains[0].stale);
+    CHECK(!TerrainWater::DigChanged(scene, nullptr));                            // nothing to do until it is there
+
+    ground.Remove<UnloadedComponent>();
+    ground.Add<TerrainComponent>(land);
+    CHECK(TerrainWater::DigChanged(scene, nullptr, true) && !TerrainWater::DigChanged(scene, nullptr));      // (as when the scene is opened)
+    const auto dug = river.Get<RiverComponent>().bed;
+    CHECK(dug && dug->terrains.size() == 1 && !dug->terrains[0].stale && !SameGround(ground, before));
+    CHECK(TerrainWater::Heal(scene, river, nullptr) && SameGround(ground, before));
+
+    // deleted while the ground is away: what it dug is filled in when that is there again
+    CHECK(TerrainWater::Dig(scene, river, nullptr) && !SameGround(ground, before));
+    const TerrainComponent with = ground.Get<TerrainComponent>();
+    std::snprintf(file, sizeof file, "terrains/%016llx.terrain", static_cast<unsigned long long>(with.settings.dataId));
+    ground.Remove<TerrainComponent>();
+    ground.Add<UnloadedComponent>().parts.push_back({ "terrain", "{}", { file } });
+    Entity twin = scene.CreateEntity("twin");                                    // (duplicated meanwhile: the same ground)
+    twin.Get<TransformComponent>().position.x = 500.0f;
+    twin.Add<UnloadedComponent>() = ground.Get<UnloadedComponent>();
+    CHECK(!TerrainWater::Heal(scene, river, nullptr) && !river.Get<RiverComponent>().bed);
+    scene.DestroyEntity(river);
+    CHECK(ground.Get<UnloadedComponent>().Find("riverBeds"));
+    CHECK(!TerrainWater::DigChanged(scene, nullptr));
+    ground.Add<TerrainComponent>(with);
+    twin.Add<TerrainComponent>(with);
+    CHECK(TerrainWater::DigChanged(scene, nullptr, true) && !TerrainWater::DigChanged(scene, nullptr) && SameGround(ground, before) && SameGround(twin, before));
+    CHECK(!ground.Get<UnloadedComponent>().Find("riverBeds"));
+}
+
 // A lake set higher than its hollow holds runs no further than its reach, and says so; LakeLevel finds the highest level that stays
 // in. On a slope there is no hollow at all. Its reach is saved; a lake saved before it had one ("lake": true) has no limit.
 static void TestALakeStaysWithinItsReach()
@@ -382,6 +430,8 @@ int main()
     TestALakeFillsOnlyItsOwnHollow();
     std::printf("TestALakeStaysWithinItsReach\n");
     TestALakeStaysWithinItsReach();
+    std::printf("TestARiverWaitsForItsGround\n");
+    TestARiverWaitsForItsGround();
     std::printf("TestARiverRunsDownAndFalls\n");
     TestARiverRunsDownAndFalls();
     std::printf("TestWaterIsSavedAndBuiltAgain\n");

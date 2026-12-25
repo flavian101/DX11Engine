@@ -37,6 +37,7 @@ namespace DXEngine
     //   * "Import from disk..." copies a file into the project first (so the scene never names a file outside it); models are read
     //     where they are, since a model's textures lie beside it
     //   * the small arrow shows the asset in the Content Browser; the cross clears the field
+    //   * a file that is not there any more is red, and its name stays
     //
     // It changes nothing itself: Row returns true with the chosen path, and the caller loads it.
     // ==================================================================
@@ -58,6 +59,7 @@ namespace DXEngine
             bool allowClear = true;
             const char* tooltip = nullptr;               // on the label
             const char* emptyText = "None";              // what an empty field says
+            bool notLoaded = false;                      // 'path' is named, but is not loaded: choosing the same file is a change, too
             ImTextureID preview = 0;                     // a picture of the current value (e.g. the bound texture); 0: the thumbnail
             // The system dialog, for a file outside the project. Default: the dialog for this kind.
             std::function<std::string()> browse;

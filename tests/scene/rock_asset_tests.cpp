@@ -181,7 +181,7 @@ static void TestAMissingRockFileKeepsItsPlace()
     const SceneSerializer::LoadResult result = SceneSerializer::Load(text, loaded, p.bridge);
     CHECK(result.ok);
     bool said = false;
-    for (const std::string& w : result.warnings) said |= w.find("lost.dxrock") != std::string::npos;
+    for (const std::string& w : result.missing) said |= w.find("lost.dxrock") != std::string::npos;
     CHECK(said);
     const ScatterVariant& v = loaded.FindByName("scatter").Get<ScatterComponent>().items[0].variants[0];
     CHECK(v.model == "assets/rocks/lost.dxrock" && !v.loaded);
@@ -232,7 +232,7 @@ static void TestALinkedRock()
     const SceneSerializer::LoadResult missing = SceneSerializer::Load(text, lost, p.bridge);
     CHECK(missing.ok);
     bool said = false;
-    for (const std::string& w : missing.warnings) said |= w.find("linked.dxrock") != std::string::npos;
+    for (const std::string& w : missing.missing) said |= w.find("linked.dxrock") != std::string::npos;
     CHECK(said);
     for (auto [id, r] : lost.Registry().view<RockComponent>().each()) CHECK(r.asset == stored && r.shape.seed == 3);
     CHECK(RockSystem::Update(lost, nullptr));

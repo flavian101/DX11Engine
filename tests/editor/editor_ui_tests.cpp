@@ -921,8 +921,8 @@ static void TestAssetPickerField()
     AssetPicker::SetSource(nullptr);
 }
 
-// A file that opens with problems (here: a model that cannot be imported, so its attachments are dropped) must not be overwritten
-// by the first save without a trace: the original is kept as .bak, once. A file that opened cleanly makes no backup.
+// A file that opens with problems (here: a value that makes no sense) must not be overwritten by the first save without a trace: the original
+// is kept as .bak, once. A file that opened cleanly makes no backup, nor does one that only names a missing file: the scene still has that.
 static void TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems()
 {
     UiEnv ui;
@@ -947,12 +947,16 @@ static void TestSceneFileKeepsTheOriginalOfAFileThatOpenedWithProblems()
     CHECK(SceneIO::WriteTextFile(broken, text).ok);
 
     CHECK(files.OpenFile(ctx, broken) && scene.EntityCount() == 1 && env.Logged("could not be loaded"));
-    CHECK(!scene.Wrap(scene.Registry().view<NameComponent>().begin()[0]).Has<MeshRendererComponent>());     // dropped on load
-    CHECK(files.Save(ctx));                                                       // writes the scene without the mesh ...
+    CHECK(!scene.Wrap(scene.Registry().view<NameComponent>().begin()[0]).Has<MeshRendererComponent>());     // not loaded ...
+    CHECK(files.Save(ctx) && !std::filesystem::exists(broken + ".bak") && !env.Logged("the original is kept as"));
     std::string back;
-    CHECK(SceneIO::ReadTextFile(broken + ".bak", back).ok && back == text);       // ... and keeps what the file said
-    CHECK(env.Logged("kept as"));
-    CHECK(SceneIO::ReadTextFile(broken, back).ok && back.find("horse.fbx") == std::string::npos);
+    CHECK(SceneIO::ReadTextFile(broken, back).ok && back.find("model/models/horse.fbx#mesh/0") != std::string::npos);      // ... still named in what is written
+
+    const std::string odd = "{ \"format\": \"dxengine.scene\", \"version\": 1, \"entities\": [ { \"id\": \"0000000000000001\", \"name\": \"eye\", \"camera\": { \"fov\": \"wide\" } } ] }";
+    CHECK(SceneIO::WriteTextFile(broken, odd).ok && files.OpenFile(ctx, broken));
+    CHECK(files.Save(ctx));
+    CHECK(SceneIO::ReadTextFile(broken + ".bak", back).ok && back == odd);        // the original
+    CHECK(env.Logged("the original is kept as"));
 
     CHECK(files.Save(ctx) && !std::filesystem::exists(broken + ".bak2"));         // once per opening, not on every save
 }

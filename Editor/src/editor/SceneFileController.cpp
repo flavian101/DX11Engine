@@ -202,8 +202,9 @@ namespace DXEngine
 
         const SceneSerializer::SaveResult saved = SceneSerializer::Save(*ctx.scene, *bridge);
 
-        // A file that opened with problems is about to be replaced by what the scene holds NOW, which lacks whatever could not be
-        // loaded (a model whose file moved, a texture that failed). Keep the original once, so that nothing is lost for good.
+        // A file that opened with problems is about to be replaced by what the scene holds NOW, which lacks whatever was dropped or repaired
+        // (a value that made no sense, a component of a newer version). Keep the original once, so that nothing is lost for good. What is only
+        // missing (a model whose file moved) is still in the scene: no copy for that.
         if (m_OpenedWithProblems && path == m_Path)
         {
             const SceneIO::BackupResult backup = SceneIO::BackupFile(path);
@@ -240,6 +241,7 @@ namespace DXEngine
         if (!r.ok) { Report("open failed: " + r.error, true); return false; }            // the scene is untouched
 
         for (const std::string& w : r.warnings) Report("open: " + w, true);
+        for (const std::string& w : r.missing) Report("open: " + w, true);
         m_OpenedWithProblems = !r.warnings.empty();
         {
             // only what the opened scene names can be asked for again (undo history starts over): the rest of the sculpted grounds go
@@ -257,7 +259,8 @@ namespace DXEngine
         char took[32];
         std::snprintf(took, sizeof(took), " in %.1f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
         Report("opened '" + path + "': " + std::to_string(r.entities) + " entities" + took +
-               (r.warnings.empty() ? std::string() : ", " + std::to_string(r.warnings.size()) + " warning" + (r.warnings.size() == 1 ? "" : "s")), false);
+               (r.warnings.empty() ? std::string() : ", " + std::to_string(r.warnings.size()) + " warning" + (r.warnings.size() == 1 ? "" : "s")) +
+               (r.missing.empty() ? std::string() : ", " + std::to_string(r.missing.size()) + (r.missing.size() == 1 ? " thing" : " things") + " not loaded (kept)"), false);
         Replaced();
         PathChanged();
         LoadProgress::HoldUntilDrawn("opening " + Called(path));      // its shaders, plants and ground are made when it is first drawn

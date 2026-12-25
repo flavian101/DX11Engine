@@ -600,6 +600,9 @@ namespace DXEngine
         if (m_HasPendingMove)
         {
             m_HasPendingMove = false;
+            std::string why;
+            for (Entity e : m_PendingMove)
+                if (e.IsValid() && !Prefabs::CanMove(scene, e, m_PendingMoveParent, &why)) { ctx.notice = "'" + e.Get<NameComponent>().name + "' stays where it is: " + why; break; }
             if (SceneEditing::MoveEntities(scene, m_PendingMove, m_PendingMoveParent, m_PendingMoveBefore) > 0)
             {
                 ctx.MarkEdited();

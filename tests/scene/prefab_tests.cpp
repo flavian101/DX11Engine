@@ -3,6 +3,7 @@
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
+#include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
 #include "scene/Scene.h"
 #include "scene/SceneSnapshot.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <random>
 #include <set>
 
 using namespace DXEngine;
@@ -438,7 +440,7 @@ static void TestMissing()
     bridge.files.erase(kLamp);
     Scene loaded;
     const auto r = SceneSerializer::Load(text, loaded, bridge);
-    CHECK(r.ok && r.warnings.size() == 2 && loaded.EntityCount() == 2 && loaded.FindByUuid(id).Get<TransformComponent>().position.x == 3.0f);
+    CHECK(r.ok && r.warnings.empty() && r.missing.size() == 2 && loaded.EntityCount() == 2 && loaded.FindByUuid(id).Get<TransformComponent>().position.x == 3.0f);
     CHECK(!Prefabs::Update(loaded, loaded.FindByUuid(id), bridge).ok && !Prefabs::Revert(loaded, loaded.FindByUuid(id), bridge).ok);
     SceneSnapshot undo;
     CHECK(undo.Take(loaded, bridge).ok && undo.Restore(loaded, bridge).ok);
@@ -479,6 +481,323 @@ static void TestMissing()
         { "id": "00000000000000a2", "name": "inner", "parent": "00000000000000a1", "prefab": { "file": "loop.dxprefab" } } ] })";
     Entity loop = Prefabs::Place(scene, "loop.dxprefab", bridge, {}, &outcome);
     CHECK(loop.IsValid() && scene.GetChildren(loop).size() == 1);
+}
+
+// A prefab inside another one, things added below parts of copies, changes to parts of the inner one: opened and saved while one of the files
+// is away (and undone, and saved again), it is the same scene when the file is back.
+static void TestNothingIsLostWhileOneIsAway()
+{
+    ProjectBridge bridge;
+    Scene scene;
+    CHECK(Prefabs::Make(scene, BuildLamp(scene, bridge), kLamp, bridge).ok);
+    Entity room = scene.CreateEntity("Room");
+    scene.CreateEntity("Wall", room);
+    for (const char* name : { "Left", "Right" }) Prefabs::Place(scene, kLamp, bridge, room).Get<NameComponent>().name = name;
+    scene.CreateEntity("Cable", Below(scene, Below(scene, room, "Right"), "Pole"));               // the room's, below a part of the lamp
+    CHECK(Prefabs::Make(scene, room, kRoom, bridge).ok);
+    Entity second = Prefabs::Place(scene, kRoom, bridge), left = Below(scene, second, "Left"), right = Below(scene, second, "Right");
+    Below(scene, left, "Bulb").Get<LightComponent>().range = 3.0f;                                // a change to a part of the inner one
+    Below(scene, right, "Cable").Get<TransformComponent>().position.y = 4.0f;
+    scene.DestroyEntity(Below(scene, right, "Shade"));                                            // a part of it taken away
+    scene.CreateEntity("Flag", Below(scene, left, "Pole")).Get<TransformComponent>().position.x = 0.5f;       // added below a part of it
+    scene.CreateEntity("Hat", Below(scene, scene.FirstRoot(), "Shade"));
+    scene.SetParent(Below(scene, second, "Wall"), Below(scene, left, "Pole"));                    // the room's own part, moved below one of the lamp
+    const std::string text = SaveText(scene, bridge);
+    const auto files = bridge.files;
+
+    for (const std::vector<const char*>& gone : { std::vector<const char*>{ kLamp }, { kRoom }, { kLamp, kRoom } })
+    {
+        std::printf("    away: %s%s\n", gone[0], gone.size() > 1 ? " ..." : "");
+        for (const char* file : gone) bridge.files.erase(file);
+        Scene broken;
+        const auto r = SceneSerializer::Load(text, broken, bridge);
+        CHECK(r.ok && r.warnings.empty() && !r.missing.empty());
+        for (const std::string& w : r.warnings) std::printf("    load: %s\n", w.c_str());
+        SceneSnapshot undo;
+        CHECK(undo.Take(broken, bridge).ok && undo.Restore(broken, bridge).ok);
+        std::string why;
+        CHECK(!Prefabs::Unpack(broken, broken.FindByUuid(scene.GetUuid(second)), &why) && !why.empty());       // its changes would have no place
+        const std::string kept = SaveText(broken, bridge);
+        Scene again;
+        CHECK(SceneSerializer::Load(kept, again, bridge).ok && SameText(kept, SaveText(again, bridge)));
+
+        bridge.files = files;
+        Scene back;
+        const auto whole = SceneSerializer::Load(kept, back, bridge);
+        CHECK(whole.ok && whole.warnings.empty() && whole.missing.empty() && back.EntityCount() == scene.EntityCount());
+        for (const auto [id, component] : scene.Registry().view<IdComponent>().each())
+        {
+            Entity was = scene.Wrap(id), now = back.FindByUuid(scene.GetUuid(was));
+            CHECK(now.IsValid() && now.Get<NameComponent>().name == was.Get<NameComponent>().name);
+            if (!now.IsValid()) continue;
+            const Entity above = scene.GetParent(was), is = back.GetParent(now);
+            CHECK(above.IsValid() == is.IsValid() && (!is.IsValid() || back.GetUuid(is) == scene.GetUuid(above)));
+        }
+        CHECK(Below(back, back.FindByUuid(scene.GetUuid(left)), "Bulb").Get<LightComponent>().range == 3.0f);
+        CHECK(back.FindByUuid(scene.GetUuid(Below(scene, right, "Cable"))).Get<TransformComponent>().position.y == 4.0f);
+        CHECK(Prefabs::Changes(back, back.FindByUuid(scene.GetUuid(second)), bridge).size() == Prefabs::Changes(scene, second, bridge).size());
+
+        // found while the scene is open: the same
+        for (const char* file : gone) bridge.files.erase(file);
+        CHECK(SceneSerializer::Load(text, broken, bridge).ok);
+        bridge.files = files;
+        CHECK(Prefabs::RenameFiles(broken, [](const AssetReferences::Reference& f) { return f.file; }, bridge).ok);
+        CHECK(broken.EntityCount() == scene.EntityCount());
+        const Entity flag = broken.FindByUuid(scene.GetUuid(Below(scene, left, "Flag")));
+        CHECK(flag.IsValid() && broken.GetParent(flag).IsValid() && broken.GetParent(flag).Get<NameComponent>().name == "Pole");
+        CHECK(Below(broken, broken.FindByUuid(scene.GetUuid(left)), "Bulb").Get<LightComponent>().range == 3.0f);
+
+        // Undo of that: without them again, and saved while they are there. Nothing was deleted by it.
+        CHECK(undo.Restore(broken, bridge).ok);
+        const std::string undone = SaveText(broken, bridge);
+        Scene opened;
+        CHECK(SceneSerializer::Load(undone, opened, bridge).ok && opened.EntityCount() == scene.EntityCount());
+        CHECK(Prefabs::Changes(opened, opened.FindByUuid(scene.GetUuid(second)), bridge).size() == Prefabs::Changes(scene, second, bridge).size());
+        CHECK(Prefabs::RenameFiles(broken, [](const AssetReferences::Reference& f) { return f.file; }, bridge).ok && broken.EntityCount() == scene.EntityCount());
+    }
+
+    // a prefab whose file goes away while the scene is open: finding another file does not empty its copies
+    bridge.files.erase(kLamp);
+    CHECK(Prefabs::RenameFiles(scene, [](const AssetReferences::Reference& f) { return f.file; }, bridge).ok);
+    bridge.files = files;
+    CHECK(SameText(text, SaveText(scene, bridge)));
+
+    // ... nor does another name for the lamp empty a room whose own file is gone
+    const size_t all = scene.EntityCount();
+    bridge.files.erase(kRoom);
+    bridge.files["assets/moved/lamp.dxprefab"] = files.at(kLamp);
+    CHECK(Prefabs::RenameFiles(scene, [](const AssetReferences::Reference& f) { return f.file == kLamp ? std::string("assets/moved/lamp.dxprefab") : f.file; }, bridge).ok);
+    CHECK(scene.EntityCount() == all);
+}
+
+// Duplicated while its prefab is away: when the file is back there are two whole copies, each with parts of its own.
+static void DuplicateOfAMissingOne(bool placed)
+{
+    ProjectBridge bridge;
+    Scene scene;
+    Entity lamp = BuildLamp(scene, bridge);
+    CHECK(Prefabs::Make(scene, lamp, kLamp, bridge).ok);                         // (the one it was made from: its parts have ids of their own)
+    if (placed)                                                                  // (a placed one's are made from its id)
+    {
+        scene.DestroyEntity(lamp);
+        lamp = Prefabs::Place(scene, kLamp, bridge);
+    }
+    Below(scene, lamp, "Bulb").Get<LightComponent>().intensity = 7.0f;
+    scene.SetParent(Below(scene, lamp, "Bulb"), Below(scene, lamp, "Foot"));     // (a change that names another part)
+    const std::string text = SaveText(scene, bridge), file = bridge.files[kLamp];
+    bridge.files.erase(kLamp);
+    Scene broken;
+    CHECK(SceneSerializer::Load(text, broken, bridge).ok && broken.EntityCount() == 1);
+    Entity first = broken.FirstRoot(), copy = broken.CreateEntity("Copy");
+    ComponentRegistry::Get().CopyComponents(broken, first.Id(), broken, copy.Id());
+    Prefabs::Detach(broken, copy);
+    const std::string kept = SaveText(broken, bridge);
+    bridge.files[kLamp] = file;
+    Scene back;
+    const auto r = SceneSerializer::Load(kept, back, bridge);
+    CHECK(r.ok && r.warnings.empty() && back.EntityCount() == 10);
+    for (const Uuid id : { broken.GetUuid(first), broken.GetUuid(copy) })
+    {
+        const Entity root = back.FindByUuid(id), bulb = Below(back, root, "Bulb");
+        CHECK(bulb.IsValid() && Intensity(back, root) == 7.0f && Below(back, root, "Shade").IsValid());
+        if (bulb.IsValid()) CHECK(back.GetParent(bulb).Get<NameComponent>().name == "Foot");
+    }
+}
+
+static void TestDuplicateOfAMissingOne() { for (const bool placed : { false, true }) DuplicateOfAMissingOne(placed); }
+
+// A lamp in a room in a house, and the lamp's file goes: what a scene changed in the house is there again with it, however it comes back.
+static void TestTwoDeepWhileOneIsAway()
+{
+    const char* const kHouse = "assets/prefabs/house.dxprefab";
+    ProjectBridge bridge;
+    Scene scene;
+    Entity lamp = BuildLamp(scene, bridge);
+    lamp.Get<TransformComponent>().scale = { 2, 2, 2 };
+    CHECK(Prefabs::Make(scene, lamp, kLamp, bridge).ok);                         // (its parts keep the ids they have)
+    Entity house = scene.CreateEntity("House"), room = scene.CreateEntity("Room", house);
+    scene.CreateEntity("Book", scene.CreateEntity("Shelf", room));
+    scene.SetParent(lamp, room);
+    lamp.Get<NameComponent>().name = "Left";
+    CHECK(Prefabs::Make(scene, room, kRoom, bridge).ok && Prefabs::Make(scene, house, kHouse, bridge).ok);
+    const Uuid firstHouse = scene.GetUuid(house), firstBulb = scene.GetUuid(Below(scene, house, "Bulb"));
+
+    Entity second = Prefabs::Place(scene, kHouse, bridge);
+    const Uuid id = scene.GetUuid(second);
+    Below(scene, second, "Bulb").Get<LightComponent>().range = 3.0f;
+    scene.DestroyEntity(Below(scene, second, "Foot"));
+    Entity basket = scene.CreateEntity("Basket", Below(scene, second, "Room"));
+    scene.SetParent(Below(scene, second, "Book"), basket);                       // moved below something of the scene's own ...
+    scene.DestroyEntity(Below(scene, second, "Shelf"));                          // ... and what it was below deleted
+    const std::string text = SaveText(scene, bridge);
+    const size_t all = scene.EntityCount();
+    const auto files = bridge.files;
+
+    const auto whole = [&](Scene& s, Uuid root, const char* above)
+    {
+        Entity e = s.FindByUuid(root), book = Below(s, e, "Book"), bulb = Below(s, e, "Bulb"), left = Below(s, e, "Left");
+        CHECK(book.IsValid() && bulb.IsValid() && left.IsValid() && !Below(s, e, "Foot").IsValid() && !Below(s, e, "Shelf").IsValid());
+        if (!book.IsValid() || !bulb.IsValid() || !left.IsValid())
+        {
+            std::printf("    below %s (%s): book %d, bulb %d, left %d\n", root.ToString().c_str(), above, book.IsValid(), bulb.IsValid(), left.IsValid());
+            return;
+        }
+        CHECK(s.GetParent(book).Get<NameComponent>().name == above);
+        CHECK(bulb.Get<LightComponent>().range == 3.0f && left.Get<TransformComponent>().scale.x == 2.0f);
+    };
+    whole(scene, id, "Basket");
+
+    bridge.files.erase(kLamp);
+    Scene broken;
+    CHECK(SceneSerializer::Load(text, broken, bridge).ok);
+    Entity mine = broken.FindByUuid(id);
+    CHECK(Below(broken, mine, "Book").IsValid() && !Below(broken, mine, "Bulb").IsValid());
+    std::string why;
+    CHECK(!Prefabs::Unpack(broken, mine, &why) && !why.empty());
+    Entity left = Below(broken, mine, "Left");
+    CHECK(!Prefabs::CanMove(broken, left, Entity()) && !Prefabs::CanMove(broken, Below(broken, mine, "Room"), Entity()));
+    CHECK(Prefabs::CanMove(broken, left, Below(broken, mine, "Room")) && Prefabs::CanMove(broken, mine, Entity()));
+    const std::string once = SaveText(broken, bridge);
+    Scene again;
+    CHECK(SceneSerializer::Load(once, again, bridge).ok && SameText(once, SaveText(again, bridge)));
+
+    // what its place is given meanwhile stays, whether the file is back before the scene is saved or after
+    left.Add<LightComponent>().range = 9.0f;
+    for (const bool before : { false, true })
+    {
+        bridge.files.erase(kLamp);
+        Scene s;
+        CHECK(SceneSnapshot::RestoreText(SceneSerializer::Save(broken, bridge, { .snapshot = true }).text, s, bridge).ok);
+        if (before) { bridge.files = files; s.DestroyEntity(Prefabs::Place(s, kLamp, bridge)); }
+        const std::string saved = SaveText(s, bridge);
+        bridge.files = files;
+        Scene back;
+        CHECK(SceneSerializer::Load(saved, back, bridge).ok && back.EntityCount() == all);
+        whole(back, id, "Basket");
+        Entity l = Below(back, back.FindByUuid(id), "Left");
+        CHECK(l.Has<LightComponent>() && l.Get<LightComponent>().range == 9.0f);
+    }
+
+    // saved without the lamp, then opened without any of them, and duplicated: each is whole again, with parts of its own
+    bridge.files.clear();
+    Scene none;
+    CHECK(SceneSerializer::Load(once, none, bridge).ok);
+    Entity copy = none.CreateEntity("Copy");
+    ComponentRegistry::Get().CopyComponents(none, none.FindByUuid(id).Id(), none, copy.Id());
+    Prefabs::Detach(none, copy);
+    const Uuid copyId = none.GetUuid(copy);
+    const std::string twice = SaveText(none, bridge);
+    bridge.files = files;
+    Scene both;
+    const auto r = SceneSerializer::Load(twice, both, bridge);
+    CHECK(r.ok && r.warnings.empty());
+    for (const std::string& w : r.warnings) std::printf("    %s\n", w.c_str());
+    whole(both, id, "Basket");
+    whole(both, copyId, "Room");                                                 // (the basket was not duplicated)
+    CHECK(both.EntityCount() > all);
+
+    // Revert while it is away forgets changes, not which ids its parts have
+    bridge.files.erase(kLamp);
+    CHECK(SceneSerializer::Load(text, broken, bridge).ok);
+    CHECK(Prefabs::Revert(broken, broken.FindByUuid(firstHouse), bridge).ok);
+    const std::string reverted = SaveText(broken, bridge);
+    bridge.files = files;
+    CHECK(SceneSerializer::Load(reverted, broken, bridge).ok && broken.FindByUuid(firstBulb).IsValid());
+
+    // a lamp that was deleted comes back whole or not at all
+    scene.DestroyEntity(Below(scene, scene.FindByUuid(id), "Left"));
+    const std::string without = SaveText(scene, bridge);
+    bridge.files.erase(kLamp);
+    CHECK(SceneSerializer::Load(without, broken, bridge).ok);
+    for (const Prefabs::Change& change : Prefabs::Changes(broken, broken.FindByUuid(id), bridge))
+        if (change.kind == Prefabs::Change::Kind::Removed && change.name == "Left") { const auto o = Prefabs::RevertChange(broken, broken.FindByUuid(id), change, bridge); CHECK(!o.ok && !o.error.empty()); }
+    CHECK(!Below(broken, broken.FindByUuid(id), "Left").IsValid());
+}
+
+// Any edits to copies of prefabs in prefabs, saved and opened several times with any of the files away: the scene is the same once they are back.
+static void TestAnyEditsWithAnyAway()
+{
+    const char* const kHouse = "assets/prefabs/house.dxprefab";
+    int differ = 0;
+    for (unsigned seed = 1; seed <= 400; ++seed)
+    {
+        std::mt19937 random(seed);
+        const auto pick = [&](size_t n) { return n ? static_cast<size_t>(random() % n) : 0; };
+        ProjectBridge bridge;
+        Scene scene;
+        Entity lamp = BuildLamp(scene, bridge);
+        if (seed % 2) lamp.Get<TransformComponent>().scale = { 2, 2, 2 };
+        CHECK(Prefabs::Make(scene, lamp, kLamp, bridge).ok);
+        Entity house = scene.CreateEntity("House"), room = scene.CreateEntity("Room", house);
+        scene.CreateEntity("Book", scene.CreateEntity("Shelf", room));
+        if (seed % 3) scene.SetParent(lamp, room); else Prefabs::Place(scene, kLamp, bridge, room);
+        Prefabs::Place(scene, kLamp, bridge, house);
+        CHECK(Prefabs::Make(scene, room, kRoom, bridge).ok && Prefabs::Make(scene, house, kHouse, bridge).ok);
+        Prefabs::Place(scene, kHouse, bridge);
+        Prefabs::Place(scene, kRoom, bridge);
+
+        const auto all = [&] { std::vector<Entity> list, pending = scene.GetRoots(); while (!pending.empty()) { const Entity e = pending.back(); pending.pop_back(); list.push_back(e); for (const Entity& c : scene.GetChildren(e)) pending.push_back(c); } return list; };
+        for (size_t edits = 1 + pick(8); edits-- > 0;)
+        {
+            std::vector<Entity> list = all();
+            Entity e = list[pick(list.size())];
+            switch (pick(6))
+            {
+            case 0: e.Get<TransformComponent>().position.y = static_cast<float>(1 + pick(50)); break;
+            case 1: e.Get<TransformComponent>().scale.x = static_cast<float>(2 + pick(5)); break;
+            case 2: if (scene.GetParent(e).IsValid()) scene.DestroyEntity(e); break;
+            case 3: scene.CreateEntity("Added " + std::to_string(edits), e); break;
+            case 4: if (!e.Has<LightComponent>()) e.Add<LightComponent>(); e.Get<LightComponent>().range = static_cast<float>(1 + pick(9)); break;
+            case 5: if (Entity to = list[pick(list.size())]; to != e && scene.GetParent(e).IsValid()) scene.SetParent(e, to); break;       // (a cycle is refused)
+            }
+        }
+        const std::string text = SaveText(scene, bridge);
+        const auto files = bridge.files;
+        Scene plain;
+        CHECK(SceneSerializer::Load(text, plain, bridge).ok);
+
+        std::string kept = text;
+        std::string gone;
+        for (size_t times = 1 + pick(3); times-- > 0;)
+        {
+            bridge.files = files;
+            gone += " |";
+            for (const char* file : { kLamp, kRoom, kHouse }) if (pick(2)) { bridge.files.erase(file); gone += std::string(" ") + file; }
+            Scene broken;
+            CHECK(SceneSerializer::Load(kept, broken, bridge).ok);
+            kept = SaveText(broken, bridge);
+        }
+        bridge.files = files;
+        Scene back;
+        CHECK(SceneSerializer::Load(kept, back, bridge).ok);
+        // (in full: every entity with all it has)
+        const auto full = [&](Scene& s)
+        {
+            std::map<std::string, std::string> entities;
+            const Json::Value doc = Json::Parse(SceneSerializer::Save(s, bridge, { .snapshot = true }).text).value;
+            for (size_t i = 0; i < doc["entities"].Size(); ++i)
+            {
+                Json::Value entity = doc["entities"].At(i);
+                entity.Erase("children");
+                if (Json::Value* renderer = entity.Find("meshRenderer"))         // (by what they are: the table's order is another one)
+                    for (size_t k = 0; k < (*renderer)["materials"].Size(); ++k)
+                        if (Json::Value& m = *renderer->Find("materials")->Element(k); m.Has("material")) m = Json::Value(doc["materials"].At(static_cast<size_t>(m["material"].AsInt(0))));
+                entities[entity["id"].AsString()] = entity.Dump(0);
+            }
+            return entities;
+        };
+        const auto was = full(plain), is = full(back);
+        if (was == is) continue;
+        if (++differ > 3) continue;
+        std::printf("    seed %u, away%s: %zu entities, now %zu\n", seed, gone.c_str(), was.size(), is.size());
+        for (const auto& [id, what] : was)
+            if (const auto it = is.find(id); it == is.end()) std::printf("      lost %.200s\n", what.c_str());
+            else if (it->second != what) std::printf("      was %.600s\n      is  %.600s\n", what.c_str(), it->second.c_str());
+        for (const auto& [id, what] : is) if (!was.count(id)) std::printf("      new  %.200s\n", what.c_str());
+        if (differ == 1) std::printf("%s\n----\n%s\n", text.c_str(), kept.c_str());
+    }
+    if (differ) std::printf("    %d of 400 differ\n", differ);
+    CHECK(differ == 0);
 }
 
 static void TestMaterialsAndDetach()
@@ -551,7 +870,7 @@ int main()
 {
     const struct { const char* name; void (*run)(); } tests[] = {
         { "Diff", TestDiff }, { "MakeAndPlace", TestMakeAndPlace }, { "OwnChanges", TestOwnChanges }, { "Update", TestUpdate }, { "Revert", TestRevert },
-        { "Many", TestMany }, { "Nested", TestNested }, { "References", TestReferences }, { "Missing", TestMissing }, { "MaterialsAndDetach", TestMaterialsAndDetach } };
+        { "Many", TestMany }, { "Nested", TestNested }, { "References", TestReferences }, { "Missing", TestMissing }, { "NothingIsLostWhileOneIsAway", TestNothingIsLostWhileOneIsAway }, { "DuplicateOfAMissingOne", TestDuplicateOfAMissingOne }, { "TwoDeepWhileOneIsAway", TestTwoDeepWhileOneIsAway }, { "AnyEditsWithAnyAway", TestAnyEditsWithAnyAway }, { "MaterialsAndDetach", TestMaterialsAndDetach } };
     for (const auto& test : tests)
     {
         const int before = g_failed;

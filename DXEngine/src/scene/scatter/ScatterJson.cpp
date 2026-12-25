@@ -299,11 +299,23 @@ namespace DXEngine::ScatterJson
             {
                 if (v.model.empty()) continue;
                 if (ctx.snapshot) v.loaded = ScatterSystem::KeptModel(v.model, v.shape);        // an undo: the one it had
-                if (v.loaded) continue;
+                const auto dress = [&] { DressStandIns(v.materials, [&](size_t i) { return i < v.loaded->materials.size() ? v.loaded->materials[i] : nullptr; }); };
+                if (v.loaded) { dress(); continue; }
                 std::string error;
-                if (RockAsset::IsRockFile(v.model)) v.loaded = RockAsset::ResolveFoliageModel(ctx, v.model, error);
-                else if (const std::shared_ptr<ModelAsset> asset = ctx.ResolveModel(v.model)) v.loaded = FoliageModelFrom(*asset, v.shape);
-                if (!v.loaded) ctx.Warn(ctx.who + ": " + (error.empty() ? "the model '" + v.model + "' could not be scattered" : error) + ", the built-in " + v.shape + " is used");
+                v.unfit = false;
+                if (RockAsset::IsRockFile(v.model))
+                {
+                    v.loaded = RockAsset::ResolveFoliageModel(ctx, v.model, error);
+                    std::string text;
+                    v.unfit = !v.loaded && ctx.bridge.ReadProjectFile(v.model, text);
+                }
+                else if (const std::shared_ptr<ModelAsset> asset = ctx.ResolveModel(v.model))
+                {
+                    v.loaded = FoliageModelFrom(*asset, v.shape);
+                    v.unfit = !v.loaded;
+                }
+                if (v.loaded) dress();
+                else ctx.Missing(ctx.who + ": " + (error.empty() ? "the model '" + v.model + "' could not be scattered" : error) + ", the built-in " + v.shape + " is used");
             }
     }
 }

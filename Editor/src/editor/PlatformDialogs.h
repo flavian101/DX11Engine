@@ -42,6 +42,9 @@ namespace DXEngine::PlatformDialogs
     // A scatter preset (*.dxscatter, ScatterPreset).
     std::string OpenScatterFile();
 
+    // Any file, for a kind that has no dialog of its own. 'title' is the dialog's caption.
+    std::string OpenAnyFile(const std::string& title);
+
     // The system "Select folder" dialog (File > Build Game). The chosen folder (UTF-8) or "" when cancelled; 'title' is the dialog's
     // caption. Same contract as the others.
     std::string PickFolder(const std::string& title);

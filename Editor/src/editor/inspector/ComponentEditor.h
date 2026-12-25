@@ -41,6 +41,8 @@ namespace DXEngine
         // Add Component popup). True when it added the component (followed by MarkEdited).
         virtual bool CanAdd(const EditorContext&, Entity) const { return false; }
         virtual bool AddMenu(EditorContext&, Entity) { return false; }
+        // The key of another component that adding this one makes, too (a rock draws itself); "" = none.
+        virtual const char* AlsoAdds() const { return ""; }
 
         // The header's menu (Unity's and Unreal's): Reset, Copy values, Paste values. Values are held by the Inspector as an opaque
         // copy and pasted only into a section of the same Name(). See ValueComponentEditor, which answers all of these for a
@@ -110,6 +112,7 @@ namespace DXEngine
     // The editors (each in its own file under editor/inspector/).
     std::unique_ptr<IComponentEditor> MakeTransformEditor();
     std::unique_ptr<IComponentEditor> MakeMeshRendererEditor();
+    std::unique_ptr<IComponentEditor> MakeUnloadedEditor();              // what a missing file left out
     std::unique_ptr<IComponentEditor> MakeLightEditor();
     std::unique_ptr<IComponentEditor> MakeReflectionProbeEditor();
     std::unique_ptr<IComponentEditor> MakeParticleEmitterEditor();

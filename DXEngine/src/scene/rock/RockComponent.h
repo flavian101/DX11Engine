@@ -22,7 +22,7 @@ namespace DXEngine
         // The rock file (.dxrock, RockAsset) this rock is: a scene loads the stone from it, and Rock mode writes edits back to it (then every
         // terrain that scatters the file shows them). Empty: the rock is this entity's own. The scene keeps a copy, used when the file is gone.
         std::string asset;
-
+        bool assetMissing = false;       // it could not be read when the rock was loaded: tried again when the scene is opened, or asked for ("Load again")
         // Worked out, never saved: what the mesh was built from.
         struct Runtime
         {

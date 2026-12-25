@@ -11,6 +11,7 @@
 // Warnings are sentences that name the entity (ctx.who: "'Lamp' (3f2a...)"): what could not be written or read, and what was
 // done instead. Loading is best effort: a value that is wrong keeps the default or is clamped, with a warning.
 // ============================================================================
+#include "scene/Components.h"
 #include "scene/SceneSerializer.h"
 #include "serialization/Json.h"
 #include <entt/entt.hpp>
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -75,6 +77,7 @@ namespace DXEngine
         std::vector<std::string>& warnings;
         std::string who;                                              // the entity being read, for warnings
         std::vector<std::shared_ptr<Material>> materials;             // the scene's material table, in file order
+        const Json::Value* materialTable = nullptr;                   // the same as text (null: there is none), for what is kept unread
         // Asset files already read in this load (a rock file ...), by stored name: everything that names one shares what it made.
         std::unordered_map<std::string, std::shared_ptr<const void>> assets;
         // Materials written by value (a prefab's), by their text: every copy of a prefab draws with the same ones.
@@ -82,10 +85,21 @@ namespace DXEngine
         // An undo step or the end of a play session is loading (SceneSerializer::LoadOptions::snapshot): an entity's own copy of a linked
         // asset is what it was, and the file is not read for it.
         bool snapshot = false;
+        const std::set<std::string>* rocksAsTheyAre = nullptr;        // SceneSerializer::LoadOptions
+        // Something among what is loaded is a copy of a prefab that could not be read: a parent that is not there may be a part of it.
+        bool incomplete = false;
+        // Where Missing goes (null: to the warnings).
+        std::vector<std::string>* missing = nullptr;
+        // For KeepUnloaded: the name an entry of the material table has once it is written by value.
+        std::unordered_map<int, std::string> sameNames;
 
         ComponentLoadContext(IAssetBridge& b, std::vector<std::string>& w) : bridge(b), warnings(w) {}
 
         void Warn(std::string text) { warnings.push_back(std::move(text)); }
+        // A file is not there, and nothing is lost by it: what was said about it is kept and saved again.
+        void Missing(std::string text) { (missing ? *missing : warnings).push_back(std::move(text)); }
+        // Whether the model that a name of a part of one ("model/oak.glb#mesh/3") is about could be loaded.
+        bool ModelIsThere(const std::string& partName);
 
         std::shared_ptr<Mesh> ResolveMesh(const std::string& name)
         {
@@ -117,6 +131,14 @@ namespace DXEngine
         Cache<Material>   m_Materials;
         Cache<ModelAsset> m_Models;
     };
+
+    // An entity's component could not be made: what the file says about it ('entry', under 'key') stays with the entity (UnloadedComponent).
+    // 'lacks': its file was read, and has no such part.
+    void KeepUnloaded(ComponentLoadContext& ctx, Entity entity, const char* key, const Json::Value& entry, bool lacks = false);
+    // Whether a part still says something: not once the entity has that component (or a parent) after all.
+    bool IsStillMeant(Entity entity, const UnloadedComponent::Part& part);
+    // A copy's parts are edited apart from the original's: the materials in them are other ones from now on. 'to' is the copy.
+    void CopyUnloaded(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to);
 
     // ---- JSON helpers for component (and material) save / load functions
     namespace SceneJson
@@ -188,13 +210,22 @@ namespace DXEngine
         // A float member with its file key and its range: each number written once, for saving and loading.
         template<class T> struct NumberField { const char* key; float T::* field; float lowest, highest; };
 
+        // ---- what a river dug into one terrain (RiverBed), in the river, or with a terrain that could not be loaded and has lost its river
+        Value DugToJson(const RiverBed::Dug& dug);
+        bool DugFromJson(const Value& j, RiverBed::Dug& out);           // false: it makes no sense
+
         // ---- material lists: one material choice per slot (a mesh's submeshes, a scattered model's materials). Null = the asset's own; a
         // material the bridge can name, by its name ({ "ref": ... }); anything else (an override, a material of the file's own) by its index
         // in the file's material table ({ "material": i }, see SceneSerializer::MaterialTableToJson), or its values where there is no table
         // ({ "material": { ... } }). Shared by every component and asset file.
         Value MaterialListToJson(ComponentSaveContext& ctx, const std::vector<std::shared_ptr<Material>>& list);
-        // The other way. An entry that cannot be loaded is null and said so: 'fallback' names what is drawn instead ("the model's").
+        // The other way. A material that belongs to a model that is not there is a stand-in (Material::GetStandsFor), so that it is written
+        // again as it was; any other entry that cannot be loaded is null. Both are said: 'fallback' names what is drawn instead ("the model's").
         std::vector<std::shared_ptr<Material>> MaterialListFromJson(ComponentLoadContext& ctx, const Value& materials, const char* fallback);
+        // Stand-ins look like what would be drawn without them: 'own' gives the asset's own material of a slot (null: they stay plain).
+        void DressStandIns(const std::vector<std::shared_ptr<Material>>& list, const std::function<std::shared_ptr<Material>(size_t)>& own);
+        // A stand-in for the material that 'entry' (one of such a list) describes.
+        std::shared_ptr<Material> MakeStandIn(const Value& entry, bool lacks = false);
         // A list whose every entry is null says nothing (it is not written).
         bool AnyMaterial(const std::vector<std::shared_ptr<Material>>& list);
         // A copy that may be edited apart from the original: an override gets an override of its own, any other material stays shared.

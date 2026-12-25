@@ -107,6 +107,10 @@ namespace DXEngine
         bool m_HasApplied = false;
         std::string m_Status = "No environment: the flat ambient colour lights the scene.";
         bool m_StatusIsError = false;
+        // A sky whose file could not be read is tried again when the file is another one: looked at now and then, on another thread.
+        uint64_t m_FailedFiles = 0;                     // what its files were like (0 = it needs none)
+        std::future<uint64_t> m_Look;
+        double m_LookAgain = 0.0;
         float m_SkyLightUp = 0.0f;
     };
 }

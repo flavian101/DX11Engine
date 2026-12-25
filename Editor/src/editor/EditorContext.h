@@ -5,6 +5,7 @@
 #include "ColliderHandles.h"
 #include "MeasureTool.h"
 #include "PrefabTools.h"
+#include "SceneAssets.h"
 #include "ScatterHand.h"
 #include "GizmoTypes.h"
 #include "camera/Camera.h"
@@ -103,6 +104,11 @@ namespace DXEngine
         // The bridge scene files use (names and finds assets), for a tool that writes an asset file of its own (a rock file, a Scatter preset). Empty until
         // the editor is running.
         std::function<std::unique_ptr<IAssetBridge>()> makeBridge;
+
+        // Which files the scene uses, and which are missing (the Content Browser shows them; anything may ask).
+        SceneAssets sceneAssets;
+        // The scene as text, as of sceneState (the undo history's); null: there is none, the scene has to be written for it.
+        std::function<const std::string*()> sceneText;
 
         // The editor's modes (Select, Landscape, Water): what the viewport's left button and keys do, and the Tools window's contents.
         // Made the first time it is asked for. (A shared_ptr so that this header needs only the name.)

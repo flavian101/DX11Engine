@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 #include "scene/terrain/TerrainSettings.h"
@@ -34,8 +35,8 @@ namespace DXEngine
     // serializer leaves the thing out and says so in the warnings; for a MATERIAL it is not a failure, the material's values
     // are then written into the scene file itself.
     //
-    // Resolving (loading). Null means "could not be loaded": the serializer drops that attachment, keeps the entity and
-    // warns. The serializer asks once per distinct name within one load and shares the result, so entities that shared a mesh
+    // Resolving (loading). Null means "could not be loaded": the entity is without that attachment and a warning says so, but what the file
+    // said about it is kept and written again (UnloadedComponent, Material::GetMissingTexture): a file that is away loses nothing. The serializer asks once per distinct name within one load and shares the result, so entities that shared a mesh
     // when saved share it again; a bridge should cache too (the same texture named by two materials).
     // ==================================================================
     class IAssetBridge
@@ -58,6 +59,9 @@ namespace DXEngine
         // The model files a scene that is being opened is about to ask for, in the order it will: a bridge that can read several at once may begin.
         // Nothing depends on it; each is resolved as ever afterwards.
         virtual void Expect(const std::vector<std::string>& models) { (void)models; }
+
+        // The model file may be another one than when it was read, and what it lacked is wanted: read it again. Nothing when it was not read yet.
+        virtual void ReadAgain(const std::string& model) { (void)model; }
 
         // Called just before a scene is loaded over a scene that is still alive (play mode putting its snapshot back). The bridge
         // may take from that scene what it can hand out again, so that a texture which was read from a file is not read a second
@@ -122,8 +126,8 @@ namespace DXEngine
     // TransformSystem / AnimationSystem after loading), and the animator's controller (a cache).
     //
     // Loading is all or nothing for the FILE (a malformed one, or one made by a newer version, changes nothing) and best
-    // effort for its CONTENT: an attachment that cannot be resolved (a missing texture file, an unknown component value) is
-    // dropped with a warning and the rest of the scene loads. Unknown keys are ignored, so older builds read newer files
+    // effort for its CONTENT: a value that makes no sense is dropped with a warning, an attachment whose file is not there is left out but
+    // kept (see IAssetBridge), and the rest of the scene loads. Unknown keys are ignored, so older builds read newer files
     // as far as they can.
     //
     // A copy of a prefab (scene/prefab/Prefab.h) is written as the prefab's file and what is different here, never in full.
@@ -156,7 +160,8 @@ namespace DXEngine
         {
             bool ok = false;
             std::string error;                     // why nothing was loaded ("line:column: ..." for malformed text)
-            std::vector<std::string> warnings;     // what was dropped or repaired while loading
+            std::vector<std::string> warnings;     // what was dropped or repaired while loading: saving the scene would lose it
+            std::vector<std::string> missing;      // what could not be loaded and is kept (UnloadedComponent): saving loses nothing
             size_t entities = 0;
         };
 
@@ -168,6 +173,8 @@ namespace DXEngine
             // what an entity holds a copy of wins over the asset file it is linked to (a rock), since that copy is the state to go back to.
             bool snapshot = false;
             std::string label = "loading the scene";      // what the loading bar says
+            // With 'snapshot': only rocks linked to one of these files are put back as they were, the others are read from theirs. Null: all are.
+            const std::set<std::string>* rocksAsTheyAre = nullptr;
         };
         LoadResult Load(const std::string& text, Scene& into, IAssetBridge& bridge, const LoadOptions& options = {});
 

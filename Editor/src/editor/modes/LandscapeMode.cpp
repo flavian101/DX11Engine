@@ -67,20 +67,24 @@ namespace DXEngine
 
         // One image of a layer, chosen from the project (AssetPicker: the list, a drop from the Content Browser, or a file copied in).
         // True when it changed something. The image is decoded FOR the shader slot it goes to (colours as sRGB, normal maps linear).
-        bool LayerTextureRow(const EditorContext& ctx, std::shared_ptr<RHI::ITexture>& image, TextureSlot slot, const char* label)
+        // 'key': the image's name in TerrainLayer::missing (it is named, but was not there).
+        bool LayerTextureRow(const EditorContext& ctx, TerrainLayer& layer, const char* key, std::shared_ptr<RHI::ITexture>& image, TextureSlot slot, const char* label)
         {
-            std::string path = image ? image->GetDebugName() : std::string();
+            const auto missing = layer.missing.find(key);
+            std::string path = missing != layer.missing.end() ? missing->second : image ? image->GetDebugName() : std::string();
             AssetPicker::Options options;
             options.kind = AssetPicker::Kind::Texture;
             options.importFolder = "textures/terrain";
+            options.notLoaded = missing != layer.missing.end();
             options.preview = image && image->GetNativeHandle() ? static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(image->GetNativeHandle())) : 0;
             if (!AssetPicker::Row(label, path, options)) return false;
-            if (path.empty()) { image.reset(); return true; }
+            if (path.empty()) { image.reset(); layer.missing.erase(key); return true; }
             if (!ctx.device) return false;
             std::error_code ec;
             auto texture = ImageLoader::LoadForSlot(*ctx.device, AssetNames::FromStoredPath(path, std::filesystem::current_path(ec).generic_string()), slot);
             if (!texture) return false;                                  // (the loader logged why)
             image = std::move(texture);
+            layer.missing.erase(key);
             return true;
         }
 
@@ -494,12 +498,12 @@ namespace DXEngine
         PropertyGrid::Label("Name");
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("##name", name, sizeof(name))) { layer.name = name; edited = true; }
-        edited |= LayerTextureRow(ctx, layer.albedo, TerrainAlbedoSlot(i), "Colour");
-        edited |= LayerTextureRow(ctx, layer.normal, TerrainNormalSlot(i), "Normal");
+        edited |= LayerTextureRow(ctx, layer, "albedo", layer.albedo, TerrainAlbedoSlot(i), "Colour");
+        edited |= LayerTextureRow(ctx, layer, "normal", layer.normal, TerrainNormalSlot(i), "Normal");
         // the rest of the layer as a surface (a scanned ground material's maps): read as plain numbers, like a material's data maps
-        edited |= LayerTextureRow(ctx, layer.roughnessMap, TextureSlot::Roughness, "Roughness map");
-        edited |= LayerTextureRow(ctx, layer.occlusionMap, TextureSlot::AmbientOcclusion, "Occlusion");
-        edited |= LayerTextureRow(ctx, layer.heightMap, TextureSlot::Height, "Height");
+        edited |= LayerTextureRow(ctx, layer, "roughnessMap", layer.roughnessMap, TextureSlot::Roughness, "Roughness map");
+        edited |= LayerTextureRow(ctx, layer, "occlusion", layer.occlusionMap, TextureSlot::AmbientOcclusion, "Occlusion");
+        edited |= LayerTextureRow(ctx, layer, "height", layer.heightMap, TextureSlot::Height, "Height");
         if (!layer.albedo)
         {
             float rgb[3] = { ToDisplay(layer.color.x), ToDisplay(layer.color.y), ToDisplay(layer.color.z) };

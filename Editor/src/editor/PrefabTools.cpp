@@ -160,8 +160,8 @@ namespace DXEngine
                 out.message = r.ok ? "Reverted " + Describe(request.change) : "Nothing was reverted: " + r.error;
                 break;
             case What::Unpack:
-                r.ok = Prefabs::Unpack(scene, e);
-                out.message = "'" + name + "' is an ordinary object now";
+                r.ok = Prefabs::Unpack(scene, e, &r.error);
+                out.message = r.ok ? "'" + name + "' is an ordinary object now" : "Nothing was unpacked: " + r.error;
                 break;
             }
             out.ok = out.ok && r.ok;

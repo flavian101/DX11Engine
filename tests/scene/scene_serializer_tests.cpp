@@ -456,7 +456,8 @@ static void TestLoadRepairsWhatItCan()
     CHECK(HasWarning(r.warnings, "position is not 3 numbers") && HasWarning(r.warnings, "scale is not 3 numbers") && HasWarning(r.warnings, "zero quaternion"));
     CHECK(HasWarning(r.warnings, "not in the file") && HasWarning(r.warnings, "cycle"));
     CHECK(HasWarning(r.warnings, "unknown light type") && HasWarning(r.warnings, "light color") && HasWarning(r.warnings, "light 'intensity'"));
-    CHECK(HasWarning(r.warnings, "broken/mesh") && HasWarning(r.warnings, "'nope'") && HasWarning(r.warnings, "material #7") && HasWarning(r.warnings, "missing.fbx"));
+    CHECK(HasWarning(r.warnings, "material #7"));
+    CHECK(HasWarning(r.missing, "broken/mesh") && HasWarning(r.missing, "'nope'") && HasWarning(r.missing, "missing.fbx"));       // (kept, not dropped)
 
     Entity childFirst = scene.FindByUuid(Uuid{ 0xaa }), parentLater = scene.FindByUuid(Uuid{ 0xbb });
     CHECK(childFirst.IsValid() && parentLater.IsValid() && scene.GetParent(childFirst) == parentLater);   // a later parent is found
@@ -472,7 +473,9 @@ static void TestLoadRepairsWhatItCan()
     CHECK(bad.IsValid() && bad.Has<LightComponent>() && !bad.Has<MeshRendererComponent>());   // light kept (defaults), renderer dropped
     Entity badMat = scene.FindByUuid(Uuid{ 0xe1 });
     const MeshRendererComponent* bm = badMat.TryGet<MeshRendererComponent>();
-    CHECK(bm && bm->materials.size() == 3 && !bm->materials[0] && !bm->materials[1] && !bm->materials[2]);   // all fall back to the mesh's own
+    CHECK(bm && bm->materials.size() == 3 && !bm->materials[1] && !bm->materials[2]);                        // fall back to the mesh's own
+    CHECK(bm && bm->materials[0] && bm->materials[0]->GetStandsFor().find("nope") != std::string::npos);     // one that is missing keeps its name
+    CHECK(bad.Has<UnloadedComponent>() && scene.FindByUuid(Uuid{ 0xe2 }).Has<UnloadedComponent>());          // and so do a mesh and an animator
     CHECK(!scene.FindByUuid(Uuid{ 0xe2 }).Has<AnimatorComponent>());
 
     // every entity has a distinct, valid id and can be found by it
@@ -499,7 +502,7 @@ static void TestMaterialTextureProblems()
     const auto r = Load(text, scene, bridge);
     CHECK(r.ok);
     CHECK(HasWarning(r.warnings, "unknown shading model") && HasWarning(r.warnings, "'diffuse'") && HasWarning(r.warnings, "'roughness'"));
-    CHECK(HasWarning(r.warnings, "unknown blend") && HasWarning(r.warnings, "gone.png") && HasWarning(r.warnings, "Sparkle") && HasWarning(r.warnings, "material #1 is not an object"));
+    CHECK(HasWarning(r.warnings, "unknown blend") && HasWarning(r.missing, "gone.png") && HasWarning(r.warnings, "Sparkle") && HasWarning(r.warnings, "material #1 is not an object"));
     const MeshRendererComponent* mr = scene.FindByUuid(Uuid{ 1 }).TryGet<MeshRendererComponent>();
     CHECK(mr && mr->materials.size() == 2 && mr->materials[0] && mr->materials[1]);
     CHECK(mr->materials[0]->GetShadingModel() == ShadingModel::Lit && mr->materials[0]->GetRenderState().cull == RHI::CullMode::Front);
@@ -1002,9 +1005,14 @@ static void TestOverrideWhoseMaterialIsGone()
     f.bridge.unloadable.insert(kBarkName);                                         // the model cannot be loaded any more
     Scene loaded;
     const auto r = Load(saved.text, loaded, f.bridge);
-    CHECK(r.ok && HasWarning(r.warnings, "could not be loaded"));
+    CHECK(r.ok && r.warnings.empty() && HasWarning(r.missing, "could not be loaded"));
     const auto& materials = loaded.FindByUuid(f.scene.GetUuid(tree)).Get<MeshRendererComponent>().materials;
-    CHECK(materials.size() == 1 && materials[0] == nullptr);                       // back to "the mesh's own": nothing to change
+    CHECK(materials.size() == 1 && materials[0] && !materials[0]->IsOverride() && !materials[0]->GetStandsFor().empty());     // a stand-in, that keeps what was said
+    CHECK(SceneSerializer::Save(loaded, f.bridge).text == saved.text);
+    f.bridge.unloadable.clear();
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const auto& back = loaded.FindByUuid(f.scene.GetUuid(tree)).Get<MeshRendererComponent>().materials;
+    CHECK(back.size() == 1 && back[0] && back[0]->IsOverride() && back[0]->GetProperties().roughness == 0.35f);
 }
 
 static void TestOverrideTextureWithoutAFileWarns()
@@ -1272,8 +1280,8 @@ static void TestTerrainThatCannotBeBuilt()
     Scene loaded;
     const auto result = Load(saved.text, loaded, f.bridge);
     CHECK(result.ok);                                                                    // the scene still loads ...
-    CHECK(HasWarning(result.warnings, "terrain could not be built") && HasWarning(result.warnings, "could not be read"));
-    CHECK(HasWarning(result.warnings, "terrain it draws is not there"));
+    CHECK(HasWarning(result.missing, "terrain could not be built") && HasWarning(result.missing, "could not be read"));
+    CHECK(result.warnings.empty() && result.missing.size() == 1);                        // said once, and nothing is dropped
     Entity back = loaded.FindByUuid(f.scene.GetUuid(ground));
     CHECK(back && !back.Has<TerrainComponent>() && !back.Has<MeshRendererComponent>());  // ... without the ground ...
     CHECK(loaded.FindByUuid(f.scene.GetUuid(other)).Has<MeshRendererComponent>());       // ... and with everything else
@@ -1282,7 +1290,7 @@ static void TestTerrainThatCannotBeBuilt()
     struct NoTerrain : FakeBridge { TerrainBuild BuildTerrain(const TerrainSettings& s) override { return IAssetBridge::BuildTerrain(s); } } plain;
     Scene third;
     const auto r3 = Load(saved.text, third, plain);
-    CHECK(r3.ok && HasWarning(r3.warnings, "cannot build terrain"));
+    CHECK(r3.ok && HasWarning(r3.missing, "cannot build terrain"));
 }
 
 static void TestTerrainSettingsOutOfRangeAreRepaired()
@@ -1370,7 +1378,7 @@ static void TestSculptedTerrainRoundTrips()
     f.bridge.files.clear();
     Scene lost;
     const auto r2 = Load(saved.text, lost, f.bridge);
-    CHECK(r2.ok && HasWarning(r2.warnings, "terrain could not be built") && !lost.FindByUuid(f.scene.GetUuid(e)).Has<TerrainComponent>());
+    CHECK(r2.ok && HasWarning(r2.missing, "terrain could not be built") && !lost.FindByUuid(f.scene.GetUuid(e)).Has<TerrainComponent>());
     store.Forget(id);
 }
 

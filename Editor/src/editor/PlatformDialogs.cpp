@@ -262,6 +262,21 @@ namespace DXEngine::PlatformDialogs
         return Narrow(file.data());
     }
 
+    std::string OpenAnyFile(const std::string& title)
+    {
+        const std::wstring caption = Widen(title);
+        std::vector<wchar_t> file(32768, L'\0');
+        OPENFILENAMEW ofn = {};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = GetActiveWindow();
+        ofn.lpstrFilter = L"All files\0*.*\0";
+        ofn.lpstrFile = file.data();
+        ofn.nMaxFile = static_cast<DWORD>(file.size());
+        ofn.lpstrTitle = caption.c_str();
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        return GetOpenFileNameW(&ofn) ? Narrow(file.data()) : std::string();
+    }
+
     bool MoveToRecycleBin(const std::string& path)
     {
         if (path.empty()) return false;

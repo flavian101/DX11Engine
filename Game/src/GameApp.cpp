@@ -150,6 +150,7 @@ private:
         const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text.str(), m_Scene, bridge);
         m_Importer.LoadInBackground({});
         for (const std::string& w : loaded.warnings) Log::Warning("Scene", w);       // (what the importer said is in the Log already: ImportLog)
+        for (const std::string& w : loaded.missing) Log::Warning("Scene", w);
         if (!loaded.ok)
         {
             Complain("The start scene '" + scenePath.generic_string() + "' cannot be loaded: " + loaded.error);

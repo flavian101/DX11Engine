@@ -29,6 +29,7 @@ namespace DXEngine
             }
             // an entity that draws nothing yet: the rock is what it draws
             bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<RockComponent>() && !e.Has<MeshRendererComponent>(); }
+            const char* AlsoAdds() const override { return "meshRenderer"; }
             bool AddMenu(EditorContext& ctx, Entity e) override
             {
                 if (!ImGui::MenuItem(Name())) return false;

@@ -164,7 +164,7 @@ assets.
   name, base height and scale (an older `chunkCells` is ignored: the chunk meshes went with T5). The ground (`Heightfield`) and the chunk meshes are not stored:
   `IAssetBridge::BuildTerrain` builds them when the scene is loaded, so the same file gives the same ground. The entity's mesh renderer has no mesh of its
   own and writes `"terrainMesh": true` (the chunks are drawn; a mesh the user swapped in is saved by name as usual and drawn instead). Settings out of range
-  are repaired with a warning; a terrain that cannot be built (a missing heightmap) is left out with a warning and the rest of the scene loads.
+  are repaired with a warning; a terrain that cannot be built (a missing heightmap) is not there but kept (see "What is missing is kept"), and the rest of the scene loads.
   A terrain that had a biome preset also writes `"biome"` (its name), and its Terrain material the `"terrainColor<n>"` of each layer whose colour differs
   from the default.
   **Sculpted terrain** (`"source": "data"`): hand-painted ground has no numbers to rebuild it from, so the scene stores `"dataId"` (16 hex digits: a JSON
@@ -186,11 +186,23 @@ assets.
   entity id is made from the root's id and the part's (`Uuid::Combine`), so it is not written and is the same in every session. A `.dxprefab`
   is the same kind of text (`"format": "dxengine.prefab"`, its root first). A file that is missing leaves the copy's place and its changes in
   the scene, so nothing is lost when it is saved again. Undo and Play write every entity in full instead, with where it came from under `"instance"`.
+* **What is missing is kept.** A mesh renderer, an animator or a terrain whose file is away becomes an `UnloadedComponent` part (its JSON, word for
+  word); a texture's name stays in the material or the terrain layer; a material of a missing model is a stand-in that looks like the mesh's own and
+  is written back as it was; a Scatter keeps the model's name and draws the built-in shape. Saving writes all of it, so opening and saving a scene
+  while files are away loses nothing, and it is whole when they are back. `UnloadedAssets::In(scene)` lists what a scene holds without having it,
+  and whether the file is away or was read and `lacks` the part. The same goes for what hangs on a missing prefab: an entity below a part of one is a
+  root and remembers its parent (an `UnloadedComponent` part `"parent"`), and changes to parts of a prefab inside a prefab wait
+  (`PrefabComponent::waiting`). An older scene's foliage waits for its ground and its `.dxfoliage` files (part `"foliage"`), a rock whose `.dxrock` is
+  away is its copy in the scene (`"assetMissing"`), and a river that changed while its ground was away puts the old bed right later (`"stale"`).
+  `LoadResult::missing` is what is kept, `LoadResult::warnings` what was dropped or repaired: only the second makes the editor keep a `.bak`.
+* **Undo and prefab files.** A snapshot names the version of every prefab it needs, also the ones inside others; restoring it puts them back together
+  (`PrefabLibrary::GoBack`). What another program wrote into a prefab is never replaced by something older.
+  `AssetReferences` is the one place that knows where file names stand in a scene or a prefab (`ForEach`, `Rewrite`); Build Game uses it too.
 * **Not saved:** world matrices and bone matrices (derived: run `TransformSystem` / `AnimationSystem` after loading), the animator's
   controller (a cache), which animation state plays and the values it looked at, the selection.
 * **Loading** is all or nothing for the FILE (malformed text, another format, a version newer than the build: nothing changes, and the
-  error says `line:column: why`) and best effort for the CONTENT: an attachment that cannot be resolved is dropped, the entity stays, and
-  a warning says what and where; bad ids get new ones, a missing or cyclic parent leaves a root, wrong-shaped numbers keep the default.
+  error says `line:column: why`) and best effort for the CONTENT: what names a file that is not there is KEPT and written again (see "What is
+  missing is kept"), any other attachment that cannot be resolved is dropped, the entity stays, and a warning says what and where; bad ids get new ones, a missing or cyclic parent leaves a root, wrong-shaped numbers keep the default.
   Unknown keys are ignored, so an older build reads a newer file as far as it understands it.
 * Bridge contract: naming returns "" for "no name a file can use" (a mesh or texture is then left out with a warning; a material is
   written inline); resolving returns null for "could not load". The serializer asks once per distinct name per load and shares the
@@ -1350,6 +1362,23 @@ cameras, J hierarchy and Inspector. One commit per phase.
     - the GPU profiler keeps six frames of queries (was three), so a heavy scene is still measured.
   * Still to look at: shadow planning (copying matrices, 2.7 ms), the shadow pass on the GPU (7 ms in the benchmark: every plant in
     reach of a cascade is drawn into it), scene extraction (2 ms).
+
+### Content Browser (its own series, C1 to C4)
+
+* C1 (done, tested natively): **nothing hidden, nothing lost.** *Used by this scene* in the Content Browser lists every file the open scene uses,
+  wherever it lies, also what only its prefabs name: what is missing first and in red, what is outside the project's folder marked so, with
+  "Select the objects that use it". `SceneAssets` (`EditorContext::sceneAssets`, a component of its own) makes the list from the undo history's
+  text on another thread, when the scene changed and every few seconds. "Find file..." (also a double click, and in the Inspector's *Not loaded*
+  section) points the scene and its prefabs at the file's new place, finds others that were moved with it, and is one undo step
+  (`Prefabs::RenameFiles`); a chosen file that cannot be read changes nothing. Asset fields show a missing file in red and keep its name. A file that
+  is back gets "Load again" (a sky's picture is noticed by itself); one that
+  has no such part, or is there and cannot be read (said as that), "Use another file..." as well. A copy of a prefab is not unpacked while a prefab in
+  it is missing, nor is that one moved out of it. What a river dug into a terrain that is not loaded waits with that terrain when the river is deleted.
+  Tests: `prefab_tests` (also random edits with random files away), `missing_assets_tests`, `scene_assets_tests` (`--look <folder>` writes pictures).
+  *Not in C1:* sounds of a game's own components, other scenes that name the same file (each is asked when it is opened).
+* C2 (not done): importing copies a model and its textures into the project.
+* C3 (not done): renaming, moving and deleting files without breaking the scenes that use them.
+* C4 (not done): faster daily use (favourites, recent files, filters that stay).
 
 ## 5. Verification status
 

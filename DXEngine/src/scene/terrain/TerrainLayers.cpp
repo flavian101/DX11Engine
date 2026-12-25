@@ -100,7 +100,8 @@ namespace DXEngine::TerrainLayers
         {
             const DirectX::XMFLOAT4 usual = DefaultTerrainColor(i);
             const bool coloured = std::memcmp(&p.terrainColor[i], &usual, sizeof(float) * 3) != 0;     // (not w: layers read from a material have the usual roughness)
-            const bool images = material.GetTexture(TerrainAlbedoSlot(i)) || material.GetTexture(TerrainNormalSlot(i));
+            const bool images = material.GetTexture(TerrainAlbedoSlot(i)) || material.GetTexture(TerrainNormalSlot(i))
+                             || !material.GetMissingTexture(TerrainAlbedoSlot(i)).empty() || !material.GetMissingTexture(TerrainNormalSlot(i)).empty();
             const bool tiled = (i < 4 ? (&p.terrainTileA.x)[i] : (&p.terrainTileB.x)[i - 4]) != 4.0f;
             if (coloured || images || tiled || (i > 0 && rules[i].enabled)) count = std::max(count, i + 1);
         }
@@ -114,6 +115,8 @@ namespace DXEngine::TerrainLayers
             l.tile = i < 4 ? (&p.terrainTileA.x)[i] : (&p.terrainTileB.x)[i - 4];
             l.albedo = material.GetTexture(TerrainAlbedoSlot(i));
             l.normal = material.GetTexture(TerrainNormalSlot(i));
+            if (const std::string& file = material.GetMissingTexture(TerrainAlbedoSlot(i)); !file.empty()) l.missing["albedo"] = file;
+            if (const std::string& file = material.GetMissingTexture(TerrainNormalSlot(i)); !file.empty()) l.missing["normal"] = file;
             l.rule = rules[i];
             layers.push_back(std::move(l));
         }

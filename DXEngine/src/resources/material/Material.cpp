@@ -22,6 +22,7 @@ namespace DXEngine {
 		m_Properties = source.m_Properties;
 		m_Textures   = source.m_Textures;
 		m_TextureMask = source.m_TextureMask;
+		m_MissingTextures = source.m_MissingTextures;
 		m_State      = source.m_State;
 		m_Dirty      = true;            // our own constant buffer has not seen these values
 	}
@@ -50,9 +51,25 @@ namespace DXEngine {
 		m_Textures[static_cast<size_t>(slot)] = texture;
 		if (texture) m_TextureMask |= MaterialSlots::MaskBit(slot);
 		else         m_TextureMask &= ~MaterialSlots::MaskBit(slot);
+		m_MissingTextures.erase(slot);
 
 		m_Dirty = true;
 	}
+
+	void Material::SetMissingTexture(TextureSlot slot, const std::string& file)
+	{
+		if (!MaterialSlots::IsValid(slot)) return;
+		if (file.empty()) m_MissingTextures.erase(slot);
+		else              m_MissingTextures[slot] = file;
+	}
+
+	const std::string& Material::GetMissingTexture(TextureSlot slot) const
+	{
+		static const std::string none;
+		const auto it = m_MissingTextures.find(slot);
+		return it == m_MissingTextures.end() ? none : it->second;
+	}
+
 	std::shared_ptr<RHI::ITexture> Material::GetTexture(TextureSlot slot) const
 	{
 		return MaterialSlots::IsValid(slot) ? m_Textures[static_cast<size_t>(slot)] : nullptr;

@@ -27,6 +27,9 @@ namespace DXEngine
         // foliage asset (.dxfoliage) is as an item, with the density 1.
         ScatterItem ItemOf(const FoliageType& type, const DirectX::XMFLOAT4X4& terrain, float density);
 
+        // Whether the foliage assets that a terrain's types are can all be read; what is not there is said (ctx.Missing).
+        bool FilesAreThere(ComponentLoadContext& ctx, const Json::Value& terrain);
+
         // The Scatters for the terrains of a scene that is being loaded, given with what the file says of each. How many things were planted.
         size_t Convert(ComponentLoadContext& ctx, Scene& scene, const Json::Value& materials, const std::vector<std::pair<Entity, const Json::Value*>>& terrains);
     }

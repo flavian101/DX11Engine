@@ -71,6 +71,7 @@ dx_add_test(scene/picking_tests)                # what a click selects: exact tr
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/prefab_tests)                 # prefabs: copies, their own changes, updating the file, reverting, prefabs in prefabs, undo, missing files
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
+dx_add_test(scene/missing_assets_tests)         # files a scene names: finding and replacing them, and keeping what could not be loaded
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(scene/terrain_tests)                # terrain settings -> ground: noise, 16-bit heightmaps (raw + PNG), limits, errors
 dx_add_test(scene/terrain_chunks_tests)         # a height grid cut into chunks: every cell in one chunk, shared borders, tight height ranges
@@ -164,6 +165,7 @@ dx_add_test(editor/project_startup_tests EDITOR) # which project the editor open
 dx_add_test(editor/project_scenes_tests EDITOR) # the project's scene files: listing, folders, names, rename, duplicate
 dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, duplicate / reparent / gizmo write-back, picking, ...
 dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window with the mouse: boxes, arrows, trying the values; --look writes pictures
+dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked
 

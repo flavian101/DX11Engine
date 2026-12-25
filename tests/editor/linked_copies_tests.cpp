@@ -253,11 +253,59 @@ static void TestSavedAndLoaded()
     CHECK(r2.ok && !r2.warnings.empty());
 }
 
+// Copies whose mesh could not be loaded stay linked, and stay what they are: an edit of one shares what linked copies share, no more.
+static void TestWhatIsNotLoaded()
+{
+    Bridge bridge;
+    auto base = MaterialFactory::CreateLitMaterial("granite");
+    bridge.materials["granite"] = base;
+    bridge.meshes["cube"] = Cube();
+    Scene scene;
+    Entity a = Stone(scene, base, "A");
+    a.Get<MeshRendererComponent>().mesh = bridge.meshes["cube"];
+    Entity b = SceneEditing::DuplicateLinked(scene, a);
+    b.Get<NameComponent>().name = "B";
+    b.Get<MeshRendererComponent>().visible = false;
+    const std::string text = SceneSerializer::Save(scene, bridge).text;
+    const auto named = [](Scene& s, const char* name) { for (auto [id, n] : s.Registry().view<NameComponent>().each()) if (n.name == name) return s.Wrap(id); return Entity(); };
+
+    const auto mesh = bridge.meshes["cube"];
+    bridge.meshes.clear();
+    Scene broken;
+    CHECK(SceneSerializer::Load(text, broken, bridge).ok);
+    a = named(broken, "A"); b = named(broken, "B");
+    CHECK(a.Has<UnloadedComponent>() && b.Has<UnloadedComponent>());
+    if (!a.Has<UnloadedComponent>() || !b.Has<UnloadedComponent>()) return;
+    b.Get<UnloadedComponent>().parts.push_back({ "animator", "{ \"model\": \"x.fbx\", \"speed\": 2 }", { "x.fbx" } });        // each plays on its own
+    a.Get<TransformComponent>().position.x = 9.0f;
+    LinkedCopies::Sync(broken, a);
+    CHECK(b.Get<UnloadedComponent>().parts.size() == 2 && a.Get<UnloadedComponent>().parts.size() == 1);
+    LinkedCopies::Sync(broken, b);
+    CHECK(b.Get<UnloadedComponent>().parts.size() == 2 && a.Get<UnloadedComponent>().parts.size() == 1);
+    std::erase_if(b.Get<UnloadedComponent>().parts, [](const UnloadedComponent::Part& p) { return p.key == "animator"; });
+    // one more linked one, one for itself, and one that is no longer linked
+    Entity c = SceneEditing::DuplicateLinked(broken, a), d = SceneEditing::Duplicate(broken, a), e = SceneEditing::DuplicateLinked(broken, a);
+    c.Get<NameComponent>().name = "C"; d.Get<NameComponent>().name = "D"; e.Get<NameComponent>().name = "E";
+    CHECK(LinkedCopies::Unlink(broken, e));
+    const std::string kept = SceneSerializer::Save(broken, bridge).text;
+
+    bridge.meshes["cube"] = mesh;
+    Scene back;
+    const auto r = SceneSerializer::Load(kept, back, bridge);
+    CHECK(r.ok && r.warnings.empty() && r.missing.empty());
+    for (const char* name : { "A", "B", "C", "D", "E" }) { CHECK(named(back, name).Has<MeshRendererComponent>()); if (!named(back, name).Has<MeshRendererComponent>()) return; }
+    const auto& shared = MaterialOf(named(back, "A"));
+    CHECK(MaterialOf(named(back, "B")) == shared && MaterialOf(named(back, "C")) == shared);
+    CHECK(MaterialOf(named(back, "D")) != shared && MaterialOf(named(back, "E")) != shared && MaterialOf(named(back, "D")) != MaterialOf(named(back, "E")));
+    CHECK(named(back, "A").Get<MeshRendererComponent>().visible && !named(back, "B").Get<MeshRendererComponent>().visible);
+}
+
 int main()
 {
     struct { const char* name; void (*fn)(); } tests[] = {
         { "linked: Shift+D shares, Ctrl+D does not",      TestDuplicateLinkedShares },
         { "linked: an edit reaches the others",           TestSyncCarriesTheSharedParts },
+        { "linked: what is not loaded",                   TestWhatIsNotLoaded },
         { "linked: rocks and cameras",                    TestRocksAndCameras },
         { "linked: a model's pieces one to one",          TestPiecesAreLinkedOneToOne },
         { "linked: unlink",                               TestUnlink },

@@ -11,7 +11,8 @@ namespace DXEngine
 
     namespace { constexpr const char* kFormat = "dxengine.prefab"; }
 
-    std::shared_ptr<const PrefabContent> PrefabLibrary::Get(const std::string& file, IAssetBridge& bridge, std::vector<std::string>* warnings, std::string* why)
+    std::shared_ptr<const PrefabContent> PrefabLibrary::Get(const std::string& file, IAssetBridge& bridge, std::vector<std::string>* warnings, std::string* why,
+                                                                  std::vector<std::string>* missing)
     {
         auto it = m_Files.find(file);
         if (it == m_Files.end())
@@ -22,22 +23,23 @@ namespace DXEngine
                 return nullptr;
             }
             m_Reading.push_back(file);
-            std::vector<std::string> said;
-            File read = Read(file, bridge, said);
+            std::vector<std::string> said, away;
+            File read = Read(file, bridge, said, missing ? &away : nullptr);
             m_Reading.pop_back();
             if (warnings) for (const std::string& w : said) warnings->push_back("prefab '" + file + "': " + w);
+            if (missing) for (const std::string& w : away) missing->push_back("prefab '" + file + "': " + w);
             it = m_Files.insert_or_assign(file, std::move(read)).first;
         }
         if (why) *why = it->second.why;
         return it->second.content;
     }
 
-    PrefabLibrary::File PrefabLibrary::Read(const std::string& file, IAssetBridge& bridge, std::vector<std::string>& warnings)
+    PrefabLibrary::File PrefabLibrary::Read(const std::string& file, IAssetBridge& bridge, std::vector<std::string>& warnings, std::vector<std::string>* missing)
     {
         File read;
         std::string text;
         if (!bridge.ReadProjectFile(file, text)) { read.why = "the prefab '" + file + "' is not there"; return read; }
-        read.version = Remember(file, text);
+        read.version = Seen(file, text);
         const Json::ParseResult parsed = Json::Parse(text);
         if (!parsed.ok || parsed.value["format"].AsString() != kFormat) { read.why = "'" + file + "' is not a prefab" + (parsed.ok ? "" : ": " + parsed.error); return read; }
         if (parsed.value["version"].AsInt(0) > kVersion) { read.why = "the prefab '" + file + "' was made by a newer version: update the engine"; return read; }
@@ -51,7 +53,7 @@ namespace DXEngine
             if (!entry["prefab"].IsObject()) { made.push_back(entry); continue; }
             const std::string inner = entry["prefab"]["file"].AsString();
             read.uses.insert(inner);
-            for (const PrefabNode& node : Prefabs::Expanded(entry, bridge, warnings)) made.push_back(PrefabText::ToValue(node));
+            for (const PrefabNode& node : Prefabs::Expanded(entry, bridge, warnings, missing)) made.push_back(PrefabText::ToValue(node));
             if (const auto known = m_Files.find(inner); known != m_Files.end()) read.uses.insert(known->second.uses.begin(), known->second.uses.end());
         }
         std::vector<const Value*> entries;
@@ -60,10 +62,15 @@ namespace DXEngine
         // ... and back: how they save themselves
         Scene scene;
         ComponentLoadContext load(bridge, warnings);
+        load.missing = missing;
         SceneSerializer::AddEntities(scene, entries, load);
         const Entity root = scene.FirstRoot();
         if (!root.IsValid()) { read.why = "the prefab '" + file + "' is empty"; return read; }
-        if (scene.NextRoot(root).IsValid()) warnings.push_back("only what is below '" + scene.Registry().get<NameComponent>(root.Id()).name + "' is used");
+        // (what waits for a part of a prefab that is away is a root only until that is back: the file has it still)
+        bool more = false;
+        for (Entity other = scene.NextRoot(root); other.IsValid(); other = scene.NextRoot(other))
+            more = more || !other.Has<UnloadedComponent>() || !other.Get<UnloadedComponent>().Find("parent");
+        if (more) warnings.push_back("only what is below '" + scene.Registry().get<NameComponent>(root.Id()).name + "' is used");
         ComponentSaveContext save(bridge, warnings);
         auto content = std::make_shared<PrefabContent>();
         content->file = file;
@@ -80,24 +87,95 @@ namespace DXEngine
         doc.Set("format", kFormat).Set("version", kVersion).Set("entities", std::move(list));
         std::string text = doc.Dump(2);
         if (!bridge.WriteProjectFile(file, text, error)) return false;
-        m_Written.insert(Remember(file, std::move(text)));
-        Drop(file);
+        Wrote(file, std::move(text));
+        Drop(file, bridge);
         return true;
     }
 
-    void PrefabLibrary::Drop(const std::string& file)
+    bool PrefabLibrary::Rename(const std::set<std::string>& files, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge,
+                               std::vector<std::string>& changed, std::string* error)
     {
-        for (auto it = m_Files.begin(); it != m_Files.end();)
-            it = it->first == file || it->second.uses.count(file) ? m_Files.erase(it) : std::next(it);
+        std::set<std::string> all = files;
+        for (const std::string& file : files)
+            if (const auto known = m_Files.find(file); known != m_Files.end()) all.insert(known->second.uses.begin(), known->second.uses.end());
+
+        struct Changed { std::string file, before, after; };
+        std::vector<Changed> done;
+        for (const std::string& file : all)
+        {
+            std::string text;
+            if (!bridge.ReadProjectFile(file, text)) continue;               // (one that is not there names nothing)
+            const Json::ParseResult parsed = Json::Parse(text);
+            if (!parsed.ok || parsed.value["format"].AsString() != kFormat || parsed.value["version"].AsInt(0) > kVersion) continue;
+            const Value renamed = AssetReferences::Rewrite(parsed.value, map);
+            if (renamed.SameAs(parsed.value)) continue;
+            std::string now = renamed.Dump(2), why;
+            if (!bridge.WriteProjectFile(file, now, &why))
+            {
+                if (error) *error = "the prefab '" + file + "' could not be written: " + why;
+                for (const Changed& c : done) bridge.WriteProjectFile(c.file, c.before, nullptr);
+                return false;
+            }
+            done.push_back({ file, std::move(text), std::move(now) });
+        }
+        for (Changed& c : done)
+        {
+            Seen(c.file, std::move(c.before));                               // Undo puts it back
+            Wrote(c.file, std::move(c.after));
+            Drop(c.file, bridge);
+            changed.push_back(c.file);
+        }
+        return true;
     }
 
-    std::string PrefabLibrary::Remember(const std::string& file, std::string text)
+    bool PrefabLibrary::IsReadable(const std::string& file, IAssetBridge& bridge)
+    {
+        std::string text;
+        return bridge.ReadProjectFile(file, text) && Json::Parse(text).value["format"].AsString() == kFormat;
+    }
+
+    void PrefabLibrary::Drop(const std::string& file, IAssetBridge& bridge)
+    {
+        for (auto it = m_Files.begin(); it != m_Files.end();)
+        {
+            const bool drop = it->first == file || (it->second.uses.count(file) && (!it->second.content || IsReadable(it->first, bridge)));
+            it = drop ? m_Files.erase(it) : std::next(it);
+        }
+    }
+
+    void PrefabLibrary::Refresh(IAssetBridge& bridge)
+    {
+        for (auto it = m_Files.begin(); it != m_Files.end();)
+            it = !it->second.content || IsReadable(it->first, bridge) ? m_Files.erase(it) : std::next(it);
+    }
+
+    // ---------------------------------------------------------------- the texts a file had
+    std::string PrefabLibrary::VersionOf(const std::string& text)
     {
         uint64_t hash = 14695981039346656037ull;                 // FNV-1a
         for (const unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
-        const std::string version = SceneJson::Hex(hash);
-        m_Texts[file].emplace(version, std::move(text));
+        return SceneJson::Hex(hash);
+    }
+
+    std::string PrefabLibrary::Seen(const std::string& file, std::string text)
+    {
+        const std::string version = VersionOf(text);
+        History& h = m_History[file];
+        if (version != h.now)
+        {
+            if (!h.now.empty()) ++h.age;                         // another program changed it
+            h.now = h.base = version;
+        }
+        h.texts[version] = { std::move(text), h.age };
         return version;
+    }
+
+    void PrefabLibrary::Wrote(const std::string& file, std::string text)
+    {
+        History& h = m_History[file];
+        h.now = VersionOf(text);
+        if (h.base.empty()) h.base = h.now;
+        h.texts[h.now] = { std::move(text), h.age };
     }
 
     std::string PrefabLibrary::Version(const std::string& file) const
@@ -109,31 +187,42 @@ namespace DXEngine
     bool PrefabLibrary::IsCurrent(const std::string& file, IAssetBridge& bridge)
     {
         std::string there;
-        return bridge.ReadProjectFile(file, there) && Remember(file, std::move(there)) == Version(file);
+        return bridge.ReadProjectFile(file, there) && VersionOf(there) == Version(file);
     }
 
-    bool PrefabLibrary::GoBack(const std::string& file, const std::string& version, IAssetBridge& bridge, std::string* error)
+    bool PrefabLibrary::GoBack(const std::map<std::string, std::string>& versions, IAssetBridge& bridge, std::vector<std::string>& problems)
     {
-        const auto now = m_Files.find(file);
-        if (now == m_Files.end() || now->second.version == version || !m_Written.count(now->second.version)) return true;
-        const auto texts = m_Texts.find(file);
-        if (texts == m_Texts.end()) return true;
-        const auto text = texts->second.find(version);
-        if (text == texts->second.end()) return true;
-        std::string why;
-        if (std::string there; bridge.ReadProjectFile(file, there) && Remember(file, there) != now->second.version)
+        bool all = true;
+        std::vector<std::string> written;
+        for (const auto& [file, version] : versions)
         {
-            if (error) *error = "the prefab '" + file + "' was changed by another program: it stays as it is";
-            return false;
+            const auto known = m_History.find(file);
+            if (known == m_History.end()) continue;
+            const History& h = known->second;
+            auto target = h.texts.find(version);
+            if (target == h.texts.end()) continue;
+            if (target->second.age < h.age) target = h.texts.find(h.base);       // (older than what another program wrote)
+            if (target->first == h.now) continue;
+            std::string why;
+            if (std::string there; bridge.ReadProjectFile(file, there) && VersionOf(there) != h.now)
+            {
+                problems.push_back("the prefab '" + file + "' was changed by another program: it stays as it is");
+                all = false;
+            }
+            else if (std::string text = target->second.text; !bridge.WriteProjectFile(file, text, &why))
+            {
+                problems.push_back("the prefab '" + file + "' could not be put back: " + why);
+                all = false;
+            }
+            else
+            {
+                Wrote(file, std::move(text));
+                written.push_back(file);
+            }
         }
-        if (!bridge.WriteProjectFile(file, text->second, &why))
-        {
-            if (error) *error = "the prefab '" + file + "' could not be put back: " + why;
-            return false;
-        }
-        m_Written.insert(version);
-        Drop(file);
-        Get(file, bridge);                                       // (its version is part of the next snapshot)
-        return true;
+        for (const std::string& file : written) Drop(file, bridge);
+        if (!written.empty())
+            for (const auto& [file, version] : versions) Get(file, bridge);      // (their versions are part of the next snapshot)
+        return all;
     }
 }

@@ -2,6 +2,7 @@
 #include "GameBuild.h"
 #include "GameProject.h"
 #include "assets/AssetNames.h"
+#include "assets/AssetReferences.h"
 #include "assets/AssetIndex.h"
 #include "assets/model/ModelCache.h"
 #include "assets/model/ModelImportSettings.h"
@@ -9,7 +10,6 @@
 #include "resources/texture/TextureCache.h"
 #include "serialization/Json.h"
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cstdio>
 #include <deque>
@@ -101,13 +101,6 @@ namespace DXEngine
                 return !relative.empty() && !fs::path(relative).is_absolute() && relative.rfind("..", 0) != 0;
             }
 
-            // keys whose text is never a file, whatever it looks like
-            bool NeverAFile(const std::string& path)
-            {
-                const std::string key = path.substr(path.rfind('/') + 1);      // (a change of a prefab's copy has a path: "scatter/items/0/name")
-                return key == "name" || key == "id" || key == "parent" || key == "format" || key == "biome" || key == "shading";
-            }
-
             class Builder
             {
             public:
@@ -152,7 +145,7 @@ namespace DXEngine
                     if (fs::is_regular_file(license, ec)) Copy(license, "licenses/JoltPhysics.txt");
 
                     // ---- everything the scene names, and the scene with the names that point at the copies
-                    const Json::Value rewritten = Rewrite(parsed.value, "");
+                    const Json::Value rewritten = Rewrite(parsed.value);
                     CopyCookedTextures();
                     const std::string sceneName = "scenes/" + m_Options.scene.filename().generic_string();
                     if (!Write(sceneName, rewritten.Dump() + "\n")) return false;
@@ -278,60 +271,28 @@ namespace DXEngine
                     if (!ReadBytes(file, text)) { Warn("the prefab '" + stored + "' cannot be read"); return false; }
                     const Json::ParseResult parsed = Json::Parse(text);
                     if (!parsed.ok) { Warn("the prefab '" + stored + "' is not valid: " + parsed.error); return false; }
-                    return Write(destination, Rewrite(parsed.value, "").Dump() + "\n");
+                    return Write(destination, Rewrite(parsed.value).Dump() + "\n");
                 }
 
-                std::string RewriteText(const std::string& s)
+                // The document with the names of the copies; every file it names is copied on the way.
+                Json::Value Rewrite(const Json::Value& document)
                 {
-                    if (s.empty() || s.size() > 4096 || s.rfind("primitive/", 0) == 0 || AssetNames::IsEngineName(s)) return s;
-                    std::string modelPath;
-                    AssetNames::ModelPart part{};
-                    size_t index = 0;
-                    if (AssetNames::ParseModelPart(s, modelPath, part, index))
+                    return AssetReferences::Rewrite(document, [this](const AssetReferences::Reference& reference)
                     {
-                        const std::string mapped = MapFile(modelPath);
-                        return mapped.empty() ? s : AssetNames::ModelPartName(mapped, part, index);
-                    }
-                    std::array<std::string, 6> faces;
-                    if (AssetNames::ParseCubeMapName(s, faces))
-                    {
-                        for (std::string& face : faces)
-                        {
-                            const std::string mapped = MapFile(face);
-                            if (!mapped.empty()) face = mapped;
-                        }
-                        return AssetNames::CubeMapName(faces);
-                    }
-                    if (s.find_first_of("/\\.") == std::string::npos || s.find('\n') != std::string::npos) return s;
-                    std::error_code ec;
-                    if (!fs::is_regular_file(fs::path(AssetNames::FromStoredPath(s, m_Root.generic_string())), ec)) return s;   // not a file: a plain text
-                    const std::string mapped = MapFile(s);
-                    return mapped.empty() ? s : mapped;
-                }
-
-                Json::Value Rewrite(const Json::Value& v, const std::string& key)
-                {
-                    if (v.IsString()) return NeverAFile(key) ? v : Json::Value(RewriteText(v.AsString()));
-                    if (v.IsArray())
-                    {
-                        Json::Value a = Json::Value::MakeArray();
-                        for (size_t i = 0; i < v.Size(); ++i) a.Push(Rewrite(v.At(i), key));
-                        return a;
-                    }
-                    if (!v.IsObject()) return v;
-
-                    // sculpted ground: its heights live in terrains/<id>.terrain, named by the id only
-                    if (v["source"].AsString() == "data" && v["dataId"].IsString())
-                    {
-                        const std::string file = "terrains/" + v["dataId"].AsString() + ".terrain";
                         std::error_code ec;
-                        if (fs::is_regular_file(m_Root / file, ec)) Copy(m_Root / file, file);
-                        else Warn("the sculpted ground '" + file + "' was not found (save the scene in the editor first): the game will be without it");
-                    }
-                    Json::Value o = Json::Value::MakeObject();
-                    for (const std::string& k : v.Keys())
-                        o.Set(k, k == "dataId" ? v[k] : Rewrite(v[k], k));
-                    return o;
+                        if (reference.ground)
+                        {
+                            const fs::path file = m_Root / reference.file;
+                            if (fs::is_regular_file(file, ec)) Copy(file, reference.file);
+                            else Warn("the sculpted ground '" + reference.file + "' was not found (save the scene in the editor first): the game will be without it");
+                            return reference.file;
+                        }
+                        if (!reference.certain && !AssetReferences::LooksLikeAsset(reference.file)
+                            && !fs::is_regular_file(fs::path(AssetNames::FromStoredPath(reference.file, m_Root.generic_string())), ec))
+                            return reference.file;                       // not a file: a plain text
+                        const std::string mapped = MapFile(reference.file);
+                        return mapped.empty() ? reference.file : mapped;
+                    });
                 }
 
                 const Options& m_Options;

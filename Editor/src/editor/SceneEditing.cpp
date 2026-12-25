@@ -107,6 +107,7 @@ namespace DXEngine
         {
             if (!child.IsValid() || child.GetScene() != &scene) return false;
             if (newParent.IsValid() && newParent.GetScene() != &scene) return false;
+            if (!Prefabs::CanMove(scene, child, newParent)) return false;
 
             // world matrices must be current: they are what is preserved
             TransformSystem::Update(scene);

@@ -5,7 +5,9 @@
 #include "scene/LinkedCopies.h"
 #include "scene/SceneSnapshot.h"
 #include "scene/prefab/PrefabLibrary.h"
+#include "scene/rock/RockComponent.h"
 #include <algorithm>
+#include <set>
 #include <unordered_set>
 
 namespace DXEngine::Prefabs
@@ -68,7 +70,7 @@ namespace DXEngine::Prefabs
             {
                 Entity e = all.entities[i];
                 PrefabComponent mark = e.Has<PrefabComponent>() ? e.Get<PrefabComponent>() : PrefabComponent{};
-                if (i == 0) { mark.file = file; mark.part = Uuid(); mark.up = 0; mark.missing.clear(); }
+                if (i == 0) { mark.file = file; mark.part = Uuid(); mark.up = 0; mark.missing.clear(); mark.waiting.clear(); }
                 else if (owners[i] <= 0) { mark.part = parts[i]; owners[i] = 0; }
                 e.Add<PrefabComponent>(std::move(mark));
             }
@@ -218,13 +220,20 @@ namespace DXEngine::Prefabs
             if (const Entity parent = scene.GetParent(e); parent.IsValid()) node.parent = scene.GetUuid(parent);
             node.name = NameOf(e);
             node.data = SceneSerializer::ComponentsToJson(scene, e, ctx);
+            if (const Value* waits = node.data.Find("parent")) { Uuid::Parse(waits->AsString(), node.parent); node.data.Erase("parent"); }      // (KeepUnloaded)
             if (const PrefabComponent* mark = e.TryGet<PrefabComponent>())
             {
                 node.file = mark->file;
                 node.part = mark->part;
                 node.up = mark->up;
                 node.missing = mark->missing;
+                node.waiting = mark->waiting;
             }
+            if (e.Has<UnloadedComponent>() && e.Has<PrefabComponent>())      // which materials are one is said in scenes only (CopyUnloaded)
+                for (const UnloadedComponent::Part& part : e.Get<UnloadedComponent>().parts)
+                    if (Value* kept = node.data.Find(part.key))
+                        if (Value* materials = kept->Find("materials"))
+                            for (size_t i = 0; i < materials->Size(); ++i) materials->Element(i)->Erase("same");
             all.entities.push_back(e);
             all.nodes.push_back(std::move(node));
             const std::vector<Entity> children = scene.GetChildren(e);
@@ -240,7 +249,7 @@ namespace DXEngine::Prefabs
         return PrefabText::Compact(Collect(scene, copy, ctx).nodes, Contents(ctx.bridge));
     }
 
-    PrefabNodes Expanded(const Value& entry, IAssetBridge& bridge, std::vector<std::string>& warnings)
+    PrefabNodes Expanded(const Value& entry, IAssetBridge& bridge, std::vector<std::string>& warnings, std::vector<std::string>* missing)
     {
         const std::string file = entry["prefab"]["file"].AsString();
         Uuid id, parent;
@@ -248,7 +257,7 @@ namespace DXEngine::Prefabs
         Uuid::Parse(entry["parent"].AsString(), parent);
 
         std::string why;
-        if (const auto content = bridge.Prefabs().Get(file, bridge, &warnings, &why))
+        if (const auto content = bridge.Prefabs().Get(file, bridge, &warnings, &why, missing))
             return PrefabText::Expand(entry, id, parent, *content, warnings);
 
         PrefabNode node;
@@ -258,8 +267,13 @@ namespace DXEngine::Prefabs
         for (const std::string& key : entry.Keys())
             if (key != "id" && key != "name" && key != "parent" && key != "prefab" && key != "children") node.data.Set(key, entry[key]);
         node.file = file;
-        node.missing = entry["prefab"].Dump(0);
-        warnings.push_back("'" + node.name + "' is a copy of a prefab and is empty: " + why);
+        Value said = entry["prefab"];
+        if (!said.Has("of")) said.Set("of", id.ToString());                    // (a duplicate has another id: then it says whose ids are in it)
+        if (Value* waiting = said.Find("waiting"))
+            for (size_t i = 0; i < waiting->Size(); ++i)
+                if (Value& one = *waiting->Element(i); !one.Has("of")) one.Set("of", id.ToString());
+        node.missing = said.Dump(0);
+        (missing ? *missing : warnings).push_back("'" + node.name + "' is a copy of a prefab and is empty: " + why);
         return { std::move(node) };
     }
 
@@ -291,7 +305,7 @@ namespace DXEngine::Prefabs
         Outcome local;
         Outcome& said = outcome ? *outcome : local;
         said = {};
-        bridge.Prefabs().TryAgain(file);
+        bridge.Prefabs().TryAgain(file, bridge);
         const auto content = bridge.Prefabs().Get(file, bridge, &said.warnings, &said.error);
         if (!content) return Entity();
 
@@ -377,7 +391,7 @@ namespace DXEngine::Prefabs
 
         Outcome rebuilt = Rebuild(scene, bridge, instead);
         rebuilt.warnings.insert(rebuilt.warnings.begin(), outcome.warnings.begin(), outcome.warnings.end());
-        if (!rebuilt.ok) bridge.Prefabs().GoBack(file, version, bridge, nullptr);
+        if (!rebuilt.ok) bridge.Prefabs().GoBack({ { file, version } }, bridge, rebuilt.warnings);
         return rebuilt;
     }
 
@@ -390,12 +404,77 @@ namespace DXEngine::Prefabs
         entries.resize(1);                                             // what was added comes after the copy itself
         entries[0].Find("prefab")->Erase("changes");
         entries[0].Find("prefab")->Erase("removed");
+        if (const Value waiting = entries[0]["prefab"]["waiting"]; waiting.Size() > 0)       // (which ids its parts had is no change: others may name them)
+        {
+            Value left = Value::MakeArray();
+            for (size_t i = 0; i < waiting.Size(); ++i)
+                if (waiting.At(i).Has("ids") && !waiting.At(i).Has("of")) left.Push(Value::MakeObject().Set("ids", waiting.At(i)["ids"]));
+            entries[0].Find("prefab")->Erase("waiting");
+            if (left.Size() > 0) entries[0].Find("prefab")->Set("waiting", std::move(left));
+        }
         return RebuildCopy(scene, copy, std::move(entries), bridge);
     }
 
-    bool Unpack(Scene& scene, Entity copy)
+    Outcome RenameFiles(Scene& scene, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge, std::vector<std::string>* changed)
+    {
+        Outcome outcome;
+        if (!Complete(scene, bridge, outcome)) return outcome;
+
+        // The copies as their prefab and what is different: a prefab that is found again, or has more than it had, is made into all of its parts.
+        std::set<std::string> files;
+        EntriesInstead instead;
+        ComponentSaveContext ctx(bridge, outcome.warnings);
+        for (const auto [id, mark] : scene.Registry().view<PrefabComponent>().each())
+        {
+            if (mark.file.empty()) continue;
+            files.insert(mark.file);
+            const Entity outer = Outermost(scene, scene.Wrap(id));
+            if (!instead.of.count(outer.Id())) instead.of.emplace(outer.Id(), EntriesOf(scene, outer, ctx));
+        }
+        std::vector<std::string> written;
+        if (!bridge.Prefabs().Rename(files, map, bridge, written, &outcome.error)) return outcome;
+        bridge.Prefabs().Refresh(bridge);                        // (they were read without what is there now)
+
+        // (written now: the text says which version each prefab has)
+        std::vector<std::string> said;
+        for (const std::string& file : files) bridge.Prefabs().Get(file, bridge, &said);
+        const SceneSerializer::SaveResult text = SceneSerializer::Save(scene, bridge, { .snapshot = true, .instead = &instead });
+        const Value renamed = AssetReferences::Rewrite(Json::Parse(text.text).value, map);
+
+        // A rock is its own copy of its file. That is read again where it is another one now, or was missing.
+        std::set<std::string> asTheyAre, read;
+        for (const auto [id, rock] : scene.Registry().view<RockComponent>().each())
+        {
+            if (rock.asset.empty()) continue;
+            const std::string now = AssetReferences::Rewrite(Value::MakeObject().Set("asset", rock.asset), map)["asset"].AsString();
+            (rock.assetMissing || now != rock.asset ? read : asTheyAre).insert(now);
+        }
+        for (const std::string& file : read) asTheyAre.erase(file);
+        SceneSnapshot::RestoreResult back = SceneSnapshot::RestoreText(renamed.Dump(2), scene, bridge, &asTheyAre);
+        outcome.ok = back.ok;
+        outcome.error = std::move(back.error);
+        outcome.warnings = std::move(back.warnings);
+        if (changed) *changed = std::move(written);
+        return outcome;
+    }
+
+    bool Unpack(Scene& scene, Entity copy, std::string* why)
     {
         if (!IsCopy(copy)) return false;
+        for (const auto [id, mark] : scene.Registry().view<PrefabComponent>().each())
+        {
+            if (mark.missing.empty()) continue;
+            bool inside = false;                                       // (it may be in a prefab inside this one)
+            for (Entity at = scene.Wrap(id); at.IsValid() && !inside; at = OwnerOf(scene, at)) inside = at == copy;
+            if (!inside) continue;
+            if (why) *why = "the prefab '" + mark.file + "' is missing: find it first, or what this scene changed in it would be lost";
+            return false;
+        }
+        if (!copy.Get<PrefabComponent>().waiting.empty())
+        {
+            if (why) *why = "a prefab inside it was missing when the scene was opened: use \"Load again\" first, or what this scene changed in it would be lost";
+            return false;
+        }
         const Entity top = Outermost(scene, copy);
         std::vector<Entity> entities;
         std::vector<Entity> pending{ top };
@@ -417,6 +496,27 @@ namespace DXEngine::Prefabs
         }
         copy.Remove<PrefabComponent>();
         SetUps(scene, entities, owners);
+        return true;
+    }
+
+    bool CanMove(Scene& scene, Entity entity, Entity parent, std::string* why)
+    {
+        for (const auto [id, mark] : scene.Registry().view<PrefabComponent>().each())
+        {
+            if (mark.missing.empty() || mark.part.IsNull()) continue;
+            bool goes = false;
+            for (Entity at = scene.Wrap(id); at.IsValid() && !goes; at = scene.GetParent(at)) goes = at == entity;
+            if (!goes) continue;
+            for (Entity owner = OwnerOf(scene, scene.Wrap(id)); owner.IsValid(); owner = OwnerOf(scene, owner))
+            {
+                bool with = false, stays = false;                      // the copy that knows what is changed in it goes along, or it stays in that
+                for (Entity at = owner; at.IsValid() && !with; at = scene.GetParent(at)) with = at == entity;
+                for (Entity at = parent; at.IsValid() && !stays; at = scene.GetParent(at)) stays = at == owner;
+                if (with || stays || owner.Get<PrefabComponent>().waiting.empty()) continue;
+                if (why) *why = "the prefab '" + mark.file + "' in it is missing: find it first, or what this scene changed in it would be lost";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -459,7 +559,7 @@ namespace DXEngine::Prefabs
         const auto nameOf = [&](Uuid part)
         {
             for (const PrefabNode& node : content->nodes) if (node.id == part) return node.name;
-            return std::string();
+            return std::string("(a part that is missing)");
         };
         for (size_t i = 0; i < prefab["changes"].Size(); ++i)
         {
@@ -524,7 +624,13 @@ namespace DXEngine::Prefabs
             // the part and what was below it
             std::unordered_set<std::string> back;
             for (const PrefabNode& node : content->nodes)
-                if (node.id == change.part || back.count(node.parent.ToString())) back.insert(node.id.ToString());
+                if (node.id == change.part || back.count(node.parent.ToString()))
+                {
+                    back.insert(node.id.ToString());
+                    if (node.missing.empty()) continue;
+                    for (size_t i = 0; i < prefab["waiting"].Size(); ++i)     // (which of those are its parts is not known now)
+                        if (prefab["waiting"].At(i)["removed"].Size() > 0) { outcome.error = "the prefab '" + node.file + "' is missing: find it first"; return outcome; }
+                }
             Value left = Value::MakeArray();
             for (size_t i = 0; i < prefab["removed"].Size(); ++i)
                 if (!back.count(prefab["removed"].At(i).AsString())) left.Push(prefab["removed"].At(i));

@@ -35,6 +35,7 @@ namespace DXEngine::BrowserUi
         bool        selected = false;
         bool        badgeCheck = false;      // a model that is imported
         bool        dimmed = false;          // not available (drawn faded)
+        bool        missing = false;         // the file is not there (drawn in red)
     };
 
     struct ItemResult

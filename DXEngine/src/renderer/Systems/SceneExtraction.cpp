@@ -666,7 +666,9 @@ namespace DXEngine
 
     const std::shared_ptr<Material>& SceneExtraction::Scattered::MaterialOf(const FoliagePart& part) const
     {
-        return own && part.slot < own->size() && (*own)[part.slot] ? (*own)[part.slot] : part.material;
+        if (!own || part.slot >= own->size() || !(*own)[part.slot]) return part.material;
+        const std::shared_ptr<Material>& chosen = (*own)[part.slot];
+        return shape && !chosen->GetStandsFor().empty() ? part.material : chosen;        // (a stand-in for a material that is missing too)
     }
 
     // Every model scattered in the scene: a variant of a Scatter's item on one surface.
@@ -691,6 +693,7 @@ namespace DXEngine
                 {
                     const ScatterPatch::Tiles& tiles = *list;
                     s.own = &item.variants[variant].materials;
+                    s.shape = !item.variants[variant].loaded;
                     s.largest = 0.0f;
                     for (const std::shared_ptr<const ScatterTile>& tile : tiles) if (tile) s.largest = std::max(s.largest, tile->largest);
                     s.model = tiles.empty() ? nullptr : item.ModelOf(variant, scatter.runtime.shapes.get());

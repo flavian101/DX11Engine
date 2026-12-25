@@ -82,7 +82,7 @@ namespace DXEngine
             if (const size_t waiting = m_Assets.WaitingForScene())       // (a scene that was just opened has none: SceneReplaced)
                 Notify("Not in the saved scene yet: " + std::to_string(waiting) + (waiting == 1 ? " model that is" : " models that are") + " still loading");
         };
-        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); m_Assets.SceneReplaced(m_Ctx); if (Renderer::HasInstance()) Renderer::Get().CutViews(); };
+        hooks.sceneReplaced = [this] { m_HistoryStarted = false; m_SceneJustReplaced = true; m_Ctx.pilot.End(m_Ctx); m_Assets.SceneReplaced(m_Ctx); m_Ctx.sceneAssets.SceneReplaced(); if (Renderer::HasInstance()) Renderer::Get().CutViews(); };
         hooks.newScene = [this](Scene& scene) { SceneEditing::CreateDefaultScene(scene, Device()); };
         hooks.quit = [this]
         {
@@ -341,6 +341,7 @@ namespace DXEngine
         m_HistoryStarted = true;
         if (!m_Ctx.scene) return;
         m_Ctx.editsPending = false;
+        if (WorldSystems::Settle(*m_Ctx.scene, m_Ctx.device, true)) Notify("A river's bed was put right in a terrain that is back");      // (the scene is then changed)
         const UndoHistory::Outcome r = m_History.Reset(*m_Ctx.scene, *MakeBridge());
         if (r.ok) m_HistoryRefused = false;
         else      ReportHistoryRefusal(r);
@@ -396,6 +397,7 @@ namespace DXEngine
         m_Ctx.canRedo = m_History.CanRedo();
         m_Assets.Update(m_Ctx);
         if (!editing) CommitEdits();
+        m_Ctx.sceneAssets.Update(m_Ctx, m_Assets.ShowsUsed());
     }
 
     void Editor::ApplyHistory(bool undo)
@@ -440,6 +442,28 @@ namespace DXEngine
         if (!r.message.empty()) { LogLine("prefab: " + r.message, !r.ok); Notify(r.message); }
         CommitEdits();
         if (r.newFile) m_Assets.Rescan();                   // it shows in the Content Browser
+    }
+
+    // As ApplyPrefabRequests: files that were found again ("Find file...").
+    void Editor::ApplyAssetRequests()
+    {
+        if (!m_Ctx.scene || !m_Ctx.sceneAssets.IsPending()) return;
+        if (IsPlaying())
+        {
+            m_Ctx.sceneAssets.Drop();
+            Notify("Stop the game first: files are replaced while editing");
+            return;
+        }
+        CommitEdits();
+        std::vector<Entity> keep;
+        keep.push_back(m_StressTest);
+        for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
+        const SceneAssets::Outcome r = m_Ctx.sceneAssets.Apply(m_Ctx, keep);
+        m_StressTest = r.kept.front();
+        for (size_t i = 1; i < r.kept.size(); ++i) m_Hierarchy.Model().SetExpanded(r.kept[i], true);
+        for (const std::string& w : r.warnings) LogLine("files: " + w, true);
+        if (!r.message.empty()) { LogLine("files: " + r.message, !r.ok); Notify(r.message); }
+        CommitEdits();
     }
 
     void Editor::SelectAll()
@@ -789,6 +813,7 @@ namespace DXEngine
             m_Ctx.loadModel = [this](const std::string& path) { return MakeBridge()->ResolveModel(path); };
             m_Ctx.whenLoaded = [this](const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted) { m_Assets.WhenLoaded(AssetNames::FromStoredPath(path, ProjectRoot()), std::move(then), std::move(wanted)); };
             m_Ctx.makeBridge = [this] { return MakeBridge(); };
+            m_Ctx.sceneText = [this] { return m_History.Text(); };
             // Two readers: a model that is ready on the disk does not wait behind one that is imported for the first time. All loaders share what
             // they have loaded (m_Loaded). The device is handed over now: the threads must not ask this editor for it.
             const auto reader = [device = m_Ctx.device, loaded = m_Loaded] { return MakeModelLoaderFunction([device] { return device; }, loaded); };
@@ -798,6 +823,7 @@ namespace DXEngine
         if (!m_HistoryStarted) { DX_CPU_SCOPE("Start history"); StartHistory(); }              // first frame, or the scene was replaced by New / Open
         { DX_CPU_SCOPE("Undo requests"); ApplyHistoryRequests(); }                             // before anything is drawn: undo replaces the scene's contents
         { DX_CPU_SCOPE("Prefab requests"); ApplyPrefabRequests(); }
+        { DX_CPU_SCOPE("Files found again"); ApplyAssetRequests(); }
         { DX_CPU_SCOPE("Models that arrived"); BringInModels(); }                              // also while the Content Browser is hidden
 
         // The order matters: the bars first (each one shrinks the area left), then the dock space inside what is left.

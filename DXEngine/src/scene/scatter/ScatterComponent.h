@@ -40,6 +40,7 @@ namespace DXEngine
         // An object of the scene, in place of 'model' and 'shape': it is drawn as it looks now (ScatterObjectModel), and nothing is when it is gone.
         Uuid object{};
         std::vector<std::shared_ptr<Material>> materials{};        // in place of the model's own, by its slots (null or not there: the model's)
+        bool unfit = false;              // never saved: 'model' was not loaded although its file is there: nothing in it can be scattered
     };
 
     struct ScatterItem

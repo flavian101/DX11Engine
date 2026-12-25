@@ -12,6 +12,7 @@
 //
 // All that is about the SCENE FILE (PrefabText.h has the format). Place works while a game runs, too, with the bridge its scenes are loaded with.
 // ============================================================================
+#include "assets/AssetReferences.h"
 #include "scene/Scene.h"
 #include "scene/prefab/PrefabText.h"
 #include <functional>
@@ -53,8 +54,14 @@ namespace DXEngine
         Outcome Update(Scene& scene, Entity copy, IAssetBridge& bridge);
         // The copy becomes what the file says: its changes and what was added are gone.
         Outcome Revert(Scene& scene, Entity copy, IAssetBridge& bridge);
+        // The scene, and the prefabs it has copies of, with other names of files in them (AssetReferences; the same names: what could not be loaded is
+        // tried again). Everything is made anew from its names. 'changed': the prefab files that were written.
+        Outcome RenameFiles(Scene& scene, const std::function<std::string(const AssetReferences::Reference&)>& map, IAssetBridge& bridge, std::vector<std::string>* changed = nullptr);
         // An ordinary object from now on; prefabs inside it stay copies of theirs.
-        bool Unpack(Scene& scene, Entity copy);
+        // Not while its file, or that of a prefab inside it, is missing: what the scene says about its parts would have no place any more.
+        bool Unpack(Scene& scene, Entity copy, std::string* why = nullptr);
+        // Whether an entity can go below another one (or none): not a prefab that is missing out of the copy that says what is changed in it.
+        bool CanMove(Scene& scene, Entity entity, Entity parent, std::string* why = nullptr);
 
         // ---- one difference between a copy and its file
         struct Change
@@ -82,6 +89,7 @@ namespace DXEngine
         // The entries of a scene file for a copy and everything below it.
         std::vector<Json::Value> EntriesOf(Scene& scene, Entity copy, ComponentSaveContext& ctx);
         // The entities a file's entry with "prefab" stands for; one, with its text kept, when the prefab cannot be read.
-        PrefabNodes Expanded(const Json::Value& entry, IAssetBridge& bridge, std::vector<std::string>& warnings);
+        // 'missing': what is kept although it could not be read is said there (null: with the warnings).
+        PrefabNodes Expanded(const Json::Value& entry, IAssetBridge& bridge, std::vector<std::string>& warnings, std::vector<std::string>* missing = nullptr);
     }
 }

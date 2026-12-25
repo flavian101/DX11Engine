@@ -1,6 +1,7 @@
 #pragma once
 #include "MaterialTypes.h"
 #include "MaterialProperties.h"
+#include <map>
 #include <string>
 #include <memory>
 #include "RHI/GraphicsDevice.h"
@@ -142,6 +143,20 @@ namespace DXEngine {
 		const std::shared_ptr<Material>& GetParent() const { return m_Parent; }
 		bool IsOverride() const { return m_Parent != nullptr; }
 
+		// ========== What should be here and is not ==========
+		// The file a slot should show and that could not be loaded. The slot shows something else meanwhile (nothing, or the overridden
+		// material's texture), and saving writes this name: a file that was moved is not forgotten. SetTexture ends it.
+		void SetMissingTexture(TextureSlot slot, const std::string& file);
+		const std::string& GetMissingTexture(TextureSlot slot) const;                       // "" = none
+		const std::map<TextureSlot, std::string>& GetMissingTextures() const { return m_MissingTextures; }
+
+		// Not a material of its own: it stands where one belongs whose model could not be loaded. The text is that one's entry in the scene
+		// file (SceneJson::MaterialListToJson), which is written again as it was. "" = an ordinary material. 'lacks': the model is there, but
+		// has no such material.
+		void SetStandsFor(const std::string& entry, bool lacks = false) { m_StandsFor = entry; m_ModelLacksIt = lacks; }
+		bool ModelLacksIt() const { return m_ModelLacksIt; }
+		const std::string& GetStandsFor() const { return m_StandsFor; }
+
 		// Takes over name, values, textures and render state of 'source'. NOT its shading model (fixed for the life of a
 		// material: it chooses the shader), its identity or its parent. The constant buffer is refreshed at the next draw.
 		void CopyValuesFrom(const Material& source);
@@ -159,6 +174,9 @@ namespace DXEngine {
 		RenderState m_State;             // see RenderState: the pipeline, the draw order and the shadow pass all read this
 
 		std::shared_ptr<Material> m_Parent;   // the shared material this one overrides (null = not an override), see GetParent()
+		std::map<TextureSlot, std::string> m_MissingTextures;
+		std::string m_StandsFor;
+		bool m_ModelLacksIt = false;
 		friend class MaterialFactory;
 	};
 

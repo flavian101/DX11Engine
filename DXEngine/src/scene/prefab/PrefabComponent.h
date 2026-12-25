@@ -17,5 +17,6 @@ namespace DXEngine
         Uuid part;                   // which part of the copy it is in ("its owner"); null: not part of one
         int up = 0;                  // the owner is the nearest root of a copy above it, 0; the one above that, 1 ...
         std::string missing;         // the file could not be read: what the scene said about this copy (its changes), to be saved again
+        std::string waiting;         // the file could be read, a prefab inside it not: the changes to parts of that one, to be saved again (JSON, as 'missing')
     };
 }

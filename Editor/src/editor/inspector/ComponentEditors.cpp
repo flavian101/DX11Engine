@@ -24,6 +24,7 @@ namespace DXEngine
     {
         ComponentEditors editors;
         editors.Add(MakeTransformEditor());
+        editors.Add(MakeUnloadedEditor());
         editors.Add(MakeMeshRendererEditor());
         editors.Add(MakeSkyboxEditor());
         editors.Add(MakeLightEditor());

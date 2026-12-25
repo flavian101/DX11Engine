@@ -25,7 +25,7 @@ namespace DXEngine
         return RestoreText(m_Text, scene, bridge);
     }
 
-    SceneSnapshot::RestoreResult SceneSnapshot::RestoreText(const std::string& text, Scene& scene, IAssetBridge& bridge)
+    SceneSnapshot::RestoreResult SceneSnapshot::RestoreText(const std::string& text, Scene& scene, IAssetBridge& bridge, const std::set<std::string>* rocksAsTheyAre)
     {
         RestoreResult result;
         if (text.empty()) { result.error = "there is no snapshot to restore"; return result; }
@@ -35,12 +35,13 @@ namespace DXEngine
         bridge.Reuse(scene);
         KeepBuiltWorld(scene);                              // and what its world systems made (rocks, plants): the same things take it back
 
-        SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge, { .snapshot = true, .label = "putting the scene back" });     // a linked rock is put back as it was
+        SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge, { .snapshot = true, .label = "putting the scene back", .rocksAsTheyAre = rocksAsTheyAre });     // a linked rock is put back as it was
         if (!loaded.ok) { result.error = std::move(loaded.error); return result; }       // the scene is untouched
 
         TransformSystem::Update(scene);                     // world matrices are not saved
         result.ok = true;
         result.warnings = std::move(loaded.warnings);
+        result.missing = std::move(loaded.missing);
         result.entities = loaded.entities;
         return result;
     }

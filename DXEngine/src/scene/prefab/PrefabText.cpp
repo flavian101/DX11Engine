@@ -194,35 +194,164 @@ namespace DXEngine::PrefabText
             if (!node.part.IsNull())   marks.Set("part", node.part.ToString());
             if (node.up > 0)           marks.Set("up", node.up);
             if (!node.missing.empty()) marks.Set("missing", node.missing);
+            if (!node.waiting.empty()) marks.Set("waiting", node.waiting);
             o.Set("instance", std::move(marks));
         }
         if (!node.children.empty()) o.Set("children", Ids(node.children));
         return o;
     }
 
+    namespace
+    {
+        const char* const kOwnPlace[] = { "transform/position", "transform/rotation" };      // what a copy has of its own, also when its file is not there
+
+        // One saying about a copy: "changes", "removed", "ids"; and "of", the id of the copy it was said about when that is another one (this
+        // one is its duplicate): the ids in it are that one's.
+        struct Said
+        {
+            const Value* text;
+            Uuid of;
+            IdMap ids;                                   // the other one's ids -> this one's
+            std::unordered_set<std::string> others;      // the parts' ids there
+        };
+
+        // What could not be used, to be said again as it was.
+        Value Left(const Said& s, Value changes, Value removed, bool someIds)
+        {
+            Value left = Value::MakeObject();
+            if (changes.Size() > 0) left.Set("changes", std::move(changes));
+            if (removed.Size() > 0) left.Set("removed", std::move(removed));
+            if (left.Size() == 0 && !(someIds && s.of.IsNull())) return left;
+            if ((*s.text)["ids"].Size() > 0) left.Set("ids", (*s.text)["ids"]);
+            if (!s.of.IsNull()) left.Set("of", s.of.ToString());
+            return left;
+        }
+
+        // A size of 1 says nothing about something whose file is not there: that has the size.
+        void StripUsualScale(Value& data)
+        {
+            Value* transform = data.Find("transform");
+            const Value* scale = transform ? transform->Find("scale") : nullptr;
+            if (!scale) return;
+            for (size_t i = 0; i < scale->Size(); ++i) if (scale->At(i).AsNumber() != 1.0) return;
+            transform->Erase("scale");
+        }
+
+        void StripOf(Value& said, Uuid own) { if (said["of"].AsString() == own.ToString()) said.Erase("of"); }
+    }
+
     PrefabNodes Expand(const Value& entry, Uuid id, Uuid parent, const PrefabContent& content, std::vector<std::string>& warnings)
     {
         const PrefabNodes& parts = content.nodes;
-        const Value& said = entry["prefab"];
         PrefabNodes out;
         if (parts.empty()) return out;
-
         const std::vector<int> owners = Owners(parts), parents = Parents(parts);
-        std::unordered_map<Uuid, const Value*> changes;
-        for (size_t i = 0; i < said["changes"].Size(); ++i) changes[ReadId(said["changes"].At(i)["part"])] = &said["changes"].At(i);
-        std::unordered_set<Uuid> removed;
-        for (size_t i = 0; i < said["removed"].Size(); ++i) removed.insert(ReadId(said["removed"].At(i)));
+        const auto known = IndexOf(parts);
+        // a prefab inside this one could not be read: what is said about parts that are not here may be about its
+        const bool lacking = std::any_of(parts.begin(), parts.end(), [](const PrefabNode& p) { return !p.missing.empty() || !p.waiting.empty(); });
+
+        // ---- what is said about this copy: now, and before a file went away (what is said now counts)
+        std::vector<Said> all;
+        const Value& waited = entry["prefab"]["waiting"];
+        all.push_back({ &entry["prefab"], ReadId(entry["prefab"]["of"]), {}, {} });
+        for (size_t i = 0; i < waited.Size(); ++i) all.push_back({ &waited.At(i), ReadId(waited.At(i)["of"]), {}, {} });
+        for (Said& s : all) if (s.of == id) s.of = Uuid();
 
         // ---- the ids here (an owner comes before what it owns)
-        std::vector<Uuid> ids(parts.size());
-        IdMap translate;
-        for (size_t i = 0; i < parts.size(); ++i)
+        const auto idsOf = [&](Uuid root, const auto& kept)
         {
-            const int owner = owners[i];
-            if (i == 0) ids[i] = id;
-            else if (const Uuid kept = ReadId(said["ids"][parts[i].id.ToString()]); !kept.IsNull()) ids[i] = kept;
-            else ids[i] = Uuid::Combine(ids[owner < 0 ? 0 : static_cast<size_t>(owner)], owner < 0 ? parts[i].id : parts[i].part);
-            translate[parts[i].id.ToString()] = ids[i].ToString();
+            std::vector<Uuid> ids(parts.size());
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                const int owner = owners[i];
+                if (i == 0) ids[i] = root;
+                else if (const Uuid own = kept(parts[i].id.ToString()); !own.IsNull()) ids[i] = own;
+                else ids[i] = Uuid::Combine(ids[owner < 0 ? 0 : static_cast<size_t>(owner)], owner < 0 ? parts[i].id : parts[i].part);
+            }
+            return ids;
+        };
+        const std::vector<Uuid> ids = idsOf(id, [&](const std::string& part)
+        {
+            for (const Said& s : all) if (s.of.IsNull()) if (const Uuid own = ReadId((*s.text)["ids"][part]); !own.IsNull()) return own;
+            return Uuid();
+        });
+        IdMap translate;
+        std::unordered_set<Uuid> here(ids.begin(), ids.end());
+        for (size_t i = 0; i < parts.size(); ++i) translate[parts[i].id.ToString()] = ids[i].ToString();
+        for (Said& s : all)
+        {
+            if (s.of.IsNull()) continue;
+            const std::vector<Uuid> theirs = idsOf(s.of, [&](const std::string& part) { return ReadId((*s.text)["ids"][part]); });
+            for (size_t i = 0; i < parts.size(); ++i) { s.ids[theirs[i].ToString()] = ids[i].ToString(); s.others.insert(theirs[i].ToString()); }
+        }
+
+        // ---- each change to its part; what has none, or cannot be done now, is left
+        std::unordered_map<Uuid, Value> changes;
+        std::unordered_set<Uuid> removed, putOff;            // putOff: parts that were moved below something that is not here
+        Value left = Value::MakeArray();
+        for (const Said& s : all)
+        {
+            Value later = Value::MakeArray(), goneLater = Value::MakeArray();
+            const Value& list = (*s.text)["changes"];
+            for (size_t i = 0; i < list.Size(); ++i)
+            {
+                const Uuid part = ReadId(list.At(i)["part"]);
+                const auto at = known.find(part);
+                if (at == known.end()) { if (lacking) later.Push(list.At(i)); continue; }
+                Value change = list.At(i), rest = Value::MakeObject();
+                rest.Set("part", part.ToString());
+                if (!parts[static_cast<size_t>(at->second)].missing.empty() && at->second > 0)
+                {
+                    // only the place of it is here, not what it is
+                    Value now = Value::MakeObject(), set = Value::MakeObject();
+                    for (const std::string& path : change["set"].Keys())
+                        (std::find(std::begin(kOwnPlace), std::end(kOwnPlace), path) != std::end(kOwnPlace) ? now : set).Set(path, change["set"][path]);
+                    change.Erase("set");
+                    if (now.Size() > 0) change.Set("set", std::move(now));
+                    if (set.Size() > 0) rest.Set("set", std::move(set));
+                    if (change.Has("unset")) { rest.Set("unset", change["unset"]); change.Erase("unset"); }
+                }
+                if (const Uuid moved = ReadId(change["parent"]); !moved.IsNull())
+                {
+                    const bool isHere = s.of.IsNull() ? here.count(moved) > 0 : s.others.count(moved.ToString()) > 0;
+                    if (!isHere && (lacking || !s.of.IsNull()))                  // below a part that is not there, or something of the other copy's
+                    {
+                        if (lacking) rest.Set("parent", change["parent"]);
+                        change.Erase("parent");
+                        putOff.insert(part);
+                    }
+                }
+                if (lacking)                                                 // an order that names what is not there is wanted once it is
+                    for (size_t k = 0; k < change["children"].Size() && !rest.Has("children"); ++k)
+                        if (const Uuid child = ReadId(change["children"].At(k)); s.of.IsNull() ? !here.count(child) : !s.others.count(child.ToString()))
+                            rest.Set("children", change["children"]);
+                if (rest.Size() > 1) later.Push(std::move(rest));
+                if (!s.of.IsNull()) Translate(change, s.ids);
+                const auto [mine, first] = changes.emplace(part, change);
+                if (first) continue;
+                for (const std::string& key : change.Keys())
+                {
+                    if (key == "set")
+                    {
+                        if (!mine->second.Has("set")) mine->second.Set("set", Value::MakeObject());
+                        Value& set = *mine->second.Find("set");
+                        for (const std::string& path : change["set"].Keys()) if (!set.Has(path)) set.Set(path, change["set"][path]);
+                    }
+                    else if (key == "unset" && mine->second.Has("unset"))
+                        for (size_t k = 0; k < change["unset"].Size(); ++k) mine->second.Find("unset")->Push(change["unset"].At(k));
+                    else if (!mine->second.Has(key)) mine->second.Set(key, change[key]);
+                }
+            }
+            const Value& gone = (*s.text)["removed"];
+            for (size_t i = 0; i < gone.Size(); ++i)
+                if (const Uuid part = ReadId(gone.At(i)); known.count(part)) removed.insert(part);
+                else if (lacking) goneLater.Push(gone.At(i));
+            bool someIds = false;
+            for (const std::string& part : (*s.text)["ids"].Keys()) if (Uuid p; Uuid::Parse(part, p) && !known.count(p)) someIds = lacking;
+            Value rest = Left(s, std::move(later), std::move(goneLater), someIds);
+            if (rest.Size() == 0) continue;
+            if (!rest.Has("of")) rest.Set("of", id.ToString());                 // (a duplicate has another id: then it says whose this is)
+            left.Push(std::move(rest));
         }
 
         std::vector<int> place(parts.size(), -1);            // where each part is in 'out'
@@ -231,9 +360,12 @@ namespace DXEngine::PrefabText
         {
             const auto found = changes.find(parts[i].id);
             static const Value kNothing;
-            const Value& change = found == changes.end() ? kNothing : *found->second;
-            const Uuid moved = ReadId(change["parent"]);
+            const Value& change = found == changes.end() ? kNothing : found->second;
+            Uuid moved = ReadId(change["parent"]);
             const int above = parents[i];
+            // where it was moved to is not there, and where it is in the file was deleted: below the copy it is part of, it is not deleted with that
+            const size_t owner = owners[i] < 0 ? 0 : static_cast<size_t>(owners[i]);
+            if (moved.IsNull() && putOff.count(parts[i].id) && (above < 0 || place[static_cast<size_t>(above)] < 0) && place[owner] >= 0) moved = ids[owner];
             if (i > 0 && (removed.count(parts[i].id) || (moved.IsNull() && (above < 0 || place[static_cast<size_t>(above)] < 0)))) continue;
 
             PrefabNode node;
@@ -253,12 +385,19 @@ namespace DXEngine::PrefabText
             {
                 node.file = parts[i].file;
                 node.missing = parts[i].missing;
+                node.waiting = parts[i].waiting;
                 node.part = owners[i] < 0 ? parts[i].id : parts[i].part;
             }
             for (const std::string& path : change["set"].Keys())
                 if (!Set(node.data, path, change["set"][path]))
                     warnings.push_back("'" + node.name + "' in a copy of '" + content.file + "': " + path + " is no longer in the prefab, its change was left out");
             for (size_t k = 0; k < change["unset"].Size(); ++k) Unset(node.data, change["unset"].At(k).AsString());      // gone from the prefab too: fine
+            if (i == 0)                                      // what it was given while its file was away (Compact writes nothing else there)
+            {
+                for (const std::string& key : entry.Keys())
+                    if (key != "id" && key != "name" && key != "parent" && key != "prefab" && key != "children" && key != "transform") node.data.Set(key, entry[key]);
+                if (entry["transform"].Has("scale")) Set(node.data, "transform/scale", entry["transform"]["scale"]);
+            }
             for (size_t k = 0; k < change["children"].Size(); ++k)
                 if (const Uuid child = ReadId(change["children"].At(k)); !child.IsNull()) node.children.push_back(child);
 
@@ -273,6 +412,7 @@ namespace DXEngine::PrefabText
             if (ownerOut[i] < 0) { out[i].part = Uuid(); continue; }          // (it was moved out of a prefab inside this one that is not there any more)
             out[i].up = RootsBetween(out, parentsOut, static_cast<int>(i), ownerOut[i]);
         }
+        if (left.Size() > 0) out[0].waiting = left.Dump(0);
         return out;
     }
 
@@ -306,8 +446,11 @@ namespace DXEngine::PrefabText
                 if (!self.missing.empty())
                 {
                     // the file is not there: what the scene said about this copy is said again
-                    const Json::ParseResult said = Json::Parse(self.missing);
-                    w.entry.Set("prefab", said.value);
+                    Value said = Json::Parse(self.missing).value;
+                    StripOf(said, self.id);
+                    if (Value* waiting = said.Find("waiting")) for (size_t i = 0; i < waiting->Size(); ++i) StripOf(*waiting->Element(i), self.id);
+                    w.entry.Set("prefab", std::move(said));
+                    StripUsualScale(w.entry);
                 }
                 else if (!self.file.empty()) w.entry = ToValue(self);         // not known: in full, with its marks
                 sequence[root] = next++;
@@ -337,6 +480,17 @@ namespace DXEngine::PrefabText
                 idInFile[i] = inFile;
             }
 
+            // ---- a prefab inside this one that could not be read when the scene was: its place is here, but not its parts, which are not
+            // deleted for that (also when the file is there by now). What was said about them waits.
+            std::vector<bool> empty(parts.size(), false), asleep(parts.size(), false);
+            bool anyEmpty = false;
+            for (size_t p = 1; p < parts.size(); ++p)
+            {
+                if (nodeOf[p] >= 0) { empty[p] = !nodes[static_cast<size_t>(nodeOf[p])].missing.empty(); anyEmpty = anyEmpty || empty[p]; continue; }
+                for (const int above : { partOwners[p], partParents[p] })
+                    if (above >= 0 && (empty[static_cast<size_t>(above)] || asleep[static_cast<size_t>(above)])) asleep[p] = true;
+            }
+
             // ---- the ids
             std::vector<Uuid> ids(parts.size());
             IdMap translate;
@@ -347,9 +501,18 @@ namespace DXEngine::PrefabText
                 const Uuid usual = p == 0 ? self.id : Uuid::Combine(ids[owner < 0 ? 0 : static_cast<size_t>(owner)], owner < 0 ? parts[p].id : parts[p].part);
                 ids[p] = nodeOf[p] >= 0 ? nodes[static_cast<size_t>(nodeOf[p])].id : usual;
                 if (ids[p] != usual) kept.Set(parts[p].id.ToString(), ids[p].ToString());
-                if (nodeOf[p] < 0) removed.Push(parts[p].id.ToString());
+                if (nodeOf[p] < 0 && !asleep[p]) removed.Push(parts[p].id.ToString());
                 translate[parts[p].id.ToString()] = ids[p].ToString();
             }
+
+            Value waiting = self.waiting.empty() ? Value::MakeArray() : Json::Parse(self.waiting).value;
+            const auto waitsForParent = [&](Uuid part)
+            {
+                for (size_t i = 0; i < waiting.Size(); ++i)
+                    for (size_t k = 0; k < waiting.At(i)["changes"].Size(); ++k)
+                        if (const Value& change = waiting.At(i)["changes"].At(k); change.Has("parent") && ReadId(change["part"]) == part) return true;
+                return false;
+            };
 
             // ---- what is different
             for (size_t p = 0; p < parts.size(); ++p)
@@ -364,6 +527,15 @@ namespace DXEngine::PrefabText
                 Value expected = parts[p].data, actual = nodes[n].data;
                 Translate(expected, translate);
                 TranslateLink(expected, self.id);
+                if (anyEmpty) Translate(actual, translate);                    // (it can name a part that was not there to be translated)
+                if (empty[p])                                                  // it was made with a place and nothing else: what it has now was given to it
+                {
+                    Value was = Value::MakeObject();
+                    for (const char* own : { "position", "rotation" })
+                        if (expected["transform"].Has(own)) was.Set(own, expected["transform"][own]);
+                    if (parts[p].missing.empty()) { expected = Value::MakeObject(); expected.Set("transform", std::move(was)); }
+                    if (!expected["transform"].Has("scale")) StripUsualScale(actual);
+                }
                 Value change = Value::MakeObject();
                 if (p == 0)
                 {
@@ -373,7 +545,8 @@ namespace DXEngine::PrefabText
                 else
                 {
                     if (nodes[n].name != parts[p].name) change.Set("name", nodes[n].name);
-                    if (partParents[p] < 0 || nodes[n].parent != ids[static_cast<size_t>(partParents[p])]) change.Set("parent", nodes[n].parent.ToString());
+                    if ((partParents[p] < 0 || nodes[n].parent != ids[static_cast<size_t>(partParents[p])]) && !(nodes[n].parent == ids[partOwners[p] < 0 ? 0 : static_cast<size_t>(partOwners[p])] && waitsForParent(parts[p].id)))
+                        change.Set("parent", nodes[n].parent.ToString());
                 }
                 Value set = Value::MakeObject();
                 std::vector<std::string> unset;
@@ -400,6 +573,8 @@ namespace DXEngine::PrefabText
             prefab.Set("file", self.file);
             if (kept.Size() > 0)    prefab.Set("ids", std::move(kept));
             if (removed.Size() > 0) prefab.Set("removed", std::move(removed));
+            for (size_t i = 0; i < waiting.Size(); ++i) StripOf(*waiting.Element(i), self.id);
+            if (waiting.Size() > 0) prefab.Set("waiting", std::move(waiting));
             w.entry.Set("prefab", std::move(prefab));
             all.push_back(std::move(w));
         }
@@ -485,6 +660,7 @@ namespace DXEngine::PrefabText
         }
         nodes[0].file.clear();
         nodes[0].missing.clear();
+        nodes[0].waiting.clear();
         if (before && !before->nodes.empty())
         {
             nodes[0].name = before->nodes[0].name;

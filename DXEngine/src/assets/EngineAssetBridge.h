@@ -3,6 +3,7 @@
 #include "assets/model/ModelImporter.h"
 #include "assets/model/ModelLibrary.h"
 #include "scene/SceneSerializer.h"
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -57,6 +58,7 @@ namespace DXEngine
         std::shared_ptr<Material> ResolveMaterial(const std::string& name) override;
         std::shared_ptr<RHI::ITexture> ResolveTexture(const std::string& name, TextureSlot slot) override;
         std::shared_ptr<ModelAsset> ResolveModel(const std::string& name) override;
+        void ReadAgain(const std::string& model) override;
         void Expect(const std::vector<std::string>& models) override;                    // read side by side, when the importer has a background
         TerrainBuild BuildTerrain(const TerrainSettings& settings) override;
         bool ReadProjectFile(const std::string& name, std::string& bytes) override;     // under the root, as a texture is found
@@ -82,6 +84,7 @@ namespace DXEngine
         ModelImporter&     m_Importer;
         Assets::ImportLog& m_Log;
         std::string        m_Root;
+        std::unordered_map<std::string, std::filesystem::file_time_type> m_Unreadable;   // models that could not be, and how old the file was then
         std::unordered_map<std::string, std::shared_ptr<RHI::ITexture>> m_Textures;   // by name + colour space
         std::vector<TerrainPrevious> m_PreviousTerrains;   // of the scene given to Reuse: unchanged chunks and paint images are taken over
     };

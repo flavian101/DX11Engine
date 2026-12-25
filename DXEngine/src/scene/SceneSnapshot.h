@@ -41,7 +41,8 @@ namespace DXEngine
         {
             bool ok = false;
             std::string error;                      // why the scene was left as it was (empty when ok)
-            std::vector<std::string> warnings;      // what was dropped or repaired while loading (a texture file that is gone)
+            std::vector<std::string> warnings;      // what was dropped or repaired while loading
+            std::vector<std::string> missing;       // what could not be loaded and is kept (SceneSerializer::LoadResult): the same with every step
             size_t entities = 0;
         };
 
@@ -54,7 +55,8 @@ namespace DXEngine
         RestoreResult Restore(Scene& scene, IAssetBridge& bridge);
 
         // The same as Restore for text that is kept elsewhere (an undo history holds many snapshots and never copies them).
-        static RestoreResult RestoreText(const std::string& text, Scene& scene, IAssetBridge& bridge);
+        // 'rocksAsTheyAre': SceneSerializer::LoadOptions.
+        static RestoreResult RestoreText(const std::string& text, Scene& scene, IAssetBridge& bridge, const std::set<std::string>* rocksAsTheyAre = nullptr);
 
         bool IsEmpty() const { return m_Text.empty(); }
         const std::string& Text() const { return m_Text; }

@@ -127,7 +127,7 @@ namespace DXEngine::BrowserUi
             list->AddRect(min, max, Tint(c.accent, 0.95f), rounding, 0, 1.5f * scale);
         }
         else
-            list->AddRectFilled(min, max, IM_COL32(255, 255, 255, result.hovered ? 22 : 8), rounding);
+            list->AddRectFilled(min, max, item.missing ? Tint(c.danger, result.hovered ? 0.24f : 0.14f) : IM_COL32(255, 255, 255, result.hovered ? 22 : 8), rounding);
 
         // the picture (or the kind's icon on a dark plate)
         const ImVec2 imgMin(min.x + pad, min.y + pad);
@@ -159,7 +159,9 @@ namespace DXEngine::BrowserUi
             list->AddCircleFilled(at, badge, IM_COL32(12, 13, 16, 170));
             EditorIcons::Draw(list, KindIcon(item.kind), at, badge * 1.25f, Tint(KindColor(item.kind)));
         }
-        if (item.badgeCheck)
+        if (item.missing)
+            DrawBadge(list, ImVec2(imgMax.x - badge - 3.0f * scale, imgMin.y + badge + 3.0f * scale), badge, c.danger, Icon::Close, IM_COL32(40, 8, 8, 255));
+        else if (item.badgeCheck)
             DrawBadge(list, ImVec2(imgMax.x - badge - 3.0f * scale, imgMin.y + badge + 3.0f * scale), badge, c.success, Icon::Check, IM_COL32(12, 24, 16, 255));
         else if (item.failed)
             DrawBadge(list, ImVec2(imgMax.x - badge - 3.0f * scale, imgMin.y + badge + 3.0f * scale), badge, c.warning, Icon::Warning, IM_COL32(40, 28, 6, 255));
@@ -169,7 +171,7 @@ namespace DXEngine::BrowserUi
         const float textY = imgMax.y + 5.0f * scale;
         list->AddText(ImVec2(min.x + pad, textY), Tint(c.text, item.dimmed ? 0.5f : 1.0f), FitText(item.title, textW).c_str());
         if (!item.caption.empty())
-            list->AddText(ImVec2(min.x + pad, textY + lineH), Tint(c.textDim), FitText(item.caption, textW).c_str());
+            list->AddText(ImVec2(min.x + pad, textY + lineH), Tint(item.missing ? c.danger : c.textDim), FitText(item.caption, textW).c_str());
 
         return result;
     }
@@ -196,6 +198,7 @@ namespace DXEngine::BrowserUi
         result.doubleClicked = result.hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
 
         if (item.selected) list->AddRectFilled(min, max, Tint(c.accentSoft, 0.55f), 4.0f * scale);
+        else if (item.missing) list->AddRectFilled(min, max, Tint(c.danger, result.hovered ? 0.24f : 0.14f), 4.0f * scale);
         else if (result.hovered) list->AddRectFilled(min, max, IM_COL32(255, 255, 255, 18), 4.0f * scale);
 
         const float thumb = height - 6.0f * scale;
@@ -212,7 +215,7 @@ namespace DXEngine::BrowserUi
         const float sizeRight = max.x - 12.0f * scale;
         list->AddText(ImVec2(nameX, textY), Tint(c.text, item.dimmed ? 0.5f : 1.0f), FitText(item.title, typeX - nameX - 8.0f * scale).c_str());
         if (!item.caption.empty())
-            list->AddText(ImVec2(typeX, textY), Tint(c.textDim), FitText(item.caption, sizeRight - typeX - 70.0f * scale).c_str());
+            list->AddText(ImVec2(typeX, textY), Tint(item.missing ? c.danger : c.textDim), FitText(item.caption, sizeRight - typeX - 70.0f * scale).c_str());
         if (!item.detail.empty())
         {
             const float w = ImGui::CalcTextSize(item.detail.c_str()).x;

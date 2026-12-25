@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -101,6 +102,11 @@ namespace DXEngine
                     const size_t i = static_cast<size_t>(info.slot);
                     const RHI::ITexture* a = i < mine.size() ? mine[i].get() : nullptr;
                     const RHI::ITexture* b = i < theirs.size() ? theirs[i].get() : nullptr;
+                    if (const std::string& missing = m.GetMissingTexture(info.slot); !missing.empty())
+                    {
+                        if (missing != base.GetMissingTexture(info.slot)) textures.Set(info.name, missing);
+                        continue;
+                    }
                     if (a == b) continue;
                     if (!a) { textures.Set(info.name, Value()); continue; }          // taken away: null
                     const std::string name = ctx.bridge.NameTexture(*a, info.slot);
@@ -115,6 +121,7 @@ namespace DXEngine
 
             Value MaterialToJson(const Material& m, SaveContext& ctx, const std::string& owner)
             {
+                if (!m.GetStandsFor().empty()) return Json::Parse(m.GetStandsFor()).value["material"];      // its model is not there: as it was
                 if (m.IsOverride())
                 {
                     const std::string parentName = ctx.bridge.NameMaterial(*m.GetParent());
@@ -160,6 +167,7 @@ namespace DXEngine
                     if (!info.saved) continue;                // made by the engine (a terrain's paint weights), not a file of the project
                     if (fromLayers && info.slot >= TerrainAlbedoSlot(0) && info.slot <= TerrainNormalSlot(kTerrainLayers - 1)) continue;
                     const size_t i = static_cast<size_t>(info.slot);
+                    if (const std::string& missing = m.GetMissingTexture(info.slot); !missing.empty()) { textures.Set(info.name, missing); continue; }
                     if (i >= bound.size() || !bound[i]) continue;
                     const std::string name = ctx.bridge.NameTexture(*bound[i], info.slot);
                     if (name.empty())
@@ -177,9 +185,15 @@ namespace DXEngine
             void WriteComponents(Scene& scene, Entity e, SaveContext& ctx, Value& o)
             {
                 const ComponentRegistry& types = ComponentRegistry::Get();
+                const UnloadedComponent* unloaded = e.TryGet<UnloadedComponent>();
                 for (const ComponentType& type : types.All())
-                    if (type.save && type.has(scene, e.Id()))
-                        type.save(ctx, e, o);
+                    if (!type.save) continue;
+                    else if (type.has(scene, e.Id())) type.save(ctx, e, o);
+                    else if (const UnloadedComponent::Part* part = unloaded ? unloaded->Find(type.key) : nullptr)
+                        o.Set(type.key, Json::Parse(part->text).value);          // (it could not be made: what the file said stays)
+                if (unloaded)                                                    // what is no component's: the parent it waits for, older foliage
+                    for (const UnloadedComponent::Part& part : unloaded->parts)
+                        if (!types.FindByKey(part.key) && IsStillMeant(e, part)) o.Set(part.key, Json::Parse(part.text).value);
                 for (const std::string& unknown : types.Unregistered(scene, e.Id()))
                     ctx.warnings.push_back(ctx.who + " has a component of type " + unknown + " that is not registered (ComponentRegistry): it was not saved");
             }
@@ -242,8 +256,8 @@ namespace DXEngine
 
             // A material of the file's table is either written in full or an OVERRIDE of a model's material: { "ref": ..., + only what
             // differs } (see OverrideToJson). An override starts as a copy of the material it names, so a key that is not in the
-            // file keeps following that material; only the keys that are there are applied. nullptr = its parent could not be
-            // loaded (the entity then falls back to the mesh's own material, which is what it did before it had an override).
+            // file keeps following that material; only the keys that are there are applied. When its parent could not be loaded it is a
+            // stand-in (Material::GetStandsFor), which looks like the mesh's own material and is written again as it was.
             std::shared_ptr<Material> MaterialFromJson(const Value& j, LoadContext& ctx, size_t index)
             {
                 std::shared_ptr<Material> parent;
@@ -253,8 +267,10 @@ namespace DXEngine
                     parent = ctx.ResolveMaterial(ref);
                     if (!parent)
                     {
-                        ctx.warnings.push_back("material #" + std::to_string(index) + ": the material '" + ref + "' it changes could not be loaded, the mesh's own is used");
-                        return nullptr;
+                        ctx.Missing("material #" + std::to_string(index) + ": the material '" + ref + "' it changes could not be loaded, the mesh's own is used");
+                        Value entry = Value::MakeObject();
+                        entry.Set("material", j);
+                        return MakeStandIn(entry, ctx.ModelIsThere(ref));
                     }
                 }
 
@@ -351,7 +367,11 @@ namespace DXEngine
                     if (slot == TextureSlot::Count) { ctx.warnings.push_back("material " + owner + ": unknown texture slot '" + key + "'"); continue; }
                     if (textures[key].IsNull()) { m->SetTexture(slot, nullptr); continue; }          // an override that took the texture away
                     auto texture = ctx.bridge.ResolveTexture(textures[key].AsString(), slot);
-                    if (!texture) ctx.warnings.push_back("material " + owner + ": the " + key + " texture '" + textures[key].AsString() + "' could not be loaded");
+                    if (!texture)
+                    {
+                        ctx.Missing("material " + owner + ": the " + key + " texture '" + textures[key].AsString() + "' could not be loaded");
+                        m->SetMissingTexture(slot, textures[key].AsString());
+                    }
                     else m->SetTexture(slot, texture);
                 }
                 return m;
@@ -373,7 +393,12 @@ namespace DXEngine
                     else
                     {
                         const Entity parent = scene.FindByUuid(pid);
-                        if (!parent.IsValid()) ctx.warnings.push_back(who + ": its parent " + pid.ToString() + " is not in the file, it is a root");
+                        if (!parent.IsValid() && ctx.incomplete)
+                        {
+                            ctx.Missing(who + ": what it is below is part of a prefab that could not be read: until it is, it is a root");
+                            KeepUnloaded(ctx, e, "parent", j["parent"]);
+                        }
+                        else if (!parent.IsValid()) ctx.warnings.push_back(who + ": its parent " + pid.ToString() + " is not in the file, it is a root");
                         else if (!scene.SetParent(e, parent)) ctx.warnings.push_back(who + ": its parent would make a cycle, it is a root");
                     }
                 }
@@ -383,6 +408,7 @@ namespace DXEngine
                     if (type.load) type.load(ctx, e, j);
                 for (const ComponentType& type : types.All())
                     if (type.afterLoad) type.afterLoad(ctx, e, j);
+                if (j["riverBeds"].IsArray()) KeepUnloaded(ctx, e, "riverBeds", j["riverBeds"]);
             }
         }
 
@@ -724,6 +750,8 @@ namespace DXEngine
         std::vector<Entity> AddEntities(Scene& into, const std::vector<const Value*>& entries, ComponentLoadContext& ctx, const std::string& progress)
         {
             std::vector<Entity> created(entries.size());
+            for (const Value* entry : entries)
+                if (const Value& marks = (*entry)["instance"]; marks.IsObject() && !marks["missing"].AsString().empty()) ctx.incomplete = true;
 
             // pass 1: every entity exists, so a parent listed after its child can still be found
             for (size_t i = 0; i < entries.size(); ++i)
@@ -794,7 +822,9 @@ namespace DXEngine
             if (options.snapshot)
             {
                 Value texts = Value::MakeObject();
-                for (const std::string& file : prefabs)
+                std::set<std::string> all = prefabs;
+                for (const std::string& file : prefabs) { const std::set<std::string> inside = bridge.Prefabs().Inside(file); all.insert(inside.begin(), inside.end()); }
+                for (const std::string& file : all)
                     if (const std::string version = bridge.Prefabs().Version(file); !version.empty()) texts.Set(file, version);
                 if (texts.Size() > 0) doc.Set("prefabs", std::move(texts));
             }
@@ -834,13 +864,19 @@ namespace DXEngine
             if (!root["entities"].IsArray()) { result.error = "the scene file has no 'entities' list"; return result; }
 
             LoadContext ctx(bridge, result.warnings);
+            ctx.missing = &result.missing;
             ctx.snapshot = options.snapshot;
+            ctx.rocksAsTheyAre = options.rocksAsTheyAre;
+            ctx.materialTable = &root["materials"];
 
             // A file being opened: the prefabs are read again (they may have changed since). A snapshot: they are as they were then.
             if (!options.snapshot) bridge.Prefabs().Forget();
             else
-                for (const std::string& file : root["prefabs"].Keys())
-                    if (std::string why; !bridge.Prefabs().GoBack(file, root["prefabs"][file].AsString(), bridge, &why)) ctx.Warn(why);
+            {
+                std::map<std::string, std::string> versions;
+                for (const std::string& file : root["prefabs"].Keys()) versions[file] = root["prefabs"][file].AsString();
+                bridge.Prefabs().GoBack(versions, bridge, result.warnings);
+            }
 
             std::vector<std::string> models;
             if (!options.snapshot)
@@ -860,7 +896,7 @@ namespace DXEngine
             {
                 const Value& j = entities.At(i);
                 if (!j["prefab"].IsObject()) { entries.push_back(&j); continue; }
-                for (const PrefabNode& node : Prefabs::Expanded(j, bridge, result.warnings))
+                for (const PrefabNode& node : Prefabs::Expanded(j, bridge, result.warnings, &result.missing))
                 {
                     expanded.push_back(PrefabText::ToValue(node));
                     entries.push_back(&expanded.back());
@@ -874,13 +910,18 @@ namespace DXEngine
             }
             const std::vector<Entity> created = AddEntities(fresh, entries, ctx, options.label);
 
-            if (version < 2)
+            // The foliage an older scene's terrains had. It stays as it was while the ground or a file it names is not there (in a newer scene, too).
+            std::vector<std::pair<Entity, const Value*>> terrains;
+            for (size_t i = 0; i < created.size(); ++i)
             {
-                std::vector<std::pair<Entity, const Value*>> terrains;
-                for (size_t i = 0; i < created.size(); ++i)
-                    if (created[i].IsValid() && created[i].Has<TerrainComponent>()) terrains.push_back({ created[i], entries[i] });
-                ScatterFromFoliage::Convert(ctx, fresh, root["materials"], terrains);
+                const Value& j = *entries[i];
+                if (!created[i].IsValid() || !j["terrain"].IsObject()) continue;
+                if (version >= 2 && !j["foliage"].IsObject() && !j["terrain"]["foliage"].IsArray()) continue;
+                ctx.who = Describe(fresh.Registry().get<NameComponent>(created[i].Id()).name, fresh.GetUuid(created[i]).ToString());
+                if (created[i].Has<TerrainComponent>() && ScatterFromFoliage::FilesAreThere(ctx, j)) terrains.push_back({ created[i], &j });
+                else if (j["foliage"].IsObject()) KeepUnloaded(ctx, created[i], "foliage", j["foliage"]);
             }
+            if (!terrains.empty()) ScatterFromFoliage::Convert(ctx, fresh, root["materials"], terrains);
 
             // a file without an environment has the default one: loading a scene replaces the whole picture, not just the entities
             fresh.SetEnvironment(root.Has("environment") ? EnvironmentFromJson(root["environment"], result.warnings) : SceneEnvironment());

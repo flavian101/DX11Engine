@@ -63,10 +63,11 @@ namespace DXEngine::ScatterFromFoliage
                 {
                     const Value& entry = types.At(i)["materials"].At(m);        // (each terrain has overrides of its own that say the same)
                     if (!entry.Has("material")) continue;
-                    const int index = entry["material"].AsInt(-1);
+                    const bool byValue = entry["material"].IsObject();          // (KeepUnloaded: it waited for a file)
+                    const int index = byValue ? -1 : entry["material"].AsInt(-1);
                     const std::string named = entry.Dump(0);
                     for (size_t at = text.find(named); at != std::string::npos; at = text.find(named, at)) text.erase(at, named.size());
-                    text += "\n" + (index >= 0 && static_cast<size_t>(index) < materials.Size() ? materials.At(static_cast<size_t>(index)).Dump(0) : named);
+                    text += "\n" + (index >= 0 && static_cast<size_t>(index) < materials.Size() ? materials.At(static_cast<size_t>(index)).Dump(0) : byValue ? entry["material"].Dump(0) : named);
                 }
             return text;
         }
@@ -111,6 +112,20 @@ namespace DXEngine::ScatterFromFoliage
         if (r.layer >= 0) item.rules.push_back(ScatterRule::Make("layer", { { "layer", static_cast<float>(r.layer) }, { "least", 0.5f } }));
         if (!r.underWater) item.rules.push_back(ScatterRule::Make("water"));
         return item;
+    }
+
+    bool FilesAreThere(ComponentLoadContext& ctx, const Value& terrain)
+    {
+        const Value& types = terrain["foliage"]["types"];
+        bool all = true;
+        for (size_t i = 0; i < types.Size(); ++i)
+        {
+            const std::string asset = types.At(i)["asset"].AsString();
+            if (std::string text; asset.empty() || ctx.bridge.ReadProjectFile(asset, text)) continue;
+            ctx.Missing(ctx.who + ": the foliage asset '" + asset + "' is not there: the plants on this terrain are kept, and not shown until it is");
+            all = false;
+        }
+        return all;
     }
 
     size_t Convert(ComponentLoadContext& ctx, Scene& scene, const Value& materials, const std::vector<std::pair<Entity, const Value*>>& terrains)

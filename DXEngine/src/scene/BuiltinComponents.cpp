@@ -15,6 +15,7 @@
 #include "Scene.h"
 #include "LinkedCopies.h"
 #include "assets/model/ModelAsset.h"
+#include "resources/mesh/Mesh.h"
 #include "renderer/Core/ColorTemperature.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
@@ -106,14 +107,7 @@ namespace DXEngine
                 Value bed = Value::MakeObject();
                 bed.Set("course", Hex(r.bed->course));
                 Value terrains = Value::MakeArray();
-                for (const RiverBed::Dug& d : r.bed->terrains)
-                {
-                    Value t = Value::MakeObject();
-                    t.Set("terrain", Hex(d.terrain));
-                    t.Set("samples", ToBase64(d.samples.data(), d.samples.size() * sizeof(uint32_t)));
-                    t.Set("change", ToBase64(d.change.data(), d.change.size() * sizeof(float)));
-                    terrains.Push(std::move(t));
-                }
+                for (const RiverBed::Dug& d : r.bed->terrains) terrains.Push(DugToJson(d));
                 bed.Set("terrains", std::move(terrains));
                 o.Set("bed", std::move(bed));
             }
@@ -140,15 +134,7 @@ namespace DXEngine
                 bed->course = std::strtoull(b["course"].AsString().c_str(), nullptr, 16);
                 const Value& terrains = b["terrains"];
                 for (size_t i = 0; i < terrains.Size(); ++i)
-                {
-                    const Value& t = terrains.At(i);
-                    RiverBed::Dug d;
-                    d.terrain = std::strtoull(t["terrain"].AsString().c_str(), nullptr, 16);
-                    d.samples = FromBase64<uint32_t>(t["samples"].AsString());
-                    d.change = FromBase64<float>(t["change"].AsString());
-                    if (d.samples.size() == d.change.size() && std::all_of(d.change.begin(), d.change.end(), [](float c) { return std::isfinite(c); }))
-                        bed->terrains.push_back(std::move(d));
-                }
+                    if (RiverBed::Dug d; DugFromJson(terrains.At(i), d)) bed->terrains.push_back(std::move(d));
                 r.bed = std::move(bed);
             }
             return r;
@@ -194,14 +180,18 @@ namespace DXEngine
                 o.Set("name", l.name).Set("color", Floats(&l.color.x, 3)).Set("tile", l.tile);
                 const auto image = [&](const char* key, const std::shared_ptr<RHI::ITexture>& texture, TextureSlot slot)
                 {
-                    if (!texture) return;
+                    if (!texture)
+                    {
+                        if (const auto missing = l.missing.find(key); missing != l.missing.end()) o.Set(key, missing->second);
+                        return;
+                    }
                     const std::string name = ctx.bridge.NameTexture(*texture, slot);
                     if (name.empty()) ctx.Warn("the " + std::string(key) + " image of terrain layer '" + l.name + "' of " + ctx.who + " has no file and was not saved");
                     else o.Set(key, name);
                 };
                 image("albedo", l.albedo, TerrainAlbedoSlot(static_cast<uint32_t>(i)));
                 image("normal", l.normal, TerrainNormalSlot(static_cast<uint32_t>(i)));
-                image("roughness", l.roughnessMap, TextureSlot::Roughness);           // (data maps: read as plain numbers, like a material's)
+                image("roughnessMap", l.roughnessMap, TextureSlot::Roughness);           // (data maps: read as plain numbers, like a material's)
                 image("occlusion", l.occlusionMap, TextureSlot::AmbientOcclusion);
                 image("height", l.heightMap, TextureSlot::Height);
                 if (l.roughness != TerrainLayer{}.roughness) o.Set("roughness", l.roughness);
@@ -277,16 +267,21 @@ namespace DXEngine
                 if (j["name"].IsString()) l.name = j["name"].AsString();
                 ReadFloats(j["color"], &l.color.x, 3);
                 l.tile = j["tile"].AsFloat(l.tile);
-                const auto image = [&](const char* key, TextureSlot slot)
+                const auto image = [&](const char* key, TextureSlot slot, const char* olderKey = nullptr)
                 {
-                    if (!j[key].IsString()) return std::shared_ptr<RHI::ITexture>();
-                    auto texture = ctx.bridge.ResolveTexture(j[key].AsString(), slot);
-                    if (!texture) ctx.Warn(ctx.who + ": the " + key + " image '" + j[key].AsString() + "' of terrain layer '" + l.name + "' could not be loaded");
+                    const Value& file = olderKey && !j[key].IsString() ? j[olderKey] : j[key];
+                    if (!file.IsString()) return std::shared_ptr<RHI::ITexture>();
+                    auto texture = ctx.bridge.ResolveTexture(file.AsString(), slot);
+                    if (!texture)
+                    {
+                        ctx.Missing(ctx.who + ": the " + key + " image '" + file.AsString() + "' of terrain layer '" + l.name + "' could not be loaded");
+                        l.missing[key] = file.AsString();
+                    }
                     return texture;
                 };
                 l.albedo = image("albedo", TerrainAlbedoSlot(index));
                 l.normal = image("normal", TerrainNormalSlot(index));
-                l.roughnessMap = image("roughness", TextureSlot::Roughness);
+                l.roughnessMap = image("roughnessMap", TextureSlot::Roughness, "roughness");      // (the older key is also the number's)
                 l.occlusionMap = image("occlusion", TextureSlot::AmbientOcclusion);
                 l.heightMap = image("height", TextureSlot::Height);
                 l.roughness = j["roughness"].AsFloat(l.roughness);
@@ -514,6 +509,7 @@ namespace DXEngine
             if (!p.part.IsNull())   marks.Set("part", p.part.ToString());
             if (p.up > 0)           marks.Set("up", p.up);
             if (!p.missing.empty()) marks.Set("missing", p.missing);
+            if (!p.waiting.empty()) marks.Set("waiting", p.waiting);
             o.Set("instance", std::move(marks));
         }
 
@@ -526,6 +522,7 @@ namespace DXEngine
             Uuid::Parse(marks["part"].AsString(), p.part);
             p.up = std::max(0, marks["up"].AsInt(0));
             p.missing = marks["missing"].AsString();
+            p.waiting = marks["waiting"].AsString();
             if (!p.file.empty() || !p.part.IsNull()) e.Add<PrefabComponent>(std::move(p));
         }
 
@@ -811,7 +808,8 @@ namespace DXEngine
             const TerrainBuild built = ctx.bridge.BuildTerrain(t.settings);
             if (!built.ok())
             {
-                ctx.Warn(ctx.who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "), it has no terrain");
+                ctx.Missing(ctx.who + ": the terrain could not be built (" + (built.error.empty() ? std::string("unknown reason") : built.error) + "): it is kept as it was, and not there");
+                KeepUnloaded(ctx, e, "terrain", j["terrain"]);
                 return;
             }
             t.heightfield = built.heightfield;
@@ -924,6 +922,7 @@ namespace DXEngine
             const RockComponent& rock = e.Get<RockComponent>();
             Value j = RockJson::ToJson(rock);
             if (!rock.asset.empty()) j.Set("asset", rock.asset);     // (the copy above is what loads when the file is gone)
+            if (rock.assetMissing) j.Set("assetMissing", true);
             o.Set("rock", std::move(j));
         }
 
@@ -934,7 +933,9 @@ namespace DXEngine
             RockComponent rock = RockJson::FromJson(j["rock"], &warning);
             if (!warning.empty()) ctx.Warn(ctx.who + ": " + warning);
             rock.asset = j["rock"]["asset"].AsString();
-            if (!rock.asset.empty() && !ctx.snapshot)       // (an undo step puts back the rock as it was, not as the file is now)
+            // An undo step puts back the rock as it was, not as the file is now, unless that is asked for (Prefabs::RenameFiles).
+            if (!rock.asset.empty() && ctx.snapshot && (!ctx.rocksAsTheyAre || ctx.rocksAsTheyAre->count(rock.asset))) rock.assetMissing = j["rock"]["assetMissing"].AsBool();
+            else if (!rock.asset.empty())
             {
                 std::string error;
                 if (const std::shared_ptr<const RockComponent> file = RockAsset::Resolve(ctx, rock.asset, error))
@@ -944,7 +945,11 @@ namespace DXEngine
                     rock.sculpt = file->sculpt;
                     rock.preset = file->preset;
                 }
-                else ctx.Warn(ctx.who + ": " + error + ", the copy in the scene is used");
+                else
+                {
+                    ctx.Missing(ctx.who + ": " + error + ", the copy in the scene is used");
+                    rock.assetMissing = true;
+                }
             }
             e.Add<RockComponent>(std::move(rock));
         }
@@ -987,12 +992,30 @@ namespace DXEngine
             const bool drawsRock = rj["rockMesh"].AsBool() && e.Has<RockComponent>();
             const std::string meshName = rj["mesh"].AsString();
             std::shared_ptr<Mesh> mesh = drawsTerrain || drawsWater || drawsRock ? nullptr : ctx.ResolveMesh(meshName);   // (water's is built by WaterBodies, a rock's by RockSystem)
-            if (drawsTerrain && !e.Has<TerrainComponent>()) { ctx.Warn(who + ": the terrain it draws is not there, it has no mesh renderer"); return; }
-            if (!drawsTerrain && !drawsWater && !drawsRock && !mesh) { ctx.Warn(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer"); return; }
+            if (drawsTerrain && !e.Has<TerrainComponent>())
+            {
+                const UnloadedComponent* unloaded = e.TryGet<UnloadedComponent>();
+                if (unloaded && unloaded->Find("terrain")) KeepUnloaded(ctx, e, "meshRenderer", rj);      // (said by the terrain)
+                else ctx.Warn(who + ": the terrain it draws is not there, it has no mesh renderer");
+                return;
+            }
+            if (!drawsTerrain && !drawsWater && !drawsRock && !mesh)
+            {
+                if (meshName.empty() || meshName.rfind("primitive/", 0) == 0)       // (no missing file)
+                {
+                    ctx.Warn(who + ": the mesh '" + meshName + "' could not be loaded, it has no mesh renderer");
+                    return;
+                }
+                const bool lacks = ctx.ModelIsThere(meshName);
+                ctx.Missing(who + ": the mesh '" + meshName + "' " + (lacks ? "is not in its model" : "could not be loaded") + ": it is kept as it was, and not drawn");
+                KeepUnloaded(ctx, e, "meshRenderer", rj, lacks);
+                return;
+            }
 
             MeshRendererComponent r;
             r.mesh = mesh;
             r.materials = MaterialListFromJson(ctx, rj["materials"], "the mesh's");
+            if (mesh) DressStandIns(r.materials, [&](size_t i) { return i < mesh->GetDrawnSubmeshCount() ? mesh->GetMaterial(i) : nullptr; });
             r.visible = rj["visible"].AsBool(true);
             r.castsShadows = rj["castsShadows"].AsBool(true);
             r.receivesShadows = rj["receivesShadows"].AsBool(true);
@@ -1054,7 +1077,13 @@ namespace DXEngine
             const Value& aj = j["animator"];
             const std::string modelName = aj["model"].AsString();
             const std::shared_ptr<ModelAsset> model = ctx.ResolveModel(modelName);
-            if (!model || !model->skeleton) { ctx.Warn(who + ": the model '" + modelName + "' could not be loaded (or has no skeleton), it has no animator"); return; }
+            if (!model || !model->skeleton)
+            {
+                if (modelName.empty()) { ctx.Warn(who + ": its animator names no model, it has none"); return; }
+                ctx.Missing(who + ": the model '" + modelName + "' " + (model ? "has no skeleton" : "could not be loaded") + ": its animator is kept as it was, and does nothing");
+                KeepUnloaded(ctx, e, "animator", aj, model != nullptr);
+                return;
+            }
             AnimatorComponent a;
             a.skeleton = model->skeleton;
             a.clips = model->clips;
@@ -1078,8 +1107,13 @@ namespace DXEngine
         registry.Register<RelationshipComponent>("Relationship", "", Internal);
         registry.Register<RootLinkComponent>("Root link", "", Internal);
 
+        // What could not be loaded: the serializer writes each part where the component it belongs to would be. A copy has it too.
+        // Linked copies share the parts whose components are shared (LinkedCopies.cpp).
+        ComponentType* t = &registry.Register<UnloadedComponent>("Not loaded", "");
+        t->copy = CopyUnloaded; t->share = nullptr;
+
         // ---- in file order. Where a component reads another while it loads, the one it reads is registered first.
-        ComponentType* t = &registry.Register<TransformComponent>("Transform", "transform", Required);
+        t = &registry.Register<TransformComponent>("Transform", "transform", Required);
         t->save = SaveTransform; t->load = LoadTransform;
 
         t = &registry.Register<LightComponent>("Light", "light");

@@ -7,6 +7,8 @@
 #include "core/LoadProgress.h"
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <system_error>
 
 namespace DXEngine
 {
@@ -14,7 +16,29 @@ namespace DXEngine
     {
         Environment::BuiltSky built;
         EnvironmentMap::Prepared prepared;
+        uint64_t files = 0;                    // LooksOf, before they were read
     };
+
+    namespace
+    {
+        // The files a sky is read from, as one number: which are there, and how old they are. 0: it is read from none.
+        uint64_t LooksOf(const SceneEnvironment& sky)
+        {
+            std::vector<std::string> files;
+            if (sky.sky == SceneEnvironment::Sky::Image) files.push_back(sky.imagePath);
+            if (sky.sky == SceneEnvironment::Sky::Cube) files.assign(sky.cubeFaces.begin(), sky.cubeFaces.end());
+            uint64_t looks = files.empty() ? 0 : 1469598103934665603ull;
+            for (const std::string& file : files)
+            {
+                std::error_code ec;
+                const auto written = std::filesystem::last_write_time(std::filesystem::path(std::u8string(file.begin(), file.end())), ec);
+                looks = (looks ^ (ec ? 1ull : static_cast<uint64_t>(written.time_since_epoch().count()))) * 1099511628211ull;
+            }
+            return looks;
+        }
+
+        double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    }
 
     void EnvironmentSync::Show(const Job& job, Renderer& renderer)
     {
@@ -31,6 +55,7 @@ namespace DXEngine
         if (ratio > 2.0f || ratio < 0.5f) renderer.RestartExposure();
         m_SkyLightUp = light;
         m_StatusIsError = !map;
+        m_FailedFiles = map ? 0 : job.files;
         if (map)
             m_Status = job.built.name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";
         else
@@ -55,8 +80,18 @@ namespace DXEngine
             }
         }
 
+        // ... and one whose file could not be read, once the file is there (or another one)
+        bool again = false;
+        if (m_Look.valid() && m_Look.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            again = m_Look.get() != m_FailedFiles && m_FailedFiles != 0 && wanted.SameSky(m_Sky);
+        else if (m_StatusIsError && m_FailedFiles != 0 && !m_Look.valid() && !m_Job.valid() && wanted.SameSky(m_Sky) && Seconds() > m_LookAgain)
+        {
+            m_LookAgain = Seconds() + 3.0;
+            m_Look = std::async(std::launch::async, [sky = wanted] { return LooksOf(sky); });
+        }
+
         // 2. the sky, only when it is not the one already shown (or on its way)
-        if (first || !wanted.SameSky(m_Sky))
+        if (first || again || !wanted.SameSky(m_Sky))
         {
             if (wanted.sky == SceneEnvironment::Sky::None)
             {
@@ -72,6 +107,7 @@ namespace DXEngine
                 auto bake = [sky = wanted, canBake]
                 {
                     auto job = std::make_shared<Job>();
+                    job->files = LooksOf(sky);
                     job->built = Environment::BuildSky(sky);
                     EnvironmentQuality quality;
                     if (sky.sky == SceneEnvironment::Sky::Procedural)        // smooth gradients: a small prefilter is enough, and quick

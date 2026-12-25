@@ -27,8 +27,8 @@ namespace DXEngine
         return rebuilt;
     }
 
-    bool WorldSystems::Settle(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    bool WorldSystems::Settle(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool opened)
     {
-        return TerrainWater::DigChanged(scene, device);
+        return TerrainWater::DigChanged(scene, device, opened);
     }
 }

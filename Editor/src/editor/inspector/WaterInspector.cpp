@@ -153,6 +153,7 @@ namespace DXEngine
             ComponentCategory Category() const override { return ComponentCategory::World; }
             bool Has(Entity e) const override { return e.Has<WaterComponent>(); }
             bool CanAdd(const EditorContext& ctx, Entity e) const override { return ctx.scene && !IsBody(e) && !e.Has<TerrainComponent>(); }
+            const char* AlsoAdds() const override { return "meshRenderer"; }
 
             bool AddMenu(EditorContext& ctx, Entity e) override
             {

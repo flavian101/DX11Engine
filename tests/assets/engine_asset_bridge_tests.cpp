@@ -201,7 +201,7 @@ static void TestTextureNames()
     FakeTexture byFullPath(full), byStored("textures/b.png"), missing(f.root + "/textures/gone.png"), solid("SolidColor"), embedded("horse.fbx::*0"), empty("");
     CHECK(bridge.NameTexture(byFullPath, TextureSlot::Diffuse) == "textures/a.png");     // under the root: relative
     CHECK(bridge.NameTexture(byStored, TextureSlot::Diffuse) == "textures/b.png");       // already relative to the root
-    CHECK(bridge.NameTexture(missing, TextureSlot::Diffuse).empty());                    // a file that is gone
+    CHECK(bridge.NameTexture(missing, TextureSlot::Diffuse) == "textures/gone.png");       // a file that is gone is still what it was
     CHECK(bridge.NameTexture(solid, TextureSlot::Diffuse).empty() && bridge.NameTexture(embedded, TextureSlot::Diffuse).empty() && bridge.NameTexture(empty, TextureSlot::Diffuse).empty());
 
     const std::array<std::string, 6> faces = { f.root + "/textures/a.png", f.root + "/textures/b.png", f.root + "/textures/c.png",
@@ -210,7 +210,7 @@ static void TestTextureNames()
     CHECK(bridge.NameTexture(cube, TextureSlot::Environment) == "cube:textures/a.png|textures/b.png|textures/c.png|textures/d.png|textures/e.png|textures/f.png");
     std::array<std::string, 6> broken = faces; broken[3] = f.root + "/textures/gone.png";
     FakeTexture brokenCube(AssetNames::CubeMapName(broken));
-    CHECK(bridge.NameTexture(brokenCube, TextureSlot::Environment).empty());             // one face is gone
+    CHECK(bridge.NameTexture(brokenCube, TextureSlot::Environment).find("|textures/gone.png|") != std::string::npos);      // one face is gone: named all the same
 
     // no device: loading says so instead of crashing
     CHECK(!bridge.ResolveTexture("textures/a.png", TextureSlot::Diffuse));
@@ -270,7 +270,7 @@ static void TestSceneThroughTwoBridges()
     auto bridge3 = f3.Bridge();
     Scene noModel;
     const auto r3 = SceneSerializer::Load(saved.text, noModel, bridge3);
-    CHECK(r3.ok && noModel.EntityCount() == 4 && !r3.warnings.empty());
+    CHECK(r3.ok && noModel.EntityCount() == 4 && !r3.missing.empty());
     CHECK(!noModel.FindByUuid(scene.GetUuid(horse)).Has<AnimatorComponent>() && !noModel.FindByUuid(scene.GetUuid(body)).Has<MeshRendererComponent>());
     CHECK(noModel.FindByUuid(scene.GetUuid(cube)).Has<MeshRendererComponent>());           // generated meshes need no file
 }

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "EngineAssetBridge.h"
+#include "AssetReferences.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/Scene.h"
 #include "scene/foliage/FoliageModels.h"
@@ -35,7 +36,13 @@ namespace DXEngine
     {
         const std::string full = AssetNames::FromStoredPath(storedPath, m_Root);
         if (const ImportedModel* known = m_Models.Find(full)) return known;
+        // One that could not be read is not read again for each of its parts (and said each time), unless the file is another one by now.
+        std::error_code ec;
+        const auto written = std::filesystem::last_write_time(std::filesystem::path(std::u8string(full.begin(), full.end())), ec);
+        const auto stamp = ec ? std::filesystem::file_time_type::min() : written;
+        if (const auto failed = m_Unreadable.find(full); failed != m_Unreadable.end() && failed->second == stamp) return nullptr;
         const ModelImporter::Result r = m_Importer.Import(m_Models, m_Log, full);     // the importer logs what happened
+        if (!r.model) m_Unreadable[full] = stamp;
         return r.model;
     }
 
@@ -91,17 +98,17 @@ namespace DXEngine
         {
             for (std::string& face : faces)
             {
-                std::error_code ec;
-                if (!fs::exists(fs::path(AssetNames::FromStoredPath(face, m_Root)), ec)) return {};    // a face that is gone
                 face = AssetNames::ToStoredPath(face, m_Root);
             }
             return AssetNames::CubeMapName(faces);
         }
 
         // A texture loaded from a file carries the path it was loaded from as its name. Anything else ("SolidColor", a texture
-        // embedded in a model) is not a file.
+        // embedded in a model: "horse.fbx::*0") is not a file. A file that is gone by now is still its name: the scene that says so
+        // finds it again when it is back.
         std::error_code ec;
-        if (debugName.empty() || !fs::is_regular_file(fs::path(AssetNames::FromStoredPath(debugName, m_Root)), ec)) return {};
+        if (debugName.empty() || debugName.find("::*") != std::string::npos) return {};
+        if (!AssetReferences::LooksLikeAsset(debugName) && !fs::is_regular_file(fs::path(AssetNames::FromStoredPath(debugName, m_Root)), ec)) return {};
         return AssetNames::ToStoredPath(debugName, m_Root);
     }
 
@@ -161,7 +168,7 @@ namespace DXEngine
         {
             const ImportedModel* model = EnsureModel(path);
             if (model && model->asset && index < model->asset->meshes.size()) return model->asset->meshes[index].mesh;
-            m_Log.Warning("scene: mesh #" + std::to_string(index) + " of '" + path + "' does not exist" + (model ? "" : " (the model could not be imported)"));
+            if (model) m_Log.Warning("scene: mesh #" + std::to_string(index) + " of '" + path + "' does not exist");       // (else the importer said why)
             return nullptr;
         }
         m_Log.Warning("scene: the mesh name '" + name + "' is not understood");
@@ -175,7 +182,7 @@ namespace DXEngine
         {
             const ImportedModel* model = EnsureModel(path);
             if (model && model->asset && index < model->asset->materials.size()) return model->asset->materials[index];
-            m_Log.Warning("scene: material #" + std::to_string(index) + " of '" + path + "' does not exist" + (model ? "" : " (the model could not be imported)"));
+            if (model) m_Log.Warning("scene: material #" + std::to_string(index) + " of '" + path + "' does not exist");
             return nullptr;
         }
         m_Log.Warning("scene: the material name '" + name + "' is not understood");
@@ -198,6 +205,13 @@ namespace DXEngine
             if (m_Models.Find(full)) continue;
             if (!std::exchange(first, false)) m_Importer.Ask(full);       // the first one is needed next: this thread reads it itself, with all it has
         }
+    }
+
+    void EngineAssetBridge::ReadAgain(const std::string& model)
+    {
+        const std::string full = AssetNames::FromStoredPath(model, m_Root);
+        m_Unreadable.erase(full);
+        if (m_Models.Find(full)) m_Importer.Import(m_Models, m_Log, full, true);
     }
 
     std::shared_ptr<RHI::ITexture> EngineAssetBridge::ResolveTexture(const std::string& name, TextureSlot slot)

@@ -35,7 +35,8 @@ namespace DXEngine
         bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
 
         // Rivers whose course changed dig again. True when a terrain changed (a new revision of its data).
-        static bool Settle(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // 'opened': the scene was just opened, only what waited for a missing terrain is done.
+        static bool Settle(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool opened = false);
 
     private:
         TerrainSeams m_Seams;

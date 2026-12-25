@@ -8,13 +8,18 @@
 #include "PropertyGrid.h"
 #include "assets/AssetCatalog.h"
 #include "assets/AssetNames.h"
+#include "assets/AssetReferences.h"
 
 #include "imgui.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <thread>
+#include <unordered_map>
 
 namespace DXEngine::AssetPicker
 {
@@ -98,6 +103,46 @@ namespace DXEngine::AssetPicker
             for (const Assets::AssetEntry& e : g_Source->Entries())
                 if (!e.isCubeMap && g_Source->FullPath(e) == stored) return &e;
             return nullptr;
+        }
+
+        // A disk of another computer: one that cannot be reached is waited for, for seconds.
+        bool IsRemote(const std::string& path)
+        {
+            if (path.rfind("//", 0) == 0 || path.rfind("\\\\", 0) == 0) return true;
+            if (path.size() < 3 || path[1] != ':') return false;
+            const char drive[] = { path[0], ':', '\\', '\0' };
+            return GetDriveTypeA(drive) == DRIVE_REMOTE;
+        }
+
+        // Whether the file a field names is not there; looked at once a second at most, and on another thread where that can take long (until
+        // it has an answer, the file counts as there).
+        bool IsMissing(const std::string& stored)
+        {
+            if (stored.empty() || !AssetReferences::LooksLikeAsset(stored)) return false;
+            struct Answer { std::atomic<bool> known = false, missing = false; };
+            struct Seen { double at = -1.0; bool missing = false; std::shared_ptr<Answer> next; };
+            static std::unordered_map<std::string, Seen> all;
+            if (all.size() > 512) all.clear();
+            const double now = ImGui::GetTime();
+            Seen& seen = all[stored];
+            if (seen.next)
+            {
+                if (!seen.next->known) return seen.missing;
+                seen.missing = seen.next->missing;
+                seen.next.reset();
+                seen.at = now;
+            }
+            if (seen.at >= 0.0 && now >= seen.at && now - seen.at < 1.0) return seen.missing;
+            const std::string path = AssetNames::FromStoredPath(stored, ProjectRoot());
+            const auto look = [path] { std::error_code ec; return !std::filesystem::exists(std::filesystem::path(std::u8string(path.begin(), path.end())), ec); };
+            if (IsRemote(path))
+            {
+                seen.next = std::make_shared<Answer>();
+                std::thread([look, answer = seen.next] { answer->missing = look(); answer->known = true; }).detach();
+                return seen.missing;
+            }
+            seen.at = now;
+            return seen.missing = look();
         }
 
         std::string DisplayName(const std::string& path)
@@ -234,10 +279,20 @@ namespace DXEngine::AssetPicker
         ImGui::PushID(id);
         const std::string current = Stored(path);
         const Assets::AssetEntry* entry = FindEntry(current);
+        const bool missing = !entry && IsMissing(current);
+        const bool waits = options.notLoaded && !missing;            // it is there by now
+        Assets::AssetEntry outside;                                  // one that is not in the assets folder has a picture, too
+        if (!entry && !missing && g_Source && AssetReferences::LooksLikeAsset(current))
+        {
+            outside.path = AssetNames::FromStoredPath(current, ProjectRoot());
+            outside.kind = Assets::ClassifyFile(outside.path.substr(outside.path.find_last_of('/') + 1));
+            entry = &outside;
+        }
+        const bool canShow = g_Source && (entry || missing);
 
         const float h = std::max(ImGui::GetFrameHeight(), 28.0f * scale);
         const float button = ImGui::GetFrameHeight();
-        const int buttons = (entry ? 1 : 0) + (options.allowClear && !path.empty() ? 1 : 0);
+        const int buttons = (canShow ? 1 : 0) + (options.allowClear && !path.empty() ? 1 : 0);
         const float width = std::max(h * 3.0f, ImGui::GetContentRegionAvail().x - buttons * (button + style.ItemSpacing.x));
 
         // ---- the field: a picture, the name, a chevron
@@ -259,7 +314,8 @@ namespace DXEngine::AssetPicker
         }
         const float pad = 2.0f * scale;
         const float side = h - pad * 2.0f;
-        if (!path.empty() || picture) DrawThumb(dl, ImVec2(min.x + pad, min.y + pad), side, picture, pw, ph, options.kind, loading);
+        if (missing || waits) EditorIcons::Draw(dl, Icon::Warning, ImVec2(min.x + pad + side * 0.5f, min.y + h * 0.5f), side * 0.6f, BrowserUi::Tint(missing ? c.danger : c.warning));
+        else if (!path.empty() || picture) DrawThumb(dl, ImVec2(min.x + pad, min.y + pad), side, picture, pw, ph, options.kind, loading);
         else EditorIcons::Draw(dl, KindIcon(options.kind), ImVec2(min.x + pad + side * 0.5f, min.y + h * 0.5f), side * 0.55f, BrowserUi::Tint(c.textDim, 0.6f));
 
         const std::string text = path.empty() ? std::string(options.emptyText) : DisplayName(path);
@@ -267,13 +323,15 @@ namespace DXEngine::AssetPicker
         const float chevron = 12.0f * scale;
         const std::string fitted = BrowserUi::FitText(text, max.x - textX - chevron - 8.0f * scale);
         dl->AddText(ImVec2(textX, min.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-                    path.empty() ? ImGui::ColorConvertFloat4ToU32(c.textDim) : ImGui::GetColorU32(ImGuiCol_Text), fitted.c_str());
+                    missing ? BrowserUi::Tint(c.danger) : waits ? BrowserUi::Tint(c.warning) : path.empty() ? ImGui::ColorConvertFloat4ToU32(c.textDim) : ImGui::GetColorU32(ImGuiCol_Text), fitted.c_str());
         EditorIcons::Draw(dl, Icon::ChevronDown, ImVec2(max.x - chevron, min.y + h * 0.5f), chevron, BrowserUi::Tint(c.textDim));
 
         // a picture drawn larger, with the whole name
         if (hovered && !ImGui::IsPopupOpen("##pick") && !ImGui::GetDragDropPayload() && ImGui::BeginTooltip())
         {
-            if (picture)
+            if (missing) ImGui::TextColored(c.danger, "There is no such file. Its name stays until another one is chosen.");
+            else if (waits) ImGui::TextColored(c.warning, "This file is not loaded: it was not there when the scene was opened, or could not be read. Choose it again to try, or another one.");
+            else if (picture)
             {
                 const float big = 128.0f * scale;
                 const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -296,7 +354,7 @@ namespace DXEngine::AssetPicker
                 {
                     std::string dropped(static_cast<const char*>(payload->Data), strnlen(static_cast<const char*>(payload->Data), payload->DataSize));
                     dropped = Stored(dropped);
-                    if (dropped != current) { path = dropped; changed = true; }
+                    if (dropped != current || waits) { path = dropped; changed = true; }
                 }
             ImGui::EndDragDropTarget();
         }
@@ -314,18 +372,18 @@ namespace DXEngine::AssetPicker
             std::string chosen;
             if (DrawList(options, current, chosen))
             {
-                if (chosen != current) { path = chosen; changed = true; }
+                if (chosen != current || waits) { path = chosen; changed = true; }
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
         }
 
         // ---- show it in the Content Browser, clear
-        if (entry)
+        if (canShow)
         {
             ImGui::SameLine();
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (h - button) * 0.5f);
-            if (EditorIcons::Button("##reveal", Icon::FolderOpen, false, "Show in the Content Browser", button) && g_Source)
+            if (EditorIcons::Button("##reveal", Icon::FolderOpen, false, "Show in the Content Browser", button))
                 g_Source->Reveal(current);
         }
         if (options.allowClear && !path.empty() && !changed)

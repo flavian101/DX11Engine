@@ -2,6 +2,7 @@
 #include "scene/terrain/TerrainRules.h"
 #include <DirectXMath.h>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -39,12 +40,15 @@ namespace DXEngine
         // average. Only with a height map; the GPU terrain adds vertices finer than the samples up close for it (TerrainGpu).
         float displacement = 0.0f;
         TerrainLayerRule rule;
+        // The files of images that could not be loaded, by the image's key in the scene file ("albedo", "normal", "roughnessMap", "occlusion",
+        // "height"): saving writes them again. An image that is set counts, not what is here.
+        std::map<std::string, std::string> missing;
 
         bool operator==(const TerrainLayer& o) const
         {
             return name == o.name && color.x == o.color.x && color.y == o.color.y && color.z == o.color.z && tile == o.tile
                 && albedo == o.albedo && normal == o.normal && roughnessMap == o.roughnessMap && occlusionMap == o.occlusionMap
-                && heightMap == o.heightMap && roughness == o.roughness && displacement == o.displacement && rule == o.rule;
+                && heightMap == o.heightMap && roughness == o.roughness && displacement == o.displacement && rule == o.rule && missing == o.missing;
         }
         bool operator!=(const TerrainLayer& o) const { return !(*this == o); }
     };

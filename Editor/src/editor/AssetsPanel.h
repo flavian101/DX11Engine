@@ -28,6 +28,7 @@ namespace DXEngine
     //   +-----------+--------------------------------------------------+--------------+
     //   | SOURCES   |  [folder] [folder] [model] [texture] [skybox] ...| big picture  |
     //   |  Local    |                                                  | name, type   |
+    //   |  Used by this scene  3                                       |              |
     //   |  Poly Haven (soon)                                           | facts        |
     //   | FOLDERS   |                                                  | [Add to scene]|
     //   +-----------+--------------------------------------------------+--------------+
@@ -49,8 +50,9 @@ namespace DXEngine
     // Call Update every frame while editing (it brings in what has arrived and uploads thumbnails, also while the window is hidden),
     // and OnImGui for the window itself.
     //
-    // Sources: everything shown comes from the LOCAL assets folder today. The left column already lists "Poly Haven" as a source that
-    // is not available yet; a remote source will fill the same grid (ItemVisual) from its own listing.
+    // Sources: "Local" is the project's assets folder. "Used by this scene" is every file the open scene uses, wherever it lies
+    // (EditorContext::sceneAssets): what is missing first, in red, with "Find file...". The left column already lists "Poly Haven" as a
+    // source that is not available yet; a remote source will fill the same grid (ItemVisual) from its own listing.
     // ==================================================================
     class AssetsPanel : public IAssetSource
     {
@@ -102,7 +104,9 @@ namespace DXEngine
         void OpenFolder(const std::string& folder) { NavigateTo(folder); }         // "" = the assets folder
         const std::string& CurrentFolder() const { return m_Current; }
         void SetSearch(const std::string& text);
-        void SelectPath(const std::string& path) { m_Selected = path; }            // an asset's path relative to the assets folder
+        void ShowUsed(bool used) { m_ShowUsed = used; }                            // "Used by this scene" / the folders
+        bool ShowsUsed() const { return m_ShowUsed && m_Visible; }                 // ... and somebody can see it
+        void SelectPath(const std::string& path) { m_Selected = path; }            // an asset's path relative to the assets folder; a full one for a file outside
         const std::string& SelectedPath() const { return m_Selected; }
         // A double click: a model is imported and added to the scene, a skybox becomes the sky, a scene is opened.
         // False when there is no such asset.
@@ -149,7 +153,9 @@ namespace DXEngine
             bool Undisturbed(const EditorContext& ctx, const std::vector<Uuid>& selected) const;     // nothing has been done or chosen since
         };
         enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Other };
-        struct GridItem { const Assets::FolderNode* folder = nullptr; size_t asset = 0; };      // folder != null: a folder tile
+        struct GridItem { const Assets::FolderNode* folder = nullptr; size_t asset = 0; };      // folder != null: a folder tile; else its place in Shown()
+        // A file of "Used by this scene": as an entry (outside the assets folder: 'path' is the full one), and what the scene says about it.
+        struct UsedEntry { Assets::AssetEntry entry; SceneAsset info; };
 
         // work
         void NoteRequests(EditorContext& ctx);
@@ -169,15 +175,20 @@ namespace DXEngine
         std::string FullPath(const std::string& relative) const;
         Assets::KindMask ChipMask() const;
         void NavigateTo(const std::string& folder, bool recordHistory = true);
-        void RefreshItems();
+        void RefreshItems(EditorContext& ctx);
+        void RefreshUsed(EditorContext& ctx);
+        const Assets::AssetEntry* ShownAt(size_t index) const;
+        const SceneAsset* UsedInfo(const Assets::AssetEntry& entry) const;        // null: the scene does not use it, or the view is another one
         const Assets::AssetEntry* Selected() const;
         void Select(const Assets::AssetEntry* entry);
 
         // drawing
         void DrawToolbar(EditorContext& ctx);
-        void DrawChips();
+        void DrawChips(EditorContext& ctx);
         void DrawBody(EditorContext& ctx, float height);
-        void DrawSources();
+        void DrawSources(EditorContext& ctx);
+        void DrawUsedHead(EditorContext& ctx);
+        void DrawUsedActions(EditorContext& ctx, const SceneAsset& asset, bool menu);
         void DrawFolderTree(const Assets::FolderNode& node, bool root);
         void DrawContent(EditorContext& ctx);
         void DrawItem(EditorContext& ctx, const GridItem& item, float tile, float rowWidth);
@@ -195,6 +206,12 @@ namespace DXEngine
         Assets::FolderNode             m_TreeShown;             // folders that hold something of the chosen kinds: the folder tiles
         std::vector<GridItem>          m_Items;                 // what the content area lists now
         std::string                    m_ItemsKey;              // what m_Items was built for
+        std::vector<UsedEntry>         m_Used;
+        unsigned                       m_UsedVersion = 0, m_UsedGeneration = 0;      // what it was made from
+        bool                           m_ShowUsed = false;
+        bool                           m_Visible = false;       // the window was drawn last frame
+        std::string                    m_RevealUsed;            // Reveal: a file that is not in the assets folder
+        double                         m_RevealUntil = 0.0;     // ... looked for that long: the scene's list may not have it yet
         unsigned                       m_Generation = 0;        // counts rescans
         bool                           m_Scanned = false;
         bool                           m_RescanPending = false; // asked for while drawing: done at the start of the next OnImGui

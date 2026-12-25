@@ -220,7 +220,13 @@ namespace DXEngine
     // What a river dug out of the land, so that it can be put back: per terrain (its data id), the samples it changed and by how much.
     struct RiverBed
     {
-        struct Dug { uint64_t terrain = 0; std::vector<uint32_t> samples; std::vector<float> change; };
+        struct Dug
+        {
+            uint64_t terrain = 0;
+            std::vector<uint32_t> samples;
+            std::vector<float> change;
+            bool stale = false;          // the river changed while that terrain was not loaded: dug again once it is (DigChanged)
+        };
         std::vector<Dug> terrains;
         uint64_t course = 0;             // what it was dug for (TerrainWater::CourseOf)
     };
@@ -273,6 +279,31 @@ namespace DXEngine
         bool castsShadows = true;
         bool receivesShadows = true;
         int  lodBias = 0;            // levels of detail: added to the level the camera picks (+1 = one coarser, -1 = one finer)
+    };
+
+    // ------------------------------------------------------------------
+    // What an entity should have and has not, because a file is not there: a mesh renderer or an animator whose model is missing, a terrain
+    // without its ground. Each as the scene file has it. Saving writes it again, so a scene opened while a file was away loses nothing, and
+    // loading that text once the file is there makes the component. The entity having the component after all counts, not what is here.
+    // ------------------------------------------------------------------
+    struct UnloadedComponent
+    {
+        // ComponentType::key and the JSON under it. Three keys are no component's: "parent", the entity it was below, a part of a prefab that
+        // could not be read; "foliage", what an older scene's terrain had (ScatterFromFoliage); and "riverBeds", what rivers that are gone
+        // dug into a terrain whose ground was away: filled in when it is there (TerrainWater::DigChanged).
+        struct Part
+        {
+            std::string key, text;
+            std::vector<std::string> files;           // the files it names, as they are stored
+            bool lacks = false;                       // its file is there and was read, but has no such part
+        };
+        std::vector<Part> parts;
+
+        const Part* Find(const std::string& key) const
+        {
+            for (const Part& p : parts) if (p.key == key) return &p;
+            return nullptr;
+        }
     };
 
     // ------------------------------------------------------------------

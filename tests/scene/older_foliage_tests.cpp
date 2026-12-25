@@ -8,6 +8,8 @@
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
+#include "scene/SceneSnapshot.h"
+#include "scene/UnloadedAssets.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/terrain/TerrainData.h"
@@ -150,16 +152,56 @@ static void TestTheFileIsGone()
     const auto r = SceneSerializer::Load(Naming("assets/foliage/lost.dxfoliage"), scene, p.bridge);
     CHECK(r.ok);
     bool said = false;
-    for (const std::string& w : r.warnings) said |= w.find("lost.dxfoliage") != std::string::npos;
-    CHECK(said);
-    for (const ScatterComponent* s : Scatters(scene)) CHECK(s->items.size() == 2 && s->items[1].name == "The pine" && s->items[1].variants[0].shape == "bush");
+    for (const std::string& w : r.missing) said |= w.find("lost.dxfoliage") != std::string::npos;
+    CHECK(said && r.warnings.empty());
+    // nothing stands for it: the terrains keep what they said, through saving and undo, and get their plants when the file is there
+    CHECK(Scatters(scene).empty() && UnloadedAssets::In(scene).size() == 2);
+    SceneSnapshot undo;
+    CHECK(undo.Take(scene, p.bridge).ok && undo.Restore(scene, p.bridge).ok);
+    const std::string kept = SceneSerializer::Save(scene, p.bridge).text;
+    CHECK(kept.find("lost.dxfoliage") != std::string::npos);
+    p.Write("assets/foliage/lost.dxfoliage", kRedPine);
+    CHECK(SceneSerializer::Load(kept, scene, p.bridge).ok && UnloadedAssets::In(scene).empty() && Scatters(scene).size() == 2);
+    for (const ScatterComponent* s : Scatters(scene)) CHECK(s->items.size() == 2 && s->items[1].name == "Red pine" && s->items[1].spacing == 7.5f);
+    CHECK(SceneSerializer::Save(scene, p.bridge).text.find("dxfoliage") == std::string::npos);
+}
+
+// The ground (and the plants in its file) is away: the kinds of plants wait for it.
+static void TestTheGroundIsAway()
+{
+    Project p;
+    const std::string text = R"({ "format": "dxengine.scene", "version": 1, "materials": [ { "name": "needles", "shading": "Lit", "diffuse": [0.8, 0.05, 0.05, 1] } ],
+        "entities": [ { "id": "00000000000000d1", "name": "land", "terrain": { "source": "data", "dataId": "00000000000000ab", "columns": 65, "rows": 65, "spacing": 1 },
+                        "foliage": { "types": [ { "name": "Pine", "shape": "pine", "rule": { "spacing": 6.5 }, "materials": [ null, { "material": 0 } ] } ] } } ] })";
+    Scene scene;
+    const auto r = SceneSerializer::Load(text, scene, p.bridge);
+    CHECK(r.ok && r.warnings.empty() && !r.missing.empty() && Scatters(scene).empty() && UnloadedAssets::In(scene).size() == 1);
+    const std::string kept = SceneSerializer::Save(scene, p.bridge).text;
+    Scene second;
+    CHECK(SceneSerializer::Load(kept, second, p.bridge).ok && SceneSerializer::Save(second, p.bridge).text == kept);
+
+    FoliageMap map;
+    map.Add({ -5.0f, 7.0f, 1.25f, 0.75f, 0 });
+    const auto bytes = TerrainFile::Write(Heightfield(65, 65, 1.0f), 0, nullptr, &map);
+    p.Write("terrains/00000000000000ab.terrain", std::string(bytes.begin(), bytes.end()));
+    Scene back;
+    const auto whole = SceneSerializer::Load(kept, back, p.bridge);
+    for (const auto& w : whole.missing) std::printf("    %s\n", w.c_str());
+    for (const auto& w : whole.warnings) std::printf("    %s\n", w.c_str());
+    CHECK(whole.ok && whole.missing.empty() && Scatters(back).size() == 1);
+    if (Scatters(back).size() != 1) return;
+    const ScatterComponent& s = *Scatters(back)[0];
+    CHECK(s.items.size() == 1 && s.items[0].name == "Pine" && s.items[0].spacing == 6.5f && s.items[0].variants[0].materials.size() == 2 && s.items[0].variants[0].materials[1]);
+    if (s.items.size() == 1 && s.items[0].variants[0].materials.size() == 2 && s.items[0].variants[0].materials[1])
+        CHECK(std::fabs(s.items[0].variants[0].materials[1]->GetProperties().diffuseColor.x - 0.8f) < 1e-4f);
 }
 
 int main()
 {
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "a map shares its tiles", TestAMapSharesItsTiles }, { "the terrain file keeps them", TestTheTerrainFileKeepsThem }, { "a foliage file is read", TestAFoliageFileIsRead },
-        { "scenes that name one", TestScenesThatNameOne }, { "the file is gone", TestTheFileIsGone } };
+        { "scenes that name one", TestScenesThatNameOne }, { "the file is gone", TestTheFileIsGone },
+        { "the ground is away", TestTheGroundIsAway } };
     for (const auto& t : tests) { std::printf("%s\n", t.name); std::fflush(stdout); t.fn(); }
     std::error_code ec;
     fs::remove_all(kRoot, ec);

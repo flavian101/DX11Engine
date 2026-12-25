@@ -1,7 +1,100 @@
 #include "dxpch.h"
 #include "ComponentSerialization.h"
+#include "assets/AssetNames.h"
+#include "assets/AssetReferences.h"
 #include "resources/material/Material.h"
+#include "scene/ComponentRegistry.h"
+#include "scene/Components.h"
+#include "scene/Scene.h"
 #include <algorithm>
+
+namespace DXEngine
+{
+    namespace
+    {
+        // The scene's material table is made anew with every save, and does not count what is only kept: the values themselves are kept.
+        // "same" is a name for them: what shared a material shares it again (MaterialListFromJson). It is the first user's id and the place in
+        // the table, so that it is no other material's in a later session either.
+        void ByValue(ComponentLoadContext& ctx, Entity entity, Json::Value& v)
+        {
+            if (v.IsArray()) { for (size_t i = 0; i < v.Size(); ++i) ByValue(ctx, entity, *v.Element(i)); return; }
+            if (!v.IsObject()) return;
+            for (const std::string& key : v.Keys())
+            {
+                Json::Value& inside = *v.Find(key);
+                if (key != "materials" || !inside.IsArray()) { ByValue(ctx, entity, inside); continue; }
+                for (size_t i = 0; i < inside.Size(); ++i)
+                {
+                    const Json::Value index = inside.At(i)["material"];
+                    if (!index.IsNumber() || index.AsInt(-1) < 0) continue;
+                    const Json::Value& values = ctx.materialTable->At(static_cast<size_t>(index.AsInt()));
+                    if (!values.IsObject()) continue;
+                    std::string& name = ctx.sameNames[index.AsInt()];
+                    if (name.empty()) name = entity.GetScene()->GetUuid(entity).ToString() + "/" + std::to_string(index.AsInt());
+                    inside.Element(i)->Set("material", values).Set("same", name);
+                }
+            }
+        }
+    }
+
+    bool ComponentLoadContext::ModelIsThere(const std::string& partName)
+    {
+        std::string path; AssetNames::ModelPart part; size_t index;
+        return AssetNames::ParseModelPart(partName, path, part, index) && ResolveModel(path) != nullptr;
+    }
+
+    bool IsStillMeant(Entity entity, const UnloadedComponent::Part& part)
+    {
+        Scene& scene = *entity.GetScene();
+        if (part.key == "parent") return !scene.GetParent(entity).IsValid();
+        const ComponentType* type = ComponentRegistry::Get().FindByKey(part.key);
+        return !type || !type->has(scene, entity.Id());
+    }
+
+    void CopyUnloaded(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+    {
+        UnloadedComponent unloaded = fromScene.Registry().get<UnloadedComponent>(from);
+        const std::string own = "/" + toScene.GetUuid(toScene.Wrap(to)).ToString();
+        const std::function<void(Json::Value&)> rename = [&](Json::Value& v)
+        {
+            if (v.IsArray()) { for (size_t i = 0; i < v.Size(); ++i) rename(*v.Element(i)); return; }
+            if (!v.IsObject()) return;
+            for (const std::string& key : v.Keys())
+                if (key == "same") *v.Find(key) = Json::Value((v[key].IsString() ? v[key].AsString() : v[key].Dump(0)) + own);
+                else rename(*v.Find(key));
+        };
+        for (UnloadedComponent::Part& part : unloaded.parts)
+        {
+            if (part.text.find("\"material\"") == std::string::npos) continue;
+            Json::Value entry = Json::Parse(part.text).value;
+            // (a material by value without a name is one with every other of the same values: a copy's needs one)
+            if (Json::Value* materials = entry.Find("materials"))
+                for (size_t i = 0; i < materials->Size(); ++i)
+                    if (materials->At(i)["material"].IsObject() && !materials->At(i).Has("same")) materials->Element(i)->Set("same", std::to_string(i));
+            rename(entry);
+            part.text = entry.Dump(0);
+        }
+        toScene.Registry().emplace_or_replace<UnloadedComponent>(to, std::move(unloaded));
+    }
+
+    void KeepUnloaded(ComponentLoadContext& ctx, Entity entity, const char* key, const Json::Value& entry, bool lacks)
+    {
+        Json::Value kept = entry;
+        if (ctx.materialTable) ByValue(ctx, entity, kept);
+        UnloadedComponent::Part part{ key, kept.Dump(0) };
+        part.lacks = lacks;
+        AssetReferences::ForEach(kept, [&](const AssetReferences::Reference& r)
+        {
+            if (AssetReferences::IsFile(r) && std::find(part.files.begin(), part.files.end(), r.file) == part.files.end()) part.files.push_back(r.file);
+        });
+        UnloadedComponent unloaded;
+        if (const UnloadedComponent* before = entity.TryGet<UnloadedComponent>()) unloaded = *before;
+        std::erase_if(unloaded.parts, [&](const UnloadedComponent::Part& p) { return p.key == key; });
+        unloaded.parts.push_back(std::move(part));
+        if (UnloadedComponent* there = entity.TryGet<UnloadedComponent>()) *there = std::move(unloaded);
+        else entity.Add<UnloadedComponent>(std::move(unloaded));
+    }
+}
 
 // The material lists components and asset files share (see ComponentSerialization.h).
 namespace DXEngine::SceneJson
@@ -15,6 +108,13 @@ namespace DXEngine::SceneJson
         for (const std::shared_ptr<Material>& m : list)
         {
             if (!m) { materials.Push(Value()); continue; }
+            if (!m->GetStandsFor().empty())                    // its model is not there: as it was
+            {
+                Value entry = Json::Parse(m->GetStandsFor()).value;
+                if (entry.Has("material") && !ctx.materialsByValue) entry.Set("material", ctx.InlineMaterial(m));
+                materials.Push(std::move(entry));
+                continue;
+            }
             const std::string ref = ctx.bridge.NameMaterial(*m);
             Value entry = Value::MakeObject();
             if (!ref.empty())             entry.Set("ref", ref);
@@ -37,11 +137,15 @@ namespace DXEngine::SceneJson
             {
                 const std::string ref = entry["ref"].AsString();
                 m = ctx.ResolveMaterial(ref);
-                if (!m) ctx.Warn(ctx.who + ": the material '" + ref + "' could not be loaded, " + fallback + " own is used");
+                if (!m)
+                {
+                    ctx.Missing(ctx.who + ": the material '" + ref + "' could not be loaded, " + fallback + " own is used");
+                    m = MakeStandIn(entry, ctx.ModelIsThere(ref));
+                }
             }
             else if (entry.IsObject() && entry["material"].IsObject())
             {
-                const std::string text = entry["material"].Dump(0);
+                const std::string text = entry["material"].Dump(0) + (entry.Has("same") ? "#" + entry["same"].Dump(0) : std::string());
                 const auto known = ctx.valueMaterials.find(text);
                 m = known != ctx.valueMaterials.end() ? known->second : ctx.valueMaterials.emplace(text, SceneSerializer::MaterialValueFromJson(entry["material"], ctx)).first->second;
             }
@@ -68,7 +172,46 @@ namespace DXEngine::SceneJson
     {
         for (std::shared_ptr<Material>& material : list)
             if (material && material->IsOverride()) material = MaterialFactory::CreateOverride(material);
+            else if (material && !material->GetStandsFor().empty())
+            {
+                const std::shared_ptr<Material> copy = MakeStandIn(Json::Parse(material->GetStandsFor()).value, material->ModelLacksIt());
+                copy->CopyValuesFrom(*material);
+                material = copy;
+            }
         return list;
+    }
+
+    Value DugToJson(const RiverBed::Dug& dug)
+    {
+        Value t = Value::MakeObject();
+        t.Set("terrain", Hex(dug.terrain));
+        t.Set("samples", ToBase64(dug.samples.data(), dug.samples.size() * sizeof(uint32_t)));
+        t.Set("change", ToBase64(dug.change.data(), dug.change.size() * sizeof(float)));
+        if (dug.stale) t.Set("stale", true);
+        return t;
+    }
+
+    bool DugFromJson(const Value& j, RiverBed::Dug& out)
+    {
+        out.terrain = std::strtoull(j["terrain"].AsString().c_str(), nullptr, 16);
+        out.samples = FromBase64<uint32_t>(j["samples"].AsString());
+        out.change = FromBase64<float>(j["change"].AsString());
+        out.stale = j["stale"].AsBool();
+        return out.samples.size() == out.change.size() && std::all_of(out.change.begin(), out.change.end(), [](float c) { return std::isfinite(c); });
+    }
+
+    std::shared_ptr<Material> MakeStandIn(const Value& entry, bool lacks)
+    {
+        std::shared_ptr<Material> m = MaterialFactory::CreateLitMaterial(entry["material"]["name"].IsString() ? entry["material"]["name"].AsString() : "Missing material");
+        m->SetStandsFor(entry.Dump(0), lacks);
+        return m;
+    }
+
+    void DressStandIns(const std::vector<std::shared_ptr<Material>>& list, const std::function<std::shared_ptr<Material>(size_t)>& own)
+    {
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i] && !list[i]->GetStandsFor().empty())
+                if (const std::shared_ptr<Material> looks = own(i); looks && looks != list[i]) list[i]->CopyValuesFrom(*looks);
     }
 
 }

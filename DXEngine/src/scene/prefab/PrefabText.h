@@ -12,6 +12,10 @@
 //   Compact   the entities of a copy as they are now -> file + differences
 //   Extract   the entities of a copy (or of anything) -> the entities of a prefab file
 //
+// A change to a part that is not in the file is left out: the part is gone. Not while a prefab inside this one cannot be read, since the part may
+// be that one's: then such changes are kept as they are (PrefabNode::waiting) and written again, as "waiting": a list of { "changes", "removed", "ids" }.
+// "of" there (and beside "file", for a copy whose own file is not there) is the id of the copy it was said about, when this one is a duplicate of that.
+//
 // Everything not listed follows the file. The name, the position and the rotation of a copy's root are always its own (its scale follows).
 // A list with one object per entry (the materials of a mesh) is compared entry by entry, any other list as a whole.
 //
@@ -37,10 +41,11 @@ namespace DXEngine
         Uuid parent;                       // null, or not in the list: a root of the list
         std::string name;
         Json::Value data;                  // the components, each under its key; materials by value ("material": { ... })
-        std::string file;                  // PrefabComponent's four
+        std::string file;                  // PrefabComponent's five
         Uuid part;
         int up = 0;
         std::string missing;
+        std::string waiting;
         std::vector<Uuid> children;        // the order its children are to have, when it is not the order of the list
     };
     using PrefabNodes = std::vector<PrefabNode>;

@@ -73,7 +73,8 @@ namespace DXEngine
         // revision. True when a terrain changed.
         bool Dig(Scene& scene, Entity river, const std::shared_ptr<RHI::IGraphicsDevice>& device);
         // Dig for every river whose course is not the one its bed was dug for.
-        bool DigChanged(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // 'onlyWaiting': only what waited for a terrain that was not loaded (a scene that was just opened).
+        bool DigChanged(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool onlyWaiting = false);
         // Puts back what the river dug (before it is deleted).
         bool Heal(Scene& scene, Entity river, const std::shared_ptr<RHI::IGraphicsDevice>& device);
     }

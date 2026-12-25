@@ -4,6 +4,8 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
+#include "scene/ComponentRegistry.h"
+#include "scene/ComponentSerialization.h"
 #include "scene/EditorFlags.h"
 #include "scene/LinkedCopies.h"
 #include "scene/ReflectionProbeComponent.h"
@@ -265,6 +267,18 @@ namespace DXEngine
         ImGui::EndPopup();
     }
 
+    // Whether the entity should have this component, and a file is missing for it.
+    static bool IsNotLoaded(Entity e, const IComponentEditor& editor)
+    {
+        const UnloadedComponent* unloaded = e.TryGet<UnloadedComponent>();
+        if (!unloaded) return false;
+        return std::any_of(unloaded->parts.begin(), unloaded->parts.end(), [&](const UnloadedComponent::Part& part)
+        {
+            const ComponentType* type = ComponentRegistry::Get().FindByKey(part.key);
+            return type && (type->name == std::string(editor.Name()) || part.key == editor.AlsoAdds()) && IsStillMeant(e, part);
+        });
+    }
+
     // What this entity can have and does not yet: a search field, then the editors that may add, by category. True when one was added.
     bool InspectorPanel::AddComponentMenu(EditorContext& ctx, Entity e)
     {
@@ -285,6 +299,12 @@ namespace DXEngine
                 if (editor->Category() != category || !editor->CanAdd(ctx, e) || !Matches(editor->Name(), m_AddFilter)) continue;
                 if (!heading) { ImGui::SeparatorText(CategoryName(category)); heading = true; }
                 any = true;
+                if (IsNotLoaded(e, *editor))              // another one would take its place, and what is kept would be forgotten
+                {
+                    ImGui::TextDisabled("%s", editor->Name());
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("It has one that could not be loaded: find its file, or remove \"Not loaded\" first.");
+                    continue;
+                }
                 if (editor->AddMenu(ctx, e)) { added = true; ImGui::CloseCurrentPopup(); }
             }
         }

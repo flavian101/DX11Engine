@@ -9,6 +9,7 @@
 #include "EditorTheme.h"
 #include "ModelThumbnailRenderer.h"
 #include "PlatformDialogs.h"
+#include "PropertyGrid.h"
 #include "SceneEditing.h"
 #include "assets/model/ModelAsset.h"
 #include "resources/material/Material.h"
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -125,7 +127,7 @@ namespace DXEngine
 
     std::string AssetsPanel::FullPath(const std::string& relative) const
     {
-        return m_Folder + "/" + relative;
+        return ToPath(relative).is_absolute() ? relative : m_Folder + "/" + relative;     // (one the scene uses may be anywhere)
     }
 
     Assets::KindMask AssetsPanel::ChipMask() const
@@ -158,13 +160,94 @@ namespace DXEngine
         if (!m_Selected.empty() && !Selected()) m_Selected.clear();
     }
 
-    void AssetsPanel::RefreshItems()
+    // The scene's files as entries: the ones in the assets folder are the entries they have there, a cube map's six pictures are one.
+    void AssetsPanel::RefreshUsed(EditorContext& ctx)
     {
-        const std::string key = m_Current + '\x1f' + m_Filter + '\x1f' + std::to_string(static_cast<int>(m_Chip)) + '\x1f' + std::to_string(m_Generation);
+        if (m_UsedVersion == ctx.sceneAssets.Version() && m_UsedGeneration == m_Generation) return;
+        m_UsedVersion = ctx.sceneAssets.Version();
+        m_UsedGeneration = m_Generation;
+        m_Used.clear();
+        m_ItemsKey.clear();
+
+        const std::string prefix = m_Folder + "/";
+        std::map<std::string, const AssetEntry*> faces;          // a picture -> the cube map it is one of
+        for (const AssetEntry& e : m_Entries) if (e.isCubeMap) for (const std::string& face : e.faces) faces.emplace(face, &e);
+        std::map<std::string, size_t> cubes;
+        for (const SceneAsset& asset : ctx.sceneAssets.All())
+        {
+            const bool inside = asset.path.rfind(prefix, 0) == 0;
+            const std::string path = inside ? asset.path.substr(prefix.size())
+                                   : ToPath(asset.path).is_absolute() ? asset.path : AssetNames::FromStoredPath(asset.path, ctx.projectRoot);
+            if (const auto face = faces.find(path); !asset.missing && face != faces.end())
+            {
+                const auto [known, first] = cubes.emplace(face->second->path, m_Used.size());
+                if (first) { m_Used.push_back({ *face->second, asset }); m_Used.back().info.sizeBytes = face->second->sizeBytes; continue; }
+                SceneAsset& info = m_Used[known->second].info;
+                info.environment = info.environment || asset.environment;
+                info.notLoaded = info.notLoaded || asset.notLoaded;
+                info.lacks = info.lacks || asset.lacks;
+                info.unreadable = info.unreadable || asset.unreadable;
+                for (const Uuid& user : asset.users) if (std::find(info.users.begin(), info.users.end(), user) == info.users.end()) info.users.push_back(user);
+                continue;
+            }
+            AssetEntry e;
+            e.path = path;
+            e.name = asset.ground ? "Sculpted ground" : Utf8(ToPath(path).filename());
+            e.folder = Assets::ParentFolder(path);
+            e.kind = asset.kind;
+            e.extension = Utf8(ToPath(path).extension());
+            for (char& c : e.extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            e.sizeBytes = asset.sizeBytes;
+            m_Used.push_back({ std::move(e), asset });
+        }
+    }
+
+    const AssetEntry* AssetsPanel::ShownAt(size_t index) const
+    {
+        if (m_ShowUsed) return index < m_Used.size() ? &m_Used[index].entry : nullptr;
+        return index < m_Entries.size() ? &m_Entries[index] : nullptr;
+    }
+
+    const SceneAsset* AssetsPanel::UsedInfo(const AssetEntry& entry) const
+    {
+        if (m_ShowUsed) for (const UsedEntry& u : m_Used) if (u.entry.path == entry.path) return &u.info;
+        return nullptr;
+    }
+
+    void AssetsPanel::RefreshItems(EditorContext& ctx)
+    {
+        RefreshUsed(ctx);
+        if (!m_RevealUsed.empty())
+        {
+            for (const UsedEntry& u : m_Used)
+                if (u.info.stored == m_RevealUsed || u.info.path == m_RevealUsed) { m_Selected = u.entry.path; m_RevealUsed.clear(); break; }
+            if (m_RevealUntil == 0.0) m_RevealUntil = ImGui::GetTime() + 5.0;
+            if (!m_RevealUsed.empty() && (!ctx.sceneAssets.IsLooking() || ImGui::GetTime() > m_RevealUntil))
+            {
+                ctx.notice = "The scene does not name " + m_RevealUsed + " itself: a model that it uses does";
+                m_RevealUsed.clear();
+            }
+        }
+
+        const std::string key = (m_ShowUsed ? "used\x1f" : "") + m_Current + '\x1f' + m_Filter + '\x1f' + std::to_string(static_cast<int>(m_Chip)) + '\x1f' + std::to_string(m_Generation);
         if (key == m_ItemsKey) return;
         m_ItemsKey = key;
 
-        const Assets::KindMask mask = ChipMask();
+        const Assets::KindMask mask = m_ShowUsed && m_Chip == Chip::All ? Assets::kMaskEverything : ChipMask();
+        if (m_ShowUsed)                                          // no folders: they lie anywhere
+        {
+            m_Items.clear();
+            std::vector<AssetEntry> entries;
+            for (const UsedEntry& u : m_Used) entries.push_back(u.entry);
+            Assets::AssetQuery query;
+            query.recursive = true;
+            query.text = m_Filter;
+            query.kinds = mask;
+            std::vector<size_t> found = Assets::QueryAssets(entries, query);
+            std::sort(found.begin(), found.end());               // (in the order of the list: what is missing first)
+            for (const size_t index : found) m_Items.push_back({ nullptr, index });
+            return;
+        }
         m_TreeShown = Assets::BuildFolderTree(m_Entries, mask);
         m_Items.clear();
 
@@ -186,6 +269,7 @@ namespace DXEngine
     const AssetEntry* AssetsPanel::Selected() const
     {
         if (m_Selected.empty()) return nullptr;
+        if (m_ShowUsed) for (const UsedEntry& u : m_Used) if (u.entry.path == m_Selected) return &u.entry;
         for (const AssetEntry& e : m_Entries)
             if (e.path == m_Selected) return &e;
         return nullptr;
@@ -198,6 +282,7 @@ namespace DXEngine
 
     void AssetsPanel::NavigateTo(const std::string& folder, bool recordHistory)
     {
+        m_ShowUsed = false;
         if (folder == m_Current) return;
         if (recordHistory)
         {
@@ -362,9 +447,9 @@ namespace DXEngine
     void AssetsPanel::Reveal(const std::string& fullPath)
     {
         const std::string prefix = m_Folder + "/";
-        if (fullPath.rfind(prefix, 0) != 0) return;
-        const std::string relative = fullPath.substr(prefix.size());
-        if (!m_Scanned) Rescan();
+        const std::string relative = fullPath.rfind(prefix, 0) == 0 ? fullPath.substr(prefix.size()) : std::string();
+        const auto known = [&] { return std::any_of(m_Entries.begin(), m_Entries.end(), [&](const AssetEntry& e) { return e.path == relative; }); };
+        if (!m_Scanned || (!relative.empty() && !known())) Rescan();             // (it may have been made since)
         for (const AssetEntry& e : m_Entries)
             if (e.path == relative)
             {
@@ -375,6 +460,13 @@ namespace DXEngine
                 m_ShowRequested = m_FocusRequested = true;
                 return;
             }
+        // not in the assets folder, or not there at all: the scene names it
+        SetSearch("");
+        m_Chip = Chip::All;
+        m_ShowUsed = true;
+        m_RevealUsed = fullPath;
+        m_RevealUntil = 0.0;
+        m_ShowRequested = m_FocusRequested = true;
     }
 
     static std::vector<Uuid> SelectedIds(const EditorContext& ctx)
@@ -779,17 +871,19 @@ namespace DXEngine
     // ============================================================================ the window
     void AssetsPanel::OnImGui(EditorContext& ctx, bool* open)
     {
+        m_Visible = false;
         if (open && !*open) return;
         const float scale = EditorTheme::Scale();
         ImGui::SetNextWindowSize(ImVec2(1100.0f * scale, 340.0f * scale), ImGuiCond_FirstUseEver);
         if (m_FocusRequested) { ImGui::SetNextWindowFocus(); m_FocusRequested = false; }
         if (!ImGui::Begin(kWindowTitle, open)) { ImGui::End(); return; }
 
+        m_Visible = true;
         if (!m_Scanned || m_RescanPending) { Rescan(); m_RescanPending = false; }
-        RefreshItems();
+        RefreshItems(ctx);
 
         DrawToolbar(ctx);
-        DrawChips();
+        DrawChips(ctx);
 
         const ImGuiStyle& style = ImGui::GetStyle();
         const float footer = ImGui::GetFrameHeight() + 6.0f * scale;
@@ -804,7 +898,6 @@ namespace DXEngine
 
     void AssetsPanel::DrawToolbar(EditorContext& ctx)
     {
-        (void)ctx;
         const float scale = EditorTheme::Scale();
         const EditorTheme::Palette& c = EditorTheme::Colors();
         const ImGuiStyle& style = ImGui::GetStyle();
@@ -812,13 +905,16 @@ namespace DXEngine
         const bool searching = m_Filter[0] != '\0';
 
         // ---- left: back, forward, rescan, import
-        ImGui::BeginDisabled(m_Back.empty());
+        ImGui::BeginDisabled(m_Back.empty() && !m_ShowUsed);
         if (EditorIcons::Button("##back", Icon::ChevronLeft, false, "Back"))
         {
+            if (m_ShowUsed) m_ShowUsed = false;                  // back to the folder it was opened from
+            else {
             const std::string target = m_Back.back();
             m_Back.pop_back();
             m_Forward.push_back(m_Current);
             NavigateTo(target, false);
+            }
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -856,7 +952,8 @@ namespace DXEngine
         // ---- breadcrumbs: Assets > textures > grass (the front ones are dropped when there is no room)
         struct Crumb { std::string name, path; };
         std::vector<Crumb> crumbs;
-        crumbs.push_back({ "Assets", "" });
+        crumbs.push_back({ m_ShowUsed ? "Used by this scene" : "Assets", "" });
+        if (!m_ShowUsed)
         {
             std::string path;
             size_t start = 0;
@@ -894,7 +991,7 @@ namespace DXEngine
             const bool last = i + 1 == crumbs.size();
             ImGui::PushID(static_cast<int>(i));
             ImGui::PushStyleColor(ImGuiCol_Text, last ? c.text : c.textDim);
-            if (ImGui::Button(crumbs[i].name.c_str())) NavigateTo(crumbs[i].path);
+            if (ImGui::Button(crumbs[i].name.c_str()) && !m_ShowUsed) NavigateTo(crumbs[i].path);
             ImGui::PopStyleColor();
             ImGui::PopID();
             if (!last)
@@ -917,7 +1014,7 @@ namespace DXEngine
         ImGui::SetNextItemWidth(searchW);
         const ImVec2 fieldMin = ImGui::GetCursorScreenPos();
         ImGui::SetNextItemAllowOverlap();                    // the clear button sits inside the field and must get the click
-        ImGui::InputTextWithHint("##search", searching ? "" : "Search this folder and below", m_Filter, sizeof(m_Filter));
+        ImGui::InputTextWithHint("##search", searching ? "" : m_ShowUsed ? "Search the scene's files" : "Search this folder and below", m_Filter, sizeof(m_Filter));
         ImGui::PopStyleVar();
         EditorIcons::Draw(ImGui::GetWindowDrawList(), Icon::Search, ImVec2(fieldMin.x + 14.0f * scale, fieldMin.y + frame * 0.5f), 14.0f * scale, BrowserUi::Tint(c.textDim));
         if (searching)
@@ -959,17 +1056,19 @@ namespace DXEngine
         }
     }
 
-    void AssetsPanel::DrawChips()
+    void AssetsPanel::DrawChips(EditorContext& ctx)
     {
         const bool searching = m_Filter[0] != '\0';
-        const auto counts = Assets::CountByKind(m_Entries, m_Current, searching);
+        std::vector<AssetEntry> used;
+        if (m_ShowUsed) for (const UsedEntry& u : m_Used) used.push_back(u.entry);
+        const auto counts = m_ShowUsed ? Assets::CountByKind(used, "", true) : Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
         const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
         const ChipInfo chips[] = {
-            { Chip::All,      "All",      content },
+            { Chip::All,      "All",      m_ShowUsed ? content + other : content },
             { Chip::Models,   "Models",   at(AssetKind::Model) },
             { Chip::Textures, "Textures", at(AssetKind::Texture) },
             { Chip::Skyboxes, "Skyboxes", at(AssetKind::Skybox) },
@@ -983,6 +1082,7 @@ namespace DXEngine
             if (BrowserUi::DrawChip(chips[i].label, chips[i].label, chips[i].count, m_Chip == chips[i].chip))
                 m_Chip = chips[i].chip;
         }
+        if (m_ShowUsed) DrawUsedHead(ctx);
         ImGui::Spacing();
     }
 
@@ -1004,7 +1104,7 @@ namespace DXEngine
         {
             if (BeginPane("##tree", ImVec2(treeW, height), 0.20f))
             {
-                DrawSources();
+                DrawSources(ctx);
                 DrawFolderTree(m_TreeAll, true);
             }
             ImGui::EndChild();
@@ -1030,12 +1130,27 @@ namespace DXEngine
     }
 
     // ---------------------------------------------------------------- left column
-    void AssetsPanel::DrawSources()
+    void AssetsPanel::DrawSources(EditorContext& ctx)
     {
         const EditorTheme::Palette& c = EditorTheme::Colors();
         ImGui::TextColored(c.textDim, "SOURCES");
-        if (SelectableWithIcon("Local", Icon::Folder, c.kindFolder, true)) NavigateTo("");
+        if (SelectableWithIcon("Local", Icon::Folder, c.kindFolder, !m_ShowUsed)) NavigateTo(m_ShowUsed ? m_Current : std::string());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The '%s' folder of this project", m_Folder.c_str());
+
+        const size_t missing = ctx.sceneAssets.MissingCount();
+        if (SelectableWithIcon("Used by this scene", missing ? Icon::Warning : Icon::Check, missing ? c.danger : c.kindScene, m_ShowUsed)) m_ShowUsed = true;
+        if (ImGui::IsItemHovered())
+        {
+            if (missing) ImGui::SetTooltip("%s", SceneAssets::Describe(missing).c_str());
+            else ImGui::SetTooltip("Every file the open scene uses, also the ones outside the project's folder");
+        }
+        {
+            const std::string number = std::to_string(missing ? missing : m_Used.size());
+            const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            const float x = max.x - ImGui::CalcTextSize(number.c_str()).x - 4.0f * EditorTheme::Scale();
+            if (x > min.x + ImGui::CalcTextSize(IconPad("Used by this scene ").c_str()).x)
+                ImGui::GetWindowDrawList()->AddText(ImVec2(x, min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f), BrowserUi::Tint(missing ? c.danger : c.textDim), number.c_str());
+        }
 
         // Not available yet: a remote source fills the same grid later (search and download, then it is a local asset).
         ImGui::BeginDisabled();
@@ -1048,11 +1163,32 @@ namespace DXEngine
         ImGui::TextColored(c.textDim, "FOLDERS");
     }
 
+    // The line above the scene's files: what is wrong, and what can be done about all of it.
+    void AssetsPanel::DrawUsedHead(EditorContext& ctx)
+    {
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        if (const size_t missing = ctx.sceneAssets.MissingCount())
+        {
+            ImGui::TextColored(c.danger, "%s.", SceneAssets::Describe(missing).c_str());
+            PropertyGrid::SameLineIfFits("The scene keeps what it says about them. Find one: others that were moved with it are found too.");
+            ImGui::TextColored(c.textDim, "The scene keeps what it says about them. Find one: others that were moved with it are found too.");
+        }
+        if (const size_t bad = ctx.sceneAssets.UnreadableCount())
+            ImGui::TextColored(c.warning, bad == 1 ? "1 file could not be read." : "%zu files could not be read.", bad);
+        if (const size_t back = ctx.sceneAssets.NotLoadedCount())
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(c.warning, back == 1 ? "1 file is there, but the scene was opened without it." : "%zu files are there, but the scene was opened without them.", back);
+            ImGui::SameLine();
+            if (ImGui::Button("Load again")) ctx.sceneAssets.LoadAgain();
+        }
+    }
+
     void AssetsPanel::DrawFolderTree(const Assets::FolderNode& node, bool root)
     {
         const EditorTheme::Palette& c = EditorTheme::Colors();
         const bool leaf = node.children.empty();
-        const bool selected = node.path == m_Current;
+        const bool selected = node.path == m_Current && !m_ShowUsed;
 
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
         if (leaf) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
@@ -1090,7 +1226,11 @@ namespace DXEngine
         {
             const bool searching = m_Filter[0] != '\0';
             ImGui::Dummy(ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.30f));
-            if (m_Entries.empty())
+            if (m_ShowUsed && m_Used.empty())
+                CenteredText("The scene uses no files yet.", c.textDim);
+            else if (m_ShowUsed)
+                CenteredText(searching ? ("Nothing matches '" + std::string(m_Filter) + "'.").c_str() : "The scene uses nothing of the kind chosen above.", c.textDim);
+            else if (m_Entries.empty())
             {
                 CenteredText(("There is nothing in '" + m_Folder + "' yet.").c_str(), c.text);
                 CenteredText("Put models, textures or skyboxes there, or use Import.", c.textDim);
@@ -1173,13 +1313,15 @@ namespace DXEngine
         }
 
         // ---- an asset
-        if (item.asset >= m_Entries.size()) return;                // the list is older than a rescan: the next frame has a new one
-        const AssetEntry& e = m_Entries[item.asset];
+        const AssetEntry* shown = ShownAt(item.asset);
+        if (!shown) return;                                        // the list is older than a rescan: the next frame has a new one
+        const AssetEntry e = *shown;                               // (a copy: a menu may read the folder again, or show another list)
+        const SceneAsset* used = UsedInfo(e);
         const std::string full = FullPath(e.path);
         const ImportedModel* imported = e.kind == AssetKind::Model ? ctx.models.Find(full) : nullptr;
 
         ThumbnailCache::Thumb thumb;
-        switch (e.kind)
+        if (!used || !used->missing) switch (e.kind)
         {
         case AssetKind::Model:   thumb = m_Thumbs.Model(full); break;
         case AssetKind::Texture: thumb = m_Thumbs.Image(full, ThumbnailCache::kTileSize); break;
@@ -1199,6 +1341,16 @@ namespace DXEngine
         v.failed = thumb.state == ThumbnailCache::State::Failed;
         v.selected = e.path == m_Selected;
         v.badgeCheck = imported != nullptr;
+        if (used)
+        {
+            v.missing = used->missing;
+            if (used->missing)        { v.caption = "Missing"; v.detail.clear(); }
+            else if (used->unreadable) { v.caption += " - not readable"; v.failed = true; v.badgeCheck = false; }
+            else if (used->notLoaded) { v.caption += " - not loaded"; v.failed = true; v.badgeCheck = false; }
+            else if (used->lacks)     { v.caption += " - a part is missing"; v.failed = true; v.badgeCheck = false; }
+            else if (used->engine)    v.caption += " - engine";
+            else if (used->outside)   v.caption += " - outside";
+        }
 
         ImGui::PushID(e.path.c_str());
         const BrowserUi::ItemResult r = m_ListView ? BrowserUi::DrawRow(v, rowWidth) : BrowserUi::DrawTile(v, tile);
@@ -1207,7 +1359,7 @@ namespace DXEngine
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) Select(&e);
 
         // drag: a model onto the viewport adds it there
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip | ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
+        if (!v.missing && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip | ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
         {
             char payload[kPayloadSize] = {};
             std::strncpy(payload, full.c_str(), sizeof(payload) - 1);
@@ -1255,6 +1407,7 @@ namespace DXEngine
 
     bool AssetsPanel::Activate(EditorContext& ctx, const std::string& path)
     {
+        if (m_ShowUsed) for (const UsedEntry& u : m_Used) if (u.entry.path == path) { PrimaryAction(ctx, AssetEntry(u.entry)); return true; }
         for (const AssetEntry& e : m_Entries)
             if (e.path == path) { PrimaryAction(ctx, e); return true; }
         return false;
@@ -1262,6 +1415,7 @@ namespace DXEngine
 
     void AssetsPanel::PrimaryAction(EditorContext& ctx, const AssetEntry& e)
     {
+        if (const SceneAsset* used = UsedInfo(e); used && used->missing) { ctx.sceneAssets.AskWhereIs(SceneAsset(*used)); return; }
         switch (e.kind)
         {
         case AssetKind::Model:
@@ -1285,9 +1439,40 @@ namespace DXEngine
         }
     }
 
+    // What the scene's own list offers for a file, as menu items or as buttons.
+    void AssetsPanel::DrawUsedActions(EditorContext& ctx, const SceneAsset& asset, bool menu)
+    {
+        const EditorTheme::Palette& c = EditorTheme::Colors();
+        const auto action = [&](const char* label, bool primary)
+        {
+            if (menu) return ImGui::MenuItem(label);
+            if (primary) ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            const bool clicked = ImGui::Button(label, ImVec2(-1.0f, primary ? ImGui::GetFrameHeight() * 1.1f : 0.0f));
+            if (primary) ImGui::PopStyleColor();
+            return clicked;
+        };
+        const bool another = asset.lacks || asset.unreadable;
+        if ((asset.missing || another) && !asset.ground && action(asset.missing ? "Find file..." : "Use another file...", true)) ctx.sceneAssets.AskWhereIs(asset);
+        if ((asset.notLoaded || another) && action("Load again", asset.notLoaded)) ctx.sceneAssets.LoadAgain();
+        if (!asset.users.empty() && ctx.scene && action("Select the objects that use it", false))
+        {
+            std::vector<Entity> users;
+            for (const Uuid& id : asset.users) if (const Entity e = ctx.scene->FindByUuid(id); e.IsValid()) users.push_back(e);
+            ctx.selection.SetMany(users);
+            ctx.revealSelection = true;
+        }
+    }
+
     void AssetsPanel::DrawAssetMenu(EditorContext& ctx, const AssetEntry& e)
     {
         const std::string full = FullPath(e.path);
+        if (const SceneAsset* used = UsedInfo(e))
+        {
+            const SceneAsset asset = *used;
+            DrawUsedActions(ctx, asset, true);
+            if (asset.missing) { if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(full.c_str()); return; }
+            ImGui::Separator();
+        }
         switch (e.kind)
         {
         case AssetKind::Model:
@@ -1342,6 +1527,20 @@ namespace DXEngine
         const std::string full = FullPath(e.path);
         ImGui::TextUnformatted(e.name.c_str());
         ImGui::TextColored(c.textDim, "%s", e.path.c_str());
+        if (const SceneAsset* used = UsedInfo(e))
+        {
+            if (used->missing)
+            {
+                ImGui::TextColored(c.danger, "There is no such file.");
+                ImGui::TextColored(c.textDim, used->ground ? "The scene keeps the shape's name; put the file back to have the ground again."
+                                                           : "Double click to say where it is now. What the scene says about it is kept until then.");
+                return;
+            }
+            if (used->unreadable) ImGui::TextColored(c.warning, "It could not be read: the log below says why.");
+            if (used->notLoaded) ImGui::TextColored(c.warning, "The scene was opened without it.");
+            if (used->lacks)     ImGui::TextColored(c.warning, "The scene asks for a part it does not have.");
+            if (used->outside)   ImGui::TextColored(c.warning, "Outside the project's folder: moving the project leaves it behind.");
+        }
         ImGui::TextColored(c.textDim, "%s  -  %s", Assets::AssetKindName(e.kind), Assets::FormatBytes(e.sizeBytes).c_str());
 
         switch (e.kind)
@@ -1394,16 +1593,20 @@ namespace DXEngine
         const AssetEntry e = *selected;                           // a copy: a rescan from the buttons below must not leave it dangling
         const std::string full = FullPath(e.path);
 
+        const SceneAsset* found = UsedInfo(e);
+        const std::unique_ptr<const SceneAsset> used = found ? std::make_unique<const SceneAsset>(*found) : nullptr;
+        const bool missing = used && used->missing;
+
         // ---- the picture
         ThumbnailCache::Thumb thumb;
-        switch (e.kind)
+        if (!missing) switch (e.kind)
         {
         case AssetKind::Model:   thumb = m_Thumbs.Model(full); break;
         case AssetKind::Texture: thumb = m_Thumbs.Image(full, ThumbnailCache::kPreviewSize); break;
         case AssetKind::Skybox:  thumb = m_Thumbs.Image(e.isCubeMap ? FullPath(e.faces[2]) : full, ThumbnailCache::kPreviewSize); break;
         default: break;
         }
-        const float side = std::min(ImGui::GetContentRegionAvail().x, 300.0f * scale);
+        const float side = std::min(ImGui::GetContentRegionAvail().x, (missing ? 72.0f : 300.0f) * scale);      // (nothing to see: what to do about it comes first)
         {
             ImDrawList* list = ImGui::GetWindowDrawList();
             const ImVec2 min = ImGui::GetCursorScreenPos();
@@ -1415,7 +1618,7 @@ namespace DXEngine
                                          thumb.width, thumb.height, 4.0f * scale);
             else
                 EditorIcons::Draw(list, BrowserUi::KindIcon(e.kind), ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f), side * 0.3f,
-                                  BrowserUi::Tint(BrowserUi::KindColor(e.kind), 0.6f));
+                                  BrowserUi::Tint(missing ? c.danger : BrowserUi::KindColor(e.kind), 0.6f));
             list->AddRectFilled(ImVec2(min.x + 4.0f * scale, max.y - 4.0f * scale), ImVec2(max.x - 4.0f * scale, max.y - 1.0f * scale),
                                 BrowserUi::Tint(BrowserUi::KindColor(e.kind)), 2.0f);
         }
@@ -1429,7 +1632,27 @@ namespace DXEngine
         ImGui::Separator();
         ImGui::Spacing();
 
+        if (used)
+        {
+            ImGui::PushTextWrapPos();
+            if (missing) ImGui::TextColored(c.danger, used->ground ? "This file is missing. The scene keeps its name: put it back to have the ground again."
+                                                                  : "This file is missing. The scene keeps what it says about it.");
+            else if (used->unreadable) ImGui::TextColored(c.warning, "This file is there, but could not be read (the log below says why). The scene keeps what it says about it.");
+            else if (used->notLoaded) ImGui::TextColored(c.warning, "The scene was opened without it.");
+            else if (used->lacks)     ImGui::TextColored(c.warning, "The scene asks for a part that this file does not have: it is not quite the file it was. The scene keeps what it says about it.");
+            else if (used->outside)   ImGui::TextColored(c.warning, "Outside the project's folder: moving the project leaves it behind.");
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+            DrawUsedActions(ctx, *used, false);
+            ImGui::Spacing();
+        }
         Field("Path", e.path);
+        if (used)
+        {
+            const size_t users = used->users.size();
+            Field("Used by", (users == 0 ? std::string() : std::to_string(users) + (users == 1 ? " object" : " objects")) + (used->environment ? users ? ", and the sky or its light" : "The sky or its light" : ""));
+        }
+        if (missing) return;
         Field("Size", Assets::FormatBytes(e.sizeBytes));
 
         // ---- what it is made of

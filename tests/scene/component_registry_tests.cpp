@@ -75,6 +75,7 @@ static void TestEveryEngineComponentIsRegistered()
     {
         CHECK(t.has && t.remove);
         if (t.Is(ComponentFlag::Internal)) { CHECK(t.key.empty() && !t.save && !t.load); continue; }
+        if (t.name == types.Find<UnloadedComponent>()->name) { CHECK(t.key.empty() && !t.save && !t.load && t.copy); continue; }     // written under the keys of what it stands for
         CHECK(!t.key.empty());
         CHECK(keys.insert(t.key).second);
         CHECK(static_cast<bool>(t.save) == static_cast<bool>(t.load));

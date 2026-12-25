@@ -74,6 +74,8 @@ namespace DXEngine
         // Which state the scene is in: undo comes back to the same number, so "is it as it was then?" can be asked. (Without a history: another
         // number with every edit.)
         uint64_t State() const { return IsActive() ? m_Numbers[m_Index] : ~m_Version; }
+        // The scene's text at the current step; null without a history. (Valid until the next change to it.)
+        const std::string* Text() const { return IsActive() ? &m_States[m_Index] : nullptr; }
         void Clear() { m_States.clear(); m_Numbers.clear(); m_Index = 0; m_Bytes = 0; ++m_Version; }
 
     private:

@@ -21,7 +21,7 @@ namespace DXEngine::TerrainBlend
             const TerrainLayer& p = a[i];
             const TerrainLayer& q = b[i];
             if (p.name != q.name || p.color.x != q.color.x || p.color.y != q.color.y || p.color.z != q.color.z || p.tile != q.tile
-                || p.roughness != q.roughness || p.displacement != q.displacement || p.rule != q.rule
+                || p.roughness != q.roughness || p.displacement != q.displacement || p.rule != q.rule || p.missing != q.missing
                 || !same(p.albedo, q.albedo) || !same(p.normal, q.normal) || !same(p.roughnessMap, q.roughnessMap)
                 || !same(p.occlusionMap, q.occlusionMap) || !same(p.heightMap, q.heightMap))
                 return false;

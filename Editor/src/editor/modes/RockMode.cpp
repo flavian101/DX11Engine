@@ -124,6 +124,7 @@ namespace DXEngine
                 other.sculpt = rock.sculpt;
                 other.sculpt.version = version;
                 other.preset = rock.preset;
+                other.assetMissing = false;
                 changedRock = true;
             }
             for (auto [id, scatter] : ctx.scene->Registry().view<ScatterComponent>().each())
@@ -212,6 +213,7 @@ namespace DXEngine
         Remember(id, r);                         // (also when it fails: said once, not every frame)
         if (!WriteRockFile(ctx, r, r.asset)) { m_FileProblem = "Its file could not be written (the Console says why)."; return; }
         m_FileProblem = nullptr;
+        r.assetMissing = false;
         if (Spread(ctx, rock, r, r.asset)) ctx.MarkEdited();
     }
 
