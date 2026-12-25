@@ -146,24 +146,33 @@ namespace DXEngine
 			return t * t * (3.0f - 2.0f * t);
 		}
 
-		// ------------------------------------------------------------ out to the GPU
-		// Chains the local transforms down the skeleton and multiplies each bone by its offset (inverse bind) matrix. The result is
-		// TRANSPOSED: the shader multiplies column vectors.
-		inline void ToSkinMatrices(const Skeleton& skeleton, const Pose& pose, std::vector<DirectX::XMFLOAT4X4>& out)
+		// ------------------------------------------------------------ chained
+		// Every bone's place in the model: its local transform chained onto its parents'.
+		inline void ToModelMatrices(const Skeleton& skeleton, const Pose& pose, std::vector<DirectX::XMMATRIX>& out)
 		{
 			using namespace DirectX;
-			const size_t count = skeleton.GetBoneCount();
-			out.resize(count);
-			std::vector<XMMATRIX> world(count);
-			for (size_t i = 0; i < count; ++i)
+			out.resize(skeleton.GetBoneCount());
+			for (size_t i = 0; i < out.size(); ++i)
 			{
 				const Bone& bone = skeleton.GetBone(i);
 				const XMMATRIX local = i < pose.bones.size() ? ToMatrix(pose.bones[i]) : XMLoadFloat4x4(&bone.LocalTransform);
 				// a root bone is placed with the non-bone nodes above it (Bone::RootParentTransform)
-				world[i] = bone.ParentIndex < 0 ? local * XMLoadFloat4x4(&bone.RootParentTransform)
-				                                : local * world[bone.ParentIndex];
-				XMStoreFloat4x4(&out[i], XMMatrixTranspose(XMLoadFloat4x4(&bone.OffsetMatrix) * world[i]));
+				out[i] = bone.ParentIndex < 0 ? local * XMLoadFloat4x4(&bone.RootParentTransform)
+				                              : local * out[bone.ParentIndex];
 			}
+		}
+
+		// ------------------------------------------------------------ out to the GPU
+		// The chained transforms, each bone's multiplied by its offset (inverse bind) matrix. The result is
+		// TRANSPOSED: the shader multiplies column vectors.
+		inline void ToSkinMatrices(const Skeleton& skeleton, const Pose& pose, std::vector<DirectX::XMFLOAT4X4>& out)
+		{
+			using namespace DirectX;
+			std::vector<XMMATRIX> world;
+			ToModelMatrices(skeleton, pose, world);
+			out.resize(world.size());
+			for (size_t i = 0; i < world.size(); ++i)
+				XMStoreFloat4x4(&out[i], XMMatrixTranspose(XMLoadFloat4x4(&skeleton.GetBone(i).OffsetMatrix) * world[i]));
 		}
 	}
 }

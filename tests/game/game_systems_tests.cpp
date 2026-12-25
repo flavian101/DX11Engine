@@ -2,12 +2,16 @@
 // gameplay systems (character controller on a terrain, rotator, mover), GameInput and game.json.
 #include "camera/Camera.h"
 #include "events/MouseEvent.h"
+#include "game/AnimationSources.h"
 #include "game/GameInput.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
+#include "physics/ColliderComponent.h"
 #include "physics/ScenePhysics.h"
+#include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include "scene/GameRuntime.h"
+#include "scene/animation/AnimationStates.h"
 #include "scene/SceneCamera.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
@@ -263,7 +267,7 @@ static void TestRotatorAndMover()
 
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
-    CHECK(game.SystemCount() == 6);
+    CHECK(game.SystemCount() == 7);
     CHECK(game.Start(scene));
     for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
 
@@ -335,6 +339,161 @@ static void TestGameProject()
     std::filesystem::remove_all(dir);
 }
 
+// ------------------------------------------------------------------------------------------------ what the animation states are told
+static AnimationStatesComponent AllValues()
+{
+    AnimationStatesComponent s;
+    const auto add = [&](const char* name, AnimationValueKind kind, AnimationSource source) { AnimationStates::AddValue(s, name, kind).source = source; };
+    add("speed", AnimationValueKind::Number, AnimationSource::Speed);
+    add("forward", AnimationValueKind::Number, AnimationSource::ForwardSpeed);
+    add("sideways", AnimationValueKind::Number, AnimationSource::SidewaysSpeed);
+    add("up", AnimationValueKind::Number, AnimationSource::UpSpeed);
+    add("air", AnimationValueKind::Number, AnimationSource::SecondsInAir);
+    add("ground", AnimationValueKind::YesNo, AnimationSource::OnGround);
+    add("jumped", AnimationValueKind::Signal, AnimationSource::Jumped);
+    add("mine", AnimationValueKind::Number, AnimationSource::Game);
+    return s;
+}
+
+static void TestWhatACharacterTellsItsAnimation()
+{
+    constexpr float dt = 1.0f / 60.0f;
+    Scene scene;
+    Slope(scene);
+    Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 3.0f, 0.0f });
+    Entity model = scene.CreateEntity("model", player);                  // the Animator hangs somewhere below the character, turned
+    model.Get<TransformComponent>().SetEulerDegrees(0.0f, 180.0f, 0.0f);
+    AnimationStatesComponent& s = model.Add<AnimationStatesComponent>(AllValues());
+    TransformSystem::Update(scene);
+    CHECK(AnimationSources::BodyOf(scene, model) == player);
+    CharacterControllerComponent& c = player.Get<CharacterControllerComponent>();
+    ScenePhysics physics;
+    physics.Begin(scene);
+    const std::unique_ptr<IGameSystem> sources = GameSystems::MakeAnimationSourcesSystem();
+    AnimationStates::SetNumber(s, "mine", 5.0f);
+    sources->OnStart(scene);
+    CHECK(AnimationStates::Get(s, "mine") == 0.0f);                      // the game begins with the start values, not with what was tried
+    AnimationStates::SetNumber(s, "mine", 5.0f);
+    const auto step = [&](const PlayerInput& input, int frames = 1)
+    {
+        for (int i = 0; i < frames; ++i) { GameSystems::StepCharacter(scene, physics, player, input, dt); sources->OnUpdate(scene, dt); }
+    };
+    const auto get = [&](const char* name) { return AnimationStates::Get(s, name); };
+
+    step({}, 10);
+    CHECK(Near(get("speed"), 0.0f, 0.01f) && get("ground") == 1.0f && get("air") == 0.0f && get("jumped") == 0.0f);
+    PlayerInput forward; forward.moveZ = 1.0f;
+    step(forward, 30);
+    CHECK(Near(get("speed"), c.walkSpeed, 0.05f) && Near(get("forward"), c.walkSpeed, 0.05f) && Near(get("sideways"), 0.0f, 0.05f));
+    PlayerInput left; left.moveX = -1.0f; left.run = true;
+    step(left, 30);
+    CHECK(Near(get("speed"), c.runSpeed, 0.1f) && Near(get("sideways"), -c.runSpeed, 0.1f) && Near(get("forward"), 0.0f, 0.05f));
+    PlayerInput back; back.moveZ = -1.0f;
+    step(back, 30);
+    CHECK(Near(get("forward"), -c.walkSpeed, 0.05f));
+
+    PlayerInput jump; jump.jump = true;
+    step(jump);
+    CHECK(get("jumped") == 1.0f && get("ground") == 0.0f && get("up") > 3.0f && get("air") > 0.0f);
+    for (AnimationLive& v : s.runtime.values) if (v.name == "jumped") v.left = -1.0f;          // somebody took it
+    step({}, 10);
+    CHECK(get("jumped") == 0.0f && Near(get("air"), 11.0f * dt, 1e-4f));                        // told once
+    step({}, 60);
+    CHECK(get("ground") == 1.0f && get("air") == 0.0f && get("mine") == 5.0f);
+
+    // walking off an edge is no jump
+    player.Get<TransformComponent>().position.y += 3.0f;
+    step({}, 5);
+    CHECK(get("ground") == 0.0f && get("jumped") == 0.0f && get("up") < 0.0f);
+}
+
+static void TestLiftsAndWallsAreNoWalking()
+{
+    constexpr float dt = 1.0f / 60.0f;
+    Scene scene;
+    const auto box = [&](const char* name, const XMFLOAT3& at, const XMFLOAT3& size)
+    {
+        Entity e = scene.CreateEntity(name);
+        e.Get<TransformComponent>().position = at;
+        e.Get<TransformComponent>().scale = size;
+        ColliderComponent collider; collider.shape = ColliderShape::Box; collider.size = { 1, 1, 1 };
+        e.Add<ColliderComponent>(collider);
+        return e;
+    };
+    Entity raft = box("raft", { 0, -0.5f, 0 }, { 6, 1, 6 });
+    MoverComponent m; m.offset = { 30.0f, 0.0f, 0.0f }; m.duration = 10.0f; m.smooth = false;       // 3 m/s sideways
+    raft.Add<MoverComponent>(m);
+    Entity player = SceneFactory::CreatePlayer(scene, { 0.0f, 0.0f, 0.0f });
+    AnimationStatesComponent& s = player.Add<AnimationStatesComponent>(AllValues());
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    CHECK(game.Start(scene));
+    for (int i = 0; i < 60; ++i) CHECK(game.Update(scene, dt));
+    CHECK(player.Get<TransformComponent>().position.x > 2.5f);                                      // it is carried
+    CHECK(AnimationStates::Get(s, "speed") < 0.05f && AnimationStates::Get(s, "ground") == 1.0f);   // standing still
+    game.Stop(scene);
+
+    // against a wall the legs stop
+    Scene room;
+    Slope(room);
+    Entity wall = room.CreateEntity("wall");
+    wall.Get<TransformComponent>().position = { 0, 4, 2 };
+    ColliderComponent w; w.shape = ColliderShape::Box; w.size = { 10, 6, 1 };
+    wall.Add<ColliderComponent>(w);
+    Entity walker = SceneFactory::CreatePlayer(room, { 0.0f, 3.0f, 0.0f });
+    TransformSystem::Update(room);
+    ScenePhysics physics;
+    physics.Begin(room);
+    PlayerInput forward; forward.moveZ = 1.0f;
+    for (int i = 0; i < 90; ++i) GameSystems::StepCharacter(room, physics, walker, forward, dt);
+    const XMFLOAT3 v = walker.Get<CharacterControllerComponent>().runtime.velocity;
+    CHECK(std::sqrt(v.x * v.x + v.z * v.z) < 0.1f);
+}
+
+static void TestValuesWithoutACharacter()
+{
+    // somebody a Mover carries about has no controller: it is measured. And a Trigger's news arrive
+    constexpr float dt = 1.0f / 60.0f;
+    Scene scene;
+    Entity cart = scene.CreateEntity("cart");
+    cart.Get<TransformComponent>().SetEulerDegrees(0.0f, 90.0f, 0.0f);                              // looks along +X
+    MoverComponent m; m.offset = { 20.0f, 0.0f, 0.0f }; m.duration = 10.0f; m.smooth = false;
+    cart.Add<MoverComponent>(m);
+    AnimationStatesComponent values = AllValues();
+    Entity area = scene.CreateEntity("area");
+    area.Get<TransformComponent>().position = { 0, 0, 50 };
+    area.Add<TriggerComponent>();
+    AnimationValue& near_ = AnimationStates::AddValue(values, "somebody", AnimationValueKind::YesNo);
+    near_.source = AnimationSource::InTrigger; near_.trigger = scene.GetUuid(area);
+    AnimationValue& came = AnimationStates::AddValue(values, "came", AnimationValueKind::Signal);
+    came.source = AnimationSource::InTrigger; came.trigger = scene.GetUuid(area);
+    AnimationStatesComponent& s = cart.Add<AnimationStatesComponent>(std::move(values));
+    Entity guest = scene.CreateEntity("guest");
+    guest.Add<CharacterControllerComponent>();
+    guest.Get<TransformComponent>().position = { 0, 0, 40 };
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    CHECK(game.Start(scene));
+    for (int i = 0; i < 30; ++i) game.Update(scene, dt);
+    CHECK(Near(AnimationStates::Get(s, "speed"), 2.0f, 0.01f) && Near(AnimationStates::Get(s, "forward"), 2.0f, 0.01f) && AnimationStates::Get(s, "ground") == 1.0f);
+    CHECK(AnimationStates::Get(s, "somebody") == 0.0f && AnimationStates::Get(s, "came") == 0.0f);
+    guest.Get<TransformComponent>().position = { 0, 0, 50 };
+    game.Update(scene, dt); game.Update(scene, dt);
+    CHECK(AnimationStates::Get(s, "somebody") == 1.0f && AnimationStates::Get(s, "came") == 1.0f);
+    // put somewhere else: that is no running
+    cart.Remove<MoverComponent>();
+    game.Update(scene, dt); game.Update(scene, dt);
+    cart.Get<TransformComponent>().position = { 500.0f, 0.0f, 0.0f };
+    game.Update(scene, dt);
+    CHECK(AnimationStates::Get(s, "speed") == 0.0f);
+    // the Trigger is gone, and so is the cart: nothing breaks
+    scene.DestroyEntity(area);
+    CHECK(game.Update(scene, dt) && AnimationStates::Get(s, "somebody") == 0.0f);
+    scene.DestroyEntity(cart);
+    CHECK(game.Update(scene, dt));
+    game.Stop(scene);
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -346,6 +505,9 @@ int main()
         { "character: jump, gravity, no terrain",          TestCharacterJumpsAndFalls },
         { "character: mouse look, eyes tilt",              TestCharacterLooksWithTheMouse },
         { "rotator and mover through the runtime",         TestRotatorAndMover },
+        { "animation values: how a character goes",        TestWhatACharacterTellsItsAnimation },
+        { "animation values: lifts and walls",             TestLiftsAndWallsAreNoWalking },
+        { "animation values: a Mover, a Trigger",          TestValuesWithoutACharacter },
         { "game input: mouse while captured",              TestGameInput },
         { "game.json",                                     TestGameProject },
     };

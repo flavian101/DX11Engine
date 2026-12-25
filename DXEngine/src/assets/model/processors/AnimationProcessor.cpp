@@ -17,11 +17,17 @@ namespace DXEngine
 			return animations;
 		}
 		animations.reserve(scene->mNumAnimations);
+		std::set<std::string> names;
 
 		for (unsigned int i = 0; i < scene->mNumAnimations; i++)
 		{
 			const aiAnimation* aiAnim = scene->mAnimations[i];
-			auto clip = ProcessAnimation(aiAnim, skeleton);
+			// The scene, and an animation state, know a clip by its name: every clip of a file has one of its own, the same at every import
+			// (of the file, not of what this loader read before it).
+			const std::string given = aiAnim->mName.length ? aiAnim->mName.C_Str() : "Animation " + std::to_string(i + 1);
+			std::string name = given;
+			for (int n = 2; !names.insert(name).second; ++n) name = given + " " + std::to_string(n);
+			auto clip = ProcessAnimation(aiAnim, skeleton, name);
 			if (clip)
 			{
 				animations.push_back(clip);
@@ -36,19 +42,12 @@ namespace DXEngine
 
 		return animations;
 	}
-	std::shared_ptr<AnimationClip> AnimationProcessor::ProcessAnimation(const aiAnimation* aiAnim, std::shared_ptr<Skeleton> skeleton)
+	std::shared_ptr<AnimationClip> AnimationProcessor::ProcessAnimation(const aiAnimation* aiAnim, std::shared_ptr<Skeleton> skeleton, const std::string& animName)
 	{
 		if (!aiAnim || !skeleton)
 		{
 			Log::Warning("Import", "AnimationProcessor: Invalid animation or skeleton");
 			return nullptr;
-		}
-
-		//Get animation name
-		std::string animName = aiAnim->mName.C_Str();
-		if (animName.empty())
-		{
-			animName = "Animation_" + std::to_string(m_AnimationsProcessed);
 		}
 
 		// Calculate duration and ticks per second

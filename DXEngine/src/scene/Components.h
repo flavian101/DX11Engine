@@ -505,11 +505,12 @@ namespace DXEngine
         float pitch = 0.0f;                // radians, the child camera's tilt
         float verticalSpeed = 0.0f;        // metres a second, up positive
         bool  grounded = false;
+        DirectX::XMFLOAT3 velocity{ 0.0f, 0.0f, 0.0f };   // metres a second over what it stands on (a lift does not count): what it really did, not what was asked
         float stepLag = 0.0f;              // metres: how far the entity is still behind its feet after a step (it glides up, it does not jump)
 
         CharacterRuntime() = default;
         CharacterRuntime(const CharacterRuntime&) {}
-        CharacterRuntime& operator=(const CharacterRuntime&) { started = false; yaw = pitch = verticalSpeed = stepLag = 0.0f; grounded = false; return *this; }
+        CharacterRuntime& operator=(const CharacterRuntime&) { started = false; yaw = pitch = verticalSpeed = stepLag = 0.0f; velocity = { 0.0f, 0.0f, 0.0f }; grounded = false; return *this; }
     };
 
     struct CharacterControllerComponent

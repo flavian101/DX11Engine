@@ -2,6 +2,7 @@
 #include "ViewportPanel.h"
 #include "assets/AssetNames.h"
 #include "AssetsPanel.h"
+#include "AnimationStatesPanel.h"
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
 #include "MetreGrid.h"
@@ -374,10 +375,12 @@ namespace DXEngine
         mainView.SetHidden(ctx.scene ? EditorFlags::HiddenEntities(*ctx.scene) : std::vector<uint32_t>{});    // the hierarchy's eye
 
         // The viewport's keys work while it has the keyboard, and also while the mouse is over it: picking a tool in the Tools window
-        // must not turn the brush and mode keys off. Not while the keyboard is in the Hierarchy, whose Delete / Ctrl+D are its own.
+        // must not turn the brush and mode keys off. Not while the keyboard is in the Hierarchy, whose Delete / Ctrl+D are its own, nor in
+        // the Animation window: its Delete is about a state, not about the character.
         const ImGuiWindow* keyboard = ImGui::GetCurrentContext()->NavWindow;
-        const bool hierarchyKeys = keyboard && keyboard->RootWindow && std::strcmp(keyboard->RootWindow->Name, HierarchyPanel::kWindowTitle) == 0;
-        if ((ctx.viewportFocused || (ctx.viewportHovered && !hierarchyKeys)) && !ctx.flying && !ImGui::GetIO().WantTextInput)
+        const auto keysIn = [&](const char* window) { return keyboard && keyboard->RootWindow && std::strcmp(keyboard->RootWindow->Name, window) == 0; };
+        const bool hierarchyKeys = keysIn(HierarchyPanel::kWindowTitle);
+        if ((ctx.viewportFocused || (ctx.viewportHovered && !hierarchyKeys && !keysIn(AnimationStatesPanel::kWindowTitle))) && !ctx.flying && !ImGui::GetIO().WantTextInput)
             HandleShortcuts(ctx);
         // F frames the selection from the Hierarchy too (Unity's Hierarchy and Unreal's Outliner do): pick a row, press F, see it
         else if (hierarchyKeys && !ctx.flying && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl

@@ -1,0 +1,39 @@
+#pragma once
+#include "AnimationClip.h"
+#include "AnimationStates.h"
+#include <DirectXMath.h>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace DXEngine
+{
+    // ==================================================================
+    // AnimationSetup: animation states made from what a model brings along. It finds out which clip is the walk from the names, and how fast
+    // that walk goes from its feet; what it makes is an ordinary set of states, to be changed by hand from there.
+    // ==================================================================
+    namespace AnimationSetup
+    {
+        // How fast the ground has to go by for a clip's feet not to slide, in metres a second: the speed of the lowest bone while it is down.
+        // 'toWorld' is the Animator entity's world matrix (a model made in centimetres; a turned one).
+        struct Ground
+        {
+            float speed = 0.0f;
+            float travels = 0.0f;       // metres the clip itself moves the body on in one round: such a clip runs away from its entity and jumps back
+        };
+        Ground GroundOf(const AnimationClip& clip, const Skeleton& skeleton, DirectX::FXMMATRIX toWorld);
+
+        // The clips of a character, by their names ("Armature|Walk_Loop" is a walk, "Jump_Land" a landing): an index each, -1 = none found.
+        struct Character { int idle = -1, walk = -1, run = -1, jump = -1, fall = -1, land = -1; };
+        Character FindCharacter(const std::vector<std::shared_ptr<AnimationClip>>& clips);
+
+        // States for somebody who stands, walks, runs, jumps, falls and lands, as far as there are clips for it, with the values they need and
+        // their sources. 'walkSpeed' and 'runSpeed' (a Character controller's) place a clip whose feet say nothing. Without any clip that is
+        // recognised: one state with the first clip.
+        AnimationStatesComponent ForCharacter(const std::vector<std::shared_ptr<AnimationClip>>& clips, const Character& found, const Skeleton* skeleton,
+                                              DirectX::FXMMATRIX toWorld, float walkSpeed = 4.0f, float runSpeed = 8.0f);
+
+        // "Skeleton|7 Jump_Land" -> "Jump Land": a clip's name as a person would say it.
+        std::string Readable(const std::string& clip);
+    }
+}

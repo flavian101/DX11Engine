@@ -5,6 +5,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
+#include "scene/animation/AnimationStates.h"
 #include <algorithm>
 #include <cmath>
 
@@ -146,11 +147,16 @@ namespace DXEngine
     {
         for (const auto& [original, copy] : pairs)
         {
-            Entity mover = copy;
-            MoverComponent* m = mover.TryGet<MoverComponent>();
-            if (!m || m->trigger.IsNull()) continue;
-            for (const auto& [other, its] : pairs)
-                if (scene.GetUuid(other) == m->trigger) { m->trigger = scene.GetUuid(its); break; }
+            const auto follow = [&](Uuid& trigger)
+            {
+                if (trigger.IsNull()) return;
+                for (const auto& [other, its] : pairs)
+                    if (scene.GetUuid(other) == trigger) { trigger = scene.GetUuid(its); break; }
+            };
+            Entity one = copy;
+            if (MoverComponent* m = one.TryGet<MoverComponent>()) follow(m->trigger);
+            if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())
+                for (AnimationValue& v : a->values) follow(v.trigger);
         }
     }
 }

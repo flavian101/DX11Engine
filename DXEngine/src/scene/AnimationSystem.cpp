@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "AnimationSystem.h"
 #include "Scene.h"
+#include "animation/AnimationStatePlayer.h"
 #include <algorithm>
 
 namespace DXEngine
@@ -62,12 +63,29 @@ namespace DXEngine
                 else
                     a.boneMatrices.clear();                  // nothing to play: the skinned meshes draw unskinned
             }
+
+            // Its states choose the clips. The Animator's own clip, repeat and time are left as they are (they are saved, and what it plays
+            // without states); its speed goes on top of each state's, and paused is paused.
+            void Step(AnimatorComponent& a, AnimationStatesComponent& states, float deltaSeconds)
+            {
+                AnimationStatesRuntime& rt = states.runtime;
+                if (!rt.player) rt.player = std::make_shared<AnimationStatePlayer>();
+                rt.player->Update(states, rt.values, a.skeleton, a.clips, a.playing ? deltaSeconds : 0.0f, a.speed);
+                if (a.skeleton && rt.player->HasPose()) AnimationPose::ToSkinMatrices(*a.skeleton, rt.player->Shown(), a.boneMatrices);
+                else a.boneMatrices.clear();
+                a.runtime.controller.reset();            // (without the states again: from the Animator's own clip)
+                a.runtime.clipIndex = -1;
+            }
         }
 
         void Update(Scene& scene, float deltaSeconds)
         {
-            for (auto [entity, animator] : scene.Registry().view<AnimatorComponent>().each())
-                Step(animator, deltaSeconds);
+            entt::registry& registry = scene.Registry();
+            for (auto [entity, animator] : registry.view<AnimatorComponent>().each())
+                if (AnimationStatesComponent* states = registry.try_get<AnimationStatesComponent>(entity); states && !states->states.empty())
+                    Step(animator, *states, deltaSeconds);
+                else
+                    Step(animator, deltaSeconds);
         }
 
         void SetClip(AnimatorComponent& animator, int clip)

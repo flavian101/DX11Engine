@@ -13,6 +13,8 @@ namespace DXEngine
     {
         // For every Animator: builds its controller if it has none, applies its settings (clip, speed, mode, playing, a
         // scrubbed time), steps it by 'deltaSeconds' and stores the new time, state and bone matrices back in the component.
+        // One that has an AnimationStatesComponent beside it (animation/AnimationStates.h) plays what its states say instead: the settings
+        // edits and CrossFade below do nothing for it then, but for Play and Pause.
         void Update(Scene& scene, float deltaSeconds);
 
         // Settings edits (what the inspector's buttons do). They only change the component; Update applies them.

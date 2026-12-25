@@ -891,6 +891,22 @@ namespace DXEngine
         if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
             ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);   // a layout saved before the Console existed: a tab beside the browser
         { DX_CPU_SCOPE("Console"); m_Console.OnImGui(&m_ShowConsole); }
+        {
+            DX_CPU_SCOPE("Animation");
+            // under the viewport, where the character is seen while its states are tried; asked for by a button it comes to the front
+            const ImGuiWindow* window = ImGui::FindWindowByName(AnimationStatesPanel::kWindowTitle);
+            if (AnimationStatesPanel::TakeShowRequest())
+            {
+                m_ShowAnimation = true;
+                if (window && window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+                else ImGui::SetNextWindowFocus();
+            }
+            if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
+                ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);
+            else
+                ImGui::SetNextWindowSize(ImVec2(900.0f * EditorTheme::Scale(), 420.0f * EditorTheme::Scale()), ImGuiCond_FirstUseEver);
+            m_Animation.OnImGui(m_Ctx, &m_ShowAnimation);
+        }
         DrawShortcutsWindow();
 
         // Over the scene picture the mouse belongs to the scene (picking, cursor capture); everywhere else to the panels.
@@ -1048,6 +1064,7 @@ namespace DXEngine
             ImGui::MenuItem(AssetsPanel::kWindowTitle, nullptr, &m_ShowAssets);
             ImGui::MenuItem(SceneBrowser::kWindowTitle, nullptr, &m_ShowScenes);
             ImGui::MenuItem(ConsolePanel::kWindowTitle, nullptr, &m_ShowConsole);
+            ImGui::MenuItem(AnimationStatesPanel::kWindowTitle, nullptr, &m_ShowAnimation);
             ImGui::Separator();
             ImGui::MenuItem("Collision", nullptr, &m_Ctx.showCollision);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("What is solid while the game runs, as lines (also during Play). Green: stands still, blue: moves");
@@ -1214,6 +1231,7 @@ namespace DXEngine
             ImGui::DockBuilderDockWindow(SceneBrowser::kWindowTitle, leftBottom);
             ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(ConsolePanel::kWindowTitle, bottom);
+            ImGui::DockBuilderDockWindow(AnimationStatesPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
             ImGui::DockBuilderDockWindow("Environment", right);

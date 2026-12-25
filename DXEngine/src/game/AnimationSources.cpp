@@ -1,0 +1,122 @@
+#include "dxpch.h"
+#include "AnimationSources.h"
+#include "game/GameSystems.h"
+#include "physics/TriggerComponent.h"
+#include "scene/Scene.h"
+#include "scene/animation/AnimationStates.h"
+#include <cmath>
+#include <unordered_map>
+
+namespace DXEngine
+{
+    using namespace DirectX;
+
+    namespace
+    {
+        constexpr float kFastest = 100.0f;           // metres a second: faster is no walk, somebody was put somewhere else
+
+        class AnimationSourcesSystem final : public IGameSystem
+        {
+        public:
+            void OnStart(Scene& scene) override
+            {
+                m_Were.clear();
+                for (auto [id, states] : scene.Registry().view<AnimationStatesComponent>().each()) AnimationStates::Restart(states);
+            }
+            void OnStop(Scene&) override { m_Were.clear(); }
+
+            void OnUpdate(Scene& scene, float dt) override
+            {
+                std::unordered_map<entt::entity, Was> are;
+                for (auto [id, states] : scene.Registry().view<AnimationStatesComponent>().each())
+                {
+                    bool any = false;
+                    for (const AnimationValue& v : states.values) any |= v.source != AnimationSource::Game;
+                    if (!any) continue;
+                    const Entity body = AnimationSources::BodyOf(scene, scene.Wrap(id));
+                    auto found = are.find(body.Id());
+                    if (found == are.end()) found = are.emplace(body.Id(), Now(scene, body, dt)).first;     // (several may be carried by one)
+                    Write(scene, states, found->second.going);
+                }
+                m_Were = std::move(are);                 // who is gone is forgotten
+            }
+
+        private:
+            struct Was { XMFLOAT3 at{}; AnimationSources::Going going; };
+
+            Was Now(Scene& scene, Entity body, float dt) const
+            {
+                const auto before = m_Were.find(body.Id());
+                const bool knew = before != m_Were.end();
+                Was now;
+                const XMMATRIX world = GameSystems::WorldNow(scene, body);
+                XMStoreFloat3(&now.at, world.r[3]);
+                if (!(dt > 0.0f)) { if (knew) now = before->second; now.going.jumped = false; return now; }
+
+                AnimationSources::Going& g = now.going;
+                XMFLOAT3 v{ 0.0f, 0.0f, 0.0f };
+                if (const CharacterControllerComponent* c = body.TryGet<CharacterControllerComponent>())
+                {
+                    v = c->runtime.velocity;
+                    g.up = c->runtime.verticalSpeed;
+                    g.onGround = c->runtime.grounded;
+                    const bool stood = !knew || before->second.going.onGround;
+                    g.jumped = knew && stood && !g.onGround && g.up > 0.0f;
+                    g.secondsInAir = g.onGround ? 0.0f : (knew ? before->second.going.secondsInAir : 0.0f) + dt;
+                }
+                else if (knew)
+                {
+                    v = { (now.at.x - before->second.at.x) / dt, (now.at.y - before->second.at.y) / dt, (now.at.z - before->second.at.z) / dt };
+                    if (std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z) > kFastest) v = {};
+                    g.up = v.y;
+                }
+                g.speed = std::sqrt(v.x * v.x + v.z * v.z);
+                // which way it looks, seen from above
+                const float fx = XMVectorGetX(world.r[2]), fz = XMVectorGetZ(world.r[2]), length = std::sqrt(fx * fx + fz * fz);
+                if (length > 1e-6f)
+                {
+                    g.forward = (v.x * fx + v.z * fz) / length;
+                    g.sideways = (v.x * fz - v.z * fx) / length;
+                }
+                return now;
+            }
+
+            static void Write(Scene& scene, AnimationStatesComponent& states, const AnimationSources::Going& g)
+            {
+                for (const AnimationValue& v : states.values)
+                {
+                    switch (v.source)
+                    {
+                    case AnimationSource::Game:          break;
+                    case AnimationSource::Speed:         AnimationStates::SetNumber(states, v.name, g.speed); break;
+                    case AnimationSource::ForwardSpeed:  AnimationStates::SetNumber(states, v.name, g.forward); break;
+                    case AnimationSource::SidewaysSpeed: AnimationStates::SetNumber(states, v.name, g.sideways); break;
+                    case AnimationSource::UpSpeed:       AnimationStates::SetNumber(states, v.name, g.up); break;
+                    case AnimationSource::SecondsInAir:  AnimationStates::SetNumber(states, v.name, g.secondsInAir); break;
+                    case AnimationSource::OnGround:      AnimationStates::SetYesNo(states, v.name, g.onGround); break;
+                    case AnimationSource::Jumped:        if (g.jumped) AnimationStates::Fire(states, v.name); break;
+                    case AnimationSource::InTrigger:
+                    {
+                        const Entity e = v.trigger ? scene.FindByUuid(v.trigger) : Entity();
+                        const TriggerComponent* t = e.IsValid() ? scene.Registry().try_get<TriggerComponent>(e.Id()) : nullptr;
+                        if (v.kind == AnimationValueKind::YesNo) AnimationStates::SetYesNo(states, v.name, t && !t->runtime.inside.empty());
+                        else if (t && !t->runtime.entered.empty()) AnimationStates::Fire(states, v.name);
+                        break;
+                    }
+                    }
+                }
+            }
+
+            std::unordered_map<entt::entity, Was> m_Were;        // the bodies, a frame ago
+        };
+    }
+
+    Entity AnimationSources::BodyOf(Scene& scene, Entity animated)
+    {
+        for (Entity e = animated; e.IsValid(); e = scene.GetParent(e))
+            if (e.Has<CharacterControllerComponent>()) return e;
+        return animated;
+    }
+
+    std::unique_ptr<IGameSystem> GameSystems::MakeAnimationSourcesSystem() { return std::make_unique<AnimationSourcesSystem>(); }
+}

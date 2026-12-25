@@ -1,7 +1,10 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/AnimationStatesPanel.h"
+#include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
 #include "scene/AnimationSystem.h"
+#include "scene/animation/AnimationStatePlayer.h"
 
 #include "imgui.h"
 #include <algorithm>
@@ -20,12 +23,25 @@ namespace DXEngine
             ComponentCategory Category() const override { return ComponentCategory::Animation; }
             bool Has(Entity e) const override { return e.Has<AnimatorComponent>(); }
 
-            void Draw(EditorContext&, Entity e) override
+            void Draw(EditorContext& ctx, Entity e) override
             {
                 AnimatorComponent& a = e.Get<AnimatorComponent>();
                 if (a.clips.empty())                        // nothing to play: no transport, no playback settings
                 {
                     PropertyGrid::Note("This model has no animation.");
+                    return;
+                }
+                // its states choose the clip, how it repeats and when: what is left here is how fast all of it goes
+                if (const AnimationStatesComponent* s = e.TryGet<AnimationStatesComponent>(); s && !s->states.empty())
+                {
+                    if (PropertyGrid::Begin("animator"))
+                    {
+                        PropertyGrid::Float("Speed", a.speed, 0.01f, 0.0f, 4.0f, "%.2fx", "Of all its animations");
+                        if (a.skeleton) PropertyGrid::Text("Bones", "%zu", a.skeleton->GetBoneCount());
+                        PropertyGrid::End();
+                    }
+                    if (ImGui::Button(a.playing ? "Pause" : "Play")) { a.playing = !a.playing; ctx.MarkEdited(); }
+                    PropertyGrid::Note("Its Animation States choose what it plays.");
                     return;
                 }
                 if (PropertyGrid::Begin("animator"))
@@ -79,6 +95,54 @@ namespace DXEngine
             }
         };
 
+        // Which animation plays when. The graph has a window of its own (AnimationStatesPanel); here is what it does now, and the way there.
+        class AnimationStatesEditor final : public ValueComponentEditor<AnimationStatesComponent>
+        {
+        public:
+            const char* Name() const override { return "Animation States"; }
+            ComponentCategory Category() const override { return ComponentCategory::Animation; }
+            bool Has(Entity e) const override { return e.Has<AnimationStatesComponent>(); }
+            bool Removable(Entity) const override { return true; }
+            void Remove(EditorContext&, Entity e) override { e.Remove<AnimationStatesComponent>(); }
+            bool CanAdd(const EditorContext&, Entity e) const override { return e.Has<AnimatorComponent>() && !e.Has<AnimationStatesComponent>(); }
+            bool AddMenu(EditorContext& ctx, Entity e) override
+            {
+                if (!ImGui::MenuItem(Name())) return false;
+                if (!ctx.scene || !AnimationStatesPanel::SetUp(*ctx.scene, e)) e.Add<AnimationStatesComponent>();
+                AnimationStatesPanel::Show();
+                return true;
+            }
+
+            void Draw(EditorContext& ctx, Entity e) override
+            {
+                AnimationStatesComponent& s = e.Get<AnimationStatesComponent>();
+                const AnimatorComponent* a = e.TryGet<AnimatorComponent>();
+                if (!a) { PropertyGrid::Note("No Animator here: there is nothing to play."); return; }
+                if (s.states.empty())
+                {
+                    PropertyGrid::Note("No states yet: the Animator plays its own animation.");
+                    if (!a->clips.empty() && ImGui::Button("Set up from its animations") && ctx.scene && AnimationStatesPanel::SetUp(*ctx.scene, e))
+                    {
+                        AnimationStatesPanel::Show();
+                        ctx.MarkEdited();
+                        return;
+                    }
+                }
+                else if (PropertyGrid::Begin("states"))
+                {
+                    const std::string& now = AnimationStates::Current(s);
+                    const AnimationStatePlayer* player = s.runtime.player.get();
+                    if (player && player->IsBlending() && !player->Leaving().empty()) PropertyGrid::Text("Now", "%s, from %s", now.c_str(), player->Leaving().c_str());
+                    else PropertyGrid::Text("Now", "%s", now.c_str());
+                    PropertyGrid::Text("States", "%zu", s.states.size());
+                    PropertyGrid::End();
+                }
+                if (ImGui::Button("Open the graph")) AnimationStatesPanel::Show();
+                if (const size_t problems = s.states.empty() ? 0 : AnimationStates::Problems(s, a->clips).size())
+                    ImGui::TextColored(EditorTheme::Colors().warning, problems == 1 ? "Something does not work yet: the graph says what." : "%zu things do not work yet: the graph says what.", problems);
+            }
+        };
+
         // A skinned mesh: drawn with the bones of the Animator above it. Nothing to edit; it says whose bones.
         class SkinnedMeshEditor final : public IComponentEditor
         {
@@ -108,6 +172,7 @@ namespace DXEngine
     }
 
     std::unique_ptr<IComponentEditor> MakeAnimatorEditor() { return std::make_unique<AnimatorEditor>(); }
+    std::unique_ptr<IComponentEditor> MakeAnimationStatesEditor() { return std::make_unique<AnimationStatesEditor>(); }
     std::unique_ptr<IComponentEditor> MakeSkinnedMeshEditor() { return std::make_unique<SkinnedMeshEditor>(); }
     std::unique_ptr<IComponentEditor> MakeSkyboxEditor() { return std::make_unique<SkyboxEditor>(); }
 }

@@ -30,6 +30,7 @@ namespace DXEngine
         editors.Add(MakeReflectionProbeEditor());
         editors.Add(MakeParticleEmitterEditor());
         editors.Add(MakeAnimatorEditor());
+        editors.Add(MakeAnimationStatesEditor());
         editors.Add(MakeSkinnedMeshEditor());
         editors.Add(MakeTerrainEditor());
         for (auto& water : MakeWaterEditors()) editors.Add(std::move(water));

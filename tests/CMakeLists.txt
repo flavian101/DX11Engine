@@ -96,6 +96,7 @@ dx_add_test(scene/rock_tests)                   # rocks from settings: the ball,
 dx_add_test(scene/rock_asset_tests)             # rock files (.dxrock): the file, as a scattered model, Scatters that place one, a missing one, a linked rock
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
+dx_add_test(scene/animation_states_tests)      # animation states: conditions, moments, signals, blends, feet in step, editing, saved, made from a model's clips
 
 dx_add_test(game/game_systems_tests)            # scene cameras (primary, view, frustum), character controller on terrain, rotator, mover, input, game.json
 dx_add_test(game/camera_director_tests)         # which camera the game looks through (priority, blends), ortho lens, spring arms
@@ -162,6 +163,7 @@ dx_add_test(editor/console_tests EDITOR)        # the engine Log (levels, catego
 dx_add_test(editor/project_startup_tests EDITOR) # which project the editor opens (command line, recent list, default) and carrying its state over
 dx_add_test(editor/project_scenes_tests EDITOR) # the project's scene files: listing, folders, names, rename, duplicate
 dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, duplicate / reparent / gizmo write-back, picking, ...
+dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window with the mouse: boxes, arrows, trying the values; --look writes pictures
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked
 

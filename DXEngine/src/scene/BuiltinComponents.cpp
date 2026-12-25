@@ -22,6 +22,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ReflectionProbeComponent.h"
+#include "scene/animation/AnimationStatesJson.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
@@ -445,6 +446,30 @@ namespace DXEngine
             const Uuid trigger = had ? own->trigger : Uuid();
             ShareKeepingRuntime<MoverComponent>(fromScene, from, toScene, to);
             if (had) toScene.Registry().get<MoverComponent>(to).trigger = trigger;
+        }
+
+        // the same states; what plays is each copy's own, and so is which Trigger a value looks at
+        void ShareAnimationStates(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            std::vector<AnimationValue> own;
+            if (const AnimationStatesComponent* had = toScene.Registry().try_get<AnimationStatesComponent>(to)) own = had->values;
+            AnimationStatesRuntime runtime;
+            if (AnimationStatesComponent* had = toScene.Registry().try_get<AnimationStatesComponent>(to)) runtime = std::move(had->runtime);
+            AnimationStatesComponent value = fromScene.Registry().get<AnimationStatesComponent>(from);
+            value.runtime = std::move(runtime);
+            const auto named = [](const std::vector<AnimationValue>& list, const std::string& name)
+            {
+                return std::find_if(list.begin(), list.end(), [&](const AnimationValue& v) { return v.name == name; });
+            };
+            for (size_t i = 0; i < value.values.size(); ++i)
+            {
+                AnimationValue& v = value.values[i];
+                auto o = named(own, v.name);
+                // (renamed over there: it is the one in the same place, whose name nobody has any more)
+                if (o == own.end() && own.size() == value.values.size() && named(value.values, own[i].name) == value.values.end()) o = own.begin() + static_cast<ptrdiff_t>(i);
+                if (o != own.end() && o->source == AnimationSource::InTrigger) v.trigger = o->trigger;
+            }
+            toScene.Registry().emplace_or_replace<AnimationStatesComponent>(to, std::move(value));
         }
 
         // one primary camera: a linked copy keeps whether it is the one
@@ -1129,5 +1154,11 @@ namespace DXEngine
 
         t = &registry.Register<AnimatorComponent>("Animator", "animator");
         t->save = SaveAnimator; t->load = LoadAnimator; t->share = nullptr;      // each linked copy plays on its own
+
+        t = &registry.Register<AnimationStatesComponent>("Animation states", "animationStates");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("animationStates", AnimationStatesJson::Write(e.Get<AnimationStatesComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
+        { if (j["animationStates"].IsObject()) e.Add<AnimationStatesComponent>(AnimationStatesJson::Read(ctx, j["animationStates"])); };
+        t->share = ShareAnimationStates;
     }
 }

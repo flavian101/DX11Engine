@@ -187,7 +187,7 @@ assets.
   is the same kind of text (`"format": "dxengine.prefab"`, its root first). A file that is missing leaves the copy's place and its changes in
   the scene, so nothing is lost when it is saved again. Undo and Play write every entity in full instead, with where it came from under `"instance"`.
 * **Not saved:** world matrices and bone matrices (derived: run `TransformSystem` / `AnimationSystem` after loading), the animator's
-  controller (a cache), the selection.
+  controller (a cache), which animation state plays and the values it looked at, the selection.
 * **Loading** is all or nothing for the FILE (malformed text, another format, a version newer than the build: nothing changes, and the
   error says `line:column: why`) and best effort for the CONTENT: an attachment that cannot be resolved is dropped, the entity stays, and
   a warning says what and where; bad ids get new ones, a missing or cyclic parent leaves a root, wrong-shaped numbers keep the default.
@@ -562,8 +562,25 @@ needs the one before it):
   ends settles it. `AnimationSystem::CrossFade(animator, "Run", 0.25f)` / `FindClip` / `IsBlending` for gameplay; the Animator has a
   `blendTime` (default 0.2 s, saved only when changed) that a change of clip from the Inspector uses. Tests: `animation_blend_tests`.
   *Not in A1:* blending more than two clips at once (a state machine's blend trees), layers and masks, root motion, events.
-* A2 (not done): **a state machine**: named states (a clip, a speed, a loop mode), transitions with a duration and conditions on named
-  parameters (float / bool / trigger), set from gameplay through `AnimatorComponent`; built on A1's crossfade.
+* A2 (done, tested natively): **animation states**: which animation plays, decided by rules. A component of its own beside the Animator
+  (`AnimationStatesComponent`, `scene/animation/AnimationStates.h`): without it an Animator plays its one clip as before, and nothing has it by default.
+  * *Values* are what the rules look at: a number, a yes or no, or a signal (true once: the transition that is taken uses it up, and after 0.2 s
+    nobody wanted it any more). `AnimationSource` says who fills one in while the game runs: the speed, the ground, the seconds in the air, a
+    jump of the Character controller above the model, somebody in a Trigger (`game/AnimationSources`, a game system), or a game's code
+    (`AnimationStates::SetNumber / SetYesNo / Fire / GoTo`).
+  * *States* play one clip, or several blended along a number: standing, walking and running are one state. The clips that walk share one phase, so
+    their feet meet the ground together; standing keeps its own time; *Feet keep up* steps faster or slower where the character is between or past
+    the speeds the clips were made for.
+  * *Transitions*: all conditions hold, at any moment, at the clip's end, or when it has got to a point. One a frame, those from Any first, then the
+    state's own from the top. A blend that is interrupted goes on from the picture that is on the screen, so nothing jumps.
+  * *From a model's clips* (`AnimationSetup`): names say which clip is the walk, the feet say how fast it walks (`GroundOf`), and it warns about a clip
+    that moves away from its place.
+  * *Animation window* (`AnimationStatesPanel`, on the general `NodeCanvas`): the states as a graph, what plays lit up, every value with a control to try
+    it in the editor (which changes nothing in the scene), a tick at every condition that holds, and a list of what does not work yet in words.
+  * Clips are known by name, so importing a model again keeps the states; every clip of a file has a name of its own (model cache version 5).
+  * Tests: `animation_states_tests`, `animation_states_panel_tests` (`--look <folder>` writes pictures of the window), `game_systems_tests`.
+  * *Not in A2:* clips from another file than the model's (a file for each animation, as Mixamo gives them), a blend over two numbers (sideways
+    steps), layers and masks, states inside states, seeing the graph while the game runs in the editor.
 * A3 (not done): **keyframes for anything**: tracks that animate a component's properties (an entity's transform, a light's intensity and
   colour, a material value), a clip asset, a timeline panel in the editor to record and scrub; the scene's own animation, not only bones.
 * A4 (not done): **animation events** (a callback at a time in a clip: a footstep, a hit frame) and root motion.
@@ -666,7 +683,7 @@ needs the one before it):
   where the shore should be. Esc quits the editor only in Select mode (elsewhere it goes back to Select). Help > Keyboard shortcuts lists
   the mode keys. Tests: `scatter_surfaces_tests` (layers moved), `editor_ui_tests`, `editor_tests` (brush prefs).
 * Inspector (Phase 6): one `IComponentEditor` per kind of component (`Editor/src/editor/inspector/`: Transform, Mesh renderer, Light,
-  Particle emitter, Animator, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, an older Water sheet), listed in
+  Particle emitter, Animator, Animation states, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, an older Water sheet), listed in
   `ComponentEditors`. The Inspector draws a section for each editor whose component the entity has, with a close button when it can be
   removed (carried out after the sections are drawn, one undo step), and builds Add Component from the same list: a search field, then
   what this entity may still have by category (Rendering, Lighting, Effects, World). The Terrain section shows the ground's source

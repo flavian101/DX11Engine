@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "GameSystems.h"
+#include "game/AnimationSources.h"
 #include "game/Triggers.h"
 #include "scene/Scene.h"
 #include "physics/ScenePhysics.h"
@@ -315,6 +316,7 @@ namespace DXEngine
             const CharacterState now = physics.MoveCharacter(character, { c->radius, c->height, c->stepHeight, c->maxSlope, c->strength }, feet, move, dt);
             rt.verticalSpeed = now.verticalSpeed;
             rt.grounded = now.grounded;
+            rt.velocity = now.velocity;
             // a step puts the feet up at once; what one sees glides after them
             const float most = (std::max)(c->stepHeight, 0.0f);
             rt.stepLag = std::clamp((rt.stepLag + now.stepped) * std::exp(-kStepGlide * dt), -most, most);
@@ -337,7 +339,8 @@ namespace DXEngine
             runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
             runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
-            runtime.Add(MakeTriggerSystem());                      // last: a game's own systems, added after these, see who entered in this frame
+            runtime.Add(MakeTriggerSystem());                      // a game's own systems, added after these, see who entered in this frame
+            runtime.Add(MakeAnimationSourcesSystem());             // last: how everybody went, and who is in a Trigger, for the animation states
         }
     }
 }

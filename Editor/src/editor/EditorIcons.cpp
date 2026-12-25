@@ -371,6 +371,12 @@ namespace DXEngine
                 l->AddRectFilled(sp(-0.20f, -0.25f), sp(-0.04f, -0.09f), col);
                 l->AddLine(sp(-0.22f, 0.44f), sp(0.22f, 0.44f), col, th);
                 break;
+            case Icon::States:       // two boxes, and a way from one to the other
+                l->AddRect(sp(-0.44f, -0.40f), sp(0.06f, -0.10f), col, 0.0f, th);
+                l->AddRect(sp(-0.06f, 0.10f), sp(0.44f, 0.40f), col, 0.0f, th);
+                l->AddLine(sp(-0.24f, -0.10f), sp(-0.24f, 0.25f), col, th);
+                l->AddLine(sp(-0.24f, 0.25f), sp(-0.10f, 0.25f), col, th);
+                break;
             case Icon::Filter:       // a funnel
                 l->AddLine(sp(-0.40f, -0.32f), sp(0.40f, -0.32f), col, th);
                 l->AddLine(sp(-0.40f, -0.32f), sp(-0.08f, 0.04f), col, th);

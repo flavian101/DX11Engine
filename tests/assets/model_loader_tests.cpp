@@ -8,6 +8,7 @@
 #include "assets/model/ModelCache.h"
 #include "assets/model/ModelLoader.h"
 #include "assets/model/ModelLoaderAdapter.h"
+#include "assets/model/processors/AnimationProcessor.h"
 #include "assets/model/processors/TextureLoader.h"
 #include "core/JobSystem.h"
 #include "core/LoadProgress.h"
@@ -209,6 +210,41 @@ static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const 
     run("model, first time:");
     run("model, again:");
     return 0;
+}
+
+// The scene file and animation states know a clip by its name: each has one of its own, the same at every import, whatever was read before.
+static void CheckClipNames()
+{
+    auto skeleton = std::make_shared<Skeleton>();
+    Bone root; root.Name = "root";
+    skeleton->AddBone(root);
+    aiScene scene;
+    const char* names[] = { "Walk", "", "Walk", "Walk 2", "" };
+    scene.mNumAnimations = 5;
+    scene.mAnimations = new aiAnimation*[5];
+    for (int i = 0; i < 5; ++i)
+    {
+        aiAnimation* a = scene.mAnimations[i] = new aiAnimation();
+        a->mName = names[i];
+        a->mDuration = 30.0; a->mTicksPerSecond = 30.0;
+        a->mNumChannels = 1;
+        a->mChannels = new aiNodeAnim*[1];
+        aiNodeAnim* n = a->mChannels[0] = new aiNodeAnim();
+        n->mNodeName = "root";
+        n->mNumPositionKeys = n->mNumRotationKeys = n->mNumScalingKeys = 1;
+        n->mPositionKeys = new aiVectorKey[1]{ aiVectorKey(0.0, aiVector3D(0, 0, 0)) };
+        n->mRotationKeys = new aiQuatKey[1]{ aiQuatKey(0.0, aiQuaternion()) };
+        n->mScalingKeys = new aiVectorKey[1]{ aiVectorKey(0.0, aiVector3D(1, 1, 1)) };
+    }
+    AnimationProcessor processor;
+    for (int again = 0; again < 2; ++again)
+    {
+        const auto clips = processor.ProcessAnimations(&scene, skeleton);
+        CHECK(clips.size() == 5);
+        if (clips.size() != 5) return;
+        const char* want[] = { "Walk", "Animation 2", "Walk 2", "Walk 2 2", "Animation 5" };
+        for (int i = 0; i < 5; ++i) CHECK(clips[i]->GetName() == want[i]);
+    }
 }
 
 // A small model with four textures of its own, as an artist would hand it over (an .obj, its .mtl, .tga pictures).
@@ -444,6 +480,7 @@ int main(int argc, char** argv)
         return 0;
     }
     g_device = device;
+    CheckClipNames();
     std::printf("GPU: %s\n", device->GetCapabilities().deviceName.c_str());
     if (argc >= 4 && std::string(argv[1]) == "--beside")
         return TimeBeside(device, argv[2], argv[3]);

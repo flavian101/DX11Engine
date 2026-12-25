@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <string>
 #include <vector>
 #include <assimp/scene.h>
 
@@ -16,7 +17,7 @@ namespace DXEngine
 		AnimationProcessor() = default;
 
 		std::vector<std::shared_ptr<AnimationClip>> ProcessAnimations(const aiScene* scene, std::shared_ptr<Skeleton> skeleton);
-		std::shared_ptr<AnimationClip> ProcessAnimation(const aiAnimation* aiAnim, std::shared_ptr<Skeleton> skeleton);
+		std::shared_ptr<AnimationClip> ProcessAnimation(const aiAnimation* aiAnim, std::shared_ptr<Skeleton> skeleton, const std::string& name);
 
 
 

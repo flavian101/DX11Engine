@@ -49,6 +49,7 @@ namespace DXEngine
         float verticalSpeed = 0.0f;          // while in the air
         bool  grounded = false;
         float stepped = 0.0f;                // metres it was put up (or down) by a step in this move, not by walking a slope
+        DirectX::XMFLOAT3 velocity{ 0, 0, 0 };   // metres a second it went by itself (y: 0): not what carried it, and 0 against a wall
     };
 
     struct BodyState

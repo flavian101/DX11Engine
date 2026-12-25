@@ -3,6 +3,7 @@
 // list, a drag-drop source without a target... all abort. So "no abort" means the panels are structurally sound and
 // every code path that draws a widget was executed. (What it cannot say: whether it LOOKS right. That needs eyes.)
 //   build: see tests/CMakeLists.txt  (links the ImGui core files, not the backends)
+#include "editor/AnimationStatesPanel.h"
 #include "editor/AssetsPanel.h"
 #include "editor/EditorChrome.h"
 #include "editor/EditorContext.h"
@@ -257,6 +258,10 @@ static void Populate(Scene& scene, EditorContext& ctx)
     clip->AddBoneAnimation("root", { Keyframe{}, Keyframe{} });
     animator.clips = { clip };
     scene.CreateEntity("Rig skin", rig).Add<SkinnedMeshComponent>();                 // bones from the Animator above it
+    Entity states = scene.CreateEntity("Rig with states");                           // the same, its clip chosen by states
+    states.Add<AnimatorComponent>(rig.Get<AnimatorComponent>());
+    AnimationStatesPanel::SetUp(scene, states);
+    scene.CreateEntity("States alone").Add<AnimationStatesComponent>();
     scene.CreateEntity("Bare animator").Add<AnimatorComponent>();                    // no skeleton, no clips: must still draw
     for (int i = 0; i < 300; ++i) scene.CreateEntity("light " + std::to_string(i));   // enough rows to need the clipper
     TransformSystem::Update(scene);
@@ -4740,6 +4745,40 @@ static void TestReflectionProbeSection()
     CHECK(std::fabs(p.size.y - 3.0f) < 0.05f && std::fabs(p.offset.y - 0.5f) < 0.03f && p.size.x == 2.0f && r.ctx.editsPending);
 }
 
+// The keyboard is in the Animation window and the mouse over the viewport (to look at the character): Delete is about the state, not the character
+static void TestAnimationWindowKeepsItsKeys()
+{
+    ViewportMultiRig r;
+    r.middle.Add<AnimatorComponent>().clips = { std::make_shared<AnimationClip>("Walk", 30.0f), std::make_shared<AnimationClip>("Run", 30.0f) };
+    CHECK(AnimationStatesPanel::SetUp(r.scene, r.middle));
+    const size_t states = r.middle.Get<AnimationStatesComponent>().states.size();
+    AnimationStatesPanel animation;
+    bool open = true;
+    const auto draw = [&](int times)
+    {
+        for (int i = 0; i < times; ++i)
+            Frame([&]
+            {
+                ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(1280, 330));
+                r.panel.OnImGui(r.ctx, &r.open);
+                ImGui::SetNextWindowPos(ImVec2(0, 340)); ImGui::SetNextWindowSize(ImVec2(1280, 380));
+                animation.OnImGui(r.ctx, &open);
+                TransformSystem::Update(r.scene);
+            });
+    };
+    r.ctx.selection.Set(r.middle);
+    draw(4);
+    const auto& first = r.middle.Get<AnimationStatesComponent>().states.front();
+    const ImVec2 at = animation.Canvas().ToScreen(ImVec2(first.place.x, first.place.y));
+    r.IO().AddMousePosEvent(at.x, at.y); draw(2);
+    r.IO().AddMouseButtonEvent(0, true); draw(1); r.IO().AddMouseButtonEvent(0, false); draw(2);
+    CHECK(animation.State() == first.name);
+    r.IO().AddMousePosEvent(640, 170); draw(3);
+    CHECK(r.ctx.viewportHovered && !r.ctx.viewportFocused);
+    r.IO().AddKeyEvent(ImGuiKey_Delete, true); draw(1); r.IO().AddKeyEvent(ImGuiKey_Delete, false); draw(2);
+    CHECK(r.scene.Registry().valid(r.middle.Id()) && r.middle.Get<AnimationStatesComponent>().states.size() == states - 1);
+}
+
 // A Mover's section: a Trigger is made for it, taken away, chosen from the scene's; the Trigger's own section says who waits, and its
 // shape is dragged in the viewport.
 static void TestMoverWaitsForATrigger()
@@ -4837,6 +4876,7 @@ int main()
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "inspector: world sections, add and remove",      TestInspectorWorldSections },
         { "a Mover waits for a Trigger",                   TestMoverWaitsForATrigger },
+        { "the Animation window keeps its keys",           TestAnimationWindowKeepsItsKeys },
         { "a Reflection probe's section",                  TestReflectionProbeSection },
         { "inspector: a mode button shows the Tools tab",   TestModeButtonShowsToolsTab },
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },

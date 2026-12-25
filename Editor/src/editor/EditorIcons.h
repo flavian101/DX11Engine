@@ -22,7 +22,8 @@ namespace DXEngine
         Lock, Unlock, Filter,                                 // the hierarchy: locked / not, filter by type
         Trigger,                                              // an area that notices who walks in
         Prefab,                                               // a copy of something kept in a file
-        Probe                                                 // a place's own reflections
+        Probe,                                                // a place's own reflections
+        States                                                // which animation plays, and when
     };
 
     namespace EditorIcons

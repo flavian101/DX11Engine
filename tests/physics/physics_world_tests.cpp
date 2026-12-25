@@ -111,10 +111,13 @@ static void TestWalkAndWalls()
     CHECK(s.grounded && Near(s.feet.y, 0.0f) && s.verticalSpeed == 0.0f);
     s = Walk(w, who, { 0, 0, 4 }, 30);
     CHECK(Near(s.feet.z, 2.0f, 0.01f) && Near(s.feet.y, 0.0f));
+    CHECK(Near(s.velocity.z, 4.0f, 0.01f) && Near(s.velocity.x, 0.0f, 0.01f) && s.velocity.y == 0.0f);
     s = Walk(w, who, { 0, 0, 4 }, 120);                                              // into the wall: stopped a radius from it
     CHECK(Near(s.feet.z, 4.9f - 0.3f, 0.04f) && s.grounded && Near(s.feet.y, 0.0f));
+    CHECK(Near(s.velocity.z, 0.0f, 0.05f));                                          // it wants to, and does not get anywhere
     s = Walk(w, who, { 3, 0, 3 }, 60);                                               // at an angle: slides along it
     CHECK(Near(s.feet.x, 3.0f, 0.1f) && s.feet.z < 4.65f);
+    CHECK(Near(s.velocity.x, 3.0f, 0.1f) && Near(s.velocity.z, 0.0f, 0.05f));
     s = Walk(w, who, { 0, 0, 100 }, 60);                                             // however fast
     CHECK(s.feet.z < 4.65f);
     w.RemoveCharacter(who);

@@ -536,7 +536,7 @@ namespace DXEngine
         if (found == m->walkers.end()) return {};
         Impl::Walker& w = found->second;
         JPH::CharacterVirtual& c = *w.body;
-        const auto state = [&](float stepped) { return CharacterState{ FromJolt(JPH::Vec3(c.GetPosition())), w.verticalSpeed, w.grounded, stepped }; };
+        const auto state = [&](float stepped) { return CharacterState{ FromJolt(JPH::Vec3(c.GetPosition())), w.verticalSpeed, w.grounded, stepped, {} }; };
         if (!(seconds > 0.0f)) return state(0.0f);
 
         // ---- the speed it wants
@@ -611,6 +611,9 @@ namespace DXEngine
             }
         }
         const float jumpInHeight = static_cast<float>(c.GetPosition().GetY() - before.GetY()) - speed.GetY() * seconds;
-        return state(stood && w.grounded && !jumps && std::fabs(jumpInHeight) > kStepNoticed ? jumpInHeight : 0.0f);
+        CharacterState now = state(stood && w.grounded && !jumps && std::fabs(jumpInHeight) > kStepNoticed ? jumpInHeight : 0.0f);
+        const JPH::Vec3 went = JPH::Vec3(c.GetPosition() - before) / seconds - w.carried;
+        now.velocity = { went.GetX(), 0.0f, went.GetZ() };
+        return now;
     }
 }
