@@ -592,6 +592,12 @@ namespace DXEngine
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Another model for the same item: each thing is one of them.");
                     PropertyGrid::Float("View distance", item.viewDistance, 1.0f, 1.0f, 10000.0f, "%.0f m", "Further away it is not drawn.");
                     PropertyGrid::Checkbox("Casts shadows", item.castsShadows);
+                    PropertyGrid::Checkbox("Pictures far away", item.impostor,
+                                           "Far away each is drawn as a picture of itself, taken from all sides: much quicker than its triangles.\n"
+                                           "Not for glass, for what glows, or for a material made of nodes: those stay as they are.");
+                    if (item.impostor)
+                        PropertyGrid::Float("Pictures from", item.impostorFrom, 1.0f, 0.0f, 10000.0f, item.impostorFrom > 0.0f ? "%.0f m" : "By itself",
+                                            "0: from where the picture is as sharp as the screen, and only if it is quicker.");
                     PropertyGrid::End();
                 }
                 if (m_Problem) PropertyGrid::Note("%s", m_Problem);

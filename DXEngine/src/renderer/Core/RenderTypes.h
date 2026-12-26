@@ -19,6 +19,7 @@ namespace DXEngine
     class Material;
     struct RippleDraw;
     struct WaveDraw;
+    struct ImpostorDraw;
     namespace RHI { class ITexture; }
 
     // What a draw of the GPU terrain needs besides its mesh (the patch) and material: the ground as images and the numbers that place the
@@ -119,6 +120,10 @@ namespace DXEngine
         const RippleDraw* ripples = nullptr;
         // A lake or a sea with a WaterWavesComponent: its waves (scene/water/WavesGpu.h), and every instance is one node of its grid. Null for everything else.
         const WaveDraw* waves = nullptr;
+        // Things far away, drawn as pictures of themselves (renderer/Impostors). Null for everything else.
+        const ImpostorDraw* impostor = nullptr;
+        // Between mesh and picture: how much of the picture there is already is in every instance's matrix (_14), and the mesh leaves those pixels out.
+        bool  givesWay = false;
 
         bool IsSkinned()   const { return boneMatrices && !boneMatrices->empty(); }
     };
@@ -307,6 +312,8 @@ namespace DXEngine
         uint32_t particlesDropped    = 0;  // particles over kMaxParticleInstances that were not drawn (0 in a healthy scene)
         uint32_t objectsCoarser      = 0;  // objects drawn from a coarser level of detail than their own   (written by SceneExtraction)
         uint32_t objectsTooSmall     = 0;  // objects not drawn because they cover less of the screen than ExtractionConfig::minScreenSize
+        uint32_t impostorsDrawn      = 0;  // scattered things drawn as pictures of themselves (renderer/Impostors)  (written by SceneExtraction)
+        uint32_t impostorViews       = 0;  // pictures of them taken for this one                                  (written by ImpostorSystem)
         uint32_t terrainPatches      = 0;  // GPU terrain: quadtree nodes drawn (each a 32 x 32 patch)          (written by SceneExtraction)
 
         void Reset() { *this = RenderStatistics{}; }
@@ -324,6 +331,8 @@ namespace DXEngine
                 oss << "  " << instancesDropped << " instances DROPPED: over the instance limit\n";
             if (depthPrepassDraws)
                 oss << "  depth pre-pass: " << depthPrepassDraws << " draws\n";
+            if (impostorsDrawn)
+                oss << "  impostors: " << impostorsDrawn << " things drawn as pictures\n";
             if (terrainPatches)
                 oss << "  GPU terrain: " << terrainPatches << " patches\n";
             if (particleEmitters || particlesDropped)

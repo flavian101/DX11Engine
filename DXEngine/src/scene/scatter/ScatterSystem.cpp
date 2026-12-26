@@ -50,6 +50,7 @@ namespace DXEngine
         limit(lean, 0.0f, 1.0f, 0.0f);
         limit(sink, -100.0f, 100.0f, 0.0f);
         limit(viewDistance, 1.0f, 10000.0f, 300.0f);
+        limit(impostorFrom, 0.0f, 10000.0f, 0.0f);
         limit(trunkWidth, 0.0f, 100.0f, 0.0f);
         limit(trunkHeight, 0.0f, 1000.0f, 0.0f);
         if (solid != Solid::Trunk && solid != Solid::Hull && solid != Solid::Exact) solid = Solid::No;

@@ -64,6 +64,9 @@ namespace DXEngine
 
         float viewDistance = 300.0f;     // metres
         bool  castsShadows = true;
+        // Far away it is drawn as a picture of itself, where that cannot be told from the model and is quicker (renderer/Impostors).
+        bool  impostor = true;
+        float impostorFrom = 0.0f;       // metres; 0 = found by itself, from its size on the screen
 
         // What it is to someone who walks into it while the game runs (physics/ScatterSolids.h). Nothing, unless it is asked for.
         enum class Solid : uint8_t { No, Trunk, Hull, Exact };       // Trunk: an upright post. Hull: wrapped tightly. Exact: its triangles

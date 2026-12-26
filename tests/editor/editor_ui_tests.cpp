@@ -131,6 +131,10 @@ namespace DXEngine
     float Renderer::GetTerrainDetail() const { return g_terrainDetail; }
     static Renderer::MeshLodOptions g_lod;
     void Renderer::SetMeshLodOptions(const MeshLodOptions& o) { g_lod = o; }
+    static bool g_impostors = true;
+    void Renderer::SetImpostors(bool enabled, float) { g_impostors = enabled; }
+    bool Renderer::GetImpostors() const { return g_impostors; }
+    uint32_t Renderer::ImpostorsReady() const { return 0; }
     Renderer::MeshLodOptions Renderer::GetMeshLodOptions() const { return g_lod; }
     void Renderer::SetEnvironment(const RenderEnvironment& e) { g_env = e; }
     RenderEnvironment Renderer::GetEnvironment() const { return g_env; }

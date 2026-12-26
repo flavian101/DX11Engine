@@ -80,7 +80,7 @@ Three facts decide what can be made without code today:
 | The camera goes through leaves and other things without a Collider | 4 | small |
 | A thing that glows lights nothing around it | 3 | small |
 | Kits of parts come in as one piece | 3 | small |
-| Plants far away cost as much as plants (no impostors, no picture quality setting) | 3 | large |
+| Plants: no picture quality setting, and no drawing smaller and scaling up (impostors are done) | 3 | medium |
 | Carry, mount, hang something on a bone | 3 | medium |
 | Save games and checkpoints | 3 | medium |
 | Respawn, kill areas, teleport | 3 | small |
@@ -205,12 +205,22 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Others:** Unity and Unreal can keep a file's meshes apart and place each (general knowledge, no page checked).
 - **Proposal:** An import setting "Keep the parts apart" for each model: a new field in ModelImportSettings (the .import file) and in the editor, and a flag of its own in the loader, since `optimizeMeshes` also switches the reordering for the GPU (ModelPostProcessor.cpp:30). Then in the Content browser the model opens to its parts, each of which can be dragged into the scene or given to a Scatter: `model.gltf#part/fort_gate`, the same form as `#material/0`.
 
-### Plants far away cost as much as plants (no impostors, no picture quality setting) (importance 3, large)
+### Plants: no picture quality setting, and no drawing smaller and scaling up (importance 3, medium)
 
-- **What is there:** Levels of detail for every mesh, and distances for each Scatter item. No impostors and no occlusion culling (docs/ROADMAP.md, levels of detail: "Not done"). A game has no picture quality setting that thins out plants.
+- **What is there:** Levels of detail for every mesh, distances for each Scatter item, and pictures in place of far plants (impostors: docs/ROADMAP.md, Scatter, "Pictures far away"). No occlusion culling. A game has no picture quality setting that thins out plants.
 - **Today:** Fewer and nearer plants. In The Hollow the new ferns and flowers alone cost 1 to 4 ms of a frame of about 40 ms (Quadro P520, 1920x1080), before they were thinned out.
 - **Others:** Impostors, occlusion culling and a foliage quality setting are common in Unreal and Unity (general knowledge, no page checked).
-- **Proposal:** First a density factor for Scatters that do not matter to the game (grass, ferns, flowers) in the picture settings of game.json. Then impostors for trees, baked by the editor: eight or more views of a tree in one texture, used beyond a distance.
+- **Measured** before there were impostors (Quadro P520, 1920x1080, quickest GPU time, the mean of the views; what is left out costs nothing here, so these are the most each could save):
+
+  | Left out | The Hollow, 11 views at eye height (29.8 ms) | `frame_benchmark`'s forest, 9 views (16.4 ms) |
+  |---|---|---|
+  | Tiles of plants hidden by the ground and solid objects | nothing measurable | 0.8 ms |
+  | The same, and hidden objects and ground | 0.4 ms | 0.9 ms |
+  | Every hidden plant by itself, hidden by plants too | 0.6 ms | 3.2 ms |
+  | Plants further than 60 m (120 m) | 1.1 (0.1) ms | 4.8 (3.9) ms |
+
+  With 70 % of the width and height three views of The Hollow took 22.2 instead of 34.3 ms: there the pixels are the cost, not what is drawn. The impostors since then: 2.5 ms less in the forest, 0.4 ms in The Hollow.
+- **Proposal:** First fewer pixels: the scene drawn smaller and brought to the window's size by the temporal anti-aliasing (temporal upscaling), as a picture setting of game.json. Then a density factor for Scatters that do not matter to the game (grass, ferns, flowers). Occlusion culling last: with tiles of 32 m it finds little, and plant by plant it needs the graphics card to do it.
 
 ### Carry, mount, hang something on a bone (importance 3, medium)
 

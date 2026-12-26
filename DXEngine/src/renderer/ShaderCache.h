@@ -51,6 +51,10 @@ namespace DXEngine {
         constexpr uint32_t Fades = 1 << 16;            // blended, and seen down to the last trace of it
         constexpr uint32_t FadesWhole = 1 << 17;       // a solid or additive one: only the material's own alpha counts, as no other did while it was 1
         constexpr uint32_t FadesCutout = 1 << 18;      // a cut-out: the same, where it is not a hole
+        // Things far away that are drawn as pictures of themselves (renderer/Impostors)
+        constexpr uint32_t Impostor = 1 << 24;         // the picture: Impostor.vs/.ps.hlsl, in place of the shading model's
+        constexpr uint32_t ImpostorBake = 1 << 25;     // taking it: the material as ImpostorBake.ps.hlsl writes it down, unlit
+        constexpr uint32_t GivesWay = 1 << 26;         // a mesh that hands over to its picture, pixel by pixel (DrawItem::givesWay)
     }
 
     // ========== SHADER VARIANT KEY ==========

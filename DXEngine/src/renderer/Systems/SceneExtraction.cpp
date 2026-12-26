@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <utility>
 
 namespace DXEngine
 {
@@ -52,6 +54,12 @@ namespace DXEngine
         }
 
         float AxisLength(float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); }
+
+        // How far the furthest corner of a box is.
+        float FurthestFrom(const DirectX::BoundingBox& box, const XMFLOAT3& p)
+        {
+            return AxisLength(std::fabs(box.Center.x - p.x) + box.Extents.x, std::fabs(box.Center.y - p.y) + box.Extents.y, std::fabs(box.Center.z - p.z) + box.Extents.z);
+        }
 
         // The mesh's local bounding sphere moved by a world matrix; the radius grows with the largest axis scale.
         DirectX::BoundingSphere WorldSphere(const Mesh& mesh, const XMFLOAT4X4& world)
@@ -293,6 +301,7 @@ namespace DXEngine
         out.Clear();                               // keeps capacity: no per-frame allocation after warm-up
         m_PatchDraws.clear();
         m_WaveDraws.clear();
+        m_ColouredImpostors.clear();
         m_OpaqueScratch.clear();
         m_TransparentScratch.clear();
         m_ScatteredSeeThrough.clear();
@@ -576,14 +585,35 @@ namespace DXEngine
             if (m_TileScratch.empty()) return;
             std::sort(m_TileScratch.begin(), m_TileScratch.end(), [](const FoliageTile& a, const FoliageTile& b) { return a.distance < b.distance; });
 
+            // Far enough away one is drawn as a picture of itself. That is decided for each by itself: a tile is 32 m, and all of it changing at
+            // once would be seen. On the way from one to the other it is drawn as both, each with some of the pixels.
+            const Handover handover = HandoverOf(s, camera);
+            m_FarScratch.clear();
+            m_BetweenScratch.clear();
+            float nearestFar = std::numeric_limits<float>::max();
+
             const uint32_t first = static_cast<uint32_t>(out.instances.size());
             for (FoliageTile& tile : m_TileScratch)
             {
                 tile.start = static_cast<uint32_t>(out.instances.size()) - first;
+                const bool allMeshes = !handover.impostor || FurthestFrom(*tile.box, handover.eye) <= handover.from;
+                if (!allMeshes) nearestFar = std::min(nearestFar, std::max(tile.distance, handover.from));
                 for (const XMFLOAT4X4& local : *tile.matrices)
                 {
                     InstanceGPU instance;
                     XMStoreFloat4x4(&instance.world, XMMatrixMultiply(XMLoadFloat4x4(&local), world));
+                    if (!allMeshes)
+                    {
+                        const XMFLOAT4X4& w = instance.world;
+                        const float distance = AxisLength(w._41 - handover.eye.x, w._42 - handover.eye.y, w._43 - handover.eye.z);
+                        if (distance > handover.from)
+                        {
+                            instance.world._14 = std::min((distance - handover.from) / (handover.to - handover.from), 1.0f);
+                            m_FarScratch.push_back(instance);
+                            if (instance.world._14 < 1.0f) m_BetweenScratch.push_back(instance);
+                            continue;
+                        }
+                    }
                     out.instances.push_back(instance);
                 }
             }
@@ -617,6 +647,7 @@ namespace DXEngine
                     while (u < n && m_TileLods[u] == m_TileLods[t]) ++u;
                     const uint32_t start = m_TileScratch[t].start;
                     const uint32_t end = u < n ? m_TileScratch[u].start : count;
+                    if (start == end) { t = u; continue; }       // (all of them are pictures)
                     if (m_TileLods[t] > 0) stats.objectsCoarser += end - start;
 
                     DrawItem item;
@@ -644,24 +675,79 @@ namespace DXEngine
                             m_TransparentScratch.push_back(through);
                             m_ScatteredSeeThrough.push_back(std::move(piece));
                         }
-                    // a highlighted one once more by itself: the same level and the same matrix
-                    if (!m_MarkedScratch.empty())
-                        for (size_t k = t; k < u; ++k)
-                            for (const MarkedInstance& m : m_MarkedScratch)
-                                if (m.matrices == m_TileScratch[k].matrices)
-                                {
-                                    DrawItem marked;
-                                    marked.mesh          = part.mesh;
-                                    marked.material      = material;
-                                    marked.submeshIndex  = part.submesh;
-                                    marked.lod           = m_TileLods[t];
-                                    marked.firstInstance = from + m_TileScratch[k].start + m.index;
-                                    marked.instanceCount = 1;
-                                    marked.highlight     = m.style;
-                                    out.highlighted.push_back(std::move(marked));
-                                }
                     t = u;
                 }
+
+                // a highlighted one once more by itself: the same level and the same matrix
+                for (const MarkedInstance& m : m_MarkedScratch)
+                    for (size_t k = 0; k < m_TileScratch.size(); ++k)
+                        if (m.matrices == m_TileScratch[k].matrices)
+                        {
+                            DrawItem marked;
+                            marked.mesh          = part.mesh;
+                            marked.material      = material;
+                            marked.submeshIndex  = part.submesh;
+                            marked.lod           = m_TileLods[k];
+                            marked.firstInstance = static_cast<uint32_t>(out.instances.size());
+                            marked.instanceCount = 1;
+                            marked.highlight     = m.style;
+                            out.highlighted.push_back(std::move(marked));
+                            InstanceGPU instance;
+                            XMMATRIX place = XMMatrixMultiply(XMLoadFloat4x4(&(*m.matrices)[m.index]), world);
+                            if (part.moved) place = XMMatrixMultiply(XMLoadFloat4x4(&part.local), place);
+                            XMStoreFloat4x4(&instance.world, place);
+                            out.instances.push_back(instance);
+                        }
+
+                // the ones between mesh and picture
+                if (!m_BetweenScratch.empty())
+                {
+                    DrawItem item;
+                    item.lod              = part.mesh && part.mesh->GetResource() ? SelectLod(*part.mesh->GetResource(), s.largest, handover.from, camera, m_Config) : 0u;
+                    item.mesh             = part.mesh;
+                    item.material         = LodColour(m_Config, item.lod, material);
+                    item.submeshIndex     = part.submesh;
+                    item.firstInstance    = static_cast<uint32_t>(out.instances.size());
+                    item.instanceCount    = static_cast<uint32_t>(m_BetweenScratch.size());
+                    item.distanceToCamera = handover.from;
+                    item.receivesShadows  = s.receivesShadows;
+                    item.noDepthPrepass   = true;                   // (it has holes)
+                    item.givesWay         = true;
+                    if (item.lod > 0) stats.objectsCoarser += item.instanceCount;
+                    for (InstanceGPU instance : m_BetweenScratch)
+                    {
+                        if (part.moved)
+                        {
+                            const float gone = std::exchange(instance.world._14, 0.0f);
+                            XMStoreFloat4x4(&instance.world, XMMatrixMultiply(XMLoadFloat4x4(&part.local), XMLoadFloat4x4(&instance.world)));
+                            instance.world._14 = gone;
+                        }
+                        out.instances.push_back(instance);
+                    }
+                    out.opaque.push_back(std::move(item));
+                }
+            }
+
+            if (!m_FarScratch.empty())
+            {
+                DrawItem item;
+                item.mesh             = handover.impostor->card;
+                item.material         = handover.impostor->material;
+                item.impostor         = &handover.impostor->draw;
+                if (!m_Config.lodColours.empty())
+                {
+                    m_ColouredImpostors.push_back(handover.impostor->draw);
+                    m_ColouredImpostors.back().constants.tint = { 0.1f, 0.5f, 1.0f, 1.0f };
+                    item.impostor = &m_ColouredImpostors.back();
+                }
+                item.firstInstance    = static_cast<uint32_t>(out.instances.size());
+                item.instanceCount    = static_cast<uint32_t>(m_FarScratch.size());
+                item.distanceToCamera = nearestFar;
+                item.receivesShadows  = s.receivesShadows;
+                item.noDepthPrepass   = true;
+                stats.impostorsDrawn += item.instanceCount;
+                out.instances.insert(out.instances.end(), m_FarScratch.begin(), m_FarScratch.end());
+                out.opaque.push_back(std::move(item));
             }
         });
 
@@ -711,6 +797,39 @@ namespace DXEngine
                          [](const DrawItem& a, const DrawItem& b) { return a.highlight < b.highlight; });
     }
 
+    SceneExtraction::Handover SceneExtraction::HandoverOf(const Scattered& s, const ExtractionCamera& camera) const
+    {
+        Handover h;
+        const bool perspective = camera.projection._44 == 0.0f;
+        if (!m_Impostors || !m_Config.impostors || !s.impostor || m_Config.forcedLod >= 0 || !perspective || m_TileScratch.empty()) return h;
+        h.eye = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera.position;
+
+        m_ImpostorParts.clear();
+        for (const FoliagePart& part : s.model->parts) m_ImpostorParts.push_back({ part.mesh, s.MaterialOf(part), part.submesh, part.local });
+        const Impostor* impostor = m_Impostors->Find(m_ImpostorParts);
+        if (!impostor) return h;
+
+        h.to = s.impostorFrom > 0.0f ? s.impostorFrom
+             : 2.0f * impostor->shape.Largest() * s.largest * PixelsPerMetre(camera, 1.0f) / (ImpostorMath::kFramePixels * std::max(m_Config.impostorPixels, 0.01f));
+        h.from = 0.9f * h.to;
+        if (!(h.to > 0.0f)) return h;
+
+        size_t beyond = 0;                                       // (whole tiles: a guess is enough)
+        for (const FoliageTile& tile : m_TileScratch)
+            if (FurthestFrom(*tile.box, h.eye) > h.to) beyond += tile.matrices->size();
+        if (beyond == 0) return h;
+        if (s.impostorFrom <= 0.0f)
+        {
+            size_t triangles = 0;                                // of one, as a mesh, where it would become a picture
+            for (const FoliagePart& part : s.model->parts)
+                triangles += part.mesh->GetResource()->GetLodTriangleCount(SelectLod(*part.mesh->GetResource(), s.largest, h.to, camera, m_Config));
+            if (triangles < m_Config.impostorTriangles || (!impostor->ready && triangles * beyond < m_Config.impostorWorth)) return h;
+        }
+        if (impostor->ready) h.impostor = impostor;
+        else m_Impostors->Want(*impostor);
+        return h;
+    }
+
     const std::shared_ptr<Material>& SceneExtraction::Scattered::MaterialOf(const FoliagePart& part) const
     {
         if (!own || part.slot >= own->size() || !(*own)[part.slot]) return part.material;
@@ -735,6 +854,8 @@ namespace DXEngine
                 s.world = draw.world;
                 s.viewDistance = item.viewDistance;
                 s.castsShadows = item.castsShadows;
+                s.impostor = item.impostor;
+                s.impostorFrom = item.impostorFrom;
                 for (const ScatterPatch::Tiles* list : draw.patch->All())
                 for (size_t variant = 0; variant < item.variants.size(); ++variant)
                 {

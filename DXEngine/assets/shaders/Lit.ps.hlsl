@@ -8,6 +8,9 @@
 
 SceneOutput main(StandardVertexOutput input, bool front : SV_IsFrontFace)
 {
+#if GIVES_WAY
+    clip(HandoverNoise(input.position) - input.gone);
+#endif
     const float3 V = normalize(input.viewDir);
     FaceTheViewer(input, front, V);
     const Surface surface = EvaluateSurface(input, V);

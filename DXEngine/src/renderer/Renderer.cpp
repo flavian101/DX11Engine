@@ -28,6 +28,7 @@
 #include "Passes/SelectionOutlinePass.h"
 #include "Systems/EnvironmentSystem.h"
 #include "Systems/InstanceSystem.h"
+#include "Impostors/ImpostorSystem.h"
 #include "Systems/LightSystem.h"
 #include "Systems/ParticleExtraction.h"
 #include "Systems/ReflectionProbeSystem.h"
@@ -80,6 +81,7 @@ namespace DXEngine
         SceneExtraction extraction;                      // CPU systems, run by Render
         std::unordered_map<uint32_t, HighlightStyle> highlightScratch;   // the view's highlights by entity, rebuilt per view
         HiddenSet hiddenScratch;                                         // the view's left-out entities, rebuilt per view
+        ImpostorSystem impostors;                        // pictures of the scattered things, for far away; extraction asks for them
         ParticleExtraction particleExtraction;           // the living particles of every visible emitter, packed for ParticlePass
         ShadowSystem    shadows;                         // BEFORE lights: the light buffers point at its views
         InstanceSystem  instances;                       // AFTER extraction + shadows: it uploads their matrices
@@ -156,7 +158,7 @@ namespace DXEngine
         s.shaders   = std::make_shared<ShaderCache>(s.device);
         s.materials = std::make_shared<MaterialSystem>(s.device, s.shaders);
         if (!s.resources->Initialize() || !s.shaders->Initialize() || !s.materials->Initialize() ||
-            !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.lights.Initialize(s) || !g.probes.Initialize(s) || !g.ibl.Initialize(s))
+            !g.shadows.Initialize(s) || !g.instances.Initialize(s) || !g.impostors.Initialize(s) || !g.lights.Initialize(s) || !g.probes.Initialize(s) || !g.ibl.Initialize(s))
         {
             Say("ERROR: Renderer::Init - service initialisation failed\n");
             m_Impl.reset();
@@ -210,6 +212,7 @@ namespace DXEngine
 
         g.graph.Shutdown();
         g.probeView.reset();
+        g.impostors.Shutdown();
         g.probes.Shutdown();
         g.ibl.Shutdown();                  // the environment's textures are GPU objects
         g.services.profiler.reset();
@@ -428,6 +431,7 @@ namespace DXEngine
             g.extraction.SetHighlightedThings(view.GetHighlightedThings().empty() ? nullptr : &view.GetHighlightedThings());
             g.extraction.SetHidden(f.hidden);
             g.extraction.SetMotion(f.temporal ? &f.temporal->objects : nullptr);
+            g.extraction.SetImpostors(g.wireframe ? nullptr : &g.impostors);
             { DX_CPU_SCOPE("Scene extraction"); g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats); }   // scene -> batches
             g.extraction.SetHighlights(nullptr);
             g.extraction.SetMotion(nullptr);
@@ -437,6 +441,7 @@ namespace DXEngine
             { DX_CPU_SCOPE("Shadow planning"); g.shadows.Update(f, g.extraction, ec); }                          // which lights cast, where their tiles are, which casters
             g.extraction.SetHidden(nullptr);
         }
+        if (firstView) { DX_CPU_SCOPE("Impostors"); g.impostors.Update(f); }                                       // pictures of what is far away, a few a frame
         { DX_CPU_SCOPE("Instance upload"); g.instances.Upload(f); }                                              // world matrices of every draw -> instance buffers
         { DX_CPU_SCOPE("Lights and clusters"); g.lights.Upload(f); }                                                 // scene lights + environment -> lightBuffer
         g.probes.Upload(f);                                                 // the Reflection probes in view -> f.ibl
@@ -625,6 +630,18 @@ namespace DXEngine
         cfg.frustumCulling = enable;
         m_Impl->extraction.SetConfig(cfg);
     }
+
+    void Renderer::SetImpostors(bool enabled, float pixels)
+    {
+        if (!m_Impl) return;
+        ExtractionConfig cfg = m_Impl->extraction.GetConfig();
+        cfg.impostors = enabled;
+        cfg.impostorPixels = std::max(pixels, 0.01f);
+        m_Impl->extraction.SetConfig(cfg);
+    }
+    bool Renderer::GetImpostors() const { return m_Impl && m_Impl->extraction.GetConfig().impostors; }
+    uint32_t Renderer::ImpostorsReady() const { return m_Impl ? m_Impl->impostors.Ready() : 0u; }
+    uint32_t Renderer::ImpostorsPending() const { return m_Impl ? m_Impl->impostors.Pending() : 0u; }
 
     bool Renderer::GetFoliageDepthPrepass() const { return m_Impl && m_Impl->extraction.GetConfig().foliageDepthPrepass; }
 
