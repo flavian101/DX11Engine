@@ -182,6 +182,7 @@ public:
     void SampleAppearance(Appearance& out) const;
 
     void Reset();                    // no particles, clock at 0, generator re-seeded: runs the same effect again
+    void Emit(int count);            // 'count' more are born at once, here and now, whatever the cycle does (a footstep's dust); those that live go on
     void Update(float dt);           // advance by dt seconds (ignored unless dt is finite and > 0)
 
     // The living particles, packed: Count() entries in each array.

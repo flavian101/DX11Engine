@@ -35,7 +35,9 @@ namespace DXEngine
             c.runtime.emitter->SetOrientation(right, up);
             c.runtime.emitter->SetWind({ wind.x, wind.y, wind.z });
 
+            const int more = std::exchange(c.emitRequested, 0);
             if (!c.playing) return;
+            c.runtime.emitter->Emit(more);                       // (after the origin: they are born where the entity is now)
             const float scale = std::isfinite(c.timeScale) ? std::clamp(c.timeScale, 0.0f, ParticleEmitterComponent::kTimeScaleMax) : 1.0f;
             const float dt = std::isfinite(deltaSeconds) ? std::clamp(deltaSeconds, 0.0f, ParticleSystem::kMaxFrameSeconds) : 0.0f;
             if (dt * scale > 0.0f)

@@ -23,6 +23,11 @@ namespace DXEngine
         };
         Ground GroundOf(const AnimationClip& clip, const Skeleton& skeleton, DirectX::FXMMATRIX toWorld);
 
+        // When feet come down in a clip: parts of its length (0..1), in order. A foot is what comes down to the ground and is lifted again; two that land
+        // together are one. 'loop': the clip is played over and over, so one that is in the air at its end lands at its start. What the
+        // footsteps among the Animation events are made from.
+        std::vector<float> FootfallsOf(const AnimationClip& clip, const Skeleton& skeleton, DirectX::FXMMATRIX toWorld, bool loop = true);
+
         // The clips of a character, by their names ("Armature|Walk_Loop" is a walk, "Jump_Land" a landing): an index each, -1 = none found.
         struct Character { int idle = -1, walk = -1, run = -1, jump = -1, fall = -1, land = -1; };
         Character FindCharacter(const std::vector<std::shared_ptr<AnimationClip>>& clips);

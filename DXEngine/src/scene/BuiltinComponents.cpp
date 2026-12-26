@@ -23,6 +23,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ReflectionProbeComponent.h"
+#include "scene/animation/AnimationEventsJson.h"
 #include "scene/animation/AnimationStatesJson.h"
 #include "scene/keyframes/Keyframes.h"
 #include "scene/keyframes/KeyframesJson.h"
@@ -502,6 +503,17 @@ namespace DXEngine
                 if (o != own.end() && o->source == AnimationSource::InTrigger) v.trigger = o->trigger;
             }
             toScene.Registry().emplace_or_replace<AnimationStatesComponent>(to, std::move(value));
+        }
+
+        // the same events; what one that names somebody is about is each copy's own
+        void ShareAnimationEvents(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            std::vector<AnimationEvent> own;
+            if (const AnimationEventsComponent* had = toScene.Registry().try_get<AnimationEventsComponent>(to)) own = had->events;
+            ShareKeepingRuntime<AnimationEventsComponent>(fromScene, from, toScene, to);
+            std::vector<AnimationEvent>& events = toScene.Registry().get<AnimationEventsComponent>(to).events;
+            if (own.size() == events.size())
+                for (size_t i = 0; i < own.size(); ++i) if (own[i].does == events[i].does) events[i].target = own[i].target;
         }
 
         // one primary camera: a linked copy keeps whether it is the one
@@ -1310,6 +1322,18 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationStates"].IsObject()) e.Add<AnimationStatesComponent>(AnimationStatesJson::Read(ctx, j["animationStates"])); };
         t->share = ShareAnimationStates;
+
+        t = &registry.Register<AnimationEventsComponent>("Animation events", "animationEvents");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("animationEvents", AnimationEventsJson::Write(e.Get<AnimationEventsComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
+        { if (j["animationEvents"].IsObject()) e.Add<AnimationEventsComponent>(AnimationEventsJson::Read(ctx, j["animationEvents"])); };
+        t->share = ShareAnimationEvents;
+
+        t = &registry.Register<RootMotionComponent>("Root motion", "rootMotion");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("rootMotion", RootMotionJson::Write(e.Get<RootMotionComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
+        { if (j["rootMotion"].IsObject()) e.Add<RootMotionComponent>(RootMotionJson::Read(ctx, j["rootMotion"])); };
+        t->share = ShareKeepingRuntime<RootMotionComponent>;
 
         // the last of all: its keys are about values of the ones before
         t = &registry.Register<KeyframesComponent>("Keyframes", "keyframes");

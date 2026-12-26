@@ -77,6 +77,10 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   light's brightness, how a material glows): that is a key. Drag keys to other times, right-click one for how it goes on from there, **Ctrl+C / Ctrl+V** copies them to
   the moment that is seen, **Del** deletes. Back at the start (**Home**) the scene is as it is saved, and moving the object moves all of its keys along. In the Inspector:
   whether it plays once, again and again or back and forth, and which Trigger it waits for.
+* **Animation Events** (Inspector > Add Component, on something with an Animator; also in **View > Animation** for a state's clips): something that happens at a
+  moment of an animation. **Find the footsteps** puts one wherever a foot comes down; or drag along the strip until the model is seen where you want it and double
+  click there. Each can give off particles (**Give it dust** makes an emitter for it), fire a signal of the Animation states or play keyframes. **Root Motion** lets an
+  animation that goes somewhere (a lunge, a roll) take its character along while the game runs; animations made in place are not changed by it.
 * The **Content Browser** (bottom of the window) shows everything in the `assets` folder as tiles with pictures: models, textures, skyboxes
   (a single HDRI, or a folder of six cube-map faces, which counts as one skybox), scenes and other files. Folders on the left and as
   breadcrumbs, filter chips, search, tile size (Ctrl + wheel), a list view, and a details pane. **Double click** a model to add it to the

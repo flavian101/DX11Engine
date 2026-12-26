@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "AnimationStatePlayer.h"
+#include "RootMotion.h"
 #include <algorithm>
 #include <cmath>
 
@@ -20,6 +21,8 @@ namespace DXEngine
     void AnimationStatePlayer::Update(const AnimationStatesComponent& states, std::vector<AnimationLive>& live,
                                       const std::shared_ptr<Skeleton>& skeleton, const Clips& clips, float seconds, float speed)
     {
+        m_Heard.clear();
+        m_Moved.clear();
         Match(skeleton, clips);
         AnimationStates::SyncValues(states, live);
         if (!m_Skeleton || states.states.empty()) { m_HasPose = false; m_Now = Playing(); m_Asked.clear(); EndFade(); return; }
@@ -43,6 +46,7 @@ namespace DXEngine
                 if (c.test == AnimationTest::Fired)
                     for (AnimationLive& v : live) if (v.name == c.value) v.left = -1.0f;
             Enter(t.to, cut ? 0.0f : t.seconds);
+            m_PlaysOut = m_Fading && !m_Leaving.state.empty() && t.moment == AnimationMoment::AtEnd;
             Advance(states, live, m_Now, 0.0f, speed);           // (which way it plays, and how long it is)
             m_LastTaken = which;
             m_SinceTaken = 0.0f;
@@ -69,10 +73,15 @@ namespace DXEngine
             Advance(states, live, m_Now, seconds, speed);
             if (m_Fading)
             {
-                if (!m_Leaving.state.empty()) Advance(states, live, m_Leaving, seconds, speed);
+                if (!m_Leaving.state.empty())
+                {
+                    Advance(states, live, m_Leaving, seconds, speed);
+                    if (m_PlaysOut) Hear(states, live, m_Leaving);
+                }
                 m_FadeElapsed += seconds;                        // (a blend lasts as long as asked, whatever the clips' speed)
                 if (m_FadeElapsed >= m_FadeSeconds) EndFade();
             }
+            Hear(states, live, m_Now);                           // (before anything is left: this step was still played)
             if (m_Asked.empty())
                 if (const int next = Next(states, live); next >= 0) take(next, false);
         }
@@ -85,6 +94,7 @@ namespace DXEngine
             }
             m_Asked.clear();
         }
+        if (moves && m_Now.fresh) Hear(states, live, m_Now);     // it was entered just now: what is at its very start
 
         // ---- the picture. A state whose clips are not there keeps the last one.
         Pose& pose = m_ScratchA;
@@ -112,6 +122,12 @@ namespace DXEngine
             }
             std::swap(m_Shown, pose);
             m_HasPose = true;
+            if (moves)
+            {
+                const float weight = m_Fading ? AnimationPose::SmoothStep(BlendProgress()) : 1.0f;
+                Move(states, live, m_Now, weight);
+                if (m_Fading && !m_Leaving.state.empty()) Move(states, live, m_Leaving, 1.0f - weight);
+            }
         }
         else if (!m_HasPose) m_Shown = m_Bind;
 
@@ -123,6 +139,7 @@ namespace DXEngine
     void AnimationStatePlayer::Enter(const std::string& state, float seconds)
     {
         const std::string to = state;                            // (may be a name of m_Now)
+        m_PlaysOut = false;
         if (seconds > 0.0f && m_HasPose && !m_Now.state.empty())
         {
             if (m_Fading) { m_Frozen = m_Shown; m_Leaving = Playing(); }     // in the middle of a blend: from the picture on screen
@@ -141,6 +158,7 @@ namespace DXEngine
         m_Fading = false;
         m_FadeElapsed = m_FadeSeconds = 0.0f;
         m_Leaving = Playing();
+        m_PlaysOut = false;
     }
 
     void AnimationStatePlayer::Renamed(const std::string& from, const std::string& to)
@@ -219,6 +237,7 @@ namespace DXEngine
         const AnimationState* state = AnimationStates::FindState(states, p.state);
         p.before = p.after = p.phase;
         p.lengthBefore = p.length;
+        p.ownBefore = p.own;
         if (!state) return;
         p.loop = state->loop;
         const float value = ValueOf(*state, live);
@@ -283,6 +302,7 @@ namespace DXEngine
                 part = state->loop ? part - std::floor(part) : std::clamp(part, 0.0f, 1.0f);
             }
             AnimationPose::Sample(*clip->clip, clip->tracks, m_Bind, part * duration, into);
+            if (m_Paths) m_Paths->TakeOut(clip->clip, part, into);
             return true;
         };
         const bool a = sample(mix.a, out);
@@ -290,6 +310,80 @@ namespace DXEngine
         if (!a) return sample(mix.b, out);                       // one of the two is missing: the other alone
         if (sample(mix.b, m_ScratchB)) AnimationPose::Blend(out, m_ScratchB, mix.weightB, out);
         return true;
+    }
+
+    // ------------------------------------------------------------------ what was played
+    AnimationPlayed AnimationStatePlayer::PlayedOf(const AnimationState& state, const Playing& p, int index)
+    {
+        AnimationPlayed out;
+        const Bound* clip = index >= 0 ? Find(state.clips[index].clip) : nullptr;
+        if (!clip) return out;
+        out.clip = clip->clip;
+        out.span.entered = p.fresh;
+        out.span.backwards = p.backwards;
+        const float duration = clip->clip->GetDurationSeconds();
+        if (state.clips[index].inStep || state.clips.size() == 1 || !(duration > 0.0f))
+        {
+            out.span.from = p.before;
+            out.span.to = p.phase;
+            out.span.rounds = state.loop ? static_cast<int>(std::floor(p.after)) : 0;
+            return out;
+        }
+        const auto progress = [&](float own)                     // of the way it plays, over the ends
+        {
+            const float part = own / duration + (p.fromEnd ? 1.0f : 0.0f);
+            return p.backwards ? 1.0f - part : part;
+        };
+        const float from = progress(p.ownBefore), to = progress(p.own);
+        if (state.loop)
+        {
+            out.span.from = from - std::floor(from);
+            out.span.to = to - std::floor(to);
+            out.span.rounds = static_cast<int>(std::floor(to) - std::floor(from));
+        }
+        else
+        {
+            out.span.from = std::clamp(from, 0.0f, 1.0f);
+            out.span.to = std::clamp(to, 0.0f, 1.0f);
+        }
+        return out;
+    }
+
+    void AnimationStatePlayer::Hear(const AnimationStatesComponent& states, const std::vector<AnimationLive>& live, Playing& p)
+    {
+        const AnimationState* state = AnimationStates::FindState(states, p.state);
+        if (!state) return;
+        const Mix mix = MixOf(*state, ValueOf(*state, live));
+        AnimationPlayed played = PlayedOf(*state, p, mix.b >= 0 && mix.weightB > 0.5f ? mix.b : mix.a);
+        if (!played.clip) played = PlayedOf(*state, p, mix.weightB > 0.5f ? mix.a : mix.b);
+        p.fresh = false;
+        if (!played.clip) return;
+        if (&p == &m_Leaving && played.span.rounds > 0)          // it came to its end: what would come in the next round is not played any more
+        {
+            played.span.rounds = 0;
+            played.span.to = 1.0f;
+            m_PlaysOut = false;
+        }
+        m_Heard.push_back(std::move(played));
+    }
+
+    void AnimationStatePlayer::Move(const AnimationStatesComponent& states, const std::vector<AnimationLive>& live, const Playing& p, float weight)
+    {
+        const AnimationState* state = AnimationStates::FindState(states, p.state);
+        if (!state) return;
+        const Mix mix = MixOf(*state, ValueOf(*state, live));
+        const auto add = [&](int index, float part)
+        {
+            if (!(part * weight > 0.0f)) return;
+            AnimationPlayed played = PlayedOf(*state, p, index);
+            if (!played.clip) return;
+            played.weight = part * weight;
+            m_Moved.push_back(std::move(played));
+        };
+        // (one of the two is missing: the other alone is what is seen)
+        const bool a = mix.a >= 0 && Find(state->clips[mix.a].clip), b = mix.b >= 0 && Find(state->clips[mix.b].clip);
+        if (a) add(mix.a, b ? 1.0f - mix.weightB : 1.0f);
+        if (b) add(mix.b, a ? mix.weightB : 1.0f);
     }
 
     // ------------------------------------------------------------------ clips

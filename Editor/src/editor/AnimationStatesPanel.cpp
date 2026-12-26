@@ -9,8 +9,10 @@
 #include "scene/AnimationSystem.h"
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
+#include "scene/animation/AnimationEvents.h"
 #include "scene/animation/AnimationSetup.h"
 #include "scene/animation/AnimationStatePlayer.h"
+#include "scene/animation/RootMotion.h"
 #include "imgui_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -722,8 +724,32 @@ namespace DXEngine
                 }
             }
             if (feet.travels > 0.0f)
-                ImGui::TextColored(colors.warning, "It moves %.1f m by itself", feet.travels);
-            if (feet.travels > 0.0f && ImGui::IsItemHovered()) ImGui::SetTooltip("The model walks away from its place and jumps back every time round.\nExport this animation \"in place\".");
+            {
+                RootMotionComponent* root = s.entity.TryGet<RootMotionComponent>();
+                const auto out = root ? std::find(root->leaveOut.begin(), root->leaveOut.end(), m.clip) : std::vector<std::string>::iterator();
+                // Root motion follows one bone, so it can see less than there is (somebody who gets up): then it is of no use here
+                const DirectX::XMMATRIX world = DirectX::XMLoadFloat4x4(&s.entity.Get<TransformComponent>().world);
+                m_Paths.Follow(s.animator.skeleton, RootMotion::UpOf(world), root ? root->bone : std::string(), true, {});
+                const int index = AnimationSystem::FindClip(s.animator, m.clip);
+                const RootMotion::Path* path = index >= 0 ? m_Paths.Of(s.animator.clips[index]) : nullptr;
+                const bool goes = path && path->travels;
+                if (goes && root && out == root->leaveOut.end()) ImGui::TextDisabled("Takes it %.1f m along", RootMotion::Metres(*path, world));
+                else
+                {
+                    ImGui::TextColored(colors.warning, "It moves %.1f m by itself", feet.travels);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The model walks away from its place and jumps back every time round.\n%s", goes ? "Take it along (Root Motion), or export this animation \"in place\"." : "Export this animation \"in place\".");
+                    if (goes)
+                    {
+                        PropertyGrid::SameLineIfFits("Take it along");
+                        if (ImGui::SmallButton("Take it along"))
+                        {
+                            if (root) root->leaveOut.erase(out); else s.entity.Add<RootMotionComponent>();
+                            Changed(s);
+                        }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Root Motion: the entity goes where the animation goes, while the game runs");
+                    }
+                }
+            }
             ImGui::PopID();
         }
         if (removed >= 0) { state.clips.erase(state.clips.begin() + removed); Changed(s); }
@@ -749,6 +775,25 @@ namespace DXEngine
             PropertyGrid::Float("Speed", state.speed, 0.01f, -10.0f, 10.0f, "%.2fx", "Below 0 plays backwards");
             PropertyGrid::Checkbox("Repeat", state.loop, "Off: it plays once and its last picture stays");
             PropertyGrid::End();
+        }
+
+        // ---- what happens in its animations
+        if (!state.clips.empty())
+        {
+            ImGui::Spacing();
+            ImGui::TextUnformatted("Events");
+            ImGui::Separator();
+            if (!s.entity.Has<AnimationEventsComponent>())
+            {
+                if (ImGui::SmallButton("Add events")) { s.entity.Add<AnimationEventsComponent>(); Changed(s); }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Something that happens at a moment of an animation: a footstep, a hit");
+            }
+            else
+            {
+                std::vector<std::string> clips;
+                for (const AnimationMotion& m : state.clips) if (!m.clip.empty() && std::find(clips.begin(), clips.end(), m.clip) == clips.end()) clips.push_back(m.clip);
+                if (!clips.empty() && m_Events.Draw(s.ctx, s.entity, clips)) Changed(s);
+            }
         }
 
         // ---- where it leads

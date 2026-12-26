@@ -333,13 +333,19 @@ namespace DXEngine
             const float now0 = std::sqrt(rt.going.x * rt.going.x + rt.going.y * rt.going.y);
 
             // ---- the body: with the look, or towards where it is to go
+            const float carried = std::clamp(rt.carried.weight, 0.0f, 1.0f), own = 1.0f - carried;      // (how much of it is the animation's, and how much the keys')
+            if (carried > 0.0f)
+            {
+                rt.heading = std::remainder(rt.heading + rt.carried.turn, XM_2PI);
+                if (c->facing == CharacterFacing::Camera) rt.yaw = std::remainder(rt.yaw + rt.carried.turn, XM_2PI);       // (there the look is the body's)
+            }
             if (c->facing == CharacterFacing::Camera) rt.heading = rt.yaw;
             else if (amount > 1e-3f)
             {
                 const float running = c->runSpeed > c->walkSpeed ? std::clamp((now0 - c->walkSpeed) / (c->runSpeed - c->walkSpeed), 0.0f, 1.0f) : 0.0f;
                 const float rate = c->turnSpeed > 0.0f && c->runTurnSpeed > 0.0f ? c->turnSpeed + (c->runTurnSpeed - c->turnSpeed) * running : running < 0.5f ? c->turnSpeed : c->runTurnSpeed;
                 const float off = std::remainder(std::atan2(asked.x, asked.y) - rt.heading, XM_2PI);
-                const float most = rate > 0.0f ? XMConvertToRadians(rate) * dt * control : XM_2PI;
+                const float most = rate > 0.0f ? XMConvertToRadians(rate) * dt * control * own : XM_2PI * own;
                 rt.heading = std::remainder(rt.heading + std::clamp(off, -most, most), XM_2PI);
             }
             XMStoreFloat4(&t->rotation, XMQuaternionRotationRollPitchYaw(0.0f, rt.heading, 0.0f));
@@ -380,6 +386,7 @@ namespace DXEngine
             // ---- walk, jump and fall: physics says where that leads
             CharacterMove move;
             move.walk = { rt.going.x, 0.0f, rt.going.y };
+            if (carried > 0.0f && dt > 0.0f) move.walk = { rt.going.x * own + rt.carried.move.x / dt, 0.0f, rt.going.y * own + rt.carried.move.y / dt };
             move.jumpSpeed = jumps ? c->jumpSpeed : 0.0f;
             move.jumpInAir = late;
             move.gravity = (std::max)(c->gravity, 0.0f);
@@ -393,7 +400,13 @@ namespace DXEngine
             else rt.sinceGround = rt.hasStood ? rt.sinceGround + dt : kLongAgo;
             // a wall took its speed: it has to get going again
             const float meant = std::sqrt(rt.going.x * rt.going.x + rt.going.y * rt.going.y);
-            if (dt > 0.0f && meant > 0.1f && std::sqrt(now.velocity.x * now.velocity.x + now.velocity.z * now.velocity.z) < 0.8f * meant)
+            if (carried > 0.0f)
+            {
+                // (what it means to go is not what it was asked to: only how much of that came about says something)
+                const float walked = std::sqrt(move.walk.x * move.walk.x + move.walk.z * move.walk.z), did = std::sqrt(now.velocity.x * now.velocity.x + now.velocity.z * now.velocity.z);
+                if (dt > 0.0f && walked > 0.1f && did < 0.8f * walked) rt.going = { rt.going.x * did / walked, rt.going.y * did / walked };
+            }
+            else if (dt > 0.0f && meant > 0.1f && std::sqrt(now.velocity.x * now.velocity.x + now.velocity.z * now.velocity.z) < 0.8f * meant)
             {
                 if (c->facing != CharacterFacing::Steered) rt.going = { now.velocity.x, now.velocity.z };
                 else
@@ -422,6 +435,8 @@ namespace DXEngine
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
             runtime.Add(MakeKeyframesSystem());
+            runtime.Add(MakeAnimationEventsSystem());       // what the animations of the frame before did, and where they went:
+            runtime.Add(MakeRootMotionSystem());            // before the physics, which holds a character back that is carried into a wall
             runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
             runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame

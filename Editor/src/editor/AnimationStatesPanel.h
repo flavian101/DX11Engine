@@ -1,5 +1,7 @@
 #pragma once
+#include "AnimationEventsView.h"
 #include "NodeCanvas.h"
+#include "scene/animation/RootMotion.h"
 #include "scene/Scene.h"
 #include "scene/Uuid.h"
 #include "scene/animation/AnimationStates.h"
@@ -18,7 +20,7 @@ namespace DXEngine
     //   left     the values the rules look at, each with a control to try it: they are live in the editor, and moving one does not change the
     //            scene (nothing of it is saved)
     //   middle   the graph (NodeCanvas): click a state or an arrow to see it, drag from a state's knob to another one for a transition
-    //   right    what is chosen: a state's animations, or the transitions of an arrow with their conditions, each with a tick while it holds
+    //   right    what is chosen: a state's animations and what happens in them (AnimationEventsView), or the transitions of an arrow with their conditions, each with a tick while it holds
     //
     // It shows the Animator of what is selected: on it, above it or below it (a character is selected, its model carries the Animator).
     // ==================================================================
@@ -46,6 +48,7 @@ namespace DXEngine
         void ChooseState(const std::string& name) { m_State = name; m_Arrow = false; }
         void ChooseArrow(const std::string& from, const std::string& to) { m_State.clear(); m_Arrow = true; m_From = from; m_To = to; }
         const NodeCanvas& Canvas() const { return m_Canvas; }
+        const AnimationEventsView& Events() const { return m_Events; }
 
     private:
         struct Shown { EditorContext& ctx; Entity entity; AnimatorComponent& animator; AnimationStatesComponent& states; };
@@ -65,6 +68,8 @@ namespace DXEngine
         void AddStateAt(Shown& s, ImVec2 place, const std::string& clip, const std::string& cameFrom);
 
         NodeCanvas m_Canvas;
+        AnimationEventsView m_Events;
+        RootMotionPaths m_Paths;                             // of every clip, whether Root motion takes it along or not
         Uuid        m_Entity{};                              // whose graph the view and the choice belong to
         std::string m_State, m_From, m_To;
         bool        m_Arrow = false;

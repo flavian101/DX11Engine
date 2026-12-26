@@ -1,7 +1,9 @@
 #include "dxpch.h"
 #include "AnimationSystem.h"
 #include "Scene.h"
+#include "animation/AnimationEvents.h"
 #include "animation/AnimationStatePlayer.h"
+#include "animation/RootMotion.h"
 #include <algorithm>
 
 namespace DXEngine
@@ -12,7 +14,23 @@ namespace DXEngine
         {
             bool ValidClip(const AnimatorComponent& a) { return a.clip >= 0 && static_cast<size_t>(a.clip) < a.clips.size() && a.clips[a.clip]; }
 
-            void Step(AnimatorComponent& a, float deltaSeconds)
+            // What plays beside the Animator (null: there is no such component)
+            struct Beside { AnimationEventsComponent* events = nullptr; RootMotionComponent* root = nullptr; };
+
+            template<typename Player>
+            void Tell(Player& player, const Beside& beside)
+            {
+                if (beside.events) AnimationEvents::Collect(*beside.events, player.Heard());
+                if (beside.root)   beside.root->runtime.step = beside.root->runtime.paths->StepOf(player.Moved());
+            }
+
+            void Quiet(const Beside& beside)
+            {
+                if (beside.events) beside.events->runtime.happened.clear();
+                if (beside.root)   beside.root->runtime.step = {};
+            }
+
+            void Step(AnimatorComponent& a, const Beside& beside, float deltaSeconds)
             {
                 AnimatorRuntime& rt = a.runtime;
 
@@ -22,7 +40,8 @@ namespace DXEngine
                     rt.controller = a.skeleton ? std::make_shared<AnimationController>(a.skeleton) : nullptr;
                     rt.clipIndex = -1;
                 }
-                if (!rt.controller) return;
+                if (!rt.controller) { Quiet(beside); return; }
+                rt.controller->SetRootMotion(beside.root ? beside.root->runtime.paths : nullptr);
 
                 // The controller plays a clip of its own: give it ours. A different clip restarts it; a controller that is new
                 // (first frame, or a copy of an entity) takes up at the component's time, so a duplicate shows the same pose.
@@ -53,6 +72,7 @@ namespace DXEngine
                 if (a.playing) rt.controller->Play(); else rt.controller->Pause();
 
                 rt.controller->Update(deltaSeconds);
+                Tell(*rt.controller, beside);
 
                 a.time = rt.controller->GetCurrentTime();
                 rt.lastTime = a.time;
@@ -66,15 +86,47 @@ namespace DXEngine
 
             // Its states choose the clips. The Animator's own clip, repeat and time are left as they are (they are saved, and what it plays
             // without states); its speed goes on top of each state's, and paused is paused.
-            void Step(AnimatorComponent& a, AnimationStatesComponent& states, float deltaSeconds)
+            void Step(AnimatorComponent& a, AnimationStatesComponent& states, const Beside& beside, float deltaSeconds)
             {
                 AnimationStatesRuntime& rt = states.runtime;
                 if (!rt.player) rt.player = std::make_shared<AnimationStatePlayer>();
+                rt.player->SetRootMotion(beside.root ? beside.root->runtime.paths : nullptr);
                 rt.player->Update(states, rt.values, a.skeleton, a.clips, a.playing ? deltaSeconds : 0.0f, a.speed);
                 if (a.skeleton && rt.player->HasPose()) AnimationPose::ToSkinMatrices(*a.skeleton, rt.player->Shown(), a.boneMatrices);
                 else a.boneMatrices.clear();
+                Tell(*rt.player, beside);
                 a.runtime.controller.reset();            // (without the states again: from the Animator's own clip)
                 a.runtime.clipIndex = -1;
+            }
+
+            // One picture of a clip, and nothing goes on (AnimationEventsRuntime::lookClip). False: there is no such clip.
+            bool Look(AnimatorComponent& a, const Beside& beside)
+            {
+                AnimationEventsRuntime& rt = beside.events->runtime;
+                const float part = std::exchange(rt.lookPart, -1.0f);
+                const int index = FindClip(a, rt.lookClip);
+                if (index < 0 || !a.skeleton) return false;
+                Pose bind, pose;
+                AnimationPose::BindPose(*a.skeleton, bind);
+                const std::shared_ptr<AnimationClip>& clip = a.clips[index];
+                AnimationPose::Sample(*clip, AnimationPose::Bind(*clip, *a.skeleton), bind, std::clamp(part, 0.0f, 1.0f) * clip->GetDurationSeconds(), pose);
+                if (beside.root) beside.root->runtime.paths->TakeOut(clip, std::clamp(part, 0.0f, 1.0f), pose);
+                AnimationPose::ToSkinMatrices(*a.skeleton, pose, a.boneMatrices);
+                Quiet(beside);
+                return true;
+            }
+
+            // Which way is up for this entity, by its own and its parents' fields as they are now ('world' is not there yet for a new one)
+            DirectX::XMFLOAT3 UpOf(entt::registry& registry, entt::entity entity)
+            {
+                DirectX::XMMATRIX world = DirectX::XMMatrixIdentity();
+                for (int depth = 0; entity != entt::null && depth < 4096; ++depth)
+                {
+                    if (const TransformComponent* t = registry.try_get<TransformComponent>(entity)) world = world * t->Local();
+                    const RelationshipComponent* rel = registry.try_get<RelationshipComponent>(entity);
+                    entity = rel ? rel->parent : entt::null;
+                }
+                return RootMotion::UpOf(world);
             }
         }
 
@@ -82,10 +134,19 @@ namespace DXEngine
         {
             entt::registry& registry = scene.Registry();
             for (auto [entity, animator] : registry.view<AnimatorComponent>().each())
+            {
+                const Beside beside{ registry.try_get<AnimationEventsComponent>(entity), registry.try_get<RootMotionComponent>(entity) };
+                if (RootMotionComponent* root = beside.root)
+                {
+                    if (!root->runtime.paths) root->runtime.paths = std::make_shared<RootMotionPaths>();
+                    root->runtime.paths->Follow(animator.skeleton, UpOf(registry, entity), root->bone, root->turn, root->leaveOut);
+                }
+                if (beside.events && beside.events->runtime.lookPart >= 0.0f && Look(animator, beside)) continue;
                 if (AnimationStatesComponent* states = registry.try_get<AnimationStatesComponent>(entity); states && !states->states.empty())
-                    Step(animator, *states, deltaSeconds);
+                    Step(animator, *states, beside, deltaSeconds);
                 else
-                    Step(animator, deltaSeconds);
+                    Step(animator, beside, deltaSeconds);
+            }
         }
 
         void SetClip(AnimatorComponent& animator, int clip)

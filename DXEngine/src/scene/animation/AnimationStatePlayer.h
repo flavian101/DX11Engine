@@ -1,5 +1,6 @@
 #pragma once
 #include "AnimationPose.h"
+#include "AnimationSpan.h"
 #include "AnimationStates.h"
 #include <memory>
 #include <string>
@@ -7,6 +8,8 @@
 
 namespace DXEngine
 {
+    class RootMotionPaths;
+
     // ==================================================================
     // AnimationStatePlayer: what an AnimationStatesComponent has on screen. One step a frame:
     //
@@ -50,6 +53,14 @@ namespace DXEngine
         // Whether the current state's clip is where this transition wants it (now, or for one that repeats: in the last step)
         bool  MomentHere(const AnimationTransition& transition) const;
 
+        // ---- what the last Update played (nothing when it moved nothing on)
+        // the clips whose events count (AnimationEvents.h), in order: a clip may be in it twice, as what was left and what was entered
+        const std::vector<AnimationPlayed>& Heard() const { return m_Heard; }
+        // all that were seen, and how much
+        const std::vector<AnimationPlayed>& Moved() const { return m_Moved; }
+        // Clips that go somewhere stay at their place in the pictures from now on (RootMotion.h). Null: as they were made.
+        void SetRootMotion(std::shared_ptr<RootMotionPaths> paths) { m_Paths = std::move(paths); }
+
         // Goes there in the next Update, whatever the transitions say.
         void Ask(const std::string& state, float seconds) { m_Asked = state; m_AskedSeconds = seconds; }
         void Renamed(const std::string& from, const std::string& to);
@@ -66,6 +77,8 @@ namespace DXEngine
             float before = 0.0f;         // where the last step began, and
             float after = 0.0f;          // where it ended, not wrapped round: what a moment is held against
             float own = 0.0f;            // seconds, of the clips that are not in step (backwards: below 0)
+            float ownBefore = 0.0f;      // the same, before the last step
+            bool  fresh = true;          // nothing of it has been heard yet: what is at its very start still comes
             bool  fromEnd = false;       // it was entered backwards: 'own' counts from the end
             float length = 0.0f;         // seconds one round takes at the present speed (0: not known yet)
             float lengthBefore = 0.0f;   // the same, in the step before
@@ -80,6 +93,11 @@ namespace DXEngine
         int   Next(const AnimationStatesComponent& states, const std::vector<AnimationLive>& live) const;
         // False: none of its clips is there ('out' is left alone).
         bool  Sample(const AnimationStatesComponent& states, const std::vector<AnimationLive>& live, const Playing& playing, Pose& out);
+        // What the last step played of one of a state's clips; without a clip when that is not there.
+        AnimationPlayed PlayedOf(const AnimationState& state, const Playing& playing, int index);
+        // The clip of a state that is seen the most is the one whose events count.
+        void  Hear(const AnimationStatesComponent& states, const std::vector<AnimationLive>& live, Playing& playing);
+        void  Move(const AnimationStatesComponent& states, const std::vector<AnimationLive>& live, const Playing& playing, float weight);
         Bound* Find(const std::string& clip);
         void  Match(const std::shared_ptr<Skeleton>& skeleton, const Clips& clips);
         void  EndFade();
@@ -94,8 +112,11 @@ namespace DXEngine
         Playing m_Now, m_Leaving;        // m_Leaving.state "" while fading: m_Frozen is what is left
         bool  m_Fading = false;
         float m_FadeSeconds = 0.0f, m_FadeElapsed = 0.0f;
+        bool  m_PlaysOut = false;        // m_Leaving was left because it came to its end: what is in the rest of it still happens
         int   m_LastTaken = -1;
         float m_SinceTaken = 0.0f;
+        std::vector<AnimationPlayed> m_Heard, m_Moved;
+        std::shared_ptr<RootMotionPaths> m_Paths;
         std::string m_Asked;
         float m_AskedSeconds = 0.0f;
     };

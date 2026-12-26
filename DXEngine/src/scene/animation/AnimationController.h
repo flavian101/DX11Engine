@@ -2,6 +2,8 @@
 #include "AnimationClip.h"
 #include "AnimationEvaluator.h"
 #include "AnimationPose.h"
+#include "AnimationSpan.h"
+#include "RootMotion.h"
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -44,6 +46,7 @@ namespace DXEngine
 			m_Binding = Bound(clip);
 			m_CurrentTime = 0.0f;
 			m_IsReversed = false;
+			m_Entered = true;
 		}
 
 		// Blends from what is playing now into 'clip' over 'seconds', and starts 'clip' at its beginning. With no clip playing yet,
@@ -83,13 +86,23 @@ namespace DXEngine
 			m_Binding = Bound(clip);
 			m_CurrentTime = 0.0f;
 			m_IsReversed = false;
+			m_Entered = true;
 		}
+
+		// Clips that go somewhere stay at their place in the pictures from now on (RootMotion.h). Null: as they were made.
+		void SetRootMotion(std::shared_ptr<RootMotionPaths> paths) { m_Paths = std::move(paths); }
+
+		// What the last Update played (nothing when it moved nothing on): the clip whose events count (AnimationEvents.h: of two
+		// that are blended the new one), and all that were seen.
+		const std::vector<AnimationPlayed>& Heard() const { return m_Heard; }
+		const std::vector<AnimationPlayed>& Moved() const { return m_Moved; }
 
 		// Jumps to 'seconds' (clamped to the clip). Used when something scrubs the animation.
 		void SetTime(float seconds)
 		{
 			const float duration = m_CurrentClip ? m_CurrentClip->GetDurationSeconds() : 0.0f;
 			m_CurrentTime = duration > 0.0f ? std::clamp(seconds, 0.0f, duration) : 0.0f;
+			m_Entered = m_CurrentTime <= 0.0f || m_CurrentTime >= duration;      // (at an end: from there it begins)
 		}
 
 		//playback controls
@@ -120,22 +133,40 @@ namespace DXEngine
 		//update Animation (calls Every frame)
 		void Update(float deltatime)
 		{
+			m_Heard.clear();
+			m_Moved.clear();
 			if (!m_IsPlaying || !m_CurrentClip)
 				return;
 
-			Advance(m_CurrentClip.get(), m_CurrentTime, m_IsReversed, deltatime, &m_IsPlaying);
+			const bool moves = deltatime > 0.0f && m_PlaybackSpeed != 0.0f;
+			AnimationPlayed now{ m_CurrentClip }, left;
+			now.span = Advance(m_CurrentClip.get(), m_CurrentTime, m_IsReversed, deltatime, &m_IsPlaying);
+			now.span.entered = m_Entered;
+			if (moves)
+			{
+				m_Entered = false;
+				m_Heard.push_back(now);
+			}
 
 			if (m_Fading)
 			{
 				if (!m_FromFrozen && m_From.clip)       // the clip being left plays on, by the same rules
 				{
 					bool ignored = true;
-					Advance(m_From.clip.get(), m_From.time, m_From.reversed, deltatime, &ignored);
+					left.clip = m_From.clip;
+					left.span = Advance(m_From.clip.get(), m_From.time, m_From.reversed, deltatime, &ignored);
 				}
 				m_FadeElapsed += deltatime;             // in real time: a fade lasts as long as asked whatever the playback speed
 				// done, or the new clip is a 'Once' that has already ended (nothing would ever advance the fade again): settle
 				if (m_FadeElapsed >= m_FadeDuration || !m_IsPlaying)
 					EndFade();
+			}
+			if (moves)
+			{
+				now.weight = m_Fading ? FadeWeight() : 1.0f;
+				left.weight = 1.0f - now.weight;
+				m_Moved.push_back(std::move(now));
+				if (left.clip && left.weight > 0.0f) m_Moved.push_back(std::move(left));
 			}
 		}
 
@@ -159,6 +190,7 @@ namespace DXEngine
 				return;
 			}
 			AnimationPose::Sample(*m_CurrentClip, m_Binding, m_BindPose, m_CurrentTime, out);
+			StayAtItsPlace(m_CurrentClip, m_CurrentTime, out);
 			if (!m_Fading)
 				return;
 
@@ -167,6 +199,7 @@ namespace DXEngine
 			else if (m_From.clip)
 			{
 				AnimationPose::Sample(*m_From.clip, m_From.binding, m_BindPose, m_From.time, m_Scratch);
+				StayAtItsPlace(m_From.clip, m_From.time, m_Scratch);
 				AnimationPose::Blend(m_Scratch, out, FadeWeight(), out);
 			}
 		}
@@ -209,6 +242,12 @@ namespace DXEngine
 			return (clip && m_Skeleton) ? AnimationPose::Bind(*clip, *m_Skeleton) : AnimationPose::ClipBinding();
 		}
 
+		void StayAtItsPlace(const std::shared_ptr<AnimationClip>& clip, float time, Pose& pose) const
+		{
+			const float duration = clip->GetDurationSeconds();
+			if (m_Paths && duration > 0.0f) m_Paths->TakeOut(clip, time / duration, pose);
+		}
+
 		float FadeWeight() const { return AnimationPose::SmoothStep(GetFadeProgress()); }
 
 		void EndFade()
@@ -220,18 +259,24 @@ namespace DXEngine
 			m_FromPose.bones.clear();
 		}
 
-		// One clip's time, moved on by 'deltatime' under the playback mode. 'playing' goes false when a Once clip ends.
-		void Advance(const AnimationClip* clip, float& time, bool& reversed, float deltatime, bool* playing) const
+		// One clip's time, moved on by 'deltatime' under the playback mode. 'playing' goes false when a Once clip ends. Gives what
+		// was played of it.
+		AnimationSpan Advance(const AnimationClip* clip, float& time, bool& reversed, float deltatime, bool* playing) const
 		{
 			float direction = reversed ? -1.0f : 1.0f;
+			AnimationSpan span;
+			span.backwards = direction * m_PlaybackSpeed < 0.0f;
+			const float before = time;
 			time += deltatime * m_PlaybackSpeed * direction;
 
 			float duration = clip->GetDurationSeconds();   // seconds, like the time (GetDuration() is in ticks)
 			if (!(duration > 0.0f))                       // a clip with no length has nothing to play (fmod by 0 is NaN)
 			{
 				time = 0.0f;
-				return;
+				return span;
 			}
+			if (m_Mode == PlaybackMode::Loop)
+				span.rounds = static_cast<int>((std::min)(time >= duration ? std::floor(time / duration) : time < 0.0f ? std::ceil(-time / duration) : 0.0f, 1000.0f));
 
 			//Handle Different playback modes
 			switch (m_Mode)
@@ -271,6 +316,9 @@ namespace DXEngine
 				}
 				break;
 			}
+			span.from = span.InClip(before / duration);      // (its own inverse)
+			span.to = span.InClip(time / duration);
+			return span;
 		}
 
 		std::shared_ptr<Skeleton> m_Skeleton;
@@ -280,6 +328,10 @@ namespace DXEngine
 
 		std::vector<DirectX::XMFLOAT4X4> m_BoneMatrices;
 		Pose m_Pose, m_Scratch;                         // kept between frames: no allocation per frame
+
+		std::vector<AnimationPlayed> m_Heard, m_Moved;
+		std::shared_ptr<RootMotionPaths> m_Paths;
+		bool   m_Entered = true;                        // the clip has not moved on since it was set: what is at its start still comes
 
 		// the fade
 		bool   m_Fading = false;

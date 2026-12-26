@@ -20,6 +20,8 @@ namespace DXEngine
     //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on, always or for who is in a Trigger
     //   Rotator               RotatorComponent: turns at a constant rate
     //   Keyframes             KeyframesComponent: its entity's values as somebody laid them down over time (scene/keyframes/Keyframes.h)
+    //   Animation events      AnimationEventsComponent: what a moment of an animation does: particles, a signal, keyframes (scene/animation/AnimationEvents.h)
+    //   Root motion           RootMotionComponent: an animation that goes somewhere takes its entity or character along (scene/animation/RootMotion.h)
     //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share, and what
     //                         falls and is pushed (RigidBodyComponent). No world is
     //                         made for a scene that has nothing to use it
@@ -41,6 +43,8 @@ namespace DXEngine
         std::unique_ptr<IGameSystem> MakeMoverSystem();
         std::unique_ptr<IGameSystem> MakeRotatorSystem();
         std::unique_ptr<IGameSystem> MakeKeyframesSystem();
+        std::unique_ptr<IGameSystem> MakeAnimationEventsSystem();
+        std::unique_ptr<IGameSystem> MakeRootMotionSystem();
         std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics);
 

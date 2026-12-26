@@ -7,6 +7,7 @@
 namespace DXEngine::Particles {
 
 EmitterSettings CampfireEffect();   // Additive blend: hot colours, rising, fading in and out, ~70 particles alive
+EmitterSettings DustEffect();       // Alpha blend: a small puff at the ground, only when it is asked for (Emitter::Emit): a foot that comes down
 EmitterSettings SmokeEffect();      // Alpha blend: dark grey puffs that grow and fade, sorted far to near, ~50 alive
 
 }  // namespace DXEngine::Particles

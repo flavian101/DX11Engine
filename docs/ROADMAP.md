@@ -637,7 +637,24 @@ needs the one before it):
   * Tests: `keyframes_tests`, `timeline_panel_tests` (`--look <folder>` writes a picture of the window), `game_systems_tests`.
   * *Not in A3:* a curve editor (free tangents), one animation file shared by different objects (copy and paste the keys, or make a prefab), a sequence
     that cuts between cameras and characters.
-* A4 (not done): **animation events** (a callback at a time in a clip: a footstep, a hit frame) and root motion.
+* A4 (done, tested natively; **not yet tried by hand in the editor**): **animation events and root motion**. Two components of their own beside the
+  Animator; nothing has them by default.
+  * *Events* (`AnimationEventsComponent`, `scene/animation/AnimationEvents.h`): something at a moment of a clip, a footstep or a hit. By itself it can give
+    off particles, fire a signal of Animation states or play keyframes (`game/AnimationEventsSystem`); a game's code asks
+    `AnimationEvents::Happened(events, "Footstep")`. To whom: an entity by name, or *its own* (on the model, below it, or on its character), so a copy of a
+    character uses its own dust. It is done in the frame after; the editor shows events as they happen and does nothing, except with *Try it*.
+  * *Who is heard*: of clips that are blended into one state only the one that is seen most, of two states only the new one. So a walk that turns into
+    a run steps with one pair of feet, not two. A state that is left at its end still says what was left; one that is interrupted does not.
+  * *Root motion* (`RootMotionComponent`, `scene/animation/RootMotion.h`): a clip that goes somewhere takes its entity along while the game runs, a character
+    through its Character controller (walls, slopes and gravity stay). Blended clips count as much as they are seen; clips made in place move nobody, so
+    walking by the keys and a lunge by its animation live in one character. A clip can be left out. In the editor the model stays at its place.
+  * What tips the body over is no turn: somebody who falls, rolls or rears stays facing the way they were. Up and down stay in the picture.
+  * *In the editor* (`AnimationEventsView`, in the Inspector and in the Animation window): a strip as long as the clip with a mark for each event; while the
+    mouse holds a mark or the strip the model is seen at that moment. *Find the footsteps* puts one wherever a foot comes down. *Give it dust* makes an
+    emitter that gives off particles only when an event asks (`EmitterPreset::Dust`, `ParticleEmitterComponent::Emit`).
+  * Tests: `animation_events_tests`, `animation_events_view_tests` (`--look <folder>` writes pictures), `game_systems_tests`.
+  * *Not in A4:* events with a length (a sword that hurts from here to there), sounds (the engine has no audio yet), up and down by root motion, a turn for a
+    clip that ends lying down.
 
 ### Terrain and world building (its own series, T1 to T4)
 

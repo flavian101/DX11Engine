@@ -118,6 +118,8 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeParticleEmitterEditor();
     std::unique_ptr<IComponentEditor> MakeAnimatorEditor();
     std::unique_ptr<IComponentEditor> MakeAnimationStatesEditor();
+    std::unique_ptr<IComponentEditor> MakeAnimationEventsEditor();
+    std::unique_ptr<IComponentEditor> MakeRootMotionEditor();
     std::unique_ptr<IComponentEditor> MakeSkinnedMeshEditor();
     std::unique_ptr<IComponentEditor> MakeKeyframesEditor();
     std::unique_ptr<IComponentEditor> MakeSkyboxEditor();

@@ -541,6 +541,7 @@ namespace DXEngine
             {
             case EmitterPreset::Campfire: return "Campfire";
             case EmitterPreset::Smoke:    return "Smoke";
+            case EmitterPreset::Dust:     return "Dust";
             default:                      return "Empty emitter";
             }
         }
@@ -550,6 +551,7 @@ namespace DXEngine
             ParticleEmitterComponent emitter;
             if (preset == EmitterPreset::Campfire)   emitter.settings = Particles::CampfireEffect();
             else if (preset == EmitterPreset::Smoke) emitter.settings = Particles::SmokeEffect();
+            else if (preset == EmitterPreset::Dust) emitter.settings = Particles::DustEffect();
             return emitter;
         }
 

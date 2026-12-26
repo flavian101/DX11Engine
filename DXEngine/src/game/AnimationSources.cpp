@@ -58,6 +58,9 @@ namespace DXEngine
                 if (const CharacterControllerComponent* c = body.TryGet<CharacterControllerComponent>())
                 {
                     v = c->runtime.velocity;
+                    // Carried by its animation: what counts is where it means to go. The speed chooses the animation; if that made the speed, somebody
+                    // who stands would never begin to walk, and somebody who stops would never quite stand.
+                    if (c->runtime.carried.weight > 0.0f) { v.x = c->runtime.going.x; v.z = c->runtime.going.y; }
                     g.up = c->runtime.verticalSpeed;
                     g.onGround = c->runtime.grounded;
                     const bool stood = !knew || before->second.going.onGround;

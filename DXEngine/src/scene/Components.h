@@ -377,11 +377,14 @@ namespace DXEngine
         // requests for the next ParticleSystem::Update (it clears them)
         bool settingsChanged  = false;
         bool restartRequested = false;
+        int  emitRequested    = 0;
 
         ParticleEmitterRuntime runtime;
 
         void MarkChanged() { settingsChanged = true; }
         void Restart()     { restartRequested = true; }
+        // So many more at once, beside what it gives off by itself. An emitter with a rate of 0 and no bursts gives off only these.
+        void Emit(int count) { if (count > 0) emitRequested += count; }
     };
 
     // The sky: drawn first, follows the camera, never culled.
@@ -562,13 +565,16 @@ namespace DXEngine
         bool  grounded = false;
         DirectX::XMFLOAT3 velocity{ 0.0f, 0.0f, 0.0f };   // metres a second over what it stands on (a lift does not count): what it really did, not what was asked
         float stepLag = 0.0f;              // metres: how far the entity is still behind its feet after a step (it glides up, it does not jump)
+        // What an animation that goes somewhere takes it along in this frame (scene/animation/RootMotion.h): so far (x, z in metres), turned so much
+        // (radians about +Y). 'weight' 1: only the animation moves it, 0: only the keys; in between, as the animations are blended
+        struct Carried { DirectX::XMFLOAT2 move{ 0.0f, 0.0f }; float turn = 0.0f; float weight = 0.0f; } carried;
 
         CharacterRuntime() = default;
         CharacterRuntime(const CharacterRuntime&) {}
         CharacterRuntime& operator=(const CharacterRuntime&)
         {
             started = false; yaw = heading = pitch = verticalSpeed = stepLag = 0.0f; velocity = { 0.0f, 0.0f, 0.0f }; grounded = false;
-            going = { 0.0f, 0.0f }; sinceLook = sinceGround = 0.0f; sinceJumpKey = 1000.0f; jumpHeld = jumped = hasStood = false;
+            carried = {}; going = { 0.0f, 0.0f }; sinceLook = sinceGround = 0.0f; sinceJumpKey = 1000.0f; jumpHeld = jumped = hasStood = false;
             return *this;
         }
     };

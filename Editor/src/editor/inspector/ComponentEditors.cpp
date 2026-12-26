@@ -32,6 +32,8 @@ namespace DXEngine
         editors.Add(MakeParticleEmitterEditor());
         editors.Add(MakeAnimatorEditor());
         editors.Add(MakeAnimationStatesEditor());
+        editors.Add(MakeAnimationEventsEditor());
+        editors.Add(MakeRootMotionEditor());
         editors.Add(MakeSkinnedMeshEditor());
         editors.Add(MakeKeyframesEditor());
         editors.Add(MakeTerrainEditor());

@@ -106,6 +106,7 @@ dx_add_test(scene/rock_asset_tests)             # rock files (.dxrock): the file
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 dx_add_test(scene/animation_states_tests)      # animation states: conditions, moments, signals, blends, feet in step, editing, saved, made from a model's clips
+dx_add_test(scene/animation_events_tests)      # animation events and root motion: once a pass, which clip is heard, a clip's way, in the game, what events do, saved, footfalls
 dx_add_test(scene/keyframes_tests)             # keyframes: the curve, turning, what can be keyed, played in the game, saved, recorded, moved as a whole
 
 dx_add_test(game/game_systems_tests)            # scene cameras (primary, view, frustum), character controller on terrain, rotator, mover, input, game.json
@@ -178,6 +179,7 @@ dx_add_test(editor/project_startup_tests EDITOR) # which project the editor open
 dx_add_test(editor/project_scenes_tests EDITOR) # the project's scene files: listing, folders, names, duplicate
 dx_add_test(editor/editor_tests EDITOR)         # selection, hierarchy rows, duplicate / reparent / gizmo write-back, picking, ...
 dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window with the mouse: boxes, arrows, trying the values; --look writes pictures
+dx_add_test(editor/animation_events_view_tests EDITOR) # animation events and root motion in the editor, with the mouse: the strip, footsteps, the sections; --look writes pictures
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look

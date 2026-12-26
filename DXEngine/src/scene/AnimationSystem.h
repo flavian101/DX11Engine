@@ -15,6 +15,8 @@ namespace DXEngine
         // scrubbed time), steps it by 'deltaSeconds' and stores the new time, state and bone matrices back in the component.
         // One that has an AnimationStatesComponent beside it (animation/AnimationStates.h) plays what its states say instead: the settings
         // edits and CrossFade below do nothing for it then, but for Play and Pause.
+        // An AnimationEventsComponent beside it is told what happened (animation/AnimationEvents.h), a RootMotionComponent how far its clips went
+        // in this step (animation/RootMotion.h): the game's systems act on both in the next frame.
         void Update(Scene& scene, float deltaSeconds);
 
         // Settings edits (what the inspector's buttons do). They only change the component; Update applies them.

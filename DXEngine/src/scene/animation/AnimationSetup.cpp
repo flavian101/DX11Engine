@@ -34,6 +34,25 @@ namespace DXEngine
                 std::erase_if(words, [](const std::string& w) { for (const char* n : { "anim", "animation", "action", "loop", "cycle", "inplace", "in", "place", "armature", "mixamo", "com", "rm" }) if (w == n) return true; return false; });
                 return words;
             }
+
+            // Where every bone is all through a clip, in metres and with up as up: 'steps' + 1 pictures of every bone
+            std::vector<XMFLOAT3> PlacesOf(const AnimationClip& clip, const Skeleton& skeleton, FXMMATRIX toWorld, int steps)
+            {
+                const size_t bones = skeleton.GetBoneCount();
+                Pose bind, pose;
+                AnimationPose::BindPose(skeleton, bind);
+                const AnimationPose::ClipBinding tracks = AnimationPose::Bind(clip, skeleton);
+                std::vector<XMFLOAT3> at((steps + 1) * bones);
+                std::vector<XMMATRIX> world;
+                for (int k = 0; k <= steps; ++k)
+                {
+                    AnimationPose::Sample(clip, tracks, bind, clip.GetDurationSeconds() * k / steps, pose);
+                    AnimationPose::ToModelMatrices(skeleton, pose, world);
+                    for (size_t b = 0; b < bones; ++b)
+                        XMStoreFloat3(&at[k * bones + b], XMVector3TransformNormal(XMVector3Transform(XMVectorZero(), world[b]), toWorld));
+                }
+                return at;
+            }
         }
 
         std::string Readable(const std::string& clip)
@@ -93,20 +112,8 @@ namespace DXEngine
             const size_t bones = skeleton.GetBoneCount();
             if (!(duration > 0.0f) || !bones) return out;
 
-            // where every bone is, in metres and with up as up, all through the clip
             constexpr int kSteps = 60;
-            Pose bind, pose;
-            AnimationPose::BindPose(skeleton, bind);
-            const AnimationPose::ClipBinding tracks = AnimationPose::Bind(clip, skeleton);
-            std::vector<XMFLOAT3> at((kSteps + 1) * bones);
-            std::vector<XMMATRIX> world;
-            for (int k = 0; k <= kSteps; ++k)
-            {
-                AnimationPose::Sample(clip, tracks, bind, duration * k / kSteps, pose);
-                AnimationPose::ToModelMatrices(skeleton, pose, world);
-                for (size_t b = 0; b < bones; ++b)
-                    XMStoreFloat3(&at[k * bones + b], XMVector3TransformNormal(XMVector3Transform(XMVectorZero(), world[b]), toWorld));
-            }
+            const std::vector<XMFLOAT3> at = PlacesOf(clip, skeleton, toWorld, kSteps);
 
             // how far the body goes by itself: its bones on average, from the first picture to the last
             XMFLOAT2 moved{ 0.0f, 0.0f };
@@ -158,6 +165,70 @@ namespace DXEngine
             std::nth_element(speeds.begin(), speeds.begin() + speeds.size() / 2, speeds.end());
             out.speed = speeds[speeds.size() / 2];
             return out;
+        }
+
+        std::vector<float> FootfallsOf(const AnimationClip& clip, const Skeleton& skeleton, FXMMATRIX toWorld, bool loop)
+        {
+            std::vector<float> falls;
+            const float duration = clip.GetDurationSeconds();
+            const size_t bones = skeleton.GetBoneCount();
+            if (!(duration > 0.0f) || !bones) return falls;
+            const int steps = std::clamp(static_cast<int>(duration * 60.0f), 30, 1200);
+            const std::vector<XMFLOAT3> at = PlacesOf(clip, skeleton, toWorld, steps);
+
+            std::vector<float> low(bones, FLT_MAX), high(bones, -FLT_MAX);
+            float lowest = FLT_MAX, highest = -FLT_MAX;
+            for (size_t i = 0; i < at.size(); ++i)
+            {
+                low[i % bones] = (std::min)(low[i % bones], at[i].y);
+                high[i % bones] = (std::max)(high[i % bones], at[i].y);
+                lowest = (std::min)(lowest, at[i].y);
+                highest = (std::max)(highest, at[i].y);
+            }
+            const float tall = highest - lowest;
+            // what is lifted, and how low the lowest of that comes: there is the ground (a bone that stays on it all the time is no foot)
+            const auto lifted = [&](size_t b) { return high[b] - low[b] > tall * 0.03f; };
+            float ground = FLT_MAX;
+            for (size_t b = 0; b < bones; ++b) if (lifted(b)) ground = (std::min)(ground, low[b]);
+            const auto comesDown = [&](size_t b) { return lifted(b) && low[b] <= ground + tall * 0.06f; };
+
+            for (size_t b = 0; b < bones; ++b)
+            {
+                if (!comesDown(b)) continue;
+                // of an ankle and its toes only the lowest: they come down one after the other, but it is one foot
+                bool other = false;
+                for (size_t o = 0; o < bones && !other; ++o)
+                {
+                    if (o == b || !comesDown(o) || low[o] > low[b] || (low[o] == low[b] && o > b)) continue;
+                    const auto below = [&](size_t child, size_t parent)
+                    {
+                        for (int p = skeleton.GetBone(child).ParentIndex, k = 0; p >= 0 && k < 512; p = skeleton.GetBone(p).ParentIndex, ++k) if (p == static_cast<int>(parent)) return true;
+                        return false;
+                    };
+                    other = below(o, b) || below(b, o);
+                }
+                if (other) continue;
+                const float range = high[b] - low[b], down = low[b] + range * 0.12f, up = low[b] + range * 0.35f;
+                const auto height = [&](int k) { return at[static_cast<size_t>(k) * bones + b].y; };
+                bool inAir = height(0) > up;
+                for (int round = loop ? 0 : 1; round < 2; ++round)       // (the first time round only finds out whether it begins in the air)
+                    for (int k = 1; k <= steps; ++k)
+                    {
+                        if (height(k) > up) inAir = true;
+                        else if (inAir && height(k) <= down)
+                        {
+                            inAir = false;
+                            const float drop = height(k - 1) - height(k), part = drop > 0.0f ? std::clamp((down - height(k)) / drop, 0.0f, 1.0f) : 0.0f;
+                            if (round) falls.push_back((static_cast<float>(k) - part) / static_cast<float>(steps));
+                        }
+                    }
+            }
+            std::sort(falls.begin(), falls.end());
+            const float together = 0.05f / duration;
+            for (size_t i = 1; i < falls.size(); )
+                if (falls[i] - falls[i - 1] < together) falls.erase(falls.begin() + static_cast<ptrdiff_t>(i)); else ++i;
+            if (loop && falls.size() > 1 && falls.front() + 1.0f - falls.back() < together) falls.pop_back();
+            return falls;
         }
 
         AnimationStatesComponent ForCharacter(const std::vector<std::shared_ptr<AnimationClip>>& clips, const Character& found, const Skeleton* skeleton,

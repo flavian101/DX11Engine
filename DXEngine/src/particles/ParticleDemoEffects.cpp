@@ -26,6 +26,32 @@ EmitterSettings CampfireEffect()
     return s;
 }
 
+EmitterSettings DustEffect()
+{
+    EmitterSettings s;
+    s.maxParticles = 200;
+    s.seed = 5;
+    s.spawnRate = 0.0f;
+    s.lifetimeMin = 0.5f; s.lifetimeMax = 1.1f;
+    s.startVelocity = { 0.0f, 0.25f, 0.0f };
+    s.velocityJitter = { 0.35f, 0.15f, 0.35f };
+    s.gravity = { 0.0f, 0.0f, 0.0f };
+    s.drag = 2.5f;
+    s.windInfluence = 0.4f;
+    s.shape.type = ShapeType::Cone;
+    s.shape.radius = 0.12f;
+    s.shape.spreadDegrees = 70.0f;
+    s.shape.launchSpeedMin = 0.1f; s.shape.launchSpeedMax = 0.5f;
+    s.sizeOverLife.keys = { {0.0f, 0.5f}, {1.0f, 1.8f} };
+    s.sizeVariation = 0.4f;
+    s.colorOverLife.keys = { {0.0f, {0.42f, 0.36f, 0.28f}}, {1.0f, {0.40f, 0.35f, 0.28f}} };
+    s.alphaOverLife.keys = { {0.0f, 0.0f}, {0.1f, 0.35f}, {1.0f, 0.0f} };
+    s.render.blend = ParticleBlend::Alpha;
+    s.render.size = 0.25f;
+    s.render.randomRotation = 1.0f;
+    return s;
+}
+
 EmitterSettings SmokeEffect()
 {
     EmitterSettings s;

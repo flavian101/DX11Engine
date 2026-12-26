@@ -399,6 +399,11 @@ void Emitter::Step()
     }
 }
 
+void Emitter::Emit(int count)
+{
+    for (int n = std::min(count, settings_.maxParticles); n > 0; --n) Spawn();
+}
+
 void Emitter::Update(float dt)
 {
     if (!std::isfinite(dt) || !(dt > 0.0f)) return;
