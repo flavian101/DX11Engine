@@ -55,7 +55,7 @@ namespace DXEngine
         const auto next = std::upper_bound(k.begin(), k.end(), time, [](float t, const PropertyKey& key) { return t < key.time; });
         if (next == k.begin()) return k.front().value;
         const size_t i = static_cast<size_t>(next - k.begin()) - 1;
-        if (next == k.end() || k[i].ease == KeyframeEase::Hold || kind == KeyframeKind::YesNo || time <= k[i].time) return k[i].value;
+        if (next == k.end() || k[i].ease == KeyframeEase::Hold || KeyframeProperties::Jumps(kind) || time <= k[i].time) return k[i].value;
 
         const float h = k[i + 1].time - k[i].time, u = std::clamp((time - k[i].time) / h, 0.0f, 1.0f);
         const bool smooth = k[i].ease == KeyframeEase::Smooth;

@@ -100,6 +100,13 @@
 #ifndef IS_BLENDED
 #define IS_BLENDED 0
 #endif
+// a solid, additive or cut-out surface that is fading away (Material::IsFading)
+#ifndef FADES_WHOLE
+#define FADES_WHOLE 0
+#endif
+#ifndef FADES_CUTOUT
+#define FADES_CUTOUT 0
+#endif
 
 // The pass has a second picture bound (SceneOutput::ambient)
 #ifndef WRITES_AMBIENT

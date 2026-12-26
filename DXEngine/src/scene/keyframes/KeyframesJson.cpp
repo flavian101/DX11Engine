@@ -23,7 +23,7 @@ namespace DXEngine
             {
                 const KeyframeProperty* p = KeyframeProperties::Find(property);
                 if (!p) return 4;
-                return p->kind == KeyframeKind::Rotation ? 4 : p->kind == KeyframeKind::Number || p->kind == KeyframeKind::YesNo ? 1 : 3;
+                return p->kind == KeyframeKind::Rotation ? 4 : p->kind == KeyframeKind::Number || KeyframeProperties::Jumps(p->kind) ? 1 : 3;
             }
         }
 

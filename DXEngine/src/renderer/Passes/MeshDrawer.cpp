@@ -68,6 +68,9 @@ namespace DXEngine
         m_Kind         = DrawKind::Scene;
         m_ReceiveShadows = 1.0f;
         m_InstanceLimit = ctx.instanceCount;
+        m_PrepassMaterial = nullptr;                   // (what fades draws its depth in here, too: ForwardPass)
+        m_PrepassMesh     = nullptr;
+        m_PrepassPipeline = nullptr;
 
         LoadCamera(ctx);
         UploadFrameConstants();                        // once per pass: every draw of it reads the same b0

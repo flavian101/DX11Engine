@@ -63,13 +63,14 @@ namespace DXEngine
                 { RenderQueue::Transparent, "Transparent" }, { RenderQueue::UI, "UI" }, { RenderQueue::Overlay, "Overlay" } };
 
             // "alphaTest" is written when it is on, so a scene that never uses cut-outs keeps the text it always had. An override
-            // that TURNS IT OFF must say so (explicitAlphaTest): a key that is missing there would keep the parent's true.
-            Value RenderStateToJson(const RenderState& s, bool explicitAlphaTest = false)
+            // that TURNS IT OFF must say so ('base' is its parent's): a key that is missing there would keep the parent's true. So with "fades".
+            Value RenderStateToJson(const RenderState& s, const RenderState* base = nullptr)
             {
                 Value o = Value::MakeObject();
                 o.Set("blend", NameOf(kBlend, s.blend)).Set("cull", NameOf(kCull, s.cull)).Set("depthTest", NameOf(kDepthTest, s.depthTest))
                  .Set("depthWrite", NameOf(kDepthWrite, s.depthWrite)).Set("queue", NameOf(kQueue, s.queue));
-                if (s.alphaTest || explicitAlphaTest) o.Set("alphaTest", s.alphaTest);
+                if (s.alphaTest || base) o.Set("alphaTest", s.alphaTest);
+                if (s.fades || (base && base->fades)) o.Set("fades", s.fades);
                 return o;
             }
 
@@ -151,7 +152,7 @@ namespace DXEngine
                     if (field.count == 1) o.Set(field.name, values[0]);
                     else                  o.Set(field.name, Floats(values, field.count));
                 }
-                if (m.GetRenderState() != base.GetRenderState()) o.Set("state", RenderStateToJson(m.GetRenderState(), true));
+                if (m.GetRenderState() != base.GetRenderState()) o.Set("state", RenderStateToJson(m.GetRenderState(), &base.GetRenderState()));
 
                 Value textures = Value::MakeObject();
                 const auto& mine = m.GetTextures();
@@ -337,6 +338,7 @@ namespace DXEngine
                 read("depthWrite", kDepthWrite, s.depthWrite);
                 read("queue", kQueue, s.queue);
                 if (v.Has("alphaTest")) s.alphaTest = v["alphaTest"].AsBool(s.alphaTest);
+                if (v.Has("fades")) s.fades = v["fades"].AsBool(s.fades);
             }
 
             // A material of the file's table is either written in full or an OVERRIDE of a model's material: { "ref": ..., + only what

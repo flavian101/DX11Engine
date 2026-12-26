@@ -187,9 +187,9 @@ namespace DXEngine::RHI
 			rtBlendDesc.BlendOpAlpha = D3D11_BLEND_OP_ADD;
 			rtBlendDesc.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 		}
-		else if (desc.blendMode == BlendMode::Additive) {
+		else if (desc.blendMode == BlendMode::Additive || desc.blendMode == BlendMode::AdditiveByAlpha) {
 			rtBlendDesc.BlendEnable = TRUE;
-			rtBlendDesc.SrcBlend = D3D11_BLEND_ONE;
+			rtBlendDesc.SrcBlend = desc.blendMode == BlendMode::Additive ? D3D11_BLEND_ONE : D3D11_BLEND_SRC_ALPHA;
 			rtBlendDesc.DestBlend = D3D11_BLEND_ONE;
 			rtBlendDesc.BlendOp = D3D11_BLEND_OP_ADD;
 			rtBlendDesc.SrcBlendAlpha = D3D11_BLEND_ONE;
@@ -269,6 +269,9 @@ namespace DXEngine::RHI
 
 		case BlendMode::Additive:
 			return D3D11_BLEND_ONE;
+
+		case BlendMode::AdditiveByAlpha:
+			return isSrc ? D3D11_BLEND_SRC_ALPHA : D3D11_BLEND_ONE;
 
 		case BlendMode::Multiply:
 			return isSrc ? D3D11_BLEND_ZERO : D3D11_BLEND_SRC_COLOR;

@@ -626,8 +626,17 @@ needs the one before it):
   * `KeyframesComponent` (`scene/keyframes/`) sits on the entity it animates and is about nothing else: a track for each property that changes, its keys
     in the scene file. So a copy, a linked copy and a prefab of it are complete, and nothing has it by default. Once, again and again, or back and forth; it
     begins with the game, when somebody comes into a Trigger, or when a game's code says so (`Keyframes::Start / Stop`).
-  * What can have keys is one list (`KeyframeProperties`): place, rotation, scale, a light's colour, brightness and range, a camera's field of view, a mesh's
-    visibility, a material's colour and glow (one entry for each material of the mesh), an Animator's speed. A game adds its own with `Register`.
+  * What can have keys is one list (`KeyframeProperties`): place, rotation, scale, a light's colour, brightness and range, a camera's field of view and priority, a mesh's
+    visibility, a material's colour, glow and opacity (one entry for each material of the mesh), particles' rate and whether they play, an Animator's speed. A game
+    adds its own with `Register`.
+  * *A cut-scene:* a second camera, not primary, with keys on its **priority**: 0, then 2000 (more than the player's, whose Primary counts 1000), then 0. `CameraDirector`
+    blends the view there and back. A priority jumps from key to key (`KeyframeKind::Whole`), whatever the keys say: half way would be a camera nobody meant.
+  * *Particles:* the **rate** starts and ends an effect that goes on for ever, and 0 lets those that are there live on. **Playing** from no to yes starts one at its
+    beginning, bursts and all; from yes to no it is held still in the air.
+  * *Opacity:* a solid material takes no notice of its alpha, as before, unless its `RenderState::fades` is on (keys turn it on; Inspector > Render state > Fades with
+    alpha). Then it is solid while that is 1, blended below it (`Material::GetDrawnState`), and not drawn at 0. Its depth is drawn first, so its inside does not show;
+    its pictures' own alpha means as little as before; its shadow stays until half of it is gone. An additive one gives off less. Not for glass (it goes by its alpha
+    already), water, terrain, and a material graph that says its own opacity.
   * Between keys it goes *Smooth* (a curve that never swings past a key and slows down where it turns round), at one speed, or it stays and jumps.
     Rotations turn the short way: more than half a turn needs a key in between.
   * **What is written down is time 0.** A keyed value is its value at the start in the file, in Undo, in a copy and when the game begins. `KeyframePreview`
@@ -635,9 +644,9 @@ needs the one before it):
     a key at the moment that is seen; without it a keyed value goes back to what its keys say, and the status bar tells why.
   * A material others draw with, too, is not animated for all of them: its first key gives the entity an override of its own.
   * *Timeline window* (`TimelinePanel`, View > Timeline): a row for each property, keys to click, box, drag, copy and paste, the ruler to scrub, play, Record.
-  * Tests: `keyframes_tests`, `timeline_panel_tests` (`--look <folder>` writes a picture of the window), `game_systems_tests`.
+  * Tests: `keyframes_tests`, `timeline_panel_tests` (`--look <folder>` writes a picture of the window), `game_systems_tests`; the fading itself in `transparency_tests`.
   * *Not in A3:* a curve editor (free tangents), one animation file shared by different objects (copy and paste the keys, or make a prefab), a sequence
-    that cuts between cameras and characters.
+    on one timeline for several cameras and characters.
 * A4 (done, tested natively; **not yet tried by hand in the editor**): **animation events and root motion**. Two components of their own beside the
   Animator; nothing has them by default.
   * *Events* (`AnimationEventsComponent`, `scene/animation/AnimationEvents.h`): something at a moment of a clip, a footstep or a hit. By itself it can give

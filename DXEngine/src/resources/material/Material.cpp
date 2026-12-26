@@ -89,6 +89,26 @@ namespace DXEngine {
 		m_Dirty = true;
 	}
 
+	bool Material::IsFading() const
+	{
+		if (!m_State.fades || !(m_Properties.alpha < 1.0f) || m_State.queue != RenderQueue::Auto) return false;
+		if (m_State.blend != RHI::BlendMode::Opaque && m_State.blend != RHI::BlendMode::Additive) return false;      // (the others go by it anyway)
+		if (m_Model != ShadingModel::Lit && m_Model != ShadingModel::Unlit && m_Model != ShadingModel::Emissive) return false;
+		if (IsGlass()) return false;                                                      // (the shader mixes it by its alpha already)
+		const MaterialGraphAsset* graph = DrawnGraph();
+		return !graph || graph->Code().opacityText.empty();                               // (it says itself how solid it is)
+	}
+
+	RenderState Material::GetDrawnState() const
+	{
+		RenderState state = m_State;
+		if (!IsFading()) return state;
+		if (state.blend == RHI::BlendMode::Additive) state.blend = RHI::BlendMode::AdditiveByAlpha;
+		else state.blend = RHI::BlendMode::AlphaBlend;
+		state.alphaTest = false;                          // (half gone, a leaf would lose all of its pixels at once: ShaderFeature::FadesCutout)
+		return state;
+	}
+
 	bool Material::HasSolidPart() const
 	{
 		if (IsGlass()) return false;                                                      // (it writes its depth anyway)

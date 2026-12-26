@@ -399,7 +399,7 @@ namespace DXEngine
                 const std::shared_ptr<Material>& own =
                     (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
                                                                                : renderer.mesh->GetMaterial(si);
-                if (!own) continue;
+                if (!own || own->IsGone()) continue;
                 // the debug view "colour by level of detail" swaps the material (the bucket stays the object's own)
                 const std::shared_ptr<Material>& material = isSky ? own : LodColour(m_Config, lod, own);
 

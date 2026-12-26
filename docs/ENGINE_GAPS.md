@@ -14,22 +14,22 @@ follow from reading the code and were not tried.
 |---|---|---|
 | Music, wind, hooves, a bell that rings | Nothing. The bell only swings, and the hooves only raise dust | Audio |
 | To say what happened, or to end with a title | It is told without words: a stag of light leads the way and three lost things rise | Text on the screen |
-| The camera to show the valley at the end | The player's camera rises a few metres by keys on its Spring arm, and its field of view opens a little. It cannot turn to the valley or cut away | Switching cameras |
+| The camera to show the valley at the end | The player's camera rises a few metres by keys on its Spring arm, and its field of view opens a little. It cannot turn to the valley or cut away | Nothing any more: a second camera with keys on `camera.priority` |
 | Lanterns that light once somebody has passed | One Trigger with Keyframes for each waystone | Works well |
 | "When all three lights are awake" | Three stones in a row in one passage, each opened by its own Trigger | Game logic |
 | "Lead to a light that still sleeps, and to the passage when none does" | Nine Triggers in nests of Movers: up into place when a light has woken (and), down out of it when another has (not) | Game logic |
 | A stag that leads and waits for the player | Eleven stags, one for each part of the way, laid by hand as position and rotation keys, heights taken from the terrain by a script. It does not wait: whoever stops too long finds it gone ahead | Characters that are not the player, paths |
-| Lights that rise from the whole valley at the end | The emitter is always on, below the ground, and a Mover lifts it out | Particles in Keyframes, or on a Trigger |
+| Lights that rise from the whole valley at the end | The emitter is always on, below the ground, and a Mover lifts it out | Nothing any more: keys on `particles.rate` |
 | The hour and the sky to change at the end | They stay as they are. Only lamps change | Atmosphere in a place or on an event |
-| A ghost that fades | It grows from nothing and shrinks again | Opacity in Keyframes (only Additive materials can fade, by their colour) |
+| A ghost that fades | It grows from nothing and shrinks again | Nothing any more: keys on `material.opacity` |
 | To take the sword | Its ghost rises when the light wakes, and the sword stays where it is | Interact key |
 | A stag that lights the ground, with antlers on its head | A lamp hung on the stag as its child; the antlers bound to the skeleton by a script outside the engine | Glow that lights, things on a bone |
 | A boat that rocks on the waves | Keyframes with a Water disturber | Floating things |
 
 ## Order to build in
 
-1. **`camera.priority` and a few more keyframe properties** (`particles.rate`, `particles.playing`, `material.opacity`): a line or two each in
-   `sc/scene/keyframes/KeyframeProperties.cpp`, and three rows of the table above are solved.
+1. *Done:* `camera.priority`, `particles.rate`, `particles.playing` and `material.opacity` can have keyframes ([ROADMAP.md](ROADMAP.md), A3). Three rows of the table above are
+   solved by them; the scene itself still does it the old way.
 2. **Text on the screen**, with fading to black.
 3. **"When ... then ..." with facts**: the story's memory. Saving, tasks and the interact key build on it.
 4. **Audio.** It adds the most to the mood of a scene like this one. It comes fourth only because it is large and nothing else waits for it.
@@ -58,8 +58,8 @@ Three facts decide what can be made without code today:
 
 1. **Every Character controller gets the player's keys** (`sc/game/GameSystems.cpp:97`). A second character walks when the player walks, unless its speeds and look sensitivity are 0:
    then only root motion moves it, and nothing steers it. Animals need Keyframes, Movers, Rotators or root motion.
-2. **A Trigger can start** a Mover, Keyframes (once in a game, `sc/game/KeyframesSystem.cpp`) and a value of Animation states. It cannot start particles, switch a camera or
-   change the fog.
+2. **A Trigger can start** a Mover, Keyframes (once in a game, `sc/game/KeyframesSystem.cpp`) and a value of Animation states. Through keys it starts and ends
+   particles, gives the view to another camera and lets a thing fade. It cannot change the fog.
 3. **Animation states and events can serve as a hidden director.** The pale horse at the end uses the simple form: its state changes on a Trigger, and events
    on its clips give off particles. In principle (not tried) an invisible animated model can do more: one Signal for each Trigger, states that remember which have
    come, and a last state whose clip starts Keyframes, bursts and signals of any entity at chosen moments (`sc/scene/animation/AnimationEvents.h`).
@@ -71,8 +71,8 @@ Three facts decide what can be made without code today:
 | Audio (music, ambience, footsteps, voices) | 5 | large |
 | Text and pictures on the screen (subtitles, hints, letters, title, fade to black) | 5 | medium |
 | Game logic without code: when X (and Y, and Z) then do A, wait, do B | 5 | medium |
-| Switching cameras on an event | 5 | small |
-| Keyframes reach only 12 values (no particles, opacity, graph values, environment, switches) | 4 | small |
+| Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile | 4 | small |
+| Values keyframes do not reach (a graph's numbers, the environment, waves, switches) | 4 | small |
 | Characters that are not the player (who drives a Character controller) | 4 | small |
 | Following a path (spline) | 4 | medium |
 | Interact key: press E to read, take, open, mount | 4 | small |
@@ -136,20 +136,20 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Proposal:** Two components. FactsComponent on one entity: named yes/no and numbers with start values (the story's memory; save games and quests read it). WhenComponent: a list of conditions (somebody enters/is in/leaves Trigger; key pressed; fact is/above; Keyframes ended; game begins; after N s), all or any, once or every time; then a list of actions, each with a delay: play/stop/restart Keyframes, move a Mover out/back, emit or switch particles, fire a signal, set/add a fact, show text, play a sound, switch camera, switch an entity on/off, load a scene. Actions share one table with Animation events (AnimationEventDoing) so each new feature adds one entry for both. Runs after Triggers. Copies follow ids like Triggers::Copied. No node graph at first; NodeCanvas could show it later.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/level-blueprint-in-unreal-engine, https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprints-visual-scripting-in-unreal-engine, https://docs.unity3d.com/ScriptReference/Events.UnityEvent.html, https://docs.unity3d.com/Packages/com.unity.visualscripting@1.9/manual/index.html, https://docs.godotengine.org/en/stable/getting_started/step_by_step/signals.html
 
-### Switching cameras on an event (importance 5, small)
+### Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile (importance 4, small)
 
-- **What is there:** CameraDirector blends whenever the winner changes (sc/game/CameraDirector.cpp:18), but nothing in a scene can change 'priority' or 'primary' while the game runs: the keyable list has only camera.fov (sc/scene/keyframes/KeyframeProperties.cpp:109) and no component writes it. The view also drops roll (CameraDirector.cpp:53).
-- **Today:** No cut to another camera. A small flight is possible, and The Hollow ends with one: position keys on the player's Spring arm entity, started by a Trigger. The way is relative to the player, who still looks with the mouse, and Colliders pull the camera in. The field of view can be keyed as well; the camera's own place under an arm is rewritten every frame.
+- **What is there:** CameraDirector blends whenever the camera with the highest priority is another one (sc/game/CameraDirector.cpp), and 'camera.priority' can have keyframes: 0, 2000 and 0 again on a Trigger, with keys for the place and the rotation, is a whole cut-scene. The view drops roll (CameraDirector::Write). While it lasts the player still walks by the keys, and the way back takes the blend time of the player's own camera.
+- **Today:** The direction must be keyed by hand: no camera follows somebody with its eyes. For a place with its own view, one Trigger with Keyframes gives the view, but only once in a game, and not back when somebody leaves.
 - **Others:** Unreal: Set View Target with Blend. Unity: Cinemachine picks and blends virtual cameras. Godot: Camera3D.make_current().
-- **Proposal:** Cheapest useful step in this list: register 'camera.priority' as a keyable number (Hold keys). A cut-scene camera with priority 0 and Keyframes 0 -> 2000 -> 0 on a Trigger plus position/rotation keys is then a whole cut-scene, blended in and out by the existing director. Then: CameraZoneComponent (while somebody is in this Trigger this camera wins), LookAtComponent for cameras, and 'the player does not move meanwhile'.
+- **Proposal:** CameraZoneComponent (while somebody is in this Trigger this camera wins), LookAtComponent for cameras, a switch 'the player does not move meanwhile' on the camera, and a blend time for giving the view back.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/BlueprintAPI/Game/Player/SetViewTargetwithBlend, https://docs.unity3d.com/Packages/com.unity.cinemachine@3.1/manual/index.html, https://docs.godotengine.org/en/stable/classes/class_camera3d.html
 
-### Keyframes reach only 12 values (no particles, opacity, graph values, environment, switches) (importance 4, small)
+### Values keyframes do not reach (a graph's numbers, the environment, waves, switches) (importance 4, small)
 
-- **What is there:** The full list is in sc/scene/keyframes/KeyframeProperties.cpp:88-129: position, rotation, scale, light colour/brightness/range, camera fov, mesh visible, material colour/glow/glow power, animator speed. KeyframeProperties::Register exists but nobody calls it. Particles, material opacity, a graph's named numbers (Dissolve's Amount), Rotator speed, wave height and the environment are not there.
-- **Today:** Particles: Animation event 'Particles' gives a burst (emitter with rate 0), or an emitter that always runs is moved up from below the ground by a Mover. A ghost: scale to 0 or 'mesh.visible', or (not tried) an Additive material whose 'material.color' and glow are keyed to black.
+- **What is there:** The full list is in sc/scene/keyframes/KeyframeProperties.cpp (BuiltIn): position, rotation, scale, light colour/brightness/range, camera field of view and priority, mesh visible, material colour/glow/glow power/opacity, particle rate and playing, animator speed. KeyframeProperties::Register exists but nobody calls it. A graph's named numbers (Dissolve's Amount), Rotator speed, wave height and the environment are not there.
+- **Today:** A Mover or a second object for most of it. A material graph that says its own opacity does not fade by 'material.opacity': its graph has the last word.
 - **Others:** Unity Timeline, Godot's AnimationPlayer (any property, method calls, audio tracks) and Unreal's Sequencer can key nearly every property.
-- **Proposal:** Add entries, one or two lines each: particles.rate (0 = nothing new is born; its setter calls MarkChanged), particles.playing (only to start one: switched off, the living particles freeze in the air), material.opacity, camera.priority, rotator.speed, water waves height. No new system, saved and undone as now. A light is already switched by Hold keys on its brightness. A material graph's named numbers (material.graph.<id>) are more work: a property has one fixed id, so the table must first learn properties that depend on the graph (Material::SetGraphValue is there). Restarting Keyframes on every entry: a 'each time' switch beside the Trigger.
+- **Proposal:** rotator.speed and water waves height: an entry each. A material graph's named numbers (material.graph.<id>) are more work: a property has one fixed id, so the table must first learn properties that depend on the graph (Material::SetGraphValue is there). Restarting Keyframes on every entry: a 'each time' switch beside the Trigger.
 - **Read:** https://docs.unity3d.com/Packages/com.unity.timeline@1.8/manual/index.html, https://docs.godotengine.org/en/stable/tutorials/animation/animation_track_types.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/cinematics-and-movie-making-in-unreal-engine
 
 ### Characters that are not the player (who drives a Character controller) (importance 4, small)

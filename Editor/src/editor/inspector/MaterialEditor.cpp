@@ -483,6 +483,9 @@ namespace DXEngine::MaterialEditor
                 // cut-out: leaves, grass, fences. Pixels with alpha below 0.5 are thrown away, the rest is solid (no sorting, writes depth, casts a shadow with the same holes)
                 bool cutout = state.alphaTest;
                 if (PropertyGrid::Checkbox("Cut-out (alpha test)", cutout))  { state.alphaTest = cutout;                                changed = true; }
+                if (state.blend == RHI::BlendMode::Opaque || state.blend == RHI::BlendMode::Additive)
+                    if (PropertyGrid::Checkbox("Fades with alpha", state.fades, "An alpha below 1 makes it see-through. Off, a solid or additive material takes no notice of it. Keyframes of its opacity turn this on"))
+                        changed = true;
                 if (changed) edit().SetRenderState(state);
                 PropertyGrid::End();
             }

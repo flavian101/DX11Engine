@@ -1,5 +1,6 @@
 // Keyframes without a GPU: the curve between keys, rotations, playing, what an entity can be keyed on, saved and loaded, and the editor's
 // bookkeeping (recorded, rested, moved as a whole, copied, linked).
+#include "game/CameraDirector.h"
 #include "game/GameSystems.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -8,9 +9,12 @@
 #include "scene/GameRuntime.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
+#include "scene/ParticleSystem.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
+#include "scene/TransformSystem.h"
 #include "scene/keyframes/Keyframes.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -189,6 +193,155 @@ static void TestInTheGame()
     (void)somebody;
 }
 
+// A cut-scene without code: a camera that takes the view when somebody comes, moves, and gives it back.
+static void TestACameraTakesOver()
+{
+    Scene scene;
+    Entity players = SceneFactory::CreateCamera(scene, "the player's"), films = SceneFactory::CreateCamera(scene, "films");
+    players.Get<CameraComponent>().primary = true;
+    films.Get<CameraComponent>().primary = false;
+    Entity area = scene.CreateEntity("near");
+    area.Add<TriggerComponent>().size = { 4, 4, 4 };
+    area.Get<TransformComponent>().position = { 0, 0, 50 };
+    KeyframesComponent k;
+    k.length = 3.0f; k.trigger = scene.GetUuid(area);
+    Keyframes::SetKey(k, "camera.priority", 0.0f, One(0));
+    Keyframes::SetKey(k, "camera.priority", 1.0f, One(2000));
+    Keyframes::SetKey(k, "camera.priority", 3.0f, One(0));
+    Keyframes::SetKey(k, "transform.position", 1.0f, { 0, 0, 0, 0 });
+    Keyframes::SetKey(k, "transform.position", 3.0f, { 0, 8, 0, 0 });
+    // it jumps, however its keys are set: half way to 2000 would be the player's already
+    CHECK(Keyframes::Evaluate(k.tracks[0], KeyframeKind::Whole, 0.99f).x == 0.0f && Keyframes::Evaluate(k.tracks[0], KeyframeKind::Whole, 2.99f).x == 2000.0f);
+    films.Add<KeyframesComponent>(k);
+
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    game.Start(scene);
+    const auto run = [&](float seconds) { for (float t = 0.0f; t < seconds - 0.01f; t += 0.05f) game.Update(scene, 0.05f); };
+    run(4.0f);
+    CHECK(CameraDirector::Pick(scene) == players);                    // nobody has come
+    Entity somebody = scene.CreateEntity("somebody");                 // (without a camera of its own)
+    somebody.Get<TransformComponent>().position = { 0, 0, 50 };
+    somebody.Add<CharacterControllerComponent>();
+    run(0.5f);
+    CHECK(CameraDirector::Pick(scene) == players);
+    run(1.0f);
+    CHECK(CameraDirector::Pick(scene) == films);
+    run(1.0f);
+    CHECK(CameraDirector::Pick(scene) == films && films.Get<TransformComponent>().position.y > 2.0f);
+    run(1.5f);
+    CHECK(CameraDirector::Pick(scene) == players && films.Get<CameraComponent>().priority == 0);
+    game.Stop(scene);
+
+    CHECK(KeyframeProperties::Set(films, "camera.priority", One(12.6f)) && films.Get<CameraComponent>().priority == 13);
+    CHECK(KeyframeProperties::Set(films, "camera.priority", One(-1e9f)) && films.Get<CameraComponent>().priority == -1000000);
+    // recorded and saved as any other, one number a key
+    films.Get<CameraComponent>().priority = 0;
+    NoAssets assets;
+    const std::string text = SceneSerializer::Save(scene, assets).text;
+    Scene back;
+    const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, back, assets);
+    const KeyframeTrack* track = Keyframes::FindTrack(back.FindByName("films").Get<KeyframesComponent>(), "camera.priority");
+    CHECK(loaded.ok && loaded.warnings.empty() && track && track->keys.size() == 3 && track->keys[1].value.x == 2000.0f && track->keys[1].value.y == 0.0f);
+    CHECK(SceneSerializer::Save(back, assets).text == text);
+}
+
+static void TestParticles()
+{
+    Scene scene;
+    Entity fire = scene.CreateEntity("fire"), burst = scene.CreateEntity("burst");
+    ParticleEmitterComponent& c = fire.Add<ParticleEmitterComponent>();
+    c.settings.spawnRate = 0.0f; c.settings.lifetimeMin = c.settings.lifetimeMax = 0.5f;
+    KeyframesComponent k;
+    k.length = 3.0f;
+    Keyframes::SetKey(k, "particles.rate", 1.0f, One(0));
+    Keyframes::SetKey(k, "particles.rate", 1.5f, One(100));
+    Keyframes::SetKey(k, "particles.rate", 2.0f, One(0));
+    fire.Add<KeyframesComponent>(k);
+    ParticleEmitterComponent& b = burst.Add<ParticleEmitterComponent>();
+    b.settings.spawnRate = 0.0f; b.settings.bursts = { { 0.0f, 20 } }; b.settings.lifetimeMin = b.settings.lifetimeMax = 10.0f;
+    b.playing = false;
+    k.tracks.clear();
+    Keyframes::SetKey(k, "particles.playing", 0.0f, One(0));
+    Keyframes::SetKey(k, "particles.playing", 1.0f, One(1));
+    burst.Add<KeyframesComponent>(k);
+    const std::vector<std::string> can = KeyframeProperties::Of(fire);
+    CHECK(std::ranges::count(can, "particles.rate") == 1 && std::ranges::count(can, "particles.playing") == 1 && std::ranges::count(can, "camera.priority") == 0);
+
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    game.Start(scene);
+    const auto run = [&](float seconds)
+    {
+        for (float t = 0.0f; t < seconds - 0.01f; t += 0.05f) { game.Update(scene, 0.05f); TransformSystem::Update(scene); ParticleSystem::Update(scene, 0.05f); }
+    };
+    const auto alive = [](Entity e) { return ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()); };
+    run(0.9f);
+    CHECK(alive(fire) == 0 && alive(burst) == 0);
+    run(0.75f);
+    CHECK(alive(fire) > 10 && alive(burst) == 20);                    // it began then, with its burst
+    run(0.4f);
+    CHECK(alive(fire) > 0);                                           // none is born any more, and those there are live on
+    run(0.8f);
+    CHECK(alive(fire) == 0 && alive(burst) == 20 && c.settings.spawnRate == 0.0f);
+    game.Stop(scene);
+    CHECK(KeyframeProperties::Set(fire, "particles.rate", One(-4)) && c.settings.spawnRate == 0.0f);
+}
+
+static void TestFadingAway()
+{
+    Scene scene;
+    const auto shared = MaterialFactory::CreateLitMaterial("stone");
+    Entity a = scene.CreateEntity("a"), b = scene.CreateEntity("b");
+    for (Entity e : { a, b }) e.Add<MeshRendererComponent>().materials = { shared };
+    a.Add<KeyframesComponent>();
+    CHECK(!shared->IsFading() && !shared->GetRenderState().fades);
+    Keyframes::Record(a, "material.opacity", 0.0f, One(1));           // a key as it is
+    const auto own = a.Get<MeshRendererComponent>().materials[0];
+    CHECK(own != shared && own->GetRenderState().fades && !shared->GetRenderState().fades && shared->GetProperties().alpha == 1.0f);
+    CHECK(!own->IsFading() && own->GetRenderQueue() == RenderQueue::Opaque && own->GetDrawnState() == own->GetRenderState() && own->CastsShadow());
+    Keyframes::SetKey(a.Get<KeyframesComponent>(), "material.opacity", 1.0f, One(0));
+    Keyframes::FindTrack(a.Get<KeyframesComponent>(), "material.opacity")->keys[0].ease = KeyframeEase::Linear;
+    Keyframes::Apply(a, 0.25f);
+    CHECK(Near(own->GetProperties().alpha, 0.75f) && own->IsFading() && own->IsBlended() && own->GetRenderQueue() == RenderQueue::Transparent && own->FadesInOnePiece());
+    CHECK(own->GetRenderState().blend == RHI::BlendMode::Opaque && own->GetDrawnState().blend == RHI::BlendMode::AlphaBlend && own->CastsShadow() && !own->IsGone());
+    Keyframes::Apply(a, 0.75f);
+    CHECK(!own->CastsShadow() && !own->IsGone());
+    Keyframes::Apply(a, 1.0f);
+    CHECK(own->IsGone() && shared->GetProperties().alpha == 1.0f && !shared->IsFading());
+    Keyframes::Apply(a, 0.0f);
+    CHECK(!own->IsFading() && own->GetRenderQueue() == RenderQueue::Opaque);
+
+    // a slider moved while recording: the copy fades, and the one it was changed on by mistake is as it was
+    const auto other = MaterialFactory::CreateLitMaterial("wood");
+    a.Get<MeshRendererComponent>().materials = { other };
+    b.Get<MeshRendererComponent>().materials = { other };
+    a.Get<KeyframesComponent>().tracks.clear();
+    other->SetAlpha(0.3f);
+    Keyframes::Record(a, "material.opacity", 1.0f, One(1));
+    CHECK(other->GetProperties().alpha == 1.0f && !other->GetRenderState().fades && Near(a.Get<MeshRendererComponent>().materials[0]->GetProperties().alpha, 0.3f));
+    CHECK(a.Get<MeshRendererComponent>().materials[0]->IsFading());
+
+    // an alpha nobody asked for means nothing, as ever; what is blended goes by it anyway
+    const auto m = MaterialFactory::CreateLitMaterial("m");
+    m->SetAlpha(0.5f);
+    CHECK(!m->IsFading() && !m->IsBlended() && m->CastsShadow());
+    RenderState state;
+    state.fades = true;
+    m->SetRenderState(state);
+    CHECK(m->IsFading());
+    m->SetTransmission(1.0f);
+    CHECK(!m->IsFading());                                            // glass
+    m->SetTransmission(0.0f);
+    m->SetBlendMode(RHI::BlendMode::Additive);
+    CHECK(m->IsFading() && m->GetDrawnState().blend == RHI::BlendMode::AdditiveByAlpha && !m->FadesInOnePiece() && !m->CastsShadow());
+    m->SetBlendMode(RHI::BlendMode::AlphaBlend);
+    CHECK(!m->IsFading() && m->GetDrawnState() == m->GetRenderState());
+    state = RenderState::Cutout(); state.fades = true;
+    m->SetRenderState(state);
+    CHECK(m->IsFading() && !m->GetDrawnState().alphaTest && !m->FadesInOnePiece());
+}
+
 static void TestSavedAndLoaded()
 {
     NoAssets assets;
@@ -275,6 +428,7 @@ static void TestEditing()
 
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "the curve between keys",              TestTheCurve },
@@ -282,6 +436,9 @@ int main()
         { "once, in a loop, back and forth",     TestTimes },
         { "what can be keyed",                   TestWhatCanBeKeyed },
         { "in the game",                         TestInTheGame },
+        { "a camera takes over and gives back",  TestACameraTakesOver },
+        { "particles begin and end",             TestParticles },
+        { "a solid thing fades away",            TestFadingAway },
         { "saved and loaded",                    TestSavedAndLoaded },
         { "recorded, rested, moved, copied",     TestEditing },
     };

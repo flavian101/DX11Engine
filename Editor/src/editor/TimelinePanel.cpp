@@ -25,12 +25,24 @@ namespace DXEngine
             if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
         }
 
+        // What there is to know about a property, over the item before
+        void Hint(const KeyframeProperty* p)
+        {
+            if (!p || p->hint.empty() || !ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) return;
+            if (!ImGui::BeginTooltip()) return;
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+            ImGui::TextUnformatted(p->hint.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+
         std::string ValueText(KeyframeKind kind, const DirectX::XMFLOAT4& v)
         {
             char text[96];
             switch (kind)
             {
             case KeyframeKind::Number: snprintf(text, sizeof text, "%.3g", v.x); break;
+            case KeyframeKind::Whole:  snprintf(text, sizeof text, "%.0f", v.x); break;
             case KeyframeKind::YesNo:  return v.x >= 0.5f ? "yes" : "no";
             case KeyframeKind::Rotation:
             {
@@ -272,7 +284,7 @@ namespace DXEngine
         if (!ImGui::BeginPopup("##add")) return;
         bool any = false;
         for (const std::string& id : KeyframeProperties::Of(s.entity))
-            if (!Keyframes::FindTrack(s.keys, id)) { any = true; if (ImGui::MenuItem(KeyframeProperties::NameOf(id).c_str())) KeyHere(s, id); }
+            if (!Keyframes::FindTrack(s.keys, id)) { any = true; if (ImGui::MenuItem(KeyframeProperties::NameOf(id).c_str())) KeyHere(s, id); Hint(KeyframeProperties::Find(id)); }
         if (!any) ImGui::TextDisabled("All of it is here already");
         ImGui::EndPopup();
     }
@@ -313,7 +325,7 @@ namespace DXEngine
             if (!has) ImGui::EndDisabled();
             ImGui::SameLine(0.0f, 4.0f * scale);
             ImGui::AlignTextToFramePadding();
-            if (has) ImGui::TextUnformatted(KeyframeProperties::NameOf(id).c_str());
+            if (has) { ImGui::TextUnformatted(KeyframeProperties::NameOf(id).c_str()); Hint(p); }
             else
             {
                 ImGui::TextColored(EditorTheme::Colors().warning, "%s", KeyframeProperties::NameOf(id).c_str());
@@ -506,7 +518,7 @@ namespace DXEngine
             {
                 const ImVec2 a = ToScreen(t.keys[i].time, t.property), b = ToScreen(t.keys[i + 1].time, t.property);
                 const KeyframeProperty* p = KeyframeProperties::Find(t.property);
-                const bool still = t.keys[i].ease == KeyframeEase::Hold || (p && (p->kind == KeyframeKind::YesNo || KeyframeProperties::Same(p->kind, t.keys[i].value, t.keys[i + 1].value)));
+                const bool still = t.keys[i].ease == KeyframeEase::Hold || (p && (KeyframeProperties::Jumps(p->kind) || KeyframeProperties::Same(p->kind, t.keys[i].value, t.keys[i + 1].value)));
                 list->AddLine(a, b, Color(still ? colors.textDim : colors.accent, still ? 0.35f : 0.7f), (still ? 1.0f : 2.0f) * scale);
             }
             for (const PropertyKey& k : t.keys)
@@ -607,12 +619,19 @@ namespace DXEngine
             DirectX::XMFLOAT4 v = first->value;
             bool changed = false;
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(field * (p->kind == KeyframeKind::Number ? 1.0f : 3.0f));
+            ImGui::SetNextItemWidth(field * (p->kind == KeyframeKind::Number || KeyframeProperties::Jumps(p->kind) ? 1.0f : 3.0f));
             switch (p->kind)
             {
             case KeyframeKind::Number:
                 changed = ImGui::DragFloat("##value", &v.x, p->highest > p->lowest && p->highest <= 100.0f ? 0.02f : 0.1f, p->lowest, p->highest, "%.3f", ImGuiSliderFlags_AlwaysClamp);
                 break;
+            case KeyframeKind::Whole:
+            {
+                int whole = static_cast<int>(std::lround(v.x));
+                changed = ImGui::DragInt("##value", &whole, 1.0f, static_cast<int>(p->lowest), static_cast<int>(p->highest), "%d", ImGuiSliderFlags_AlwaysClamp);
+                v.x = static_cast<float>(whole);
+                break;
+            }
             case KeyframeKind::Vector: changed = ImGui::DragFloat3("##value", &v.x, 0.02f, 0.0f, 0.0f, "%.3f"); break;
             case KeyframeKind::Color:  changed = ImGui::ColorEdit3("##value", &v.x, ImGuiColorEditFlags_Float); break;
             case KeyframeKind::YesNo:  { bool yes = v.x >= 0.5f; changed = ImGui::Checkbox("##value", &yes); v.x = yes ? 1.0f : 0.0f; break; }

@@ -17,6 +17,7 @@ namespace DXEngine
         XMFLOAT4 Three(const XMFLOAT3& v) { return { v.x, v.y, v.z, 0.0f }; }
         XMFLOAT3 Three(const XMFLOAT4& v) { return { v.x, v.y, v.z }; }
         XMFLOAT4 One(float v) { return { v, 0.0f, 0.0f, 0.0f }; }
+        constexpr float kMostPriority = 1000000.0f;          // (as a scene file may have)
 
         // ---- a material of a Mesh renderer: the slot's, else the mesh's own
         std::shared_ptr<Material> MaterialOf(Entity e, int slot)
@@ -68,6 +69,11 @@ namespace DXEngine
         void WriteGlow(Material& m, const XMFLOAT4& v)      { m.SetEmissiveColor({ v.x, v.y, v.z, m.GetProperties().emissiveColor.w }); }
         void WriteGlowPower(Material& m, const XMFLOAT4& v) { m.SetEmissiveIntensity(std::max(v.x, 0.0f)); }
 
+        void WriteAlpha(Material& m, const XMFLOAT4& v)     { m.SetAlpha(v.x); }
+        // (a solid or an additive material takes no notice of its alpha unless it is told to, and a blended one is gone at a tenth: RenderState::fades)
+        void Fades(Material& m) { m.GetRenderState().fades = true; }
+        void WriteOpacity(Material& m, const XMFLOAT4& v)   { m.SetAlpha(v.x); Fades(m); }
+
         template<void (*Write)(Material&, const XMFLOAT4&)>
         void SetMaterial(Entity e, int slot, const XMFLOAT4& v) { if (Material* m = Written(e, slot)) Write(*m, v); }
 
@@ -79,6 +85,12 @@ namespace DXEngine
             Material* own = OwnMaterial(e, slot);
             if (!own || own == shared.get()) return;
             Write(*shared, before);
+        }
+
+        void MakeOwnThatFades(Entity e, int slot, const XMFLOAT4& before)
+        {
+            MakeOwn<WriteAlpha>(e, slot, before);
+            if (Material* m = Written(e, slot)) Fades(*m);
         }
 
         std::vector<KeyframeProperty> BuiltIn()
@@ -109,6 +121,12 @@ namespace DXEngine
             all.push_back({ "camera.fov", "Camera: field of view", KeyframeKind::Number, [](Entity e, int) { return e.Has<CameraComponent>(); },
                 [](Entity e, int) { return One(e.Get<CameraComponent>().fieldOfView); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<CameraComponent>().fieldOfView = std::clamp(v.x, 1.0f, 170.0f); }, nullptr, 1.0f, 170.0f });
+            all.push_back({ "camera.priority", "Camera: priority", KeyframeKind::Whole, [](Entity e, int) { return e.Has<CameraComponent>(); },
+                [](Entity e, int) { return One(static_cast<float>(e.Get<CameraComponent>().priority)); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<CameraComponent>().priority = static_cast<int>(std::lround(std::clamp(v.x, -kMostPriority, kMostPriority))); },
+                nullptr, -kMostPriority, kMostPriority });
+            all.back().hint = "The game looks through the camera with the highest one, and Primary counts as 1000: a key of 2000 takes the view, one of 0 gives it back. "
+                              "The view moves over in the Blend time of the camera it goes to.";
 
             all.push_back({ "mesh.visible", "Visible", KeyframeKind::YesNo, [](Entity e, int) { return e.Has<MeshRendererComponent>(); },
                 [](Entity e, int) { return One(e.Get<MeshRendererComponent>().visible ? 1.0f : 0.0f); },
@@ -123,6 +141,25 @@ namespace DXEngine
             all.push_back({ "material.glowPower", "Material: glow", KeyframeKind::Number, HasMaterial,
                 [](Entity e, int slot) { return One(MaterialOf(e, slot)->GetProperties().emissiveIntensity); },
                 SetMaterial<WriteGlowPower>, MakeOwn<WriteGlowPower>, 0.0f, 100.0f, MaterialCount });
+            all.push_back({ "material.opacity", "Material: opacity", KeyframeKind::Number, HasMaterial,
+                [](Entity e, int slot) { return One(MaterialOf(e, slot)->GetProperties().alpha); },
+                SetMaterial<WriteOpacity>, MakeOwnThatFades, 0.0f, 1.0f, MaterialCount });
+            all.back().hint = "1: as it is, 0: gone. A solid thing is see-through only in between. A material graph that says its own opacity goes by that instead.";
+
+            const auto particles = [](Entity e, int) { return e.Has<ParticleEmitterComponent>(); };
+            all.push_back({ "particles.rate", "Particles: rate", KeyframeKind::Number, particles,
+                [](Entity e, int) { return One(e.Get<ParticleEmitterComponent>().settings.spawnRate); },
+                [](Entity e, int, const XMFLOAT4& v)
+                {
+                    ParticleEmitterComponent& c = e.Get<ParticleEmitterComponent>();
+                    c.settings.spawnRate = std::clamp(v.x, 0.0f, Particles::EmitterSettings::kSpawnRateMax);
+                    c.MarkChanged();
+                }, nullptr, 0.0f, Particles::EmitterSettings::kSpawnRateMax });
+            all.back().hint = "How many are born in a second. 0 ends an effect softly: those that are there live on to their end.";
+            all.push_back({ "particles.playing", "Particles: playing", KeyframeKind::YesNo, particles,
+                [](Entity e, int) { return One(e.Get<ParticleEmitterComponent>().playing ? 1.0f : 0.0f); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ParticleEmitterComponent>().playing = v.x >= 0.5f; } });
+            all.back().hint = "From no to yes starts an effect, bursts and all. From yes to no holds it still in the air: to end one, take its rate to 0.";
 
             all.push_back({ "animator.speed", "Animator: speed", KeyframeKind::Number, [](Entity e, int) { return e.Has<AnimatorComponent>(); },
                 [](Entity e, int) { return One(e.Get<AnimatorComponent>().speed); },
@@ -198,10 +235,12 @@ namespace DXEngine
         return true;
     }
 
+    bool KeyframeProperties::Jumps(KeyframeKind kind) { return kind == KeyframeKind::YesNo || kind == KeyframeKind::Whole; }
+
     bool KeyframeProperties::Same(KeyframeKind kind, const XMFLOAT4& a, const XMFLOAT4& b, float tolerance)
     {
         const float x[4] = { a.x, a.y, a.z, a.w }, y[4] = { b.x, b.y, b.z, b.w };
-        const int n = kind == KeyframeKind::Rotation ? 4 : kind == KeyframeKind::Number || kind == KeyframeKind::YesNo ? 1 : 3;
+        const int n = kind == KeyframeKind::Rotation ? 4 : kind == KeyframeKind::Number || Jumps(kind) ? 1 : 3;
         bool same = true, opposite = kind == KeyframeKind::Rotation;
         for (int i = 0; i < n; ++i)
         {

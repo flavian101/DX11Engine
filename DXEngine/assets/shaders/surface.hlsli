@@ -188,6 +188,11 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
     // ---------------- result ----------------
     s.baseColor = baseColor.rgb;
     s.alpha     = baseColor.a * opacity;
+#if FADES_WHOLE
+    s.alpha = alpha;                                    // (what its pictures say about alpha meant nothing while it was solid, and does not now)
+#elif FADES_CUTOUT
+    s.alpha = s.alpha >= 0.5 * alpha ? alpha : 0.0;     // the holes it had, and the rest as one
+#endif
     s.normal    = N;
     s.metallic  = saturate(metallicValue);
     s.roughness = clamp(roughnessValue, MIN_ROUGHNESS, 1.0);       // a perfectly smooth surface breaks the specular lobe

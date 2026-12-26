@@ -189,7 +189,8 @@ namespace DXEngine::RHI
         AlphaBlend,
         Additive,
         Multiply,
-        Premultiplied  //Premultiplied alpha
+        Premultiplied, //Premultiplied alpha
+        AdditiveByAlpha // Additive, by as much as alpha says: an additive surface that fades (Material::GetDrawnState). No material says it itself
     };
 
     enum class DepthTestMode {

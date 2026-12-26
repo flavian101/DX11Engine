@@ -3,6 +3,8 @@
 //   - leaves in one mesh, the ones at the back drawn last (as a tree's are, seen from the wrong side): the front ones hide them, as a
 //     cut-out and as a blended material; two such things as well, whichever is sorted first
 //   - the soft edge of a leaf still lets the back show through, and so does glass, everywhere
+//   - a solid thing that fades: as ever while its alpha is 1, then the background and what is behind it through its front, but not its own inside,
+//     and nothing of it at 0; an additive one gives off less; with glass in the picture as well
 //   - the debug layer of D3D11 has nothing to say about any of it, with ambient occlusion and without (a shader that writes a picture
 //     that is not bound: "expects a Render Target View bound to slot 1")
 //
@@ -355,6 +357,92 @@ int main(int argc, char** argv)
         Picture none;
         for (const bool on : { false, true }) { s.Occlusion(on); none = s.Draw(); }
         CHECK(std::abs(none.R(mid, mid) - p.R(mid, mid)) < 3);
+    }
+
+    // a solid thing that fades away (RenderState::fades)
+    {
+        RenderState fades = RenderState::Opaque();
+        fades.fades = true;
+        const auto count = [](const Picture& p, const Picture& q)
+        {
+            int different = 0;
+            for (size_t i = 0; i < p.rgba.size(); ++i) different += std::abs(p.rgba[i] - q.rgba[i]) > 1;
+            return different;
+        };
+        for (const bool withGlass : { false, true })
+            for (const auto& mesh : { wrongOrder, rightOrder })
+            {
+                const auto look = Look("fades", fades, picture), plain = Look("solid", RenderState::Opaque(), picture);
+                Stage s(renderer), usual(renderer), empty(renderer);
+                Entity thing = s.Add(mesh, look);
+                usual.Add(mesh, plain);
+                for (Stage* stage : { &s, &usual, &empty })
+                {
+                    if (!withGlass) continue;
+                    auto glass = MaterialFactory::CreateGlassMaterial();
+                    stage->Add(Mesh::CreateQuad(device, 0.5f, 0.5f), glass, { -1.6f, 1.6f, 2.0f });
+                }
+                const Picture none = empty.Draw(), solid = s.Draw();
+                CHECK(count(solid, usual.Draw()) == 0);                        // an alpha of 1: exactly as without
+                int last = solid.R(mid, mid);
+                const int own = solid.G(mid, mid);                             // (the shine on the red one)
+                for (const float alpha : { 0.75f, 0.5f, 0.25f })
+                {
+                    look->SetAlpha(alpha);
+                    const Picture p = s.Draw();
+                    CHECK(p.R(mid, mid) < last && p.R(mid, mid) > 30 && p.G(mid, mid) <= own);       // red over blue: not the green one behind it
+                    CHECK(p.B(mid, mid) > 60);
+                    CHECK(p.R(152, mid) > 30 && p.G(152, mid) <= own);         // no holes where its picture has an alpha of 0: it had none before
+                    CHECK(p.G(120, mid) > 60 && p.R(120, mid) <= solid.R(120, mid));  // the green one, where the red one is not before it
+                    last = p.R(mid, mid);
+                }
+                look->SetAlpha(0.05f);
+                CHECK(s.Draw().R(mid, mid) > none.R(mid, mid) + 15);           // the last of it does not go all at once
+                // something else behind it is seen through it, in whatever order they were made
+                look->SetAlpha(0.5f);
+                Entity behind = s.Add(Cards(device, { { 0.0f, -3.0f, true } }), plain);
+                const Picture through = s.Draw();
+                CHECK(through.R(mid, mid) > 60 && through.G(mid, mid) > 60);
+                s.scene.DestroyEntity(behind);
+                look->SetAlpha(0.0f);
+                CHECK(count(s.Draw(), none) == 0);
+                (void)thing;
+            }
+
+        // a cut-out one does not lose all its pixels below a half
+        const auto leaf = Look("a leaf that fades", RenderState::Cutout(), picture);
+        leaf->GetRenderState().fades = true;
+        leaf->SetAlpha(0.3f);
+        Stage l(renderer);
+        l.Add(Cards(device, { { 0.0f, 0.0f, false } }), leaf);
+        const Picture third = l.Draw();
+        CHECK(third.R(mid, mid) > 30 && third.B(mid, mid) > 100 && third.B(4, 4) > 200 && third.R(4, 4) < 5);
+
+        // an additive one gives off as much of its light as its alpha says
+        auto glow = MaterialFactory::CreateUnlitMaterial("glow");
+        glow->SetDiffuseColor({ 0.5f, 0.0f, 0.0f, 1.0f });
+        RenderState adds;
+        adds.blend = RHI::BlendMode::Additive;
+        glow->SetRenderState(adds);
+        Stage g(renderer);
+        g.Add(Mesh::CreateQuad(device, 3.0f, 3.0f), glow);
+        const int whole = g.Draw().R(mid, mid);
+        glow->SetAlpha(0.25f);
+        CHECK(g.Draw().R(mid, mid) == whole);                                  // it was not told to
+        glow->GetRenderState().fades = true;
+        const Picture quarter = g.Draw();
+        CHECK(quarter.R(mid, mid) < whole - 40 && quarter.R(mid, mid) > 30 && quarter.B(mid, mid) > 200);
+        glow->SetAlpha(1.0f);
+        CHECK(g.Draw().R(mid, mid) == whole);
+
+        // and a blended one is seen to its end when it fades, and as ever when nobody said so
+        const auto soft = Look("soft", RenderState::Blended(), nullptr);
+        soft->SetAlpha(0.06f);
+        Stage b(renderer);
+        b.Add(Mesh::CreateQuad(device, 3.0f, 3.0f), soft);
+        CHECK(b.Draw().R(mid, mid) < 5);
+        soft->GetRenderState().fades = true;
+        CHECK(b.Draw().R(mid, mid) > 15);
     }
 
     // everything at once for the debug layer: solid, cut-out, blended, a sky, an outline; contact shadows on and off

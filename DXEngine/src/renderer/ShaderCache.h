@@ -47,6 +47,10 @@ namespace DXEngine {
         constexpr uint32_t WaterRipples = 1 << 14;     // water with rings on it (DrawItem::ripples)
         constexpr uint32_t WaterWaves = 1 << 15;       // water with waves that have a height (DrawItem::waves): WaterWaves.vs.hlsl moves its points
         constexpr uint32_t SolidPart = 1 << 12;        // only the pixels of a blended surface that are solid (Material::HasSolidPart)
+        // Something that fades away (RenderState::fades)
+        constexpr uint32_t Fades = 1 << 16;            // blended, and seen down to the last trace of it
+        constexpr uint32_t FadesWhole = 1 << 17;       // a solid or additive one: only the material's own alpha counts, as no other did while it was 1
+        constexpr uint32_t FadesCutout = 1 << 18;      // a cut-out: the same, where it is not a hole
     }
 
     // ========== SHADER VARIANT KEY ==========

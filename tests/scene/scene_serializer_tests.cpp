@@ -1103,6 +1103,30 @@ static void TestAnOverrideCanTurnAlphaTestOnAndOff()
     CHECK(SameText(saved2.text, SceneSerializer::Save(loaded2, g.bridge).text));
 }
 
+// RenderState::fades (a solid thing that can fade away): said only where it is used, and by an override that turns it off.
+static void TestFadesRoundTrips()
+{
+    OverrideScene f;
+    Entity a = f.AddObject("a", { MaterialFactory::CreateLitMaterial("solid") });
+    CHECK(CountOf(SceneSerializer::Save(f.scene, f.bridge).text, "fades") == 0);
+    auto ghost = MaterialFactory::CreateLitMaterial("ghost");
+    ghost->GetRenderState().fades = true;
+    ghost->SetAlpha(0.5f);
+    Entity b = f.AddObject("b", { ghost });
+    f.bark->GetRenderState().fades = true;
+    auto stays = MaterialFactory::CreateOverride(f.bark);
+    stays->GetRenderState().fades = false;
+    Entity off = f.AddObject("off", { stays }), same = f.AddObject("same", { MaterialFactory::CreateOverride(f.bark) });
+    const auto saved = SceneSerializer::Save(f.scene, f.bridge);
+    CHECK(saved.warnings.empty() && CountOf(saved.text, "\"fades\"") == 2);                  // the ghost's, and the override's that differs
+
+    Scene loaded;
+    CHECK(Load(saved.text, loaded, f.bridge).ok);
+    const auto look = [&](Entity e) -> const Material& { return *loaded.FindByUuid(f.scene.GetUuid(e)).Get<MeshRendererComponent>().materials[0]; };
+    CHECK(!look(a).GetRenderState().fades && look(b).GetRenderState().fades && look(b).IsFading() && !look(off).GetRenderState().fades && look(same).GetRenderState().fades);
+    CHECK(SameText(saved.text, SceneSerializer::Save(loaded, f.bridge).text));
+}
+
 // ------------------------------------------------------------------------------------------------ particle emitters (roadmap P3)
 static void TestParticleEmitterRoundTrip()
 {
@@ -1698,6 +1722,7 @@ int main()
         { "override: name, and an unchanged override",   TestOverrideKeepsItsNameAndAnUnchangedOneIsJustAName },
         { "cut-out: alpha test is saved only when on",   TestAlphaTestRoundTrips },
         { "cut-out: an override can turn it on and off", TestAnOverrideCanTurnAlphaTestOnAndOff },
+        { "fading away round-trips", TestFadesRoundTrips },
         { "particle emitter: saved and loaded back",     TestParticleEmitterRoundTrip },
         { "particle emitter: bad values are repaired",   TestParticleEmitterLoadRepairs },
         { "terrain: saved as settings, rebuilt on load",  TestTerrainRoundTrips },

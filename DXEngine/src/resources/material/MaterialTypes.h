@@ -87,10 +87,16 @@ namespace DXEngine
         // It may be combined with a blend mode (hard edge + soft body); alone it is the usual foliage case.
         bool               alphaTest  = false;
 
+        // It can FADE AWAY: a solid (Opaque) or Additive surface takes notice of the material's alpha. While that is 1 nothing is different; below
+        // it a solid one is blended, and an additive one gives off less (Material::GetDrawnState). Off, their alpha means nothing, as ever: many
+        // models say one that nobody was meant to see. A blended one is seen to its last trace with it (without, what is below a tenth is left
+        // out). Keyframes of the opacity turn it on.
+        bool               fades      = false;
+
         bool operator==(const RenderState& o) const
         {
             return blend == o.blend && cull == o.cull && depthTest == o.depthTest && depthWrite == o.depthWrite && queue == o.queue
-                && alphaTest == o.alphaTest;
+                && alphaTest == o.alphaTest && fades == o.fades;
         }
         bool operator!=(const RenderState& o) const { return !(*this == o); }
 

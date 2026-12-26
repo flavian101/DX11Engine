@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ForwardPass.h"
 #include "../Core/SeeThrough.h"
+#include "../Cache/ResourceCache.h"
 #include "../ConstantBufferTypes.h"
 #include "RHI/GraphicsDevice.h"
 #include "camera/Camera.h"
@@ -82,7 +83,10 @@ namespace DXEngine
             m_Drawer.DrawSolidPart(ctx, *item);
 
         const auto reads = [](const DrawItem& i) { return i.material && i.material->ReadsWhatIsBehind(); };
-        if (!ctx.services || !ctx.services->device || std::none_of(items.begin(), items.end(), reads))
+        const auto fades = [](const DrawItem& i) { return i.material && i.material->FadesInOnePiece(); };
+        const bool anyReads = std::any_of(items.begin(), items.end(), reads);
+        const bool anyFades = ctx.targets.depth && std::any_of(items.begin(), items.end(), fades);
+        if (!ctx.services || !ctx.services->device || (!anyReads && !anyFades))
         {
             for (const DrawItem& item : items) m_Drawer.Draw(ctx, item);
             return;
@@ -91,6 +95,23 @@ namespace DXEngine
         // the depth of everything solid: how deep the water is, and what must not be bent into a glass because it stands before it
         RHI::ITexture* depth = ctx.targets.depth ? CopyFor(ctx, m_DepthCopies, *ctx.targets.depth, true, "Scene.DepthCopy") : nullptr;
         if (depth) ctx.cmd->CopyTexture(ctx.targets.depth, depth);
+
+        // Something solid that fades: its own depth just before it, so that its inside and its far side do not show through its front
+        const bool pieces = anyFades && depth && !ctx.services->resources->GetWireframeMode();
+        const auto draw = [&](const DrawItem& item)
+        {
+            if (!pieces || !fades(item)) { m_Drawer.Draw(ctx, item); return; }
+            DrawItem piece = item;
+            piece.depthPrepassed = m_Drawer.DrawPrepass(ctx, item);
+            m_Drawer.Draw(ctx, piece);
+        };
+        if (!anyReads)
+        {
+            for (const DrawItem& item : items) draw(item);
+            if (pieces) ctx.targets.depth = depth;       // (what comes after goes by the solid things: see the end)
+            return;
+        }
+
         ctx.cmd->SetTexture(depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
         RHI::ITexture* behind = CopyFor(ctx, m_PictureCopies, *ctx.targets.color, false, "Scene.Behind");
 
@@ -116,7 +137,7 @@ namespace DXEngine
                 if (plan[i] == SeeThrough::Copy::Blurred) behind->GenerateMips();
                 ctx.cmd->SetTexture(behind, SRV_SceneBehind, RHI::ShaderStage::Pixel);
             }
-            m_Drawer.Draw(ctx, items[i]);
+            draw(items[i]);
 
             // Water keeps its depth only for its own mesh (a river's near bend over the far one). Something that stands in it is drawn after
             // it, in one piece: its lower half must not be hidden by the water's surface.

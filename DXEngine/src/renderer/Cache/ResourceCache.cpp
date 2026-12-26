@@ -59,7 +59,7 @@ namespace DXEngine
         PipelineKey key;
         key.program          = program.get();
         key.vertexLayoutHash = HashLayout(layout);
-        const RenderState& state = material.GetRenderState();      // HOW this material is drawn
+        const RenderState state = material.GetDrawnState();        // HOW this material is drawn
         key.cullMode         = state.cull;
         key.blendMode        = state.blend;
         key.depthTest        = state.depthTest;

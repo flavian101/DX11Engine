@@ -356,6 +356,7 @@ namespace DXEngine
                     m.name = in.Text();
                     m.model = static_cast<ShadingModel>(in.Pod<int32_t>());
                     m.state = in.Pod<RenderState>();
+                    m.state.fades = false;             // (no model says so; in an older file it is a byte nobody wrote)
                     m.properties = in.Pod<MaterialProperties>();
                     for (size_t t = 0, count = in.Count(20); t < count && in.ok; ++t)
                     {

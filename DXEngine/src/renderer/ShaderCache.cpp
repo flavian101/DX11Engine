@@ -135,7 +135,10 @@ namespace DXEngine
 		ShaderVariantKey key;
 		key.model = material->GetShadingModel();
 		key.layoutHash = layout.GetHash();
-		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, material->IsBlended(), material->IsAlphaTest()) | passFeatures;
+		const RenderState drawn = material->GetDrawnState();
+		key.featureFlags = CombineFeatures(AnalyzeVertexLayout(layout), key.model, DXEngine::IsBlended(drawn), drawn.alphaTest) | passFeatures;
+		if (drawn.fades && DXEngine::IsBlended(drawn)) key.featureFlags |= ShaderFeature::Fades;
+		if (material->IsFading()) key.featureFlags |= material->IsAlphaTest() ? ShaderFeature::FadesCutout : ShaderFeature::FadesWhole;
 		if (material->IsGlass()) key.featureFlags |= ShaderFeature::Glass;
 		key.textureMask = material->GetTextureMask() & ~kGraphPictures;      // which textures it has: decided by the slot table (a graph's: GraphVariant)
 
@@ -652,6 +655,10 @@ namespace DXEngine
 			defines << "#define WATER_WAVES 1\n";
 		if (features & ShaderFeature::Blended)
 			defines << "#define IS_BLENDED 1\n";
+		if (features & ShaderFeature::FadesWhole)
+			defines << "#define FADES_WHOLE 1\n";
+		if (features & ShaderFeature::FadesCutout)
+			defines << "#define FADES_CUTOUT 1\n";
 		if ((features & ShaderFeature::AlphaTest) || (features & ShaderFeature::Blended))
 			defines << "#define ENABLE_ALPHA_TEST 1\n";
 		// Two different jobs for the same discard. A CUT-OUT material wants the hard 0.5 of the cut-out convention (the shaders'
@@ -660,6 +667,8 @@ namespace DXEngine
 		// The draw of a blended surface's solid pixels alone leaves out all the others (kSolidAlpha).
 		if (features & ShaderFeature::SolidPart)
 			defines << "#define ALPHA_TEST_THRESHOLD " << kSolidAlpha << "\n";
+		else if ((features & ShaderFeature::Fades) && !(features & ShaderFeature::AlphaTest))
+			defines << "#define ALPHA_TEST_THRESHOLD 0.002\n";           // (at 0.1 the last tenth of it would go all at once)
 		else if ((features & ShaderFeature::Blended) && !(features & ShaderFeature::AlphaTest))
 			defines << "#define ALPHA_TEST_THRESHOLD 0.1\n";
 

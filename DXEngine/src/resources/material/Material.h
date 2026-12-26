@@ -48,12 +48,25 @@ namespace DXEngine {
 		const RenderState& GetRenderState() const { return m_State; }
 		void SetRenderState(const RenderState& state) { m_State = state; }
 
+		// The state it is drawn with now: the one above, but for a surface that is fading (RenderState::fades).
+		RenderState GetDrawnState() const;
+		// Fading: 'fades', and an alpha below 1. Only that alpha counts: its pictures' and its colour's meant nothing while it was solid.
+		bool IsFading() const;
+		// ... and there is nothing left of it: it need not be drawn.
+		bool IsGone() const { return m_Properties.alpha <= 0.0f && IsFading(); }
+		// A solid thing that fades is see-through, but not into itself: its depth is drawn first, so that only what is nearest of it is seen
+		// (ForwardPass). Not one with holes: which of its pixels are there only its picture knows.
+		bool FadesInOnePiece() const
+		{
+			return m_State.blend == RHI::BlendMode::Opaque && !m_State.alphaTest && IsFading() && HidesWhatIsBehind(m_State);
+		}
+
 		// Derived from the state, never stored: the draw-order bucket and "is this surface alpha blended".
 		RenderQueue GetRenderQueue() const
 		{
-			return m_State.queue == RenderQueue::Auto && IsGlass() ? RenderQueue::Transparent : ResolveRenderQueue(m_State);
+			return m_State.queue == RenderQueue::Auto && (IsGlass() || IsFading()) ? RenderQueue::Transparent : ResolveRenderQueue(m_State);
 		}
-		bool        IsBlended() const      { return DXEngine::IsBlended(m_State); }
+		bool        IsBlended() const      { return DXEngine::IsBlended(m_State) || IsFading(); }
 
 		// Glass: a Lit surface light goes through (SetTransmission). It is no matter of blending: the picture behind it is read, bent and
 		// coloured by the shader, and what comes out replaces the pixel, with its depth (ForwardPass, ResourceCache::GetPipeline).
@@ -65,9 +78,10 @@ namespace DXEngine {
 		}
 		// ... and water does the same.
 		bool ReadsWhatIsBehind() const { return IsGlass() || m_Model == ShadingModel::Water; }
-		// Solid things do. Blended ones and glass do not, but for glass a picture says is partly solid.
+		// Solid things do. Blended ones and glass do not, but for glass a picture says is partly solid. One that fades does until half of it is gone.
 		bool CastsShadow() const
 		{
+			if (m_State.blend == RHI::BlendMode::Opaque && IsFading()) return m_Properties.alpha >= 0.5f;
 			return GetRenderQueue() == RenderQueue::Opaque
 				|| (IsGlass() && ResolveRenderQueue(m_State) == RenderQueue::Opaque && GetTexture(TextureSlot::Transmission) != nullptr);
 		}

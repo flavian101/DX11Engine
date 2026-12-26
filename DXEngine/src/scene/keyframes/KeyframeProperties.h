@@ -15,7 +15,8 @@
 
 namespace DXEngine
 {
-    enum class KeyframeKind : uint8_t { Number, Vector, Rotation, Color, YesNo };      // x; x y z; a quaternion; r g b; x is 0 or 1
+    enum class KeyframeKind : uint8_t { Number, Vector, Rotation, Color, YesNo, Whole };
+    // x; x y z; a quaternion; r g b; x is 0 or 1; x is a whole number. The last two jump: there is nothing between two keys.
 
     struct KeyframeProperty
     {
@@ -31,6 +32,7 @@ namespace DXEngine
         void (*own)(Entity entity, int slot, const DirectX::XMFLOAT4& before) = nullptr;
         float lowest = 0.0f, highest = 0.0f;                                  // of a number; the same: any
         int (*slots)(Entity entity) = nullptr;                                // how many; null: one
+        std::string hint;                                                      // for people: what to know about it (a tooltip)
     };
 
     namespace KeyframeProperties
@@ -40,6 +42,9 @@ namespace DXEngine
 
         // "material.glow#1" -> the property and 1. Null when nobody knows it.
         const KeyframeProperty* Find(const std::string& id, int* slot = nullptr);
+
+        // One number that jumps from key to key?
+        bool Jumps(KeyframeKind kind);
 
         // Everything of this entity that can be keyed, by id.
         std::vector<std::string> Of(Entity entity);
