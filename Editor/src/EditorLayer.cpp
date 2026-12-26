@@ -63,7 +63,7 @@ void EditorLayer::OnUpdate(float dt)
 	{ DX_CPU_SCOPE("Transforms"); TransformSystem::Update(m_Scene); }                 // derive world matrices (only what changed); the renderer does not do it
 	// what the world derives from its terrains: seams, rocks and plants, water (they wait while a brush reshapes the ground)
 	m_World.SetShapingGround(m_Editor.Context().Modes().ShapingGround());
-	{ DX_CPU_SCOPE("World (seams, scatters, water)"); m_World.Update(m_Scene, Renderer::Get().GetDevice()); }
+	{ DX_CPU_SCOPE("World (seams, scatters, water)"); m_World.Update(m_Scene, Renderer::Get().GetDevice(), dt); }
 	{ DX_CPU_SCOPE("Particles"); ParticleSystem::Update(m_Scene, dt); }             // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)

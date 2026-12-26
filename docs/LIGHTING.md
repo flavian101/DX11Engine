@@ -78,7 +78,8 @@ coat whole. How see-through it is and how much it reflects are two things; with 
   (`absorbColor` is what is left after `absorbDistance` metres).
 * **Bending** is one step: the ray is refracted going in and followed for `thickness` metres (times the object's scale across the surface). 0 is a thin
   pane that bends nothing. When it would show something that stands *before* the glass, the unbent place is taken.
-* **Water** does the same with its ripples: the bed moves with them, the more the deeper it is, and red goes first, then green.
+* **Water** does the same with its ripples: the bed moves with them, the more the deeper it is, and red goes first, then green. Waves with a height are
+  drawn the same way, front to back, from a grid instead of a flat sheet (`docs/WATER_PLAN.md`, phase 4).
 * **Order** (`SeeThrough`, pure, tested): far to near; what is on the other side of a level water surface before the water, the rest after it; of a glass in
   a glass the inner one first. The see-through parts of a scatter are sorted with them, tile by tile.
 * **Copies.** The first glass or water copies the picture. Another copy is made only for one that something drawn since is behind on the
@@ -149,7 +150,7 @@ Cascades in one atlas (`ShadowPlanner`), filtered with (2r + 1)^2 comparisons. O
 
 * **Specular anti-aliasing** (Tokuyoshi-Kaplanyan / Filament): the screen-space change of the shading normal widens roughness, so normal-mapped
   ground stops sparkling in the distance. `SpecularAntiAliasing` in `common.hlsli`, applied in `ShadeSurface` (meshes, terrain). Not on water: its waves already fade with
-  distance (`WaveSlope`), and roughening them again washed it out.
+  distance (`WindWaves`), and roughening them again washed it out.
 * **Diffuse model**: Lambert, or Burley (Disney) for the direct lights. The environment's diffuse stays Lambert (SH).
 
 ## Anti-aliasing (Renderer panel > Anti-aliasing; `AntiAliasingSettings`)

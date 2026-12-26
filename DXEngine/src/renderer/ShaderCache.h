@@ -44,6 +44,8 @@ namespace DXEngine {
         // Asked for by the PASS, not by the material (GetShaderForMaterial's 'passFeatures')
         constexpr uint32_t AmbientTarget = 1 << 11;    // a second render target is bound, for the light from all around (SceneOutput::ambient)
         constexpr uint32_t Glass = 1 << 13;            // light goes through it (Material::IsGlass)
+        constexpr uint32_t WaterRipples = 1 << 14;     // water with rings on it (DrawItem::ripples)
+        constexpr uint32_t WaterWaves = 1 << 15;       // water with waves that have a height (DrawItem::waves): WaterWaves.vs.hlsl moves its points
         constexpr uint32_t SolidPart = 1 << 12;        // only the pixels of a blended surface that are solid (Material::HasSolidPart)
     }
 
@@ -149,7 +151,7 @@ namespace DXEngine {
         std::shared_ptr<ShaderProgram> GetShaderForMaterial(
             const VertexLayout& layout,
             const Material* material,
-            uint32_t passFeatures = 0           // ShaderFeature::AmbientTarget, SolidPart
+            uint32_t passFeatures = 0           // ShaderFeature::AmbientTarget, SolidPart, WaterRipples
         );
 
         // Direct variant access

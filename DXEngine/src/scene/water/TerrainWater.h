@@ -11,6 +11,7 @@
 namespace DXEngine
 {
     namespace RHI { class IGraphicsDevice; }
+    struct WaterBed;
 
     // ==================================================================
     // Water bodies: a sea, a lake or a river whose surface is BUILT from the ground, so there is none under hills or over empty
@@ -46,6 +47,8 @@ namespace DXEngine
         // (The ground under a place or a ray: TerrainQuery.)
 
         WaterSurface Build(Scene& scene, Entity water);
+        // How deep a lake or a sea is, and where it lies: the ground its mesh is made from. Null for anything else.
+        std::shared_ptr<const WaterBed> BedOf(Scene& scene, Entity water);
 
         // Before 'alive' is replaced by a copy of itself read from text (undo, leaving the game: SceneSnapshot), the meshes of its lakes
         // and seas are kept: the next WaterBodies::Update gives each one of the new scene (the same entity, at the same place, over

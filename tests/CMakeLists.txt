@@ -67,6 +67,7 @@ dx_add_test(physics/scene_physics_tests)        # what is solid in a scene: Coll
 dx_add_test(physics/convex_pieces_tests)       # a model cut into tight pieces that follow it (a table, a statue, a ring), and what falls because of it
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
+dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
@@ -96,6 +97,8 @@ dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/view_volume_tests)            # what a perspective and an orthographic camera see, against the projection itself
+dx_add_test(scene/water_waves_tests)            # waves with a height as numbers: as high and long as asked, calm in the shallows, the height over a place, a grid without gaps; --cost
+dx_add_test(scene/ripple_field_tests)           # rings on water as numbers: spreading, fading, walls and beaches, a wake, the window that follows; --cost
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene
 dx_add_test(scene/terrain_blend_tests)          # biome blending: the mix, the rules mixed, joined biomes blending and agreeing, the brush, saved
 dx_add_test(scene/rock_tests)                   # rocks from settings: the ball, the shape, sculpting, the mesh and colours, the component, saved
@@ -195,6 +198,9 @@ dx_add_test(renderer/shading_tests GPU)                 # highlights against the
 dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: the same picture in any light, over time, at a cut; off is off
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards
+dx_add_test(renderer/water_ripples_render_tests GPU)    # rings in the picture where they are in the world; the same picture bit for bit without them; --look, --cost
+dx_add_test(renderer/view_culling_render_tests GPU)     # with and without culling the same picture, perspective and orthographic
+dx_add_test(renderer/water_waves_render_tests GPU)      # waves on seas, lakes and rivers: they move, run downstream, calm far away and with no strength; --look, --cost
 dx_add_test(renderer/material_graph_render_tests GPU)   # node graphs of materials: nothing changed is no pixel changed; glow over time, values without shaders, a dissolve and its shadow
 add_test(NAME material_graph_render_tests_glass COMMAND material_graph_render_tests --holes-and-glass)      # its other two parts: each makes many shaders
 add_test(NAME material_graph_render_tests_dissolve COMMAND material_graph_render_tests --dissolve)

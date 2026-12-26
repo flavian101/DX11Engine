@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "scene/water/TerrainWater.h"
+#include "scene/water/WaterBed.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
@@ -219,6 +220,21 @@ namespace DXEngine
             return spills;
         }
 
+        // The cells of the map the sea at 'level' stands in. 'open': where there is no ground too.
+        std::vector<uint8_t> LowCells(const GroundMap& map, float level, bool open)
+        {
+            const int across = map.columns - 1, down = map.rows - 1;
+            std::vector<uint8_t> low(static_cast<size_t>(across) * down, 0);       // 1 = water could stand in this cell
+            for (int r = 0; r < down; ++r)
+                for (int c = 0; c < across; ++c)
+                {
+                    const float h[4] = { map.At(c, r), map.At(c + 1, r), map.At(c, r + 1), map.At(c + 1, r + 1) };
+                    const bool onGround = h[0] != kNone && h[1] != kNone && h[2] != kNone && h[3] != kNone;
+                    low[static_cast<size_t>(r) * across + c] = onGround ? std::min({ h[0], h[1], h[2], h[3] }) < level : open;
+                }
+            return low;
+        }
+
         // 'reach': for a sea, its open water round the land; for a lake, how far it may spread.
         WaterSurface SeaOrLake(bool lake, float reach, const GroundMap& map, const XMFLOAT3& at)
         {
@@ -239,15 +255,7 @@ namespace DXEngine
                 return done();
             }
             const int across = map.columns - 1, down = map.rows - 1;
-            std::vector<uint8_t> low(static_cast<size_t>(across) * down, 0);       // 1 = water could stand in this cell
-            for (int r = 0; r < down; ++r)
-                for (int c = 0; c < across; ++c)
-                {
-                    const float h[4] = { map.At(c, r), map.At(c + 1, r), map.At(c, r + 1), map.At(c + 1, r + 1) };
-                    const bool onGround = h[0] != kNone && h[1] != kNone && h[2] != kNone && h[3] != kNone;
-                    low[static_cast<size_t>(r) * across + c] = onGround ? std::min({ h[0], h[1], h[2], h[3] }) < level : open;
-                }
-            Sheets(out, map, low, at);
+            Sheets(out, map, LowCells(map, level, open), at);
             if (open)
             {
                 const float x0 = map.x0 - at.x, z0 = map.z0 - at.z, x1 = x0 + across * map.step, z1 = z0 + down * map.step;
@@ -710,6 +718,54 @@ namespace DXEngine
             river.Get<RiverComponent>().bed = std::move(bed);
             return changed;
         }
+    }
+
+    std::shared_ptr<const WaterBed> TerrainWater::BedOf(Scene& scene, Entity water)
+    {
+        if (!water.IsValid() || !water.Has<TransformComponent>()) return nullptr;
+        const LakeComponent* lake = water.TryGet<LakeComponent>();
+        const SeaComponent* sea = water.TryGet<SeaComponent>();
+        if (!lake && !sea) return nullptr;
+        const XMFLOAT3 at = water.Get<TransformComponent>().WorldPosition();
+        const GroundMap map = MapGround(AllLand(scene));
+
+        auto bed = std::make_shared<WaterBed>();
+        bed->level = at.y;
+        bed->open = sea && sea->reach > 0.0f;
+        const bool land = map.columns >= 2 && map.rows >= 2;
+        if (!land)
+        {
+            if (!bed->open) return bed;                                          // (nothing holds it: no water)
+            bed->left = at.x - sea->reach; bed->right = at.x + sea->reach;
+            bed->front = at.z - sea->reach; bed->back = at.z + sea->reach;
+            bed->x0 = at.x; bed->z0 = at.z;
+            bed->columns = bed->rows = 1;
+            bed->depth.assign(1, WaterBed::kDeep);
+            return bed;
+        }
+        bed->x0 = map.x0; bed->z0 = map.z0; bed->step = map.step;
+        bed->columns = map.columns; bed->rows = map.rows;
+        bed->depth.resize(map.height.size());
+        for (size_t i = 0; i < map.height.size(); ++i) bed->depth[i] = map.height[i] == kNone ? (bed->open ? WaterBed::kDeep : 0.0f) : at.y - map.height[i];
+        if (lake) Flood(map, at, lake->reach, bed->wet);
+        else      bed->wet = LowCells(map, at.y, bed->open);
+        bed->Finish();
+        if (bed->open)
+        {
+            bed->left = map.x0 - sea->reach; bed->right = map.x0 + (map.columns - 1) * map.step + sea->reach;
+            bed->front = map.z0 - sea->reach; bed->back = map.z0 + (map.rows - 1) * map.step + sea->reach;
+            return bed;
+        }
+        // only as far as the water goes
+        const int across = map.columns - 1;
+        int c0 = across, c1 = -1, r0 = map.rows, r1 = -1;
+        for (int r = 0; r + 1 < map.rows; ++r)
+            for (int c = 0; c < across; ++c)
+                if (bed->wet[static_cast<size_t>(r) * across + c]) { c0 = std::min(c0, c); c1 = std::max(c1, c); r0 = std::min(r0, r); r1 = std::max(r1, r); }
+        if (c1 < 0) return bed;
+        bed->left = map.x0 + c0 * map.step; bed->right = map.x0 + (c1 + 1) * map.step;
+        bed->front = map.z0 + r0 * map.step; bed->back = map.z0 + (r1 + 1) * map.step;
+        return bed;
     }
 
     namespace TerrainWater

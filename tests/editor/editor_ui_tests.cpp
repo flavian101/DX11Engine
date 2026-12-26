@@ -53,6 +53,8 @@
 #include "scene/LinkedCopies.h"
 #include "scene/prefab/PrefabLibrary.h"
 #include "editor/UndoHistory.h"
+#include "scene/water/WaterRipplesComponent.h"
+#include "scene/water/WaterWavesComponent.h"
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
 #include "editor/modes/WaterMode.h"
@@ -4672,6 +4674,79 @@ static void TestInspectorWorldSections()
     TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
 }
 
+// Water ripples and Water disturber: offered where they belong, added and taken away with the mouse, each an undo step; gone with the water.
+static void TestWaterRipplesSections()
+{
+    UiEnv env;
+    ModelLibrary models; ModelImporter importer; Assets::ImportLog log;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    ctx.makeBridge = [&]() -> std::unique_ptr<IAssetBridge>
+    { return std::make_unique<EngineAssetBridge>(nullptr, models, importer, log, std::filesystem::temp_directory_path().generic_string()); };
+    InspectorPanel panel;
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(460, 720));
+        panel.OnImGui(ctx, &open);
+    };
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+    Entity lake = TerrainWater::CreateLake(scene, 0.0f, 0.0f, 1.0f, nullptr), boat = scene.CreateEntity("boat");
+    TransformSystem::Update(scene);
+    const Uuid lakeId = scene.GetUuid(lake), boatId = scene.GetUuid(boat);
+    const auto offers = [&](Entity e, const char* name) { const IComponentEditor* ed = panel.Editors().Find(name); return ed && ed->CanAdd(ctx, e); };
+    CHECK(offers(lake, "Water ripples") && !offers(boat, "Water ripples") && !offers(ground, "Water ripples"));
+    CHECK(offers(boat, "Water disturber") && !offers(lake, "Water disturber") && !offers(ground, "Water disturber"));
+
+    UndoHistory history;
+    CHECK(history.Reset(scene, *ctx.makeBridge()).ok);
+    const auto add = [&](Entity e, const char* what)
+    {
+        ctx.selection.Set(e);
+        for (int i = 0; i < 2; ++i) Frame(draw);
+        ctx.editsPending = false;
+        if (!ClickItem(draw, "Inspector", "Add component")) return false;
+        const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        return !popups.empty() && popups.back().Window && ClickItem(draw, popups.back().Window->Name, what) && ctx.editsPending;
+    };
+    CHECK(add(lake, "Water ripples") && lake.Has<WaterRipplesComponent>());
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    CHECK(add(boat, "Water disturber") && boat.Has<WaterDisturberComponent>());
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    for (Entity e : { lake, boat }) { ctx.selection.Set(e); for (int i = 0; i < 2; ++i) Frame(draw); }        // their sections drawn
+
+    const auto has = [&] { return (scene.FindByUuid(lakeId).Has<WaterRipplesComponent>() ? 1 : 0) + (scene.FindByUuid(boatId).Has<WaterDisturberComponent>() ? 2 : 0); };
+    CHECK(has() == 3);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok && has() == 1);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok && has() == 0);
+    CHECK(history.Redo(ctx, *ctx.makeBridge()).ok && has() == 1);
+    lake = scene.FindByUuid(lakeId);
+    ctx.selection.Set(lake);
+    ctx.editsPending = false;
+    CHECK(ClickRemove(draw, "Water ripples") && !lake.Has<WaterRipplesComponent>() && lake.Has<WaterComponent>() && ctx.editsPending);
+    // waves with a height: on a lake or a sea, not on a river; what a preset or a number sets is an undo step like the rest
+    Entity river = TerrainWater::CreateRiver(scene, { { -20, 0, -20 }, { 20, 0, 20 } }, nullptr);
+    TransformSystem::Update(scene);
+    CHECK(offers(lake, "Water waves") && !offers(river, "Water waves") && !offers(boat = scene.FindByUuid(boatId), "Water waves"));
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    CHECK(add(lake, "Water waves") && lake.Has<WaterWavesComponent>() && lake.Get<WaterWavesComponent>().settings.height < 0.3f);      // (a lake's are small)
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    lake.Get<WaterWavesComponent>().settings = { 0.5f, 12.0f, 200.0f, 0.3f, 0.9f };
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    for (int i = 0; i < 2; ++i) Frame(draw);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok && scene.FindByUuid(lakeId).Get<WaterWavesComponent>().settings.height < 0.3f);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok && !scene.FindByUuid(lakeId).Has<WaterWavesComponent>());
+    CHECK(history.Redo(ctx, *ctx.makeBridge()).ok && history.Redo(ctx, *ctx.makeBridge()).ok);
+    lake = scene.FindByUuid(lakeId);
+    CHECK((lake.Get<WaterWavesComponent>().settings == WaveSettings{ 0.5f, 12.0f, 200.0f, 0.3f, 0.9f }));
+    ctx.selection.Set(lake);
+    CHECK(ClickRemove(draw, "Water waves") && !lake.Has<WaterWavesComponent>() && lake.Has<WaterComponent>());
+    lake.Add<WaterWavesComponent>();
+    lake.Add<WaterRipplesComponent>();
+    CHECK(ClickRemove(draw, "Lake / pond") && !lake.Has<WaterRipplesComponent>() && !lake.Has<WaterWavesComponent>() && !lake.Has<WaterComponent>());
+}
+
 // The Inspector and the Tools window docked as tabs of one node, the Inspector in front: a button in the Inspector that opens a mode
 // brings the Tools tab to the front (it was left behind, the click had focused the Inspector).
 static void TestModeButtonShowsToolsTab()
@@ -4940,6 +5015,7 @@ int main()
         { "inspector panel: particle emitter section",      TestInspectorParticleEmitter },
         { "inspector: world sections, add and remove",      TestInspectorWorldSections },
         { "a Mover waits for a Trigger",                   TestMoverWaitsForATrigger },
+        { "Water ripples and Water disturber",             TestWaterRipplesSections },
         { "the Animation window keeps its keys",           TestAnimationWindowKeepsItsKeys },
         { "a Reflection probe's section",                  TestReflectionProbeSection },
         { "inspector: a mode button shows the Tools tab",   TestModeButtonShowsToolsTab },

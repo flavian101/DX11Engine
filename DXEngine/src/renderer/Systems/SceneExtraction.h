@@ -1,6 +1,7 @@
 #pragma once
 #include "scene/ViewVolume.h"
 #include "scene/terrain/TerrainQuadtree.h"
+#include "scene/water/WavesGpu.h"
 #include <deque>
 #include "../Core/RenderTypes.h"
 #include "../Core/SeeThrough.h"
@@ -18,6 +19,7 @@ namespace DXEngine
     class MotionHistory;
     struct FoliageModel;
     struct FoliagePart;
+    struct WaterWavesComponent;
 
     // What extraction needs to know about the camera (plain data: no Camera class, so it is testable).
     struct ExtractionCamera
@@ -123,10 +125,12 @@ namespace DXEngine
             uint32_t                                submesh;
             uint32_t                                lod;
             bool                                    receivesShadows;
+            const RippleDraw*                       ripples = nullptr;  // DrawItem::ripples
         };
         struct SeeThroughCandidate : Candidate
         {
             SeeThrough::Place place;
+            const WaterWavesComponent* waves = nullptr;     // a lake or a sea whose surface goes up and down
             int scattered = -1;                 // a tile of a scatter: its draw is made already (m_ScatteredSeeThrough)
         };
         struct CasterCandidate
@@ -180,6 +184,9 @@ namespace DXEngine
         // put while more are added. And the nodes of one terrain, reused.
         mutable std::deque<TerrainPatchDraw>        m_PatchDraws;
         mutable std::vector<TerrainQuadtree::Node>  m_NodeScratch;
+        // The same for lakes and seas with waves
+        mutable std::deque<WaveDraw>                m_WaveDraws;
+        mutable std::vector<WaveGrid::Node>         m_WaveNodeScratch;
         mutable std::vector<uint32_t>        m_TileLods;
     };
 }

@@ -58,7 +58,7 @@ public:
         AnimationSystem::Update(m_Scene, dt);
         Environment::DriveCelestialLights(m_Scene);
         TransformSystem::Update(m_Scene);
-        m_World.Update(m_Scene, Renderer::Get().GetDevice());        // seams, plants and water, as in the editor
+        m_World.Update(m_Scene, Renderer::Get().GetDevice(), dt);    // seams, plants and water, as in the editor
         ParticleSystem::Update(m_Scene, dt);
         m_Environment.Update(m_Scene, Renderer::Get());              // the scene's sky and light
 

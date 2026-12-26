@@ -70,6 +70,38 @@ namespace DXEngine {
     static_assert(offsetof(TerrainPatchConstants, blend) == 128 && offsetof(TerrainPatchConstants, setColor) == 400,
                   "TerrainPatchConstants layout changed: cbuffer TerrainPatchBuffer in common.hlsli must change with it");
 
+    // b13, per draw of water with a WaterRipplesComponent (RippleGpu): where the window of rings lies in the world, metres. MIRRORED by cbuffer
+    // WaterRipples in Water.ps.hlsl.
+    struct WaterRipplesConstants
+    {
+        float left = 0.0f, front = 0.0f;             // its corner
+        float perMetre = 0.0f;                       // 1 / its width; 0 = there are no rings
+        float cells = 1.0f;                          // along a side: texels of SRV_WaterRipples
+    };
+    static_assert(sizeof(WaterRipplesConstants) == 16, "WaterRipplesConstants must match cbuffer WaterRipples in Water.ps.hlsl");
+
+    // b11, per draw of a lake or a sea with a WaterWavesComponent (WavesGpu): its waves as they are now, and the grid that shows them. MIRRORED by
+    // cbuffer WaterWaves in waterwaves.hlsli, which says what each is.
+    struct WaterWavesConstants
+    {
+        DirectX::XMFLOAT4 trains[8]{};
+        DirectX::XMFLOAT4 shapes[8]{};
+        DirectX::XMFLOAT4 squeeze[8]{};
+        DirectX::XMFLOAT3 eye{ 0.0f, 0.0f, 0.0f };
+        float level = 0.0f;
+        DirectX::XMFLOAT2 corner{ 0.0f, 0.0f };
+        float spacing = 1.0f;
+        float firstRange = 128.0f;
+        DirectX::XMFLOAT2 last{ 0.0f, 0.0f };
+        float levels = 1.0f;
+        float highest = 1.0f;
+        DirectX::XMFLOAT4 bed{ 0.0f, 0.0f, 1.0f, 0.0f };
+        DirectX::XMFLOAT2 wind{ 1.0f, 0.0f };
+        float ripples = 1.0f;
+        float longUntil = 1.0f;
+    };
+    static_assert(sizeof(WaterWavesConstants) == 464, "WaterWavesConstants must match cbuffer WaterWaves in waterwaves.hlsli");
+
     // One element of the instance buffer (SRV_Instances): the world matrix of one drawn object. 64 bytes.
     // MIRRORED by InstanceData in common.hlsli, which reads it as four float4 ROWS, exactly like ShadowViewGPU: the matrix
     // is NOT transposed, so nothing depends on HLSL's matrix packing rule. A draw of N instances reads N consecutive elements.
@@ -461,7 +493,9 @@ namespace DXEngine {
         CB_Draw = 9,               // DrawConstants: instance base + receiveShadows, the only per-draw upload
         CB_Particle = 10,          // ParticleDrawConstants (particles/ParticleRenderPack.h): how one emitter's quads are drawn
         CB_PreviousBones = 12,     // BoneMatrixBuffer: the pose of the picture before (MotionPass)
-        CB_TerrainPatch = 11       // TerrainPatchConstants: the GPU terrain's camera and ranges, per terrain draw
+        CB_TerrainPatch = 11,      // TerrainPatchConstants: the GPU terrain's camera and ranges, per terrain draw
+        CB_WaterWaves = 11,        // WaterWavesConstants: the same register, for a draw of water with waves (which is no terrain)
+        CB_WaterRipples = 13       // WaterRipplesConstants: where the rings on a body of water are, per draw of it
     };
 
     // Shader-resource (t#) slots of ENGINE-WIDE buffers. t0..t31 belong to the material textures
@@ -499,6 +533,9 @@ namespace DXEngine {
         SRV_Probes          = 61,   // StructuredBuffer<ReflectionProbe> reflectionProbes  the Reflection probes in view, in the order they count (ibl.hlsli)
         SRV_ProbeCubes      = 62,   // TextureCubeArray           probeCubes           what they reflect: mip m = roughness m / (probeMipCount - 1)
         SRV_ProbeLight      = 63,   // Texture2D<float4>          probeLight           the light from all around at each: a row of 9 SH coefficients, as envSH
+        SRV_WaterRipples    = 64,   // Texture2D<float2>          waterRipples         how steep the rings on a body of water are, towards +x and +z (RippleGpu)
+        SRV_WaterBed        = 65,   // Texture2D<float2>          waterBed             how deep a lake or a sea with waves is, and where it lies (WavesGpu; both stages)
+        SRV_WaveRipples     = 66,   // Texture2D<float2>          waveRippleImage      a square of small ripples, for water with waves (RippleImage, WavesGpu)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

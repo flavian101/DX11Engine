@@ -31,6 +31,8 @@
 #include "scene/scatter/ScatterJson.h"
 #include "scene/terrain/TerrainRules.h"
 #include "scene/water/TerrainWater.h"
+#include "scene/water/WaterRipplesComponent.h"
+#include "scene/water/WaterWavesComponent.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -58,6 +60,11 @@ namespace DXEngine
         const NumberField<ColliderComponent> kColliderFields[] = {
             { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
             { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f } };
+
+        const EnumName<RippleDetail> kRippleDetails[] = { { RippleDetail::Fine, "fine" }, { RippleDetail::Normal, "normal" }, { RippleDetail::Coarse, "coarse" } };
+
+        const NumberField<WaterRipplesComponent> kWaterRipplesFields[] = {
+            { "strength", &WaterRipplesComponent::strength, 0.0f, 4.0f }, { "fade", &WaterRipplesComponent::fade, 0.5f, 20.0f }, { "rain", &WaterRipplesComponent::rain, 0.0f, 10.0f } };
 
         const EnumName<ProbeUpdate> kProbeUpdates[] = { { ProbeUpdate::WhenChanged, "whenChanged" }, { ProbeUpdate::Always, "always" } };
 
@@ -692,6 +699,62 @@ namespace DXEngine
             e.Add<TriggerComponent>(std::move(t));
         }
 
+        void SaveWaterRipples(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const WaterRipplesComponent& r = e.Get<WaterRipplesComponent>();
+            Value rj = Value::MakeObject();
+            for (const auto& field : kWaterRipplesFields) rj.Set(field.key, r.*field.field);
+            rj.Set("detail", NameOf(kRippleDetails, r.detail));
+            o.Set("waterRipples", std::move(rj));
+        }
+
+        void LoadWaterRipples(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["waterRipples"].IsObject()) return;
+            const Value& rj = j["waterRipples"];
+            WaterRipplesComponent r;
+            for (const auto& field : kWaterRipplesFields) ReadClamped(ctx, rj, "water ripples", field.key, r.*field.field, field.lowest, field.highest);
+            if (rj.Has("detail") && !ParseEnum(kRippleDetails, rj["detail"].AsString(), r.detail)) ctx.Warn(ctx.who + ": unknown detail of the water ripples, used normal");
+            e.Add<WaterRipplesComponent>(std::move(r));
+        }
+
+        const NumberField<WaveSettings> kWaveFields[] = {
+            { "height", &WaveSettings::height, 0.0f, 100.0f }, { "length", &WaveSettings::length, 0.5f, 1000.0f }, { "direction", &WaveSettings::direction, -360.0f, 360.0f },
+            { "spread", &WaveSettings::spread, 0.0f, 1.0f }, { "choppiness", &WaveSettings::choppiness, 0.0f, 1.0f } };
+
+        void SaveWaterWaves(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const WaveSettings& s = e.Get<WaterWavesComponent>().settings;
+            Value wj = Value::MakeObject();
+            for (const auto& field : kWaveFields) wj.Set(field.key, s.*field.field);
+            o.Set("waterWaves", std::move(wj));
+        }
+
+        void LoadWaterWaves(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["waterWaves"].IsObject()) return;
+            WaterWavesComponent w;
+            for (const auto& field : kWaveFields) ReadClamped(ctx, j["waterWaves"], "water waves", field.key, w.settings.*field.field, field.lowest, field.highest);
+            e.Add<WaterWavesComponent>(std::move(w));
+        }
+
+        void SaveWaterDisturber(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const WaterDisturberComponent& d = e.Get<WaterDisturberComponent>();
+            Value dj = Value::MakeObject();
+            dj.Set("radius", d.radius).Set("strength", d.strength);
+            o.Set("waterDisturber", std::move(dj));
+        }
+
+        void LoadWaterDisturber(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["waterDisturber"].IsObject()) return;
+            WaterDisturberComponent d;
+            ReadClamped(ctx, j["waterDisturber"], "water disturber", "radius", d.radius, 0.01f, 100.0f);
+            ReadClamped(ctx, j["waterDisturber"], "water disturber", "strength", d.strength, 0.0f, 10.0f);
+            e.Add<WaterDisturberComponent>(d);
+        }
+
         void SaveReflectionProbe(ComponentSaveContext&, Entity e, Value& o)
         {
             const ReflectionProbeComponent& p = e.Get<ReflectionProbeComponent>();
@@ -1176,6 +1239,15 @@ namespace DXEngine
 
         t = &registry.Register<SeaComponent>("Sea", "sea");
         t->save = SaveSea; t->load = LoadSea;
+
+        t = &registry.Register<WaterRipplesComponent>("Water ripples", "waterRipples");
+        t->save = SaveWaterRipples; t->load = LoadWaterRipples; t->share = ShareKeepingRuntime<WaterRipplesComponent>;
+
+        t = &registry.Register<WaterWavesComponent>("Water waves", "waterWaves");
+        t->save = SaveWaterWaves; t->load = LoadWaterWaves; t->share = ShareKeepingRuntime<WaterWavesComponent>;
+
+        t = &registry.Register<WaterDisturberComponent>("Water disturber", "waterDisturber");
+        t->save = SaveWaterDisturber; t->load = LoadWaterDisturber;
 
         t = &registry.Register<RockComponent>("Rock", "rock");
         t->save = SaveRock; t->load = LoadRock;

@@ -6,6 +6,8 @@
 #include "editor/modes/WaterMode.h"
 #include "resources/material/Material.h"
 #include "scene/water/TerrainWater.h"
+#include "scene/water/WaterRipplesComponent.h"
+#include "scene/water/WaterWavesComponent.h"
 
 #include "imgui.h"
 
@@ -22,7 +24,7 @@ namespace DXEngine
         {
             if (ctx.scene) TerrainWater::Heal(*ctx.scene, e, ctx.device);      // a river gives its land back
             e.Remove<RiverComponent>(); e.Remove<LakeComponent>(); e.Remove<SeaComponent>();
-            e.Remove<WaterComponent>(); e.Remove<MeshRendererComponent>();
+            e.Remove<WaterComponent>(); e.Remove<WaterRipplesComponent>(); e.Remove<WaterWavesComponent>(); e.Remove<MeshRendererComponent>();
             ctx.Modes().Water().Stop(ctx);
         }
 
@@ -218,7 +220,7 @@ namespace DXEngine
                     PropertyGrid::Float("Ripple speed", water.rippleSpeed, 0.01f, 0.0f, 10.0f);
                     if (running) PropertyGrid::Float("Current", water.flowSpeed, 0.02f, 0.05f, 4.0f, "%.2f m/s", "How fast calm stretches run; steep ones run faster.");
                     PropertyGrid::Slider("Shore foam", water.shoreFoam, 0.0f, 1.0f);
-                    if (running) PropertyGrid::Slider("White water", water.whiteWater, 0.0f, 2.0f);
+                    PropertyGrid::Slider(running ? "White water" : "Whitecaps", water.whiteWater, 0.0f, 2.0f);      // (a sea's show from Ripples 0.7 on)
                     PropertyGrid::End();
                 }
             }

@@ -27,6 +27,8 @@ namespace DXEngine
     //   t0..t31 material textures (index == TextureSlot value)
     //   t32.. engine-wide: lights, clusters, shadow atlas (t35) + shadow views (t36)
     //   b11 TerrainPatchBuffer, t45 terrain heights (vertex stage), t46 terrain holes: a GPU terrain draw only (DrawItem::terrainPatch)
+    //   b13 WaterRipples, t64 waterRipples: water with rings on it only (DrawItem::ripples)
+    //   b11 WaterWaves, t65 waterBed: water with waves only (DrawItem::waves), both stages
     //   t37 Instances (vertex stage): the world matrix of every object drawn. Every draw is an INSTANCED draw
     //       (instanceCount >= 1): the vertex shader reads Instances[InstanceBase + SV_InstanceID].
     //
@@ -86,6 +88,9 @@ namespace DXEngine
         void BindMaterial(FrameContext& ctx, Material& material);
         // The GPU terrain: its images and b11 for a draw of its patch (nothing when 'patch' is the one bound already; null binds nothing).
         void BindTerrainPatch(const TerrainPatchDraw* patch);
+        // The rings on the water that is drawn (DrawItem::ripples), the same way.
+        void BindRipples(const RippleDraw* ripples);
+        void BindWaves(const WaveDraw* waves);
         void DrawItemNow(FrameContext& ctx, const DrawItem& item, bool solidPart);
         // 'afterPrepass': the depth pre-pass already drew this surface; 'solidPart': DrawSolidPart (see GetPipeline's flags)
         void DrawMesh(FrameContext& ctx, Mesh& mesh, Material& material, uint32_t submeshIndex, uint32_t lod,
@@ -104,6 +109,12 @@ namespace DXEngine
         const std::vector<DirectX::XMFLOAT4X4>* m_LastPreviousBones = nullptr;
         std::shared_ptr<RHI::IBuffer> m_PatchCB;          // b11, per GPU terrain draw
         const TerrainPatchDraw* m_BoundPatch = nullptr;   // whose images and constants are bound now (reset by every Begin*)
+        std::shared_ptr<RHI::IBuffer> m_RipplesCB;        // b13, per draw of water with rings
+        const RippleDraw* m_Ripples = nullptr;            // of the item being drawn: its shader is the one that reads them
+        const RippleDraw* m_BoundRipples = nullptr;       // bound now (reset by BeginPass)
+        std::shared_ptr<RHI::IBuffer> m_WavesCB;          // b11 too, per draw of water with waves that have a height
+        const WaveDraw* m_Waves = nullptr;                // as m_Ripples
+        const WaveDraw* m_BoundWaves = nullptr;
         bool m_BonesAreIdentity = false;                  // b1 currently holds identity matrices (skip re-uploading them)
         const std::vector<DirectX::XMFLOAT4X4>* m_LastBones = nullptr;   // b1 currently holds THIS pose (skip re-uploading it)
         uint32_t m_InstanceLimit = 0;                     // valid elements of the instance buffer bound at t37; draws are clipped to it

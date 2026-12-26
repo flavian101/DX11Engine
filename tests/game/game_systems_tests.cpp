@@ -267,7 +267,7 @@ static void TestRotatorAndMover()
 
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
-    CHECK(game.SystemCount() == 7);
+    CHECK(game.SystemCount() == 8);
     CHECK(game.Start(scene));
     for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
 

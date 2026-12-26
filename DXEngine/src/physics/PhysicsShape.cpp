@@ -248,6 +248,14 @@ namespace DXEngine
             return JPH::Vec3::sMax((middle + box.mMin).Abs(), (middle + box.mMax).Abs()).Length();
         }
 
+        void Bounds(const PhysicsShape& shape, XMFLOAT3& low, XMFLOAT3& high)
+        {
+            const JPH::AABox box = shape.shape->GetLocalBounds();
+            const JPH::Vec3 middle = shape.shape->GetCenterOfMass(), lo = middle + box.mMin, hi = middle + box.mMax;
+            low = { lo.GetX(), lo.GetY(), lo.GetZ() };
+            high = { hi.GetX(), hi.GetY(), hi.GetZ() };
+        }
+
         bool Touch(const PhysicsShape& a, const XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA, const PhysicsShape& b, const XMFLOAT3& positionB, const DirectX::XMFLOAT4& rotationB)
         {
             if (!Finite(positionA) || !Finite(positionB)) return false;

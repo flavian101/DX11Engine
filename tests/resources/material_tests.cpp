@@ -598,6 +598,7 @@ static void TestShaderFilesMatchTheTable()
                                          "ExposureMeter.ps.hlsl", "ExposureAdapt.ps.hlsl",             // ExposurePass
                                          "ProbeBlur.ps.hlsl", "ProbeLight.ps.hlsl",                    // ReflectionProbeSystem
                                          "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
+                                         "WaterWaves.vs.hlsl",          // water with waves that have a height (ShaderFeature::WaterWaves)
                                          "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass
                                          "Lines.vs.hlsl", "Lines.ps.hlsl",                               // LinesPass
                                          "SelectionMask.ps.hlsl", "SelectionOutline.ps.hlsl" };          // SelectionOutlinePass

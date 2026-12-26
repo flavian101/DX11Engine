@@ -2,6 +2,7 @@
 #include "GameSystems.h"
 #include "game/AnimationSources.h"
 #include "game/Triggers.h"
+#include "game/WaterRipples.h"
 #include "scene/Scene.h"
 #include "physics/ScenePhysics.h"
 #include <algorithm>
@@ -340,6 +341,7 @@ namespace DXEngine
             runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
             runtime.Add(MakeTriggerSystem());                      // a game's own systems, added after these, see who entered in this frame
+            runtime.Add(MakeWaterRipplesSystem());                 // where everybody went this frame, in the water
             runtime.Add(MakeAnimationSourcesSystem());             // last: how everybody went, and who is in a Trigger, for the animation states
         }
     }

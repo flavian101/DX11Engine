@@ -42,6 +42,8 @@ namespace DXEngine
         PhysicsShapePtr Together(const std::vector<Part>& parts);
         // How far it reaches from the body's own place, at most (metres).
         float Reach(const PhysicsShape& shape);
+        // The box round it, along the body's own axes.
+        void Bounds(const PhysicsShape& shape, DirectX::XMFLOAT3& low, DirectX::XMFLOAT3& high);
 
         // Whether the two overlap, where they stand. (Not for Triangles or Ground against each other.)
         bool Touch(const PhysicsShape& a, const DirectX::XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA,

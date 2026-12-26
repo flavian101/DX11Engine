@@ -5,6 +5,8 @@
 #include "scene/SceneSerializer.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/water/WaterRipplesComponent.h"
+#include "scene/water/WaterWavesComponent.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "resources/material/Material.h"
 #include <cstdio>
@@ -61,6 +63,9 @@ static void TestEveryEngineComponentIsRegistered()
     e.Add<RiverComponent>();
     e.Add<LakeComponent>();
     e.Add<SeaComponent>();
+    e.Add<WaterRipplesComponent>();
+    e.Add<WaterWavesComponent>();
+    e.Add<WaterDisturberComponent>();
     e.Add<MeshRendererComponent>();
     e.Add<AnimatorComponent>();
 

@@ -73,6 +73,8 @@ submitted completely, so they share everything that is not a target (device, cac
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment); how many Reflection probes this view has and their mip count (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
 | b12 | the bones of the picture before (motion vectors of skinned meshes only) | `MeshDrawer` |
+| b13 / t64 | rings on water: where the window of them lies in the world (`WaterRipplesConstants`) / how steep they are (`Texture2D<float2>`, RG16F). Only for a draw of water that has a `WaterRipplesComponent` (`DrawItem::ripples`), whose shader is a variant of its own | `MeshDrawer` (`RippleGpu`) |
+| b11 / t65, t66 | a lake or a sea with waves that have a height: the trains and the grid (`WaterWavesConstants`) / its depth and where it is (`Texture2D<float2>`, RG16F, both stages), a square of small ripples (RG16F). Only for a draw of water with a `WaterWavesComponent` (`DrawItem::waves`), whose shaders are variants of their own; b11 is the GPU terrain's in its own draws | `MeshDrawer` (`WavesGpu`) |
 | t0..t31, t96.. | material textures: one row per slot in `MaterialSlots.cpp` (slots from 32 on are at t96 and up: `MaterialSlots::Register`); declarations are generated and prepended to every shader | `MeshDrawer` |
 | t32 | `StructuredBuffer<LightGPU>`: point + spot lights | `LightSystem` |
 | t33 / t34 | cluster ranges `{offset, count}` / cluster light indices | `LightSystem` |
@@ -720,7 +722,7 @@ needs the one before it):
   where the shore should be. Esc quits the editor only in Select mode (elsewhere it goes back to Select). Help > Keyboard shortcuts lists
   the mode keys. Tests: `scatter_surfaces_tests` (layers moved), `editor_ui_tests`, `editor_tests` (brush prefs).
 * Inspector (Phase 6): one `IComponentEditor` per kind of component (`Editor/src/editor/inspector/`: Transform, Mesh renderer, Light,
-  Particle emitter, Animator, Animation states, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, an older Water sheet), listed in
+  Particle emitter, Animator, Animation states, Skinned mesh, Skybox, Terrain, Scatter, River, Lake, Sea, Water, Water waves, Water ripples, Water disturber, an older Water sheet), listed in
   `ComponentEditors`. The Inspector draws a section for each editor whose component the entity has, with a close button when it can be
   removed (carried out after the sections are drawn, one undo step), and builds Add Component from the same list: a search field, then
   what this entity may still have by category (Rendering, Lighting, Effects, World). The Terrain section shows the ground's source
@@ -861,9 +863,21 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     (Water mode, `modes/WaterMode.h`): drag points, click to add or insert, Del removes, [ ] the width at a point. Water flows faster where it is steep
     (vertex data read by `Water.ps.hlsl`).
   * *Lakes* fill only the hollow their entity stands in; *Sea* all ground below its level, with *Open sea* out to the horizon.
-  Look: the `Water` shading model (`Water.ps.hlsl`), over a copy of the picture (`docs/LIGHTING.md`, Glass and water): the bed bent by the ripples, noise ripples, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
-  of the depth buffer (t43), clear shallows, a deep colour, a soft shore and patches of foam. Pines, bushes and grass are not put under water.
+  Look: the `Water` shading model (`Water.ps.hlsl`), over a copy of the picture (`docs/LIGHTING.md`, Glass and water): the bed bent by the waves, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
+  of the depth buffer (t43), clear shallows, a deep colour, a soft shore and patches of foam. The waves are slopes only, the surface stays flat (but see *Waves with a height*):
+  * *Seas and lakes*: seven trains of waves off one wind, narrow crests and wide troughs, bent by noise and ruffled by gusts. Light shines through the crests
+    of a large sea, the highest ones break (*Whitecaps*, from Ripples 0.7 on), and lines of foam run up its beach (*Shore foam*).
+  * *Rivers*: creases drawn out along the current and carried by it. Where it runs fast, waves stand in it, as long as fits its speed, and their tops break;
+    threads of foam run along the banks and round the stones. Tests: `water_waves_render_tests` (`--look`, `--cost`).
+  Pines, bushes and grass are not put under water.
   Tests: `terrain_water_tests`, `editor_ui_tests`, `terrain_paint_render_tests`.
+  * *Rings* (`docs/WATER_PLAN.md`, phase 1): a body of water with a `WaterRipplesComponent` answers in Play. Characters, Rigid bodies and what has a
+    `WaterDisturberComponent` make rings and a wake in the water round the player, and it can rain on it. `RippleField` is the simulation (numbers
+    only), `game/WaterRipples` says who does what to it, `WaterQuery` where the surface is, `RippleGpu` brings it to the shader. Nothing of it
+    is saved but the settings. Tests: `ripple_field_tests`, `water_ripples_tests`, `water_ripples_render_tests`.
+  * *Waves with a height* (`docs/WATER_PLAN.md`, phase 4): a lake or a sea with a `WaterWavesComponent` goes up and down, calm in the shallows. Eight summed
+    trains (`WaveSet`), the same on the processor (`WaterWaves::LiftAt`) and in the shader, on a grid that is fine near the eye (`WaveGrid`).
+    Tests: `water_waves_tests`, `water_waves_render_tests`.
   * *Limits.* It mirrors the sky only, not the terrain or objects. No underwater effect, no buoyancy, swimming or
     simulated flow. A waterfall is the same ribbon gone steep: no spray or mist. A river does not notice a lake, sea or other river it runs
     into (no tributaries). Water only lies on terrains that are not rotated or scaled. Lakes and seas have few settings of their own yet.
@@ -1309,7 +1323,7 @@ cameras, J hierarchy and Inspector. One commit per phase.
     The behaviour / contribution mixer (`CameraBehavior`, `FreeLookBehavior`, `MovementBehavior`, `CameraController`) is gone;
     Game.exe's fallback fly camera is `FlyCameraController`, which reads `PlayerInput` (C / left Ctrl is down) instead of the keyboard.
     `Ray` handles an orthographic camera (parallel rays), and `scene/ViewVolume` is what a camera sees when things out of view are left out: a
-    frustum, or the box of an orthographic one (tests: `view_volume_tests`).
+    frustum, or the box of an orthographic one (tests: `view_volume_tests`, `view_culling_render_tests`).
   * Tests: `editor_camera_tests` (the orbit keeps the pivot at its place on screen, the pan keeps the point under the mouse, dolly and
     wheel in and out exactly, the glide's ease and landing, axis views and ortho zoom, flying and outside moves, the click rule, the
     game's fly camera), `editor_ui_tests` (F glides, the wheel zooms straight in, Numpad 7 and 5, the right-click menu opens).

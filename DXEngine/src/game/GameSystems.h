@@ -26,6 +26,7 @@ namespace DXEngine
     //                         mouse look (the entity turns, its child camera or spring arm tilts)
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
     //   Trigger               TriggerComponent: who is in it, who entered and who left (game/Triggers.h)
+    //   Water ripples         WaterRipplesComponent: rings where characters, Rigid bodies and Water disturbers move in water (game/WaterRipples.h)
     //   Animation sources     AnimationStatesComponent: speed, on the ground ... for the rules that choose the animation (game/AnimationSources.h)
     //
     // They run in that order, before animation and transforms are derived (GameRuntime). Each one only writes the components of the

@@ -17,6 +17,8 @@ namespace DXEngine
 {
     class Mesh;
     class Material;
+    struct RippleDraw;
+    struct WaveDraw;
     namespace RHI { class ITexture; }
 
     // What a draw of the GPU terrain needs besides its mesh (the patch) and material: the ground as images and the numbers that place the
@@ -113,6 +115,10 @@ namespace DXEngine
                                                  // their vertices twice and hide little; drawn with the usual depth test instead)
         // The GPU terrain: every instance is one quadtree node of the patch (its matrix carries the node), placed by this. Null for everything else.
         const TerrainPatchDraw* terrainPatch = nullptr;
+        // Water with a WaterRipplesComponent: the rings on it (scene/water/RippleGpu.h). Null for everything else, which has its shader without them.
+        const RippleDraw* ripples = nullptr;
+        // A lake or a sea with a WaterWavesComponent: its waves (scene/water/WavesGpu.h), and every instance is one node of its grid. Null for everything else.
+        const WaveDraw* waves = nullptr;
 
         bool IsSkinned()   const { return boneMatrices && !boneMatrices->empty(); }
     };

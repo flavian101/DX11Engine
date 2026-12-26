@@ -39,6 +39,8 @@
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/TerrainGpu.h"
+#include "scene/water/RippleGpu.h"
+#include "scene/water/WavesGpu.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <cassert>
@@ -296,6 +298,9 @@ namespace DXEngine
         // ... but the terrains' ground as the GPU draws it is the renderer's own: their height images are brought up to date here (the
         // tiles a stroke wrote; nothing at all when no ground changed), so every way of drawing a scene draws the ground it has now.
         if (scene) { DX_CPU_SCOPE("Terrain height images"); TerrainGpu::Update(*scene, GetDevice()); }
+        // ... and so are the rings on its water (WaterRipplesComponent)
+        if (scene) { DX_CPU_SCOPE("Water ripples"); RippleGpu::Update(*scene, GetDevice()); }
+        if (scene) { DX_CPU_SCOPE("Water waves"); WavesGpu::Update(*scene, GetDevice()); }
 
         Impl& g = *m_Impl;
         FrameContext& f = g.frame;

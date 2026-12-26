@@ -646,6 +646,10 @@ namespace DXEngine
 			defines << "#define WRITES_AMBIENT 1\n";
 		if (features & ShaderFeature::Glass)
 			defines << "#define IS_GLASS 1\n";
+		if (features & ShaderFeature::WaterRipples)
+			defines << "#define WATER_RIPPLES 1\n";
+		if (features & ShaderFeature::WaterWaves)
+			defines << "#define WATER_WAVES 1\n";
 		if (features & ShaderFeature::Blended)
 			defines << "#define IS_BLENDED 1\n";
 		if ((features & ShaderFeature::AlphaTest) || (features & ShaderFeature::Blended))
@@ -927,6 +931,7 @@ namespace DXEngine
 	std::pair<std::string, std::string> ShaderCache::GetShaderPaths(const ShaderVariantKey& key) {
 		auto paths = GetShaderPaths(key.model);
 		if (key.featureFlags & ShaderFeature::TerrainPatch) paths.first = m_Config.shaderDirectory + "TerrainPatch.vs.hlsl";
+		if (key.featureFlags & ShaderFeature::WaterWaves) paths.first = m_Config.shaderDirectory + "WaterWaves.vs.hlsl";
 		return paths;
 	}
 
@@ -1163,6 +1168,8 @@ namespace DXEngine
 			if (HasFeature(flags, ShaderFeature::TerrainPatch)) featureNames.push_back("TerrainPatch");
 			if (HasFeature(flags, ShaderFeature::AmbientTarget)) featureNames.push_back("AmbientTarget");
 			if (HasFeature(flags, ShaderFeature::SolidPart)) featureNames.push_back("SolidPart");
+			if (HasFeature(flags, ShaderFeature::WaterRipples)) featureNames.push_back("WaterRipples");
+			if (HasFeature(flags, ShaderFeature::WaterWaves)) featureNames.push_back("WaterWaves");
 
 			if (featureNames.empty()) {
 				return "None";

@@ -9,6 +9,8 @@
 #include "resources/mesh/DepthMesh.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
+#include "scene/water/RippleGpu.h"
+#include "scene/water/WavesGpu.h"
 
 namespace DXEngine
 {
@@ -29,7 +31,9 @@ namespace DXEngine
         m_BoneCB  = cache.GetOrCreateConstantBuffer("Forward.Bones", sizeof(BoneMatrixBuffer));
         m_PreviousBoneCB = cache.GetOrCreateConstantBuffer("Forward.PreviousBones", sizeof(BoneMatrixBuffer));
         m_PatchCB = cache.GetOrCreateConstantBuffer("Forward.TerrainPatch", sizeof(TerrainPatchConstants));
-        return m_FrameCB && m_DrawCB && m_BoneCB && m_PreviousBoneCB && m_PatchCB;
+        m_RipplesCB = cache.GetOrCreateConstantBuffer("Forward.WaterRipples", sizeof(WaterRipplesConstants));
+        m_WavesCB = cache.GetOrCreateConstantBuffer("Forward.WaterWaves", sizeof(WaterWavesConstants));
+        return m_FrameCB && m_DrawCB && m_BoneCB && m_PreviousBoneCB && m_PatchCB && m_RipplesCB && m_WavesCB;
     }
 
     void MeshDrawer::LoadCamera(FrameContext& ctx, bool steady)
@@ -58,6 +62,8 @@ namespace DXEngine
         m_BonesAreIdentity = false;                    // another pass may have written b1
         m_LastBones    = nullptr;
         m_BoundPatch   = nullptr;
+        m_BoundRipples = nullptr;
+        m_BoundWaves   = nullptr;
         m_Time         = ctx.totalTime;
         m_Kind         = DrawKind::Scene;
         m_ReceiveShadows = 1.0f;
@@ -377,7 +383,13 @@ namespace DXEngine
 
         UploadBonesFor(*item.mesh, item.boneMatrices);
         BindTerrainPatch(item.terrainPatch);
+        BindRipples(item.ripples);
+        BindWaves(item.waves);
+        m_Ripples = item.ripples;
+        m_Waves = item.waves;
         DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.lod, item.depthPrepassed, solidPart, item.firstInstance, instanceCount);
+        m_Ripples = nullptr;
+        m_Waves = nullptr;
     }
 
     // The shader variant of a material on a mesh: the colour pass and the depth pre-pass must pick the SAME program, so
@@ -396,6 +408,8 @@ namespace DXEngine
         // material's queue, so that the passes that only want its vertex shader (pre-pass, highlight) get the very same variant.
         uint32_t passFeatures = solidPart ? ShaderFeature::SolidPart : 0u;
         if (ctx.targets.ambient && material.GetRenderQueue() == RenderQueue::Opaque) passFeatures |= ShaderFeature::AmbientTarget;
+        if (m_Ripples) passFeatures |= ShaderFeature::WaterRipples;
+        if (m_Waves) passFeatures |= ShaderFeature::WaterWaves;
         std::shared_ptr<ShaderProgram> program = svc.shaders->GetShaderForMaterial(layout, &material, passFeatures);
         if (!program || !program->IsValid())
             program = svc.shaders->GetFallbackShader(material.GetShadingModel());
@@ -530,6 +544,30 @@ namespace DXEngine
         m_Cmd->SetTexture(patch->mix, SRV_TerrainMix, RHI::ShaderStage::Vertex);
         m_Cmd->SetTexture(patch->mix, SRV_TerrainMix, RHI::ShaderStage::Pixel);
         m_BoundPatch = patch;
+        m_BoundWaves = nullptr;
+    }
+
+    void MeshDrawer::BindRipples(const RippleDraw* ripples)
+    {
+        if (!ripples || ripples == m_BoundRipples || !m_Cmd) return;
+        m_RipplesCB->Update(&ripples->constants, sizeof(ripples->constants), 0);
+        m_Cmd->SetConstantBuffer(m_RipplesCB.get(), CB_WaterRipples, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ripples->slopes.get(), SRV_WaterRipples, RHI::ShaderStage::Pixel);
+        m_BoundRipples = ripples;
+    }
+
+    void MeshDrawer::BindWaves(const WaveDraw* waves)
+    {
+        if (!waves || waves == m_BoundWaves || !m_Cmd) return;
+        m_WavesCB->Update(&waves->constants, sizeof(waves->constants), 0);
+        for (const RHI::ShaderStage stage : { RHI::ShaderStage::Vertex, RHI::ShaderStage::Pixel })
+        {
+            m_Cmd->SetConstantBuffer(m_WavesCB.get(), CB_WaterWaves, stage);
+            m_Cmd->SetTexture(waves->bed, SRV_WaterBed, stage);
+        }
+        m_Cmd->SetTexture(waves->ripples, SRV_WaveRipples, RHI::ShaderStage::Pixel);
+        m_BoundWaves = waves;
+        m_BoundPatch = nullptr;                        // (the terrain's numbers have the same register)
     }
 
     void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount,

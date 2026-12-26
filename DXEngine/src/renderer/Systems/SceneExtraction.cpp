@@ -8,6 +8,9 @@
 #include "scene/terrain/TerrainGpu.h"
 #include "scene/terrain/TerrainLayerArrays.h"
 #include "scene/terrain/TerrainSplatGpu.h"
+#include "scene/water/WaterBed.h"
+#include "scene/water/WaterRipplesComponent.h"
+#include "scene/water/WaterWavesComponent.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
 #include "resources/mesh/Mesh.h"
@@ -289,6 +292,7 @@ namespace DXEngine
     {
         out.Clear();                               // keeps capacity: no per-frame allocation after warm-up
         m_PatchDraws.clear();
+        m_WaveDraws.clear();
         m_OpaqueScratch.clear();
         m_TransparentScratch.clear();
         m_ScatteredSeeThrough.clear();
@@ -452,6 +456,17 @@ namespace DXEngine
                 through.place.box.Transform(through.place.box, XMLoadFloat4x4(&world));
                 through.place.glass = material->IsGlass();
                 through.place.water = material->GetShadingModel() == ShadingModel::Water;
+                if (through.place.water)
+                    if (const WaterRipplesComponent* rings = reg.try_get<WaterRipplesComponent>(entity)) through.ripples = rings->runtime.draw.get();
+                if (through.place.water)
+                    if (const WaterWavesComponent* waves = reg.try_get<WaterWavesComponent>(entity); waves && waves->runtime.draw && waves->runtime.draw->image && waves->runtime.bed)
+                    {
+                        through.waves = waves;
+                        // (the eye in a trough, or under a crest, is on the side of the water it is on there)
+                        const WaterBed& bed = *waves->runtime.bed;
+                        through.place.box.Center.y += waves->runtime.waves.HeightAt(waves->runtime.now, camera.position.x, camera.position.z,
+                                                                                    [&](float x, float z) { return bed.DepthAt(x, z); });
+                    }
                 m_TransparentScratch.push_back(through);
             }
         }
@@ -518,6 +533,7 @@ namespace DXEngine
             item.distanceToCamera = c.distance;          // sorted near-to-far: the first of a run is its nearest
             item.boneMatrices     = c.bones;
             item.receivesShadows  = c.receivesShadows;
+            item.ripples          = c.ripples;
             return item;
         };
 
@@ -658,12 +674,36 @@ namespace DXEngine
         for (const SeeThroughCandidate& c : m_TransparentScratch)
         {
             if (c.scattered >= 0) out.transparent.push_back(std::move(m_ScatteredSeeThrough[c.scattered]));
+            else if (c.waves)
+            {
+                // the nodes of its grid in view, as a terrain's
+                const WaterWavesRuntime& rt = c.waves->runtime;
+                const XMFLOAT3 eye = m_Config.lodFrozen ? m_Config.lodFrozenAt : camera.position;
+                rt.draw->grid.Select(*rt.bed, eye, rt.waves.Highest(), rt.waves.Furthest(), m_Config.frustumCulling ? &frustum : nullptr, m_WaveNodeScratch);
+                if (m_WaveNodeScratch.empty()) continue;
+                m_WaveDraws.push_back(WavesGpu::DrawFor(*c.waves, eye));
+                DrawItem item = makeItem(c, static_cast<uint32_t>(m_WaveNodeScratch.size()));
+                item.mesh = rt.draw->PatchFor(camera.view._13, camera.view._33);
+                item.submeshIndex = 0;
+                item.lod = 0;
+                item.waves = &m_WaveDraws.back();
+                for (const WaveGrid::Node& n : m_WaveNodeScratch)
+                {
+                    InstanceGPU node{};
+                    node.world._11 = static_cast<float>(n.column);
+                    node.world._12 = static_cast<float>(n.row);
+                    node.world._13 = static_cast<float>(n.level);
+                    out.instances.push_back(node);
+                }
+                out.transparent.push_back(std::move(item));
+            }
             else
             {
                 out.transparent.push_back(makeItem(c, 1));
                 out.instances.push_back(InstanceGPU{ c.world });
             }
             out.transparent.back().bounds = c.place.box;
+            if (c.waves) out.transparent.back().bounds.Extents.y += 2.0f * c.waves->runtime.waves.Highest();
         }
 
         // highlighted: the weakest style first, so where two overlap the stronger one is written last and wins

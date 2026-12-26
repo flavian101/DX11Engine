@@ -1,6 +1,7 @@
 #pragma once
 #include "scene/terrain/TerrainStitch.h"
 #include "scene/water/TerrainWater.h"
+#include "scene/water/WaterWaves.h"
 #include <memory>
 
 namespace DXEngine
@@ -18,6 +19,7 @@ namespace DXEngine
     //
     //   TerrainSeams    the lighting across the joins between neighbouring terrains
     //   WaterBodies     the meshes of seas, lakes and rivers, built from the ground
+    //   WaterWaves      the waves with a height of lakes and seas that have a WaterWavesComponent
     //   RockSystem      the meshes of rocks, built from their settings and sculpting
     //   ScatterSystem   what the Scatters place on all of those, by their rules (on worker threads: it follows a moment later)
     //
@@ -31,8 +33,8 @@ namespace DXEngine
         void SetShapingGround(bool shaping) { m_Shaping = shaping; }
         bool ShapingGround() const { return m_Shaping; }
 
-        // True when a mesh was rebuilt.
-        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+        // 'seconds' since the last frame: the waves go on by so much. True when a mesh was rebuilt.
+        bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, float seconds = 0.0f);
 
         // Rivers whose course changed dig again. True when a terrain changed (a new revision of its data).
         // 'opened': the scene was just opened, only what waited for a missing terrain is done.
@@ -41,6 +43,7 @@ namespace DXEngine
     private:
         TerrainSeams m_Seams;
         WaterBodies  m_Water;
+        WaterWaves   m_Waves;
         std::shared_ptr<const FoliageModels> m_Shapes;      // the built-in rocks and plants, made the first time one is scattered
         bool m_Shaping = false;
     };
