@@ -1,4 +1,5 @@
 #pragma once
+#include "scene/ViewVolume.h"
 #include <DirectXCollision.h>
 #include <cstdint>
 #include <vector>
@@ -89,14 +90,14 @@ namespace DXEngine
 
         // The nodes to draw for a camera at 'eye' (terrain space). 'frustum' (terrain space), when given, leaves out the nodes it cannot see.
         // Nodes come in no particular order. Ground past every range (very far away) is drawn by the biggest nodes.
-        void Select(const DirectX::XMFLOAT3& eye, const Settings& settings, const DirectX::BoundingFrustum* frustum, std::vector<Node>& out) const;
+        void Select(const DirectX::XMFLOAT3& eye, const Settings& settings, const ViewVolume* frustum, std::vector<Node>& out) const;
 
     private:
         struct Range2 { float lo, hi; };
         Range2 HeightsOf(uint32_t level, uint32_t column0, uint32_t row0) const;
         DirectX::BoundingBox BoxOf(uint32_t level, uint32_t column0, uint32_t row0, float displacement) const;
         bool SelectNode(uint32_t level, uint32_t column0, uint32_t row0, const DirectX::XMFLOAT3& eye, const Settings& s,
-                        const DirectX::BoundingFrustum* frustum, std::vector<Node>& out) const;
+                        const ViewVolume* frustum, std::vector<Node>& out) const;
         void Emit(uint32_t level, uint32_t column0, uint32_t row0, const Settings& s, std::vector<Node>& out) const;
         uint32_t LeafSamples() const { return kPatchCells >> m_Fine; }     // samples across a leaf
         Range2 LeafHeights(const Heightfield& ground, uint32_t i, uint32_t j) const;

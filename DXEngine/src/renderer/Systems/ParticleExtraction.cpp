@@ -25,7 +25,7 @@ namespace DXEngine
         Particles::CameraView view;
         view.position = { camera.position.x, camera.position.y, camera.position.z };
         view.forward = CameraForward(camera.view);
-        const BoundingFrustum frustum = SceneExtraction::BuildFrustum(camera);
+        const ViewVolume frustum = SceneExtraction::BuildFrustum(camera);
 
         for (auto [entity, emitterComponent] : scene.Registry().view<ParticleEmitterComponent>().each())
         {

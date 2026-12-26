@@ -1,4 +1,5 @@
 #pragma once
+#include "scene/ViewVolume.h"
 #include "scene/terrain/TerrainQuadtree.h"
 #include <deque>
 #include "../Core/RenderTypes.h"
@@ -96,7 +97,8 @@ namespace DXEngine
         void ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
                                   const ExtractionCamera* camera = nullptr) const;
 
-        static DirectX::BoundingFrustum BuildFrustum(const ExtractionCamera& camera);
+        // What the camera sees, in the world: a frustum, or the box of an orthographic one.
+        static ViewVolume BuildFrustum(const ExtractionCamera& camera);
 
         // The level of detail 'mesh' is drawn at: the coarsest whose error, scaled by 'worldScale' (the largest axis scale of its matrix) and
         // seen 'distance' metres away, covers at most config.meshLodPixels; then config.lodBias and 'bias' are added, and the result is

@@ -238,7 +238,7 @@ namespace DXEngine
 
     // CDLOD: false when the node is too far for its level (the caller draws that part coarser); true when it was handled (drawn or culled).
     bool TerrainQuadtree::SelectNode(uint32_t level, uint32_t column0, uint32_t row0, const XMFLOAT3& eye, const Settings& s,
-                                     const BoundingFrustum* frustum, std::vector<Node>& out) const
+                                     const ViewVolume* frustum, std::vector<Node>& out) const
     {
         const BoundingBox box = BoxOf(level, column0, row0, s.displacement);
         if (!box.Intersects(BoundingSphere(eye, Range(s, level)))) return false;
@@ -263,7 +263,7 @@ namespace DXEngine
         return true;
     }
 
-    void TerrainQuadtree::Select(const XMFLOAT3& eye, const Settings& settings, const BoundingFrustum* frustum, std::vector<Node>& out) const
+    void TerrainQuadtree::Select(const XMFLOAT3& eye, const Settings& settings, const ViewVolume* frustum, std::vector<Node>& out) const
     {
         out.clear();
         if (Empty()) return;

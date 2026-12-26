@@ -353,7 +353,8 @@ static void TestFrustumLeavesOutWhatIsBehind()
     frustum.Transform(frustum, XMMatrixInverse(nullptr, view));
     std::vector<TerrainQuadtree::Node> all, seen;
     tree.Select(XMFLOAT3{ 0, 20, 0 }, {}, nullptr, all);
-    tree.Select(XMFLOAT3{ 0, 20, 0 }, {}, &frustum, seen);
+    const ViewVolume volume(frustum);
+    tree.Select(XMFLOAT3{ 0, 20, 0 }, {}, &volume, seen);
     CHECK(!seen.empty() && seen.size() < all.size());
     for (const auto& n : seen) CHECK(frustum.Contains(n.box) != DISJOINT);
     for (const auto& n : seen) CHECK(n.box.Center.x + n.box.Extents.x > -1.0f);      // nothing wholly behind the camera

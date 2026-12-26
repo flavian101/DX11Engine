@@ -8,6 +8,7 @@
 #include "camera/Camera.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/Scene.h"
+#include "scene/ViewVolume.h"
 #include <DirectXCollision.h>
 #include <algorithm>
 #include <cmath>
@@ -465,13 +466,9 @@ namespace DXEngine
         if (!ctx.scene.world || ctx.scene.world != m_Scene || !m_Cubes || !m_Light || !m_Probes || !ctx.camera) return;
         Scene& scene = *ctx.scene.world;
 
-        const bool anywhere = ctx.camera->IsOrthographic();                      // (a frustum is a perspective's)
-        BoundingFrustum seen;
-        if (!anywhere)
-        {
-            BoundingFrustum::CreateFromMatrix(seen, ctx.camera->GetProjectionMatrix());
-            seen.Transform(seen, XMMatrixInverse(nullptr, ctx.camera->GetViewMatrix()));
-        }
+        XMFLOAT4X4 lens;
+        XMStoreFloat4x4(&lens, ctx.camera->GetProjectionMatrix());
+        const ViewVolume seen = ViewVolume::Of(lens).Moved(XMMatrixInverse(nullptr, ctx.camera->GetViewMatrix()));
 
         struct Found { ReflectionProbeGPU gpu; int priority; float volume; uint32_t slot; };
         std::vector<Found> found;
@@ -491,12 +488,9 @@ namespace DXEngine
             // Pictures lit by pictures: brighter than they are, they would grow with every round, without end.
             if (m_Drawing) f.gpu.what.y = std::min(f.gpu.what.y, 1.0f);
             f.volume = f.gpu.axisX.w * f.gpu.axisY.w * f.gpu.axisZ.w;
-            if (!anywhere)
-            {
-                const float wider = std::max(probe->blendDistance, 0.0f);
-                const float reach = std::sqrt(f.gpu.axisX.w * f.gpu.axisX.w + f.gpu.axisY.w * f.gpu.axisY.w + f.gpu.axisZ.w * f.gpu.axisZ.w) + wider;
-                if (!seen.Intersects(BoundingSphere({ f.gpu.centre.x, f.gpu.centre.y, f.gpu.centre.z }, reach))) continue;
-            }
+            const float wider = std::max(probe->blendDistance, 0.0f);
+            const float reach = std::sqrt(f.gpu.axisX.w * f.gpu.axisX.w + f.gpu.axisY.w * f.gpu.axisY.w + f.gpu.axisZ.w * f.gpu.axisZ.w) + wider;
+            if (seen.Contains(BoundingSphere({ f.gpu.centre.x, f.gpu.centre.y, f.gpu.centre.z }, reach)) == DISJOINT) continue;
             found.push_back(f);
         }
         if (found.empty()) return;

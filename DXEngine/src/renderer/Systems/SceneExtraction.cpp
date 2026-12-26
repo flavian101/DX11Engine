@@ -244,15 +244,9 @@ namespace DXEngine
         }
     }
 
-    BoundingFrustum SceneExtraction::BuildFrustum
-
-(const ExtractionCamera& camera)
+    ViewVolume SceneExtraction::BuildFrustum(const ExtractionCamera& camera)
     {
-        BoundingFrustum frustum;
-        BoundingFrustum::CreateFromMatrix(frustum, XMLoadFloat4x4(&camera.projection));
-        // CreateFromMatrix gives a VIEW-space frustum; move it to world space.
-        frustum.Transform(frustum, XMMatrixInverse(nullptr, XMLoadFloat4x4(&camera.view)));
-        return frustum;
+        return ViewVolume::Of(camera.projection).Moved(XMMatrixInverse(nullptr, XMLoadFloat4x4(&camera.view)));
     }
 
     float SceneExtraction::PixelsPerMetre(const ExtractionCamera& camera, float distance)
@@ -299,7 +293,7 @@ namespace DXEngine
         m_TransparentScratch.clear();
         m_ScatteredSeeThrough.clear();
         entt::registry& reg = scene.Registry();
-        const BoundingFrustum frustum = BuildFrustum(camera);
+        const ViewVolume frustum = BuildFrustum(camera);
 
         for (auto [entity, transform, renderer] : reg.view<TransformComponent, MeshRendererComponent>().each())
         {
@@ -484,9 +478,8 @@ namespace DXEngine
                 const XMFLOAT3 eye = ToTerrainSpace(transform.world, eyeWorld);
                 const bool layered = DrawsLayers(terrain, **material);
                 const TerrainQuadtree::Settings settings = PatchSettings(*g, terrain, layered, m_Config);
-                BoundingFrustum local;
-                if (m_Config.frustumCulling)
-                    frustum.Transform(local, XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world)));
+                ViewVolume local;
+                if (m_Config.frustumCulling) local = frustum.Moved(XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world)));
                 g->tree.Select(eye, settings, m_Config.frustumCulling ? &local : nullptr, m_NodeScratch);
                 if (m_NodeScratch.empty()) { ++stats.objectsCulled; continue; }
                 const auto nearer = [&](const TerrainQuadtree::Node& n)

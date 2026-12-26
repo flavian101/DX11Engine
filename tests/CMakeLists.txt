@@ -95,6 +95,7 @@ dx_add_test(scene/scatter_planted_tests)         # things planted in a Scatter: 
 dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two texture arrays: the slices, the masks, the key, resizing
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
+dx_add_test(scene/view_volume_tests)            # what a perspective and an orthographic camera see, against the projection itself
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene
 dx_add_test(scene/terrain_blend_tests)          # biome blending: the mix, the rules mixed, joined biomes blending and agreeing, the brush, saved
 dx_add_test(scene/rock_tests)                   # rocks from settings: the ball, the shape, sculpting, the mesh and colours, the component, saved

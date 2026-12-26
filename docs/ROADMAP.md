@@ -1308,7 +1308,8 @@ cameras, J hierarchy and Inspector. One commit per phase.
   * Engine: `Camera` is a plain view (position, rotation, perspective or orthographic projection, matrices current after every set).
     The behaviour / contribution mixer (`CameraBehavior`, `FreeLookBehavior`, `MovementBehavior`, `CameraController`) is gone;
     Game.exe's fallback fly camera is `FlyCameraController`, which reads `PlayerInput` (C / left Ctrl is down) instead of the keyboard.
-    `Ray` handles an orthographic camera (parallel rays).
+    `Ray` handles an orthographic camera (parallel rays), and `scene/ViewVolume` is what a camera sees when things out of view are left out: a
+    frustum, or the box of an orthographic one (tests: `view_volume_tests`).
   * Tests: `editor_camera_tests` (the orbit keeps the pivot at its place on screen, the pan keeps the point under the mouse, dolly and
     wheel in and out exactly, the glide's ease and landing, axis views and ortho zoom, flying and outside moves, the click rule, the
     game's fly camera), `editor_ui_tests` (F glides, the wheel zooms straight in, Numpad 7 and 5, the right-click menu opens).

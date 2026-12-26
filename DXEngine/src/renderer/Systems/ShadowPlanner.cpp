@@ -50,7 +50,7 @@ namespace DXEngine
 
         entt::registry& reg = scene->Registry();
         const bool usableCamera = ProjectionIsPerspective(camera.projection);
-        const BoundingFrustum cameraFrustum = SceneExtraction::BuildFrustum(camera);
+        const ViewVolume cameraFrustum = SceneExtraction::BuildFrustum(camera);
 
         // ---- 1. collect the lights that want shadows
         struct Directional { uint32_t id; XMFLOAT3 direction; float intensity; float halfAngle; };
@@ -78,7 +78,7 @@ namespace DXEngine
             c.outerRadians = XMConvertToRadians(std::max(light.outerConeDegrees, 0.1f));
 
             // a light whose reach never touches the view cannot shade a visible pixel: no shadow needed
-            if (usableCamera && cameraFrustum.Contains(BoundingSphere(c.position, c.range)) == DISJOINT) continue;
+            if ((usableCamera || camera.projection._44 == 1.0f) && cameraFrustum.Contains(BoundingSphere(c.position, c.range)) == DISJOINT) continue;
 
             const float dx = c.position.x - camera.position.x, dy = c.position.y - camera.position.y, dz = c.position.z - camera.position.z;
             const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
