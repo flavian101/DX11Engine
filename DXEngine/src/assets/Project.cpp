@@ -43,9 +43,10 @@ namespace DXEngine
             std::error_code ec;
             if (!fs::is_directory(folder, ec)) return std::nullopt;
             std::vector<fs::path> found;
-            for (const auto& entry : fs::directory_iterator(folder, ec))
-                if (entry.is_regular_file(ec) && Lower(entry.path().extension().string()) == kExtension)
-                    found.push_back(entry.path());
+            // (increment(ec): the ++ of a range-for throws when the folder goes away meanwhile)
+            for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file(ec) && Lower(it->path().extension().string()) == kExtension)
+                    found.push_back(it->path());
             if (found.empty()) return std::nullopt;
             std::sort(found.begin(), found.end());
             return found.front();

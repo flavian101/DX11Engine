@@ -484,6 +484,20 @@ static void Favourites()
     CHECK(next.Shows() == View::Favourites && next.Memory().Favourites() == b.panel.Memory().Favourites());
 }
 
+// Another program takes a folder away. A picture in it may just be read for its tile: then it is asked again, as one does in the Explorer.
+static bool TakenAway(const fs::path& folder)
+{
+    std::error_code ec;
+    for (int i = 0; i < 200; ++i)
+    {
+        fs::remove_all(folder, ec);
+        if (!ec && !fs::exists(folder, ec)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    std::printf("  still there: %s\n", ec.message().c_str());
+    return false;
+}
+
 static void LeftAsItWas()
 {
     Browser b;
@@ -495,7 +509,7 @@ static void LeftAsItWas()
         const auto draw = [&] { for (int i = 0; i < 3; ++i) { ImGui::NewFrame(); p.OnImGui(b.ctx, &b.open); ImGui::Render(); ServiceTextures(); } };
         draw();
         CHECK(p.CurrentFolder() == "props/old" && p.VisibleAssetCount() == 1);
-        fs::remove_all(P(b.root + "/assets/props/old"));                     // the folder is gone: the one above it
+        CHECK(TakenAway(P(b.root + "/assets/props/old")));                   // the folder is gone: the one above it
         p.Rescan();
         draw();
         CHECK(p.CurrentFolder() == "props" && p.VisibleAssetCount() == 1 && p.VisibleFolderCount() == 0);
@@ -738,7 +752,9 @@ int main(int argc, char** argv)
     {
         const int before = g_failed;
         const auto start = std::chrono::steady_clock::now();
-        t.run();
+        // (an exception says what it is about: without this the test only ends with 0xc0000409)
+        try { t.run(); }
+        catch (const std::exception& e) { std::printf("  FAILED: threw %s\n", e.what()); ++g_failed; }
         std::printf("%s  %s  (%.1f s)\n", g_failed == before ? "PASS" : "FAIL", t.name, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     }
     std::printf(g_failed ? "%d FAILED\n" : "All tests passed\n", g_failed);

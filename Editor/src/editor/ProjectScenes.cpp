@@ -74,8 +74,9 @@ namespace DXEngine::ProjectScenes
         const fs::path base = ToPath(root);
         if (!fs::is_directory(base, ec)) return out;
 
-        for (const fs::directory_entry& e : fs::directory_iterator(base, ec))          // older projects: beside the .dxproject
-            if (e.is_regular_file(ec) && IsScene(e.path())) Add(out, e.path(), base);
+        // (increment(ec): the ++ of a range-for throws when the folder goes away meanwhile)
+        for (fs::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec))          // older projects: beside the .dxproject
+            if (it->is_regular_file(ec) && IsScene(it->path())) Add(out, it->path(), base);
 
         const fs::path assets = base / kAssetsFolder;
         if (fs::is_directory(assets, ec))

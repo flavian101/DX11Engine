@@ -97,9 +97,9 @@ namespace DXEngine
                         if (!fs::is_regular_file(m_Options.executable, ec))
                             return Fail("Game.exe was not found at '" + m_Options.executable.generic_string() + "' (build the Game target)");
                         if (!Copy(m_Options.executable, m_Options.executable.filename().generic_string())) return Fail("Game.exe could not be copied");
-                        for (const auto& entry : fs::directory_iterator(m_Options.executable.parent_path(), ec))
-                            if (entry.is_regular_file(ec) && ExtensionOf(entry.path()) == ".dll")
-                                Copy(entry.path(), entry.path().filename().generic_string());
+                        for (fs::directory_iterator it(m_Options.executable.parent_path(), ec), end; !ec && it != end; it.increment(ec))
+                            if (it->is_regular_file(ec) && ExtensionOf(it->path()) == ".dll")
+                                Copy(it->path(), it->path().filename().generic_string());
                     }
                     const fs::path engine = m_Options.engineRoot.empty() ? m_Root : fs::absolute(m_Options.engineRoot).lexically_normal();
                     const fs::path shaders = m_Options.shaders.empty() ? engine / "assets" / "shaders" : m_Options.shaders;
