@@ -128,6 +128,13 @@ namespace DXEngine
         }
         const std::vector<SeeThrough::Copy> plan = SeeThrough::PlanCopies(drawn, SeeThrough::kMostCopies);
 
+        // Water and what falls into it go by each other's depth: a river's near bend covers the far one, and a fall's foot or a river that runs on along the
+        // bed of a lake is under the lake. Anything else that stands in water is drawn after it, in one piece: its lower half must not be hidden by
+        // the water's surface. For that the water's depth is taken away, and given back before the next water or fall.
+        const auto wet = [](const DrawItem& i) { return i.material && (i.material->GetShadingModel() == ShadingModel::Water || i.material->GetShadingModel() == ShadingModel::Waterfall); };
+        std::vector<size_t> waters;                      // that are drawn
+        RHI::ITexture* withWater = nullptr;              // the depth with them in it, while it is taken away
+        bool away = false;
         for (size_t i = 0; i < items.size(); ++i)
         {
             if (behind && plan[i] != SeeThrough::Copy::No)
@@ -137,13 +144,22 @@ namespace DXEngine
                 if (plan[i] == SeeThrough::Copy::Blurred) behind->GenerateMips();
                 ctx.cmd->SetTexture(behind, SRV_SceneBehind, RHI::ShaderStage::Pixel);
             }
-            draw(items[i]);
-
-            // Water keeps its depth only for its own mesh (a river's near bend over the far one). Something that stands in it is drawn after
-            // it, in one piece: its lower half must not be hidden by the water's surface.
-            const bool water = drawn[i].reads && !items[i].material->IsGlass();
-            if (water && depth && std::any_of(drawn.begin() + i + 1, drawn.end(), [&](const SeeThrough::Drawn& d) { return d.rect.Overlaps(drawn[i].rect); }))
+            if (depth && wet(items[i]))
+            {
+                if (away && withWater) ctx.cmd->CopyTexture(withWater, ctx.targets.depth);
+                else if (away) waters.clear();
+                away = false;
+            }
+            else if (depth && !away && std::any_of(waters.begin(), waters.end(), [&](size_t w) { return drawn[w].rect.Overlaps(drawn[i].rect); }))
+            {
+                const bool needed = std::any_of(items.begin() + i + 1, items.end(), wet);
+                withWater = needed ? CopyFor(ctx, m_WaterDepthCopies, *ctx.targets.depth, true, "Scene.WaterDepth") : nullptr;
+                if (withWater) ctx.cmd->CopyTexture(ctx.targets.depth, withWater);
                 ctx.cmd->CopyTexture(depth, ctx.targets.depth);
+                away = true;
+            }
+            draw(items[i]);
+            if (items[i].material && items[i].material->GetShadingModel() == ShadingModel::Water) waters.push_back(i);
         }
         ctx.cmd->SetTexture(nullptr, SRV_SceneBehind, RHI::ShaderStage::Pixel);
         ctx.cmd->SetTexture(nullptr, SRV_SceneDepth, RHI::ShaderStage::Pixel);

@@ -171,6 +171,11 @@ namespace DXEngine
         RHI::ISampler* GetDefaultSampler();
         // Linear filtering, CLAMP addressing: for lookup tables (the BRDF table) whose edges must not wrap around. Bound at s2.
         RHI::ISampler* GetLinearClampSampler();
+        // For the patterns of water: wraps, and stays sharp along a flat view (4 x anisotropic). Bound at s3.
+        RHI::ISampler* GetWaterSampler();
+        // The squares of pattern water is drawn with (scene/water/RippleImage, WaterImages), made at the first call. Null when the device refuses.
+        enum class WaterImage { WindRipples, Detail, Fall, Count };
+        RHI::ITexture* GetWaterImage(WaterImage which);
 
         void SetWireframeMode(bool enable);   // invalidates pipelines when the value changes
         // Shader programs were replaced (ShaderCache::TakeReplaced): the pipelines of those that only this cache still has go.
@@ -199,6 +204,8 @@ namespace DXEngine
         std::shared_ptr<RHI::ISampler> m_DefaultSampler;
         std::shared_ptr<RHI::ISampler> m_LinearClampSampler;
         std::shared_ptr<RHI::ISampler> m_ShadowSampler;
+        std::shared_ptr<RHI::ISampler> m_WaterSampler;
+        std::shared_ptr<RHI::ITexture> m_WaterImages[static_cast<size_t>(WaterImage::Count)];
         bool m_Wireframe = false;   // was uninitialised before
     };
 }

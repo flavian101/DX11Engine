@@ -18,6 +18,7 @@ namespace DXEngine
                     { ShadingModel::Sky,      "Sky",      "Skybox.vs.hlsl",     "Skybox.ps.hlsl",    false },
                     { ShadingModel::Terrain,  "Terrain",  "Standard.vs.hlsl",   "Terrain.ps.hlsl",   true  },
                     { ShadingModel::Water,    "Water",    "Standard.vs.hlsl",   "Water.ps.hlsl",     true  },
+                    { ShadingModel::Waterfall, "Waterfall", "Standard.vs.hlsl", "Waterfall.ps.hlsl", true },
                 };
                 return kTable;
             }

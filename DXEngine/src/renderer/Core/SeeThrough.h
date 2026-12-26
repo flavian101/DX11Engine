@@ -13,7 +13,8 @@ namespace DXEngine
     // Glass and water (Material::ReadsWhatIsBehind) are not blended over the picture: their shader reads a COPY of it, bent and blurred
     // (behind.hlsli), and writes the finished pixel with its depth. So the picture must hold what is behind them when it is copied:
     //   * the order: far to near, and what is on the other side of a water surface before the water. Of two glasses one inside the other
-    //     the inner one comes first
+    //     the inner one comes first. A waterfall comes after any water it reaches: that writes its depth and its finished pixel, a fall is blended
+    //     over what is there
     //   * a copy costs a whole picture, so a second one is only made for a thing that something drawn since the last copy is behind
     //
     // Pure logic (no GPU, no scene): unit-tested.
@@ -26,6 +27,7 @@ namespace DXEngine
             DirectX::BoundingBox box;                // in the world
             bool  glass = false;                     // Material::IsGlass
             bool  water = false;                     // the Water shading model
+            bool  fall = false;                      // the Waterfall shading model
             // ---- Rank writes these
             uint32_t side = 0;                       // how many water surfaces the eye looks through to its middle, twice; a water surface itself one more
             float    distance = 0.0f;                // to its middle, for glass to its nearest point (what is inside something is never nearer)

@@ -4,6 +4,8 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/shader/ShaderProgram.h"
+#include "scene/water/RippleImage.h"
+#include "scene/water/WaterImages.h"
 #include <sstream>
 
 namespace DXEngine
@@ -43,6 +45,8 @@ namespace DXEngine
         m_DefaultSampler.reset();
         m_LinearClampSampler.reset();
         m_ShadowSampler.reset();
+        m_WaterSampler.reset();
+        for (auto& image : m_WaterImages) image.reset();
     }
 
     std::shared_ptr<RHI::IPipeline> ResourceCache::GetPipeline(const Material& material,
@@ -71,6 +75,7 @@ namespace DXEngine
             key.blendMode = RHI::BlendMode::Opaque;
             if (state.depthWrite == DepthWriteMode::Auto) key.depthWrite = state.depthTest != RHI::DepthTestMode::None && state.depthTest != RHI::DepthTestMode::Always;
         }
+        if (material.GetShadingModel() == ShadingModel::Waterfall && key.blendMode == RHI::BlendMode::Premultiplied) key.blendMode = RHI::BlendMode::PremultipliedFresh;
         if (afterPrepass)
         {
             key.depthTest  = RHI::DepthTestMode::LessEqual;               // the pre-pass wrote this very surface's depth
@@ -547,6 +552,51 @@ namespace DXEngine
             m_LinearClampSampler = m_Device->CreateSampler(desc);
         }
         return m_LinearClampSampler.get();
+    }
+
+    RHI::ISampler* ResourceCache::GetWaterSampler()
+    {
+        if (!m_WaterSampler)
+        {
+            RHI::SamplerDesc desc;
+            desc.minFilter = desc.magFilter = RHI::FilterMode::Anisotropic;
+            desc.maxAnisotropy = 4;
+            desc.debugName = "Water";
+            m_WaterSampler = m_Device->CreateSampler(desc);
+        }
+        return m_WaterSampler.get();
+    }
+
+    RHI::ITexture* ResourceCache::GetWaterImage(WaterImage which)
+    {
+        std::shared_ptr<RHI::ITexture>& image = m_WaterImages[static_cast<size_t>(which)];
+        if (!image)
+        {
+            RHI::TextureDesc desc;
+            std::vector<DirectX::PackedVector::XMHALF2> slopes;
+            std::vector<WaterImages::Texel> texels;
+            if (which == WaterImage::WindRipples)
+            {
+                slopes = RippleImage::Slopes();
+                desc.format = RHI::TextureFormat::RG16_FLOAT;
+                desc.width = desc.height = RippleImage::kSize;
+                desc.mipLevels = RippleImage::kLevels;
+                desc.initialData = slopes.data();
+                desc.debugName = "water: wind ripples";
+            }
+            else
+            {
+                texels = which == WaterImage::Detail ? WaterImages::Detail() : WaterImages::Fall();
+                desc.format = RHI::TextureFormat::RGBA8_UNORM;
+                desc.width = desc.height = WaterImages::kSize;
+                desc.mipLevels = WaterImages::kLevels;
+                desc.initialData = texels.data();
+                desc.debugName = which == WaterImage::Detail ? "water: detail" : "water: falling";
+            }
+            try { image = m_Device->CreateTexture(desc); }
+            catch (const std::exception& e) { Log::Error("Renderer", std::string("ResourceCache: no image for water: ") + e.what()); }
+        }
+        return image.get();
     }
 
     RHI::ISampler* ResourceCache::GetDefaultSampler()

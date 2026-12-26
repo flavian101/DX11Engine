@@ -78,16 +78,28 @@ coat whole. How see-through it is and how much it reflects are two things; with 
   (`absorbColor` is what is left after `absorbDistance` metres).
 * **Bending** is one step: the ray is refracted going in and followed for `thickness` metres (times the object's scale across the surface). 0 is a thin
   pane that bends nothing. When it would show something that stands *before* the glass, the unbent place is taken.
-* **Water** does the same with its ripples: the bed moves with them, the more the deeper it is, and red goes first, then green. Waves with a height are
+* **Water** does the same with its ripples: the bed moves with them, the more the deeper it is. Waves with a height are
   drawn the same way, front to back, from a grid instead of a flat sheet (`docs/WATER_PLAN.md`, phase 4).
-* **Order** (`SeeThrough`, pure, tested): far to near; what is on the other side of a level water surface before the water, the rest after it; of a glass in
+  * *Light.* What passes the surface no longer knows its ripples: a body colour lit ripple by ripple is what makes water look like plastic. Here the light goes
+    in through the calm surface, each metre takes its share of each colour (least of the shallow colour's), and what is scattered back on the way shows as the deep
+    colour. Light that reaches the bed is gathered by the ripples into a net that shifts, 1 on average.
+  * *Mirror.* Along the mirrored ray the depth of the picture is looked at in a few steps (`mirrored.hlsli`; Renderer panel, *Water reflections*: off by
+    default, 8 steps at Normal; kept for the project and written into `game.json` by Build Game). What it does not find is the sky's or a reflection probe's: also what is see-through itself, like a waterfall.
+  * *Far away* the ripples are smaller than a pixel. The squares they are read from know how much steepness each of their levels has lost, and that comes
+    back as roughness and as a mirror that looks a little further up.
+  * *Foam and falling water* run over what stands still, and temporal anti-aliasing would smear them into lines. They write an alpha below 0 (nothing else reads the
+    HDR picture's alpha), and `Temporal.ps.hlsl` takes more of the new picture there. A fall is blended: `BlendMode::PremultipliedFresh`.
+* **Order** (`SeeThrough`, pure, tested): far to near; a waterfall after the water it lands in (it is blended, water replaces); what is on the other side of a level water surface before the water, the rest after it; of a glass in
   a glass the inner one first. The see-through parts of a scatter are sorted with them, tile by tile.
 * **Copies.** The first glass or water copies the picture. Another copy is made only for one that something drawn since is behind on the
   screen, at most 4 in a frame; past that the nearest things get theirs. No glass or water in view: no copy.
-* **The passes after it** (particles, outline, following effects) find the depth of the solid things, not that of the glass. Water gives its
-  depth back as soon as something is drawn over it, so what stands in a lake keeps its lower half.
-* **Cost**, everything filling a 1920 x 1080 picture: one clear glass 1.1 ms, one rough one 1.7 ms, a lake 1.5 ms (1.1 before it bent anything), eight rough
+* **The passes after it** (particles, outline, following effects) find the depth of the solid things, not that of the glass. Water
+  keeps its depth for other water and for falls (a river that runs on along the bed of a lake is under it); for anything else drawn over it the depth of the
+  solid things is put back, so what stands in a lake keeps its lower half.
+* **Cost**, everything filling a 1920 x 1080 picture: one clear glass 1.1 ms, one rough one 1.7 ms, eight rough
   glasses behind each other 15 to 17 ms. `glass_tests --cost` measures it.
+  Water on a Quadro P520 at 1920 x 1080: a lake to the horizon 2.8 ms, 4.8 with *Water reflections* at Normal; along a river 2.0 (3.3); a waterfall 2.1 (3.7), close
+  before it 3.5 (5.0) (`water_bodies_render_tests --cost`).
 * **Limits.** Only what is on the screen can be seen through glass; what is off it, or hidden behind something, is not known. Glass throws no shadow
   (scattered or not) and no coloured light (one with a transmission picture throws the shadow of the whole thing). Glass behind glass in ONE mesh is not sorted.
   Metal is never glass.

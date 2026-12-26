@@ -6,7 +6,7 @@
 namespace DXEngine
 {
     // The small ripples that ride on waves with a height (WaterWavesComponent): one square of them that joins itself on every side, worked out once.
-    // The shader lays it over the water in a few sizes and lets each run (WaveRipplesAt in waterwaves.hlsli), which costs a fraction of working the
+    // The shader lays it over the water in a few sizes and lets each run (WindRipplesAt in waterdetail.hlsli), which costs a fraction of working the
     // ripples out for every pixel. They go towards +x, more or less.
     namespace RippleImage
     {

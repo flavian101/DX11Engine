@@ -248,6 +248,9 @@ namespace DXEngine
         float specularAAVariance  = 0.15f;  // how strongly; 0.1-0.3
         float specularAAThreshold = 0.2f;   // the most roughness it may add (as alpha^2)
         DiffuseModel diffuse = DiffuseModel::Lambert;
+        // Water mirrors what the picture shows of its banks: how many steps it looks for it. More find thin things; 0 = the sky and the reflection probes only
+        // (the default: it is a good part of what a lake costs). 8 is a good start.
+        int   waterMirrorSteps = 0;
     };
 
     struct RenderEnvironment

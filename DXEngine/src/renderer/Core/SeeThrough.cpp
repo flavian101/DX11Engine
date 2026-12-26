@@ -35,6 +35,29 @@ namespace DXEngine::SeeThrough
             const float x = out(dx, p->box.Extents.x), v = out(dy, p->box.Extents.y), z = out(dz, p->box.Extents.z);
             p->distance = std::sqrt(x * x + v * v + z * z);
         }
+
+        // a fall: just after the last of the waters it reaches, when it would not be after it anyway
+        std::vector<std::pair<Place*, const Place*>> moved;
+        for (Place* p : places)
+        {
+            if (!p->fall) continue;
+            const Place* last = nullptr;
+            for (const Place* w : places)
+            {
+                if (!w->water || !w->box.Intersects(p->box) || (last && !Before(*last, *w))) continue;
+                if (flat(*w) && eye.y < w->box.Center.y && p->side > w->side) continue;       // the eye is under that water, and sees the fall through it
+                last = w;
+            }
+            if (last && !Before(*last, *p)) moved.push_back({ p, last });
+        }
+        // (several after the same water: the far one first)
+        std::stable_sort(moved.begin(), moved.end(), [](const auto& a, const auto& b) { return a.first->distance > b.first->distance; });
+        for (size_t i = 0; i < moved.size(); ++i)
+        {
+            const size_t before = static_cast<size_t>(std::count_if(moved.begin(), moved.begin() + static_cast<std::ptrdiff_t>(i), [&](const auto& m) { return m.second == moved[i].second; }));
+            moved[i].first->side = moved[i].second->side;
+            moved[i].first->distance = moved[i].second->distance * 0.9999f - 1e-4f * static_cast<float>(before + 1);
+        }
     }
 
     bool Before(const Place& a, const Place& b)

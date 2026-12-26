@@ -128,6 +128,7 @@ private:
         SetWindowTextW(Application::Get().GetWindow().GetHwnd(), Widen(found->project.title).c_str());
         RenderEnvironment environment = Renderer::Get().GetEnvironment();
         environment.antiAliasing = found->project.antiAliasing;
+        environment.shading.waterMirrorSteps = found->project.waterMirrorSteps;
         Renderer::Get().SetEnvironment(environment);
 
         const std::filesystem::path scenePath = found->project.StartScenePath(found->folder);

@@ -43,7 +43,7 @@ namespace DXEngine
 
         Queue      m_Queue;
         MeshDrawer m_Drawer;
-        Copies     m_DepthCopies, m_PictureCopies;
+        Copies     m_DepthCopies, m_PictureCopies, m_WaterDepthCopies;
         std::vector<const DrawItem*> m_Order;                          // DrawOpaque's, kept for its memory
     };
 }

@@ -249,6 +249,8 @@ namespace DXEngine
         // stones along the banks and in the rapids
         float stones = 0.4f;             // 0..1
         float stoneSize = 0.7f;          // metres
+        // the water
+        float relief = 1.0f;             // how much it piles up before stones and stands in waves where it is fast; 0 = flat
         uint32_t seed = 1;
         std::shared_ptr<const RiverBed> bed;
     };

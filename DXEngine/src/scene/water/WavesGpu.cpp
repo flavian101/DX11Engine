@@ -1,6 +1,5 @@
 #include "dxpch.h"
 #include "WavesGpu.h"
-#include "RippleImage.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/mesh/IndexData.h"
 #include "resources/mesh/Mesh.h"
@@ -55,19 +54,10 @@ namespace DXEngine
             {
                 auto draw = std::make_shared<WaveSurfaceDraw>();
                 draw->bed = rt.bed;
-                if (rt.draw) { draw->patches = rt.draw->patches; draw->ripples = rt.draw->ripples; }
+                if (rt.draw) draw->patches = rt.draw->patches;
                 else
                 {
                     for (int order = 0; order < 8; ++order) draw->patches[order] = MakePatch(device, order);
-                    const std::vector<PackedVector::XMHALF2> slopes = RippleImage::Slopes();
-                    RHI::TextureDesc image;
-                    image.format = RHI::TextureFormat::RG16_FLOAT;
-                    image.width = image.height = RippleImage::kSize;
-                    image.mipLevels = RippleImage::kLevels;
-                    image.initialData = slopes.data();
-                    image.debugName = "wave ripples";
-                    try { draw->ripples = device->CreateTexture(image); }
-                    catch (...) { draw->ripples = nullptr; }          // (then the waves are smooth)
                 }
                 const WaterBed& bed = *rt.bed;
                 const int columns = std::max(bed.columns, 1), rows = std::max(bed.rows, 1);
@@ -106,7 +96,6 @@ namespace DXEngine
         const WaveGrid& grid = rt.draw->grid;
         WaveDraw draw;
         draw.bed = rt.draw->image.get();
-        draw.ripples = rt.draw->ripples.get();
         WaterWavesConstants& c = draw.constants;
         for (int i = 0; i < WaveSet::kTrains; ++i)
         {

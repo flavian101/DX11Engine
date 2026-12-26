@@ -88,7 +88,8 @@ namespace DXEngine
             { "meanderLength", &RiverComponent::meanderLength, 5.0f, 1000.0f }, { "depth", &RiverComponent::depth, 0.2f, 30.0f },
             { "bendDepth", &RiverComponent::bendDepth, 0.0f, 1.0f }, { "bankHeight", &RiverComponent::bankHeight, 0.0f, 5.0f },
             { "bankWidth", &RiverComponent::bankWidth, 0.0f, 6.0f }, { "stones", &RiverComponent::stones, 0.0f, 1.0f },
-            { "stoneSize", &RiverComponent::stoneSize, 0.1f, 6.0f } };
+            { "stoneSize", &RiverComponent::stoneSize, 0.1f, 6.0f },
+            { "relief", &RiverComponent::relief, 0.0f, 2.0f } };
 
         const NumberField<CharacterControllerComponent> kCharacterFields[] = {
             { "walkSpeed", &CharacterControllerComponent::walkSpeed, 0.0f, 100.0f }, { "runSpeed", &CharacterControllerComponent::runSpeed, 0.0f, 200.0f },

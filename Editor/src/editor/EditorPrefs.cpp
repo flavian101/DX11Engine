@@ -51,6 +51,7 @@ namespace DXEngine
             if (key == "fly_speed" && v >= 0.5f  && v <= 400.0f) prefs.flySpeed = v;
             if (key == "vsync"     && (v == 0.0f || v == 1.0f))  prefs.vsync = v == 1.0f;
             if (key == "sharpness" && v >= 0.0f && v <= 1.0f)    prefs.antiAliasing.sharpness = v;
+            if (key == "water_mirror_steps" && v >= 0.0f && v <= 32.0f) prefs.waterMirrorSteps = static_cast<int>(v);
             if (key == "brush_size"     && v >= 0.5f && v <= 500.0f) prefs.brushSize = v;
             if (key == "brush_strength" && v >= 0.0f && v <= 1.0f)   prefs.brushStrength = v;
             if (key == "brush_falloff"  && v >= 0.0f && v <= 1.0f)   prefs.brushFalloff = v;
@@ -79,7 +80,7 @@ namespace DXEngine
         text += prefs.showBounds ? "show_bounds=1\n" : "show_bounds=0\n";
         snprintf(buffer, sizeof(buffer), "outline_width=%.2f\nshow_icons=%d\ncamera_preview=%d\n", prefs.outlineWidth, prefs.showIcons, prefs.cameraPreview ? 1 : 0);
         text += buffer;
-        snprintf(buffer, sizeof(buffer), "anti_aliasing=%s\nsharpness=%.3f\n", AntiAliasingId(prefs.antiAliasing.method), prefs.antiAliasing.sharpness);
+        snprintf(buffer, sizeof(buffer), "anti_aliasing=%s\nsharpness=%.3f\nwater_mirror_steps=%d\n", AntiAliasingId(prefs.antiAliasing.method), prefs.antiAliasing.sharpness, prefs.waterMirrorSteps);
         text += buffer;
         if (!prefs.lastScene.empty()) text += "last_scene=" + prefs.lastScene + "\n";
         if (!prefs.buildFolder.empty()) text += "build_folder=" + prefs.buildFolder + "\n";

@@ -97,6 +97,7 @@ namespace
             view->SetAntiAliasing(AntiAliasing::Off);
             view->SetClearColor(0.45f, 0.6f, 0.85f);
             environment.bloom.enabled = false;
+            environment.shading.waterMirrorSteps = 8;            // (off by default; a wave must not mirror the bed)
             scene.CreateEntity("nothing");
             SceneFactory::CreateDirectionalLight(scene, "Sun", { -0.35f, -0.45f, -0.8f }, { 1.0f, 0.95f, 0.86f }, 3.0f);
             const auto device = r.GetDevice();

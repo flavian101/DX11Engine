@@ -612,6 +612,14 @@ namespace DXEngine
                 if (PropertyGrid::Combo("Diffuse model", diffuse, kDiffuse, 2)) { sh.diffuse = static_cast<DiffuseModel>(diffuse); changed = true; }
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Lambert: the same from every angle.\nBurley: rough surfaces brighten a little at grazing angles, smooth ones darken at the rim.");
+                static const char* kMirrors[] = { "Sky and probes only", "Low", "Normal", "High" };
+                static const int kSteps[] = { 0, 5, 8, 16 };
+                int mirrors = sh.waterMirrorSteps <= 0 ? 0 : sh.waterMirrorSteps < 7 ? 1 : sh.waterMirrorSteps < 13 ? 2 : 3;
+                if (PropertyGrid::Combo("Water reflections", mirrors, kMirrors, 4)) { sh.waterMirrorSteps = kSteps[mirrors]; changed = true; }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Water mirrors the banks, trees and rocks that are on the picture. Higher finds thinner things and costs more.\n"
+                                      "What is not on the picture comes from the sky, or from a Reflection probe over the water.\n\n"
+                                      "Kept for this project; File > Build Game gives it to the game.");
                 PropertyGrid::End();
             }
             if (PropertyGrid::Section("Shadows"))

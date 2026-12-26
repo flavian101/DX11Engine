@@ -514,16 +514,17 @@ static void TestGameProject()
     p.title = "Island \"Run\"";
     p.startScene = "scenes/island.dxscene";
     p.antiAliasing = { AntiAliasing::Fxaa, 0.65f };
+    p.waterMirrorSteps = 8;
     GameProject back;
     const GameProject::ParseResult r = GameProject::FromJson(p.ToJson(), back);
     CHECK(r.ok && r.warnings.empty() && back.title == p.title && back.startScene == p.startScene);
     CHECK(back.StartScenePath("C:/games/island").generic_string() == "C:/games/island/scenes/island.dxscene");
 
-    CHECK(back.antiAliasing == p.antiAliasing);
+    CHECK(back.antiAliasing == p.antiAliasing && back.waterMirrorSteps == 8);
     GameProject older;                                       // a game built before there was a choice; a name nobody knows; too sharp
-    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", older).warnings.empty() && older.antiAliasing == AntiAliasingSettings());
-    const GameProject::ParseResult odd = GameProject::FromJson("{ \"startScene\": \"a\", \"antiAliasing\": \"msaa\", \"sharpness\": 9 }", older);
-    CHECK(odd.ok && odd.warnings.size() == 1 && older.antiAliasing.method == AntiAliasing::Temporal && older.antiAliasing.sharpness == 1.0f);
+    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", older).warnings.empty() && older.antiAliasing == AntiAliasingSettings() && older.waterMirrorSteps == 0);
+    const GameProject::ParseResult odd = GameProject::FromJson("{ \"startScene\": \"a\", \"antiAliasing\": \"msaa\", \"sharpness\": 9, \"waterMirrorSteps\": 500 }", older);
+    CHECK(odd.ok && odd.warnings.size() == 1 && older.antiAliasing.method == AntiAliasing::Temporal && older.antiAliasing.sharpness == 1.0f && older.waterMirrorSteps == 32);
 
     GameProject untouched;
     CHECK(!GameProject::FromJson("{ \"format\": \"dxengine.scene\" }", untouched).ok);

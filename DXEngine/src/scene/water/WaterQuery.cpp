@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "WaterQuery.h"
+#include "scene/water/TerrainWater.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
@@ -43,16 +44,18 @@ namespace DXEngine
         const VertexData* vertices = mesh ? mesh->GetVertexData() : nullptr;
         const IndexData* indices = mesh ? mesh->GetIndexData() : nullptr;
         if (!vertices || !indices) return nullptr;
-        // (a river's stones are a second submesh)
-        size_t first = 0, count = indices->GetIndexCount();
-        if (mesh->GetSubMeshCount() > 0) { const IndexRange range = mesh->GetIndexRange(0, 0); first = range.start; count = range.count; }
+        // (a river: its water, and what of it is not seen under a fall; not its stones and curtains)
+        const std::vector<IndexRange> parts = SurfaceParts(*mesh);
+        size_t count = 0;
+        for (const IndexRange& part : parts) count += part.count;
 
         auto query = std::make_shared<WaterQuery>();
         const XMMATRIX world = XMLoadFloat4x4(&water.Get<TransformComponent>().world);
         query->m_X0 = query->m_Z0 = 3.0e38f;
         query->m_X1 = query->m_Z1 = -3.0e38f;
         query->m_Triangles.reserve(count / 3);
-        for (size_t i = first; i + 2 < first + count; i += 3)
+        for (const IndexRange& part : parts)
+        for (size_t i = part.start; i + 2 < static_cast<size_t>(part.start) + part.count; i += 3)
         {
             XMFLOAT3 p[3];
             for (size_t corner = 0; corner < 3; ++corner)

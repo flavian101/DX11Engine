@@ -26,8 +26,6 @@ cbuffer WaterWaves : register(b11)          // WaterWavesConstants
 };
 Texture2D<float2> waterBed : register(t65); // SRV_WaterBed: x: metres of still water at a point (below 0: land), y: 1 = there is water in the cell it begins
 
-Texture2D<float2> waveRippleImage : register(t66); // SRV_WaveRipples: one square of small ripples (RippleImage)
-
 struct WaveVertexOutput
 {
     float4 position : SV_POSITION;
@@ -155,26 +153,6 @@ WaveShape WaveShapeAt(WaveVertexOutput input, float distance)
     s.height = sum.height;
     s.torn = max(1.0 - s.normal.y, 0.5 * sum.squeeze.w - 0.62 * sum.passed);         // the second is cos(at + 0.9): behind the crest, where its foam is left lying
     return s;
-}
-
-// The ripples on the waves: how steep towards +x and +z. 'longest': metres from crest to crest. Three sizes of one picture (scene/water/RippleImage),
-// each running its own way at the speed of waves that long; far away its smaller levels average to nothing.
-float2 WaveRipplesAt(float2 p, float time, float longest, float speed)
-{
-    static const float4 kLayers[3] = {      // xy: its way (cos, sin), z: its size, w: how much
-        float4(1.000, 0.000, 1.000, 0.60), float4(0.914, 0.407, 0.390, 0.50), float4(0.891, -0.454, 2.330, 0.50) };
-    float2 slope = float2(0.0, 0.0);
-    [unroll]
-    for (uint i = 0; i < 3; ++i)
-    {
-        const float2 way = float2(waveWind.x * kLayers[i].x - waveWind.y * kLayers[i].y, waveWind.x * kLayers[i].y + waveWind.y * kLayers[i].x);
-        const float2 aside = float2(-way.y, way.x);
-        const float size = longest * 4.0 * kLayers[i].z;                       // (RippleImage::kLongest)
-        const float2 at = float2(dot(p, way) - time * speed * 0.42 * sqrt(size), dot(p, aside)) / size + kLayers[i].yx * 3.7;
-        const float2 s = waveRippleImage.Sample(standardSampler, at);
-        slope += (way * s.x + aside * s.y) * kLayers[i].w;
-    }
-    return slope;
 }
 
 #endif

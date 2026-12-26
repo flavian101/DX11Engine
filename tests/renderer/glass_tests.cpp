@@ -543,7 +543,7 @@ int main(int argc, char** argv)
         CHECK(end > 0 && lowest >= end - 6);
     }
 
-    // ---- the same without perspective: still water shows its bed where it is, all over the picture
+    // ---- the same without perspective: still water shows its bed where it is, all over the picture (darker by the way through it: 200 and 20 are 144 and 11)
     {
         Stage s(renderer);
         s.camera->SetOrthographic(true, 20.0f);
@@ -558,7 +558,7 @@ int main(int argc, char** argv)
         s.Add(Mesh::CreatePlane(device, 60.0f, 60.0f), water);
         const Picture still = s.Draw();
         int off = 0;
-        for (int y = 0; y < kSize; ++y) for (int x = 0; x < kSize; ++x) off += (dry(x, y, 2) > 105) != (still(x, y, 2) > 105);
+        for (int y = 0; y < kSize; ++y) for (int x = 0; x < kSize; ++x) off += (dry(x, y, 2) > 105) != (still(x, y, 2) > 75);
         std::printf("without perspective: %d pixels off\n", off);
         CHECK(off < 2500);
     }

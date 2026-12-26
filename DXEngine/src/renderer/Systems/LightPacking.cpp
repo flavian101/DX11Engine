@@ -58,6 +58,7 @@ namespace DXEngine
         out.specularAAThreshold = Clamp(shading.specularAAThreshold, 0.0f, 1.0f, 0.0f);
         out.diffuseModel        = static_cast<uint32_t>(shading.diffuse) <= static_cast<uint32_t>(DiffuseModel::Burley)
                                 ? static_cast<uint32_t>(shading.diffuse) : 0u;
+        out.waterMirrorSteps    = static_cast<float>(std::min(std::max(shading.waterMirrorSteps, 0), 32));
 
         localLights.clear();                                          // keeps the capacity
         if (!scene) return 0;

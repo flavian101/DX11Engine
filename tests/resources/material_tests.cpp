@@ -560,8 +560,9 @@ static void TestShadingModelTable()
     CHECK(!ShadingModels::Parse("Transparent", out) && !ShadingModels::Parse("Skybox", out) && !ShadingModels::Parse("", out) && !ShadingModels::Parse("lit", out));
     CHECK(&ShadingModels::Info(static_cast<ShadingModel>(77)) == &ShadingModels::Info(ShadingModel::Lit));   // out of range: stays in bounds
 
-    // only Lit, Terrain (a Lit that blends ground layers) and Water are lit by the scene's lights (and so get the lighting + shadow features)
-    for (const auto& r : rows) CHECK(r.litByScene == (r.model == ShadingModel::Lit || r.model == ShadingModel::Terrain || r.model == ShadingModel::Water));
+    // only Lit, Terrain (a Lit that blends ground layers), Water and Waterfall are lit by the scene's lights (and so get the lighting + shadow features)
+    for (const auto& r : rows) CHECK(r.litByScene == (r.model == ShadingModel::Lit || r.model == ShadingModel::Terrain || r.model == ShadingModel::Water
+                                                      || r.model == ShadingModel::Waterfall));
 }
 
 #ifdef SHADER_DIR

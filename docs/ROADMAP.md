@@ -74,7 +74,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
 | b12 | the bones of the picture before (motion vectors of skinned meshes only) | `MeshDrawer` |
 | b13 / t64 | rings on water: where the window of them lies in the world (`WaterRipplesConstants`) / how steep they are (`Texture2D<float2>`, RG16F). Only for a draw of water that has a `WaterRipplesComponent` (`DrawItem::ripples`), whose shader is a variant of its own | `MeshDrawer` (`RippleGpu`) |
-| b11 / t65, t66 | a lake or a sea with waves that have a height: the trains and the grid (`WaterWavesConstants`) / its depth and where it is (`Texture2D<float2>`, RG16F, both stages), a square of small ripples (RG16F). Only for a draw of water with a `WaterWavesComponent` (`DrawItem::waves`), whose shaders are variants of their own; b11 is the GPU terrain's in its own draws | `MeshDrawer` (`WavesGpu`) |
+| b11 / t65 | a lake or a sea with waves that have a height: the trains and the grid (`WaterWavesConstants`) / its depth and where it is (`Texture2D<float2>`, RG16F, both stages). Only for a draw of water with a `WaterWavesComponent` (`DrawItem::waves`), whose shaders are variants of their own; b11 is the GPU terrain's in its own draws | `MeshDrawer` (`WavesGpu`) |
 | t0..t31, t96.. | material textures: one row per slot in `MaterialSlots.cpp` (slots from 32 on are at t96 and up: `MaterialSlots::Register`); declarations are generated and prepended to every shader | `MeshDrawer` |
 | t32 | `StructuredBuffer<LightGPU>`: point + spot lights | `LightSystem` |
 | t33 / t34 | cluster ranges `{offset, count}` / cluster light indices | `LightSystem` |
@@ -91,7 +91,9 @@ submitted completely, so they share everything that is not a target (device, cac
 | t59 | automatic exposure: one texel, x = the stops it adds, y = the light it measured (`exposure.hlsli`; unbound = 0) | `ExposurePass`, `TemporalPass`, `BloomPass`, `TonemapPass` |
 | t60 | glass and water: a copy of the HDR picture as it was before them, with smaller levels when something rough reads it (`behind.hlsli`) | `ForwardPass` |
 | t61 / t62 / t63 | Reflection probes: `StructuredBuffer<ReflectionProbe>` in the order they count / their pictures (`TextureCubeArray`, RGBA16F, mip m = roughness m / 6; layer 0 is where the bounces are kept) / the light from all around (a row of 9 SH9 texels a layer). Unbound when the view has none | `ReflectionProbeSystem` (bound by `MeshDrawer`) |
+| t66 / t67 / t68 | water's squares of pattern, worked out once (`RippleImage`, `WaterImages`): ripples the wind drives (RG16F) / running ripples, foam lace and light on the bed (RGBA8) / falling water (RGBA8). The first two for every Water material, the last for a Waterfall | `MeshDrawer` (`ResourceCache::GetWaterImage`) |
 | s0 / s1 | default sampler / shadow comparison sampler | `MeshDrawer` |
+| s3 | the water's squares: wraps, 4 x anisotropic | `MeshDrawer` |
 
 Engine-wide resources live at t32..t95; t0..t31 and t96 and up belong to material textures. `ClusterConstants` and `LightGPU` are
 declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side `static_assert`s sizes and offsets.
@@ -902,15 +904,23 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     downstream, pinches and pools, is deeper on the outside of bends, breaks into rapids where it steepens and falls over a cliff into a
     pool; stones lie along its banks and in the rapids. Its bed and banks are dug into the terrain without losing what was there: moving,
     changing or deleting the river puts the land back (sculpting done since is kept). The course is edited in the viewport
-    (Water mode, `modes/WaterMode.h`): drag points, click to add or insert, Del removes, [ ] the width at a point. Water flows faster where it is steep
-    (vertex data read by `Water.ps.hlsl`).
+    (Water mode, `modes/WaterMode.h`): drag points, click to add or insert, Del removes, [ ] the width at a point.
+    Its surface (`RiverSurface`) is worked out once when it is made: the water parts before a stone, piles up against it, runs faster past its sides and
+    is slack behind it; fast water stands in waves; foam is made where it breaks, drifts down in threads and comes apart. Heights go into the mesh
+    (*Relief*, 0 = flat), speeds and foam into its vertices. It is steady, so nothing of it is simulated while the game runs.
+  * *Falls* (`FallSheets`, `Waterfall.ps.hlsl`). Where a river leaves the rock on a drop of a metre or more, its path through the air is followed down to the
+    foot, and curtains are laid along it: a nearly closed one, a torn one before it, and mist round the foot. *White water* says how much there is of it (0: a clear sheet). Its pattern is laid out in *seconds*
+    since the edge, so clumps fall as fast as water does and draw out on their way. The river's own surface there is kept (a submesh
+    without a material) for whatever asks where the water is. A steep chute the water never leaves stays part of the river.
   * *Lakes* fill only the hollow their entity stands in; *Sea* all ground below its level, with *Open sea* out to the horizon.
-  Look: the `Water` shading model (`Water.ps.hlsl`), over a copy of the picture (`docs/LIGHTING.md`, Glass and water): the bed bent by the waves, the sky mirrored by Fresnel, a sun glint, fog, and, from a copy
-  of the depth buffer (t43), clear shallows, a deep colour, a soft shore and patches of foam. The waves are slopes only, the surface stays flat (but see *Waves with a height*):
-  * *Seas and lakes*: seven trains of waves off one wind, narrow crests and wide troughs, bent by noise and ruffled by gusts. Light shines through the crests
+  Look: the `Water` shading model (`Water.ps.hlsl`), over a copy of the picture (`docs/LIGHTING.md`, Glass and water): light goes into the water and loses its colours on the way through, and comes back
+  from the bed as a shifting net; the sky, the probes and, if *Water reflections* is on (Renderer panel), what the picture shows of the banks are mirrored (`mirrored.hlsli`); foam is a lace of bubbles. The waves
+  are slopes only, the surface stays flat (but see *Waves with a height*):
+  * *Seas and lakes*: ripples off one wind (squares of pattern in a few sizes), ruffled by gusts, and long waves on a sea. What is too small to see far away comes
+    back as roughness, so a lake is neither a mirror nor noise at its far end. Light shines through the crests
     of a large sea, the highest ones break (*Whitecaps*, from Ripples 0.7 on), and lines of foam run up its beach (*Shore foam*).
-  * *Rivers*: creases drawn out along the current and carried by it. Where it runs fast, waves stand in it, as long as fits its speed, and their tops break;
-    threads of foam run along the banks and round the stones. Tests: `water_waves_render_tests` (`--look`, `--cost`).
+  * *Rivers*: ripples and foam carried by the current of each place, round its stones, smooth and ruffled in turn.
+    Tests: `water_shapes_tests` (the numbers), `water_bodies_render_tests` (`--look`, `--film`, `--cost`), `water_waves_render_tests`.
   Pines, bushes and grass are not put under water.
   Tests: `terrain_water_tests`, `editor_ui_tests`, `terrain_paint_render_tests`.
   * *Rings* (`docs/WATER_PLAN.md`, phase 1): a body of water with a `WaterRipplesComponent` answers in Play. Characters, Rigid bodies and what has a
@@ -920,8 +930,8 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   * *Waves with a height* (`docs/WATER_PLAN.md`, phase 4): a lake or a sea with a `WaterWavesComponent` goes up and down, calm in the shallows. Eight summed
     trains (`WaveSet`), the same on the processor (`WaterWaves::LiftAt`) and in the shader, on a grid that is fine near the eye (`WaveGrid`).
     Tests: `water_waves_tests`, `water_waves_render_tests`.
-  * *Limits.* It mirrors the sky only, not the terrain or objects. No underwater effect, no buoyancy, swimming or
-    simulated flow. A waterfall is the same ribbon gone steep: no spray or mist. A river does not notice a lake, sea or other river it runs
+  * *Limits.* It mirrors only what is solid and on the picture, else the sky and the probes. No underwater effect, no buoyancy, swimming or
+    simulated flow. A fall throws no drops of its own (a particle emitter can) and no shadow, and nothing gets wet beside it. A river does not notice a lake, sea or other river it runs
     into (no tributaries). Water only lies on terrains that are not rotated or scaled. Lakes and seas have few settings of their own yet.
   **Holes** (done; **checked on a real device, not yet tried by hand in the editor**). Landscape mode's *Hole* tool (Sculpt tab, key 7), cuts
   grid cells out of the ground, the way into a cave; Shift-drag (or *Fill back*) restores them. A hole is one bit per cell kept with the

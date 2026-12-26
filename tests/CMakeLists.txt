@@ -97,6 +97,7 @@ dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/view_volume_tests)            # what a perspective and an orthographic camera see, against the projection itself
+dx_add_test(scene/water_shapes_tests)          # rivers, falls and the pattern squares as numbers: water that parts round stones, falls that leave the rock; --cost
 dx_add_test(scene/water_waves_tests)            # waves with a height as numbers: as high and long as asked, calm in the shallows, the height over a place, a grid without gaps; --cost
 dx_add_test(scene/ripple_field_tests)           # rings on water as numbers: spreading, fading, walls and beaches, a wake, the window that follows; --cost
 dx_add_test(scene/terrain_biome_tests)          # biome presets: layers and rules in one step, hand paint kept unless asked, saved with the scene
@@ -205,6 +206,7 @@ dx_add_test(renderer/glass_tests GPU)                   # glass and water: what 
 dx_add_test(renderer/water_ripples_render_tests GPU)    # rings in the picture where they are in the world; the same picture bit for bit without them; --look, --cost
 dx_add_test(renderer/view_culling_render_tests GPU)     # with and without culling the same picture, perspective and orthographic
 dx_add_test(renderer/light_grid_render_tests GPU)       # lamps near and far light the same with the grid of cells as when every pixel asks every lamp
+dx_add_test(renderer/water_bodies_render_tests GPU)     # rivers, falls and lakes in a landscape: --look, --film, --cost
 dx_add_test(renderer/water_waves_render_tests GPU)      # waves on seas, lakes and rivers: they move, run downstream, calm far away and with no strength; --look, --cost
 dx_add_test(renderer/material_graph_render_tests GPU)   # node graphs of materials: nothing changed is no pixel changed; glow over time, values without shaders, a dissolve and its shadow
 add_test(NAME material_graph_render_tests_glass COMMAND material_graph_render_tests --holes-and-glass)      # its other two parts: each makes many shaders

@@ -40,6 +40,7 @@ namespace DXEngine::MaterialEditor
             case ShadingModel::Sky:      return "Sky";
             case ShadingModel::Terrain:  return "Terrain (layers)";
             case ShadingModel::Water:    return "Water";
+            case ShadingModel::Waterfall: return "Waterfall";
             default:                     return "?";
             }
         }

@@ -358,7 +358,8 @@ static void TestWaterIsSavedAndBuiltAgain()
             ++rivers;
             again = e;
             CHECK(r->width == 6.0f && r->stones == 0.7f && r->points.size() == 2 && r->bed && !r->bed->terrains.empty());
-            CHECK(renderer.materials.size() == 2 && renderer.materials[1]);                  // water and stones
+            CHECK(renderer.materials.size() == 3 && renderer.materials[1]);                  // water, stones and falls
+            CHECK(renderer.materials[2] && renderer.materials[2]->GetShadingModel() == ShadingModel::Waterfall);
             CHECK(renderer.materials[0]->GetProperties().metallic > 0.0f);                   // it runs
         }
     }

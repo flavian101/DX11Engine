@@ -76,6 +76,12 @@ namespace DXEngine
                     PropertyGrid::Checkbox("Dig the bed", river.carve, "Cuts the channel into the terrain. It is put back where the river moves or goes.");
                     PropertyGrid::End();
                 }
+                if (PropertyGrid::Section("Surface") && PropertyGrid::Begin("surface"))
+                {
+                    PropertyGrid::Float("Relief", river.relief, 0.01f, 0.0f, 2.0f, "%.2f",
+                                        "How much the water piles up before stones and stands in waves where it runs fast. 0 = flat.");
+                    PropertyGrid::End();
+                }
                 if (PropertyGrid::Section("Stones") && PropertyGrid::Begin("stones"))
                 {
                     PropertyGrid::Slider("Amount", river.stones, 0.0f, 1.0f);

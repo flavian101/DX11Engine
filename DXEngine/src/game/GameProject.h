@@ -16,7 +16,8 @@ namespace DXEngine
     //       "title": "My Game",                       the window's title
     //       "startScene": "scenes/level1.dxscene",    relative to the folder game.json is in (or absolute)
     //       "antiAliasing": "temporal",               "off", "fxaa" or "temporal" (as without it)
-    //       "sharpness": 0.3                          0 .. 1, with "temporal"
+    //       "sharpness": 0.3,                         0 .. 1, with "temporal"
+    //       "waterMirrorSteps": 0                     how carefully water mirrors its banks: 0 = not (as without it), 8 is normal, 32 the most
     //     }
     //
     // Unknown keys are ignored, so an older Game.exe reads a newer file as far as it can.
@@ -29,6 +30,7 @@ namespace DXEngine
         std::string title = "DXEngine Game";
         std::string startScene;
         AntiAliasingSettings antiAliasing;
+        int waterMirrorSteps = 0;
 
         std::string ToJson() const;
 

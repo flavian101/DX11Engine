@@ -40,6 +40,7 @@ namespace DXEngine
             std::filesystem::path textureCache;     // the cooked textures (TextureCache); empty = <projectRoot>/.cache/textures
             std::string title = "DXEngine Game";
             AntiAliasingSettings antiAliasing;      // what the game is drawn with (game.json)
+            int waterMirrorSteps = 0;
         };
 
         struct Result

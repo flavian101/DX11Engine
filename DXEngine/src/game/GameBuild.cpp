@@ -121,6 +121,7 @@ namespace DXEngine
                     project.title = m_Options.title.empty() ? std::string("DXEngine Game") : m_Options.title;
                     project.startScene = sceneName;
                     project.antiAliasing = m_Options.antiAliasing;
+                    project.waterMirrorSteps = m_Options.waterMirrorSteps;
                     if (!Write(GameProject::kFileName, project.ToJson())) return false;
                     return true;
                 }

@@ -268,6 +268,13 @@ static void TestShadingSettingsReachTheGpu()
     env.shading.diffuse = static_cast<DiffuseModel>(42);
     PackLights(nullptr, env, { 0, 0, 0 }, data, local);
     CHECK(data.diffuseModel == 0u);                                              // an unknown model is Lambert
+    CHECK(data.waterMirrorSteps == 0.0f);                                        // off by default
+    env.shading.waterMirrorSteps = 8;
+    PackLights(nullptr, env, { 0, 0, 0 }, data, local);
+    CHECK(data.waterMirrorSteps == 8.0f);
+    env.shading.waterMirrorSteps = -3;
+    PackLights(nullptr, env, { 0, 0, 0 }, data, local);
+    CHECK(data.waterMirrorSteps == 0.0f);                                        // 0 = off in the shader
 }
 
 int main()

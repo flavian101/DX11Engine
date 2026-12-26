@@ -257,6 +257,8 @@ namespace DXEngine {
 		static std::shared_ptr<Material> CreateTerrainMaterial(const std::string& name = "Terrain");
 		// Water (the Water shading model): blended, seen from both sides, clear in the shallows and dark blue-green where deep.
 		static std::shared_ptr<Material> CreateWaterMaterial(const std::string& name = "Water");
+		// Falling water (Waterfall.ps.hlsl): its diffuse colour is white water, its specular colour clear water
+		static std::shared_ptr<Material> CreateWaterfallMaterial(const std::string& name = "Waterfall");
 		// Transparent = the Lit shading model + a blended RenderState (there is no separate "transparent" shader).
 		static std::shared_ptr<Material> CreateTransparentMaterial(const std::string& name = "Transparent");
 		// Clear, smooth glass that bends what is behind it (thickness 0.5: a thing of about a metre, filled).

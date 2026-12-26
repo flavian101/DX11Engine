@@ -1,21 +1,25 @@
-// Water.ps.hlsl: a sea, a lake or a river. Moving waves in world space (scaling the plane does not stretch them), the sky
-// mirrored more the flatter the view (Fresnel), the sun glinting off the ripples, and, from the depth of what lies behind, clear
-// shallows that turn into the deep colour, a soft shore and patches of foam. What is under it is read from the picture so far, bent by the
-// ripples, and red is the first colour the water takes from it (behind.hlsli); the finished pixel replaces the one that was there.
+// Water.ps.hlsl: a sea, a lake or a river. A surface that mirrors what is over it (the sky, and what the picture shows of the banks: mirrored.hlsli), and
+// water under it that light goes into: on its way through, it loses its colours one by one and some of it is scattered back out. That light has
+// passed the surface and does not know its ripples: lit like a skin, with every ripple shaded, water looks like plastic. What is under it is read
+// from the picture so far, bent by the ripples (behind.hlsli); the finished pixel replaces the one that was there.
 //
 // The material's values, under their water meaning (written from a WaterComponent by scene/TerrainWater.cpp):
-//   diffuseColor   the colour of deep water          specularColor  the colour of the shallows
+//   diffuseColor   the colour of deep water          specularColor  the colour of the shallows: what it lets through longest
 //   alpha          how much deep water hides         roughness      how sharp the reflection is
 //   normalScale    how strong the ripples are        textureScale   x: metres between wave crests, y: their speed
 //   detailScale    x: metres of water that look deep, y: foam at the shore (0..1)
-//   textureOffset  x: how white rapids and falls are, and the crests of a strong sea
+//   textureOffset  x: how white rapids are, and the crests of a strong sea
 //   metallic       above 0, running water (a river): the surface travels downstream (the mesh's tangent) at 4 m/s times this,
-//                  u across and v along in metres. Where it runs fast waves stand in it, and where it is steep it breaks into white water (a fall).
-//                  A river mesh's vertex colour: r how fast it runs here (a quarter of the factor), g foam (rapids, under a fall).
+//                  u across and v along in metres. A river mesh's vertex colour (RiverSurface): r how fast it runs along the river (a quarter of the
+//                  factor), g the share of it that is foam, b 0 middle..1 bank, a how fast it runs across (0.5 = not at all, an eighth of the factor).
+//
+// Its alpha is no opacity: below 0 it tells the temporal anti-aliasing how much of the pixel is foam, which runs with the water and must not be averaged.
 
 #include "common.hlsli"
 #include "surface.hlsli"
 #include "behind.hlsli"
+#include "mirrored.hlsli"
+#include "waterdetail.hlsli"
 
 #if WATER_WAVES
 // A lake or a sea whose surface goes up and down (WaterWavesComponent; WaterWaves.vs.hlsl)
@@ -36,91 +40,32 @@ cbuffer WaterRipples : register(b13)          // WaterRipplesConstants
 Texture2D<float2> waterRipples : register(t64);    // SRV_WaterRipples: how steeply they rise towards +x and +z
 #endif
 
-// A number in 0..1 for a corner of the noise grid (whole numbers, so it stays exact far from the origin).
-float CornerValue(int2 c)
+// The long waves of an open sea without a height of its own. xy: how steeply the surface rises towards +x and +z, z: how high it is here (0..2.4).
+// Three trains with narrow crests and wide troughs; where one is high the next is low, so they do not cross like a net.
+float3 LongWaves(float2 p, float time, float wavelength, float speed, float distance)
 {
-    uint h = asuint(c.x) * 0x8da6b343u + asuint(c.y) * 0xd8163841u;
-    h = (h ^ (h >> 13)) * 0x5bd1e995u;
-    return (h ^ (h >> 15)) * (1.0 / 4294967295.0);
-}
-
-// Smooth value noise 0..1 (the streaks of falling water).
-float Streaks(float2 q)
-{
-    const int2 i = int2(floor(q));
-    float2 t = frac(q);
-    t = t * t * (3.0 - 2.0 * t);
-    return lerp(lerp(CornerValue(i), CornerValue(i + int2(1, 0)), t.x), lerp(CornerValue(i + int2(0, 1)), CornerValue(i + int2(1, 1)), t.x), t.y);
-}
-
-// Smooth value noise at q: x its value 0..1, yz its slope, from the formula (no extra samples).
-float3 NoiseAt(float2 q)
-{
-    const int2 i = int2(floor(q));
-    const float2 t = frac(q);
-    const float2 u = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    const float2 du = 30.0 * t * t * (t * (t - 2.0) + 1.0);
-    const float a = CornerValue(i), b = CornerValue(i + int2(1, 0)), c = CornerValue(i + int2(0, 1)), d = CornerValue(i + int2(1, 1));
-    const float k = a - b - c + d;
-    return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (float2(b - a, c - a) + k * u.yx));
-}
-
-// Waves the wind drives over a sea or a lake. xy: how steeply the surface rises towards +x and +z, z: how high it is here (0..2.6, 0.9 in
-// the middle, over 1.9 on the highest fiftieth). Seven trains, each shorter than the last and further off the wind, with narrow crests
-// and wide troughs. Noise bends their lines, so nothing repeats, and lets gusts ruffle one patch and leave the next one smooth.
-float3 WindWaves(float2 p, float time, float wavelength, float speed, float distance)
-{
-    static const float4 kTrains[7] = {     // the way it goes, share of the wavelength, how steep
-        float4(0.921, 0.391, 1.000, 0.145), float4(1.000, -0.017, 0.710, 0.138),
-        float4(0.559, 0.829, 0.490, 0.131), float4(0.875, -0.485, 0.345, 0.131),
-        float4(0.788, 0.616, 0.240, 0.123), float4(0.156, 0.988, 0.168, 0.116),
-        float4(0.966, -0.259, 0.118, 0.109)
-    };
-    const float gust = 0.45 + 1.1 * Streaks(p / 38.0 - time * speed * float2(0.055, 0.023));
-    const float3 bends = NoiseAt(p / (wavelength * 2.3));
-    p += bends.yz * (wavelength * 0.3);
-    // the long trains take turns: where one is high the next is low, so they do not cross like a net
+    static const float4 kTrains[3] = {     // the way it goes, share of the wavelength, how steep
+        float4(0.921, 0.391, 1.000, 0.145), float4(1.000, -0.017, 0.710, 0.138), float4(0.559, 0.829, 0.490, 0.131) };
+    const float2 bends = float2(Patches(p / (wavelength * 2.3)), Patches(p / (wavelength * 2.9) + 7.1));
+    p += (bends - 0.5) * (wavelength * 0.9);
     const float share[3] = { 1.15, 0.25 + 1.4 * bends.x, 1.65 - 1.4 * bends.x };
     float3 sum = float3(0.0, 0.0, 0.0);
-    [loop]
-    for (uint i = 0; i < 7; ++i)
+    [unroll]
+    for (uint i = 0; i < 3; ++i)
     {
         const float4 train = kTrains[i];
-        const float len = wavelength * train.z;
-        // waves far smaller than their distance only shimmer: they fade out (and so do all shorter ones)
-        const float shown = saturate(1.5 - distance / (len * 60.0));
-        if (shown <= 0.0)
-            break;
-        if (i == 3)
-            p += NoiseAt(p / (wavelength * 0.6)).yz * (wavelength * 0.075);     // the short ones have short crests
-        const float k = TWO_PI / len;
+        const float len = wavelength * train.z, k = TWO_PI / len;
+        const float shown = saturate(1.5 - distance / (len * 60.0));            // waves far smaller than their distance only shimmer
         float up, along;
         sincos(dot(p, train.xy) * k - time * speed * sqrt(9.81 * k) + i * 2.4, up, along);         // long waves travel faster than short ones
         const float crest = 0.5 + 0.5 * up;
-        const float rise = crest * crest * along;
-        const float much = train.w * 1.15 * shown * (i < 3 ? share[i] : gust);
-        sum += float3(train.xy * (rise * much), crest * crest * crest * train.z * (much / 0.145));
-        p -= train.xy * (rise * len * 0.05);                                    // the short ones gather on the crests of the long ones
+        const float much = train.w * 1.15 * shown * share[i];
+        sum += float3(train.xy * (crest * crest * along * much), crest * crest * crest * train.z * (much / 0.145));
     }
     return sum;
 }
 
-// The face of running water: creases drawn out along the current (x). xy: its slope along and across.
-float2 RunningWater(float2 at, float size, float distance)
-{
-    static const float2 kSizes[3] = { float2(1.0, 0.12), float2(0.46, 0.13), float2(0.21, 0.12) };
-    float2 slope = float2(0.0, 0.0);
-    [unroll]
-    for (int i = 0; i < 3; ++i)
-    {
-        const float cell = size * 0.5 * kSizes[i].x;
-        const float2 stretch = float2(0.38, 1.0) / cell;
-        const float3 n = NoiseAt(at * stretch + i * 17.3);
-        const float side = n.x * 2.0 - 1.0;                                     // folded at its middle: a crease there
-        slope -= n.yz * float2(0.38, 1.0) * (side / sqrt(side * side + 0.03) * kSizes[i].y * saturate(1.5 - distance / (cell * 120.0)));
-    }
-    return slope;
-}
+float Luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float4 main(WaterInput input) : SV_Target
 {
@@ -128,6 +73,15 @@ float4 main(WaterInput input) : SV_Target
     const float3 V = input.viewDir / max(distance, 0.0001);
     const float2 p = input.worldPos.xz;
     const float3 eye = TowardsEye(V);
+#if WATER_WAVES
+    const float2 place = input.rest.xy;           // ripples and foam ride on the waves
+#else
+    const float2 place = p;
+#endif
+    const float2 placeX = ddx(place), placeY = ddy(place);
+#if HAS_TEXCOORDS_ATTRIBUTE
+    const float2 riverAt = input.texCoord.yx, riverX = ddx(riverAt), riverY = ddy(riverAt);        // along, across
+#endif
 #if WATER_WAVES
     [branch]
     if ((input.rest.z < 2.0 || waveBed.w < 0.5) && !IsWaterAt(input.rest.xy))
@@ -138,148 +92,136 @@ float4 main(WaterInput input) : SV_Target
     const bool under = eye.y < 0.0 && dot(facing, eye) < 0.0;
     const float down = max(abs(dot(facing, eye)), 0.05);      // how straight the eye looks into it
 #else
-    const bool under = eye.y < 0.0;                           // seen from under the water
-    const float down = abs(eye.y);
+    bool under = eye.y < 0.0;                                 // seen from under the water
+    float down = max(abs(eye.y), 0.001);
+#endif
+    float3 base = float3(0.0, 1.0, 0.0);
+#if HAS_NORMAL_ATTRIBUTE && !WATER_WAVES
+    if (metallic > 0.0)
+    {
+        // a river goes downhill: rapids may stand higher than the eye, and it still looks at them from above
+        base = normalize(input.normal);
+        base *= base.y < 0.0 ? -1.0 : 1.0;
+        under = eye.y < 0.0 && dot(base, eye) < 0.0;
+        down = max(abs(dot(base, eye)), 0.05);
+    }
 #endif
 
     // ---------------- how much water the eye looks through ----------------
     const float surfaceZ = mul(float4(input.worldPos.xyz, 1.0), View).z;
     const float2 size = BehindSize();
-    const float metres = abs(Projection[3][3]) > 0.5 ? 1.0 : distance / max(surfaceZ, 0.01);         // along the view, for each metre along the camera's axis
+    const bool level = abs(Projection[3][3]) > 0.5;                                    // no perspective
+    const float metres = level ? 1.0 : distance / max(surfaceZ, 0.01);                 // along the view, for each metre along the camera's axis
     const float straight = max(SolidDepthAt(input.position.xy / max(size, 1.0), size) - surfaceZ, 0.0) * metres;
-    const float below = straight * down;            // metres of water straight down, more or less: what makes a shore
+    float below = straight * down;                // metres of water straight down, more or less: what makes a shore
     const float deepAt = max(detailScale.x, 0.05);
 
     // ---------------- its surface ----------------
     float2 slope;
-    float3 base = float3(0.0, 1.0, 0.0);
-    float white = 0.0;                            // white water: rapids and falls
-    float falls = 0.0;
-    float frayed = 0.0;                           // the edge of a fall breaks into strands
-    float threads = -1.0;                         // foam a river carries, 0..1
+    float runs = 0.0;                             // how much the foam moves
+    float lost = 0.0;                             // steepness (squared) that is too small to be seen from here
+    float foam = 0.0, thick = 0.0;                // foam that covers this point, and the share of the water round it that is foam
+    float lace = 0.5;
     float crest = 0.0;                            // light shines through the tops of large waves
-    const float large = metallic > 0.0 ? 0.0 : saturate(normalScale * textureScale.x / 7.0 - 0.3);        // a sea and not a pond
+    const float soft = 0.10 + 0.004 * distance;
 #if HAS_TEXCOORDS_ATTRIBUTE && HAS_TANGENT_ATTRIBUTE && HAS_NORMAL_ATTRIBUTE
+    [branch]
     if (metallic > 0.0)
     {
-        // a river: the ripples are carried downstream, then turned from the river's directions into the world's
-        float run = 1.0, foamHere = 0.0;
+        // a river: its ripples and its foam are carried by the water, then turned from the river's directions into the world's
+        float2 v = float2(1.0, 0.0);
 #if HAS_VERTEX_COLOR_ATTRIBUTE
-        run = input.color.r * 4.0;
-        foamHere = input.color.g;
+        v = float2(input.color.r * 4.0, (input.color.a - 0.5) * 8.0);
+        thick = saturate(input.color.g * textureOffset.x);
 #endif
-        const float speed = metallic * 4.0 * max(run, 0.2);
-        const float2 along = normalize(input.tangent.xz + float2(1e-5, 0.0));
-        const float2 across = float2(-along.y, along.x);
-        const float2 at = float2(input.texCoord.y, input.texCoord.x);
-
-        // Fast water stands in waves: each keeps its place while the water runs through it, as long as fits its speed (2 pi v^2 / g)
-        float2 stands = float2(0.0, 0.0);
-        const float fast = saturate((run - 1.02) * 4.5);
-        if (fast > 0.0)
-        {
-            const float runs = metallic * 4.0 * 1.6;
-            const float wave = clamp(runs * runs * 0.64, 0.7, 6.0);
-            const float3 wander = NoiseAt(float2(at.x / (wave * 1.6), at.y / (wave * 0.8) + Time * 0.12));
-            float up, rise;
-            sincos(at.x * (TWO_PI / wave) + wander.x * 5.0, up, rise);
-            const float top = 0.5 + 0.5 * up;
-            float much = fast * saturate(1.5 - distance / (wave * 60.0));
-#if HAS_VERTEX_COLOR_ATTRIBUTE
-            much *= 1.0 - input.color.b * input.color.b;                  // most in the middle
-#endif
-            stands = much * float2(0.8 * top * top * rise, 0.16 * wander.z * top);
-            foamHere = saturate(foamHere + much * top * top * top * 0.45);
-        }
-
-        // two copies moved half a period apart and cross-faded: every place runs at its own speed and nothing smears
-        const float period = 2.4;
-        const float2 phase = frac(Time / period + float2(0.0, 0.5));
-        const float first = 1.0 - abs(phase.x * 2.0 - 1.0);
-        const bool foams = foamHere > 0.02 || below < 0.25;               // (the noise of foam costs as much as the waves)
-        float2 carried = float2(0.0, 0.0);
-        float churn = 0.0;
-        [unroll]
-        for (int k = 0; k < 2; ++k)
-        {
-            const float weight = k == 0 ? first : 1.0 - first;
-            const float2 there = float2(at.x - speed * (phase[k] - 0.5) * period, at.y) + k * float2(7.3, 3.1);
-            carried += weight * RunningWater(there + Time * textureScale.y * float2(0.0, 0.3), max(textureScale.x, 0.1), distance);
-            [branch]
-            if (foams)
-                churn += weight * (0.55 * Streaks(there * float2(0.5, 2.0)) + 0.45 * Streaks(there * float2(2.1, 5.3) + Time * 0.6));
-        }
-        // the two halves of a cross-fade cancel each other a little
-        carried = carried * (1.0 + 0.4 * (1.0 - abs(first * 2.0 - 1.0))) + stands;
-        threads = churn;
-        carried *= normalScale * (1.0 + 1.2 * foamHere);                  // rough where it is white
-        slope = along * carried.x + across * carried.y;
-        base = normalize(input.normal);
-        base *= base.y < 0.0 ? -1.0 : 1.0;
-
-        // threads of foam, more of the surface the rougher it is here
-        white = saturate((foamHere * 1.2 - (1.0 - churn)) * 2.6) * saturate(foamHere * 4.0);
-        // and long streaks where it falls
-        falls = smoothstep(0.08, 0.35, 1.0 - base.y);
-        float streak = 0.0;
-        [branch]
-        if (falls > 0.0)
-            streak = 0.6 * Streaks(float2(input.texCoord.x * 1.7, (input.texCoord.y - Time * speed * 3.0) * 0.35))
-                   + 0.4 * Streaks(float2(input.texCoord.x * 4.3, (input.texCoord.y - Time * speed * 4.0) * 1.1));
-        white = saturate(lerp(white, 0.25 + 1.1 * streak, falls) * textureOffset.x);
-#if HAS_VERTEX_COLOR_ATTRIBUTE
-        frayed = falls * saturate((input.color.b - 0.45 - 0.5 * streak) * 3.0);
-#endif
+        v *= metallic * 4.0;
+        // foam gathers along the banks and round what stands in the stream
+        thick = max(thick, detailScale.y * 0.95 * (1.0 - smoothstep(0.02, 0.22, below)) * saturate(0.35 + length(v)));
+        const float3 along = normalize(input.tangent.xyz);
+        const float3 across = normalize(float3(-along.z, 0.0, along.x));
+        float2 carried;
+        RunningWater(riverAt, riverX, riverY, v, thick, max(textureScale.x, 0.15), distance, carried, foam, lace, lost);
+        // smooth, welling patches between ruffled ones travel with it; fast water is rough, and rougher where it is white
+        const float ruffled = lerp(0.55, 1.30, smoothstep(0.25, 0.75, Patches((riverAt - float2(metallic * 3.2 * Time, 0.0)) / float2(5.5, 3.2))));
+        const float much = 0.11 * normalScale * ruffled * lerp(0.95, 1.5, saturate(length(v) * 0.4)) * (1.0 + 0.8 * thick);
+        carried *= much;
+        lost *= much * much;
+        slope = along.xz * carried.x + across.xz * carried.y;
+        runs = saturate(length(v));
+        below += (lace - 0.5) * 0.06 * saturate(below * 20.0) * saturate(normalScale * 2.0);      // its edge is not a line
     }
     else
 #endif
     {
+        const float large = saturate(normalScale * textureScale.x / 7.0 - 0.3);        // a sea and not a pond
+        // gusts ruffle one patch and leave the next one smooth
 #if WATER_WAVES
-        // the ripples on the waves: where these end those begin, and they go the same way
-        slope = WaveRipplesAt(input.rest.xy, Time, clamp(textureScale.x, 0.1, waveRipples), textureScale.y) * (0.13 * normalScale);
+        const float2 wind = waveWind;
+        const float longest = clamp(textureScale.x, 0.1, waveRipples);
+        const bool wide = true;
 #else
-        const float3 waves = WindWaves(p, Time, max(textureScale.x, 0.1), textureScale.y, distance);
-        slope = waves.xy * normalScale;
+        const float2 wind = float2(0.921, 0.391);
+        const float longest = clamp(textureScale.x * 0.5, 0.1, 2.5);
+        const bool wide = large > 0.0;
 #endif
+        const float2 gusts = place - wind * (Time * textureScale.y * 1.7);
+        const float gust = lerp(0.20, 1.30, smoothstep(0.22, 0.78, 0.65 * Patches(gusts / 37.0) + 0.35 * Patches(gusts / 11.0)));
+        const float much = 0.13 * normalScale * gust;
+        slope = WindRipplesAt(place, placeX, placeY, wind, Time, longest, textureScale.y, wide, lost) * much;
+        lost *= much * much;
+        // the share of the water that is foam: breaking crests, and the shore
+        float broken = 0.0;
 #if WATER_WAVES
-        // a crest that is pressed together breaks, and leaves its foam behind it
         crest = smoothstep(0.1, 0.9, raised.height / waveHighest);
-        [branch]
-        if (raised.torn > 0.2 && textureOffset.x > 0.0)
-        {
-            const float2 q = input.rest.xy;
-            float lace = 0.6 * Streaks(q * float2(0.9, 1.1) - Time * 0.15) + 0.4;
-            [branch]
-            if (raised.torn + lace * 0.7 > 0.66)                 // (else there is none, whatever the rest says)
-                lace += 0.4 * Streaks(q * float2(4.1, 3.7) + Time * 0.3) - 0.4;
-            else
-                lace = 0.0;
-            white = smoothstep(0.58, 0.95, raised.torn + lace * 0.7 - 0.08) * smoothstep(0.35, 0.6, lace) * saturate(textureOffset.x) * 0.85;
-        }
+        broken = smoothstep(0.35, 1.05, raised.torn) * saturate(textureOffset.x) * 0.9;       // a crest pressed together breaks, and leaves its foam behind it
 #else
-        crest = saturate((waves.z - 0.9) * 0.8) * large;
-        // the highest crests of a strong sea break
-        const float strong = saturate((normalScale - 0.7) * 1.4) * textureOffset.x;
-        if (strong > 0.0 && waves.z > 1.5)       // (torn puts 0.7 to it at most, and hardly ever that)
+        [branch]
+        if (large > 0.0)
         {
-            const float torn = 0.45 * Streaks(p * float2(2.3, 3.1) - Time * 0.4) + 0.55 * Streaks(p * float2(9.1, 12.3) + Time * 0.7);
-            white = smoothstep(2.05, 2.7, waves.z + torn * 1.4 - 0.7) * smoothstep(0.38, 0.62, torn) * strong * 0.8;
+            const float3 waves = LongWaves(p, Time, max(textureScale.x, 0.1), textureScale.y, distance);
+            slope += waves.xy * normalScale;
+            crest = saturate((waves.z - 0.9) * 0.8) * large;
+            broken = smoothstep(1.45, 2.5, waves.z) * saturate((normalScale - 0.7) * 1.4) * textureOffset.x * 0.8;
         }
 #endif
+        thick = broken;
+        [branch]
+        if (below < (large > 0.0 ? 1.4 : 0.45) && detailScale.y > 0.0)
+        {
+            float edge = 0.75 * (1.0 - smoothstep(0.02, 0.40, below)) * (0.4 + 0.6 * Patches(p * 0.45 + Time * 0.07));
+            if (large > 0.0)
+            {
+                // waves that run up the beach, one after the other: a white front, and lace behind it that thins out
+                const float run = frac(below / 0.6 + Time * textureScale.y * 0.16 + 0.3 * sin(p.x * 0.23 + 1.7 * sin(p.y * 0.17)) + 0.25 * Patches(p * 0.9));
+                runs = 0.4 * large;
+                edge = max(edge, large * 1.3 * smoothstep(0.0, 0.07, run) * pow(1.0 - run, 2.0) * (1.0 - smoothstep(0.35, 1.4, below)));
+            }
+            thick = max(thick, saturate(edge * detailScale.y * 1.6));
+        }
+        [branch]
+        if (thick > 0.0)
+        {
+            lace = LaceAt(place, placeX, placeY, 3.7);
+            foam = lerp(FoamOf(lace, thick, soft), thick, saturate(distance / 90.0));
+        }
     }
 #if WATER_RIPPLES
-    // (as WindWaves': what is far smaller than its distance only shimmers. Where water falls no ring holds)
-    slope += waterRipples.SampleLevel(linearClampSampler, (p - ripplesCorner) * ripplesPerMetre, 0) * (saturate(1.5 - distance / 60.0) * (1.0 - falls));
+    // (as LongWaves': what is far smaller than its distance only shimmers)
+    slope += waterRipples.SampleLevel(linearClampSampler, (p - ripplesCorner) * ripplesPerMetre, 0) * saturate(1.5 - distance / 60.0);
 #endif
 #if WATER_WAVES
+    const float3 up = facing;
     float3 N = normalize(raised.normal / max(raised.normal.y, 0.25) + float3(-slope.x, 0.0, -slope.y));
 #else
+    const float3 up = base;
     float3 N = normalize(base + float3(-slope.x, 0.0, -slope.y));
 #endif
     if (under)
         N = -N;
+    const float3 calm = under ? -up : up;         // light goes in and comes out through the whole surface, not through one ripple
+    const float noise = ShadowNoise(input.position);
+    const float4 arriving = DirectionalLightsArriving(calm, calm, false, noise, input.worldPos.xyz);   // first: see there
     const float NdotV = max(dot(N, V), 0.001);
-    const float4 arriving = DirectionalLightsArriving(N, N, false, ShadowNoise(input.position), input.worldPos.xyz);   // first: see there
 
     // The ripples bend the view: what is under them is seen where the ray goes, less where it would go through still water. (All of the bend
     // would lift the whole bed, away from the shore it meets.) Past a few metres it is as good as hidden, and the picture runs out.
@@ -287,8 +229,7 @@ float4 main(WaterInput input) : SV_Target
     float through = straight;
     if (size.x >= 1.0)
     {
-        const float3 still = under ? -base : base;
-        const float3 bend = refract(-eye, N, 1.0 / 1.33) - refract(-eye, still, 1.0 / 1.33);
+        const float3 bend = refract(-eye, N, 1.0 / 1.33) - refract(-eye, calm, 1.0 / 1.33);
         const float2 bent = BentTo(input.worldPos.xyz - eye * straight + bend * min(straight, 3.0), uv);
         const float there = (SolidDepthAt(bent, size) - surfaceZ) * metres;
         if (there > 0.0)                          // (else something that stands out of the water, before it)
@@ -298,79 +239,114 @@ float4 main(WaterInput input) : SV_Target
         }
     }
 
-    const float3 body = lerp(specularColor.rgb, diffuseColor.rgb, (1.0 - exp(-3.0 * through * down / deepAt)) * (1.0 - 0.3 * crest));
-    const float hidden = max(alpha * (1.0 - exp(-3.0 * through / deepAt)), 0.12);
-    // each colour by itself: red is gone first (their mean is what hides)
-    const float3 hides = max(alpha * (1.0 - exp(float3(-4.8, -2.4, -1.8) * through / deepAt)), 0.12);
-    const float3 tint = (1.0 - hides) / max(1.0 - hidden, 0.001);
+    // ---------------- the water ----------------
+    const float3 F0 = float3(0.02, 0.02, 0.02);
+    // the eye's ray goes down steeper in the water than over it: 1.5 times the depth at most, however flat the view
+    const float muV = sqrt(1.0 - (1.0 - down * down) / 1.77);
+    const float path = under ? through : through * down / muV;
+    // what a metre takes of each colour: least of the one the shallows have
+    const float3 hue = max(specularColor.rgb / max(max(specularColor.r, specularColor.g), max(specularColor.b, 0.001)), 0.05);
+    const float3 takes = (3.0 / deepAt) * (0.6 - 0.9 * log(hue));
+    const float most = saturate(alpha / 0.9);     // (what it says hides nearly all is as good as all)
+    const float3 left = 1.0 - most * (1.0 - exp(-takes * path));
+    float3 paint = lerp(diffuseColor.rgb, specularColor.rgb, 0.30 * max(exp(-3.0 * path / deepAt), crest));
+    paint = lerp(paint, float3(0.22, 0.38, 0.36), 0.45 * thick * thick);               // air under the foam
+
+    // ---------------- the mirror ----------------
+    // Far water is neither a mirror nor noise: the ripples too small to see make it rough. And at a flat angle one sees the sides of them that
+    // face the eye: they mirror the sky further up, which is darker than its rim.
+    const float smooth = roughness * roughness;
+    const float rough = clamp(sqrt(sqrt(smooth * smooth + lost)), MIN_ROUGHNESS, 0.5);
+    const float share = ReflectedShare(F0, EnvBrdf(NdotV, rough)).x;
+    const float spread = sqrt(0.5 * lost), lift = min(spread * spread / max(down, 0.02), 1.25 * spread);
+    const float3 flat = float3(V.x, 0.0, V.z);
+    float3 R = reflect(-V, normalize(N + flat * lift));
+    // a ripple that would mirror the bed mirrors the sky instead (waves stand at a slope of their own, and none of them mirrors what is under them)
+#if WATER_WAVES
+    const float3 lid = float3(0.0, under ? -1.0 : 1.0, 0.0);
+#else
+    const float3 lid = calm;
+#endif
+    R = normalize(R + lid * max(0.02 - dot(R, lid), 0.0));
+    const EnvironmentLight sky = EvaluateEnvironmentLight(input.worldPos.xyz, calm, R, rough);
+    float3 mirrored = sky.specular, met = 0.0;
+    float found = 0.0;                            // how much of the mirror is the picture's: that part has its fog already
+    [branch]
+    if (waterMirrorSteps > 0.5 && share > 0.07 && size.x >= 1.0 && !under && !level)
+    {
+        // the unseen ripples draw a reflection out towards the eye: each picture looks along another of them, the temporal anti-aliasing averages
+        const float still = metallic > 0.0 ? 0.0 : 1.0;                                // (running water has moved on before there is an average)
+        // (the camera shifts by even eighths of a pixel from picture to picture: with them each pixel goes through all of the range, and the grain is gone)
+        const float turn = frac(PixelNoise(input.position.xy) + Projection._31 * size.x * 0.5);
+        const float grain = (abs(Projection._31) + abs(Projection._32) > 0.0 ? 1.3 : 0.4) * saturate(1.0 - 2.5 * thick) * (0.25 + 0.75 * still);
+        float3 way = reflect(-V, normalize(N + flat * (lift + spread * (turn * 2.0 - 1.0) * grain)));
+        way = normalize(way + lid * max(0.02 - dot(way, lid), 0.0));
+        const float4 hit = SceneMirrored(input.worldPos.xyz, way, size, still > 0.0 ? frac(turn * 3.0 + 0.5) : 0.5, (int)waterMirrorSteps);
+        found = hit.a * saturate(share * 25.0 - 1.75) * saturate(reflectionIntensity);
+        met = min(hit.rgb, 40.0);
+        mirrored *= 1.0 - found;
+    }
 
     // ---------------- light ----------------
-    const float3 F0 = float3(0.02, 0.02, 0.02);
-    const float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
-    // (no SpecularAntiAliasing here: WindWaves already fades the ripples with distance, and roughening them again washed the water out)
-    const float rough = clamp(roughness, MIN_ROUGHNESS, 1.0);
-    float3 R = reflect(-V, N);
-    R.y = abs(R.y);                               // a ripple that would mirror the lake bed mirrors the sky instead
-    const EnvironmentLight sky = EvaluateEnvironmentLight(input.worldPos.xyz, N, R, rough);
-
-    LitSurface water = MakeLitSurface(N, V, body, rough, F0), mirror = water;
-    mirror.albedo = float3(0.0, 0.0, 0.0);
-    float3 glint = float3(0.0, 0.0, 0.0);
-    float3 lit = body * sky.diffuse;
+    LitSurface mirror = MakeLitSurface(N, V, float3(0.0, 0.0, 0.0), rough, F0);
+    float3 glint = float3(0.0, 0.0, 0.0), onFoam = sky.diffuse, glow = float3(0.0, 0.0, 0.0), sun = float3(0.0, 0.0, 0.0);
+    float3 inside = sky.diffuse * most * (1.0 - exp(-takes * path * (1.0 + 1.2 * muV)));
     [loop]
     for (uint i = 0; i < directionalLightCount; ++i)
     {
-        const float3 shine = CalculateDirectionalLight(directionalLights[i], mirror, arriving[i]);
-        glint += shine;
-        lit += max(CalculateDirectionalLight(directionalLights[i], water, arriving[i]) - shine, 0.0);
+        const float3 L = normalize(-directionalLights[i].direction);
+        const float3 light = directionalLights[i].color * directionalLights[i].intensity * (arriving[i] / PI);
+        const float steep = sqrt(1.0 - (1.0 - L.y * L.y) / 1.77);
+        const float3 enters = light * saturate(dot(calm, L)) * (1.0 - FresnelSchlick(saturate(dot(calm, L)), F0));
+        inside += enters * most * (1.0 - exp(-takes * path * (1.0 + muV / steep)));
+        glow += enters * (0.6 * crest * pow(saturate(dot(-V, L)), 4.0));               // against the sun
+        onFoam += light * saturate(0.25 + 0.75 * dot(normalize(calm + (N - calm) * 1.6), L));
+        glint += CalculateDirectionalLight(directionalLights[i], mirror, arriving[i]);
+        if (i == 0)
+            sun = enters;
     }
-    lit += ShadeLocalLights(input.position, input.worldPos.xyz, water);
+    LitSurface water = mirror;
+    water.albedo = paint * (1.0 - left);
+    float3 color = mirrored * share + glint + (paint * inside + specularColor.rgb * glow) * (1.0 - share) + ShadeLocalLights(input.position, input.worldPos.xyz, water);
+    float3 clear = left * (1.0 - share);          // how much of what is behind it shows
+    float3 open = clear;                          // (without the light on it, which can be more than 1)
 
-    // what the surface mirrors is added in full; the water body covers the bed by as much as the eye does not see through
-    float3 color = sky.specular * fresnel + glint + lit * ((1.0 - fresnel) * hidden);
-    float cover = fresnel + (1.0 - fresnel) * hidden;
-    cover = max(cover, saturate(dot(glint, float3(0.2126, 0.7152, 0.0722))));
-
-    // the edge fades into the shore, with patches of foam that come and go along it
-    const float shore = max(saturate(below / 0.12), falls);
-    color *= shore;
-    cover *= shore;
-    // (what a river carries runs along its banks and round its stones)
-    float foam = 0.0;
-    const float widest = threads >= 0.0 ? 0.25 : large > 0.0 ? 1.4 : 0.45;           // metres of water that can have foam on it
+    // ---------------- the bed: light has come down to it through the water as well, gathered into a net by the waves ----------------
     [branch]
-    if (below < widest && detailScale.y > 0.0)
+    if (!under && max(clear.r, max(clear.g, clear.b)) > 0.05 && straight < 1000.0)
     {
-        float patches = threads;
-        [branch]
-        if (threads < 0.0)
-            patches = 0.65 * Streaks(p * 1.3 + float2(Time * 0.21, -Time * 0.17)) + 0.35 * Streaks(p * 4.1 - Time * 0.33);
-        foam = (1.0 - smoothstep(0.05, threads >= 0.0 ? 0.25 : 0.45, below)) * smoothstep(0.52, 0.8, patches);
-        if (large > 0.0)
-        {
-            // waves that run up the beach, one after the other: a white front, and lace behind it that thins out
-            const float run = frac(below / 0.6 + Time * textureScale.y * 0.16 + 0.3 * sin(p.x * 0.23 + 1.7 * sin(p.y * 0.17)) + 0.12 * patches);
-            const float front = smoothstep(0.0, 0.07, run) * pow(1.0 - run, 3.0);
-            foam = max(foam, large * 1.6 * front * (1.0 - smoothstep(0.35, 1.4, below)) * smoothstep(0.25, 0.7, patches + 0.45 * front));
-        }
-        foam = saturate(foam * detailScale.y * 1.3) * saturate(below / 0.03);
+        const float deep = through * down;
+        float3 L = float3(0.0, 1.0, 0.0);
+        if (directionalLightCount > 0)
+            L = normalize(-directionalLights[0].direction);
+        const float3 goes = -refract(-L, float3(0.0, 1.0, 0.0), 1.0 / 1.33);
+        const float bright = Luminance(sun), sunny = bright / max(bright + Luminance(sky.diffuse), 0.0001);
+        const float2 came = (input.worldPos.xyz - eye * through).xz + goes.xz / max(goes.y, 0.1) * deep;     // where that light came in
+        const float blurred = saturate(deep / 6.0) * 4.0 + max(log2(distance * 0.12), 0.0);
+        const float net = NetOfLight(came, min(blurred, 7.9));
+        float3 onBed = lerp(1.0, exp(-takes * deep * (sunny / goes.y + 1.2 * (1.0 - sunny))), 0.6 * most);
+        onBed *= 1.0 + (net - 1.0) * 0.8 * sunny * saturate(deep / 0.35) * saturate(normalScale * 1.5);
+        onBed *= lerp(1.0, 0.72, saturate(deep / 0.05));                               // wet ground is darker
+        clear *= onBed;
     }
-    float3 foamLight = sky.diffuse;
-    [loop]
-    for (uint j = 0; j < directionalLightCount; ++j)
-        foamLight += directionalLights[j].color * directionalLights[j].intensity * (saturate(-normalize(directionalLights[j].direction).y) / PI);
-    color = color * (1.0 - foam) + foamLight * (0.7 * foam);
-    cover = cover * (1.0 - foam) + foam;
 
-    // white water in rapids and falls
-    color = color * (1.0 - white) + foamLight * (0.75 * white);
-    cover = cover * (1.0 - white) + white;
+    // ---------------- the edge, and foam ----------------
+    const float shore = saturate(below / 0.10);
+    color *= shore;
+    clear = lerp(1.0, clear, shore);
+    open = lerp(1.0, open, shore);
+    foam *= saturate(below / 0.03);
+    // foam is a heap of bubbles: thin at its threads' ends, with light and shade of its own
+    const float cover = foam * lerp(0.75, 0.94, thick);
+    color = lerp(color, onFoam * (0.80 * lerp(0.62, 1.08, smoothstep(0.0, 0.8, (lace - 1.0 + thick) / max(thick, 0.05)))), cover);
+    clear *= 1.0 - cover;
+    open *= 1.0 - cover;
+    found *= share * shore * (1.0 - cover);
 
-    cover = saturate(cover * (1.0 - frayed));
-    color *= 1.0 - frayed;
-    clip(cover - 0.002);                          // nothing of it here: nor its depth
+    const float hides = 1.0 - min(open.r, min(open.g, open.b));
+    clip(hides - 0.002);                          // nothing of it here: nor its depth
     if (size.x < 1.0)
-        return float4(ApplyFog(color / max(cover, 0.0001), -input.viewDir), 1.0);
-    const float3 clear = min((1.0 - cover) * tint, 1.0);
-    return float4(ApplyFog(color, -input.viewDir) + clear * (BehindAt(uv, size, 0.0) - FogBefore(-input.viewDir)), 1.0);
+        return float4(ApplyFog(color / max(hides, 0.0001), -input.viewDir), 1.0);
+    const float3 fog = FogBefore(-input.viewDir);
+    return float4(ApplyFog(color, -input.viewDir) + clear * (BehindAt(uv, size, 0.0) - fog) + found * (met - fog), cover * runs > 0.2 ? -saturate(1.25 * cover - 0.25) * runs : 1.0);
 }

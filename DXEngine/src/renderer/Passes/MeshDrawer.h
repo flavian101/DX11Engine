@@ -29,6 +29,7 @@ namespace DXEngine
     //   b11 TerrainPatchBuffer, t45 terrain heights (vertex stage), t46 terrain holes: a GPU terrain draw only (DrawItem::terrainPatch)
     //   b13 WaterRipples, t64 waterRipples: water with rings on it only (DrawItem::ripples)
     //   b11 WaterWaves, t65 waterBed: water with waves only (DrawItem::waves), both stages
+    //   t66 windRipples, t67 waterDetail, s3 waterSampler: a Water material (BindMaterial); t68 fallImage, s3: a Waterfall
     //   t37 Instances (vertex stage): the world matrix of every object drawn. Every draw is an INSTANCED draw
     //       (instanceCount >= 1): the vertex shader reads Instances[InstanceBase + SV_InstanceID].
     //

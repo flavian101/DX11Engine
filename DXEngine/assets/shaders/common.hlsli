@@ -297,7 +297,7 @@ cbuffer SceneLightData : register(b3)
     float iblIntensity;
     float reflectionIntensity;
     float skyIntensity;
-    float globalPadding;
+    float waterMirrorSteps;        // how many steps water looks for its reflection of the picture (mirrored.hlsli); 0 = it mirrors the sky and the probes only
 
     // Shading quality (ShadingSettings)
     float specularAAVariance;      // 0 = no specular anti-aliasing

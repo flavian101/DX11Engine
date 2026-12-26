@@ -456,6 +456,7 @@ namespace DXEngine
                 through.place.box.Transform(through.place.box, XMLoadFloat4x4(&world));
                 through.place.glass = material->IsGlass();
                 through.place.water = material->GetShadingModel() == ShadingModel::Water;
+                through.place.fall = material->GetShadingModel() == ShadingModel::Waterfall;
                 if (through.place.water)
                     if (const WaterRipplesComponent* rings = reg.try_get<WaterRipplesComponent>(entity)) through.ripples = rings->runtime.draw.get();
                 if (through.place.water)

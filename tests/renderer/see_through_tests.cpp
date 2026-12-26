@@ -18,6 +18,7 @@ struct Named { char name; Place place; };
 static Named Thing(char name, XMFLOAT3 at, XMFLOAT3 half = { 0.5f, 0.5f, 0.5f }) { Named n{ name, {} }; n.place.box = { at, half }; return n; }
 static Named Glass(char name, XMFLOAT3 at, XMFLOAT3 half = { 0.5f, 0.5f, 0.5f }) { Named n = Thing(name, at, half); n.place.glass = true; return n; }
 static Named Water(char name, XMFLOAT3 at, XMFLOAT3 half = { 300, 0, 300 }) { Named n = Thing(name, at, half); n.place.water = true; return n; }
+static Named Fall(char name, XMFLOAT3 at, XMFLOAT3 half = { 0.5f, 0.5f, 0.5f }) { Named n = Thing(name, at, half); n.place.fall = true; return n; }
 
 // the names in the order they are drawn, whatever order they came in
 static std::string Order(std::vector<Named> things, XMFLOAT3 eye)
@@ -69,6 +70,17 @@ int main()
     CHECK(Order({ Water('v', { 0, 0, 0 }), Water('w', { 1, 0, 0 }), Thing('u', { 0, -1, -3 }), Water('h', { 0, 1, 0 }), Thing('t', { 0, 0.5f, -3 }) }, { 0, 3, 0 }).back() == 'h');
     // a river runs downhill: only its distance counts
     CHECK(Order({ Water('r', { 0, 0, -20 }, { 5, 4, 30 }), Thing('n', { 0, -3, -5 }), Thing('f', { 0, 3, -30 }) }, { 0, 5, 0 }) == "frn");
+    // a waterfall is blended over the water it stands in: after its river, whose box it has, and after the lake it lands in, from above and from below ...
+    const std::vector<Named> cliff = { Water('r', { 0, 5, -20 }, { 5, 6, 30 }), Fall('f', { 0, 5, -20 }, { 5, 6, 30 }), Water('l', { 0, -1, 0 }, { 60, 0, 60 }), Thing('t', { 0, 6, -3 }) };
+    CHECK(Order(cliff, { 0, 9, 10 }) == "lrft" || Order(cliff, { 0, 9, 10 }) == "rlft");
+    CHECK(Order(cliff, { 0, 3, 40 }).find('f') > Order(cliff, { 0, 3, 40 }).find('r') && Order(cliff, { 0, 3, 40 }).find('f') > Order(cliff, { 0, 3, 40 }).find('l'));
+    // ... and a window nearer than all of it after the fall
+    CHECK(Order({ Water('r', { 0, 5, -20 }, { 5, 6, 30 }), Fall('f', { 0, 5, -20 }, { 5, 6, 30 }), Glass('w', { 0, 5, 14 }) }, { 0, 5, 16 }) == "rfw");
+    // the eye under the lake sees river and fall through its surface: both before it
+    CHECK(Order({ Water('r', { 0, 6, -20 }, { 5, 6, 30 }), Fall('f', { 0, 6, -20 }, { 5, 6, 30 }), Water('l', { 0, 1, 0 }, { 60, 0, 60 }) }, { 0, -2, 10 }) == "rfl");
+    // two rivers side by side, a fall in each: the far one's first, whichever was made first
+    CHECK(Order({ Water('a', { 0, 5, -40 }, { 9, 6, 30 }), Fall('f', { 0, 5, -40 }, { 9, 6, 30 }), Water('b', { 4, 5, -20 }, { 9, 6, 30 }), Fall('g', { 4, 5, -20 }, { 9, 6, 30 }) }, { 0, 5, 20 }) == "abfg");
+    CHECK(Order({ Fall('f', { 0, 0, -5 }), Thing('a', { 0, 0, -9 }), Water('w', { 90, 0, 0 }, { 5, 0, 5 }) }, { 0, 0, 0 }) == "waf");      // water it does not reach says nothing
 
     // where a box is on the screen
     XMFLOAT4X4 m;

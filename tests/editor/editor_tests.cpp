@@ -864,6 +864,11 @@ static void TestEditorPrefs()
     EditorPrefs smooth; smooth.antiAliasing = { AntiAliasing::Off, 0.75f };
     CHECK(ParseEditorPrefs(FormatEditorPrefs(smooth)).antiAliasing == smooth.antiAliasing);
 
+    // what water mirrors: off by default, in range only, round trip
+    CHECK(p.waterMirrorSteps == 0 && ParseEditorPrefs("water_mirror_steps=99\n").waterMirrorSteps == 0);
+    EditorPrefs mirrors; mirrors.waterMirrorSteps = 8;
+    CHECK(ParseEditorPrefs(FormatEditorPrefs(mirrors)).waterMirrorSteps == 8);
+
     // the scene to start with: the one text setting. Round trip (a path may hold spaces and '='), trimmed, none by default and not written
     EditorPrefs withScene; withScene.lastScene = "assets/scenes/my level=2.dxscene";
     CHECK(ParseEditorPrefs(FormatEditorPrefs(withScene)).lastScene == withScene.lastScene);

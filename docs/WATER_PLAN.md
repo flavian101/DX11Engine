@@ -1,6 +1,7 @@
 # Water simulation: the plan
 
-Status: **phase 1, Ripples, and phase 4, Waves with a height, are built** (see *as built* under each); the others are not. What the water can do today is in `ROADMAP.md` (Water) and `LIGHTING.md` (Glass and water).
+Status: **phase 1, Ripples, and phase 4, Waves with a height, are built** (see *as built* under each); the others are not. Outside the phases the look of all water, the
+surface of rivers and the waterfalls were made anew (`ROADMAP.md`, Water). What the water can do today is in `ROADMAP.md` (Water) and `LIGHTING.md` (Glass and water).
 
 ## What it is for
 
@@ -12,7 +13,7 @@ and a sea has real waves that a boat rides on. A scene that asks for none of it 
 | Today | What it means for this plan |
 |---|---|
 | The surface is flat. Its waves are a formula in `Water.ps.hlsl` that only tilts the light | Rings can be added to that tilt cheaply. Waves with a height need more: see phase 4 |
-| A lake or a sea is made of large flat rectangles, a river of 11 points across | There are no points to lift, so waves with a height need a finer mesh near the camera |
+| A lake or a sea is made of large flat rectangles, a river of points 0.4 m apart | There are no points to lift, so waves with a height need a finer mesh near the camera |
 | `WaterSheets` answers "how high is the water here?" for flat rectangles | Good enough for floating on lakes and seas. On a steep river it is too coarse, and it knows nothing of the current |
 | A river mesh holds how fast it runs and where to (vertex data) | The current that carries things is there already, it only has to be asked for |
 | Jolt can work out how much of a shape is under water and push it up (`Body::ApplyBuoyancyImpulse`) | Floating needs no physics of our own |

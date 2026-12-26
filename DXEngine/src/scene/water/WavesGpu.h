@@ -23,7 +23,6 @@ namespace DXEngine
         std::array<std::shared_ptr<Mesh>, 8> patches;
         // The one for an eye that looks along (x, z).
         const std::shared_ptr<Mesh>& PatchFor(float x, float z) const { return patches[(x < 0.0f ? 1 : 0) + (z < 0.0f ? 2 : 0) + (std::fabs(x) > std::fabs(z) ? 4 : 0)]; }
-        std::shared_ptr<RHI::ITexture> ripples;              // RippleImage
         WaveGrid grid;
         float shortest = 0.0f;                               // the grid is fine enough for waves of this length
     };
@@ -32,7 +31,6 @@ namespace DXEngine
     struct WaveDraw
     {
         RHI::ITexture* bed = nullptr;                        // SRV_WaterBed
-        RHI::ITexture* ripples = nullptr;                    // SRV_WaveRipples
         WaterWavesConstants constants;                       // b11
     };
 

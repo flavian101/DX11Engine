@@ -130,6 +130,8 @@ float4 main(float4 position : SV_POSITION) : SV_Target
     if (outside > 1.0) old = middle + (old - middle) / outside;
 
     // ---- the mix: a little more of the new picture while things move (an old one that is resampled again and again goes soft)
-    const float w = lerp(newWeight, max(newWeight, 0.15), saturate(speed * 0.1));
+    // (foam and falling water run over what stands still: averaged there, they would smear into lines. They say so below 0 in alpha: Water.ps, Waterfall.ps)
+    const float fresh = saturate(-sceneColor.Load(int3(pixel, 0)).a);
+    const float w = lerp(lerp(newWeight, max(newWeight, 0.15), saturate(speed * 0.1)), 0.45, fresh);
     return float4(Unroll(FromYCoCg(lerp(old, colour, w))), 1.0);
 }

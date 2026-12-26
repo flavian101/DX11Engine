@@ -28,6 +28,7 @@ namespace DXEngine
         Sky,        // an environment cube map looked up by direction (needs its own vertex shader)
         Terrain,    // up to 8 ground texture layers (colour + normal) blended by the terrain's painted weights, lit like Lit
         Water,      // a rippled, blended water surface: mirrors the sky, clear in the shallows (see Water.ps.hlsl for what each value means)
+        Waterfall,  // falling water: the curtains and the mist TerrainWater makes where a river drops (Waterfall.ps.hlsl)
         Count
     };
 

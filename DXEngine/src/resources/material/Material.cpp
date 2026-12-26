@@ -510,6 +510,19 @@ namespace DXEngine {
 		return mat;
 	}
 
+	std::shared_ptr<Material> MaterialFactory::CreateWaterfallMaterial(const std::string& name)
+	{
+		auto mat = std::make_shared<Material>(name, ShadingModel::Waterfall);
+		mat->SetDiffuseColor({ 0.80f, 0.83f, 0.87f, 1.0f });        // white water
+		mat->SetSpecularColor({ 0.09f, 0.28f, 0.24f, 1.0f });       // clear, where it bends over the edge
+		mat->SetTextureOffset({ 1.0f, 0.0f });                      // how white it is
+		RenderState state = RenderState::Blended();
+		state.blend = RHI::BlendMode::Premultiplied;
+		state.cull = RHI::CullMode::None;
+		mat->SetRenderState(state);
+		return mat;
+	}
+
 	std::shared_ptr<Material> MaterialFactory::CreateTerrainMaterial(const std::string& name)
 	{
 		auto mat = std::make_shared<Material>(name, ShadingModel::Terrain);

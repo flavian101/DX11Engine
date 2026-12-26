@@ -531,6 +531,20 @@ namespace DXEngine
         for (uint32_t slot = 0; slot < textures.size(); ++slot)
             if (textures[slot])
                 m_Cmd->SetTexture(textures[slot].get(), MaterialSlots::Register(slot), RHI::ShaderStage::Pixel);
+
+        if (material.GetShadingModel() == ShadingModel::Water)
+        {
+            ResourceCache& cache = *ctx.services->resources;
+            m_Cmd->SetTexture(cache.GetWaterImage(ResourceCache::WaterImage::WindRipples), SRV_WindRipples, RHI::ShaderStage::Pixel);
+            m_Cmd->SetTexture(cache.GetWaterImage(ResourceCache::WaterImage::Detail), SRV_WaterDetail, RHI::ShaderStage::Pixel);
+            if (RHI::ISampler* sampler = cache.GetWaterSampler()) m_Cmd->SetSampler(sampler, 3, RHI::ShaderStage::Pixel);
+        }
+        else if (material.GetShadingModel() == ShadingModel::Waterfall)
+        {
+            ResourceCache& cache = *ctx.services->resources;
+            m_Cmd->SetTexture(cache.GetWaterImage(ResourceCache::WaterImage::Fall), SRV_FallImage, RHI::ShaderStage::Pixel);
+            if (RHI::ISampler* sampler = cache.GetWaterSampler()) m_Cmd->SetSampler(sampler, 3, RHI::ShaderStage::Pixel);
+        }
     }
 
     void MeshDrawer::BindTerrainPatch(const TerrainPatchDraw* patch)
@@ -568,7 +582,6 @@ namespace DXEngine
             m_Cmd->SetConstantBuffer(m_WavesCB.get(), CB_WaterWaves, stage);
             m_Cmd->SetTexture(waves->bed, SRV_WaterBed, stage);
         }
-        m_Cmd->SetTexture(waves->ripples, SRV_WaveRipples, RHI::ShaderStage::Pixel);
         m_BoundWaves = waves;
         m_BoundPatch = nullptr;                        // (the terrain's numbers have the same register)
     }

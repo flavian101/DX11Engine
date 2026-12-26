@@ -269,7 +269,7 @@ namespace DXEngine {
         float iblIntensity;
         float reflectionIntensity;    // times iblIntensity, for the reflections only
         float skyIntensity;           // the sky dome's brightness (not a lighting term)
-        float padding2;
+        float waterMirrorSteps = 0.0f;   // how many steps water looks for its reflection of the picture (mirrored.hlsli); 0 = not at all
 
         // Shading quality (ShadingSettings, the Renderer panel)
         float    specularAAVariance;  // geometric specular anti-aliasing: how much the normal's change across a pixel widens the highlight (0 = off)
@@ -535,7 +535,9 @@ namespace DXEngine {
         SRV_ProbeLight      = 63,   // Texture2D<float4>          probeLight           the light from all around at each: a row of 9 SH coefficients, as envSH
         SRV_WaterRipples    = 64,   // Texture2D<float2>          waterRipples         how steep the rings on a body of water are, towards +x and +z (RippleGpu)
         SRV_WaterBed        = 65,   // Texture2D<float2>          waterBed             how deep a lake or a sea with waves is, and where it lies (WavesGpu; both stages)
-        SRV_WaveRipples     = 66,   // Texture2D<float2>          waveRippleImage      a square of small ripples, for water with waves (RippleImage, WavesGpu)
+        SRV_WindRipples     = 66,   // Texture2D<float2>          windRipples          a square of small ripples, for every water (RippleImage; ResourceCache::GetWaterImage)
+        SRV_WaterDetail     = 67,   // Texture2D<float4>          waterDetail          ripples of running water, foam, light on the bed (WaterImages::Detail)
+        SRV_FallImage       = 68,   // Texture2D<float4>          fallImage            falling water (WaterImages::Fall; both stages)
         SRV_TerrainMix      = 52,   // Texture2D<float4>          terrainMix           the GPU terrain's biome mix, shares of sets 0..3 (both stages; unbound = all its own)
     };
 }

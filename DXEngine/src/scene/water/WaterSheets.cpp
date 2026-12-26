@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "WaterSheets.h"
+#include "scene/water/TerrainWater.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -69,7 +70,9 @@ namespace DXEngine
             const IndexData* indices = resource ? resource->GetIndexData() : nullptr;
             if (!vertices || !indices) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
-            for (size_t i = 0; i + 2 < indices->GetIndexCount(); i += 3)
+            // (its stones too: nothing grows through them)
+            for (const IndexRange& part : SurfaceParts(*resource, true))
+            for (size_t i = part.start; i + 2 < static_cast<size_t>(part.start) + part.count; i += 3)
             {
                 Sheet s{};
                 for (size_t corner = 0; corner < 3; ++corner)

@@ -2,7 +2,9 @@
 #include "scene/Components.h"
 #include "scene/water/RiverShape.h"
 #include "scene/Scene.h"
+#include "resources/mesh/MeshResource.h"
 #include <DirectXMath.h>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -27,10 +29,12 @@ namespace DXEngine
     struct WaterSurface
     {
         std::vector<DirectX::XMFLOAT3> positions, normals, tangents;    // relative to the water entity
-        std::vector<DirectX::XMFLOAT2> uvs;                             // river: metres across and metres downstream
-        std::vector<DirectX::XMFLOAT4> colors;                          // river: flow speed / 4, foam, 0 middle .. 1 bank; stones: tint
-        std::vector<uint32_t> indices;                                  // the water, then the stones
+        std::vector<DirectX::XMFLOAT2> uvs;                             // river: metres across and metres downstream (falls: see FallSheets)
+        std::vector<DirectX::XMFLOAT4> colors;                          // river: speed / 4, foam, 0 middle .. 1 bank, 0.5 + speed across / 8 (RiverSurface); stones: tint
+        // the water, then (a river) the stones, the falls, and last the river's own surface under the falls, which is not drawn
+        std::vector<uint32_t> indices;
         uint32_t waterIndices = 0;                                      // how many of them are water
+        uint32_t stoneIndices = 0, fallIndices = 0;
         bool spills = false;                                            // a lake: cut off at its reach, it would run on further
     };
 
@@ -84,6 +88,10 @@ namespace DXEngine
 
     // Builds the mesh of every water body again when it, or the ground, changed, and keeps its materials as its WaterComponent
     // says. Call once a frame after the transforms.
+    // Which of a water mesh's indices are its surface: of a river the water it shows and the water under its falls, without its stones (unless 'stones') and
+    // curtains; of anything else all.
+    std::vector<IndexRange> SurfaceParts(const MeshResource& mesh, bool stones = false);
+
     class WaterBodies
     {
     public:
@@ -93,5 +101,9 @@ namespace DXEngine
     private:
         std::unordered_map<uint32_t, uint64_t> m_Built;        // entity -> what its mesh was built from
         std::unordered_map<uint32_t, uint64_t> m_Looks;        // entity -> the look its materials have
+        // A river's surface depends on how fast it runs. While that is being changed (a slider, a flood in a game) the mesh stays as it is, and
+        // is made again when it has stood still for a moment.
+        struct Current { uint64_t rest = 0; float built = 0.0f, wanted = 0.0f; std::chrono::steady_clock::time_point since; };
+        std::unordered_map<uint32_t, Current> m_Currents;
     };
 }

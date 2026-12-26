@@ -90,6 +90,8 @@ namespace DXEngine
                 const auto& material = (si < renderer.materials.size() && renderer.materials[si]) ? renderer.materials[si]
                                                                                                   : renderer.mesh->GetMaterial(si);
                 const Facing f = FacingFor(material ? material->GetCullMode() : RHI::CullMode::Back);
+                // (the curtains and the mist of a waterfall: what is seen through them can be clicked. The river's own surface is there as well)
+                if (material && material->GetShadingModel() == ShadingModel::Waterfall) { sides[si] = 0; continue; }
                 sides[si] = f == Facing::Any ? 3 : (f == Facing::FrontOnly) != mirrored ? 1 : 2;
             }
             return sides;
