@@ -9,6 +9,7 @@
 #include "EditorCamera.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
+#include "renderer/Impostors/ImpostorSystem.h"
 #include "renderer/ShaderCache.h"
 #include "renderer/Core/RenderTypes.h"
 #include "renderer/Environment/EnvironmentMap.h"
@@ -561,10 +562,14 @@ namespace DXEngine
                 set = true;
             }
             set |= PropertyGrid::Checkbox("Colour by level", lod.colourByLevel,
-                                          "Every object in the colour of its level: white 0, green 1, yellow 2, orange 3, red 4, purple 5.");
+                                          "Every object in the colour of its level: white 0, green 1, yellow 2, orange 3, red 4, purple 5.\n"
+                                          "Blue: a picture of a scattered thing far away.");
             float percent = lod.minScreenSize * 100.0f;
             PropertyGrid::Label("Hide smaller than", "Objects that cover less of the screen's height are not drawn (their shadows are). 0 = never.");
             if (ImGui::SliderFloat("##lodsmall", &percent, 0.0f, 5.0f, "%.2f %%")) { lod.minScreenSize = percent / 100.0f; set = true; }
+            bool pictures = Renderer::Get().GetImpostors();
+            if (PropertyGrid::Checkbox("Pictures far away", pictures, "Scattered things far away as pictures of themselves (each item of a Scatter can say no). To compare: off, all are drawn as models."))
+                Renderer::Get().SetImpostors(pictures);
             PropertyGrid::End();
             if (set) Renderer::Get().SetMeshLodOptions(lod);
         }
@@ -799,6 +804,9 @@ namespace DXEngine
                 PropertyGrid::Text("Objects", "%u drawn, %u culled", st.objectsSubmitted, st.objectsCulled);
                 if (st.objectsCoarser || st.objectsTooSmall)
                     PropertyGrid::Text("Levels of detail", "%u objects coarser, %u too small to draw", st.objectsCoarser, st.objectsTooSmall);
+                if (st.impostorsDrawn)
+                    PropertyGrid::Text("Pictures far away", "%u things, of %u models (%.0f MB)", st.impostorsDrawn, Renderer::Get().ImpostorsReady(),
+                                       Renderer::Get().ImpostorsReady() * ImpostorSystem::kMegabytes);
                 PropertyGrid::Text("Draw calls", "%u", st.drawCalls);
                 PropertyGrid::Text("Triangles", "%u", st.trianglesRendered);
                 PropertyGrid::Text("State changes", "%u pipeline, %u material", st.pipelineChanges, st.materialChanges);

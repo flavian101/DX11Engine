@@ -11,6 +11,7 @@
 #include "resources/material/Material.h"
 #include "scene/water/RippleGpu.h"
 #include "scene/water/WavesGpu.h"
+#include "../Impostors/Impostor.h"
 
 namespace DXEngine
 {
@@ -33,7 +34,8 @@ namespace DXEngine
         m_PatchCB = cache.GetOrCreateConstantBuffer("Forward.TerrainPatch", sizeof(TerrainPatchConstants));
         m_RipplesCB = cache.GetOrCreateConstantBuffer("Forward.WaterRipples", sizeof(WaterRipplesConstants));
         m_WavesCB = cache.GetOrCreateConstantBuffer("Forward.WaterWaves", sizeof(WaterWavesConstants));
-        return m_FrameCB && m_DrawCB && m_BoneCB && m_PreviousBoneCB && m_PatchCB && m_RipplesCB && m_WavesCB;
+        m_ImpostorCB = cache.GetOrCreateConstantBuffer("Forward.Impostor", sizeof(ImpostorConstants));
+        return m_FrameCB && m_DrawCB && m_BoneCB && m_PreviousBoneCB && m_PatchCB && m_RipplesCB && m_WavesCB && m_ImpostorCB;
     }
 
     void MeshDrawer::LoadCamera(FrameContext& ctx, bool steady)
@@ -64,6 +66,7 @@ namespace DXEngine
         m_BoundPatch   = nullptr;
         m_BoundRipples = nullptr;
         m_BoundWaves   = nullptr;
+        m_BoundImpostor = nullptr;
         m_Time         = ctx.totalTime;
         m_Kind         = DrawKind::Scene;
         m_ReceiveShadows = 1.0f;
@@ -388,11 +391,16 @@ namespace DXEngine
         BindTerrainPatch(item.terrainPatch);
         BindRipples(item.ripples);
         BindWaves(item.waves);
+        BindImpostor(item.impostor);
         m_Ripples = item.ripples;
         m_Waves = item.waves;
+        m_Impostor = item.impostor;
+        m_GivesWay = item.givesWay;
         DrawMesh(ctx, *item.mesh, *item.material, item.submeshIndex, item.lod, item.depthPrepassed, solidPart, item.firstInstance, instanceCount);
         m_Ripples = nullptr;
         m_Waves = nullptr;
+        m_Impostor = nullptr;
+        m_GivesWay = false;
     }
 
     // The shader variant of a material on a mesh: the colour pass and the depth pre-pass must pick the SAME program, so
@@ -413,6 +421,8 @@ namespace DXEngine
         if (ctx.targets.ambient && material.GetRenderQueue() == RenderQueue::Opaque) passFeatures |= ShaderFeature::AmbientTarget;
         if (m_Ripples) passFeatures |= ShaderFeature::WaterRipples;
         if (m_Waves) passFeatures |= ShaderFeature::WaterWaves;
+        if (m_Impostor) passFeatures |= ShaderFeature::Impostor;
+        if (m_GivesWay) passFeatures |= ShaderFeature::GivesWay;
         std::shared_ptr<ShaderProgram> program = svc.shaders->GetShaderForMaterial(layout, &material, passFeatures);
         if (!program || !program->IsValid())
             program = svc.shaders->GetFallbackShader(material.GetShadingModel());
@@ -562,6 +572,7 @@ namespace DXEngine
         m_Cmd->SetTexture(patch->mix, SRV_TerrainMix, RHI::ShaderStage::Pixel);
         m_BoundPatch = patch;
         m_BoundWaves = nullptr;
+        m_BoundImpostor = nullptr;
     }
 
     void MeshDrawer::BindRipples(const RippleDraw* ripples)
@@ -584,6 +595,21 @@ namespace DXEngine
         }
         m_BoundWaves = waves;
         m_BoundPatch = nullptr;                        // (the terrain's numbers have the same register)
+        m_BoundImpostor = nullptr;
+    }
+
+    void MeshDrawer::BindImpostor(const ImpostorDraw* impostor)
+    {
+        if (!impostor || impostor == m_BoundImpostor || !m_Cmd) return;
+        m_ImpostorCB->Update(&impostor->constants, sizeof(impostor->constants), 0);
+        for (const RHI::ShaderStage stage : { RHI::ShaderStage::Vertex, RHI::ShaderStage::Pixel })
+            m_Cmd->SetConstantBuffer(m_ImpostorCB.get(), CB_Impostor, stage);
+        m_Cmd->SetTexture(impostor->colour.get(), SRV_ImpostorColour, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(impostor->shape.get(), SRV_ImpostorShape, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(impostor->surface.get(), SRV_ImpostorSurface, RHI::ShaderStage::Pixel);
+        m_BoundImpostor = impostor;
+        m_BoundPatch = nullptr;                        // (that register again)
+        m_BoundWaves = nullptr;
     }
 
     void MeshDrawer::IssueDraw(FrameContext& ctx, Mesh& mesh, uint32_t submeshIndex, uint32_t lod, uint32_t firstInstance, uint32_t instanceCount,

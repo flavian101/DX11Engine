@@ -653,6 +653,8 @@ namespace DXEngine
 			defines << "#define WATER_RIPPLES 1\n";
 		if (features & ShaderFeature::WaterWaves)
 			defines << "#define WATER_WAVES 1\n";
+		if (features & ShaderFeature::GivesWay)
+			defines << "#define GIVES_WAY 1\n";
 		if (features & ShaderFeature::Blended)
 			defines << "#define IS_BLENDED 1\n";
 		if (features & ShaderFeature::FadesWhole)
@@ -941,6 +943,8 @@ namespace DXEngine
 		auto paths = GetShaderPaths(key.model);
 		if (key.featureFlags & ShaderFeature::TerrainPatch) paths.first = m_Config.shaderDirectory + "TerrainPatch.vs.hlsl";
 		if (key.featureFlags & ShaderFeature::WaterWaves) paths.first = m_Config.shaderDirectory + "WaterWaves.vs.hlsl";
+		if (key.featureFlags & ShaderFeature::Impostor) paths = { m_Config.shaderDirectory + "Impostor.vs.hlsl", m_Config.shaderDirectory + "Impostor.ps.hlsl" };
+		if (key.featureFlags & ShaderFeature::ImpostorBake) paths.second = m_Config.shaderDirectory + "ImpostorBake.ps.hlsl";
 		return paths;
 	}
 

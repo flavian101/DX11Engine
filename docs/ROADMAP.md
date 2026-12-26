@@ -731,6 +731,20 @@ needs the one before it):
   * **Presets** (`ScatterPreset`, `.dxscatter`, in `assets/scatter/`): *Presets...* in the Inspector saves the items and their rules, adds those of a preset
     or replaces the items with them; Scatter mode makes a new Scatter of one. Copied, not linked. What only means something in one scene (its objects,
     surfaces, edits, paint) is left out, and said so.
+  * **Pictures far away** (impostors, `renderer/Impostors/`): from where a pixel of its picture is no larger than one of the screen, a scattered thing is
+    drawn as two triangles with a picture of itself, taken from 100 directions of the upper half (hemi-octahedral), 128 x 128 each.
+    * *How it looks like the mesh.* The pictures hold colour, normal, depth, roughness, metalness, occlusion and what light comes through, not light: the
+      sun, lamps, shadows and fog are worked out as for a mesh (`Impostor.ps.hlsl` uses the same `ShadeSurface`). Up to three pictures are mixed, moved by
+      their depth, and the depth is written, so it stands in the ground and among others. Over the last tenth of the way both are drawn, each with some
+      of the pixels, chosen for every thing by itself and not a tile at once. Shadows are still cast by the mesh.
+    * *Taking them.* `ImpostorSystem`, on the graphics card while the program runs, ten a frame; until they are there the mesh is drawn. Nothing is
+      saved. A material that changes gets new ones. About 20 MB for a model, at most 20 models at a time; what is not seen for 600 frames is let go.
+    * *Which.* Lit, solid or cut out. Glass, what glows, clear coat and materials made of nodes stay meshes, as do things with few triangles
+      (`impostorTriangles`) or few of them (`impostorWorth`). An item can say no, or from how far (*Look*); *Renderer > Levels of detail* turns all
+      off to compare, and in the view coloured by level they are blue.
+    * *Measured* (Quadro P520, 1920 x 1080, quickest GPU time): the forest of `frame_benchmark`, ten views, 16.3 -> 13.8 ms (at eye height 3.2 ms less, from
+      25 m above 0.9), 1.9 -> 0.6 million triangles. The Hollow, twelve views, 0.4 ms less of about 28: its plants are few and its pixels cost more.
+    * *Not done.* Only things of a Scatter, no single objects. From below a thing shows its side. Shadows of far plants cost as before.
   * *Measured* (the same scene, Debug): 55700 tufts that follow the pines made in 0.7 s; dragging one pine 3.1 ms a frame at worst and one or two
     tiles made again. An object of 200 parts costs 2.5 ms a frame to look at, so scatter objects of few parts.
   * *Limits.* Of an object only meshes are scattered: no lights, no animated ones. The 400000 places count for followers too, before the rule.
@@ -1278,7 +1292,7 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
   * Measured: the ship (168k triangles) gets levels down to 17k in 0.24 s (Debug); `ship.dxscene` from its saved view draws 944k
     triangles at 42 FPS instead of 1,087k at 30 (the GPU change below counts for part of it).
   * Not done: a model's own `_LOD0.._LODn` meshes are not joined into one mesh's levels (they are separate meshes with vertices of their
-    own; that needs the vertex buffers merged); no cross-fade between levels (a level pops); no impostors, HLOD or occlusion culling.
+    own; that needs the vertex buffers merged); no cross-fade between levels (a level pops); no HLOD or occlusion culling.
   * Also: the device is created on the high-performance GPU (`D3D11Device::PickAdapter`, DXGI 1.6 GPU preference; the EXEs also export
     the NVIDIA / AMD switchable-graphics hints). It was the integrated one on a laptop with two. The Statistics panel names the GPU.
   * Tests: `mesh_lod_tests` (levels shrink over the same vertices, what drops them, 16-bit indices, normals from level 0, submeshes that

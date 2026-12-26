@@ -2,6 +2,7 @@
 #include "scene/ViewVolume.h"
 #include "scene/terrain/TerrainQuadtree.h"
 #include "scene/water/WavesGpu.h"
+#include "../Impostors/Impostor.h"
 #include <deque>
 #include "../Core/RenderTypes.h"
 #include "../Core/SeeThrough.h"
@@ -19,6 +20,7 @@ namespace DXEngine
     class MotionHistory;
     struct FoliageModel;
     struct FoliagePart;
+    class ImpostorSource;
     struct WaterWavesComponent;
 
     // What extraction needs to know about the camera (plain data: no Camera class, so it is testable).
@@ -50,6 +52,14 @@ namespace DXEngine
         // Terrain detail: how far the finest level of the terrain's quadtree reaches, in patches (32 samples each): 4 = 128 m on a 1 m
         // grid. Each coarser level reaches twice as far. More = finer ground further out (and more triangles).
         float terrainDetail = 4.0f;
+        // Scattered things far away as pictures of themselves (SetImpostors, renderer/Impostors), from where one pixel of the picture is no
+        // larger than this many pixels of the screen. An item can say no, or from how far (ScatterItem).
+        bool  impostors = true;
+        float impostorPixels = 1.0f;
+        // ... when it is worth it: a thing whose mesh has fewer triangles than this out there is drawn quicker as it is, and the pictures take
+        // memory, so there have to be some triangles to save by them in the view.
+        uint32_t impostorTriangles = 100;
+        uint32_t impostorWorth = 20000;
         // Debug: each level drawn with a material of its own colour, lodColours[level] (the last for deeper levels). Empty = off.
         std::vector<std::shared_ptr<Material>> lodColours;
     };
@@ -80,6 +90,8 @@ namespace DXEngine
         // Where the view's objects were in its last picture: Extract notes where they are now and lists those that moved (BatchQueue::moved). Null =
         // nobody asks. The caller's; what it says of poses must live until the picture is drawn.
         void SetMotion(MotionHistory* motion) { m_Motion = motion; }
+        // Who has pictures of things (see ExtractionConfig::impostors): Extract asks for those it would draw. Null = every thing is drawn as its mesh.
+        void SetImpostors(ImpostorSource* impostors) { m_Impostors = impostors; }
         template<typename Id> bool IsHidden(Id e) const { return m_Hidden && m_Hidden->count(static_cast<uint32_t>(e)) != 0; }   // (an entt::entity)
         const ExtractionConfig& GetConfig() const { return m_Config; }
 
@@ -147,6 +159,7 @@ namespace DXEngine
         const std::vector<HighlightedThing>* m_HighlightedThings = nullptr;
         const HiddenSet* m_Hidden = nullptr;
         MotionHistory* m_Motion = nullptr;
+        ImpostorSource* m_Impostors = nullptr;
 
         // Scratch memory reused every call so extraction allocates nothing after warm-up. Not state: Extract and
         // ExtractShadowCasters fully rewrite them, which is why this class must not be called from two threads at once.
@@ -172,6 +185,8 @@ namespace DXEngine
             bool  shape = false;                // the built-in shape stands for a model that is not there
             float largest = 1.0f;               // the largest size one grows to
             float viewDistance = 0.0f;
+            bool  impostor = true;              // ScatterItem::impostor, and from how far (0 = by itself)
+            float impostorFrom = 0.0f;
             bool  receivesShadows = true, castsShadows = true;
             const std::shared_ptr<Material>& MaterialOf(const FoliagePart& part) const;
         };
@@ -188,5 +203,16 @@ namespace DXEngine
         mutable std::deque<WaveDraw>                m_WaveDraws;
         mutable std::vector<WaveGrid::Node>         m_WaveNodeScratch;
         mutable std::vector<uint32_t>        m_TileLods;
+        // Where the things of one model stop being drawn as their mesh.
+        struct Handover
+        {
+            const Impostor* impostor = nullptr;     // null: they never do
+            float from = 0.0f, to = 0.0f;           // metres from the eye: only the mesh, both in part, only the picture
+            DirectX::XMFLOAT3 eye{ 0, 0, 0 };
+        };
+        Handover HandoverOf(const Scattered& s, const ExtractionCamera& camera) const;
+        mutable std::vector<ImpostorPart>    m_ImpostorParts;
+        mutable std::vector<InstanceGPU>     m_FarScratch, m_BetweenScratch;      // the ones drawn as pictures, and those that are drawn as both
+        mutable std::deque<ImpostorDraw>     m_ColouredImpostors;                 // in the view that shows the levels of detail
     };
 }

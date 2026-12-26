@@ -165,7 +165,11 @@ StructuredBuffer<InstanceData> Instances : register(t41);
 float4x4 LoadWorldMatrix(uint instanceId)
 {
     const InstanceData d = Instances[InstanceBase + instanceId];
+#if GIVES_WAY
+    return float4x4(float4(d.row0.xyz, 0.0), d.row1, d.row2, d.row3);      // (row0.w: how much of its picture has taken over)
+#else
     return float4x4(d.row0, d.row1, d.row2, d.row3);
+#endif
 }
 
 #if TERRAIN_PATCH
@@ -439,6 +443,9 @@ struct StandardVertexOutput
     float time : TIME;
 #if IS_GLASS
     float glassScale : GLASSSCALE;      // metres per unit of the mesh, across the surface (a cube scaled to a window pane is thin there)
+#endif
+#if GIVES_WAY
+    nointerpolation float gone : GONE;  // a mesh that hands over to its picture (DrawItem::givesWay): how much of it the picture shows already
 #endif
 #if TERRAIN_PATCH
     float2 terrainCell : TERRAINCELL;   // the GPU terrain: where this is on the ground grid, in samples (its cell is floor of it)
@@ -1151,6 +1158,13 @@ float ShadowNoise(float4 svPosition)
     return PixelNoise(svPosition.xy + Projection._31_32 * 3000.0);
 }
 
+// ... for a mesh far away that hands over to its picture: the picture has the pixels below its share, the mesh the others, so together they
+// are always whole.
+float HandoverNoise(float4 svPosition)
+{
+    return PixelNoise(svPosition.xy + 37.0 + Projection._31_32 * 7000.0);
+}
+
 LitSurface MakeLitSurface(float3 N, float3 V, float3 albedo, float roughnessValue, float3 F0)
 {
     LitSurface s;
@@ -1516,6 +1530,9 @@ StandardVertexOutput StandardVertexShader(StandardVertexInput input)
 
     // Pass time for animated effects
     output.time = Time;
+#if GIVES_WAY
+    output.gone = Instances[InstanceBase + input.instanceId].row0.w;
+#endif
     
     return output;
 }

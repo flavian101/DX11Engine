@@ -4,7 +4,7 @@
 //
 //   scene_benchmark <project folder> <scene, relative to it> [--camera x y z pitch yaw] [--frames n] [--size w h]
 //                   [--anti-aliasing off|fxaa|temporal] [--pictures <folder>] [--passes] [--only still|turn|walk] [--hide <part of a name>] [--warm-up n]
-//                   [--no shadows|soft-shadows|filter|ambient-occlusion|bloom|fog]
+//                   [--no shadows|soft-shadows|filter|ambient-occlusion|bloom|fog|impostors]
 //
 // (A camera as the editor keeps it: a line of <project>/.editor/editor_views.ini.) Three parts from the same place, n frames each: the
 // camera stands still, turns, and walks. Every frame is 1/60 s of the scene's time however long it took. How many come before the first part
@@ -145,6 +145,8 @@ int main(int argc, char** argv)
         }
         renderer.SetEnvironment(e);
     };
+
+    if (std::find(without.begin(), without.end(), "impostors") != without.end()) renderer.SetImpostors(false);
 
     // The scatters and the pictures of the ground are made on workers: until they are there, frames are not worth measuring.
     int number = 0;

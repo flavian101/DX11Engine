@@ -70,6 +70,32 @@ namespace DXEngine {
     static_assert(offsetof(TerrainPatchConstants, blend) == 128 && offsetof(TerrainPatchConstants, setColor) == 400,
                   "TerrainPatchConstants layout changed: cbuffer TerrainPatchBuffer in common.hlsli must change with it");
 
+    // b11, per draw of things far away that are drawn as pictures of themselves (ImpostorSystem): where the thing is in its pictures. MIRRORED by
+    // cbuffer ImpostorData in impostor.hlsli.
+    struct ImpostorConstants
+    {
+        DirectX::XMFLOAT3 centre{ 0, 0, 0 };         // of the upright cylinder it stands in, in its own space
+        float radius = 0.0f;
+        float halfHeight = 0.0f;
+        float reach = 1.0f;                          // the depth in the pictures: this far from the middle, to both sides
+        float side = 1.0f;                           // views along a side of a sheet
+        float pixels = 1.0f;                         // along a side of a view
+        float margin = 1.0f;
+        float mips = 1.0f;
+        float padding[2]{};
+        DirectX::XMFLOAT4 tint{ 0, 0, 0, 0 };        // a 1: this colour in place of its own
+    };
+    static_assert(sizeof(ImpostorConstants) == 64, "ImpostorConstants must match cbuffer ImpostorData in impostor.hlsli");
+
+    // Constant buffer b6 (CB_Post_Process) while ImpostorSystem averages a view into its place. MIRRORED by cbuffer ImpostorPackData in impostorpack.hlsli.
+    struct ImpostorPackConstants
+    {
+        DirectX::XMFLOAT2 origin{ 0, 0 };
+        float padding[2]{};
+        DirectX::XMFLOAT4 surface{ 0, 0, 0, 0 };
+    };
+    static_assert(sizeof(ImpostorPackConstants) == 32, "ImpostorPackConstants must match the HLSL cbuffer");
+
     // b13, per draw of water with a WaterRipplesComponent (RippleGpu): where the window of rings lies in the world, metres. MIRRORED by cbuffer
     // WaterRipples in Water.ps.hlsl.
     struct WaterRipplesConstants
@@ -495,6 +521,7 @@ namespace DXEngine {
         CB_PreviousBones = 12,     // BoneMatrixBuffer: the pose of the picture before (MotionPass)
         CB_TerrainPatch = 11,      // TerrainPatchConstants: the GPU terrain's camera and ranges, per terrain draw
         CB_WaterWaves = 11,        // WaterWavesConstants: the same register, for a draw of water with waves (which is no terrain)
+        CB_Impostor = 11,          // ImpostorConstants: the same register once more, for things drawn as pictures of themselves
         CB_WaterRipples = 13       // WaterRipplesConstants: where the rings on a body of water are, per draw of it
     };
 
@@ -535,6 +562,9 @@ namespace DXEngine {
         SRV_ProbeLight      = 63,   // Texture2D<float4>          probeLight           the light from all around at each: a row of 9 SH coefficients, as envSH
         SRV_WaterRipples    = 64,   // Texture2D<float2>          waterRipples         how steep the rings on a body of water are, towards +x and +z (RippleGpu)
         SRV_WaterBed        = 65,   // Texture2D<float2>          waterBed             how deep a lake or a sea with waves is, and where it lies (WavesGpu; both stages)
+        SRV_ImpostorColour  = 70,   // Texture2D<float4>          impostorColour       a thing far away: its pictures from all sides (ImpostorSystem). Colour and coverage
+        SRV_ImpostorShape   = 71,   // Texture2D<float4>          impostorShape        ... normal and depth
+        SRV_ImpostorSurface = 72,   // Texture2D<float4>          impostorSurface      ... roughness, metallic, occlusion, light let through
         SRV_WindRipples     = 66,   // Texture2D<float2>          windRipples          a square of small ripples, for every water (RippleImage; ResourceCache::GetWaterImage)
         SRV_WaterDetail     = 67,   // Texture2D<float4>          waterDetail          ripples of running water, foam, light on the bed (WaterImages::Detail)
         SRV_FallImage       = 68,   // Texture2D<float4>          fallImage            falling water (WaterImages::Fall; both stages)

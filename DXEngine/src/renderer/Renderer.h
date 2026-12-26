@@ -142,6 +142,12 @@ namespace DXEngine
         // Scattered things in the depth pre-pass (ExtractionConfig::foliageDepthPrepass; off by default)
         void SetFoliageDepthPrepass(bool enabled);
         bool GetFoliageDepthPrepass() const;
+        // Scattered things far away as pictures of themselves (ExtractionConfig::impostors), from where one pixel of the picture is 'pixels' large
+        // on the screen; on by default, at 1. And how many things' pictures are still being taken (they are drawn as meshes until then).
+        void SetImpostors(bool enabled, float pixels = 1.0f);
+        bool GetImpostors() const;
+        uint32_t ImpostorsPending() const;
+        uint32_t ImpostorsReady() const;             // ... and how many have theirs (ImpostorSystem::kMegabytes each)
         // Terrain detail (ExtractionConfig::terrainDetail): how far the finest level of a terrain reaches, in patches of 32 samples.
         void SetTerrainDetail(float patches);
         float GetTerrainDetail() const;
