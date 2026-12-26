@@ -27,6 +27,7 @@ namespace DXEngine
     {
         if (!ctx.scene || !m_Hooks.makeBridge) return {};
         auto bridge = m_Hooks.makeBridge();
+        const KeyframePreview::AtRest rest(ctx);
         return bridge ? SceneSerializer::Save(*ctx.scene, *bridge, { .snapshot = true }).text : std::string();     // (only to compare)
     }
 
@@ -206,7 +207,7 @@ namespace DXEngine
             if (!bridge->SaveTerrainData(terrain.settings, &why)) { Report("save failed: the terrain's ground could not be saved: " + why + " (the scene file was not replaced)", true); return false; }
         }
 
-        const SceneSerializer::SaveResult saved = SceneSerializer::Save(*ctx.scene, *bridge);
+        const SceneSerializer::SaveResult saved = [&] { const KeyframePreview::AtRest rest(ctx); return SceneSerializer::Save(*ctx.scene, *bridge); }();
 
         // A file that opened with problems is about to be replaced by what the scene holds NOW, which lacks whatever was dropped or repaired
         // (a value that made no sense, a component of a newer version). Keep the original once, so that nothing is lost for good. What is only

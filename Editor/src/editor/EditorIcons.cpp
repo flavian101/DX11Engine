@@ -403,6 +403,16 @@ namespace DXEngine
                 l->AddLine(sp(-0.24f, -0.10f), sp(-0.24f, 0.25f), col, th);
                 l->AddLine(sp(-0.24f, 0.25f), sp(-0.10f, 0.25f), col, th);
                 break;
+            case Icon::Keyframe:     // a diamond
+                l->AddQuadFilled(sp(0.0f, -0.36f), sp(0.36f, 0.0f), sp(0.0f, 0.36f), sp(-0.36f, 0.0f), col);
+                break;
+            case Icon::Record:
+                l->AddCircleFilled(sp(0.0f, 0.0f), size * 0.30f, col);
+                break;
+            case Icon::ToStart:
+                l->AddRectFilled(sp(-0.34f, -0.30f), sp(-0.22f, 0.30f), col);
+                l->AddTriangleFilled(sp(0.30f, -0.32f), sp(-0.16f, 0.0f), sp(0.30f, 0.32f), col);
+                break;
             case Icon::Filter:       // a funnel
                 l->AddLine(sp(-0.40f, -0.32f), sp(0.40f, -0.32f), col, th);
                 l->AddLine(sp(-0.40f, -0.32f), sp(-0.08f, 0.04f), col, th);

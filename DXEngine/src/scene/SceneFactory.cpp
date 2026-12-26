@@ -121,10 +121,16 @@ namespace DXEngine
         {
             Entity player = scene.CreateEntity(name);
             player.Get<TransformComponent>().position = feet;
-            player.Add<CharacterControllerComponent>();
+            CharacterControllerComponent& character = player.Add<CharacterControllerComponent>();
+            character.facing = CharacterFacing::Movement;               // the camera looks round it, it looks where it goes
+            character.acceleration = 24.0f;
+            character.braking = 30.0f;
+            character.airControl = 0.4f;
             Entity arm = scene.CreateEntity("Camera Arm", player);
             arm.Get<TransformComponent>().position = { 0.0f, shoulderHeight, 0.0f };
-            arm.Add<SpringArmComponent>();
+            SpringArmComponent& boom = arm.Add<SpringArmComponent>();
+            boom.nearest = 1.5f;
+            boom.farthest = 8.0f;
             CreateCamera(scene, "Camera", arm);
             GameSystems::PlaceArmCamera(scene, arm);                   // where the arm holds it: what the editor shows before Play
             return player;

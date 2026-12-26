@@ -282,7 +282,7 @@ static void TestThirdPersonPlayer()
     physics.Begin(scene);
     CHECK(CameraDirector::Pick(scene) == camera);
 
-    // the mouse tilts the arm (not the camera, which stays square on it), and turns the body
+    // the mouse turns and tilts the arm (not the camera, which stays square on it); the body stays as it stands
     PlayerInput in;
     in.lookY = 100.0f;
     in.lookX = 50.0f;
@@ -292,7 +292,8 @@ static void TestThirdPersonPlayer()
     CHECK(std::fabs(q.x) > 0.01f);                                        // a pitch on the arm
     const XMFLOAT4 cq = camera.Get<TransformComponent>().rotation;
     CHECK(Near(cq.x, 0.0f) && Near(cq.y, 0.0f) && Near(cq.z, 0.0f) && Near(cq.w, 1.0f));
-    CHECK(std::fabs(player.Get<TransformComponent>().rotation.y) > 0.01f);  // the body turned (yaw)
+    CHECK(std::fabs(q.y) > 0.01f);                                        // and a yaw
+    CHECK(Near(player.Get<TransformComponent>().rotation.y, 0.0f));
 }
 
 int main()

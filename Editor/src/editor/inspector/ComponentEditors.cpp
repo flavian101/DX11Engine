@@ -33,6 +33,7 @@ namespace DXEngine
         editors.Add(MakeAnimatorEditor());
         editors.Add(MakeAnimationStatesEditor());
         editors.Add(MakeSkinnedMeshEditor());
+        editors.Add(MakeKeyframesEditor());
         editors.Add(MakeTerrainEditor());
         for (auto& water : MakeWaterEditors()) editors.Add(std::move(water));
         for (auto& waves : MakeWaterWavesEditors()) editors.Add(std::move(waves));

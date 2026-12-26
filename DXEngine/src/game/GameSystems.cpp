@@ -17,6 +17,11 @@ namespace DXEngine
         namespace
         {
             constexpr float kStepGlide = 14.0f;          // 1/s: how fast the entity catches up with its feet after a step
+            constexpr float kZoomNotch = 0.88f;          // one notch of the wheel: the arm's length times this
+            constexpr float kZoomGlide = 12.0f;          // 1/s: how fast the arm gets there
+            constexpr float kFollow = 2.5f;              // 1/s: how fast a camera that follows comes behind who goes on
+            constexpr float kTurningPace = 0.35f;        // of its speed: what a steered character keeps while it turns round
+            constexpr float kLongAgo = 1000.0f;          // seconds
 
             class MoverSystem final : public IGameSystem
             {
@@ -213,11 +218,15 @@ namespace DXEngine
 
         void StepSpringArm(Scene& scene, const ScenePhysics& physics, Entity arm, float dt)
         {
-            SpringArmComponent* a = arm.TryGet<SpringArmComponent>();
+            SpringArmComponent* own = arm.TryGet<SpringArmComponent>();
             Entity camera = ArmCamera(scene, arm);
-            if (!a || !camera.IsValid() || !arm.Has<TransformComponent>()) return;
+            if (!own || !camera.IsValid() || !arm.Has<TransformComponent>()) return;
             dt = std::clamp(dt, 0.0f, 0.1f);
-            SpringArmRuntime& rt = a->runtime;
+            SpringArmRuntime& rt = own->runtime;
+            rt.zoom = own->CanZoom() ? rt.zoom + (rt.wantedZoom - rt.zoom) * (1.0f - std::exp(-kZoomGlide * dt)) : 1.0f;
+            SpringArmComponent zoomed = *own;                // (as long as it is now)
+            zoomed.length *= rt.zoom;
+            const SpringArmComponent* a = &zoomed;
             XMFLOAT3 pivot;
             const XMMATRIX armWorld = WorldNow(scene, arm);
             XMStoreFloat3(&pivot, armWorld.r[3]);
@@ -279,7 +288,7 @@ namespace DXEngine
             if (!rt.started)
             {
                 rt.started = true;
-                rt.yaw = YawOf(t->rotation);
+                rt.yaw = rt.heading = YawOf(t->rotation);
                 rt.pitch = 0.0f;
                 if (eyes.IsValid())
                 {
@@ -290,34 +299,109 @@ namespace DXEngine
                 }
                 rt.verticalSpeed = 0.0f;
                 rt.stepLag = 0.0f;
-                rt.grounded = false;
+                rt.grounded = rt.hasStood = rt.jumped = false;
+                rt.going = { 0.0f, 0.0f };
             }
 
-            // ---- look: the body turns, the eyes tilt (mouse down = look down = +X rotation of a +Z forward)
+            // ---- look: the mouse turns the look and tilts it (mouse down = look down = +X rotation of a +Z forward)
             const float sensitivity = XMConvertToRadians((std::max)(c->lookSensitivity, 0.0f));
             const float maxPitch = XMConvertToRadians(std::clamp(c->maxPitch, 0.0f, 89.9f));
             rt.yaw = std::remainder(rt.yaw + in.lookX * sensitivity, XM_2PI);
             rt.pitch = std::clamp(rt.pitch + in.lookY * sensitivity, -maxPitch, maxPitch);
-            XMStoreFloat4(&t->rotation, XMQuaternionRotationRollPitchYaw(0.0f, rt.yaw, 0.0f));
-            if (eyes.IsValid())
-                XMStoreFloat4(&eyes.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(rt.pitch, 0.0f, 0.0f));
+            rt.sinceLook = in.lookX != 0.0f || in.lookY != 0.0f ? 0.0f : rt.sinceLook + dt;
+            if (SpringArmComponent* arm = eyes.IsValid() ? eyes.TryGet<SpringArmComponent>() : nullptr)
+            {
+                if (arm->CanZoom()) arm->runtime.wantedZoom = std::clamp(arm->runtime.wantedZoom * std::pow(kZoomNotch, in.zoom), arm->nearest / arm->length, arm->farthest / arm->length);
+                // nobody looks round and it goes on: the camera comes behind it. The less, the more it comes towards the camera: that is no reason to swing round
+                const float speed = std::sqrt(rt.velocity.x * rt.velocity.x + rt.velocity.z * rt.velocity.z);
+                if (arm->followAfter > 0.0f && c->facing != CharacterFacing::Camera && rt.sinceLook > arm->followAfter && speed > 0.5f)
+                {
+                    const float off = std::remainder(rt.heading - rt.yaw, XM_2PI);
+                    rt.yaw = std::remainder(rt.yaw + off * (1.0f - std::fabs(off) / XM_PI) * (1.0f - std::exp(-kFollow * dt)), XM_2PI);
+                }
+            }
 
-            // ---- walk, jump and fall: physics says where that leads
+            // ---- where it is asked to go, as the camera looks
             float mx = std::clamp(in.moveX, -1.0f, 1.0f), mz = std::clamp(in.moveZ, -1.0f, 1.0f);
             const float amount = std::sqrt(mx * mx + mz * mz);
             if (amount > 1.0f) { mx /= amount; mz /= amount; }          // diagonals are not faster
             const float speed = in.run ? c->runSpeed : c->walkSpeed;
             const float s = std::sin(rt.yaw), co = std::cos(rt.yaw);
             // forward = (sin yaw, 0, cos yaw); right = up x forward = (cos yaw, 0, -sin yaw)
+            XMFLOAT2 asked{ (s * mz + co * mx) * speed, (co * mz - s * mx) * speed };
+            const float control = rt.grounded ? 1.0f : std::clamp(c->airControl, 0.0f, 1.0f);
+            const float now0 = std::sqrt(rt.going.x * rt.going.x + rt.going.y * rt.going.y);
+
+            // ---- the body: with the look, or towards where it is to go
+            if (c->facing == CharacterFacing::Camera) rt.heading = rt.yaw;
+            else if (amount > 1e-3f)
+            {
+                const float running = c->runSpeed > c->walkSpeed ? std::clamp((now0 - c->walkSpeed) / (c->runSpeed - c->walkSpeed), 0.0f, 1.0f) : 0.0f;
+                const float rate = c->turnSpeed > 0.0f && c->runTurnSpeed > 0.0f ? c->turnSpeed + (c->runTurnSpeed - c->turnSpeed) * running : running < 0.5f ? c->turnSpeed : c->runTurnSpeed;
+                const float off = std::remainder(std::atan2(asked.x, asked.y) - rt.heading, XM_2PI);
+                const float most = rate > 0.0f ? XMConvertToRadians(rate) * dt * control : XM_2PI;
+                rt.heading = std::remainder(rt.heading + std::clamp(off, -most, most), XM_2PI);
+            }
+            XMStoreFloat4(&t->rotation, XMQuaternionRotationRollPitchYaw(0.0f, rt.heading, 0.0f));
+            if (eyes.IsValid())                                          // (a child of the body: what the body turned is taken off again)
+                XMStoreFloat4(&eyes.Get<TransformComponent>().rotation, XMQuaternionRotationRollPitchYaw(rt.pitch, std::remainder(rt.yaw - rt.heading, XM_2PI), 0.0f));
+
+            // ---- how fast it goes: at once, or a little faster and slower with every frame
+            const auto towards = [&](float from, float to)
+            {
+                const float rate = to > from ? c->acceleration : c->braking;
+                return rate > 0.0f ? from + std::clamp(to - from, -rate * dt * control, rate * dt * control) : to;
+            };
+            if (c->facing == CharacterFacing::Steered)
+            {
+                // only the way it faces; the farther it still has to turn, the slower
+                const float ax = std::sin(rt.heading), az = std::cos(rt.heading);
+                const float wanted = std::sqrt(asked.x * asked.x + asked.y * asked.y);
+                const float straight = wanted > 1e-4f ? (asked.x * ax + asked.y * az) / wanted : 1.0f;
+                const float pace = towards(now0, wanted * (std::max)(straight, kTurningPace));
+                rt.going = { ax * pace, az * pace };
+            }
+            else
+            {
+                const float wanted = std::sqrt(asked.x * asked.x + asked.y * asked.y);
+                const float rate = wanted >= now0 && wanted > 0.0f ? c->acceleration : c->braking;
+                const float dx = asked.x - rt.going.x, dz = asked.y - rt.going.y, left = std::sqrt(dx * dx + dz * dz), most = rate * dt * control;
+                if (rate <= 0.0f || left <= most) rt.going = asked;
+                else rt.going = { rt.going.x + dx * most / left, rt.going.y + dz * most / left };
+            }
+
+            // ---- jump: also just after it left the ground without one, and pressed just before it lands
+            rt.sinceJumpKey = in.jump && !rt.jumpHeld ? 0.0f : rt.sinceJumpKey + dt;
+            rt.jumpHeld = in.jump;
+            const bool pressed = rt.sinceJumpKey <= (std::max)(c->jumpGrace, 0.0f);
+            const bool late = !rt.grounded && !rt.jumped && pressed && rt.sinceGround <= c->jumpGrace && rt.sinceGround > 0.0f;
+            const bool jumps = c->jumpSpeed > 0.0f && (late || (rt.grounded && (in.jump || pressed)));
+
+            // ---- walk, jump and fall: physics says where that leads
             CharacterMove move;
-            move.walk = { (s * mz + co * mx) * speed, 0.0f, (co * mz - s * mx) * speed };
-            move.jumpSpeed = in.jump ? (std::max)(c->jumpSpeed, 0.0f) : 0.0f;
+            move.walk = { rt.going.x, 0.0f, rt.going.y };
+            move.jumpSpeed = jumps ? c->jumpSpeed : 0.0f;
+            move.jumpInAir = late;
             move.gravity = (std::max)(c->gravity, 0.0f);
             const XMFLOAT3 feet{ t->position.x, t->position.y + rt.stepLag, t->position.z };
             const CharacterState now = physics.MoveCharacter(character, { c->radius, c->height, c->stepHeight, c->maxSlope, c->strength }, feet, move, dt);
             rt.verticalSpeed = now.verticalSpeed;
             rt.grounded = now.grounded;
             rt.velocity = now.velocity;
+            if (jumps) { rt.jumped = !now.grounded; rt.sinceJumpKey = kLongAgo; }
+            if (now.grounded) { rt.jumped = false; rt.sinceGround = 0.0f; rt.hasStood = true; }
+            else rt.sinceGround = rt.hasStood ? rt.sinceGround + dt : kLongAgo;
+            // a wall took its speed: it has to get going again
+            const float meant = std::sqrt(rt.going.x * rt.going.x + rt.going.y * rt.going.y);
+            if (dt > 0.0f && meant > 0.1f && std::sqrt(now.velocity.x * now.velocity.x + now.velocity.z * now.velocity.z) < 0.8f * meant)
+            {
+                if (c->facing != CharacterFacing::Steered) rt.going = { now.velocity.x, now.velocity.z };
+                else
+                {
+                    const float along = (std::max)((now.velocity.x * rt.going.x + now.velocity.z * rt.going.y) / meant, 0.0f);
+                    rt.going = { rt.going.x * along / meant, rt.going.y * along / meant };
+                }
+            }
             // a step puts the feet up at once; what one sees glides after them
             const float most = (std::max)(c->stepHeight, 0.0f);
             rt.stepLag = std::clamp((rt.stepLag + now.stepped) * std::exp(-kStepGlide * dt), -most, most);
@@ -337,6 +421,7 @@ namespace DXEngine
             const auto physics = std::make_shared<ScenePhysics>();
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
+            runtime.Add(MakeKeyframesSystem());
             runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
             runtime.Add(MakeCharacterControllerSystem(std::move(input), physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame

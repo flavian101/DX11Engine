@@ -6,6 +6,7 @@
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
 #include "scene/animation/AnimationStates.h"
+#include "scene/keyframes/KeyframesComponent.h"
 #include <algorithm>
 #include <cmath>
 
@@ -155,6 +156,7 @@ namespace DXEngine
             };
             Entity one = copy;
             if (MoverComponent* m = one.TryGet<MoverComponent>()) follow(m->trigger);
+            if (KeyframesComponent* k = one.TryGet<KeyframesComponent>()) follow(k->trigger);
             if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())
                 for (AnimationValue& v : a->values) follow(v.trigger);
         }

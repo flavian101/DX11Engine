@@ -245,6 +245,207 @@ static void TestCharacterLooksWithTheMouse()
     CHECK(Near(camera.GetForwardVector().y, eyeForward.y));
 }
 
+// ------------------------------------------------------------------------------------------------ the camera free of the body
+static float YawDegrees(const XMFLOAT4& q) { const XMFLOAT3 f = Forward(q); return XMConvertToDegrees(std::atan2(f.x, f.z)); }
+
+// Somebody with a camera on an arm, on level ground
+struct ThirdPerson
+{
+    Scene scene;
+    ScenePhysics physics;
+    Entity player, arm;
+    ThirdPerson()
+    {
+        TerrainSettings s = TerrainEditing::FlatSettings(129, 129, 1.0f);
+        SceneFactory::CreateTerrain(scene, nullptr, "ground", s, MaterialFactory::CreateLitMaterial("grass"));
+        TransformSystem::Update(scene);
+        player = SceneFactory::CreateThirdPersonPlayer(scene, { 0.0f, 0.05f, 0.0f });
+        arm = GameSystems::LookPivot(scene, player);
+        TransformSystem::Update(scene);
+        physics.Begin(scene);
+        Go({}, 30);
+    }
+    void Go(const PlayerInput& in, int frames, float dt = 1.0f / 60.0f)
+    {
+        for (int i = 0; i < frames; ++i)
+        {
+            GameSystems::StepCharacter(scene, physics, player, in, dt);
+            GameSystems::StepSpringArm(scene, physics, arm, dt);
+        }
+    }
+    CharacterControllerComponent& C() { return player.Get<CharacterControllerComponent>(); }
+    float Body() { return YawDegrees(player.Get<TransformComponent>().rotation); }
+    // which way the camera looks, seen from above
+    float View()
+    {
+        TransformSystem::Update(scene);
+        const XMFLOAT3 f = GameSystems::ArmCamera(scene, arm).Get<TransformComponent>().WorldForward();
+        return XMConvertToDegrees(std::atan2(f.x, f.z));
+    }
+    float Speed() { const XMFLOAT3 v = C().runtime.velocity; return std::sqrt(v.x * v.x + v.z * v.z); }
+};
+
+static void TestCameraLooksRoundTheBody()
+{
+    ThirdPerson t;
+    CHECK(t.C().facing == CharacterFacing::Movement);
+    PlayerInput look; look.lookX = 600.0f;                                       // 90 degrees to the right
+    t.Go(look, 1);
+    CHECK(Near(t.Body(), 0.0f, 0.01f) && Near(t.View(), 90.0f, 0.1f));           // it stands: only the camera went round it
+
+    // forward is where the camera looks: the body turns there while it goes, and the view stays
+    PlayerInput forward; forward.moveZ = 1.0f;
+    t.Go(forward, 5);
+    CHECK(t.Body() > 5.0f && t.Body() < 89.0f && Near(t.View(), 90.0f, 0.1f));   // (it takes a moment)
+    t.Go(forward, 60);
+    CHECK(Near(t.Body(), 90.0f, 0.1f) && Near(t.View(), 90.0f, 0.1f) && t.player.Get<TransformComponent>().position.x > 2.0f);
+    // towards the camera: it comes, face first
+    PlayerInput back; back.moveZ = -1.0f;
+    t.Go(back, 60);
+    CHECK(Near(std::fabs(t.Body()), 90.0f, 0.1f) && t.Body() < 0.0f && Near(t.View(), 90.0f, 0.1f));
+    // it stops, and stays as it stands whatever the camera does
+    t.Go({}, 60);
+    CHECK(Near(t.Speed(), 0.0f, 0.01f));
+    const float stands = t.Body();
+    t.Go(look, 3);
+    CHECK(Near(t.Body(), stands, 0.01f));
+
+    // with the camera, as in first person: the body turns with the look
+    t.C().facing = CharacterFacing::Camera;
+    t.Go(look, 1);
+    CHECK(Near(std::remainder(t.Body() - t.View(), 360.0f), 0.0f, 0.1f));
+}
+
+static void TestSpeedComesAndGoes()
+{
+    ThirdPerson t;
+    t.C().acceleration = 8.0f; t.C().braking = 16.0f;
+    PlayerInput run; run.moveZ = 1.0f; run.run = true;                           // 8 m/s: a second to get there, half a one to stand
+    t.Go(run, 30);
+    CHECK(Near(t.Speed(), 4.0f, 0.2f));
+    t.Go(run, 40);
+    CHECK(Near(t.Speed(), 8.0f, 0.05f));
+    t.Go({}, 15);
+    CHECK(Near(t.Speed(), 4.0f, 0.3f));
+    t.Go({}, 20);
+    CHECK(Near(t.Speed(), 0.0f, 0.01f));
+    // the same at another frame rate
+    const float before = t.player.Get<TransformComponent>().position.z;
+    t.Go(run, 60);
+    const float far60 = t.player.Get<TransformComponent>().position.z - before;
+    t.Go({}, 60);
+    const float again = t.player.Get<TransformComponent>().position.z;
+    t.Go(run, 30, 1.0f / 30.0f);
+    CHECK(Near(t.player.Get<TransformComponent>().position.z - again, far60, 0.2f));
+}
+
+static void TestAHorseGoesInABend()
+{
+    ThirdPerson t;
+    CharacterControllerComponent& c = t.C();
+    c.facing = CharacterFacing::Steered;
+    c.walkSpeed = 2.4f; c.runSpeed = 7.5f; c.turnSpeed = 140.0f; c.runTurnSpeed = 80.0f; c.acceleration = 5.0f; c.braking = 7.0f;
+    PlayerInput gallop; gallop.moveZ = 1.0f; gallop.run = true;
+    t.Go(gallop, 150);
+    CHECK(Near(t.Speed(), 7.5f, 0.1f));
+    // to the right at a gallop: never sideways, and it takes about a second to come round
+    PlayerInput right; right.moveX = 1.0f; right.run = true;
+    float sideways = 0.0f, slowest = 100.0f;
+    for (int i = 0; i < 40; ++i)
+    {
+        t.Go(right, 1);
+        const XMFLOAT3 f = Forward(t.player.Get<TransformComponent>().rotation), v = c.runtime.velocity;
+        sideways = (std::max)(sideways, std::fabs(v.x * f.z - v.z * f.x));
+        slowest = (std::min)(slowest, t.Speed());
+    }
+    CHECK(sideways < 0.05f && slowest > 2.0f && t.Body() > 35.0f && t.Body() < 88.0f);
+    t.Go(right, 60);
+    CHECK(Near(t.Body(), 90.0f, 0.5f) && Near(t.Speed(), 7.5f, 0.1f));
+    // back: it turns round in a small circle instead of walking backwards
+    t.Go({}, 120);
+    const XMFLOAT3 stood = t.player.Get<TransformComponent>().position;
+    PlayerInput left; left.moveX = -1.0f;
+    t.Go(left, 150);
+    CHECK(Near(t.Body(), -90.0f, 0.5f) && t.player.Get<TransformComponent>().position.x < stood.x);
+    CHECK(std::fabs(t.player.Get<TransformComponent>().position.z - stood.z) < 2.5f);
+}
+
+static void TestJumpGrace()
+{
+    // pressed a little before it lands: it jumps again; held keys and long ones are as they were
+    ThirdPerson t;
+    PlayerInput jump; jump.jump = true;
+    t.Go(jump, 1);
+    CHECK(!t.C().runtime.grounded);
+    int frames = 0;
+    while (!(t.C().runtime.verticalSpeed < 0.0f && t.player.Get<TransformComponent>().position.y < 0.2f) && ++frames < 200) t.Go({}, 1);
+    t.Go(jump, 1);                                                               // in the air: no second jump
+    CHECK(t.C().runtime.verticalSpeed < 0.0f);
+    bool rose = false;
+    for (int i = 0; i < 6; ++i) { t.Go({}, 1); rose |= t.C().runtime.verticalSpeed > 1.0f; }
+    CHECK(rose);
+    t.Go({}, 120);
+
+    // over an edge: a table 3 m high, and nothing beside it
+    Scene scene;
+    Entity table = scene.CreateEntity("table");
+    ColliderComponent box; box.shape = ColliderShape::Box; box.size = { 4.0f, 3.0f, 4.0f }; box.offset = { 0.0f, 1.5f, 0.0f };
+    table.Add<ColliderComponent>(box);
+    Entity floor = scene.CreateEntity("floor");
+    box.size = { 100.0f, 1.0f, 100.0f }; box.offset = { 0.0f, -0.5f, 0.0f };
+    floor.Add<ColliderComponent>(box);
+    for (const int late : { 3, 20 })
+    {
+        Entity who = SceneFactory::CreatePlayer(scene, { 0.0f, 3.01f, 0.0f });
+        TransformSystem::Update(scene);
+        ScenePhysics physics;
+        physics.Begin(scene);
+        CharacterRuntime& rt = who.Get<CharacterControllerComponent>().runtime;
+        PlayerInput walk; walk.moveZ = 1.0f;
+        int walked = 0;
+        do GameSystems::StepCharacter(scene, physics, who, walk, 1.0f / 60.0f); while ((rt.grounded || walked < 5) && ++walked < 200);
+        CHECK(walked < 200);
+        for (int i = 1; i < late; ++i) GameSystems::StepCharacter(scene, physics, who, walk, 1.0f / 60.0f);
+        walk.jump = true;
+        GameSystems::StepCharacter(scene, physics, who, walk, 1.0f / 60.0f);
+        CHECK((rt.verticalSpeed > 3.0f) == (late == 3));                         // a twentieth of a second is forgiven, a third of one is not
+        scene.DestroyEntity(who);
+    }
+}
+
+static void TestTheArmZoomsAndFollows()
+{
+    ThirdPerson t;
+    SpringArmComponent& a = t.arm.Get<SpringArmComponent>();
+    a.collide = false; a.lagSpeed = 0.0f;
+    const auto behind = [&] { return -GameSystems::ArmCamera(t.scene, t.arm).Get<TransformComponent>().position.z; };
+    CHECK(Near(behind(), 4.0f, 0.01f));
+    PlayerInput in; in.zoom = 3.0f;
+    t.Go(in, 1);
+    t.Go({}, 120);
+    CHECK(behind() < 3.0f && behind() > 2.5f);
+    in.zoom = 100.0f; t.Go(in, 1); t.Go({}, 180);
+    CHECK(Near(behind(), a.nearest, 0.02f));
+    in.zoom = -100.0f; t.Go(in, 1); t.Go({}, 180);
+    CHECK(Near(behind(), a.farthest, 0.05f));
+    a.nearest = a.farthest = 0.0f;                                               // it may not: as long as it is set
+    t.Go(in, 60);
+    CHECK(Near(behind(), 4.0f, 0.01f));
+
+    // the camera comes behind who goes on, only when that is asked for, and only when nobody looks round
+    PlayerInput look; look.lookX = 400.0f;                                       // 60 degrees
+    t.Go(look, 1);
+    PlayerInput left; left.moveX = -1.0f;
+    t.Go(left, 120);
+    CHECK(Near(t.View(), 60.0f, 0.1f));
+    a.followAfter = 0.5f;
+    t.Go(look, 1);
+    t.Go(left, 20);
+    CHECK(Near(t.View(), 120.0f, 0.1f));
+    t.Go(left, 60);
+    CHECK(std::fabs(std::remainder(t.View() - 120.0f, 360.0f)) > 10.0f);
+}
+
 // ------------------------------------------------------------------------------------------------ rotator, mover, the runtime
 static void TestRotatorAndMover()
 {
@@ -267,7 +468,7 @@ static void TestRotatorAndMover()
 
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
-    CHECK(game.SystemCount() == 8);
+    CHECK(game.SystemCount() == 9);
     CHECK(game.Start(scene));
     for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
 
@@ -297,6 +498,10 @@ static void TestGameInput()
     CHECK(in.lookX == 8.0f && in.lookY == -1.0f && in.moveX == 0.0f && !in.jump);
     in = input.Read();
     CHECK(in.lookX == 0.0f && in.lookY == 0.0f);                       // read once
+    MouseScrolledEvent wheel(0.0f, 1.0f);
+    input.OnEvent(wheel);
+    input.OnEvent(wheel);
+    CHECK(input.Read().zoom == 2.0f && input.Read().zoom == 0.0f);
     input.SetEnabled(false);
     input.OnEvent(a);
     CHECK(input.Read().lookX == 0.0f);
@@ -504,6 +709,11 @@ int main()
         { "character: on the ground, walking, slopes",     TestCharacterStandsOnTheGroundAndWalks },
         { "character: jump, gravity, no terrain",          TestCharacterJumpsAndFalls },
         { "character: mouse look, eyes tilt",              TestCharacterLooksWithTheMouse },
+        { "third person: the camera is free of the body",  TestCameraLooksRoundTheBody },
+        { "character: gets going, slows down",             TestSpeedComesAndGoes },
+        { "character: steered, in a bend",                 TestAHorseGoesInABend },
+        { "character: a jump a little too early or late",  TestJumpGrace },
+        { "spring arm: the wheel, following",              TestTheArmZoomsAndFollows },
         { "rotator and mover through the runtime",         TestRotatorAndMover },
         { "animation values: how a character goes",        TestWhatACharacterTellsItsAnimation },
         { "animation values: lifts and walls",             TestLiftsAndWallsAreNoWalking },

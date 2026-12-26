@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/PropertyGrid.h"
+#include "editor/inspector/TriggerField.h"
 #include "editor/SceneEditing.h"
 #include "game/GameSystems.h"
 #include "physics/TriggerComponent.h"
@@ -38,6 +39,18 @@ namespace DXEngine
                     PropertyGrid::Float("Run speed", c.runSpeed, 0.05f, 0.0f, 200.0f, "%.1f m/s", "With Shift held");
                     PropertyGrid::Float("Jump speed", c.jumpSpeed, 0.05f, 0.0f, 100.0f, "%.1f m/s", "Space: the speed it leaves the ground with");
                     PropertyGrid::Float("Gravity", c.gravity, 0.1f, 0.0f, 200.0f, "%.1f m/s2");
+                    static const char* const kFacings[] = { "With the camera", "Where it goes", "Where it goes, in a bend" };
+                    int facing = static_cast<int>(c.facing);
+                    if (PropertyGrid::Combo("Looks", facing, kFacings, IM_ARRAYSIZE(kFacings))) c.facing = static_cast<CharacterFacing>(facing);
+                    if (c.facing != CharacterFacing::Camera)
+                    {
+                        PropertyGrid::Float("Turn speed", c.turnSpeed, 2.0f, 0.0f, 36000.0f, "%.0f deg/s", "Walking and standing (0: at once)");
+                        PropertyGrid::Float("... running", c.runTurnSpeed, 2.0f, 0.0f, 36000.0f, "%.0f deg/s", "At running speed: less makes a wide bend, like a horse at a gallop");
+                    }
+                    PropertyGrid::Float("Acceleration", c.acceleration, 0.1f, 0.0f, 10000.0f, "%.1f m/s2", "How quickly it gets going (0: at once)");
+                    PropertyGrid::Float("Braking", c.braking, 0.1f, 0.0f, 10000.0f, "%.1f m/s2", "How quickly it slows down (0: at once)");
+                    PropertyGrid::Slider("Control in the air", c.airControl, 0.0f, 1.0f);
+                    PropertyGrid::Float("Jump grace", c.jumpGrace, 0.005f, 0.0f, 1.0f, "%.2f s", "A jump still works so long after an edge, and when pressed so long before landing");
                     PropertyGrid::Float("Look sensitivity", c.lookSensitivity, 0.005f, 0.0f, 5.0f, "%.3f deg/px");
                     PropertyGrid::Slider("Look up / down", c.maxPitch, 0.0f, 89.0f, "%.0f deg");
                     PropertyGrid::Float("Height", c.height, 0.01f, 0.1f, 50.0f, "%.2f m", "Of the body that bumps into things, from the feet up");
@@ -58,7 +71,7 @@ namespace DXEngine
                     }
                 }
                 else
-                    PropertyGrid::Note("Play: W A S D walk, Shift runs, Space jumps; click to look with the mouse, Esc lets it go.");
+                    PropertyGrid::Note("Play: W A S D walk, Shift runs, Space jumps, the wheel zooms; click to look with the mouse, Esc lets it go.");
             }
         };
 
@@ -103,6 +116,9 @@ namespace DXEngine
                     PropertyGrid::Float("Most lag", a.maxLag, 0.05f, 0.0f, 1000.0f, "%.2f m");
                     PropertyGrid::Checkbox("Collide", a.collide, "Pull in where something solid is between the arm and the camera");
                     PropertyGrid::Float("Margin", a.probeMargin, 0.01f, 0.0f, 10.0f, "%.2f m", "How far the camera keeps from what is solid");
+                    PropertyGrid::Float("Nearest", a.nearest, 0.05f, 0.0f, 1000.0f, "%.2f m", "The mouse wheel changes the length of a character's arm between Nearest and Farthest (both 0: it does not)");
+                    PropertyGrid::Float("Farthest", a.farthest, 0.05f, 0.0f, 1000.0f, "%.2f m");
+                    PropertyGrid::Float("Follow after", a.followAfter, 0.05f, 0.0f, 3600.0f, "%.1f s", "The camera comes behind a character that goes on, when the mouse has been still for so long (0: never)");
                     PropertyGrid::End();
                 }
                 if (!ctx.scene) return;
@@ -170,7 +186,7 @@ namespace DXEngine
                 if (!PropertyGrid::Begin("mover")) return;
                 PropertyGrid::Vec3("Offset", m.offset, 0.05f, { 0.0f, 2.0f, 0.0f });
                 PropertyGrid::Float("Duration", m.duration, 0.05f, 0.0f, 3600.0f, "%.2f s", "Seconds for one way");
-                if (ctx.scene) WaitsFor(ctx, m);
+                if (ctx.scene) TriggerField::Draw(ctx, m.trigger, "A Trigger: it moves while somebody is in there. Nothing: it moves all the time.");
                 if (!m.trigger) PropertyGrid::Checkbox("Back and forth", m.pingPong, "Off: it goes once and stays at the end");
                 else
                 {
@@ -190,47 +206,8 @@ namespace DXEngine
                     }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Trigger round it, and waits for that");
                 }
-                else if (!TriggerOf(*ctx.scene, m).IsValid())
+                else if (!TriggerField::Of(*ctx.scene, m.trigger).IsValid())
                     PropertyGrid::Note("There is no such Trigger any more: it stands still.");
-            }
-
-        private:
-            static Entity TriggerOf(Scene& scene, const MoverComponent& m)
-            {
-                Entity e = m.trigger ? scene.FindByUuid(m.trigger) : Entity();
-                return e.IsValid() && e.Has<TriggerComponent>() ? e : Entity();
-            }
-
-            // Which Trigger it waits for: chosen from the scene's, or dropped here from the Hierarchy
-            static void WaitsFor(EditorContext& ctx, MoverComponent& m)
-            {
-                Scene& scene = *ctx.scene;
-                const Entity now = TriggerOf(scene, m);
-                const std::string text = !m.trigger ? "Nothing" : now.IsValid() ? scene.Registry().get<NameComponent>(now.Id()).name : "(missing)";
-                PropertyGrid::Label("Waits for", "A Trigger: it moves while somebody is in there. Nothing: it moves all the time.");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##waits", text.c_str()))
-                {
-                    if (ImGui::Selectable("Nothing", !m.trigger)) { m.trigger = Uuid(); ctx.MarkEdited(); }
-                    for (const auto [id, trigger, name] : scene.Registry().view<TriggerComponent, NameComponent>().each())
-                    {
-                        const Uuid uuid = scene.GetUuid(scene.Wrap(id));
-                        ImGui::PushID(static_cast<int>(static_cast<uint32_t>(id)));
-                        if (ImGui::Selectable(name.name.empty() ? "(no name)" : name.name.c_str(), uuid == m.trigger)) { m.trigger = uuid; ctx.MarkEdited(); }
-                        ImGui::PopID();
-                    }
-                    ImGui::EndCombo();
-                }
-                if (ImGui::BeginDragDropTarget())
-                {
-                    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("DX_ENTITY"); p && p->DataSize == sizeof(uint32_t))      // (HierarchyPanel's)
-                        if (const entt::entity id = static_cast<entt::entity>(*static_cast<const uint32_t*>(p->Data)); scene.Registry().valid(id) && scene.Registry().all_of<TriggerComponent>(id))
-                        {
-                            m.trigger = scene.GetUuid(scene.Wrap(id));
-                            ctx.MarkEdited();
-                        }
-                    ImGui::EndDragDropTarget();
-                }
             }
         };
     }

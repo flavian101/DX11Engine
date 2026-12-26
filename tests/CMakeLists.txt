@@ -106,6 +106,7 @@ dx_add_test(scene/rock_asset_tests)             # rock files (.dxrock): the file
 dx_add_test(scene/skeleton_tests)               # the skeleton evaluator, transforms above a root bone, bounding box of a skinned mesh
 dx_add_test(scene/animation_blend_tests)       # poses, blending and crossfades: sampling, short-way rotations, interrupted fades, AnimationSystem::CrossFade
 dx_add_test(scene/animation_states_tests)      # animation states: conditions, moments, signals, blends, feet in step, editing, saved, made from a model's clips
+dx_add_test(scene/keyframes_tests)             # keyframes: the curve, turning, what can be keyed, played in the game, saved, recorded, moved as a whole
 
 dx_add_test(game/game_systems_tests)            # scene cameras (primary, view, frustum), character controller on terrain, rotator, mover, input, game.json
 dx_add_test(game/camera_director_tests)         # which camera the game looks through (priority, blends), ortho lens, spring arms
@@ -180,6 +181,7 @@ dx_add_test(editor/animation_states_panel_tests EDITOR) # the Animation window w
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
+dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look
 dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph window with the mouse: nodes, wires, undo; the Graph of a material in the Inspector; --look
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);

@@ -24,6 +24,8 @@
 #include "physics/TriggerComponent.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/animation/AnimationStatesJson.h"
+#include "scene/keyframes/Keyframes.h"
+#include "scene/keyframes/KeyframesJson.h"
 #include "scene/foliage/FoliageAsset.h"
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
@@ -95,10 +97,20 @@ namespace DXEngine
             { "radius", &CharacterControllerComponent::radius, 0.05f, 10.0f }, { "height", &CharacterControllerComponent::height, 0.1f, 50.0f },
             { "stepHeight", &CharacterControllerComponent::stepHeight, 0.0f, 10.0f }, { "maxSlope", &CharacterControllerComponent::maxSlope, 0.0f, 89.0f },
             { "strength", &CharacterControllerComponent::strength, 0.0f, 1000000.0f } };
+        // how it turns and gets going: only what differs from a character that does both at once is written
+        const NumberField<CharacterControllerComponent> kCharacterGoingFields[] = {
+            { "turnSpeed", &CharacterControllerComponent::turnSpeed, 0.0f, 36000.0f }, { "runTurnSpeed", &CharacterControllerComponent::runTurnSpeed, 0.0f, 36000.0f },
+            { "acceleration", &CharacterControllerComponent::acceleration, 0.0f, 10000.0f }, { "braking", &CharacterControllerComponent::braking, 0.0f, 10000.0f },
+            { "airControl", &CharacterControllerComponent::airControl, 0.0f, 1.0f }, { "jumpGrace", &CharacterControllerComponent::jumpGrace, 0.0f, 1.0f } };
+        const EnumName<CharacterFacing> kCharacterFacings[] = {
+            { CharacterFacing::Camera, "camera" }, { CharacterFacing::Movement, "movement" }, { CharacterFacing::Steered, "steered" } };
 
         const NumberField<SpringArmComponent> kSpringArmFields[] = {
             { "length", &SpringArmComponent::length, 0.0f, 1000.0f }, { "lagSpeed", &SpringArmComponent::lagSpeed, 0.0f, 1000.0f },
             { "maxLag", &SpringArmComponent::maxLag, 0.0f, 1000.0f }, { "probeMargin", &SpringArmComponent::probeMargin, 0.0f, 10.0f } };
+        const NumberField<SpringArmComponent> kSpringArmLookFields[] = {              // (written when they are not 0)
+            { "nearest", &SpringArmComponent::nearest, 0.0f, 1000.0f }, { "farthest", &SpringArmComponent::farthest, 0.0f, 1000.0f },
+            { "followAfter", &SpringArmComponent::followAfter, 0.0f, 3600.0f } };
 
         // ---------------------------------------------------------------- river
         Value RiverToJson(const RiverComponent& r)
@@ -450,6 +462,24 @@ namespace DXEngine
             if (had) toScene.Registry().get<MoverComponent>(to).trigger = trigger;
         }
 
+        // A copy of what the Timeline shows at some other moment has its own values again: those of time 0
+        void CopyKeyframes(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const bool previewed = fromScene.Registry().get<KeyframesComponent>(from).runtime.previewed;
+            ComponentRegistry::CopyValue<KeyframesComponent>(fromScene, from, toScene, to);
+            if (previewed) Keyframes::Rest(toScene.Wrap(to));
+        }
+
+        // the keys of one, but which Trigger it waits for is about where it is. (Its own place counts: its keys are moved there, Keyframes::FollowEdits.)
+        void ShareKeyframes(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const KeyframesComponent* own = toScene.Registry().try_get<KeyframesComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid trigger = had ? own->trigger : Uuid();
+            ShareKeepingRuntime<KeyframesComponent>(fromScene, from, toScene, to);
+            if (had) toScene.Registry().get<KeyframesComponent>(to).trigger = trigger;
+        }
+
         // the same states; what plays is each copy's own, and so is which Trigger a value looks at
         void ShareAnimationStates(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
@@ -546,6 +576,7 @@ namespace DXEngine
             const SpringArmComponent& a = e.Get<SpringArmComponent>();
             Value aj = Value::MakeObject();
             for (const auto& field : kSpringArmFields) aj.Set(field.key, a.*field.field);
+            for (const auto& field : kSpringArmLookFields) if (a.*field.field != 0.0f) aj.Set(field.key, a.*field.field);
             aj.Set("offset", Floats(&a.offset.x, 3)).Set("collide", a.collide);
             o.Set("springArm", std::move(aj));
         }
@@ -556,6 +587,7 @@ namespace DXEngine
             const Value& aj = j["springArm"];
             SpringArmComponent a;
             for (const auto& field : kSpringArmFields) ReadClamped(ctx, aj, "spring arm", field.key, a.*field.field, field.lowest, field.highest);
+            for (const auto& field : kSpringArmLookFields) ReadClamped(ctx, aj, "spring arm", field.key, a.*field.field, field.lowest, field.highest);
             if (aj.Has("offset") && !ReadFloats(aj["offset"], &a.offset.x, 3)) ctx.Warn(ctx.who + ": spring arm offset is not 3 numbers, kept the default");
             a.collide = aj["collide"].AsBool(a.collide);
             e.Add<SpringArmComponent>(a);
@@ -594,6 +626,9 @@ namespace DXEngine
             const CharacterControllerComponent& c = e.Get<CharacterControllerComponent>();
             Value cj = Value::MakeObject();
             for (const auto& field : kCharacterFields) cj.Set(field.key, c.*field.field);
+            if (c.facing != CharacterFacing::Camera) cj.Set("facing", NameOf(kCharacterFacings, c.facing));
+            const CharacterControllerComponent usual;
+            for (const auto& field : kCharacterGoingFields) if (c.*field.field != usual.*field.field) cj.Set(field.key, c.*field.field);
             o.Set("character", std::move(cj));
         }
 
@@ -601,7 +636,10 @@ namespace DXEngine
         {
             if (!j["character"].IsObject()) return;
             CharacterControllerComponent c;
-            for (const auto& field : kCharacterFields) ReadClamped(ctx, j["character"], "character", field.key, c.*field.field, field.lowest, field.highest);
+            const Value& cj = j["character"];
+            for (const auto& field : kCharacterFields) ReadClamped(ctx, cj, "character", field.key, c.*field.field, field.lowest, field.highest);
+            for (const auto& field : kCharacterGoingFields) ReadClamped(ctx, cj, "character", field.key, c.*field.field, field.lowest, field.highest);
+            if (cj.Has("facing") && !ParseEnum(kCharacterFacings, cj["facing"].AsString(), c.facing)) ctx.Warn(ctx.who + ": unknown character facing, it looks where the camera looks");
             e.Add<CharacterControllerComponent>(c);
         }
 
@@ -645,6 +683,12 @@ namespace DXEngine
             if (mj.Has("trigger") && !Uuid::Parse(mj["trigger"].AsString(), m.trigger)) ctx.Warn(ctx.who + ": the trigger the mover waits for is not an id, it moves by itself");
             ReadClamped(ctx, mj, "mover", "stay", m.stay, 0.0f, 3600.0f);
             e.Add<MoverComponent>(m);
+        }
+
+        void SaveKeyframes(ComponentSaveContext&, Entity e, Value& o) { o.Set("keyframes", KeyframesJson::Write(e.Get<KeyframesComponent>())); }
+        void LoadKeyframes(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (j["keyframes"].IsObject()) e.Add<KeyframesComponent>(KeyframesJson::Read(ctx, j["keyframes"]));
         }
 
         void SaveCollider(ComponentSaveContext&, Entity e, Value& o)
@@ -1266,5 +1310,9 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationStates"].IsObject()) e.Add<AnimationStatesComponent>(AnimationStatesJson::Read(ctx, j["animationStates"])); };
         t->share = ShareAnimationStates;
+
+        // the last of all: its keys are about values of the ones before
+        t = &registry.Register<KeyframesComponent>("Keyframes", "keyframes");
+        t->save = SaveKeyframes; t->load = LoadKeyframes; t->copy = CopyKeyframes; t->share = ShareKeyframes;
     }
 }

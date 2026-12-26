@@ -19,11 +19,12 @@ namespace DXEngine
     //
     //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on, always or for who is in a Trigger
     //   Rotator               RotatorComponent: turns at a constant rate
+    //   Keyframes             KeyframesComponent: its entity's values as somebody laid them down over time (scene/keyframes/Keyframes.h)
     //   Physics               what is solid: terrains and ColliderComponents (physics/ScenePhysics.h), which the two below share, and what
     //                         falls and is pushed (RigidBodyComponent). No world is
     //                         made for a scene that has nothing to use it
     //   CharacterController   CharacterControllerComponent: walks on and is stopped by what is solid, gravity, jump, WASD,
-    //                         mouse look (the entity turns, its child camera or spring arm tilts)
+    //                         mouse look (its child camera or spring arm turns and tilts; the body turns with it or to where it goes)
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
     //   Trigger               TriggerComponent: who is in it, who entered and who left (game/Triggers.h)
     //   Water ripples         WaterRipplesComponent: rings where characters, Rigid bodies and Water disturbers move in water (game/WaterRipples.h)
@@ -39,6 +40,7 @@ namespace DXEngine
 
         std::unique_ptr<IGameSystem> MakeMoverSystem();
         std::unique_ptr<IGameSystem> MakeRotatorSystem();
+        std::unique_ptr<IGameSystem> MakeKeyframesSystem();
         std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeCharacterControllerSystem(PlayerInputSource input, std::shared_ptr<ScenePhysics> physics);
 

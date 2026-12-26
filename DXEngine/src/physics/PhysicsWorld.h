@@ -40,6 +40,7 @@ namespace DXEngine
     {
         DirectX::XMFLOAT3 walk{ 0, 0, 0 };   // metres a second; only x and z are used
         float jumpSpeed = 0.0f;              // more than 0: leaves the ground upwards with it, when it stands on some
+        bool  jumpInAir = false;             // ... or does not (it has only just left it)
         float gravity = 18.0f;               // metres a second squared
     };
 

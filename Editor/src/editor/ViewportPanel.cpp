@@ -3,6 +3,7 @@
 #include "assets/AssetNames.h"
 #include "AssetsPanel.h"
 #include "AnimationStatesPanel.h"
+#include "TimelinePanel.h"
 #include "MaterialGraphPanel.h"
 #include "HierarchyPanel.h"
 #include "EntityBounds.h"
@@ -380,11 +381,11 @@ namespace DXEngine
 
         // The viewport's keys work while it has the keyboard, and also while the mouse is over it: picking a tool in the Tools window
         // must not turn the brush and mode keys off. Not while the keyboard is in the Hierarchy, whose Delete / Ctrl+D are its own, nor in
-        // the Animation window: its Delete is about a state, not about the character; nor in the Material graph window: about a node; nor in the Content Browser: about a file.
+        // the Animation window: its Delete is about a state, not about the character; nor in the Timeline: about a key; nor in the Material graph window: about a node; nor in the Content Browser: about a file.
         const ImGuiWindow* keyboard = ImGui::GetCurrentContext()->NavWindow;
         const auto keysIn = [&](const char* window) { return keyboard && keyboard->RootWindow && std::strcmp(keyboard->RootWindow->Name, window) == 0; };
         const bool hierarchyKeys = keysIn(HierarchyPanel::kWindowTitle);
-        if ((ctx.viewportFocused || (ctx.viewportHovered && !hierarchyKeys && !keysIn(AnimationStatesPanel::kWindowTitle) && !keysIn(MaterialGraphPanel::kWindowTitle) && !keysIn(AssetsPanel::kWindowTitle))) && !ctx.flying && !ImGui::GetIO().WantTextInput)
+        if ((ctx.viewportFocused || (ctx.viewportHovered && !hierarchyKeys && !keysIn(AnimationStatesPanel::kWindowTitle) && !keysIn(TimelinePanel::kWindowTitle) && !keysIn(MaterialGraphPanel::kWindowTitle) && !keysIn(AssetsPanel::kWindowTitle))) && !ctx.flying && !ImGui::GetIO().WantTextInput)
             HandleShortcuts(ctx);
         // F frames the selection from the Hierarchy too (Unity's Hierarchy and Unreal's Outliner do): pick a row, press F, see it
         else if (hierarchyKeys && !ctx.flying && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl

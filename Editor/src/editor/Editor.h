@@ -8,6 +8,7 @@
 #include "assets/model/ModelLoader.h"
 #include <filesystem>
 #include "AnimationStatesPanel.h"
+#include "TimelinePanel.h"
 #include "MaterialGraphPanel.h"
 #include "ConsolePanel.h"
 #include "HierarchyPanel.h"
@@ -184,6 +185,7 @@ namespace DXEngine
         std::shared_ptr<ModelLoader::Shared> m_Loaded = ModelLoader::MakeShared();     // what the model loaders of all threads have in common
         AssetsPanel    m_Assets;
         ConsolePanel   m_Console;
+        TimelinePanel m_Timeline;                           // keyframes of whatever is selected (View > Timeline)
         AnimationStatesPanel m_Animation;                   // the graph that chooses a character's animation (View > Animation)
         std::unique_ptr<SceneFileController> m_SceneFile;   // New / Open / Save / Save As (built in the constructor: its hooks need the panels)
         SceneBrowser   m_SceneBrowser;                      // the project's scenes: the Scenes window, the Save Scene and Open Scene dialogs
@@ -226,6 +228,7 @@ namespace DXEngine
         bool  m_ShowMaterialGraph = false;  // View > Material graph, or "Open the graph" in the Inspector
         uint64_t m_GraphsSeen = 0;          // the shader cache's GraphGeneration() that the probes and the small pictures know
         bool  m_ShowAnimation = false;      // View > Animation, or "Open the graph" in the Inspector
+        bool  m_ShowTimeline = false;       // View > Timeline, or "Open the Timeline" in the Inspector
         bool  m_ShowShortcuts = false;
         bool  m_ResetLayout   = false;
         float m_PlayHint = 0.0f;                    // seconds left of the "F1 to stop" hint after entering play mode

@@ -25,6 +25,7 @@ namespace DXEngine
         Probe,                                                // a place's own reflections
         Material,                                             // how a surface looks
         States,                                               // which animation plays, and when
+        Keyframe, Record, ToStart,                            // the Timeline
         Star, StarOutline, Clock                              // favourites (or not one yet), used last
     };
 

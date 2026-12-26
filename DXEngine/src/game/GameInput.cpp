@@ -7,7 +7,9 @@ namespace DXEngine
 {
     void GameInput::OnEvent(Event& event)
     {
-        if (!m_Enabled || event.GetEventType() != EventType::MouseMoved) return;
+        if (!m_Enabled) return;
+        if (event.GetEventType() == EventType::MouseScrolled) { m_Zoom += static_cast<MouseScrolledEvent&>(event).GetYOffset(); return; }
+        if (event.GetEventType() != EventType::MouseMoved) return;
         auto& moved = static_cast<MouseMovedEvent&>(event);
         if (!moved.GetIsCaptured()) return;                 // a free cursor is pointing at something, not turning the view
         m_LookX += moved.GetX();
@@ -20,6 +22,7 @@ namespace DXEngine
         if (!m_Enabled) return in;
         in.lookX = m_LookX;
         in.lookY = m_LookY;
+        in.zoom = m_Zoom;
         Clear();
         if (!Input::HasInstance()) return in;
 

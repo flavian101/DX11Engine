@@ -13,6 +13,7 @@ namespace DXEngine
         bool  crouch = false;        // held (C / Left Ctrl): a fly camera goes down
         float lookX = 0.0f;          // mouse movement this frame, in pixels: right positive
         float lookY = 0.0f;          // down positive
+        float zoom = 0.0f;           // notches of the mouse wheel this frame: towards what is looked at positive
     };
 
     // Asked once per frame by the systems that need input. Empty = nobody plays (no movement, no look).

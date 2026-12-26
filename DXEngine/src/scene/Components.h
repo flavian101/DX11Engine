@@ -504,6 +504,7 @@ namespace DXEngine
         bool  started = false;
         DirectX::XMFLOAT3 origin{ 0.0f, 0.0f, 0.0f };   // where the camera's end of the lag is, world space
         float length = 0.0f;               // the length in use (pulled in by a collision, eased back out)
+        float zoom = 1.0f, wantedZoom = 1.0f;   // times 'length': the wheel asks for one, the arm glides there
     };
 
     struct SpringArmComponent
@@ -514,6 +515,13 @@ namespace DXEngine
         float maxLag = 2.0f;               // the farthest it may trail, metres
         bool  collide = true;              // pull in where something solid is between the arm and the camera
         float probeMargin = 0.3f;          // how far the camera stays from what it hits, metres
+        // the mouse wheel brings the camera of a character nearer and farther, between these (metres); the same or 0 = it does not
+        float nearest = 0.0f;
+        float farthest = 0.0f;
+        // a character that goes on while nobody moves the mouse gets the camera behind it again, after so many seconds; 0 = never
+        float followAfter = 0.0f;
+
+        bool CanZoom() const { return length > 0.0f && farthest > nearest; }
 
         SpringArmRuntime runtime;          // never saved
     };
@@ -524,15 +532,31 @@ namespace DXEngine
     // duplicate or a scene put back after Play begins afresh.
     // ------------------------------------------------------------------
 
-    // A walking character: WASD moves it over whatever is solid (terrain, Colliders: physics/ScenePhysics.h), the mouse turns it (yaw)
-    // and tilts its child camera (pitch), Space jumps, Shift runs, gravity pulls it down. It is an upright capsule: walls and slopes too
+    // A walking character: WASD moves it over whatever is solid (terrain, Colliders: physics/ScenePhysics.h), the way its camera looks; the
+    // mouse turns and tilts that look, Space jumps, Shift runs, gravity pulls it down. It is an upright capsule: walls and slopes too
     // steep stop it, low steps do not. Where nothing solid is under it at any depth, the height it last stood at is the floor.
+    // Where its body looks is CharacterFacing's to say: with the camera (first person, a shooter), or where it goes, while the camera looks
+    // round it freely (third person). Its speed may take time to come and go, and an animal walks only the way it faces, in a bend.
     // The entity is the character's feet and should be a root (it moves in its parent's space); give it a child with a
     // CameraComponent at eye height to look through it (SceneFactory::CreatePlayer).
+    enum class CharacterFacing : uint8_t
+    {
+        Camera,        // the body turns with the look (Unreal: use controller rotation yaw)
+        Movement,      // the body turns to where it goes, and stays as it is while it stands (Unreal: orient rotation to movement)
+        Steered        // the same, but it goes only where it faces: to the side is a bend, back is a turn (a horse, a car)
+    };
+
     struct CharacterRuntime
     {
         bool  started = false;             // the system has read the facing from the transform
-        float yaw = 0.0f;                  // radians about +Y
+        float yaw = 0.0f;                  // radians about +Y: where the camera looks
+        float heading = 0.0f;              // radians about +Y: where the body looks (the same with CharacterFacing::Camera)
+        DirectX::XMFLOAT2 going{ 0.0f, 0.0f };   // metres a second over the ground (x, z) that it means to go: with an acceleration, on the way to what is asked
+        float sinceLook = 0.0f;            // seconds since the mouse last moved
+        float sinceGround = 0.0f;          // seconds since it last stood
+        float sinceJumpKey = 1000.0f;      // seconds since jump was last pressed (not held)
+        bool  jumpHeld = false, jumped = false;   // the key was down a frame ago; it is in the air because it jumped
+        bool  hasStood = false;            // on the ground, since the game started
         float pitch = 0.0f;                // radians, the child camera's tilt
         float verticalSpeed = 0.0f;        // metres a second, up positive
         bool  grounded = false;
@@ -541,7 +565,12 @@ namespace DXEngine
 
         CharacterRuntime() = default;
         CharacterRuntime(const CharacterRuntime&) {}
-        CharacterRuntime& operator=(const CharacterRuntime&) { started = false; yaw = pitch = verticalSpeed = stepLag = 0.0f; velocity = { 0.0f, 0.0f, 0.0f }; grounded = false; return *this; }
+        CharacterRuntime& operator=(const CharacterRuntime&)
+        {
+            started = false; yaw = heading = pitch = verticalSpeed = stepLag = 0.0f; velocity = { 0.0f, 0.0f, 0.0f }; grounded = false;
+            going = { 0.0f, 0.0f }; sinceLook = sinceGround = 0.0f; sinceJumpKey = 1000.0f; jumpHeld = jumped = hasStood = false;
+            return *this;
+        }
     };
 
     struct CharacterControllerComponent
@@ -558,6 +587,14 @@ namespace DXEngine
         float stepHeight = 0.4f;           // metres: a step no higher is walked up
         float maxSlope = 50.0f;            // degrees: steeper ground is slid down
         float strength = 500.0f;           // newtons: how hard it pushes what falls (a Rigid body) out of its way
+        // how it turns and gets going
+        CharacterFacing facing = CharacterFacing::Camera;
+        float turnSpeed = 540.0f;          // degrees a second (Movement, Steered); 0 = at once
+        float runTurnSpeed = 540.0f;       // the same at running speed: a horse at a gallop takes a wide bend
+        float acceleration = 0.0f;         // metres a second squared, until it goes as fast as asked; 0 = at once
+        float braking = 0.0f;              // the same for getting slower; 0 = at once
+        float airControl = 1.0f;           // 0..1: how much of its turning and accelerating is left in the air
+        float jumpGrace = 0.1f;            // seconds: a jump still works so long after an edge was passed, and when pressed so long before landing
 
         CharacterRuntime runtime;
     };

@@ -541,7 +541,7 @@ namespace DXEngine
 
         // ---- the speed it wants
         const bool stood = w.grounded, onSomething = stood && c.IsSupported();
-        const bool jumps = stood && move.jumpSpeed > 0.0f;
+        const bool jumps = (stood || move.jumpInAir) && move.jumpSpeed > 0.0f;
         JPH::Vec3 under = JPH::Vec3::sZero();                            // the speed of what it stands on
         w.footing->standsOn = onSomething ? c.GetGroundBodyID() : JPH::BodyID();
         if (onSomething)
@@ -564,7 +564,8 @@ namespace DXEngine
         }
         else
         {
-            if (jumps) { w.verticalSpeed = move.jumpSpeed + std::max(under.GetY(), 0.0f); w.carried = JPH::Vec3(under.GetX(), 0.0f, under.GetZ()); }
+            if (jumps) w.verticalSpeed = move.jumpSpeed + std::max(under.GetY(), 0.0f);
+            if (jumps && stood) w.carried = JPH::Vec3(under.GetX(), 0.0f, under.GetZ());
             w.verticalSpeed -= std::max(move.gravity, 0.0f) * seconds;
             speed = walk + w.carried + JPH::Vec3(0, w.verticalSpeed, 0);
         }

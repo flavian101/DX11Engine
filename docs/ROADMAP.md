@@ -620,8 +620,23 @@ needs the one before it):
   * Tests: `animation_states_tests`, `animation_states_panel_tests` (`--look <folder>` writes pictures of the window), `game_systems_tests`.
   * *Not in A2:* clips from another file than the model's (a file for each animation, as Mixamo gives them), a blend over two numbers (sideways
     steps), layers and masks, states inside states, seeing the graph while the game runs in the editor.
-* A3 (not done): **keyframes for anything**: tracks that animate a component's properties (an entity's transform, a light's intensity and
-  colour, a material value), a clip asset, a timeline panel in the editor to record and scrub; the scene's own animation, not only bones.
+* A3 (done, tested natively; **not yet tried by hand in the editor**): **keyframes for anything**: the scene's own animation, not only bones. A door that
+  opens, a light that flickers, a camera that flies past.
+  * `KeyframesComponent` (`scene/keyframes/`) sits on the entity it animates and is about nothing else: a track for each property that changes, its keys
+    in the scene file. So a copy, a linked copy and a prefab of it are complete, and nothing has it by default. Once, again and again, or back and forth; it
+    begins with the game, when somebody comes into a Trigger, or when a game's code says so (`Keyframes::Start / Stop`).
+  * What can have keys is one list (`KeyframeProperties`): place, rotation, scale, a light's colour, brightness and range, a camera's field of view, a mesh's
+    visibility, a material's colour and glow (one entry for each material of the mesh), an Animator's speed. A game adds its own with `Register`.
+  * Between keys it goes *Smooth* (a curve that never swings past a key and slows down where it turns round), at one speed, or it stays and jumps.
+    Rotations turn the short way: more than half a turn needs a key in between.
+  * **What is written down is time 0.** A keyed value is its value at the start in the file, in Undo, in a copy and when the game begins. `KeyframePreview`
+    shows another moment only between two steps. Moving the object while it is at the start moves all of its keys along; with *Record* on, a change is
+    a key at the moment that is seen; without it a keyed value goes back to what its keys say, and the status bar tells why.
+  * A material others draw with, too, is not animated for all of them: its first key gives the entity an override of its own.
+  * *Timeline window* (`TimelinePanel`, View > Timeline): a row for each property, keys to click, box, drag, copy and paste, the ruler to scrub, play, Record.
+  * Tests: `keyframes_tests`, `timeline_panel_tests` (`--look <folder>` writes a picture of the window), `game_systems_tests`.
+  * *Not in A3:* a curve editor (free tangents), one animation file shared by different objects (copy and paste the keys, or make a prefab), a sequence
+    that cuts between cameras and characters.
 * A4 (not done): **animation events** (a callback at a time in a clip: a footstep, a hit frame) and root motion.
 
 ### Terrain and world building (its own series, T1 to T4)
@@ -1242,7 +1257,9 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     camera / Editor view, kept in the prefs (`play_from`). A scene without a camera plays from the editor view as before. While playing,
     a click captures the mouse for looking and Escape lets it go.
   * *Gameplay systems*: `GameSystems::RegisterBuiltIn(GameRuntime&, input)`, used by the editor's Play and by `Game.exe`:
-    `CharacterControllerComponent` (walks on every terrain via `TerrainQuery::HeightAt`, gravity, jump, run, WASD / arrows, mouse look
+    `CharacterControllerComponent` (its *Looks* setting: with the camera, as in first person; where it goes, the camera free to look round it, as
+    `bOrientRotationToMovement` in Unreal; or where it goes in a bend, for a horse or a vehicle. Turn speeds, acceleration, braking, control in the air,
+    a grace time for jumps; the defaults are how it always was, Create > Player (third person) uses the second) (walks on every terrain via `TerrainQuery::HeightAt`, gravity, jump, run, WASD / arrows, mouse look
     through a camera child "Eyes"; where there is no terrain the height it started at is the floor), `RotatorComponent` (own or world
     axis) and `MoverComponent` (offset, duration, ping-pong, smoothstep). Runtime state is never saved and resets on copy, so Stop and
     snapshots start it fresh. `GameInput` turns keys and captured mouse moves into a `PlayerInput`. Create > Player makes a walker with
@@ -1335,7 +1352,8 @@ cameras, J hierarchy and Inspector. One commit per phase.
     view; perspective / orthographic switch half way). Game.exe and the editor's Play both use it; Play starts with a cut.
   * `SpringArmComponent` and its system (after the character controller): the arm holds its camera child `length` behind it and
     `offset` across and up, pulled in at once where the ground is between them, eased back out, never under the ground, trailing
-    the arm by `lagSpeed` and at most `maxLag`. A character controller tilts its arm instead of a camera. Create > "Player (third
+    the arm by `lagSpeed` and at most `maxLag`. The mouse wheel makes it shorter or longer between `nearest` and `farthest`, and `followAfter` brings the
+    camera behind who goes on when nobody has looked round for that long; both are off by default. A character controller turns and tilts its arm instead of a camera. Create > "Player (third
     person)" makes a player, a stand-in body and an arm with the view camera; the Inspector has a Spring Arm section (editing it
     moves the camera in the editor too) and the Camera section shows the new settings and which camera the game uses.
   * Editor: Align selection to view (Ctrl+Shift+F), Align view to selection, and Pilot (Ctrl+Shift+P): the viewport looks through

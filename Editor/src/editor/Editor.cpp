@@ -33,6 +33,7 @@
 #include "input/Input.h"
 #include <chrono>
 #include "scene/LinkedCopies.h"
+#include "scene/keyframes/Keyframes.h"
 #include "LoadingBar.h"
 #include "core/LoadProgress.h"
 #include "renderer/Renderer.h"
@@ -353,6 +354,7 @@ namespace DXEngine
         m_HistoryStarted = true;
         if (!m_Ctx.scene) return;
         m_Ctx.editsPending = false;
+        m_Ctx.timeline.Rest(m_Ctx);
         if (WorldSystems::Settle(*m_Ctx.scene, m_Ctx.device, true)) Notify("A river's bed was put right in a terrain that is back");      // (the scene is then changed)
         const UndoHistory::Outcome r = m_History.Reset(*m_Ctx.scene, *MakeBridge());
         if (r.ok) m_HistoryRefused = false;
@@ -363,8 +365,10 @@ namespace DXEngine
     {
         if (!m_Ctx.scene || !m_Ctx.editsPending) return;
         m_Ctx.editsPending = false;
+        m_Ctx.timeline.BeginStep(m_Ctx);                    // (what the Timeline shows is not what the scene is; shown again by TrackEdits)
         // what was edited is what is selected: its linked copies take the change (one object in several places), in the same step
         LinkedCopies::SyncFrom(*m_Ctx.scene, m_Ctx.selection.All());
+        Keyframes::FollowEdits(*m_Ctx.scene);               // (the same keys, where each of the copies stands)
         WorldSystems::Settle(*m_Ctx.scene, m_Ctx.device);         // rivers whose course changed dig again: part of this step
         if (!m_History.IsActive()) { StartHistory(); SaveMaterialFiles(); return; }      // refused earlier: the scene may be writable now
 
@@ -394,7 +398,7 @@ namespace DXEngine
         ImGuiContext& g = *ImGui::GetCurrentContext();
         if (g.ActiveIdHasBeenEditedThisFrame) m_Ctx.editsPending = true;       // any widget that changed a value this frame
 
-        if (!InAGesture()) { CommitEdits(); m_Ctx.materialGesture.End(); }
+        if (!InAGesture()) { CommitEdits(); m_Ctx.materialGesture.End(); m_Ctx.timeline.Show(m_Ctx); }
         // The shader of a material graph is ready, which was not when the probes looked: they look again.
         if (const auto shaders = Renderer::HasInstance() ? Renderer::Get().GetShaderCache() : nullptr; shaders && shaders->GraphGeneration() != m_GraphsSeen)
         {
@@ -440,6 +444,7 @@ namespace DXEngine
     {
         if (!m_Ctx.scene) return;
         CommitEdits();                                      // an edit that is still pending belongs in the history before we step back
+        m_Ctx.timeline.Rest(m_Ctx);
         if (!m_History.IsActive()) { Notify("Undo is off for this scene"); return; }
         if (undo ? !m_History.CanUndo() : !m_History.CanRedo()) return;
 
@@ -469,6 +474,7 @@ namespace DXEngine
             return;
         }
         CommitEdits();                                      // an edit still pending is a step of its own
+        m_Ctx.timeline.Rest(m_Ctx);
         std::vector<Entity> keep;                           // (as ApplyHistory)
         keep.push_back(m_StressTest);
         for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
@@ -496,6 +502,7 @@ namespace DXEngine
         // not when that would take away what can be redone.
         if (!m_Ctx.sceneAssets.IsPending() && (InAGesture() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || m_Ctx.sceneAssets.CopiesWait(m_Ctx, m_History.CanRedo()))) return;
         CommitEdits();
+        m_Ctx.timeline.Rest(m_Ctx);
         std::vector<Entity> keep;
         keep.push_back(m_StressTest);
         for (Entity e : m_Hierarchy.Model().ExpandedEntities(*m_Ctx.scene)) keep.push_back(e);
@@ -526,6 +533,7 @@ namespace DXEngine
         }
         if (files.HasWaited()) { files.LookAgain(m_Ctx); return; }
         CommitEdits();
+        m_Ctx.timeline.Rest(m_Ctx);
         if (files.IsMove() && m_Ctx.scene && !m_History.IsActive())        // (it cannot be written down whole, so nobody can say which names stand in it)
         {
             files.Drop();
@@ -600,6 +608,7 @@ namespace DXEngine
         if (!m_Ctx.scene) { Notify("Nothing to play: there is no scene"); return false; }
         m_Ctx.pilot.End(m_Ctx);                             // (the game has the scene now; the view goes back to the editor's)
         CommitEdits();                                      // the history is up to date: Stop puts back what the last step is
+        m_Ctx.timeline.Rest(m_Ctx);                         // (the game starts from time 0)
         m_Ctx.device = Renderer::Get().GetDevice();
 
         // What the editor holds by entity handle and wants back after the scene is restored: the stress-test parent, then every
@@ -932,6 +941,8 @@ namespace DXEngine
         { DX_CPU_SCOPE("Files moved or deleted"); ApplyFileRequests(); }
         { DX_CPU_SCOPE("Models that arrived"); BringInModels(); }                              // also while the Content Browser is hidden
 
+        { DX_CPU_SCOPE("Timeline (what is seen)"); m_Ctx.timeline.Update(m_Ctx, m_ShowTimeline && m_Timeline.IsSeen(), ImGui::GetIO().DeltaTime); }
+
         // The order matters: the bars first (each one shrinks the area left), then the dock space inside what is left.
         { DX_CPU_SCOPE("Main menu"); DrawMainMenu(); }
         bool playPressed = false;
@@ -961,7 +972,7 @@ namespace DXEngine
                 else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) m_SceneFile->New(m_Ctx);
                 else if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { if (io.KeyShift) RequestRedo(); else RequestUndo(); }
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) RequestRedo();
-                else if (ImGui::IsKeyPressed(ImGuiKey_A, false)) { if (!m_Assets.HasKeyboard()) SelectAll(); }      // (the Content Browser: its tiles)
+                else if (ImGui::IsKeyPressed(ImGuiKey_A, false)) { if (!m_Assets.HasKeyboard() && !m_Timeline.HasKeyboard()) SelectAll(); }      // (the Content Browser: its tiles; the Timeline: its keys)
                 else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F, false) && !IsPlaying()) ViewAlignment::AlignSelectionToView(m_Ctx);
                 else if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false) && !IsPlaying()) ViewAlignment::TogglePilot(m_Ctx);
             }
@@ -1039,6 +1050,21 @@ namespace DXEngine
             else
                 ImGui::SetNextWindowSize(ImVec2(900.0f * EditorTheme::Scale(), 420.0f * EditorTheme::Scale()), ImGuiCond_FirstUseEver);
             m_Animation.OnImGui(m_Ctx, &m_ShowAnimation);
+        }
+        {
+            DX_CPU_SCOPE("Timeline");
+            const ImGuiWindow* window = ImGui::FindWindowByName(TimelinePanel::kWindowTitle);
+            if (TimelinePanel::TakeShowRequest())
+            {
+                m_ShowTimeline = true;
+                if (window && window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+                else ImGui::SetNextWindowFocus();
+            }
+            if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
+                ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);
+            else
+                ImGui::SetNextWindowSize(ImVec2(1000.0f * EditorTheme::Scale(), 320.0f * EditorTheme::Scale()), ImGuiCond_FirstUseEver);
+            m_Timeline.OnImGui(m_Ctx, &m_ShowTimeline);
         }
         {
             DX_CPU_SCOPE("Material graph");
@@ -1213,6 +1239,7 @@ namespace DXEngine
             ImGui::MenuItem(SceneBrowser::kWindowTitle, nullptr, &m_ShowScenes);
             ImGui::MenuItem(ConsolePanel::kWindowTitle, nullptr, &m_ShowConsole);
             ImGui::MenuItem(AnimationStatesPanel::kWindowTitle, nullptr, &m_ShowAnimation);
+            ImGui::MenuItem(TimelinePanel::kWindowTitle, nullptr, &m_ShowTimeline);
             ImGui::MenuItem(MaterialGraphPanel::kWindowTitle, nullptr, &m_ShowMaterialGraph);
             ImGui::Separator();
             ImGui::MenuItem("Collision", nullptr, &m_Ctx.showCollision);
@@ -1381,6 +1408,7 @@ namespace DXEngine
             ImGui::DockBuilderDockWindow(AssetsPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(ConsolePanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(AnimationStatesPanel::kWindowTitle, bottom);
+            ImGui::DockBuilderDockWindow(TimelinePanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow(MaterialGraphPanel::kWindowTitle, bottom);
             ImGui::DockBuilderDockWindow("Viewport", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
