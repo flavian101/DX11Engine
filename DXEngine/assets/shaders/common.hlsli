@@ -1295,11 +1295,11 @@ float3 CalculateLocalLight(LightGPU light, float3 worldPos, LitSurface s)
 }
 
 // The cluster of this pixel. 'svPosition' is the pixel shader's SV_POSITION: xy = pixel coordinates in the render
-// target, w = 1 / w_clip, and for a perspective projection w_clip IS the view-space depth.
+// target, w = w_clip (as it is: not 1 / w_clip, which is what GLSL gives), and for a perspective projection that IS the view-space depth.
 // The slice formula is the one LightClusterer uses on the CPU (the unit tests drive both from the same constants).
 uint ClusterIndexOf(float4 svPosition)
 {
-    float viewZ = 1.0 / svPosition.w;
+    float viewZ = svPosition.w;
     int slice = (int)floor(log(max(viewZ, 1e-4)) * clusterSliceScale + clusterSliceBias);
     slice = clamp(slice, 0, (int)clusterGrid.z - 1);
     

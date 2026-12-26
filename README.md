@@ -8,7 +8,7 @@ workflow, model import through Assimp (including skeletal animation), and an edi
 transform gizmo and renderer panels.
 
 What it is not yet: a finished game runtime. Scenes can be saved and loaded, but the starting scene is still built in C++; Play
-runs gameplay systems (`GameRuntime`) and Stop puts the scene back; scenes are drawn as linear HDR light and tone mapped (ACES Filmic by default), and lit from an environment (a procedural sky or an HDR image, baked on the CPU). [docs/ROADMAP.md](docs/ROADMAP.md) lists what is wrong and what comes next.
+runs gameplay systems (`GameRuntime`) and Stop puts the scene back; scenes are drawn as linear HDR light and tone mapped (ACES Filmic by default), and lit from an environment (a procedural sky or an HDR image, baked on the CPU). [docs/ROADMAP.md](docs/ROADMAP.md) lists what is wrong and what comes next, [docs/ENGINE_GAPS.md](docs/ENGINE_GAPS.md) what a story game still needs.
 
 ## Build
 

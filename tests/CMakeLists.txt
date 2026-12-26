@@ -204,6 +204,7 @@ dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, 
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards
 dx_add_test(renderer/water_ripples_render_tests GPU)    # rings in the picture where they are in the world; the same picture bit for bit without them; --look, --cost
 dx_add_test(renderer/view_culling_render_tests GPU)     # with and without culling the same picture, perspective and orthographic
+dx_add_test(renderer/light_grid_render_tests GPU)       # lamps near and far light the same with the grid of cells as when every pixel asks every lamp
 dx_add_test(renderer/water_waves_render_tests GPU)      # waves on seas, lakes and rivers: they move, run downstream, calm far away and with no strength; --look, --cost
 dx_add_test(renderer/material_graph_render_tests GPU)   # node graphs of materials: nothing changed is no pixel changed; glow over time, values without shaders, a dissolve and its shadow
 add_test(NAME material_graph_render_tests_glass COMMAND material_graph_render_tests --holes-and-glass)      # its other two parts: each makes many shaders

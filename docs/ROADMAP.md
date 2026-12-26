@@ -556,6 +556,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`). A model that falls is up to 16 tight pieces, not one (`convex_pieces_tests`).
   Measured in Release with `edit_benchmark` (1025 x 1025 terrain, 379 000 scattered things, 500 falling boxes): physics 5.8 ms a frame while they settle,
   1.6 ms at rest. Next: switching scenes, on Triggers. Audio is decided only when a game needs it.
+  What a small story game still misses, with how other engines do it and an order to build in: [ENGINE_GAPS.md](ENGINE_GAPS.md).
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
