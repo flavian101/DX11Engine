@@ -69,6 +69,7 @@ dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as somet
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
+dx_add_test(scene/view_range_tests)             # places the game draws only from near: what is left out, by whom, saved and loaded
 dx_add_test(scene/picking_tests)                # what a click selects: exact triangles, tight local boxes, culled faces, click tolerance
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/prefab_tests)                 # prefabs: copies, their own changes, updating the file, reverting, prefabs in prefabs, undo, missing files
@@ -218,6 +219,7 @@ dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
 dx_add_test(renderer/scene_benchmark GPU)      # not a test: what the frames of a real project's scene cost, standing, turning and walking; writes the pictures
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
+dx_add_test(assets/skeleton_import_tests)      # the skeleton of an imported model: the bones of all its meshes, the joints between them
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
 
 # 'dx_tests' builds every test:  cmake --build build --target dx_tests

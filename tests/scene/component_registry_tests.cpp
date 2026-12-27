@@ -50,6 +50,7 @@ static void TestEveryEngineComponentIsRegistered()
     e.Add<EditorFlagsComponent>();
     e.Add<CharacterControllerComponent>();
     e.Add<RotatorComponent>();
+    e.Add<ViewRangeComponent>();
     e.Add<MoverComponent>();
     e.Add<ColliderComponent>();
     e.Add<RigidBodyComponent>();

@@ -615,6 +615,14 @@ namespace DXEngine
         bool  localAxis = true;            // the axis turns with the entity (false: a world axis)
     };
 
+    // The game draws its entity and everything below it only while the camera is at most 'distance' metres from the centre: a valley behind the
+    // mountains, the inside of a house. Only the picture: what is far away stays solid, moves and triggers. See ViewRange (scene/ViewRange.h).
+    struct ViewRangeComponent
+    {
+        float distance = 100.0f;                        // metres
+        DirectX::XMFLOAT3 centre{ 0.0f, 0.0f, 0.0f };   // of the range, in the entity's own space
+    };
+
     // Moves its entity from where it stands to 'offset' further on and, with pingPong, back again (a door, a lift, a platform); by itself, or when somebody comes.
     struct MoverRuntime
     {

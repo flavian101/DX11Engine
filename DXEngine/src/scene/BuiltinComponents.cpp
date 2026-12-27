@@ -675,6 +675,24 @@ namespace DXEngine
             e.Add<RotatorComponent>(r);
         }
 
+        void SaveViewRange(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const ViewRangeComponent& r = e.Get<ViewRangeComponent>();
+            Value rj = Value::MakeObject();
+            rj.Set("distance", r.distance).Set("centre", Floats(&r.centre.x, 3));
+            o.Set("viewRange", std::move(rj));
+        }
+
+        void LoadViewRange(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["viewRange"].IsObject()) return;
+            const Value& rj = j["viewRange"];
+            ViewRangeComponent r;
+            ReadClamped(ctx, rj, "view range", "distance", r.distance, 0.0f, 100000.0f);
+            if (rj.Has("centre") && !ReadFloats(rj["centre"], &r.centre.x, 3)) ctx.Warn(ctx.who + ": the view range's centre is not 3 numbers, kept the default");
+            e.Add<ViewRangeComponent>(r);
+        }
+
         void SaveMover(ComponentSaveContext&, Entity e, Value& o)
         {
             const MoverComponent& m = e.Get<MoverComponent>();
@@ -1263,6 +1281,9 @@ namespace DXEngine
 
         t = &registry.Register<RotatorComponent>("Rotator", "rotator");
         t->save = SaveRotator; t->load = LoadRotator;
+
+        t = &registry.Register<ViewRangeComponent>("View range", "viewRange");
+        t->save = SaveViewRange; t->load = LoadViewRange;
 
         t = &registry.Register<MoverComponent>("Mover", "mover");
         t->save = SaveMover; t->load = LoadMover; t->share = ShareMover;

@@ -6,6 +6,7 @@
 #include "editor/modes/EditorModes.h"
 #include "game/GameSystems.h"
 #include "scene/ParticleSystem.h"
+#include "scene/ViewRange.h"
 
 using namespace DXEngine;
 
@@ -67,7 +68,9 @@ void EditorLayer::OnUpdate(float dt)
 	{ DX_CPU_SCOPE("Particles"); ParticleSystem::Update(m_Scene, dt); }             // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
 
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
-	Renderer::Get().BeginScene(m_Editor.ViewCamera(dt)); // the editor's camera, or while playing the scene's cameras (Tools > Play from)
+	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(dt);
+	if (m_Editor.IsPlaying() && camera) Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));   // as Game.exe does
+	Renderer::Get().BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	{ DX_CPU_SCOPE("Renderer (main view)"); Renderer::Get().EndScene(); }
 }

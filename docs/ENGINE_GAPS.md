@@ -25,6 +25,12 @@ follow from reading the code and were not tried.
 | To take the sword | Its ghost rises when the light wakes, and the sword stays where it is | Interact key |
 | A stag that lights the ground, with antlers on its head | A lamp hung on the stag as its child; the antlers bound to the skeleton by a script outside the engine | Glow that lights, things on a bone |
 | A boat that rocks on the waves | Keyframes with a Water disturber | Floating things |
+| A horse that swims (second part, the vale) | An invisible floor 1.12 m below the surface and a Trigger above it, which the Animation states ask to choose the swimming clip | Swimming |
+| A herd that runs to the player, waits, and runs on later | One entity inside another for each part of the way, as each Keyframes component waits for one Trigger and plays once. A script turned the places of the inner ones into the outer one's space | Keyframes in chapters; paths |
+| Stepping stones a horse can cross | An invisible, slightly sloping box under each group, which rises with the stones: on the stones themselves the horse got stuck in the gaps between their rounded rims | See the small faults below |
+| A cut-scene the player watches | A camera with keys on `camera.priority`. The player can ride on meanwhile, unseen | A player who stands still meanwhile |
+| Water that begins to flow | The river is not drawn until its moment: its bed looks dry, and it is there at once | Keys for a river's flow |
+| A whole second valley behind the mountains | Its groups have a View range | Nothing any more: `ViewRangeComponent` |
 
 ## Order to build in
 
@@ -38,10 +44,15 @@ follow from reading the code and were not tried.
 
 ## Small faults found on the way
 
-One was fixed, because it spoiled every scene with lamps in it. The others were gone round in the scene.
+Two were fixed, because they spoiled any scene with lamps, or with a character of several meshes, in it. The others were gone round in the scene.
 
 * **Fixed: lamps lit nothing while the camera was outside their reach.** `ClusterIndexOf` in `common.hlsli` took the depth of a pixel as `1 / SV_Position.w`, but in a D3D11 pixel
   shader `w` is the depth itself. So a lamp's light was cut off along a straight line, or missing, when the camera stood further away than the lamp reaches. Test: `light_grid_render_tests`.
+* **Fixed: characters made of several meshes lost pieces.** The importer kept only the bones of the mesh with the most of them, so a hood, a belt or
+  a whole leg bound to other bones shrank to a point, and joints that are animated but move no vertices themselves were left out. The skeleton is now made of the bones of
+  all meshes and the joints between them (`SkeletonProcessor`; test: `skeleton_import_tests`). Models are imported once more for it.
+* **A character gets stuck in narrow gaps between round-edged stones.** Seen between stones that rise by 21 cm, with a step height of 55 cm. Probably a step
+  is only found when there is level ground close behind the edge (`CharacterVirtual::ExtendedUpdate` in `PhysicsWorld::MoveCharacter`), and in the gap it meets the rim alone; not looked into.
 * **A Rock whose Mesh renderer has an empty list of materials is not drawn, and nothing says so.** The rock only gets its own material when it has no Mesh
   renderer at all (`sc/scene/rock/RockComponent.cpp`). It can happen only in a file written by hand or by a tool, as here.
 * **A Rock's `preset` in a scene file is only a name.** A file that says `"preset": "Slab"` and no numbers gives an ordinary boulder. A warning on loading, or
@@ -207,7 +218,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Plants: no picture quality setting, and no drawing smaller and scaling up (importance 3, medium)
 
-- **What is there:** Levels of detail for every mesh, distances for each Scatter item, and pictures in place of far plants (impostors: docs/ROADMAP.md, Scatter, "Pictures far away"). No occlusion culling. A game has no picture quality setting that thins out plants.
+- **What is there:** Levels of detail for every mesh, distances for each Scatter item, and pictures in place of far plants (impostors: docs/ROADMAP.md, Scatter, "Pictures far away"). No occlusion culling; a whole place can be left out from afar by hand (View range: docs/ROADMAP.md, Cameras and the game). A game has no picture quality setting that thins out plants.
 - **Today:** Fewer and nearer plants. In The Hollow the new ferns and flowers alone cost 1 to 4 ms of a frame of about 40 ms (Quadro P520, 1920x1080), before they were thinned out.
 - **Others:** Impostors, occlusion culling and a foliage quality setting are common in Unreal and Unity (general knowledge, no page checked).
 - **Measured** before there were impostors (Quadro P520, 1920x1080, quickest GPU time, the mean of the views; what is left out costs nothing here, so these are the most each could save):
@@ -305,7 +316,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 ### Swimming and being under water (importance 3, medium)
 
 - **What is there:** The character walks on the bed of a lake (docs/WATER_PLAN.md:20); no underwater look; planned as phase 5 (:143-146).
-- **Today:** Make the lake shallow where one can walk (under the horse's chest) and stop deep water with invisible Colliders.
+- **Today:** Make the lake shallow where one can walk (under the horse's chest) and stop deep water with invisible Colliders. Or, as in The Hollow: an invisible floor (a box Collider) so far below the surface that the back stays dry, a Trigger above it, and a state with a swimming clip in the Animation states that lasts while somebody is in the Trigger. It swims as fast as it walks and runs, and cannot dive.
 - **Others:** Usually a movement mode of the character controller plus a fog/post volume (WATER_PLAN phase 5; no page checked).
 - **Proposal:** CharacterControllerComponent swims: off by default; past a depth it floats at WaterQuery + LiftAt, slower, Space up; an animation source 'InWater'. The look: a fog override when the camera is below the surface, the first user of AtmosphereZone.
 

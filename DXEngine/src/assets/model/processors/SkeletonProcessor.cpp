@@ -3,6 +3,8 @@
 #include "SkeletonProcessor.h"
 #include "scene/animation/AnimationController.h"
 #include "scene/animation/AnimationClip.h"
+#include <algorithm>
+#include <cmath>
 
 namespace DXEngine
 {
@@ -15,27 +17,57 @@ namespace DXEngine
 		}
 
 		auto skeleton = std::make_shared<Skeleton>();
-		std::unordered_map<std::string, int> boneMapping;
+		std::unordered_map<std::string, int> boneMapping;                      // name -> its number
+		std::vector<std::pair<std::string, DirectX::XMFLOAT4X4>> found;        // every bone and its offset, as they are found
 
 		// ========================================================================
-		// PASS 1: Create bones from mesh bone data (get offset matrices)
+		// PASS 1: Create bones from the bone data of 'mesh', then of all others (get offset matrices)
 		// ========================================================================
-		for (unsigned int i = 0; i < mesh->mNumBones; i++)
+		const auto add = [&](const std::string& boneName, const DirectX::XMFLOAT4X4& offset)
 		{
-			const aiBone* aiBone = mesh->mBones[i];
-			std::string boneName = aiBone->mName.C_Str();
+			if (boneMapping.emplace(boneName, static_cast<int>(found.size())).second) found.push_back({ boneName, offset });
+		};
+		for (unsigned int i = 0; i < mesh->mNumBones; i++)
+			add(mesh->mBones[i]->mName.C_Str(), ConvertMatrix(mesh->mBones[i]->mOffsetMatrix));
 
+		// The other meshes of the model: a character in several pieces (head, coat, boots) has bones that move only one of them. Without
+		// them that piece found no bone for its corners, and fell together into one point.
+		for (unsigned int m = 0; m < scene->mNumMeshes; m++)
+			for (unsigned int i = 0; i < scene->mMeshes[m]->mNumBones; i++)
+				add(scene->mMeshes[m]->mBones[i]->mName.C_Str(), ConvertMatrix(scene->mMeshes[m]->mBones[i]->mOffsetMatrix));
+
+		// And the joints that move no corner themselves but carry bones that do ("Root", "Body"): what a clip does to them, and where they
+		// stand between two bones, belongs to the bones below.
+		if (scene->mRootNode)
+		{
+			DirectX::XMFLOAT4X4 none;
+			DirectX::XMStoreFloat4x4(&none, DirectX::XMMatrixIdentity());
+			for (const std::string& joint : JointsBetween(scene, boneMapping)) add(joint, none);
+		}
+
+		// In the order they were found, but a bone's parents before it: a pose is chained in one pass from the first bone to the last
+		// (AnimationPose::ToModelMatrices).
+		std::vector<bool> placed(found.size(), false);
+		const auto place = [&](size_t which)
+		{
+			if (placed[which]) return;
+			placed[which] = true;
 			Bone bone;
-			bone.Name = boneName;
-			bone.OffsetMatrix = ConvertMatrix(aiBone->mOffsetMatrix);
+			bone.Name = found[which].first;
+			bone.OffsetMatrix = found[which].second;
 			bone.ParentIndex = -1; // to be set in the hierarchy pass
-
-			//initialize local transforms to identity
-			DirectX::XMStoreFloat4x4(&bone.LocalTransform, DirectX::XMMatrixIdentity());
-
-			//add bone to skeleton and store mapping
-			boneMapping[boneName] = static_cast<int>(skeleton->GetBoneCount());
-			skeleton->AddBone(bone);	
+			boneMapping[bone.Name] = static_cast<int>(skeleton->GetBoneCount());
+			skeleton->AddBone(bone);
+		};
+		const std::unordered_map<std::string, int> foundAt = boneMapping;
+		for (size_t i = 0; i < found.size(); ++i)
+		{
+			std::vector<size_t> above;
+			if (const aiNode* node = scene->mRootNode ? scene->mRootNode->FindNode(found[i].first.c_str()) : nullptr)
+				for (node = node->mParent; node; node = node->mParent)
+					if (const auto it = foundAt.find(node->mName.C_Str()); it != foundAt.end()) above.push_back(static_cast<size_t>(it->second));
+			for (auto it = above.rbegin(); it != above.rend(); ++it) place(*it);
+			place(i);
 		}
 		// ========================================================================
 		// PASS 2: Build hierarchy from scene node structure/
@@ -60,6 +92,44 @@ namespace DXEngine
 			std::to_string(skeleton->GetBoneCount()) + " bones");
 
 		return skeleton;
+	}
+	namespace
+	{
+		// Does a clip move this node away from where it stands in the file?
+		bool IsMoved(const aiScene* scene, const aiNode* node)
+		{
+			aiVector3D scaling, position;
+			aiQuaternion rotation;
+			node->mTransformation.Decompose(scaling, rotation, position);
+			const auto turned = [&](const aiQuaternion& q) { return std::fabs(q.w * rotation.w + q.x * rotation.x + q.y * rotation.y + q.z * rotation.z) < 0.99999f; };
+			const float reach = (std::max)(position.Length(), 1e-6f) * 1e-3f;
+			for (unsigned int a = 0; a < scene->mNumAnimations; ++a)
+				for (unsigned int c = 0; c < scene->mAnimations[a]->mNumChannels; ++c)
+				{
+					const aiNodeAnim* channel = scene->mAnimations[a]->mChannels[c];
+					if (channel->mNodeName != node->mName) continue;
+					for (unsigned int k = 0; k < channel->mNumPositionKeys; ++k) if ((channel->mPositionKeys[k].mValue - position).Length() > reach) return true;
+					for (unsigned int k = 0; k < channel->mNumRotationKeys; ++k) if (turned(channel->mRotationKeys[k].mValue)) return true;
+					for (unsigned int k = 0; k < channel->mNumScalingKeys; ++k) if ((channel->mScalingKeys[k].mValue - scaling).Length() > scaling.Length() * 1e-3f) return true;
+				}
+			return false;
+		}
+
+		// true: 'node' or something below it is a bone
+		bool Gather(const aiScene* scene, const aiNode* node, bool belowBone, const std::unordered_map<std::string, int>& bones, std::vector<std::string>& out)
+		{
+			const bool isBone = bones.count(node->mName.C_Str()) > 0;
+			bool carries = false;
+			for (unsigned int i = 0; i < node->mNumChildren; ++i) carries |= Gather(scene, node->mChildren[i], belowBone || isBone, bones, out);
+			if (!isBone && carries && node != scene->mRootNode && ((belowBone && !node->mTransformation.IsIdentity()) || IsMoved(scene, node))) out.push_back(node->mName.C_Str());
+			return isBone || carries;
+		}
+	}
+	std::vector<std::string> SkeletonProcessor::JointsBetween(const aiScene* scene, const std::unordered_map<std::string, int>& bones)
+	{
+		std::vector<std::string> out;
+		Gather(scene, scene->mRootNode, false, bones, out);
+		return out;
 	}
 	void SkeletonProcessor::ProcessNodeHierarchy(const aiNode* node, const aiScene* scene, std::shared_ptr<Skeleton> skeleton, int parentIndex, std::unordered_map<std::string, int>& boneMapping)
 	{

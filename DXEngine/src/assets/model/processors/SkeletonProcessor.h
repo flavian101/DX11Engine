@@ -1,5 +1,8 @@
 #pragma once
 #include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
 #include <assimp/scene.h>
 #include <DirectXMath.h>
 
@@ -11,7 +14,12 @@ namespace DXEngine
 	public:
 		SkeletonProcessor() = default;
 
+		// One skeleton for the whole model: the bones of 'mesh' (the one with the most) first, then what only other meshes hang on, then
+		// the joints between them.
 		std::shared_ptr<Skeleton> ProcessSkeleton(const aiScene* scene, const aiMesh* mesh);
+
+		// Nodes that are no bone themselves but carry bones, and stand or move so that it matters
+		static std::vector<std::string> JointsBetween(const aiScene* scene, const std::unordered_map<std::string, int>& bones);
 
 		void ProcessNodeHierarchy(
 			const aiNode* node,

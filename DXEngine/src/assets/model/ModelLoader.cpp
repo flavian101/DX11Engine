@@ -466,7 +466,7 @@ namespace DXEngine
         const aiScene* scene = ctx.scene;
         ModelAsset& asset = *ctx.asset;
 
-        // ---- skeleton: the mesh with the most bones has the most complete one
+        // ---- skeleton: of all meshes' bones, beginning with the mesh that has the most
         const aiMesh* skeletonMesh = nullptr;
         for (unsigned int i = 0; i < scene->mNumMeshes; ++i)
         {

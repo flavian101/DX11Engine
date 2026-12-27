@@ -6,6 +6,7 @@
 #include "game/GameSystems.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneFactory.h"
+#include "scene/ViewRange.h"
 
 #include "imgui.h"
 
@@ -164,6 +165,34 @@ namespace DXEngine
             }
         };
 
+        class ViewRangeEditor final : public ValueComponentEditor<ViewRangeComponent>
+        {
+        public:
+            const char* Name() const override { return "View range"; }
+            ComponentCategory Category() const override { return ComponentCategory::Rendering; }
+            bool Removable(Entity) const override { return true; }
+            void Remove(EditorContext&, Entity e) override { e.Remove<ViewRangeComponent>(); }
+            bool CanAdd(const EditorContext&, Entity e) const override { return !e.Has<ViewRangeComponent>(); }
+            bool AddMenu(EditorContext&, Entity e) override
+            {
+                if (!ImGui::MenuItem(Name())) return false;
+                e.Add<ViewRangeComponent>();
+                return true;
+            }
+
+            void Draw(EditorContext& ctx, Entity e) override
+            {
+                ViewRangeComponent& r = e.Get<ViewRangeComponent>();
+                if (!PropertyGrid::Begin("viewrange")) return;
+                PropertyGrid::Float("Distance", r.distance, 1.0f, 0.0f, 100000.0f, "%.0f m", "The game draws this object, and everything below it, only while the camera is this near. For a place that mountains or walls hide from further away.");
+                PropertyGrid::Vec3("Centre", r.centre, 0.1f, { 0.0f, 0.0f, 0.0f });
+                if (ctx.camera && ctx.camera->GetCamera())
+                    PropertyGrid::Note(ViewRange::IsBeyond(e, ctx.camera->GetCamera()->GetPositionFloat3()) ? "From here the game would not draw it. The editor always does."
+                                                                                                      : "From here the game would draw it.");
+                PropertyGrid::End();
+            }
+        };
+
         class MoverEditor final : public ValueComponentEditor<MoverComponent>
         {
         public:
@@ -219,6 +248,7 @@ namespace DXEngine
         editors.push_back(std::make_unique<SpringArmEditor>());
         editors.push_back(std::make_unique<RotatorEditor>());
         editors.push_back(std::make_unique<MoverEditor>());
+        editors.push_back(std::make_unique<ViewRangeEditor>());
         return editors;
     }
 }

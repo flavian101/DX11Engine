@@ -10,6 +10,7 @@
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "scene/SceneCamera.h"
 #include "scene/SceneSerializer.h"
+#include "scene/ViewRange.h"
 #include "scene/WorldSystems.h"
 #include "scene/terrain/TerrainQuery.h"
 #include <fstream>
@@ -74,6 +75,7 @@ public:
             camera = m_Fly->GetCamera();
         }
 
+        Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));     // places seen only from near
         Renderer::Get().BeginScene(camera);
         Renderer::Get().Submit(m_Scene);
         Renderer::Get().EndScene();

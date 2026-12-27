@@ -1315,6 +1315,14 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     axis) and `MoverComponent` (offset, duration, ping-pong, smoothstep). Runtime state is never saved and resets on copy, so Stop and
     snapshots start it fresh. `GameInput` turns keys and captured mouse moves into a `PlayerInput`. Create > Player makes a walker with
     eyes, standing on the ground. Inspector editors in a new "Gameplay" category.
+  * *`ViewRangeComponent`* (`scene/ViewRange`; Inspector: Rendering, "View range"): the game draws its entity and everything below it only while the camera is
+    at most `distance` metres from `centre` (in the entity's own space). For what the builder of a scene knows to be out of sight from further away: a valley behind
+    the mountains, the inside of a house (Unreal's cull distance volumes, Godot's visibility ranges). Only the picture: colliders, triggers, movers and
+    animations go on. `Game.exe` and Play hand `ViewRange::HiddenFrom` to the main view (`RenderView::SetHidden`, what the hierarchy's eye uses); while a scene is edited all
+    of it is drawn, and the Inspector says whether the game would. Nothing has it by itself. Measured in The Hollow (Quadro P520, 1920 x 1080; a noisy
+    laptop: the same view differs by 10 ms from run to run): a second valley behind the first one's mountains made the start 71 instead of 45 ms of the graphics
+    card's time; with a range it is 44 to 54 ms, against 47 to 57 without that valley. Everything that stands on a hidden ground needs the same range as the ground, or it hangs in the air.
+    Test: `view_range_tests`.
   * *`Game.exe` plays editor scenes*: it reads `game.json` (`GameProject`: title, start scene) next to the exe or in the working folder,
     loads the scene through `EngineAssetBridge` rooted there, and looks through the primary camera (a fly camera when there is none). No
     `game.json`, or a scene that cannot be opened: a box says so and it closes.
