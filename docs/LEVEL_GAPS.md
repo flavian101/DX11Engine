@@ -1,0 +1,184 @@
+# What the engine is missing for a level like The Forsaken Monastery
+
+Written while building that scene (December 2026, engine at commit `0d5f455`). How such a level is made is in [LEVEL_GUIDE.md](LEVEL_GUIDE.md). Gaps
+for stories and for fighting have their own list, [ENGINE_GAPS.md](ENGINE_GAPS.md); they are only named here where this level needs them.
+
+*Importance* is for this kind of level: 5 = it cannot be built well by hand without it, 1 = nice to have. *Size*: small = days, medium = one or two weeks,
+large = more (estimates). "How it was done" is the way round it in the scene. **Most of the scene was laid out by a script outside the engine, because the tools under
+"Building" are missing.** Somebody working only in the editor would feel these gaps much more than the scene shows.
+
+## The list
+
+| Gap | Importance | Size |
+|---|---|---|
+| **Building** | | |
+| Simple building shapes: boxes, ramps, stairs and walls with a size in metres (blockout) | 5 | medium |
+| Pieces laid in a row, along a line or over an area | 5 | medium |
+| Terraces, ramps and roads on the terrain by exact numbers | 5 | medium |
+| A path (spline) that shapes the ground and sets walls beside it | 4 | medium |
+| A plan picture shown on the ground to build after | 3 | small |
+| **Rock and ground** | | |
+| Cliff pieces placed against steep ground, leaning with it | 4 | medium |
+| Models and ground that run into each other without an edge | 3 | medium |
+| Finer ground only where it is needed | 3 | large |
+| Decals: moss, cracks, ivy, wet streaks | 3 | medium |
+| Distant land as a thing of its own | 2 | medium |
+| **Plants** | | |
+| Keep-out areas and paths for a Scatter | 4 | small |
+| Climbing plants, and things that hang | 2 | medium |
+| Wind | 3 | small |
+| **Playing it** | | |
+| Climbing ladders | 4 | medium |
+| Doors, chests and levers that ask for a key | 4 | small |
+| A fire to rest at, and coming back to it | 5 | small |
+| Falling to one's death | 5 | small |
+| Enemies, fighting, a boss, a wall of mist | 5 | large |
+| Lifts | 1 | small |
+| **Picture** | | |
+| Shafts of light, fog in one place | 3 | medium |
+| Clouds | 3 | medium |
+| Mist that lies in a valley | 2 | small |
+
+## Building
+
+### Simple building shapes (importance 5, medium)
+
+- **What is there:** Create > Cube, Sphere and Plane, pulled to size by their scale. No ramp, no stairs, no cylinder, no wall with a hole for a door.
+- **How it was done:** Not at all. The plan went straight to finished pieces, by script.
+- **Others:** Unreal has geometry tools in the editor for this step, Unity has ProBuilder, Godot has CSG nodes (general knowledge, no page checked).
+- **Proposal:** `BlockComponent` {shape: box, ramp, stairs, cylinder, arch, wall with openings; size in metres; number of steps}. The mesh is made from the numbers,
+  as a Rock's is, with handles on its faces, a grid of one metre as its material, and a Collider if wanted. A group of blocks can later be exchanged for a prefab.
+- **Why first:** walking a grey level is the step on which everything else depends, and today it is the one the engine helps with least.
+
+### Pieces in a row, along a line, over an area (importance 5, medium)
+
+- **What is there:** Snapping to a grid and to corners (hold V), Shift+D for a linked copy, prefabs.
+- **How it was done:** The script's `run(from, to, pieces)` set every wall, floor and parapet. The scene has over a thousand of them.
+- **Proposal:** `RowComponent` {pieces with weights, width of one piece, ends, corners, a seed}: drag from one point to another, and the row fills itself. The same for an area of
+  floor. Children are ordinary linked copies, so a single one can still be changed.
+
+### Terraces, ramps and roads by exact numbers (importance 5, medium)
+
+- **What is there:** Flatten works towards the height under the start of the stroke, with a round brush. A river digs its own bed (`TerrainWater::Dig`). Heightmaps come in
+  as 16-bit pictures.
+- **How it was done:** Written as numbers: outlines with heights, ways with heights at each point, and stairs. `land.py` made the ground from them. When the
+  whole level was made much higher, only those numbers changed. By hand it would have meant starting again.
+- **Proposal:** `TerrainShapeComponent`: an outline or a line with a height, a width, and how it falls off (soft, steep, cliff with ledges). It shapes the ground below it as the river
+  does, puts it back when it is moved, and so can be changed at any time. This is what Unreal calls landscape splines and edit layers (general knowledge).
+
+### A path that shapes the ground and sets walls (importance 4, medium)
+
+- **What is there:** Only a river has a course of points. See "Following a path" in ENGINE_GAPS.md.
+- **How it was done:** `beside(way, distance, pieces)` in the script.
+- **Proposal:** One `PathComponent`, used by many: the ground (above), rows of pieces, keep-out for a Scatter, animals that follow it, a camera on rails.
+
+### A plan picture on the ground (importance 3, small)
+
+- **How it was done:** Places were read off the picture by eye and typed in.
+- **Proposal:** An editor-only picture with a real size in metres, half transparent, laid over the terrain. A Plane with an image comes close today, but it goes into the hill.
+
+## Rock and ground
+
+### Cliff pieces against steep ground (importance 4, medium)
+
+- **What is there:** Scatter stands things on steep ground by a slope rule, turned at random, and can tilt them square to the surface. That suits a boulder. A cliff face, which is
+  modelled standing up, has to be turned downhill and leant back until it lies in the wall, and it cannot do that.
+- **How it was done:** The script chose about 400 places, turned each rock face downhill, leant it by the difference between its own slope and the ground's, and left out places
+  where the ground ends above or beside it. Before the leaning was right, the pieces stuck out like shelves.
+- **Proposal:** Two settings on a Scatter's item: "turn its front downhill", and "lie against the slope", with the piece's own slope measured at import.
+
+### Models and ground run into each other (importance 3, medium)
+
+- **What one sees:** A hard line where a rock face or a wall meets the ground.
+- **Proposal:** A switch on a material: near the terrain, take the terrain's colour and normal, over a given distance. The terrain's height picture is on the GPU already.
+
+### Finer ground only where it is needed (importance 3, large)
+
+- **What is there:** At most 1025 x 1025 samples for one terrain, all equally far apart. 0.5 m between them makes 512 x 512 m.
+- **What one sees:** On a cliff of 75 degrees one step of the grid is nearly 2 m of height, so the rock is coarse. This, more than anything, is why models lean against it.
+- **Today:** Several terrains side by side, a finer one in the middle. They can be joined.
+
+### Decals (importance 3, medium)
+
+See ENGINE_GAPS.md. This level wants them for moss on walls, streaks under windows, leaves on floors, and to hide that a kit repeats itself.
+
+### Distant land (importance 2, medium)
+
+- **How it was done:** Four coarse terrains round the first one, 8 m between samples, 2 km wide together. It works well, but the edges have to be fitted by a script.
+- **Proposal:** "Make the land around" on a terrain: one button for the same thing, with mountains by numbers and the edge fitted on.
+
+## Plants
+
+### Keep-out areas for a Scatter (importance 4, small)
+
+- **What is there:** A rule "distance to these objects", from their centres. Painting by hand where nothing should grow.
+- **How it was done:** Hundreds of invisible empty entities laid along the paths and across the floors ("Kept clear" in the Hierarchy).
+- **Proposal:** The rule takes boxes (as a Trigger has) and paths, and a switch "not where a roof or a floor is".
+
+### Climbing plants and wind
+
+Ivy over walls is in every picture of such a ruin. There is no tool for it; single planes with leaves are the way round it. For wind see ENGINE_GAPS.md.
+
+## Playing it
+
+### Climbing ladders (importance 4, medium)
+
+- **What is there:** Nothing. The character walks, runs, jumps and steps up.
+- **How it was done:** Stairs wherever your map has a ladder on the main path. The ladders in the scene are only to look at.
+- **Proposal:** `LadderComponent` (foot, top, width) and a third way to move in the Character controller, with clips for climbing. The rider model has none.
+
+### Doors, chests, levers (importance 4, small)
+
+"Interact key" in ENGINE_GAPS.md. In the scene the iron gate opens by itself when somebody comes near *from the inside*, and the chests stay shut.
+
+### Resting, dying, coming back (importance 5, small)
+
+- **What is there:** Triggers and Scene doors. The bonfires burn, crackle and light, and do nothing.
+- **What it means here:** The level now has 50 m of air beside its paths, and **a fall has no end**: the player lands in the valley and cannot come back up from most places. The only way
+  back is to leave the game and start again.
+- **Proposal:** "Respawn, kill areas, teleport" and "Save games and checkpoints" in ENGINE_GAPS.md. For this level they come before the fighting.
+
+### Enemies, a boss, a wall of mist (importance 5, large)
+
+"Fighting" in ENGINE_GAPS.md. The scene marks 20 or so places for them with empty entities under "Plan (fights and finds)", and a still figure stands in for the boss.
+
+## Picture
+
+### Shafts of light, fog in one place (importance 3, medium)
+
+See ENGINE_GAPS.md. The height fog does most of the work here and does it well. What is missing is light that falls through the chapel's windows.
+
+### Clouds (importance 3, medium)
+
+- **What is there:** A clear sky by the time of day, or a sky picture.
+- **What one sees:** The picture has a heavy sky. The scene's evening is clear.
+
+### Mist that lies in a valley (importance 2, small)
+
+- **How it was done:** Seven emitters with very large, very faint particles. Each has to be placed and sized by hand.
+
+## Two faults found on the way
+
+Neither is fixed. The scene goes round both.
+
+* **A character climbs stairs at a sixth of its speed.** On steps 0.2 m high and 0.32 m deep (32 degrees) a player who runs 5.2 m/s moved forward at about 0.8 m/s: three flights of 10 m
+  took a minute. On a smooth slope of the same angle it keeps its full speed. Each flight in the scene now has an invisible Box collider laid over the edges of its steps ("Ramp over the
+  steps"), and the same stairs take 13 seconds. Games often do this by hand, but it should not be needed. Where to look: how `PhysicsWorld::MoveCharacter` steps up
+  (`ExtendedUpdate`, `DXEngine/src/physics/PhysicsWorld.cpp`); not looked into.
+* **A river measures from the wrong ground where two terrains lie over each other.** With a coarse terrain far below the real one, the river dug 22 m too deep and took an island in
+  the lake with it. Holes in the lower terrain would not help, as the river does not ask for them (`Land::Holds`, `DXEngine/src/scene/water/TerrainWater.cpp`). The mountains in the scene
+  are four terrains *beside* the first one for this reason.
+
+## What worked well
+
+Terrain cliffs with rock laid on from three sides, the height fog, the river that dug its own bed and fell nearly 100 m, lamps by the dozen, the Scatter's rules, collision on
+every piece of the kit, echoes in the halls, place names, and the gate as a shortcut (a Mover and a Trigger). None of these needed anything new.
+
+## The order I would build them in
+
+1. **Respawn, falling to one's death, a fire to rest at.** Without them a level with cliffs cannot be played.
+2. **Simple building shapes.** Then you can make levels yourself, without a script and without a kit.
+3. **The path, and ground shaped by it.** Terraces, roads and keep-out come from the same piece of work.
+4. **Rows of pieces.**
+5. **Interact key and ladders.**
+6. Fighting.

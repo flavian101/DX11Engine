@@ -4,6 +4,8 @@ Written while building the story of The Hollow, a small walkable scene, with the
 something the engine does not have, it was written down here instead of being built. This is a list to choose from, not a plan: what gets built goes to
 [ROADMAP.md](ROADMAP.md), and is removed from here once it exists.
 
+What is missing for building a large level with cliffs and ruins (terrain, building tools, ladders, falling) is in [LEVEL_GAPS.md](LEVEL_GAPS.md).
+
 *Importance*: 5 = a story game cannot do without it, 1 = nice to have. *Size*: small = days, medium = one or two weeks, large = more (estimates).
 Where a part names files, `sc/` stands for `DXEngine/src/`. "Today" is the way round it: those used in The Hollow are listed first below, the others
 follow from reading the code and were not tried.
