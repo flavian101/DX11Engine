@@ -204,6 +204,8 @@ namespace DXEngine {
         static constexpr const char* kParticlePixelShader = "Particle.ps.hlsl";
         // Likewise for lines (LinesPass): GetPostProcessShader(kLinesPixelShader) comes with Lines.vs.hlsl.
         static constexpr const char* kLinesPixelShader = "Lines.ps.hlsl";
+        // And for what a game has over its picture (ScreenPass): Screen.vs.hlsl.
+        static constexpr const char* kScreenPixelShader = "Screen.ps.hlsl";
 
         // Base shader loading (without variants)
         bool LoadBaseShader(const std::string& name,

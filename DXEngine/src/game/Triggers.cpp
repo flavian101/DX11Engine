@@ -8,6 +8,7 @@
 #include "scene/SceneDoorComponent.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/keyframes/KeyframesComponent.h"
+#include "ui/ScreenComponents.h"
 #include <algorithm>
 #include <cmath>
 
@@ -149,7 +150,7 @@ namespace DXEngine
     {
         for (const auto& [original, copy] : pairs)
         {
-            const auto follow = [&](Uuid& trigger)
+            const auto follow = [&](Uuid& trigger)                 // (any other entity a component names, too)
             {
                 if (trigger.IsNull()) return;
                 for (const auto& [other, its] : pairs)
@@ -160,6 +161,8 @@ namespace DXEngine
             if (KeyframesComponent* k = one.TryGet<KeyframesComponent>()) follow(k->trigger);
             if (SceneDoorComponent* d = one.TryGet<SceneDoorComponent>()) follow(d->trigger);
             if (ParticleEmitterComponent* p = one.TryGet<ParticleEmitterComponent>()) follow(p->trigger);
+            if (ScreenRectComponent* r = one.TryGet<ScreenRectComponent>()) follow(r->trigger);
+            if (ScreenButtonComponent* b = one.TryGet<ScreenButtonComponent>()) follow(b->menu);
             if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())
                 for (AnimationValue& v : a->values) follow(v.trigger);
         }

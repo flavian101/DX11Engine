@@ -67,6 +67,7 @@ namespace DXEngine
             case AssetKind::Prefab:  return "a prefab";
             case AssetKind::Material: return "a material";
             case AssetKind::MaterialGraph: return "a material graph";
+            case AssetKind::Font:    return "a font";
             default:                 return "a file of that kind";
             }
         }

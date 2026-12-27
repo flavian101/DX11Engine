@@ -70,6 +70,9 @@ dx_add_test(physics/collision_benchmark)       # not a test: what being solid co
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
 dx_add_test(game/scene_changer_tests)           # Scene doors: walking into one, the fade, the other scene, the arrival, and back
+dx_add_test(ui/text_tests)                      # text without a device: a font file, its letters as distance fields, lines, words that go on in the next one
+dx_add_test(ui/screen_tests)                    # what a game has on its screen: places, bars, times and Triggers, menus and buttons, saved, copied, keyed
+dx_add_test(game/screen_host_tests)            # the same in a window: keys and the mouse button as events, a menu holds the game, what its buttons ask for
 dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
@@ -204,6 +207,7 @@ dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the G
 dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows in the rendered picture
 dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
 dx_add_test(renderer/lines_tests GPU)                   # lines over the picture (collision shapes): in front, faint behind, whole on a surface
+dx_add_test(ui/screen_render_tests GPU)                # text and pictures over the finished picture: exact colours, sharp letters, bars, pictures; --look <folder>
 dx_add_test(renderer/cover_tests GPU)                   # a colour and a picture over the finished picture: a fade, a loading picture
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
 dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a picture eight times as fine: still, moving camera, moving things; no trembling, no trails

@@ -29,7 +29,7 @@ void EditorLayer::OnAttach()
 	m_Editor.SetScene(&m_Scene);
 	m_Editor.SetCamera(m_Camera);
 	// the engine's own gameplay (characters, rotators, movers): the same systems Game.exe runs
-	GameSystems::RegisterBuiltIn(m_Game, [this] { const PlayerInput in = m_Input.Read(); return m_Editor.IsChangingScene() ? PlayerInput() : in; });
+	GameSystems::RegisterBuiltIn(m_Game, [this] { const PlayerInput in = m_Input.Read(); return m_Editor.PlayerHasInput() ? in : PlayerInput(); });
 	m_Editor.SetGame(&m_Game);
 
 	// The starting scene is the file last opened or saved, else the project's start scene; the scene built below is what there is before any file exists (or when
@@ -72,6 +72,7 @@ void EditorLayer::OnUpdate(float dt)
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
 	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(dt);
 	if (m_Editor.IsPlaying() && camera) Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));   // as Game.exe does
+	m_Editor.ShowScreen();                            // the scene's texts and pictures over it
 	Renderer::Get().BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	{ DX_CPU_SCOPE("Renderer (main view)"); Renderer::Get().EndScene(); }

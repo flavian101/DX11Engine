@@ -3,6 +3,8 @@
 // list, a drag-drop source without a target... all abort. So "no abort" means the panels are structurally sound and
 // every code path that draws a widget was executed. (What it cannot say: whether it LOOKS right. That needs eyes.)
 //   build: see tests/CMakeLists.txt  (links the ImGui core files, not the backends)
+#define UI_PICTURE_ONLY
+#include "UiPicture.h"
 #include "editor/AnimationStatesPanel.h"
 #include "editor/AssetsPanel.h"
 #include "editor/EditorChrome.h"
@@ -18,6 +20,10 @@
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "editor/SceneFileController.h"
+#include "editor/ScreenCreation.h"
+#include "editor/ScreenRects.h"
+#include "ui/ScreenComponents.h"
+#include "ui/ScreenLayout.h"
 #include "editor/SceneBrowser.h"
 #include "editor/AssetPicker.h"
 #include "editor/SceneIO.h"
@@ -187,6 +193,7 @@ namespace DXEngine
 }
 
 static int g_failed = 0;
+static std::string g_look;                                 // --look <folder>: pictures of some panels
 #define CHECK(cond) do { if (!(cond)) { std::printf("  FAILED line %d: %s\n", __LINE__, #cond); ++g_failed; } } while (0)
 
 // ---- a backend with no GPU: it only has to answer ImGui's texture requests
@@ -5057,8 +5064,122 @@ static void TestMoverWaitsForATrigger()
     CHECK(std::fabs(t.size.y - 3.0f) < 0.05f && std::fabs(t.offset.y - 0.5f) < 0.03f && t.size.x == 2.0f && r.ctx.editsPending);
 }
 
-int main()
+// What a game has on its screen: made from the Add menu, its sections in the Inspector, moved and sized in the viewport.
+static void TestScreenThings()
 {
+    // ---- the sums
+    ScreenRectComponent r0;
+    r0.size = { 200, 100 };
+    r0.offset = { 10, 20 };
+    r0.pivot = { 0.5f, 1.0f };
+    ScreenRectComponent d = ScreenRects::Drag(r0, 0, 0, 5, -7);
+    CHECK(d.offset.x == 15 && d.offset.y == 13 && d.size.x == 200 && d.size.y == 100);
+    const auto edges = [](const ScreenRectComponent& r) { return std::array<float, 4>{ r.offset.x - r.size.x * r.pivot.x, r.offset.y - r.size.y * r.pivot.y, r.offset.x + r.size.x * (1 - r.pivot.x), r.offset.y + r.size.y * (1 - r.pivot.y) }; };
+    for (int side = -1; side <= 1; ++side)
+        for (int end = -1; end <= 1; ++end)
+        {
+            if (!side && !end) continue;
+            const auto was = edges(r0), now = edges(ScreenRects::Drag(r0, side, end, 30, 12));       // only the edge that is dragged goes
+            CHECK(std::fabs(now[0] - was[0] - (side < 0 ? 30 : 0)) < 1e-3f && std::fabs(now[2] - was[2] - (side > 0 ? 30 : 0)) < 1e-3f);
+            CHECK(std::fabs(now[1] - was[1] - (end < 0 ? 12 : 0)) < 1e-3f && std::fabs(now[3] - was[3] - (end > 0 ? 12 : 0)) < 1e-3f);
+        }
+    CHECK(ScreenRects::Drag(r0, -1, 0, 900, 0).size.x == 1.0f);                    // never less than nothing
+    r0.fillWidth = true;
+    CHECK(ScreenRects::Drag(r0, 0, 0, 5, 5).offset.x == 10.0f);
+    float by = 0, line = 0;
+    CHECK(ScreenRects::Snap(98, 198, 0, 300, 5, by, line) && by == 2.0f && line == 150.0f);
+    CHECK(ScreenRects::Snap(3, 50, 0, 300, 5, by, line) && by == -3.0f && line == 0.0f);
+    CHECK(!ScreenRects::Snap(20, 90, 0, 300, 5, by, line));
+
+    // ---- each ready thing, and its sections
+    {
+        UiEnv env;
+        Scene scene; EditorContext ctx; ctx.scene = &scene;
+        InspectorPanel panel;
+        bool open = true;
+        auto draw = [&]
+        {
+            ImGui::SetNextWindowPos(ImVec2(40, 20));
+            ImGui::SetNextWindowSize(ImVec2(440, 680));
+            panel.OnImGui(ctx, &open);
+        };
+        using K = ScreenCreation::Kind;
+        Entity trigger = scene.CreateEntity("Gate");
+        trigger.Add<TriggerComponent>();
+        for (const K kind : { K::Text, K::Picture, K::Bar, K::Button, K::PauseMenu, K::TitleScreen, K::PlaceName, K::Hint, K::FadeToBlack, K::FadeFromBlack })
+        {
+            const bool waits = kind == K::PlaceName || kind == K::Hint || kind == K::FadeToBlack;
+            Entity alone = ScreenCreation::Create(scene, kind);
+            CHECK(alone.IsValid() && alone.Has<ScreenRectComponent>() && ScreenCreation::HasAPlace(alone) == waits && alone.Has<TriggerComponent>() == waits);
+            CHECK(static_cast<bool>(ScreenLayout::TriggerOf(scene, alone)) == waits);
+            Entity with = ScreenCreation::Create(scene, kind, Entity(), trigger);
+            CHECK(!with.Has<TriggerComponent>() && (with.Get<ScreenRectComponent>().trigger == scene.GetUuid(trigger)) == waits);
+            for (Entity e : { alone, with })
+                for (Entity c = e; c; c = c == e ? scene.FirstChild(e) : scene.NextSibling(c))
+                {
+                    ctx.selection.Set(c);
+                    for (int i = 0; i < 3; ++i) Frame(draw);
+                    if (!g_look.empty() && e == with) Picture(g_look + "/screen_" + std::to_string(static_cast<int>(kind)) + "_" + c.Get<NameComponent>().name + ".ppm");
+                }
+        }
+        ctx.selection.Set(trigger);                                                // who waits for it
+        for (int i = 0; i < 3; ++i) Frame(draw);
+
+        // one of the nine places
+        Entity text = ScreenCreation::Create(scene, K::Text);
+        text.Get<ScreenRectComponent>().offset = { 5, 5 };
+        ctx.selection.Set(text);
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        const auto scope = [](const char* section) { ImGuiWindow* w = ImGui::FindWindowByName("Inspector"); return w ? ImHashStr(section, 0, ImHashStr(section, 0, w->ID)) : 0; };
+        const int ninth = 8;
+        ctx.editsPending = false;
+        CHECK(ClickItem(draw, "Inspector", "##place", ImHashData(&ninth, sizeof ninth, ImHashStr("screen rect", 0, scope("Screen Rect"))), 8.0f));
+        const ScreenRectComponent& r = text.Get<ScreenRectComponent>();
+        CHECK(ctx.editsPending && r.anchor.x == 1.0f && r.anchor.y == 1.0f && r.pivot.x == 1.0f && r.offset.x == 0.0f);
+    }
+
+    // ---- in the viewport
+    ViewportMultiRig v;
+    Entity title = ScreenCreation::Create(v.scene, ScreenCreation::Kind::Text);
+    Entity other = ScreenCreation::Create(v.scene, ScreenCreation::Kind::Bar);
+    Entity black = ScreenCreation::Create(v.scene, ScreenCreation::Kind::FadeFromBlack);
+    v.Draw();
+    const ViewportMath::Size size = v.panel.TargetSize();
+    const float unit = ScreenLayout::Scale(static_cast<float>(size.width), static_cast<float>(size.height));
+    const auto at = [&](Entity e, float x, float y)                                // 0 0: its top left corner, 1 1: its bottom right
+    {
+        ScreenElement p;
+        ScreenLayout::RectOf(v.scene, e, static_cast<float>(size.width), static_cast<float>(size.height), p);
+        const ViewportPanel::Rect image = v.panel.ImageRect();
+        return ImVec2(image.x + p.x0 + (p.x1 - p.x0) * x, image.y + p.y0 + (p.y1 - p.y0) * y);
+    };
+    ScreenRectComponent& t = title.Get<ScreenRectComponent>();
+    v.Click(at(title, 0.2f, 0.5f));
+    CHECK(v.ctx.selection.Is(title) && v.ctx.selection.Count() == 1 && t.offset.x == 0.0f && t.offset.y == 0.0f);      // it is over the cube, and a click moves nothing
+    v.ctx.editsPending = false;
+    ImVec2 from = at(title, 0.2f, 0.5f);
+    v.Box(from, ImVec2(from.x + 60, from.y + 41));
+    CHECK(v.ctx.editsPending && std::fabs(t.offset.x - 60 / unit) < 2.0f && std::fabs(t.offset.y - 41 / unit) < 2.0f && t.size.x == 800.0f);
+    from = at(title, 0.2f, 0.5f);
+    v.Box(from, ImVec2(from.x - 57, from.y - 38));                                  // near the middle: it holds on to it
+    CHECK(t.offset.x == 0.0f && t.offset.y == 0.0f);
+    from = at(title, 1.0f, 0.5f);
+    v.Box(from, ImVec2(from.x + 40, from.y + 30));                                  // its right edge
+    CHECK(std::fabs(t.size.x - 800 - 40 / unit) < 2.0f && t.size.y == 100.0f && std::fabs(t.offset.x - 20 / unit) < 2.0f && t.offset.y == 0.0f);
+    v.Hold(ImGuiMod_Shift, true);
+    v.Click(at(other, 0.5f, 0.5f));
+    v.Hold(ImGuiMod_Shift, false);
+    CHECK(v.ctx.selection.Is(title) && v.ctx.selection.Count() == 2);
+    v.Click(v.Screen({ 0, -2.8f, 0 }));                                             // beside them: what covers the whole screen takes no click
+    CHECK(!v.ctx.selection.Is(black) && !v.ctx.selection.Is(title));
+    v.ctx.screenRects.visible = false;                                             // turned off: the cube behind it
+    v.Click(at(title, 0.5f, 0.5f));
+    CHECK(v.ctx.selection.Is(v.middle));
+}
+
+int main(int argc, char** argv)
+{
+    if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
     struct { const char* name; void (*fn)(); } tests[] = {
         { "hierarchy panel: rows, reveal, every selection", TestHierarchyPanel },
@@ -5073,6 +5194,7 @@ int main()
         { "viewport panel: size request, tools, hidden",    TestViewportPanel },
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "viewport: a Collider shaped by hand",             TestShapeAColliderByHand },
+        { "the screen: made, edited, moved and sized",       TestScreenThings },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
         { "landscape mode: biome presets ask before paint", TestTerrainBiomeButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },

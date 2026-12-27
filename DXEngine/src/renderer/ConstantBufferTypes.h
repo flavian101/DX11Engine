@@ -440,6 +440,16 @@ namespace DXEngine {
     };
     static_assert(sizeof(CoverConstants) == 32, "CoverConstants must match cbuffer CoverData");
 
+    // Constant buffer b6 (CB_Post_Process) while ScreenPass draws. MIRRORED by cbuffer ScreenData in Screen.hlsli.
+    struct ScreenConstants
+    {
+        float view[2];                       // pixels
+        float atlas[2];                      // of the letters drawn, pixels
+        uint32_t first;                      // rectangle
+        float padding[3];
+    };
+    static_assert(sizeof(ScreenConstants) == 32, "ScreenConstants must match cbuffer ScreenData");
+
     // One element of SRV_LineInstances. MIRRORED by struct LineInstance in Lines.vs.hlsl (the world matrix as rows, like InstanceData).
     struct LineInstance
     {
@@ -582,6 +592,7 @@ namespace DXEngine {
         SRV_ProbeLight      = 63,   // Texture2D<float4>          probeLight           the light from all around at each: a row of 9 SH coefficients, as envSH
         SRV_WaterRipples    = 64,   // Texture2D<float2>          waterRipples         how steep the rings on a body of water are, towards +x and +z (RippleGpu)
         SRV_WaterBed        = 65,   // Texture2D<float2>          waterBed             how deep a lake or a sea with waves is, and where it lies (WavesGpu; both stages)
+        SRV_ScreenQuads     = 69,   // StructuredBuffer<ScreenQuad> ScreenQuads        ScreenPass: text and pictures over the finished picture (both stages)
         SRV_ImpostorColour  = 70,   // Texture2D<float4>          impostorColour       a thing far away: its pictures from all sides (ImpostorSystem). Colour and coverage
         SRV_ImpostorShape   = 71,   // Texture2D<float4>          impostorShape        ... normal and depth
         SRV_ImpostorSurface = 72,   // Texture2D<float4>          impostorSurface      ... roughness, metallic, occlusion, light let through

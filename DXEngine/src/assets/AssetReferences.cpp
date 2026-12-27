@@ -17,7 +17,7 @@ namespace DXEngine
             bool NeverAFile(const std::string& path)
             {
                 const std::string key = path.substr(path.rfind('/') + 1);      // (a change of a prefab's copy has a path: "scatter/items/0/name")
-                return key == "name" || key == "id" || key == "parent" || key == "format" || key == "biome" || key == "shading" || key == "arriveAt";
+                return key == "name" || key == "id" || key == "parent" || key == "format" || key == "biome" || key == "shading" || key == "arriveAt" || key == "text";
             }
 
             using Map = std::function<std::string(const Reference&)>;

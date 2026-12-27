@@ -3,6 +3,7 @@
 #include "ViewportIcons.h"
 #include "EditorSelection.h"
 #include "ColliderHandles.h"
+#include "ScreenRects.h"
 #include "MeasureTool.h"
 #include "KeyframePreview.h"
 #include "PrefabTools.h"
@@ -60,6 +61,7 @@ namespace DXEngine
         bool            cameraPreview = true;    // a selected camera's view, inset in the viewport's corner (Show menu)
         bool            showCollision = false;   // what is solid, as lines (View > Collision; CollisionView)
         ColliderHandles colliderHandles;     // a Collider's size dragged in the viewport ("Edit shape" in its Inspector)
+        ScreenRects     screenRects;         // what the game shows over its picture, in the viewport: seen, moved, sized
         bool            solidWhenPlaced = false; // what is put into the scene gets a Collider (Tools > Colliders; ColliderTools)
         std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
 

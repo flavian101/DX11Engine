@@ -52,6 +52,7 @@ dx_windows_application(Editor)         # no console window: the Console panel an
 # exe's folder the engine root (EngineRoot). A game's content is in a PROJECT, a folder of its own that the editor opens (ProjectStartup).
 dx_stage_directory(Editor "${DXENGINE_SHADER_DIR}"  assets/shaders)
 dx_stage_directory(Editor "${DXENGINE_CONTENT_DIR}" assets/content)
+dx_stage_directory(Editor "${DXENGINE_LICENSE_DIR}" licenses)           # Build Game copies them
 
 set_target_properties(Editor PROPERTIES
     FOLDER "Editor"

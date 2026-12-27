@@ -22,6 +22,7 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
+#include "ui/ScreenComponents.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
@@ -147,7 +148,7 @@ struct TestProject
 
         WriteFile(root / "assets/shaders/Lit.hlsl", "float4 main() : SV_Target { return 1; }");
         WriteFile(root / "assets/shaders/include/Common.hlsli", "// common");
-        WriteFile(root / "DXEngine/vendor/JoltPhysics/LICENSE", "Copyright Jorrit Rouwe");
+        WriteFile(root / "licenses/JoltPhysics.txt", "Copyright Jorrit Rouwe");
         WriteFile(root / "assets/textures/grass.jpg", "grass pixels");
         WriteFile(root / "assets/textures/unused.jpg", "not named by the scene");
         for (const char* face : { "px", "nx", "py", "ny", "pz", "nz" }) WriteFile(root / (std::string("assets/sky/") + face + ".png"), face);
@@ -208,8 +209,19 @@ static std::string MakeScene(TestProject& p)
 
     SceneFactory::CreatePlayer(scene, { 0.0f, 3.0f, 0.0f });
 
+    // on the screen: a text in a font of the project, a picture from elsewhere, a button to another scene
+    Entity title = scene.CreateEntity("Title");
+    title.Add<ScreenRectComponent>();
+    title.Add<ScreenTextComponent>().font = "assets/fonts/Old.ttf";
+    title.Add<ScreenImageComponent>().picture = (p.elsewhere / "frame.png").generic_string();
+    title.Add<ScreenButtonComponent>().does = ButtonDoes::GoToScene;
+    title.Get<ScreenButtonComponent>().scene = "scenes/end.dxscene";
+
     const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
     CHECK(saved.warnings.empty());
+    WriteFile(p.root / "assets/fonts/Old.ttf", "letters");
+    WriteFile(p.elsewhere / "frame.png", "a frame");
+    WriteFile(p.root / "scenes/end.dxscene", saved.text);                                  // the same scene again: its button leads to itself
     return saved.text;
 }
 
@@ -247,19 +259,22 @@ static void TestBuildAndLoad()
     // what the scene names, and only that
     CHECK(fs::is_regular_file(p.output / "assets/textures/grass.jpg"));                    // inside the project: the same place
     CHECK(!fs::exists(p.output / "assets/textures/unused.jpg"));
+    CHECK(fs::is_regular_file(p.output / "assets/fonts/Old.ttf") && r.scenes == 2 && fs::is_regular_file(p.output / "scenes/end.dxscene"));
     CHECK(fs::is_regular_file(p.output / "assets/sky/nz.png"));
     const std::string built = ReadFile(r.startScene);
     CHECK(built.find(p.elsewhere.generic_string()) == std::string::npos);                  // nothing points outside any more
     CHECK(built.find(p.root.generic_string()) == std::string::npos);
     const Json::ParseResult parsed = Json::Parse(built);
     CHECK(parsed.ok);
-    std::string shipName, heightmap;
+    std::string shipName, heightmap, frame;
     for (size_t i = 0; i < parsed.value["entities"].Size(); ++i)
     {
         const Json::Value& e = parsed.value["entities"].At(i);
         if (e["name"].AsString() == "Ship") shipName = e["meshRenderer"]["mesh"].AsString();
+        if (e["name"].AsString() == "Title") frame = e["screenImage"]["picture"].AsString();
         if (e["name"].AsString() == "Hills") heightmap = e["terrain"]["heightmap"].AsString();
     }
+    CHECK(frame.rfind("external/", 0) == 0 && ReadFile(p.output / frame) == "a frame");
     std::string shipFile; AssetNames::ModelPart part{}; size_t index = 99;
     CHECK(AssetNames::ParseModelPart(shipName, shipFile, part, index) && index == 0);
     CHECK(shipFile.rfind("external/ship-", 0) == 0 && fs::is_regular_file(p.output / shipFile));
@@ -747,6 +762,8 @@ static void TestIcon()
     WriteFile(p.root / "assets/textures/icon.tga", "nothing");
     const GameBuild::Result bad = GameBuild::Build(options);
     CHECK(bad.ok && bad.warnings.size() == 1 && Among(bad.warnings, "icon"));
+    if (!bad.ok) std::printf("    the build said: %s\n", bad.error.c_str());          // (failed once, on a busy machine, and not again: say why next time)
+    if (bad.warnings.size() != 1) for (const std::string& w : bad.warnings) std::printf("    warning: %s\n", w.c_str());
 }
 
 static void TestNames()

@@ -48,7 +48,7 @@ namespace DXEngine
     // ==================================================================
     namespace AssetPicker
     {
-        enum class Kind { Texture, Model, Environment, Heightmap, Foliage, Rock, Scatter, Material, MaterialGraph, Scene };
+        enum class Kind { Texture, Model, Environment, Heightmap, Foliage, Rock, Scatter, Material, MaterialGraph, Scene, Font };
 
         // The project's assets, for every picker. Set once by the editor; null (tests) = only the file dialog is offered.
         void SetSource(IAssetSource* source);

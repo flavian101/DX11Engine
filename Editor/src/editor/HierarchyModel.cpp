@@ -2,6 +2,7 @@
 #include "HierarchyModel.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"
+#include "ui/ScreenComponents.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/EditorFlags.h"
 #include <algorithm>
@@ -38,6 +39,7 @@ namespace DXEngine
         if (type == "player" || type == "character")   return e.Has<CharacterControllerComponent>();
         if (type == "trigger" || type == "triggers")   return e.Has<TriggerComponent>();
         if (type == "door" || type == "doors")         return e.Has<SceneDoorComponent>();
+        if (type == "screen" || type == "ui")          return e.Has<ScreenRectComponent>();
         if (type == "probe" || type == "probes")       return e.Has<ReflectionProbeComponent>();
         if (type == "sky")                             return e.Has<SkyboxComponent>();
         if (type == "mesh" || type == "meshes" || type == "model")
@@ -45,7 +47,7 @@ namespace DXEngine
         if (type == "empty")
             return !e.Has<MeshRendererComponent>() && !e.Has<LightComponent>() && !e.Has<CameraComponent>() && !e.Has<ParticleEmitterComponent>()
                 && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>() && !e.Has<TriggerComponent>() && !e.Has<SceneDoorComponent>()
-                && !e.Has<ReflectionProbeComponent>();
+                && !e.Has<ReflectionProbeComponent>() && !e.Has<ScreenRectComponent>();
         return false;
     }
 

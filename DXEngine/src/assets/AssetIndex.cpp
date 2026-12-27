@@ -80,6 +80,7 @@ namespace DXEngine::Assets
         case AssetKind::Prefab:  return "Prefab";
         case AssetKind::Material: return "Material";
         case AssetKind::MaterialGraph: return "Material graph";
+        case AssetKind::Font:    return "Font";
         case AssetKind::Shader:  return "Shader";
         case AssetKind::Other:   return "File";
         }
@@ -97,6 +98,7 @@ namespace DXEngine::Assets
         case AssetKind::Prefab:  return "Prefabs";
         case AssetKind::Material: return "Materials";
         case AssetKind::MaterialGraph: return "Material graphs";
+        case AssetKind::Font:    return "Fonts";
         case AssetKind::Shader:  return "Shaders";
         case AssetKind::Other:   return "Files";
         }
@@ -135,6 +137,7 @@ namespace DXEngine::Assets
         if (e == ".dxprefab") return AssetKind::Prefab;
         if (e == ".dxmat") return AssetKind::Material;
         if (e == ".dxgraph") return AssetKind::MaterialGraph;
+        if (e == ".ttf" || e == ".otf") return AssetKind::Font;
         if (OneOf(e, { ".hlsl", ".hlsli", ".fx", ".fxh" })) return AssetKind::Shader;
         return AssetKind::Other;
     }

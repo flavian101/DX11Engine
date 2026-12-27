@@ -89,6 +89,7 @@ namespace DXEngine
             case AssetKind::Prefab:  return "Prefab";
             case AssetKind::Material: return "Material";
             case AssetKind::MaterialGraph: return "Material graph";
+            case AssetKind::Font:    return "Font";
             case AssetKind::Shader:  return "Shader";
             case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
             case AssetKind::Texture:
@@ -1634,7 +1635,7 @@ namespace DXEngine
         const bool folders = m_View == View::Folders;
         const auto counts = !folders ? m_Counts : Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
-        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material) + at(AssetKind::MaterialGraph);
+        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material) + at(AssetKind::MaterialGraph) + at(AssetKind::Font);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
@@ -2040,6 +2041,7 @@ namespace DXEngine
                                                                : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
                                                                : e.kind == AssetKind::Material ? "Drop on an object, or on a material in the Inspector"
                                                                : e.kind == AssetKind::MaterialGraph ? "Drop on a material's Graph in the Inspector"
+                                                               : e.kind == AssetKind::Font ? "Drop on a Screen text's Font in the Inspector"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
             if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, several ? "Drop on a folder to move them there" : "Drop on a folder to move it there");
             ImGui::EndTooltip();

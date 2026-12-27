@@ -37,6 +37,7 @@
 #include "scene/water/TerrainWater.h"
 #include "scene/water/WaterRipplesComponent.h"
 #include "scene/water/WaterWavesComponent.h"
+#include "ui/ScreenJson.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -483,6 +484,25 @@ namespace DXEngine
             const Uuid trigger = had ? own->trigger : Uuid();
             ShareKeepingRuntime<SceneDoorComponent>(fromScene, from, toScene, to);
             if (had) toScene.Registry().get<SceneDoorComponent>(to).trigger = trigger;
+        }
+
+        // ---- what is on the screen: which Trigger one waits for, and which menu a button opens, are each copy's own
+        void ShareScreenRect(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const ScreenRectComponent* own = toScene.Registry().try_get<ScreenRectComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid trigger = had ? own->trigger : Uuid();
+            ShareKeepingRuntime<ScreenRectComponent>(fromScene, from, toScene, to);
+            if (had) toScene.Registry().get<ScreenRectComponent>(to).trigger = trigger;
+        }
+
+        void ShareScreenButton(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const ScreenButtonComponent* own = toScene.Registry().try_get<ScreenButtonComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid menu = had ? own->menu : Uuid();
+            ShareKeepingRuntime<ScreenButtonComponent>(fromScene, from, toScene, to);
+            if (had) toScene.Registry().get<ScreenButtonComponent>(to).menu = menu;
         }
 
         // A copy of what the Timeline shows at some other moment has its own values again: those of time 0
@@ -1405,6 +1425,29 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["rootMotion"].IsObject()) e.Add<RootMotionComponent>(RootMotionJson::Read(ctx, j["rootMotion"])); };
         t->share = ShareKeepingRuntime<RootMotionComponent>;
+
+        t = &registry.Register<ScreenRectComponent>("Screen rect", "screenRect");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenRect", ScreenJson::Write(e.Get<ScreenRectComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenRect"].IsObject()) e.Add<ScreenRectComponent>(ScreenJson::ReadRect(ctx, j["screenRect"])); };
+        t->share = ShareScreenRect;
+
+        t = &registry.Register<ScreenTextComponent>("Screen text", "screenText");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenText", ScreenJson::Write(e.Get<ScreenTextComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenText"].IsObject()) e.Add<ScreenTextComponent>(ScreenJson::ReadText(ctx, j["screenText"])); };
+
+        t = &registry.Register<ScreenImageComponent>("Screen image", "screenImage");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenImage", ScreenJson::Write(e.Get<ScreenImageComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenImage"].IsObject()) e.Add<ScreenImageComponent>(ScreenJson::ReadImage(ctx, j["screenImage"])); };
+
+        t = &registry.Register<ScreenButtonComponent>("Screen button", "screenButton");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenButton", ScreenJson::Write(e.Get<ScreenButtonComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenButton"].IsObject()) e.Add<ScreenButtonComponent>(ScreenJson::ReadButton(ctx, j["screenButton"])); };
+        t->share = ShareScreenButton;
+
+        t = &registry.Register<ScreenMenuComponent>("Screen menu", "screenMenu");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenMenu", ScreenJson::Write(e.Get<ScreenMenuComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenMenu"].IsObject()) e.Add<ScreenMenuComponent>(ScreenJson::ReadMenu(ctx, j["screenMenu"])); };
+        t->share = ShareKeepingRuntime<ScreenMenuComponent>;
 
         // the last of all: its keys are about values of the ones before
         t = &registry.Register<KeyframesComponent>("Keyframes", "keyframes");

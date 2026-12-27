@@ -4,6 +4,7 @@
 #include "EditorViews.h"
 #include "PlayMode.h"
 #include "game/SceneChanger.h"
+#include "game/ScreenHost.h"
 #include "BuildGameWindow.h"
 #include "CollisionCosts.h"
 #include "UndoHistory.h"
@@ -94,8 +95,15 @@ namespace DXEngine
         bool IsPlaying() const { return !m_Enabled; }
         // On the way through a Scene door: the game gets no keys until the other scene is seen.
         bool IsChangingScene() const { return m_Doors.IsUnderWay(); }
+        // ... nor while a menu is open or something on the screen is there to be clicked.
+        bool PlayerHasInput() const { return !m_Doors.IsUnderWay() && !m_Screen.HasTheInput(); }
+        bool GameWantsPointer() const { return IsPlaying() && m_Screen.WantsPointer(); }
+        void ForgetGameMouse() { m_Screen.ForgetMouse(); }
+        // The scene's texts, pictures and buttons over the main view: the game's while playing, else as they are laid out (Show > Screen). Once a
+        // frame, before the scene is drawn.
+        void ShowScreen();
         // What animations and particles move on by this frame (nothing while another scene is loaded but not seen yet). After Update.
-        float GameTime(float deltaSeconds) const { return m_Doors.GameTime(deltaSeconds); }
+        float GameTime(float deltaSeconds) const { return IsPlaying() && m_Screen.Paused() ? 0.0f : m_Doors.GameTime(deltaSeconds); }
         // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
         // camera; otherwise the editor's. Call it after the game and the transforms have been updated.
         std::shared_ptr<Camera> ViewCamera(float deltaSeconds = 0.0f);
@@ -183,6 +191,7 @@ namespace DXEngine
         void DrawShortcutsWindow();
         void ConnectBuildGame();
         void StepSceneDoors(float deltaSeconds);          // while playing: somebody went through a Scene door
+        bool StepScreen(float deltaSeconds);              // while playing: texts, buttons, menus. False: a button ended the game
         void ShowCover();                                 // its fade, over the game's picture
         void DrawPlayHint();
         void ToggleStressTest();
@@ -210,6 +219,7 @@ namespace DXEngine
         bool           m_RedoRequested = false;
         PlayMode       m_Play;
         SceneChanger   m_Doors;                     // the Scene doors, while playing
+        ScreenHost     m_Screen;                    // texts, buttons, menus, while playing
         std::optional<std::shared_ptr<RHI::ITexture>> m_LoadingPicture;      // on the way through one: looked up (null: the project has none)
         BuildGameWindow m_BuildGame;
         CollisionCostWindow m_CollisionCosts;

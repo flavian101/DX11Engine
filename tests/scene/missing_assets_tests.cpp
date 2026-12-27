@@ -57,7 +57,7 @@ static void TestReferences()
         "materials": [ { "ref": "model/D:/downloads/oak.glb#material/1", "name": "assets/not a file.png", "textures": { "Diffuse": "assets/bark.png", "Normal": null } } ],
         "entities": [ { "id": "a.b", "name": "horse.fbx", "meshRenderer": { "mesh": "model/assets/horse.fbx#mesh/0", "materials": [ null, { "material": 0 } ] },
                         "terrain": { "source": "data", "dataId": "00ff", "layers": [ { "name": "x.png", "albedo": "engine:content/grass.jpg", "roughness": 0.5 } ] },
-                        "animator": { "model": "assets/horse.fbx", "mode": "loop" }, "text": "Well done. Go on", "cube": { "mesh": "primitive/cube?size=1.5" } } ],
+                        "animator": { "model": "assets/horse.fbx", "mode": "loop" }, "note": "Well done. Go on", "screenText": { "text": "Read letter.png" }, "cube": { "mesh": "primitive/cube?size=1.5" } } ],
         "environment": { "sky": { "type": "cube", "faces": [ "a.png" ] }, "cube": "cube:1.png|2.png|3.png|4.png|5.png|6.png" } })").value;
     std::vector<std::string> certain, maybe;
     size_t grounds = 0;

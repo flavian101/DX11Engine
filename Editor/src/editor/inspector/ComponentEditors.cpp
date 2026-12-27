@@ -16,6 +16,7 @@ namespace DXEngine
         case ComponentCategory::World:     return "World";
         case ComponentCategory::Physics:   return "Physics";
         case ComponentCategory::Gameplay:  return "Gameplay";
+        case ComponentCategory::Screen:    return "Screen";
         }
         return "";
     }
@@ -47,6 +48,7 @@ namespace DXEngine
         editors.Add(MakeRigidBodyEditor());
         editors.Add(MakeTriggerEditor());
         editors.Add(MakeSceneDoorEditor());
+        for (auto& screen : MakeScreenEditors()) editors.Add(std::move(screen));
         for (auto& gameplay : MakeGameplayEditors()) editors.Add(std::move(gameplay));
         return editors;
     }

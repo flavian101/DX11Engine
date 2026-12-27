@@ -231,6 +231,7 @@ namespace DXEngine
             case Assets::AssetKind::Prefab:  return "prefabs";
             case Assets::AssetKind::Material: return "materials";
             case Assets::AssetKind::MaterialGraph: return "materials";
+            case Assets::AssetKind::Font:    return "fonts";
             case Assets::AssetKind::Texture: return FacesWith(Whole(ToPath(file))).empty() ? "textures" : "skies";
             default:                         return "files";
             }

@@ -277,6 +277,7 @@ namespace DXEngine
 	{
 		// All draw with no vertex buffer: the vertex shader builds its geometry from SV_VertexID (and SV_InstanceID).
 		if (pixelShaderFile == kLinesPixelShader) return "Lines.vs.hlsl";
+		if (pixelShaderFile == kScreenPixelShader) return "Screen.vs.hlsl";
 		return pixelShaderFile == kParticlePixelShader ? "Particle.vs.hlsl" : "Fullscreen.vs.hlsl";
 	}
 

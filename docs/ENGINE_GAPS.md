@@ -13,7 +13,7 @@ follow from reading the code and were not tried.
 | The story wants | The scene does this | Missing |
 |---|---|---|
 | Music, wind, hooves, a bell that rings | Nothing. The bell only swings, and the hooves only raise dust | Audio |
-| To say what happened, or to end with a title | It is told without words: a stag of light leads the way and three lost things rise | Text on the screen |
+| To say what happened, or to end with a title | It is told without words: a stag of light leads the way and three lost things rise | Nothing any more: Screen texts on Triggers |
 | The camera to show the valley at the end | The player's camera rises a few metres by keys on its Spring arm, and its field of view opens a little. It cannot turn to the valley or cut away | Nothing any more: a second camera with keys on `camera.priority` |
 | Lanterns that light once somebody has passed | One Trigger with Keyframes for each waystone | Works well |
 | "When all three lights are awake" | Three stones in a row in one passage, each opened by its own Trigger | Game logic |
@@ -36,7 +36,7 @@ follow from reading the code and were not tried.
 
 1. *Done:* `camera.priority`, `particles.rate`, `particles.playing` and `material.opacity` can have keyframes ([ROADMAP.md](ROADMAP.md), A3). Three rows of the table above are
    solved by them; the scene itself still does it the old way.
-2. **Text on the screen**, with fading to black.
+2. *Done:* **text on the screen**, with menus and fading to black ([ROADMAP.md](ROADMAP.md), "The screen").
 3. **"When ... then ..." with facts**: the story's memory. Saving, tasks and the interact key build on it.
 4. **Audio.** It adds the most to the mood of a scene like this one. It comes fourth only because it is large and nothing else waits for it.
 5. **Who drives a character, following and paths**, for animals and companions.
@@ -80,7 +80,6 @@ Three facts decide what can be made without code today:
 | Gap | Importance | Size |
 |---|---|---|
 | Audio (music, ambience, footsteps, voices) | 5 | large |
-| Text and pictures on the screen (subtitles, hints, letters, title) | 5 | medium |
 | Game logic without code: when X (and Y, and Z) then do A, wait, do B | 5 | medium |
 | Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile | 4 | small |
 | Values keyframes do not reach (a graph's numbers, the environment, waves, switches) | 4 | small |
@@ -96,7 +95,7 @@ Three facts decide what can be made without code today:
 | Save games and checkpoints | 3 | medium |
 | Respawn, kill areas, teleport | 3 | small |
 | Scenes that remember what happened in them, and loading a world in parts (Scene doors are done) | 3 | medium |
-| Pause, main menu, settings | 3 | medium |
+| A settings menu, and saving what is chosen in it (pause, menus and a title screen are done) | 3 | small |
 | Gamepad and own keys | 3 | small |
 | Scripts / a game's own code in the editor | 3 | large |
 | Switching whole objects on and off, making new ones in the game | 3 | small |
@@ -117,6 +116,7 @@ Three facts decide what can be made without code today:
 | Ropes, hinges, hanging things, cloth | 2 | medium |
 | Birds, fish, butterflies in a flock | 2 | small |
 | Shadow limits and picture settings are not part of a scene or game | 2 | small |
+| Text in the world, and things on the screen that follow an object or show a value of the game (text, pictures and menus on the screen are done) | 2 | small |
 | Pictures thrown by lights (cookies) | 1 | small |
 | Other languages | 1 | small |
 | Things that break | 1 | medium |
@@ -141,14 +141,6 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Others:** Unreal: AudioComponent with attenuation. Unity: AudioSource + AudioListener. Godot: AudioStreamPlayer (flat) and AudioStreamPlayer3D (distance, direction, Doppler, heard from the camera).
 - **Proposal:** SoundComponent {file, volume, pitch, loop, playing, 3D or flat, nearest/farthest distance, optional Trigger, group: music/effects/voices}; SoundSystem in src/game, stopped with Play. Listener = the camera CameraDirector shows. New AnimationEventDoes::Sound for hooves. Sound files join AssetReferences so Build Game packs them. Backend behind one door like Jolt: miniaudio (one file, public domain, decoders and 3D sound inside) or XAudio2 (part of Windows; needs X3DAudio and an own decoder). First step (flat + 3D loops, one-shots) is medium; groups, fades and reverb zones later.
 - **Read:** https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/UAudioComponent, https://docs.unity3d.com/Manual/class-AudioSource.html, https://docs.godotengine.org/en/stable/classes/class_audiostreamplayer3d.html, https://learn.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-introduction, https://miniaud.io/
-
-### Text and pictures on the screen (subtitles, hints, letters, title, fade to black) (importance 5, medium)
-
-- **What is there:** No text or 2D pass in the picture outside the editor: ImGui is linked to DXEngineEditor only (docs/ROADMAP.md:26). sc/renderer/Passes has no UI pass; 'UIVertexInput' (assets/shaders/common.hlsli:453) is a dead struct (docs/ISSUES.md I-30). Game.exe shows words only in the loading bar (sc/app/LoadingOverlay.cpp, a small window of its own) and in a Windows message box (Game/src/GameApp.cpp, Complain).
-- **Today:** Text painted into a PNG on a quad with an Unlit material: as a sign or page in the world, or as a child of the Camera about 0.5 m in front of it, shown by Keyframes 'mesh.visible' (Hold keys) on a Trigger. It is in the 3D picture: exposure, bloom and near walls affect it, opacity cannot be keyed. A fade should be possible by colour (not tried): an Additive Unlit material keyed to black disappears, and a Multiply Unlit quad keyed from white to black darkens everything but the particles. It does not fit itself to the window's shape.
-- **Others:** Unreal: UMG widgets. Unity: UI Toolkit. Godot: Control nodes, and Label3D for words in the world.
-- **Proposal:** ScreenTextComponent {text, size, colour, place on the screen, alignment, fade in/out, seconds, optional Trigger} and ScreenImageComponent {picture, place, opacity}; both keyable (opacity). A ScreenPass after the tone mapping and anti-aliasing. Glyphs in an atlas from a .ttf in the project with stb_truetype (already in vendor/imgui as imstb_truetype.h); Direct2D would need the BGRA flag that D3D11Device.cpp:379 does not set. Same component with 'in the world' = Label3D. The editor shows it in Play and in a preview.
-- **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/umg-ui-designer-quick-start-guide?application_version=4.27, https://docs.unity3d.com/Manual/UIElements.html, https://docs.godotengine.org/en/stable/tutorials/ui/index.html, https://docs.godotengine.org/en/stable/classes/class_label3d.html, https://learn.microsoft.com/en-us/windows/win32/direct2d/direct2d-and-direct3d-interoperation-overview
 
 ### Game logic without code: when X (and Y, and Z) then do A, wait, do B (importance 5, medium)
 
@@ -195,7 +187,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **What is there:** PlayerInput has only move, run, jump, crouch, look, zoom (sc/game/PlayerInput.h); GameInput reads fixed keys (sc/game/GameInput.cpp). No component reacts to a key.
 - **Today:** Everything happens by walking near (Triggers). 'Press' can be faked by a small Trigger in the air that must be jumped into, or (not tried) by Animation states that ask for both 'Jumped' and 'in a Trigger', so that Space is the key.
 - **Others:** Unreal: Enhanced Input actions. Unity: Input System actions. Godot: named input actions.
-- **Proposal:** PlayerInput::use (E); InteractComponent beside a Trigger: hint text, 'must look at it', once/again; it answers WhenComponent, or Movers/Keyframes may ask 'and the key'. Hint needs screen text.
+- **Proposal:** PlayerInput::use (E); InteractComponent beside a Trigger: hint text, 'must look at it', once/again; it answers WhenComponent, or Movers/Keyframes may ask 'and the key'. The hint is a Screen text on the same Trigger.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/enhanced-input-in-unreal-engine, https://docs.unity3d.com/Packages/com.unity.inputsystem@1.11/manual/index.html
 
 ### Time of day, fog, exposure, wind and colours that change in a place or on an event (importance 4, medium)
@@ -278,13 +270,14 @@ Under "Read" are the pages that were opened while writing this (December 2026).
   world while it is played: separate and large, not needed for a small game.
 - **Read:** https://docs.unity3d.com/ScriptReference/SceneManagement.SceneManager.LoadSceneAsync.html, https://docs.godotengine.org/en/stable/tutorials/scripting/change_scenes_manually.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/level-streaming-overview-in-unreal-engine
 
-### Pause, main menu, settings (importance 3, medium)
+### A settings menu (importance 3, small)
 
-- **What is there:** GameRuntime has Start/Stop/Update but no pause or time scale (sc/scene/GameRuntime.h). Escape lets the mouse go, again: quits (Game/src/GameApp.cpp:93-97). game.json knows the title, the start scene, the window and how the picture is drawn (sc/game/GameProject.h); Alt + Enter is the only setting a player can change.
-- **Today:** None. Title picture and ending words as 3D objects in the scene.
-- **Others:** Unity: Time.timeScale. Godot: SceneTree.paused with a process mode per node. Unreal: UMG menus.
-- **Proposal:** GameRuntime::SetTimeScale (0 = pause; the host also stops animation, particles and water clocks). A built-in small menu in Game.exe (Continue, sound, mouse speed, quality, Quit) once screen text exists; scene-made menus later with ScreenButton.
-- **Read:** https://docs.unity3d.com/ScriptReference/Time-timeScale.html, https://docs.godotengine.org/en/stable/tutorials/scripting/pausing_games.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/umg-ui-designer-quick-start-guide?application_version=4.27
+- **What is there:** Menus made in the scene: a key opens them, the game stands still, buttons go on, go to a scene or quit ([ROADMAP.md](ROADMAP.md), "The screen"). Nothing in one changes how the game
+  looks or is steered. game.json knows how the picture is drawn (sc/game/GameProject.h); Alt + Enter is the only setting a player can change.
+- **Today:** None.
+- **Others:** Unity and Godot leave it to the game. Unreal: UGameUserSettings.
+- **Proposal:** A Screen slider and a Screen switch beside the button, each naming one setting (sound, mouse speed, brightness, anti-aliasing, picture size, full screen), kept in a file of the player's own.
+- **Read:** https://docs.godotengine.org/en/stable/tutorials/scripting/pausing_games.html
 
 ### Gamepad and own keys (importance 3, small)
 
@@ -443,6 +436,16 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Others:** Unreal/Unity/Godot keep such limits in project or quality settings (general knowledge).
 - **Proposal:** A 'picture' object in game.json written by Build Game: shadow distance, atlas, shadowed lights, shading quality. Later chosen in the settings menu.
 
+### Text in the world, and things on the screen that follow (importance 2, small)
+
+- **What is there:** Texts, pictures, bars, buttons and menus on the screen, seen on a Trigger and moved by keyframes ([ROADMAP.md](ROADMAP.md), "The screen"). Each has a place on the screen;
+  none has one in the world, and none shows a number of the game.
+- **Today:** Words on a sign: a picture on a quad. A bar moves by keyframes only.
+- **Others:** Godot: Label3D. Unreal: a widget component. Unity: a canvas in world space.
+- **Proposal:** `ScreenRectComponent::follows` {an object, how high above it}: its place on the screen each frame, gone behind the camera; for a name or an enemy's bar. `ScreenTextComponent` "in the world":
+  the same letters on a quad, drawn with the transparent things. A bar's amount from a value of an object once there is one (Health and damage, below). Letters are laid out one after another
+  with kerning: languages that join their letters or go from right to left are not (that needs a shaper, HarfBuzz).
+
 ### Pictures thrown by lights (cookies) (importance 1, small)
 
 - **What is there:** LightComponent has no texture (sc/scene/Components.h LightComponent; LightGPU).
@@ -453,10 +456,10 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Other languages (importance 1, small)
 
-- **What is there:** No string table; texts would be in pictures today.
-- **Today:** One set of pictures per language and a copy of the scene.
+- **What is there:** No string table: a Screen text holds its words.
+- **Today:** A copy of the scene per language.
 - **Others:** Unity: Localization package. Godot: translations from CSV/PO. Unreal: text localisation (not checked).
-- **Proposal:** Only with screen text: texts/<language>.csv, a ScreenText may name a key; the language is in game.json or Windows'. Same rule for sound files.
+- **Proposal:** texts/<language>.csv, a Screen text may name a key; the language is in game.json or Windows'. Same rule for sound files.
 - **Read:** https://docs.unity3d.com/Packages/com.unity.localization@1.5/manual/index.html, https://docs.godotengine.org/en/stable/tutorials/i18n/internationalizing_games.html
 
 ### Things that break (importance 1, medium)

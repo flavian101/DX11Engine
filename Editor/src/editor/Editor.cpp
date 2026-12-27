@@ -43,6 +43,8 @@
 #include "renderer/ShaderCache.h"
 
 #include "imgui.h"
+#include "ui/Font.h"
+#include "ui/ScreenDrawList.h"
 #include "imgui_internal.h"      // DockBuilder: the default layout
 
 namespace DXEngine
@@ -67,6 +69,7 @@ namespace DXEngine
         m_Ctx.icons.particles = (m_Prefs.showIcons & 4) != 0;
         m_Ctx.icons.triggers = m_Prefs.triggerIcons;
         m_Ctx.cameraPreview = m_Prefs.cameraPreview;
+        m_Ctx.screenRects.visible = m_Prefs.showScreen;
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
         m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }, m_Loaded));
 
@@ -563,7 +566,11 @@ namespace DXEngine
         }
         for (const std::string& w : r.warnings) LogLine("files: " + w, true);
         if (!r.message.empty()) { LogLine("files: " + r.message, !r.ok); Notify(r.message); }
-        if ((!r.renamed.Empty() || !r.deleted.empty()) && Renderer::HasInstance()) Renderer::Get().ForgetSprites();
+        if (!r.renamed.Empty() || !r.deleted.empty())
+        {
+            Fonts::Forget();
+            if (Renderer::HasInstance()) Renderer::Get().ForgetSprites();
+        }
         m_Assets.FilesChanged(m_Ctx, r);
         m_SceneBrowser.Refresh();
         m_Ctx.sceneState = m_History.State();
@@ -620,6 +627,8 @@ namespace DXEngine
         }
 
         m_Doors.Reset();
+        m_Screen.Reset();
+        ScreenDrawing::Prepare(*m_Ctx.scene);
         m_Notice.clear();
         m_NoticeSeconds = 0.0f;
         SetUiEnabled(false);
@@ -667,6 +676,7 @@ namespace DXEngine
         if (!IsPlaying()) return;
         const bool elsewhere = !m_Doors.Current().empty();        // it went through a Scene door: the last picture is of another place
         m_Doors.Reset();
+        m_Screen.Reset();
         ShowCover();
         const PlayMode::Outcome r = m_Play.Stop(m_Ctx, m_Game, MakeBridge());
         if (elsewhere && Renderer::HasInstance()) Renderer::Get().CutViews();
@@ -695,14 +705,39 @@ namespace DXEngine
     void Editor::Update(float deltaSeconds)
     {
         if (!IsPlaying() || !m_Game || !m_Ctx.scene) return;
+        if (!StepScreen(deltaSeconds)) return;
         StepSceneDoors(deltaSeconds);
-        if (m_Game->Update(*m_Ctx.scene, m_Doors.GameTime(deltaSeconds))) return;
+        if (m_Game->Update(*m_Ctx.scene, GameTime(deltaSeconds))) return;
 
         // a system threw: the game has stopped itself. End the session, so the scene is back and the error is not lost.
         const std::string why = m_Game->LastError();
         LogLine("play: the game stopped: " + why, true);
         Stop();
         Notify("Play stopped: " + why);
+    }
+
+    bool Editor::StepScreen(float deltaSeconds)
+    {
+        if (!Application::HasInstance()) return true;
+        const ScreenAsked asked = m_Screen.Update(*m_Ctx.scene, Application::Get().GetWindow(), GameTime(deltaSeconds), deltaSeconds, !m_Doors.IsUnderWay());
+        if (asked.scene) m_Doors.GoTo({ asked.scene->first, asked.scene->second });
+        if (!asked.quit) return true;
+        Stop();
+        Notify("The game was ended by its Quit button");
+        return false;
+    }
+
+    void Editor::ShowScreen()
+    {
+        if (!m_Ctx.scene || !Renderer::HasInstance() || !Application::HasInstance()) return;
+        RenderView& view = Renderer::Get().GetMainView();
+        if (IsPlaying())
+        {
+            const Window& window = Application::Get().GetWindow();
+            ScreenHost::Show(*m_Ctx.scene, view, static_cast<float>(window.GetWidth()), static_cast<float>(window.GetHeight()));
+            return;
+        }
+        m_Ctx.screenRects.Show(m_Ctx, view, m_Viewport.TargetSize());
     }
 
     void Editor::StepSceneDoors(float deltaSeconds)
@@ -722,6 +757,7 @@ namespace DXEngine
         host.changed = [this]
         {
             m_Play.SceneChanged(m_Ctx);
+            ScreenDrawing::Prepare(*m_Ctx.scene);
             TextureStreaming::Expect();
             Renderer::Get().CutViews();
             Renderer::Get().RequestReflectionProbes();
@@ -870,6 +906,7 @@ namespace DXEngine
 
     bool Editor::OnEvent(Event& e)
     {
+        if (IsPlaying()) m_Screen.OnEvent(e);                           // the keys and clicks of the game's menus and buttons (it only reads)
         if (!m_Ctx.camera || !m_Ctx.navigation.Active()) return false;
         if (e.GetEventType() == EventType::MouseMoved)
         {
@@ -1058,11 +1095,12 @@ namespace DXEngine
         const int icons = (m_Ctx.icons.lights ? 1 : 0) | (m_Ctx.icons.cameras ? 2 : 0) | (m_Ctx.icons.particles ? 4 : 0);
         if ((m_Ctx.showBounds != m_Prefs.showBounds || m_Ctx.outline.width != m_Prefs.outlineWidth || icons != m_Prefs.showIcons
              || m_Ctx.showCollision != m_Prefs.showCollision || m_Ctx.solidWhenPlaced != m_Prefs.solidWhenPlaced
-             || m_Ctx.icons.triggers != m_Prefs.triggerIcons || m_Ctx.cameraPreview != m_Prefs.cameraPreview) && !ImGui::IsAnyItemActive())
+             || m_Ctx.icons.triggers != m_Prefs.triggerIcons || m_Ctx.cameraPreview != m_Prefs.cameraPreview || m_Ctx.screenRects.visible != m_Prefs.showScreen) && !ImGui::IsAnyItemActive())
         {
             m_Prefs.showIcons = icons;
             m_Prefs.triggerIcons = m_Ctx.icons.triggers;
             m_Prefs.cameraPreview = m_Ctx.cameraPreview;
+            m_Prefs.showScreen = m_Ctx.screenRects.visible;
             m_Prefs.showCollision = m_Ctx.showCollision;
             m_Prefs.solidWhenPlaced = m_Ctx.solidWhenPlaced;
             m_Prefs.showBounds = m_Ctx.showBounds;                 // the viewport's Show menu, remembered once a drag has ended

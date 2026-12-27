@@ -59,6 +59,7 @@ namespace DXEngine
             if (key == "play_from"      && (v == 0.0f || v == 1.0f)) prefs.playFromEditorView = v == 1.0f;
             if (key == "show_bounds"    && (v == 0.0f || v == 1.0f)) prefs.showBounds = v == 1.0f;
             if (key == "show_collision" && (v == 0.0f || v == 1.0f)) prefs.showCollision = v == 1.0f;
+            if (key == "show_screen" && (v == 0.0f || v == 1.0f)) prefs.showScreen = v == 1.0f;
             if (key == "trigger_icons" && (v == 0.0f || v == 1.0f)) prefs.triggerIcons = v == 1.0f;
             if (key == "solid_when_placed" && (v == 0.0f || v == 1.0f)) prefs.solidWhenPlaced = v == 1.0f;
             if (key == "outline_width"  && v >= 1.0f && v <= 6.0f)   prefs.outlineWidth = v;
@@ -76,6 +77,7 @@ namespace DXEngine
         std::string text = buffer;
         text += prefs.playFromEditorView ? "play_from=1\n" : "play_from=0\n";
         text += prefs.showCollision ? "show_collision=1\n" : "show_collision=0\n";
+        text += prefs.showScreen ? "show_screen=1\n" : "show_screen=0\n";
         text += prefs.triggerIcons ? "trigger_icons=1\n" : "trigger_icons=0\n";
         text += prefs.solidWhenPlaced ? "solid_when_placed=1\n" : "solid_when_placed=0\n";
         text += prefs.showBounds ? "show_bounds=1\n" : "show_bounds=0\n";

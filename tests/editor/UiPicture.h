@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#ifndef UI_PICTURE_ONLY                       // (a test that has its own)
 inline void ServiceTextures()
 {
     for (ImTextureData* tex : ImGui::GetPlatformIO().Textures)
@@ -17,6 +18,7 @@ inline void ServiceTextures()
         else if (tex->Status == ImTextureStatus_WantDestroy) tex->SetStatus(ImTextureStatus_Destroyed);
     }
 }
+#endif
 
 // ------------------------------------------------------------------ a picture of what ImGui drew
 inline void Picture(const std::string& path)

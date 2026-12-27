@@ -11,6 +11,7 @@
 #include "PathPayload.h"
 #include "EditorTheme.h"
 #include "SceneEditing.h"
+#include "ScreenCreation.h"
 #include "ScenePlacement.h"
 #include "SelectionHighlights.h"
 #include "LightShapes.h"
@@ -204,7 +205,8 @@ namespace DXEngine
             DrawSelectionOutline(ctx, imageMin.x, imageMin.y, imageSize.x, imageSize.y);
 
             // (a Collider being shaped has its own handles instead)
-            if (!ctx.colliderHandles.IsOn(ctx) && mode.ShowsGizmo(ctx) && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>()
+            // (what is only on the screen has no place in the world)
+            if (!ctx.colliderHandles.IsOn(ctx) && ScreenCreation::HasAPlace(selected) && mode.ShowsGizmo(ctx) && ctx.gizmo->IsAvailable() && ctx.gizmoSettings.operation != GizmoOperation::None && selected.Has<TransformComponent>()
                 && !(ctx.pilot.Active() && ctx.pilot.Target() == selected)          // piloted: the view itself is its gizmo
                 && !EditorFlags::IsLocked(*ctx.scene, selected))                    // locked: it does not move in the viewport
             {
@@ -257,7 +259,8 @@ namespace DXEngine
         IEditorMode& current = ctx.Modes().Current();          // (the mode bar may have switched it)
         // (while measuring the tool has the left button, and the mode waits)
         const bool shaping = ctx.colliderHandles.OnViewport(ctx, input, !ctx.flying && !overBar && !ctx.measure.IsActive());
-        const bool modeOwnsMouse = MeasureOrMode(ctx, input, current) || shaping;
+        const bool onScreen = ctx.screenRects.OnViewport(ctx, input, overImage && !ImGui::IsAnyItemHovered() && !ctx.flying && !overBar && !gizmoBusy && !shaping && !m_Pressing && !ctx.measure.IsActive() && current.Id() == EditorModeId::Select);
+        const bool modeOwnsMouse = MeasureOrMode(ctx, input, current) || shaping || onScreen;
 
         // ---- pick, or a box ----
         // A press in the picture starts it; the release decides: the mouse hardly moved = a click (pick), it moved = a box.

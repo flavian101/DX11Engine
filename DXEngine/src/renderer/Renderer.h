@@ -92,7 +92,7 @@ namespace DXEngine
         // A new view. Destroy it whenever you like (before or after the Renderer). Null before Init.
         // RenderView::Cut for all of them: the scene everybody looks at is another one now.
         void CutViews();
-        void ForgetSprites();                               // files were renamed or deleted: the particles' pictures are read again
+        void ForgetSprites();                               // files were renamed or deleted: the particles' and the screen's pictures are read again
         void RestartExposure();                             // RenderView::RestartExposure for all of them
         std::unique_ptr<RenderView> CreateView(const std::string& name);
 

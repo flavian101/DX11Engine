@@ -13,6 +13,7 @@ namespace DXEngine
     struct TemporalState;
     struct ExposureState;
     struct ExposureReading;
+    struct ScreenDrawList;
     namespace RHI { class IGraphicsDevice; class ITexture; }
 
     // ==================================================================
@@ -99,6 +100,9 @@ namespace DXEngine
         // Lines over this view's picture (DrawnLines). Kept until set again; empty = none, and it costs nothing.
         void SetLines(std::vector<DrawnLines> lines) { m_Lines = std::move(lines); }
         const std::vector<DrawnLines>& GetLines() const { return m_Lines; }
+        // What a game has over its picture (text, pictures, bars: ScreenDrawing::Build). Kept until set again; null or empty = nothing, and it costs nothing.
+        void SetScreen(std::shared_ptr<const ScreenDrawList> screen) { m_Screen = std::move(screen); }
+        const std::shared_ptr<const ScreenDrawList>& GetScreen() const { return m_Screen; }
         // Over all of that. Kept until set again.
         void SetCover(ScreenCover cover) { m_Cover = std::move(cover); }
         const ScreenCover& GetCover() const { return m_Cover; }
@@ -158,6 +162,7 @@ namespace DXEngine
         std::vector<HighlightedThing> m_HighlightedThings;
         OutlineSettings m_Outline;
         std::vector<DrawnLines> m_Lines;
+        std::shared_ptr<const ScreenDrawList> m_Screen;
         ScreenCover m_Cover;
         std::vector<uint32_t> m_Hidden;
         bool m_ForLight = false;

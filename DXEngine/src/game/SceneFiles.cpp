@@ -83,10 +83,15 @@ namespace DXEngine::SceneFiles
         {
             if (door.IsObject()) doors.push_back({ name, door["scene"].AsString(), door["arriveAt"].AsString() });
         };
-        Walk walk{ read, [&](const Json::Value& e) { add(e["name"].AsString(), e["sceneDoor"]); }, [&](const std::string& path, const Json::Value& v)
+        Walk walk{ read, [&](const Json::Value& e)
+        {
+            add(e["name"].AsString(), e["sceneDoor"]);
+            if (e["screenButton"]["does"].AsString() == "goToScene") add(e["name"].AsString(), e["screenButton"]);
+        }, [&](const std::string& path, const Json::Value& v)
         {
             if (path == "sceneDoor") add("a prefab's copy", v);
-            else if (path == "sceneDoor/scene") doors.push_back({ "a prefab's copy", v.AsString(), {} });
+            else if (path == "screenButton" && v["does"].AsString() == "goToScene") add("a prefab's copy", v);
+            else if (path == "sceneDoor/scene" || (path == "screenButton/scene" && !v.AsString().empty())) doors.push_back({ "a prefab's copy", v.AsString(), {} });
         } };
         walk.Over(document);
         return doors;

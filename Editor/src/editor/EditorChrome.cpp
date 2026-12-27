@@ -141,6 +141,8 @@ namespace DXEngine
                     ImGui::Checkbox("Triggers", &ctx.icons.triggers);
                     ImGui::Checkbox("Camera preview", &ctx.cameraPreview);
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A selected camera's view, in the viewport's corner");
+                    ImGui::Checkbox("Screen", &ctx.screenRects.visible);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game's texts, pictures and buttons over the scene. A menu, and what waits for a Trigger, while it is selected.");
                     ImGui::Separator();
                     ImGui::Checkbox("Metre grid  (G)", &ctx.metreGrid);
                     ImGui::EndPopup();

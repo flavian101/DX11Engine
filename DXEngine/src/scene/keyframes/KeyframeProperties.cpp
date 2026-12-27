@@ -4,6 +4,7 @@
 #include "resources/mesh/Mesh.h"
 #include "scene/Components.h"
 #include "scene/SceneMaterials.h"
+#include "ui/ScreenComponents.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -164,6 +165,36 @@ namespace DXEngine
             all.push_back({ "animator.speed", "Animator: speed", KeyframeKind::Number, [](Entity e, int) { return e.Has<AnimatorComponent>(); },
                 [](Entity e, int) { return One(e.Get<AnimatorComponent>().speed); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<AnimatorComponent>().speed = v.x; }, nullptr, -10.0f, 10.0f });
+
+            const auto rect = [](Entity e, int) { return e.Has<ScreenRectComponent>(); };
+            all.push_back({ "screen.opacity", "Screen: opacity", KeyframeKind::Number, rect,
+                [](Entity e, int) { return One(e.Get<ScreenRectComponent>().opacity); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().opacity = std::clamp(v.x, 0.0f, 1.0f); }, nullptr, 0.0f, 1.0f });
+            all.back().hint = "Of it and all that is in it. A black image over the whole screen that goes from 0 to 1 is a fade to black.";
+            all.push_back({ "screen.offset", "Screen: offset", KeyframeKind::Vector, rect,
+                [](Entity e, int) { const XMFLOAT2 o = e.Get<ScreenRectComponent>().offset; return XMFLOAT4{ o.x, o.y, 0.0f, 0.0f }; },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().offset = { v.x, v.y }; } });
+            all.push_back({ "screen.size", "Screen: size", KeyframeKind::Vector, rect,
+                [](Entity e, int) { const XMFLOAT2 s = e.Get<ScreenRectComponent>().size; return XMFLOAT4{ s.x, s.y, 0.0f, 0.0f }; },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().size = { std::max(v.x, 0.0f), std::max(v.y, 0.0f) }; } });
+            all.push_back({ "screen.visible", "Screen: visible", KeyframeKind::YesNo, rect,
+                [](Entity e, int) { return One(e.Get<ScreenRectComponent>().visible ? 1.0f : 0.0f); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenRectComponent>().visible = v.x >= 0.5f; } });
+            const auto text = [](Entity e, int) { return e.Has<ScreenTextComponent>(); };
+            all.push_back({ "text.colour", "Text: colour", KeyframeKind::Color, text,
+                [](Entity e, int) { const XMFLOAT4 c = e.Get<ScreenTextComponent>().colour; return XMFLOAT4{ c.x, c.y, c.z, 0.0f }; },
+                [](Entity e, int, const XMFLOAT4& v) { XMFLOAT4& c = e.Get<ScreenTextComponent>().colour; c = { v.x, v.y, v.z, c.w }; } });
+            all.push_back({ "text.size", "Text: size", KeyframeKind::Number, text,
+                [](Entity e, int) { return One(e.Get<ScreenTextComponent>().size); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenTextComponent>().size = std::clamp(v.x, 1.0f, 1000.0f); }, nullptr, 1.0f, 1000.0f });
+            const auto image = [](Entity e, int) { return e.Has<ScreenImageComponent>(); };
+            all.push_back({ "image.colour", "Image: colour", KeyframeKind::Color, image,
+                [](Entity e, int) { const XMFLOAT4 c = e.Get<ScreenImageComponent>().colour; return XMFLOAT4{ c.x, c.y, c.z, 0.0f }; },
+                [](Entity e, int, const XMFLOAT4& v) { XMFLOAT4& c = e.Get<ScreenImageComponent>().colour; c = { v.x, v.y, v.z, c.w }; } });
+            all.push_back({ "image.amount", "Image: how much of it", KeyframeKind::Number, image,
+                [](Entity e, int) { return One(e.Get<ScreenImageComponent>().amount); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<ScreenImageComponent>().amount = std::clamp(v.x, 0.0f, 1.0f); }, nullptr, 0.0f, 1.0f });
+            all.back().hint = "A bar: 0 is empty, 1 is full.";
             return all;
         }
 

@@ -1364,6 +1364,15 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     the scene that is being edited finds it as it was when Play was pressed, saved or not, and Stop puts it back. Each scene starts anew when it is entered; what stays the same is in
     [ENGINE_GAPS.md](ENGINE_GAPS.md). The fade and the loading picture are a pass of their own (`CoverPass`, the last one; it costs nothing while nothing is covered).
     Tests: `scene_changer_tests`, `cover_tests`, `play_mode_tests`.
+  * *The screen* (`ui/`; `+` > Screen; Inspector: Screen): what a game shows over its picture. Five components, each for one thing. **Screen Rect** says where: a place of the screen it keeps to whatever the
+    window's shape, a distance from it, a size (the screen is always 1080 high), and when it is seen: from the start or while somebody is in a Trigger (its own, or another), after how long, for how long,
+    fading in and out, only once. What is below it in the hierarchy is placed in it. **Screen Text**: any `.ttf` or `.otf`, outline, shadow, letter by letter. **Screen Image**: a picture, a plain colour,
+    a frame that stretches only in its middle, a bar that fills. **Screen Button**: by mouse or keys; goes to a scene, opens or closes a menu, quits. **Screen Menu**: there only while it is open; a key opens it and the
+    game stands still. A title, a hint, a pause menu, a title screen and a fade to black are made of these from the `+` menu. Keyframes reach the opacity, place, size, colours and the bar's amount.
+    In the editor all of it is over the viewport as it will be seen (Show > Screen turns it off); a click chooses, a drag moves, an edge makes larger; what comes later is shown while it is selected.
+    Letters come from an atlas of distances (`Font`, stb_truetype), so one size of it is sharp at every size. `GameScreen` decides what is seen and what a button does, without a device; `ScreenHost` brings it the keys and the mouse, the same for `Game.exe` and for Play:
+    while there is something to click the mouse is free and steers nobody. `ScreenPass` draws it after the anti-aliasing and the tone mapping, in display colours: no light, exposure or smaller scene touches it.
+    A scene without any of it draws nothing more. Build Game takes the fonts and pictures along, and the scenes buttons lead to. Tests: `text_tests`, `screen_tests`, `screen_host_tests`, `screen_render_tests`, `game_build_tests`, `editor_ui_tests`.
   * *File > Build Game...* (`BuildGameWindow`, `GameBuild`): a window with the game's title (also the name of its program), the scene it starts in, its icon, its loading picture, its window's size or
     full screen (kept in the `.dxproject`), and the folder it goes to (remembered). Under it are the scenes that go along: the first one and every scene its doors lead to, and theirs, with what is
     wrong with a door (`SceneFiles`). The build runs in the background with its progress there and in the loading bar, and can be stopped. It copies the runtime with its DLLs, the

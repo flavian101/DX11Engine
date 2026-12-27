@@ -172,9 +172,7 @@ namespace DXEngine
                     CopyFolder(shaders, "assets/shaders/");
                     CopyCompiledShaders(engine / ".cache" / "shaders", shaders);
                     CopyFolder(engine / "assets" / "content", "assets/content/");      // what a scene names as "engine:..." (small: the presets' textures)
-                    // physics is part of Game.exe, and its license asks for its text to come along
-                    const fs::path license = engine / "DXEngine" / "vendor" / "JoltPhysics" / "LICENSE";
-                    if (fs::is_regular_file(license, ec)) Copy(license, "licenses/JoltPhysics.txt");
+                    CopyFolder(engine / "licenses", "licenses/");     // the libraries that are part of Game.exe ask for the text of their licenses to come along (ThirdParty.cmake)
 
                     // ---- the start scene and everything it names; a Scene door names another scene, which goes along the same way
                     const std::string start = AssetNames::ToStoredPath(fs::absolute(m_Options.scene).lexically_normal().generic_string(), m_Root.generic_string());

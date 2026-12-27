@@ -31,7 +31,12 @@ protected:
 
 	void OnApplicationEvent(DXEngine::Event& e) override
 	{
-		if (m_GameMouse && !m_Layer->IsPlaying()) ReleaseGameMouse();   // play ended some other way (a game that failed, File > Exit)
+		if (!m_GameMouse && m_DragButton == 0 && GetWindow().IsCursorCaptured())   // the game took it itself: its last menu closed (ScreenHost)
+		{
+			m_GameMouse = true;
+			m_ImGui->SetMouseEnabled(false);
+		}
+		if (m_GameMouse && !m_Layer->IsPlaying()) ReleaseGameMouse();   // play ended some other way (a game that failed, its Quit button, File > Exit)
 		DXEngine::EventDispatcher dispatcher(e);
 		dispatcher.Dispatch<DXEngine::KeyPressedEvent>([this](DXEngine::KeyPressedEvent& k)
 		{
@@ -41,7 +46,7 @@ protected:
 				m_Layer->RequestPlayToggle();
 				return true;
 			}
-			if (k.GetKeyCode() != VK_ESCAPE) return false;
+			if (k.GetKeyCode() != VK_ESCAPE || m_Layer->GameUsesEscape()) return false;
 			if (m_GameMouse) { ReleaseGameMouse(); return true; }   // playing with the mouse taken: Escape gives it back first
 
 			// Escape belongs to the text field, closes the open menu or popup, or takes the editor back to Select mode
@@ -59,13 +64,14 @@ protected:
 		dispatcher.Dispatch<DXEngine::MouseButtonPressedEvent>([this](DXEngine::MouseButtonPressedEvent& m)
 		{
 			// playing: a left click gives the mouse to the game (mouse look) until Escape or Stop
-			if (m.GetMouseButton() == VK_LBUTTON && m_Layer->IsPlaying() && !GetWindow().IsCursorCaptured())
+			if (m.GetMouseButton() == VK_LBUTTON && m_Layer->IsPlaying() && !GetWindow().IsCursorCaptured() && !m_Layer->GameWantsPointer())
 			{
 				GetWindow().CaptureCursor();
 				m_ImGui->SetMouseEnabled(false);
 				m_GameMouse = true;
 				return true;
 			}
+			if (m_Layer->GameWantsPointer()) return false;       // a button of the game's own
 			// a camera drag (right: fly, Alt+right: dolly, middle: pan, Alt+left: orbit), over the scene, not over a panel
 			const int button = m.GetMouseButton();
 			if (m_DragButton != 0 || m_GameMouse || m_ImGui->WantsMouse()) return false;
@@ -80,6 +86,7 @@ protected:
 		{
 			if (m.GetMouseButton() != m_DragButton || m_DragButton == 0 || m_GameMouse) return false;   // (the game's capture lasts past the button)
 			m_DragButton = 0;
+			m_Layer->ForgetGameMouse();             // (a menu that opened during the drag does not take the mouse when it closes)
 			GetWindow().ReleaseCursor();
 			m_ImGui->SetMouseEnabled(true);
 			m_Layer->EndCameraDrag();               // a short right click opens the viewport's menu (after the pointer is back)
@@ -92,6 +99,7 @@ private:
 	{
 		if (!m_GameMouse) return;
 		m_GameMouse = false;
+		m_Layer->ForgetGameMouse();
 		GetWindow().ReleaseCursor();
 		m_ImGui->SetMouseEnabled(true);
 	}

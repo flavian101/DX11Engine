@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// SceneFiles: scenes read as text, without loading them: what their objects are called, which other scenes their Scene doors lead to, and so all the
+// SceneFiles: scenes read as text, without loading them: what their objects are called, which other scenes their Scene doors and buttons lead to, and so all the
 // scenes a game that starts in one of them can get to. Build Game takes those along, and the editor lists them.
 //
 // Pure but for 'read', which gives the text of a file by its stored name ("assets/prefabs/gate.dxprefab"); false = no such file.
@@ -19,7 +19,7 @@ namespace DXEngine::SceneFiles
 
     struct Door
     {
-        std::string name;                        // the object it is on
+        std::string name;                        // the object it is on: a Scene door, or a Screen button that goes to a scene
         std::string scene, arriveAt;             // SceneDoorComponent
     };
     std::vector<Door> Doors(const Json::Value& document, const Read& read);

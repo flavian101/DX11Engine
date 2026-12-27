@@ -78,6 +78,9 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   the moment that is seen, **Del** deletes. Back at the start (**Home**) the scene is as it is saved, and moving the object moves all of its keys along. In the Inspector:
   whether it plays once, again and again or back and forth, and which Trigger it waits for. A **cut-scene**: a second camera (not Primary) with keys on **Camera: priority**, 0,
   then 2000, then 0. **Material: opacity** lets a thing fade away, **Particles: rate** starts and ends an effect.
+* **Text, menus and fades:** `+` > **Screen** puts something over the picture: a text, a picture, a bar, a button, a pause menu, a title screen, the name of a place, a hint, a fade to black. It is
+  seen in the viewport as the game will show it: click it, drag it, pull its edges. With a Trigger selected, the name, the hint and the fade wait for that one; otherwise they get their own, to be moved
+  to its place. In the Inspector, **Screen Rect** says where it is and when it is seen. A menu shows while it, or something in it, is selected. **Show > Screen** hides all of it while you build.
 * **Animation Events** (Inspector > Add Component, on something with an Animator; also in **View > Animation** for a state's clips): something that happens at a
   moment of an animation. **Find the footsteps** puts one wherever a foot comes down; or drag along the strip until the model is seen where you want it and double
   click there. Each can give off particles (**Give it dust** makes an emitter for it), fire a signal of the Animation states or play keyframes. **Root Motion** lets an

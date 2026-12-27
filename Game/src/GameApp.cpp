@@ -9,6 +9,7 @@
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
 #include "game/SceneChanger.h"
+#include "game/ScreenHost.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureStreaming.h"
@@ -16,6 +17,7 @@
 #include "scene/ViewRange.h"
 #include "scene/WorldSystems.h"
 #include "scene/rock/RockComponent.h"
+#include "ui/ScreenDrawList.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainQuery.h"
 #include <functional>
@@ -33,9 +35,9 @@ using namespace DXEngine;
 //
 // The view is the scene's primary CameraComponent (a Player's eyes, say); a scene without one is flown through (W A S D, the mouse
 // while it is held: click). Gameplay is the engine's built-in systems (GameSystems): characters, rotators, movers.
-//   click  the mouse looks       Esc  lets the mouse go; again: quit
+//   click  the mouse looks       Esc  lets the mouse go; again: quit (a scene with a menu on Esc: that menu)
 //   Alt + Enter  the whole screen, and back
-// Scene doors lead from one scene to the next (SceneChanger).
+// Scene doors lead from one scene to the next (SceneChanger). Texts, pictures, buttons and menus are over the picture (ScreenHost).
 struct FoundGame
 {
     std::vector<std::filesystem::path> folders;                     // where a game.json was looked for
@@ -69,7 +71,7 @@ public:
         m_Fly->SetMoveSpeed(8.0f);
         m_View = std::make_shared<Camera>();
 
-        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Doors.IsUnderWay() ? PlayerInput() : m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
+        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
 
         if (!OpenGame()) Application::Get().GetWindow().RequestClose();                          // (it has said why)
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last (anew in each scene)
@@ -80,8 +82,10 @@ public:
     void OnUpdate(float dt) override
     {
         m_FrameInput = m_Input.Read();
+        StepScreen(dt);
         StepDoors(dt);
-        const float gameTime = m_Doors.GameTime(dt);
+        if (m_Doors.IsUnderWay() || m_Screen.HasTheInput()) m_FrameInput = PlayerInput();
+        const float gameTime = GameTime(dt);
         if (!m_Game.Update(m_Scene, gameTime))                            // gameplay first: it writes components, the systems below derive the rest
             Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
         AnimationSystem::Update(m_Scene, gameTime);
@@ -104,6 +108,8 @@ public:
         }
 
         Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));     // places seen only from near
+        const Window& window = Application::Get().GetWindow();
+        ScreenHost::Show(m_Scene, Renderer::Get().GetMainView(), static_cast<float>(window.GetWidth()), static_cast<float>(window.GetHeight()));
         Renderer::Get().BeginScene(camera);
         Renderer::Get().Submit(m_Scene);
         Renderer::Get().EndScene();
@@ -113,20 +119,21 @@ public:
     {
         Window& window = Application::Get().GetWindow();
         EventDispatcher dispatcher(event);
-        dispatcher.Dispatch<MouseButtonPressedEvent>([&window](MouseButtonPressedEvent& m)
+        dispatcher.Dispatch<MouseButtonPressedEvent>([this, &window](MouseButtonPressedEvent& m)
         {
-            if (m.GetMouseButton() != VK_LBUTTON || window.IsCursorCaptured()) return false;
+            if (m.GetMouseButton() != VK_LBUTTON || window.IsCursorCaptured() || m_Screen.WantsPointer()) return false;
             window.CaptureCursor();                                 // the mouse looks around until Escape
             return true;
         });
-        dispatcher.Dispatch<KeyPressedEvent>([&window](KeyPressedEvent& k)
+        dispatcher.Dispatch<KeyPressedEvent>([this, &window](KeyPressedEvent& k)
         {
-            if (k.GetKeyCode() != VK_ESCAPE || k.GetRepeatCount() != 0) return false;
+            if (k.GetKeyCode() != VK_ESCAPE || k.GetRepeatCount() != 0 || GameScreen::UsesKey(m_Scene, VK_ESCAPE)) return false;
             if (window.IsCursorCaptured()) window.ReleaseCursor();
             else window.RequestClose();
             return true;
         });
         m_Input.OnEvent(event);
+        m_Screen.OnEvent(event);
     }
 
 private:
@@ -189,6 +196,7 @@ private:
             if (terrain.settings.source == TerrainSettings::Source::Data) grounds.insert(terrain.settings.dataId);
         TerrainDataStore::Instance().RetainOnly(grounds);
         TextureStreaming::Expect();
+        ScreenDrawing::Prepare(m_Scene);
         m_Director.Reset();                                         // a cut to its camera
         Renderer::Get().CutViews();
         Renderer::Get().RequestReflectionProbes();
@@ -196,6 +204,17 @@ private:
         // no camera in the scene: fly, from above the middle of it
         m_Fly->GetCamera()->SetPosition({ 0.0f, GroundAt(0.0f, 0.0f) + 10.0f, 20.0f });
         m_Fly->GetCamera()->SetRotation({ -0.3f, 0.0f, 0.0f });
+    }
+
+    // What moves in the game moves on by this much: not at all while a menu holds it, or another scene is loaded but not seen yet.
+    float GameTime(float dt) const { return m_Screen.Paused() ? 0.0f : m_Doors.GameTime(dt); }
+
+    // The texts, the buttons and the menus, and what a button asks for.
+    void StepScreen(float dt)
+    {
+        const ScreenAsked asked = m_Screen.Update(m_Scene, Application::Get().GetWindow(), GameTime(dt), dt, !m_Doors.IsUnderWay());
+        if (asked.quit) Application::Get().GetWindow().RequestClose();
+        if (asked.scene) m_Doors.GoTo({ asked.scene->first, asked.scene->second });
     }
 
     // Scene doors: before the game's systems. The picture over everything, too.
@@ -251,6 +270,7 @@ private:
     GameRuntime m_Game;
     SceneChanger m_Doors;                                           // from scene to scene
     SceneChanger::Host m_DoorHost;
+    ScreenHost m_Screen;                                            // texts, buttons, menus
     EngineAssetBridge* m_Bridge = nullptr;                          // of the scene being loaded, while it is
     std::function<ModelImporter::LoadFunction()> m_Reader;
     std::shared_ptr<RHI::ITexture> m_LoadingPicture;                // null: the screen is black meanwhile

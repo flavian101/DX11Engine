@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/PropertyGrid.h"
+#include "editor/ScreenCreation.h"
 #include "editor/TransformEditing.h"
 #include "editor/EntityBounds.h"
 #include "assets/model/ModelImporter.h"
@@ -17,7 +18,8 @@ namespace DXEngine
         public:
             const char* Name() const override { return "Transform"; }
             ComponentCategory Category() const override { return ComponentCategory::General; }
-            bool Has(Entity e) const override { return e.Has<TransformComponent>(); }
+            // (what is only on the screen is placed by its Screen Rect)
+            bool Has(Entity e) const override { return e.Has<TransformComponent>() && ScreenCreation::HasAPlace(e); }
             void OnSelect(Entity) override { m_Euler.Reset(); }
 
             void Draw(EditorContext& ctx, Entity e) override

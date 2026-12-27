@@ -16,6 +16,7 @@ dx_windows_application(Game)
 # directory) that has assets/shaders (app/Main.h). Copy just the shaders next to the exe, which makes the exe's folder the root.
 dx_stage_directory(Game "${DXENGINE_SHADER_DIR}" assets/shaders)
 dx_stage_directory(Game "${DXENGINE_CONTENT_DIR}" assets/content)
+dx_stage_directory(Game "${DXENGINE_LICENSE_DIR}" licenses)
 
 # What it plays when it is run from the build: the sample project (open samples/Forest in the editor to change it). A game that
 # File > Build Game makes has its own game.json and takes only the exe from here.

@@ -113,3 +113,14 @@ foreach(vendor_target assimp zlibstatic meshoptimizer Jolt DirectXTex ImGui ImGu
         set_target_properties(${vendor_target} PROPERTIES FOLDER "ThirdParty")
     endif()
 endforeach()
+
+# ---- the texts of their licenses, for what is part of a program that is handed on: staged beside the Editor and the Game (licenses/), and
+# Build Game takes the folder along
+set(DXENGINE_LICENSE_DIR "${CMAKE_BINARY_DIR}/licenses")
+foreach(license "JoltPhysics/LICENSE=JoltPhysics" "assimp/LICENSE=assimp" "DirectXTex/LICENSE=DirectXTex" "entt/LICENSE=EnTT"
+                "meshoptimizer/LICENSE.md=meshoptimizer" "tinyexr/LICENSE=tinyexr")
+    string(REPLACE "=" ";" license "${license}")
+    list(GET license 0 license_file)
+    list(GET license 1 license_name)
+    configure_file("${DXENGINE_VENDOR_DIR}/${license_file}" "${DXENGINE_LICENSE_DIR}/${license_name}.txt" COPYONLY)
+endforeach()

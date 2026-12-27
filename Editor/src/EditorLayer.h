@@ -29,6 +29,10 @@ public:
 	void RequestQuit() { m_Editor.RequestQuit(); }               // asks about unsaved changes, then closes the window
 	bool MayClose() const { return m_Editor.MayClose(); }
 	bool IsPlaying() const { return m_Editor.IsPlaying(); }
+	// The scene being played has a menu on Escape: the key is the game's. / Something on its screen is there to be clicked: a click does not take the mouse.
+	bool GameUsesEscape() { return m_Editor.IsPlaying() && DXEngine::GameScreen::UsesKey(m_Scene, VK_ESCAPE); }
+	bool GameWantsPointer() const { return m_Editor.GameWantsPointer(); }
+	void ForgetGameMouse() { m_Editor.ForgetGameMouse(); }
 	// a press that moves the editor's camera (right / middle button, Alt + left): EditorApp captures the cursor while it lasts
 	bool BeginCameraDrag(int button, bool alt) { return m_Editor.BeginCameraDrag(button, alt); }
 	void EndCameraDrag() { m_Editor.EndCameraDrag(); }

@@ -10,6 +10,9 @@
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/water/TerrainWater.h"
 #include "SceneEditing.h"
+#include "ScreenCreation.h"
+#include "physics/TriggerComponent.h"
+#include "ui/ScreenComponents.h"
 #include "EditorIcons.h"
 #include "EditorTheme.h"
 
@@ -150,6 +153,30 @@ namespace DXEngine
 
         if (IconItem(Icon::Trigger, pal.kindTrigger, "Trigger (notices who walks in)")) place(SceneEditing::CreateTrigger(scene, parent));
         if (IconItem(Icon::Door, pal.kindTrigger, "Scene Door (to another scene)")) place(SceneEditing::CreateSceneDoor(scene, parent));
+
+        ImGui::SeparatorText("Screen");
+        const auto onScreen = [&](Icon icon, const char* label, ScreenCreation::Kind kind)
+        {
+            if (!IconItem(icon, pal.kindScreen, label)) return;
+            Entity trigger = ctx.selection.Get();                // it waits for the selected one
+            if (parent.IsValid() && parent.Has<TriggerComponent>()) trigger = parent;
+            // (a Trigger is not something on the screen it could be in)
+            const Entity e = ScreenCreation::Create(scene, kind, parent.IsValid() && parent.Has<ScreenRectComponent>() ? parent : Entity(), trigger);
+            if (ScreenCreation::HasAPlace(e)) { Entity made = e; made.Get<TransformComponent>().position = ctx.SpawnPoint(); }
+            ctx.MarkEdited();
+            ctx.selection.Set(e);
+            ctx.revealSelection = true;
+        };
+        onScreen(Icon::Letters, "Text", ScreenCreation::Kind::Text);
+        onScreen(Icon::Image, "Picture", ScreenCreation::Kind::Picture);
+        onScreen(Icon::Screen, "Bar", ScreenCreation::Kind::Bar);
+        onScreen(Icon::Screen, "Button", ScreenCreation::Kind::Button);
+        onScreen(Icon::Screen, "Pause menu", ScreenCreation::Kind::PauseMenu);
+        onScreen(Icon::Screen, "Title screen", ScreenCreation::Kind::TitleScreen);
+        onScreen(Icon::Letters, "Name of a place (when walking in)", ScreenCreation::Kind::PlaceName);
+        onScreen(Icon::Letters, "Hint (while somebody is there)", ScreenCreation::Kind::Hint);
+        onScreen(Icon::Screen, "Fade to black (when walking in)", ScreenCreation::Kind::FadeToBlack);
+        onScreen(Icon::Screen, "Fade from black (at the start)", ScreenCreation::Kind::FadeFromBlack);
 
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));

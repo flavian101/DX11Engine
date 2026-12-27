@@ -391,6 +391,18 @@ namespace DXEngine
                 l->AddLine(sp(-0.46f, 0.0f), sp(0.20f, 0.0f), col, th);
                 l->AddTriangleFilled(sp(0.06f, -0.14f), sp(0.06f, 0.14f), sp(0.26f, 0.0f), col);
                 break;
+            case Icon::Screen:       // a screen on its foot, a line of text on it
+                l->AddRect(sp(-0.44f, -0.34f), sp(0.44f, 0.24f), col, size * 0.05f, 0, th);
+                l->AddLine(sp(-0.20f, 0.40f), sp(0.20f, 0.40f), col, th);
+                l->AddLine(sp(-0.24f, 0.08f), sp(0.24f, 0.08f), col, th);
+                break;
+            case Icon::Letters:      // a capital T
+                l->AddLine(sp(-0.32f, -0.36f), sp(0.32f, -0.36f), col, th * 1.4f);
+                l->AddLine(sp(0.0f, -0.36f), sp(0.0f, 0.38f), col, th * 1.4f);
+                l->AddLine(sp(-0.12f, 0.38f), sp(0.12f, 0.38f), col, th);
+                l->AddLine(sp(-0.32f, -0.36f), sp(-0.32f, -0.22f), col, th);
+                l->AddLine(sp(0.32f, -0.36f), sp(0.32f, -0.22f), col, th);
+                break;
             case Icon::Probe:        // a shiny ball: a window in it, and its shadow
                 l->AddCircle(sp(0.0f, -0.05f), size * 0.36f, col, 0, th);
                 l->AddRectFilled(sp(-0.20f, -0.25f), sp(-0.04f, -0.09f), col);

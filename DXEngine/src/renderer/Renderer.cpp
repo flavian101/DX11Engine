@@ -26,6 +26,7 @@
 #include "Passes/FxaaPass.h"
 #include "Passes/TonemapPass.h"
 #include "Passes/LinesPass.h"
+#include "Passes/ScreenPass.h"
 #include "Passes/PictureDepthPass.h"
 #include "Passes/SelectionOutlinePass.h"
 #include "Systems/EnvironmentSystem.h"
@@ -81,7 +82,8 @@ namespace DXEngine
 
         FrameContext frame;                              // the blackboard: refilled for every view that is drawn
         RenderGraph  graph;                              // GPU passes
-        std::shared_ptr<ParticlePass> particles;         // one of them
+        std::shared_ptr<ParticlePass> particles;         // two of them
+        std::shared_ptr<ScreenPass> screen;
 
         SceneExtraction extraction;                      // CPU systems, run by Render
         TextureNeeds textureNeeds;
@@ -195,6 +197,7 @@ namespace DXEngine
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
         g.graph.AddPass<FxaaPass>("fxaa");               // the other anti-aliasing: over the finished picture, before the editor's lines
         g.graph.AddPass<PictureDepthPass>("picture depth");   // only where the scene is drawn smaller than the picture and something is drawn over it
+        g.screen = g.graph.AddPass<ScreenPass>("screen");   // a game's text and pictures: sharp, whatever smoothed the scene, and under what an editor draws
         g.graph.AddPass<LinesPass>("lines");             // after the tone mapping: an editor's lines over the finished picture (collision shapes)
         g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 
@@ -281,6 +284,7 @@ namespace DXEngine
     void Renderer::ForgetSprites()
     {
         if (m_Impl && m_Impl->particles) m_Impl->particles->ForgetSprites();
+        if (m_Impl && m_Impl->screen) m_Impl->screen->ForgetPictures();
     }
 
     void Renderer::RestartExposure()
@@ -345,6 +349,7 @@ namespace DXEngine
         f.highlights = &view.GetHighlights();
         f.outline = view.GetOutline();
         f.lines = &view.GetLines();
+        f.screen = view.GetScreen().get();
         f.cover = &view.GetCover();
         g.hiddenScratch.clear();
         g.hiddenScratch.insert(view.GetHidden().begin(), view.GetHidden().end());
