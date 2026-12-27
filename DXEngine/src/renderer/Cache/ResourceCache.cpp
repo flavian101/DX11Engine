@@ -6,6 +6,8 @@
 #include "resources/shader/ShaderProgram.h"
 #include "scene/water/RippleImage.h"
 #include "scene/water/WaterImages.h"
+#include <algorithm>
+#include <cmath>
 #include <sstream>
 
 namespace DXEngine
@@ -42,10 +44,10 @@ namespace DXEngine
         m_ConstantBuffers.clear();
         m_StructuredBuffers.clear();
         m_DepthTextures.clear();
-        m_DefaultSampler.reset();
+        m_DefaultSamplers.clear();
         m_LinearClampSampler.reset();
         m_ShadowSampler.reset();
-        m_WaterSampler.reset();
+        m_WaterSamplers.clear();
         for (auto& image : m_WaterImages) image.reset();
     }
 
@@ -388,6 +390,32 @@ namespace DXEngine
         return pipeline;
     }
 
+    std::shared_ptr<RHI::IPipeline> ResourceCache::GetFullscreenDepthPipeline(const std::shared_ptr<ShaderProgram>& program)
+    {
+        if (!program || !program->IsValid()) return nullptr;
+        PipelineKey key;
+        key.program    = program.get();
+        key.cullMode   = RHI::CullMode::None;
+        key.depthTest  = RHI::DepthTestMode::Always;
+        key.depthWrite = true;
+        if (auto it = m_Pipelines.find(key); it != m_Pipelines.end()) return it->second.pipeline;
+
+        RHI::PipelineDesc desc;
+        desc.vertexShader        = program->GetVertexShader();
+        desc.pixelShader         = program->GetPixelShader();
+        desc.rasterizer.cullMode = key.cullMode;
+        desc.depthTest           = key.depthTest;
+        desc.depthWrite          = true;
+        desc.topology            = RHI::PrimitiveTopology::TriangleList;
+        desc.debugName           = "Pipeline_FullscreenDepth";
+        std::shared_ptr<RHI::IPipeline> pipeline;
+        try { pipeline = m_Device->CreatePipeline(desc); }
+        catch (const std::exception& e) { Log::Error("Renderer", std::string("ResourceCache: the pipeline that writes depth: ") + e.what()); }
+        if (!pipeline || !pipeline->IsValid()) return nullptr;
+        m_Pipelines.emplace(key, PipelineEntry{ pipeline, program });
+        return pipeline;
+    }
+
     std::shared_ptr<RHI::IPipeline> ResourceCache::GetHighlightMaskPipeline(const Material& material, const Mesh& mesh,
                                                                             const std::shared_ptr<ShaderProgram>& program,
                                                                             const std::shared_ptr<ShaderProgram>& mask, bool depthTested)
@@ -477,7 +505,7 @@ namespace DXEngine
         if (!program || !program->IsValid())
             return nullptr;
         if (blend != RHI::BlendMode::Additive)
-            blend = RHI::BlendMode::Premultiplied;               // the only two blends a particle has
+            blend = RHI::BlendMode::PremultipliedPassing;        // the only two blends a particle has; both say in alpha that something passes (TemporalUpscale.ps.hlsl)
 
         PipelineKey key;
         key.program          = program.get();
@@ -542,6 +570,9 @@ namespace DXEngine
         return pipeline;
     }
 
+    // (a texture bias comes from a slider: not a sampler for every value it was ever at)
+    static int BiasStep(float bias) { return static_cast<int>(std::lround(std::clamp(bias, -4.0f, 4.0f) * 16.0f)); }
+
     RHI::ISampler* ResourceCache::GetLinearClampSampler()
     {
         if (!m_LinearClampSampler)
@@ -554,17 +585,19 @@ namespace DXEngine
         return m_LinearClampSampler.get();
     }
 
-    RHI::ISampler* ResourceCache::GetWaterSampler()
+    RHI::ISampler* ResourceCache::GetWaterSampler(float bias)
     {
-        if (!m_WaterSampler)
+        std::shared_ptr<RHI::ISampler>& sampler = m_WaterSamplers[BiasStep(bias)];
+        if (!sampler)
         {
             RHI::SamplerDesc desc;
             desc.minFilter = desc.magFilter = RHI::FilterMode::Anisotropic;
             desc.maxAnisotropy = 4;
+            desc.mipLODBias = static_cast<float>(BiasStep(bias)) / 16.0f;
             desc.debugName = "Water";
-            m_WaterSampler = m_Device->CreateSampler(desc);
+            sampler = m_Device->CreateSampler(desc);
         }
-        return m_WaterSampler.get();
+        return sampler.get();
     }
 
     RHI::ITexture* ResourceCache::GetWaterImage(WaterImage which)
@@ -599,15 +632,17 @@ namespace DXEngine
         return image.get();
     }
 
-    RHI::ISampler* ResourceCache::GetDefaultSampler()
+    RHI::ISampler* ResourceCache::GetDefaultSampler(float bias)
     {
-        if (!m_DefaultSampler)
+        std::shared_ptr<RHI::ISampler>& sampler = m_DefaultSamplers[BiasStep(bias)];
+        if (!sampler)
         {
             RHI::SamplerDesc desc;                 // defaults: linear filtering, wrap addressing
+            desc.mipLODBias = static_cast<float>(BiasStep(bias)) / 16.0f;
             desc.debugName = "DefaultLinearWrap";
-            m_DefaultSampler = m_Device->CreateSampler(desc);
+            sampler = m_Device->CreateSampler(desc);
         }
-        return m_DefaultSampler.get();
+        return sampler.get();
     }
 
     void ResourceCache::SetWireframeMode(bool enable)

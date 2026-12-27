@@ -379,10 +379,20 @@ namespace DXEngine {
         float newWeight;
         float exposureScale;
         float objectsMoved;                  // 1 = SRV_Motion is bound
-        float padding;
+        float enough;                        // TemporalPass::Enough, only where the scene is drawn smaller
         float middleWeights[12];             // the first nine: 3 x 3 pixels, row by row (TemporalPass::MiddleWeights)
+        DirectX::XMFLOAT2 sceneSize;
+        DirectX::XMFLOAT2 padding;
     };
-    static_assert(sizeof(TemporalConstants) == 144, "TemporalConstants must match cbuffer TemporalData");
+    static_assert(sizeof(TemporalConstants) == 160, "TemporalConstants must match cbuffer TemporalData");
+
+    // Constant buffer b6 (CB_Post_Process) while PictureDepthPass runs. MIRRORED by cbuffer PictureDepthData in PictureDepth.ps.hlsl.
+    struct PictureDepthConstants
+    {
+        DirectX::XMFLOAT2 toScene;           // the scene's size / the picture's
+        DirectX::XMFLOAT2 moved;             // the jitter in the scene's pixels
+    };
+    static_assert(sizeof(PictureDepthConstants) == 16, "PictureDepthConstants must match cbuffer PictureDepthData");
 
     // Constant buffer b6 (CB_Post_Process) while AmbientOcclusionPass runs. MIRRORED by cbuffer AmbientOcclusionData in ambientocclusion.hlsli.
     struct AmbientOcclusionConstants

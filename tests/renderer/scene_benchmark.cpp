@@ -3,7 +3,7 @@
 // numbers and writes the pictures, so a change to the renderer can be compared before and after on the same machine.
 //
 //   scene_benchmark <project folder> <scene, relative to it> [--camera x y z pitch yaw] [--frames n] [--size w h]
-//                   [--anti-aliasing off|fxaa|temporal] [--pictures <folder>] [--passes] [--only still|turn|walk] [--hide <part of a name>] [--warm-up n]
+//                   [--anti-aliasing off|fxaa|temporal] [--render-scale 0.5..1] [--pictures <folder>] [--passes] [--only still|turn|walk] [--hide <part of a name>] [--warm-up n]
 //                   [--no shadows|soft-shadows|filter|ambient-occlusion|bloom|fog|impostors]
 //
 // (A camera as the editor keeps it: a line of <project>/.editor/editor_views.ini.) Three parts from the same place, n frames each: the
@@ -72,12 +72,14 @@ int main(int argc, char** argv)
     std::vector<std::string> hide, without;
     bool passes = false;
     AntiAliasing antiAliasing = AntiAliasingSettings().method;
+    float renderScale = 1.0f;
     for (int i = 3; i < argc; ++i)
     {
         const std::string a = argv[i];
         if (a == "--camera" && i + 5 < argc) for (float& v : at) v = std::stof(argv[++i]);
         else if (a == "--frames" && i + 1 < argc) frames = std::max(20, std::atoi(argv[++i]));
         else if (a == "--size" && i + 2 < argc) { width = std::atoi(argv[++i]); height = std::atoi(argv[++i]); }
+        else if (a == "--render-scale" && i + 1 < argc) renderScale = std::stof(argv[++i]);
         else if (a == "--anti-aliasing" && i + 1 < argc) antiAliasing = AntiAliasingFrom(argv[++i], antiAliasing);
         else if (a == "--pictures" && i + 1 < argc) pictures = std::filesystem::absolute(argv[++i]).generic_string();
         else if (a == "--passes") passes = true;
@@ -132,8 +134,9 @@ int main(int argc, char** argv)
     view->SetHidden(hidden);
     const auto leaveOut = [&]
     {
-        if (without.empty()) return;
+        if (without.empty() && renderScale == 1.0f) return;
         RenderEnvironment e = renderer.GetEnvironment();
+        e.antiAliasing.renderScale = renderScale;
         for (const std::string& w : without)
         {
             if (w == "shadows") e.shadows.enabled = false;

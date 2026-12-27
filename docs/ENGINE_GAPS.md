@@ -91,7 +91,7 @@ Three facts decide what can be made without code today:
 | The camera goes through leaves and other things without a Collider | 4 | small |
 | A thing that glows lights nothing around it | 3 | small |
 | Kits of parts come in as one piece | 3 | small |
-| Plants: no picture quality setting, and no drawing smaller and scaling up (impostors are done) | 3 | medium |
+| Plants: no picture quality setting that thins them out (impostors and drawing the scene smaller are done) | 3 | small |
 | Carry, mount, hang something on a bone | 3 | medium |
 | Save games and checkpoints | 3 | medium |
 | Respawn, kill areas, teleport | 3 | small |
@@ -216,9 +216,9 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Others:** Unity and Unreal can keep a file's meshes apart and place each (general knowledge, no page checked).
 - **Proposal:** An import setting "Keep the parts apart" for each model: a new field in ModelImportSettings (the .import file) and in the editor, and a flag of its own in the loader, since `optimizeMeshes` also switches the reordering for the GPU (ModelPostProcessor.cpp:30). Then in the Content browser the model opens to its parts, each of which can be dragged into the scene or given to a Scatter: `model.gltf#part/fort_gate`, the same form as `#material/0`.
 
-### Plants: no picture quality setting, and no drawing smaller and scaling up (importance 3, medium)
+### Plants: no picture quality setting that thins them out (importance 3, small)
 
-- **What is there:** Levels of detail for every mesh, distances for each Scatter item, and pictures in place of far plants (impostors: docs/ROADMAP.md, Scatter, "Pictures far away"). No occlusion culling; a whole place can be left out from afar by hand (View range: docs/ROADMAP.md, Cameras and the game). A game has no picture quality setting that thins out plants.
+- **What is there:** Levels of detail for every mesh, distances for each Scatter item, and pictures in place of far plants (impostors: docs/ROADMAP.md, Scatter, "Pictures far away"). No occlusion culling; a whole place can be left out from afar by hand (View range: docs/ROADMAP.md, Cameras and the game). The scene can be drawn smaller than the picture (Render scale: docs/LIGHTING.md, "Drawing the scene smaller"), kept in game.json. A game has no picture quality setting that thins out plants, and a player cannot change the render scale in the game.
 - **Today:** Fewer and nearer plants. In The Hollow the new ferns and flowers alone cost 1 to 4 ms of a frame of about 40 ms (Quadro P520, 1920x1080), before they were thinned out.
 - **Others:** Impostors, occlusion culling and a foliage quality setting are common in Unreal and Unity (general knowledge, no page checked).
 - **Measured** before there were impostors (Quadro P520, 1920x1080, quickest GPU time, the mean of the views; what is left out costs nothing here, so these are the most each could save):
@@ -231,7 +231,7 @@ Under "Read" are the pages that were opened while writing this (December 2026).
   | Plants further than 60 m (120 m) | 1.1 (0.1) ms | 4.8 (3.9) ms |
 
   With 70 % of the width and height three views of The Hollow took 22.2 instead of 34.3 ms: there the pixels are the cost, not what is drawn. The impostors since then: 2.5 ms less in the forest, 0.4 ms in The Hollow.
-- **Proposal:** First fewer pixels: the scene drawn smaller and brought to the window's size by the temporal anti-aliasing (temporal upscaling), as a picture setting of game.json. Then a density factor for Scatters that do not matter to the game (grass, ferns, flowers). Occlusion culling last: with tiles of 32 m it finds little, and plant by plant it needs the graphics card to do it.
+- **Proposal:** A density factor for Scatters that do not matter to the game (grass, ferns, flowers). Occlusion culling after that: with tiles of 32 m it finds little, and plant by plant it needs the graphics card to do it.
 
 ### Carry, mount, hang something on a bone (importance 3, medium)
 

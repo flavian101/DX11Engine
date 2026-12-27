@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "AntiAliasing.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -22,6 +23,12 @@ namespace DXEngine
         for (uint32_t i = 0; i < kAntiAliasingCount; ++i)
             if (id == AntiAliasingId(static_cast<AntiAliasing>(i))) return static_cast<AntiAliasing>(i);
         return fallback;
+    }
+
+    uint32_t ScaledSide(uint32_t pixels, float renderScale)
+    {
+        const float scale = renderScale >= kMinRenderScale ? std::min(renderScale, 1.0f) : renderScale < kMinRenderScale ? kMinRenderScale : 1.0f;
+        return pixels == 0 ? 0u : std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(pixels) * scale)), 1u, pixels);
     }
 
     namespace Temporal
@@ -79,31 +86,34 @@ namespace DXEngine
             }
         }
 
-        XMFLOAT2 Jitter(uint32_t index)
+        XMFLOAT2 Jitter(uint32_t index) { return Jitter(index, kJitterLength); }
+
+        XMFLOAT2 Jitter(uint32_t index, uint32_t length)
         {
-            struct Table
+            length = std::max(length, 1u);
+            const auto place = [](uint32_t i) { return XMFLOAT2{ Halton(i + 1, 2) - 0.5f, Halton(i + 1, 3) - 0.5f }; };
+            XMFLOAT2 mean{ 0.0f, 0.0f };
+            for (uint32_t i = 0; i < length; ++i)              // (once a picture, some dozens at most)
             {
-                XMFLOAT2 at[kJitterLength];
-                Table()
-                {
-                    XMFLOAT2 mean{ 0.0f, 0.0f };
-                    for (uint32_t i = 0; i < kJitterLength; ++i)
-                    {
-                        at[i] = { Halton(i + 1, 2) - 0.5f, Halton(i + 1, 3) - 0.5f };
-                        mean.x += at[i].x / kJitterLength;
-                        mean.y += at[i].y / kJitterLength;
-                    }
-                    for (XMFLOAT2& p : at) { p.x -= mean.x; p.y -= mean.y; }
-                }
-            };
-            static const Table table;
-            return table.at[index % kJitterLength];
+                const XMFLOAT2 p = place(i);
+                mean.x += p.x / static_cast<float>(length);
+                mean.y += p.y / static_cast<float>(length);
+            }
+            const XMFLOAT2 p = place(index % length);
+            return { p.x - mean.x, p.y - mean.y };
         }
 
-        XMFLOAT2 JitterNdc(uint32_t index, uint32_t width, uint32_t height)
+        uint32_t JitterLength(uint32_t sceneWidth, uint32_t pictureWidth)
+        {
+            if (sceneWidth == 0 || pictureWidth <= sceneWidth) return kJitterLength;
+            const double larger = static_cast<double>(pictureWidth) / sceneWidth;
+            return std::min(static_cast<uint32_t>(std::ceil(kJitterLength * larger * larger - 1e-6)), 64u);
+        }
+
+        XMFLOAT2 JitterNdc(uint32_t index, uint32_t width, uint32_t height, uint32_t length)
         {
             if (width == 0 || height == 0) return { 0.0f, 0.0f };
-            const XMFLOAT2 pixels = Jitter(index);
+            const XMFLOAT2 pixels = Jitter(index, length);
             return { pixels.x * 2.0f / static_cast<float>(width), -pixels.y * 2.0f / static_cast<float>(height) };
         }
 

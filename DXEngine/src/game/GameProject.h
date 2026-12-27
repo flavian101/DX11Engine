@@ -17,6 +17,7 @@ namespace DXEngine
     //       "startScene": "scenes/level1.dxscene",    relative to the folder game.json is in (or absolute)
     //       "antiAliasing": "temporal",               "off", "fxaa" or "temporal" (as without it)
     //       "sharpness": 0.3,                         0 .. 1, with "temporal"
+    //       "renderScale": 1,                         0.5 .. 1, with "temporal": the share of the window's width and height the scene is drawn at
     //       "waterMirrorSteps": 0                     how carefully water mirrors its banks: 0 = not (as without it), 8 is normal, 32 the most
     //     }
     //

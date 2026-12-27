@@ -14,6 +14,7 @@
 #include "resources/mesh/MeshResource.h"
 #include "resources/texture/ImageLoader.h"
 #include "scene/Components.h"
+#include "scene/ParticleSystem.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
@@ -23,6 +24,9 @@
 #include <fstream>
 #include <functional>
 #include <windows.h>
+#include <d3d11.h>
+#include <d3d11sdklayers.h>
+#include <wrl/client.h>
 
 using namespace DXEngine;
 using namespace DirectX;
@@ -108,12 +112,12 @@ namespace
         Scene scene;
         std::shared_ptr<Camera> camera = std::make_shared<Camera>();
         std::unique_ptr<RenderView> view, fine;
-        Entity cube, leaf, ball;
+        Entity cube, leaf, ball, sun;
 
         explicit Stage(Renderer& r) : renderer(r)
         {
             const auto device = r.GetDevice();
-            SceneFactory::CreateDirectionalLight(scene, "Sun", { -0.3f, -0.8f, -0.6f }, { 1, 1, 1 }, 3.0f);
+            sun = SceneFactory::CreateDirectionalLight(scene, "Sun", { -0.3f, -0.8f, -0.6f }, { 1, 1, 1 }, 3.0f);
             const auto colour = [](const char* name, float red, float green, float blue)
             {
                 auto m = MaterialFactory::CreateLitMaterial(name);
@@ -203,6 +207,8 @@ int main(int argc, char** argv)
     HWND window = CreateWindowExA(0, "STATIC", "anti-aliasing test", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
     Renderer renderer;
     if (!window || !renderer.Init(window, 320, 240)) { std::printf("SKIPPED: no D3D11 device\n"); return 0; }
+    Microsoft::WRL::ComPtr<ID3D11InfoQueue> said;                // the debug layer's messages (Debug only)
+    if (SUCCEEDED(static_cast<ID3D11Device*>(renderer.GetDevice()->GetnativeDevice())->QueryInterface(IID_PPV_ARGS(&said)))) { said->SetMessageCountLimit(100000); said->ClearStoredMessages(); }
     {
         Stage s(renderer);
         CHECK(renderer.GetEnvironment().antiAliasing.method == AntiAliasing::Temporal);      // what a game gets without asking
@@ -286,6 +292,121 @@ int main(int argc, char** argv)
             move(0.0f);
         }
 
+        // ---- the scene drawn smaller than the picture, which is made of several of them
+        for (const float scale : { 0.75f, 0.67f, 0.5f })
+        {
+            RenderEnvironment smaller = renderer.GetEnvironment();
+            const RenderEnvironment full = smaller;
+            smaller.antiAliasing.renderScale = scale;
+            renderer.SetEnvironment(smaller);
+            const std::string name = "scale" + std::to_string(static_cast<int>(scale * 100));
+            s.Use(AntiAliasing::Temporal);
+            const Picture blurred = s.Draw();                       // one small scene, blended
+            CHECK(s.view->GetHdrTexture()->GetWidth() == ScaledSide(kSize, scale) && s.view->GetTexture()->GetWidth() == kSize);
+            const Picture made = s.Draw(80);
+            double trembles = 0.0;
+            Picture lastOne = made;
+            for (int i = 0; i < 32; ++i) { const Picture next = s.Draw(); trembles = std::max(trembles, Error(next, lastOne)); lastOne = next; }
+            const double one = Error(blurred, best), many = Error(made, best);
+            std::printf("%s still: one scene %.2f, many %.2f (off %.2f, temporal %.2f), tremble %.2f\n", name.c_str(), one, many, eOff, eTemporal, trembles);
+            Save(blurred, name + "_first"); Save(made, name + "_still");
+            CHECK(many < one * 0.75 && many < eOff && trembles < 2.5);
+
+            for (const float step : { 0.01f, 0.05f, 0.2f })
+            {
+                s.Look(-step * 12);
+                s.Use(AntiAliasing::Temporal);
+                Picture p;
+                for (int i = 0; i <= 24; ++i) { s.Look(-step * 12 + step * i * 0.5f); p = s.Draw(); }
+                const Picture movedBest = s.True();
+                s.Use(AntiAliasing::Temporal);
+                const double moved = Error(p, movedBest), alone = Error(s.Draw(), movedBest);
+                std::printf("%s camera %.3f m a picture: %.2f (one scene %.2f)\n", name.c_str(), step * 0.5f, moved, alone);
+                Save(p, name + "_camera" + std::to_string(static_cast<int>(step * 100)));
+                CHECK(moved < alone);
+            }
+            s.Look(0.0f);
+            {   // the light changes and nothing moves: it must not linger
+                s.Use(AntiAliasing::Temporal);
+                s.Draw(60);
+                auto& sun = s.sun.Get<LightComponent>();
+                const float strong = sun.intensity;
+                sun.intensity = strong * 0.4f;
+                const Picture dark = s.True();
+                const Picture at0 = s.Draw(), at8 = s.Draw(8);
+                std::printf("%s light: %.2f at once, %.2f after 8 more\n", name.c_str(), Error(at0, dark), Error(at8, dark));
+                CHECK(Error(at8, dark) < one * 1.1);
+                sun.intensity = strong;
+            }
+            for (const auto& [mover, move] : movers)
+            {
+                move(-0.6f);
+                const Picture there = s.True();
+                s.Use(AntiAliasing::Temporal);
+                s.Draw(40);
+                Picture p;
+                for (int i = 1; i <= 16; ++i) { move(-0.6f + 0.0375f * i); p = s.Draw(); }
+                const Picture here = s.True();
+                s.Use(AntiAliasing::Temporal);
+                const Picture alone = s.Draw();
+                const auto touched = [&](int x, int y) { int d = 0; for (int k = 0; k < 3; ++k) d = std::max(d, std::abs(there.At(x, y)[k] - here.At(x, y)[k])); return d > 12; };
+                move(50.0f);
+                const Picture without = s.True();
+                const auto left = [&](int x, int y)                  // it was here and is well away from here now
+                {
+                    if (!touched(x, y)) return false;
+                    for (int v = std::max(y - 2, 0); v <= std::min(y + 2, kSize - 1); ++v) for (int u = std::max(x - 2, 0); u <= std::min(x + 2, kSize - 1); ++u)
+                        for (int k = 0; k < 3; ++k) if (std::abs(here.At(u, v)[k] - without.At(u, v)[k]) > 6) return false;
+                    return true;
+                };
+                const double a = Error(alone, here, touched), b = Error(p, here, touched), behind = Error(p, here, left);
+                std::printf("%s %s moves: %.2f (one scene %.2f), left behind %.2f\n", name.c_str(), mover, b, a, behind);
+                Save(p, name + "_" + mover);
+                CHECK(b < a * 1.45 && behind < 4.0);
+                move(0.0f);
+            }
+            renderer.SetEnvironment(full);
+        }
+
+        // ---- a spark flies through a still picture, a pixel or three each time. It is thin and has no motion of its own: it must not be kept like
+        // a wire, nor leave a trail
+        for (const float scale : { 1.0f, 0.67f, 0.5f }) for (const float speed : { 1.0f, 3.0f })
+            for (const Particles::ParticleBlend blend : { Particles::ParticleBlend::Additive, Particles::ParticleBlend::Alpha })
+            {
+                RenderEnvironment environment = renderer.GetEnvironment();
+                const RenderEnvironment full = environment;
+                environment.antiAliasing.renderScale = scale;
+                renderer.SetEnvironment(environment);
+                s.Use(AntiAliasing::Temporal);
+                const Picture empty = s.Draw(60);
+                Entity spark = s.scene.CreateEntity("Spark");
+                spark.Get<TransformComponent>().position = { -1.6f, 0.25f, 1.0f };
+                TransformSystem::Update(s.scene);
+                auto& emitter = spark.Add<ParticleEmitterComponent>();
+                emitter.settings.spawnRate = 0.0f;
+                emitter.settings.lifetimeMin = emitter.settings.lifetimeMax = 100.0f;
+                emitter.settings.startVelocity = { speed * 2.0f, 0, 0 };
+                emitter.settings.gravity = { 0, 0, 0 };
+                emitter.settings.colorOverLife = Particles::Gradient::Constant({ 0.0f, 6.0f, 0.0f });
+                emitter.settings.render.blend = blend;
+                emitter.settings.render.size = 0.12f;
+                emitter.Emit(1);
+                Picture p;
+                const int steps = speed > 2.0f ? 24 : 60;
+                for (int i = 0; i < steps; ++i) { ParticleSystem::Update(s.scene, 1.0f / 60.0f); p = s.Draw(); }
+                const Picture here = s.True();
+                s.scene.DestroyEntity(spark);
+                int middle = -1, strongest = 0, seen = 0, behind = 0;
+                const Picture without = s.True();
+                const auto differs = [&](const Picture& a, const Picture& b, int x, int y) { int d = 0; for (int k = 0; k < 3; ++k) d = std::max(d, std::abs(a.At(x, y)[k] - b.At(x, y)[k])); return d; };
+                for (int y = 0; y < kSize; ++y) for (int x = 0; x < kSize; ++x) if (const int d = differs(here, without, x, y); d > strongest) { strongest = d; middle = x; }
+                for (int y = 69; y < 80; ++y) for (int x = 0; x < kSize; ++x) if (const int d = differs(p, empty, x, y); d > 16) { if (std::abs(x - middle) <= 5) ++seen; else ++behind; }
+                std::printf("spark (%s) at %.2f, %.0f m/s: %d pixels, %d left behind\n", blend == Particles::ParticleBlend::Alpha ? "alpha" : "added", scale, speed * 2.0f, seen, behind);
+                Save(p, "spark_" + std::to_string(static_cast<int>(scale * 100)) + (speed > 2.0f ? "_fast" : "_slow") + (blend == Particles::ParticleBlend::Alpha ? "_alpha" : "_added"));
+                CHECK(strongest > 30 && seen > 0 && behind <= 3);
+                renderer.SetEnvironment(full);
+        }
+
         // ---- a cut: the first picture from the new place is a plain one, nothing of the old one in it
         s.Use(AntiAliasing::Temporal);
         s.Draw(10);
@@ -308,8 +429,12 @@ int main(int argc, char** argv)
         Entity wall = SceneFactory::CreateCube(s.scene, renderer.GetDevice(), "Wall", 1.0f, s.cube.Get<MeshRendererComponent>().materials[0]);
         wall.Get<TransformComponent>().position = { cubeAt.x + 0.9f, cubeAt.y, 1.5f };
         wall.Get<TransformComponent>().scale = { 1.2f, 2.4f, 0.1f };
-        for (const bool lines : { false, true })
+        for (const auto& [lines, scale] : { std::pair{ false, 1.0f }, { true, 1.0f }, { false, 0.67f }, { true, 0.67f }, { false, 0.5f }, { true, 0.5f } })
         {
+            RenderEnvironment environment = renderer.GetEnvironment();
+            environment.antiAliasing.renderScale = scale;
+            renderer.SetEnvironment(environment);
+            s.view->SetLines({});
             s.view->SetHighlights(lines ? std::vector<Highlight>{} : std::vector<Highlight>{ { static_cast<uint32_t>(s.cube.Id()), HighlightStyle::Primary } });
             if (lines)
             {
@@ -332,9 +457,11 @@ int main(int argc, char** argv)
                 const Picture next = s.Draw();
                 for (int y = 0; y < kSize; ++y) for (int x = 0; x < kSize; ++x) { count += over(before, x, y); changed += over(before, x, y) != over(next, x, y); }
             }
-            std::printf("%s: %d pixels, %d came or went, %d not as without anti-aliasing\n", lines ? "lines" : "outline", count / 8, changed, other);
-            CHECK(count / 8 > 30 && changed * 50 <= count && other * 10 <= count / 8);
+            Save(before, std::string(lines ? "lines_" : "outline_") + std::to_string(static_cast<int>(scale * 100)));
+            std::printf("%s at %.2f: %d pixels, %d came or went, %d not as without anti-aliasing\n", lines ? "lines" : "outline", scale, count / 8, changed, other);
+            CHECK(count / 8 > 30 && changed * (scale < 1.0f ? 20 : 50) <= count && other * (scale < 1.0f ? 5 : 10) <= count / 8);      // (a small scene's depth is coarser)
         }
+        { RenderEnvironment environment = renderer.GetEnvironment(); environment.antiAliasing.renderScale = 1.0f; renderer.SetEnvironment(environment); }
         s.view->SetHighlights({});
         s.view->SetLines({});
         s.scene.DestroyEntity(wall);
@@ -357,6 +484,21 @@ int main(int argc, char** argv)
         }
         CHECK(renderer.GetShaderCache()->GetMotionShader(skinned, s.leaf.Get<MeshRendererComponent>().materials[0].get()) != nullptr);
         for (const auto& error : renderer.GetShaderCache()->GetErrors()) { std::printf("shader error: %s\n", error.message.c_str()); ++fails; }
+    }
+    if (said)
+    {
+        int warnings = 0;
+        for (UINT64 i = 0; i < said->GetNumStoredMessages(); ++i)
+        {
+            SIZE_T size = 0;
+            said->GetMessage(i, nullptr, &size);
+            std::vector<uint8_t> bytes(size);
+            auto* message = reinterpret_cast<D3D11_MESSAGE*>(bytes.data());
+            if (FAILED(said->GetMessage(i, message, &size)) || message->Severity > D3D11_MESSAGE_SEVERITY_WARNING) continue;
+            if (warnings++ < 5) std::printf("FAIL the debug layer: %s\n", message->pDescription);
+        }
+        std::printf("the debug layer: %d warnings\n", warnings);
+        CHECK(warnings == 0);
     }
     renderer.Shutdown();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

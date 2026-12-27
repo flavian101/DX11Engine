@@ -182,10 +182,31 @@ own (`RenderView::SetAntiAliasing`: model thumbnails are one picture each and us
 * What it cannot do: glass, water and particles have no motion of their own (they are smoothed as if they were what is behind them), and lines
   thinner than a pixel get paler while the camera moves.
 * `anti_aliasing_tests` compares each setting with the same scene drawn 8 x as big and scaled down (in light, not in display values: averaging those
-  makes every edge too dark). Error, 0 to 255: standing still 11.3 off, 6.2 FXAA, 3.7 temporal; camera moving 11.3 off, 7.1 temporal. In
+  makes every edge too dark). Error, 0 to 255: standing still 10.5 off, 5.6 FXAA, 3.2 temporal; camera moving 10.5 off, 6.7 temporal. In
   `frame_benchmark` (`--anti-aliasing off|fxaa|temporal`) at 1280 x 720, of a frame of about 17 ms on the GPU: FXAA 0.5 ms, temporal 1.4 ms (a sixth less
   since: what is the same for the whole picture is worked out once, `TemporalPass::MiddleWeights`), and
   0.3 ms for the sharpening.
+
+### Drawing the scene smaller (*Render scale*, only with Temporal; `AntiAliasingSettings::renderScale`)
+
+The scene is drawn at a share of the picture's width and height (50 to 100 %; 100 % is the default and changes nothing), and `TemporalPass` makes the full
+picture from several of those small ones, as Unreal's Temporal Super Resolution and AMD's FSR 2 do. Kept for the project like the rest of the
+section, `renderScale` in `game.json`. Shadows, bloom, tone mapping and the editor's lines are not affected: they keep their size and their cost.
+
+* *Points of its own for every pixel.* The jitter takes more places the smaller the scene is (`Temporal::JitterLength`: 18 at 67 %, 32 at 50 %).
+  `TemporalUpscale.ps.hlsl` weighs each point by how near a pixel's middle it lies and keeps in alpha how much a pixel has seen; from
+  `TemporalPass::Enough` on the old fades. A first picture, and what comes in from outside, is one scene blended smoothly.
+* *Thin things that stand still are kept*: a wire half a pixel wide is missed by most of the scenes. Sparks and smoke are thin as well, but gone in a
+  moment: particles raise the scene's alpha above 1 (`BlendMode::PremultipliedPassing`, and additive ones anyway), and nothing is kept there.
+* *Textures* are read as sharply as the full picture needs (`FrameContext::textureBias`), and levels of detail are chosen for its height.
+* *Lines and outlines* are drawn over the finished picture at its full size; `PictureDepthPass` fills a depth buffer of that size for them, only when there are any.
+* What it costs in the picture (`anti_aliasing_tests`, the error as above, standing still / camera moving): 3.2 / 6.7 at 100 %, 4.6 / 7.7 at 67 %, 5.5 / 9.4 at 50 %;
+  without any anti-aliasing 10.5. So it is hard to tell from the full picture while nothing moves and softer in motion. At 50 % fine bright edges show single
+  dots while the camera moves, and an outline's edge against the scene is coarser.
+* What it saves depends on what the graphics card spends on pixels. The Hollow at 1920 x 1080 on a Quadro P520 (`scene_benchmark --render-scale`), GPU time a frame at
+  100 / 67 / 50 %: 22 / 17 / 14 ms before a cliff, 29 / 23 / 20 by the stream, 33 / 25 / 23 over the first valley, 39 / 30 / 26 in the second one,
+  36 / 27 / 21 above the fountain.
+  The pass itself takes 3.5 to 4 ms there instead of 2.8. Where the processor is the limit it saves nothing.
 
 ## Contact shadows (Environment window > Contact shadows; `SceneAmbientOcclusion`, saved with the scene)
 

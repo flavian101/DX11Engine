@@ -595,13 +595,14 @@ static void TestShaderFilesMatchTheTable()
     std::set<std::string> referenced = { "ShadowCaster.vs.hlsl", "ShadowCaster.ps.hlsl", "Fullscreen.vs.hlsl", "Tonemap.ps.hlsl",
                                          "BloomDownsample.ps.hlsl", "BloomUpsample.ps.hlsl",             // BloomPass's chain
                                          "AmbientOcclusionDepth.ps.hlsl", "AmbientOcclusion.ps.hlsl", "AmbientOcclusionBlur.ps.hlsl", "AmbientOcclusionApply.ps.hlsl",
-                                         "Temporal.ps.hlsl", "Fxaa.ps.hlsl",                             // TemporalPass, FxaaPass
+                                         "Temporal.ps.hlsl", "TemporalUpscale.ps.hlsl", "Fxaa.ps.hlsl",  // TemporalPass, FxaaPass
                                          "ExposureMeter.ps.hlsl", "ExposureAdapt.ps.hlsl",             // ExposurePass
                                          "ProbeBlur.ps.hlsl", "ProbeLight.ps.hlsl",                    // ReflectionProbeSystem
                                          "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
                                          "WaterWaves.vs.hlsl",          // water with waves that have a height (ShaderFeature::WaterWaves)
                                          "Impostor.vs.hlsl", "Impostor.ps.hlsl", "ImpostorBake.ps.hlsl", "ImpostorPack.ps.hlsl", "ImpostorPackSurface.ps.hlsl",   // ImpostorSystem
                                          "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass
+                                         "PictureDepth.ps.hlsl",                                         // PictureDepthPass
                                          "Lines.vs.hlsl", "Lines.ps.hlsl",                               // LinesPass
                                          "SelectionMask.ps.hlsl", "SelectionOutline.ps.hlsl" };          // SelectionOutlinePass
     for (const auto& r : ShadingModels::All())

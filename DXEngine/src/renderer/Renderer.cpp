@@ -25,6 +25,7 @@
 #include "Passes/FxaaPass.h"
 #include "Passes/TonemapPass.h"
 #include "Passes/LinesPass.h"
+#include "Passes/PictureDepthPass.h"
 #include "Passes/SelectionOutlinePass.h"
 #include "Systems/EnvironmentSystem.h"
 #include "Systems/InstanceSystem.h"
@@ -46,6 +47,7 @@
 #include "resources/mesh/Mesh.h"
 #include <cassert>
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 
 namespace DXEngine
@@ -188,6 +190,7 @@ namespace DXEngine
         g.graph.AddPass<BloomPass>("bloom");             // the glow, from the finished HDR scene (particles included), for the tone mapping to mix in
         g.graph.AddPass<TonemapPass>("tonemap");         // last: HDR scene -> exposure, tone mapping, display encoding -> the view's output
         g.graph.AddPass<FxaaPass>("fxaa");               // the other anti-aliasing: over the finished picture, before the editor's lines
+        g.graph.AddPass<PictureDepthPass>("picture depth");   // only where the scene is drawn smaller than the picture and something is drawn over it
         g.graph.AddPass<LinesPass>("lines");             // after the tone mapping: an editor's lines over the finished picture (collision shapes)
         g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 
@@ -341,7 +344,11 @@ namespace DXEngine
 
         // Ask EVERY frame: the device recreates the back buffer on resize and a view's textures change with its panel,
         // a cached pointer would dangle.
-        view.ApplySize(*g.services.device);
+        // ---- anti-aliasing (a wireframe is lines a pixel wide: jittered, they would come and go), and how big the scene is drawn for it
+        AntiAliasing smoothing = view.GetAntiAliasing().value_or(f.environment.antiAliasing.method);
+        if (smoothing == AntiAliasing::Temporal && g.wireframe) smoothing = AntiAliasing::Off;
+        const bool mayBeSmaller = smoothing == AntiAliasing::Temporal && !(view.m_Temporal && view.m_Temporal->failed);
+        view.ApplySize(*g.services.device, mayBeSmaller ? f.environment.antiAliasing.renderScale : 1.0f);
         if (!view.GetHdrTexture())
         {
             Say("WARNING: Renderer::Render skipped: the view has no HDR scene target (no window size, or the texture could not be created)\n");
@@ -361,6 +368,14 @@ namespace DXEngine
             f.targets.output = g.services.device->GetBackBuffer();
         }
 
+        if (view.m_SceneDepth)
+        {
+            f.targets.pictureDepth = f.targets.depth;
+            f.targets.depth = view.m_SceneDepth.get();
+            f.textureBias = std::log2(static_cast<float>(view.m_HdrSize.width) / static_cast<float>(view.m_PictureSize.width));
+        }
+        else f.targets.pictureDepth = nullptr;
+
         const SceneAmbientOcclusion& occlusion = f.environment.ambientOcclusion;
         view.ApplyAmbientOcclusion(*g.services.device, occlusion.enabled && occlusion.strength > 0.0f && !g.wireframe);
         f.targets.ambient = view.m_Ambient.get();
@@ -372,9 +387,6 @@ namespace DXEngine
         view.m_LastCamera = camera.get();
         view.m_LastCuts = camera->GetCuts();
 
-        // ---- anti-aliasing (a wireframe is lines a pixel wide: jittered, they would come and go)
-        AntiAliasing smoothing = view.GetAntiAliasing().value_or(f.environment.antiAliasing.method);
-        if (smoothing == AntiAliasing::Temporal && g.wireframe) smoothing = AntiAliasing::Off;
         view.ApplyAntiAliasing(*g.services.device, smoothing);
         f.targets.toneMapped = view.m_ToneMapped.get();
         if (view.m_Temporal)
@@ -382,11 +394,12 @@ namespace DXEngine
             TemporalState& t = *view.m_Temporal;
             DirectX::XMFLOAT4X4 now;
             DirectX::XMStoreFloat4x4(&now, camera->GetViewMatrix());
-            const bool resized = !t.pictures[0] || t.pictures[0]->GetWidth() != view.m_HdrSize.width || t.pictures[0]->GetHeight() != view.m_HdrSize.height;
+            const bool resized = !t.pictures[0] || t.pictures[0]->GetWidth() != view.m_PictureSize.width || t.pictures[0]->GetHeight() != view.m_PictureSize.height;
             if (resized || cut || Temporal::IsCut(now, t.view)) t.Restart();
             t.objects.BeginFrame();
             f.temporal = &t;
-            if (t.count > 0) f.jitter = Temporal::JitterNdc(t.index, view.m_HdrSize.width, view.m_HdrSize.height);
+            if (t.count > 0) f.jitter = Temporal::JitterNdc(t.index, view.m_HdrSize.width, view.m_HdrSize.height,
+                                                                 Temporal::JitterLength(view.m_HdrSize.width, view.m_PictureSize.width));
         }
 
         // ---- the exposure: the view's own, or found by itself (a wireframe is mostly nothing: there is no light to measure)
@@ -419,7 +432,7 @@ namespace DXEngine
             DirectX::XMStoreFloat4x4(&ec.view, f.camera->GetViewMatrix());
             DirectX::XMStoreFloat4x4(&ec.projection, f.camera->GetProjectionMatrix());
             ec.position = f.camera->GetPositionFloat3();
-            ec.viewportHeight = static_cast<float>(view.m_HdrSize.height);
+            ec.viewportHeight = static_cast<float>(view.m_PictureSize.height);    // (drawn smaller, the scene is made of the same meshes)
             // the view's highlights by entity, for the extraction to list their meshes again (SelectionOutlinePass)
             g.highlightScratch.clear();
             for (const Highlight& h : view.GetHighlights())

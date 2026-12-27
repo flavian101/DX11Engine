@@ -599,6 +599,18 @@ namespace DXEngine
                                       "Kept for this project; File > Build Game gives it to the game.");
                 if (aa.method == AntiAliasing::Temporal)
                     changed |= SliderRow("Sharpness", aa.sharpness, 0.0f, 1.0f, "%.2f", "Takes back the softness the mixing brings. 0.3 is a good start.");
+                if (aa.method == AntiAliasing::Temporal)
+                {
+                    float percent = std::round(aa.renderScale * 100.0f);
+                    if (SliderRow("Render scale", percent, kMinRenderScale * 100.0f, 100.0f, "%.0f %%",
+                                  "How big the scene is drawn: at 67 % of the width and height, less than half the pixels are lit, and the full picture is put\n"
+                                  "together from several small ones. Faster where the graphics card is the limit, a little softer, above all in motion.\n"
+                                  "100 % is the best picture, 67 % a good trade, 50 % the fastest."))
+                    {
+                        aa.renderScale = std::clamp(std::round(percent) / 100.0f, kMinRenderScale, 1.0f);
+                        changed = true;
+                    }
+                }
                 PropertyGrid::End();
             }
             if (PropertyGrid::Section("Shading") && PropertyGrid::Begin("shading"))

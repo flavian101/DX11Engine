@@ -154,7 +154,7 @@ EnvironmentLight EvaluateEnvironmentLight(float3 position, float3 N, float3 R, f
     {
         // the sky's SH for diffuse, with the ambient colour as a floor under it; the mip of the prefiltered cube from the roughness
         light.diffuse  = max(light.diffuse + EvalEnvDiffuse(N) * (iblIntensity * left.y), ambient);
-        light.specular = (light.specular + envSpecular.SampleLevel(standardSampler, R, roughness * (envMipCount - 1.0)).rgb * (iblIntensity * left.x))
+        light.specular = (light.specular + envSpecular.SampleLevel(linearClampSampler, R, roughness * (envMipCount - 1.0)).rgb * (iblIntensity * left.x))
                        * reflectionIntensity;
     }
     else

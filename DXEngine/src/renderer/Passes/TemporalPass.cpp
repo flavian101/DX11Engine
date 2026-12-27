@@ -32,6 +32,12 @@ namespace DXEngine
         return std::max(1.0f / static_cast<float>(count + 1), 0.06f);
     }
 
+    float TemporalPass::Enough(float renderScale)
+    {
+        // A point counts exp(-4.5 d^2) at d pixels from the middle: pi / 4.5 on average for one point a pixel. Some thirty scenes' worth.
+        return 32.0f * 0.7f * renderScale * renderScale;
+    }
+
     bool TemporalPass::Initialize(FrameContext& ctx)
     {
         m_Constants = ctx.services->resources->GetOrCreateConstantBuffer("Post.Temporal", sizeof(TemporalConstants));
@@ -41,11 +47,13 @@ namespace DXEngine
     void TemporalPass::Execute(FrameContext& ctx)
     {
         RHI::ICommandBuffer* cmd = ctx.cmd;
-        if (!ctx.temporal || !cmd || !m_Constants || !ctx.camera || !ctx.targets.color || !ctx.targets.depth) return;
+        if (!ctx.temporal || !cmd || !m_Constants || !ctx.camera || !ctx.targets.color || !ctx.targets.depth || !ctx.targets.output) return;
         TemporalState& state = *ctx.temporal;
-        const uint32_t width = ctx.targets.color->GetWidth(), height = ctx.targets.color->GetHeight();
+        const uint32_t width = ctx.targets.output->GetWidth(), height = ctx.targets.output->GetHeight();
+        const uint32_t sceneWidth = ctx.targets.color->GetWidth(), sceneHeight = ctx.targets.color->GetHeight();
+        const bool upscale = sceneWidth != width || sceneHeight != height;
 
-        const std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetPostProcessShader("Temporal.ps.hlsl");
+        const std::shared_ptr<ShaderProgram> program = ctx.services->shaders->GetPostProcessShader(upscale ? "TemporalUpscale.ps.hlsl" : "Temporal.ps.hlsl");
         const std::shared_ptr<RHI::IPipeline> pipeline = ctx.services->resources->GetFullscreenPipeline(program);
         for (auto& picture : state.pictures)
         {
@@ -64,8 +72,10 @@ namespace DXEngine
         if (!pipeline || !state.pictures[0] || !state.pictures[1])
         {
             state.Restart();                                 // the picture as it was drawn, and never a jittered one (count stays 0)
+            state.failed = true;                             // nor a small one, from the next on
             return;
         }
+        state.failed = false;
 
         XMFLOAT4X4 view, projection;
         XMStoreFloat4x4(&view, ctx.camera->GetViewMatrix());
@@ -74,6 +84,8 @@ namespace DXEngine
         constants.reprojection = Temporal::Reprojection(view, projection, state.view, state.projection);
         constants.jitter = ctx.jitter;
         constants.pictureSize = { static_cast<float>(width), static_cast<float>(height) };
+        constants.sceneSize = { static_cast<float>(sceneWidth), static_cast<float>(sceneHeight) };
+        constants.enough = Enough(constants.sceneSize.x / constants.pictureSize.x);
         constants.newWeight = WeightOfNew(state.count);
         constants.exposureScale = std::clamp(ExposureScale(ctx.environment.exposureEV), 1e-4f, 1e4f);
         constants.objectsMoved = ctx.motion ? 1.0f : 0.0f;

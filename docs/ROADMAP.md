@@ -48,11 +48,12 @@ CPU systems (fill the FrameContext)
   LightSystem       lights + the light cluster grid
 GPU passes (read the FrameContext), in insertion order
   ShadowPass -> ClearPass -> DepthPrepass -> ForwardPass(background) -> ForwardPass(opaque) -> AmbientOcclusionPass -> MotionPass -> ForwardPass(transparent) -> ParticlePass
-  -> ExposurePass -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> LinesPass -> SelectionOutlinePass
+  -> ExposurePass -> TemporalPass -> BloomPass -> TonemapPass -> FxaaPass -> PictureDepthPass -> LinesPass -> SelectionOutlinePass
 ```
 
 The scene is drawn as **linear HDR light** into `targets.color`, a floating point (RGBA16F) texture owned by the `RenderView` (the size
-of the picture: the output's, or the back buffer's). Shaders write linear light and never tone map or encode. `TonemapPass`, the last
+of the picture: the output's, or the back buffer's; with a render scale below 1 it and the depth are smaller, up to `TemporalPass`, which hands on a
+picture of the full size: docs/LIGHTING.md, "Drawing the scene smaller"). Shaders write linear light and never tone map or encode. `TonemapPass`, the last
 pass, reads it, multiplies by 2^`exposureEV`, applies the `ToneMapper` curve (Linear, Reinhard, ACES Filmic, ACES Fitted, Uncharted 2:
 `renderer/Core/ToneMapping.h` + `tonemap.hlsli`) and encodes for the display into `targets.output`: the back buffer, or the 8-bit
 texture of the `RenderView` when it was given a size (`RenderView::SetSize`; the editor's Viewport sizes the main view with
@@ -68,7 +69,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b0..b2 | per-PASS constants (`FrameConstants`: View, Projection, ViewProjection, camera, time), bones, material | `MeshDrawer` |
 | b3 | `SceneLightData`: ambient, IBL strength, directional lights (max 4), local light count | `LightSystem` |
 | b5 | `ShadowData`: atlas size, PCF radius | `ShadowSystem` |
-| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `ProbeFilterData` (`ProbeFilterConstants`), `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`), `ExposureData` (`ExposureConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `ExposurePass`, `MotionPass`, `ReflectionProbeSystem` |
+| b6 | `ToneMapData`: exposure scale, tone mapper, gamma, colour grading, the bloom's mix, sharpness (`ToneMapConstants`); while they run, `ProbeFilterData` (`ProbeFilterConstants`), `BloomData` (`BloomConstants`), `TemporalData` (`TemporalConstants`), `PictureDepthData` (`PictureDepthConstants`), `AmbientOcclusionData` (`AmbientOcclusionConstants`), `ExposureData` (`ExposureConstants`) and the two cameras of the motion vectors (`MotionConstants`) | `TonemapPass`, `BloomPass`, `TemporalPass`, `AmbientOcclusionPass`, `ExposurePass`, `MotionPass`, `ReflectionProbeSystem` |
 | b9 | `DrawBuffer`: the only per-draw constants, 16 bytes: `InstanceBase` (the index of the draw's first instance) and `ReceiveShadows` (`DrawConstants`) | `MeshDrawer` |
 | b8 | `EnvironmentData`: the diffuse SH9 and the reflection cube's mip count (0 = no environment); how many Reflection probes this view has and their mip count (`EnvironmentConstants`) | `EnvironmentSystem` |
 | b7 | `ClusterData`: grid size, culling mode, how a pixel finds its cluster | `LightSystem` |
@@ -84,7 +85,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t41 | `StructuredBuffer<InstanceData>`: the world matrix of every drawn object, four float4 rows (`InstanceGPU`, 64 bytes), VERTEX stage only. A draw of N identical objects is one draw of N instances; the vertex shader reads `Instances[InstanceBase + SV_InstanceID]` (D3D does not add the start instance to `SV_InstanceID`). The shadow pass binds its own buffer here | `InstanceSystem` (bound by `MeshDrawer`) |
 | b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
-| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one | `ForwardPass` |
+| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one; while it runs, the scene's own depth for `PictureDepthPass` | `ForwardPass`, `PictureDepthPass` |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |

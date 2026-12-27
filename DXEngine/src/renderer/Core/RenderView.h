@@ -23,6 +23,7 @@ namespace DXEngine
     //                channel, tone mapped and encoded for the display.
     //   scene target a floating point (RGBA16F) texture of the same size, owned by the view: the scene is drawn into it as
     //                linear HDR light and TonemapPass turns it into the output. Every view has one, whatever its output is.
+    //                (Smaller with AntiAliasingSettings::renderScale: TemporalPass then makes the full size of it.)
     //   clear colour what the scene target is cleared to before the scene is drawn (linear light, like everything in it)
     //   statistics   of the last time something was drawn through it
     //
@@ -115,7 +116,7 @@ namespace DXEngine
         RenderView(Renderer* owner, std::string name);
 
         // Makes the texture pair match the request. Renderer::Render calls it at the start of every draw.
-        void ApplySize(RHI::IGraphicsDevice& device);
+        void ApplySize(RHI::IGraphicsDevice& device, float renderScale);
         // Makes what 'method' needs besides, and lets go of what it does not (after ApplySize)
         void ApplyAntiAliasing(RHI::IGraphicsDevice& device, AntiAliasing method);
         // The same for the ambient occlusion
@@ -130,11 +131,13 @@ namespace DXEngine
         int m_RequestHeight = 0;
         SceneTargetSize m_Size;                 // what exists
 
-        SceneTargetSize m_HdrSize;              // what exists of the HDR target: the output's size, or the back buffer's
+        SceneTargetSize m_PictureSize;          // the output's size, or the back buffer's
+        SceneTargetSize m_HdrSize;              // what exists of the HDR target: the picture's size, or less (renderScale)
 
         std::shared_ptr<RHI::ITexture> m_Color;   // the output texture (only when the view has a size)
         std::shared_ptr<RHI::ITexture> m_Depth;   // its depth (same)
         std::shared_ptr<RHI::ITexture> m_Hdr;     // the HDR scene target (always)
+        std::shared_ptr<RHI::ITexture> m_SceneDepth;   // the scene's depth, only when it is drawn smaller than the picture
         std::shared_ptr<RHI::ITexture> m_ToneMapped;   // FXAA only: the finished picture before its edges are smoothed
         std::shared_ptr<RHI::ITexture> m_Ambient;      // ambient occlusion only: the light from all around, besides the scene
         std::unique_ptr<TemporalState> m_Temporal;     // temporal anti-aliasing only: what is kept from picture to picture

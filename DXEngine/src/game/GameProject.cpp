@@ -28,6 +28,7 @@ namespace DXEngine
         Json::Value o = Json::Value::MakeObject();
         o.Set("format", kFormat).Set("version", kVersion).Set("title", title).Set("startScene", startScene);
         o.Set("antiAliasing", AntiAliasingId(antiAliasing.method)).Set("sharpness", std::round(antiAliasing.sharpness * 1000.0) / 1000.0);
+        o.Set("renderScale", std::round(antiAliasing.renderScale * 1000.0) / 1000.0);
         o.Set("waterMirrorSteps", waterMirrorSteps);
         return o.Dump() + "\n";
     }
@@ -55,6 +56,7 @@ namespace DXEngine
                 result.warnings.push_back("the anti-aliasing '" + id + "' is not known, used '" + AntiAliasingId(project.antiAliasing.method) + "'");
         }
         project.antiAliasing.sharpness = std::clamp(j["sharpness"].AsFloat(project.antiAliasing.sharpness), 0.0f, 1.0f);
+        project.antiAliasing.renderScale = std::clamp(j["renderScale"].AsFloat(1.0f), kMinRenderScale, 1.0f);
         project.waterMirrorSteps = std::clamp(j["waterMirrorSteps"].AsInt(0), 0, 32);
         out = std::move(project);
         result.ok = true;

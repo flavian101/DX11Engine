@@ -150,6 +150,9 @@ namespace DXEngine
         // wireframe switch like the scene pipelines do.
         std::shared_ptr<RHI::IPipeline> GetParticlePipeline(const std::shared_ptr<ShaderProgram>& program, RHI::BlendMode blend);
 
+        // A fullscreen triangle whose pixel shader writes depth and nothing else (PictureDepthPass).
+        std::shared_ptr<RHI::IPipeline> GetFullscreenDepthPipeline(const std::shared_ptr<ShaderProgram>& program);
+
         // Named depth texture (a render target AND shader-readable: the shadow atlas). Same name + same shape => same
         // texture; a different shape REPLACES it. Returns nullptr when the device refuses.
         std::shared_ptr<RHI::ITexture> GetOrCreateDepthTexture(const std::string& name, uint32_t width, uint32_t height,
@@ -167,12 +170,12 @@ namespace DXEngine
         // let go). Returns nullptr when the device refuses (the reason goes to the debug output).
         std::shared_ptr<RHI::IBuffer> GetOrCreateStructuredBuffer(const std::string& name, uint32_t strideBytes, uint32_t elementCount);
 
-        // Linear + wrap. Bound to s0 by the drawer.
-        RHI::ISampler* GetDefaultSampler();
+        // Linear + wrap. Bound to s0 by the drawer. 'bias': levels finer (negative) or coarser, in steps of a sixteenth (FrameContext::textureBias).
+        RHI::ISampler* GetDefaultSampler(float bias = 0.0f);
         // Linear filtering, CLAMP addressing: for lookup tables (the BRDF table) whose edges must not wrap around. Bound at s2.
         RHI::ISampler* GetLinearClampSampler();
         // For the patterns of water: wraps, and stays sharp along a flat view (4 x anisotropic). Bound at s3.
-        RHI::ISampler* GetWaterSampler();
+        RHI::ISampler* GetWaterSampler(float bias = 0.0f);
         // The squares of pattern water is drawn with (scene/water/RippleImage, WaterImages), made at the first call. Null when the device refuses.
         enum class WaterImage { WindRipples, Detail, Fall, Count };
         RHI::ITexture* GetWaterImage(WaterImage which);
@@ -201,10 +204,9 @@ namespace DXEngine
         std::unordered_map<std::string, CBEntry> m_ConstantBuffers;
         std::unordered_map<std::string, CBEntry> m_StructuredBuffers;   // same entry type: buffer + size in bytes
         std::unordered_map<std::string, std::shared_ptr<RHI::ITexture>> m_DepthTextures;
-        std::shared_ptr<RHI::ISampler> m_DefaultSampler;
+        std::unordered_map<int, std::shared_ptr<RHI::ISampler>> m_DefaultSamplers, m_WaterSamplers;      // by their bias in sixteenths
         std::shared_ptr<RHI::ISampler> m_LinearClampSampler;
         std::shared_ptr<RHI::ISampler> m_ShadowSampler;
-        std::shared_ptr<RHI::ISampler> m_WaterSampler;
         std::shared_ptr<RHI::ITexture> m_WaterImages[static_cast<size_t>(WaterImage::Count)];
         bool m_Wireframe = false;   // was uninitialised before
     };

@@ -191,6 +191,7 @@ namespace DXEngine::RHI
         Multiply,
         Premultiplied, //Premultiplied alpha
         PremultipliedFresh, // Premultiplied, and the picture's alpha goes below 0 where the surface covers it: falling water, for the temporal anti-aliasing
+        PremultipliedPassing, // Premultiplied, and the picture's alpha goes above 1 where the surface covers it, as Additive's does: sparks and smoke
         AdditiveByAlpha // Additive, by as much as alpha says: an additive surface that fades (Material::GetDrawnState). No material says it itself
     };
 

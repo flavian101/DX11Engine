@@ -860,8 +860,8 @@ static void TestEditorPrefs()
     // anti-aliasing: temporal by default, by name, nonsense ignored, round trip
     CHECK(p.antiAliasing == AntiAliasingSettings() && p.antiAliasing.method == AntiAliasing::Temporal);
     CHECK(ParseEditorPrefs("anti_aliasing = fxaa \r\n").antiAliasing.method == AntiAliasing::Fxaa);
-    CHECK(ParseEditorPrefs("anti_aliasing=msaa\nsharpness=7\n").antiAliasing == AntiAliasingSettings());
-    EditorPrefs smooth; smooth.antiAliasing = { AntiAliasing::Off, 0.75f };
+    CHECK(ParseEditorPrefs("anti_aliasing=msaa\nsharpness=7\nrender_scale=0.1\n").antiAliasing == AntiAliasingSettings());
+    EditorPrefs smooth; smooth.antiAliasing = { AntiAliasing::Off, 0.75f, 0.67f };
     CHECK(ParseEditorPrefs(FormatEditorPrefs(smooth)).antiAliasing == smooth.antiAliasing);
 
     // what water mirrors: off by default, in range only, round trip

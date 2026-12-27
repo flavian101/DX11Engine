@@ -89,8 +89,11 @@ namespace DXEngine
         // (the device recreates the back buffer on resize, and a view's textures are replaced when its size changes,
         //  so caching any of them is a dangling-pointer bug)
         //   color   the HDR SCENE target (RGBA16F): every pass draws the 3D scene into it, shaders write LINEAR light that may
-        //           exceed 1.0. It has the size of the picture and is owned by the RenderView.
-        //   depth   the scene's depth buffer (the device's, or the view's own)
+        //           exceed 1.0. It is owned by the RenderView and has the size of the picture, or less (AntiAliasingSettings::renderScale):
+        //           go by ITS size, or the output's, never by one for the other.
+        //   depth   the scene's depth buffer (the device's, or the view's own), as big as 'color' while the scene is drawn
+        //   pictureDepth   null, or a depth buffer as big as the output when 'depth' is smaller: PictureDepthPass fills it for what is drawn over
+        //           the finished picture and puts it in 'depth's place
         //   output  where the finished picture lands: the window's back buffer, or the texture of the view being drawn when it
         //           has one (RenderView::SetSize). Only TonemapPass writes it: it reads 'color', applies exposure + tone mapping +
         //           the display encoding. Passes never need to know which kind of output it is.
@@ -101,6 +104,7 @@ namespace DXEngine
         {
             RHI::ITexture* color  = nullptr;
             RHI::ITexture* depth  = nullptr;
+            RHI::ITexture* pictureDepth = nullptr;
             RHI::ITexture* output = nullptr;
             RHI::ITexture* toneMapped = nullptr;
             RHI::ITexture* ambient = nullptr;
@@ -108,6 +112,7 @@ namespace DXEngine
         ExposureState* exposureState = nullptr;   // the view's; null = its exposure is the one set by hand
         TemporalState* temporal = nullptr;     // the view's; null = this view is not drawn with temporal anti-aliasing
         DirectX::XMFLOAT2 jitter{ 0.0f, 0.0f };   // what the scene's passes move the picture by, in clip space (MeshDrawer): 0 without it
+        float textureBias = 0.0f;              // levels the surfaces' images are read finer by (negative), where the scene is drawn smaller than the picture
         float clearColor[4] = { 0.1f, 0.1f, 0.1f, 1.0f };         // the view's (Renderer::Render copies it in); ClearPass reads it
         const std::vector<Highlight>* highlights = nullptr;      // the view's (Renderer::Render); null or empty = no outline
         OutlineSettings outline;                                  // the view's; SelectionOutlinePass reads it
@@ -188,6 +193,7 @@ namespace DXEngine
             exposureState = nullptr;
             temporal = nullptr;
             jitter = { 0.0f, 0.0f };
+            textureBias = 0.0f;
             stats.Reset();
         }
     };

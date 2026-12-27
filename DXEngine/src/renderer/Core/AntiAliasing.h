@@ -20,8 +20,15 @@ namespace DXEngine
     {
         AntiAliasing method = AntiAliasing::Temporal;
         float sharpness = 0.3f;     // Temporal: how much of the softness it brings is taken back (TonemapPass); 0 = none, 1 = the most
+        // Temporal: the scene is drawn at this share of the picture's width and height, and the mixing makes the full picture of several such
+        // small ones (TemporalUpscale.ps.hlsl): fewer pixels to light, a little softer. 1 = as big as the picture.
+        float renderScale = 1.0f;
         bool operator==(const AntiAliasingSettings&) const = default;
     };
+
+    inline constexpr float kMinRenderScale = 0.5f;
+    // 'pixels' of a picture's side -> of the scene's, at a scale (kMinRenderScale .. 1; anything else, no number too, is brought there)
+    uint32_t ScaledSide(uint32_t pixels, float renderScale);
 
     // "off", "fxaa", "temporal": what files say
     const char* AntiAliasingId(AntiAliasing method);
@@ -36,8 +43,12 @@ namespace DXEngine
         // Where picture 'index' samples inside a pixel, in PIXELS (-0.5 .. 0.5, y down). They repeat after kJitterLength, are spread evenly
         // (Halton 2, 3) and average to nothing, so a still picture does not drift.
         DirectX::XMFLOAT2 Jitter(uint32_t index);
-        // The same as an offset in clip space (-1 .. 1, y up)
-        DirectX::XMFLOAT2 JitterNdc(uint32_t index, uint32_t width, uint32_t height);
+        // The same with 'length' places before they repeat (at least 1; 8 gives the places above)
+        DirectX::XMFLOAT2 Jitter(uint32_t index, uint32_t length);
+        // How many places a picture of 'pictureWidth' needs that is made of scenes 'sceneWidth' wide: kJitterLength for each of its own pixels
+        uint32_t JitterLength(uint32_t sceneWidth, uint32_t pictureWidth);
+        // A jitter as an offset in clip space (-1 .. 1, y up), for a scene of this size
+        DirectX::XMFLOAT2 JitterNdc(uint32_t index, uint32_t width, uint32_t height, uint32_t length = kJitterLength);
         // 'projection' (row vectors, perspective or orthographic) with everything moved by 'ndc' on the screen
         DirectX::XMFLOAT4X4 Jittered(const DirectX::XMFLOAT4X4& projection, const DirectX::XMFLOAT2& ndc);
 

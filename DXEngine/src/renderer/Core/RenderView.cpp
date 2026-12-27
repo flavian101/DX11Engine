@@ -25,11 +25,13 @@ namespace DXEngine
         m_Color.reset();
         m_Depth.reset();
         m_Hdr.reset();
+        m_SceneDepth.reset();
         m_ToneMapped.reset();
         m_Ambient.reset();
         m_Temporal.reset();
         m_Exposure.reset();
         m_Size = {};
+        m_PictureSize = {};
         m_HdrSize = {};
     }
 
@@ -83,7 +85,7 @@ namespace DXEngine
         return m_Exposure->reading;
     }
 
-    void RenderView::ApplySize(RHI::IGraphicsDevice& device)
+    void RenderView::ApplySize(RHI::IGraphicsDevice& device, float renderScale)
     {
         const uint32_t maxSize = device.GetCapabilities().maxTextureSize;
         const SceneTargetSize want = ResolveSceneTargetSize(m_RequestWidth, m_RequestHeight, maxSize);
@@ -130,14 +132,19 @@ namespace DXEngine
         // ---- the HDR scene target: as big as the picture it becomes. A view with a texture: that texture's size. A view
         // that draws into the window: the back buffer's size (it has to match the device's depth buffer, which is the
         // back buffer's size, and it follows every resize because it is asked about every frame).
-        const SceneTargetSize hdrWant = m_Size.Enabled()
+        m_PictureSize = m_Size.Enabled()
             ? m_Size
             : ResolveSceneTargetSize(static_cast<int>(device.GetBackBufferWidth()), static_cast<int>(device.GetBackBufferHeight()), maxSize);
 
-        if (hdrWant == m_HdrSize && (m_Hdr != nullptr) == hdrWant.Enabled())
+        // Drawn smaller (renderScale), it needs a depth of its own size beside the picture's.
+        const SceneTargetSize hdrWant{ ScaledSide(m_PictureSize.width, renderScale), ScaledSide(m_PictureSize.height, renderScale) };
+        const bool smaller = hdrWant != m_PictureSize;
+
+        if (hdrWant == m_HdrSize && (m_Hdr != nullptr) == hdrWant.Enabled() && (m_SceneDepth != nullptr) == smaller)
             return;
 
         m_Hdr.reset();
+        m_SceneDepth.reset();
         m_HdrSize = {};
         if (!hdrWant.Enabled())
             return;                                   // no window size yet (minimised): Renderer::Render skips the frame
@@ -151,12 +158,23 @@ namespace DXEngine
         try
         {
             m_Hdr = device.CreateTexture(hdr);
+            if (smaller)
+            {
+                RHI::TextureDesc depth;
+                depth.width  = hdrWant.width;
+                depth.height = hdrWant.height;
+                depth.format = RHI::TextureFormat::D24_UNORM_S8_UINT;
+                depth.isDepthStencil = true;
+                depth.debugName = m_Name + ".SceneDepth";
+                m_SceneDepth = device.CreateTexture(depth);
+            }
             m_HdrSize = hdrWant;
         }
         catch (const std::exception& e)
         {
             Log::Error("Renderer", "the HDR scene target of view '" + m_Name + "' could not be created: " + e.what());
             m_Hdr.reset();
+            m_SceneDepth.reset();
         }
     }
 }

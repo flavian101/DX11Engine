@@ -71,6 +71,42 @@ static void TestMiddleWeights()
     CHECK(Near(sum, 1.0f) && Near(off[3], off[4]) && off[5] < off[3] * 0.01f && off[1] > off[7]);
 }
 
+// A scene drawn smaller than its picture: how big, and that the jitter then gives every pixel of the picture points of its own.
+static void TestSmallerScenes()
+{
+    CHECK(ScaledSide(1920, 1.0f) == 1920 && ScaledSide(1920, 0.5f) == 960 && ScaledSide(1080, 0.67f) == 724 && ScaledSide(1, 0.5f) == 1 && ScaledSide(0, 0.5f) == 0);
+    CHECK(ScaledSide(100, 0.0f) == 50 && ScaledSide(100, 7.0f) == 100 && ScaledSide(100, std::nanf("")) == 100);
+
+    CHECK(Temporal::JitterLength(1920, 1920) == Temporal::kJitterLength && Temporal::JitterLength(0, 10) == Temporal::kJitterLength);
+    CHECK(Temporal::JitterLength(960, 1920) == 32 && Temporal::JitterLength(1280, 1920) == 18 && Temporal::JitterLength(1, 1920) <= 64);
+    for (const float scale : { 0.5f, 0.67f, 0.8f })
+    {
+        const uint32_t scene = ScaledSide(1200, scale), length = Temporal::JitterLength(scene, 1200);
+        const float larger = 1200.0f / scene;
+        XMFLOAT2 sum{ 0, 0 };
+        for (uint32_t i = 0; i < length; ++i) { const XMFLOAT2 j = Temporal::Jitter(i, length); sum.x += j.x; sum.y += j.y; CHECK(Temporal::Jitter(i + length, length).x == j.x); }
+        CHECK(Near(sum.x, 0, 1e-3f) && Near(sum.y, 0, 1e-3f));
+        // each pixel of the picture, wherever it lies in the scene's pixels, has a point well inside itself, and all have seen about the same in the end
+        float least = 1e9f, most = 0.0f, apart = 0.0f;
+        for (int px = 0; px < 12; ++px) for (int py = 0; py < 12; ++py)
+        {
+            const float x = (px + 0.5f) / larger, y = (py + 0.5f) / larger;
+            float seen = 0.0f, near2 = 1e9f;
+            for (uint32_t i = 0; i < length; ++i)
+            {
+                const XMFLOAT2 j = Temporal::Jitter(i, length);
+                const float dx = (std::floor(x + j.x) + 0.5f - j.x - x) * larger, dy = (std::floor(y + j.y) + 0.5f - j.y - y) * larger;
+                near2 = std::min(near2, dx * dx + dy * dy);
+                seen += std::exp(-4.5f * (dx * dx + dy * dy));
+            }
+            least = std::min(least, seen); most = std::max(most, seen); apart = std::max(apart, std::sqrt(near2));
+        }
+        std::printf("scale %.2f: %u places, a pixel sees %.2f to %.2f of a round, its nearest point at most %.2f pixels off; enough is %.2f\n", scale, length, least, most, apart, TemporalPass::Enough(scale));
+        CHECK(apart < 0.45f && least > most * 0.5f);
+        CHECK(TemporalPass::Enough(scale) > least && TemporalPass::Enough(scale) < most * 6.0f);      // more than a round of the jitter, not many
+    }
+}
+
 static void TestJitter()
 {
     XMFLOAT2 sum{ 0, 0 };
@@ -217,6 +253,7 @@ int main()
     TestSettings();
     TestMiddleWeights();
     TestJitter();
+    TestSmallerScenes();
     TestReprojection();
     TestCut();
     TestHistory();

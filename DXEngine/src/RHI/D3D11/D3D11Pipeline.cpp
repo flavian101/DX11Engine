@@ -197,7 +197,7 @@ namespace DXEngine::RHI
 			rtBlendDesc.BlendOpAlpha = D3D11_BLEND_OP_ADD;
 			rtBlendDesc.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 		}
-		else if (desc.blendMode == BlendMode::Premultiplied || desc.blendMode == BlendMode::PremultipliedFresh) {
+		else if (desc.blendMode == BlendMode::Premultiplied || desc.blendMode == BlendMode::PremultipliedFresh || desc.blendMode == BlendMode::PremultipliedPassing) {
 			// The shader already multiplied rgb by alpha: result = src + dest * (1 - src.a). (This mode had no branch, so a pipeline made
 			// with it got a zeroed description: blending off AND a colour write mask of 0, which writes nothing at all.)
 			rtBlendDesc.BlendEnable = TRUE;
@@ -205,7 +205,7 @@ namespace DXEngine::RHI
 			rtBlendDesc.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
 			rtBlendDesc.BlendOp = D3D11_BLEND_OP_ADD;
 			rtBlendDesc.SrcBlendAlpha = D3D11_BLEND_ONE;
-			rtBlendDesc.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+			rtBlendDesc.DestBlendAlpha = desc.blendMode == BlendMode::PremultipliedPassing ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
 			// (what was there less this: from 1 to -1)
 			rtBlendDesc.BlendOpAlpha = desc.blendMode == BlendMode::PremultipliedFresh ? D3D11_BLEND_OP_REV_SUBTRACT : D3D11_BLEND_OP_ADD;
 			rtBlendDesc.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;

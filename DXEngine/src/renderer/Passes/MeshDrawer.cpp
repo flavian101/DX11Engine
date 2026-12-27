@@ -100,11 +100,9 @@ namespace DXEngine
         m_Cmd->SetBuffer(ctx.clusterRangeBuffer, SRV_ClusterRanges, RHI::ShaderStage::Pixel);
         m_Cmd->SetBuffer(ctx.lightIndexBuffer,   SRV_LightIndices,  RHI::ShaderStage::Pixel);
 
+        if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler(ctx.textureBias)) m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
         if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
-        {
-            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
-            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Vertex);       // the terrain's displacement reads the layer images
-        }
+            m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Vertex);       // the terrain's displacement reads the layer images (as the depth passes do: never finer)
         if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
             m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Vertex);         // ... and its paint weights
 
@@ -332,7 +330,7 @@ namespace DXEngine
         {
             BindMaterial(ctx, *item.material);
             if (item.material->GraphMakesHoles()) m_Cmd->SetConstantBuffer(m_FrameCB.get(), CB_Transform, RHI::ShaderStage::Pixel);
-            if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler()) m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
+            if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler(ctx.textureBias)) m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
             m_LastMaterial = item.material.get();
         }
         UploadBonesFor(*item.mesh, item.boneMatrices);
@@ -547,13 +545,13 @@ namespace DXEngine
             ResourceCache& cache = *ctx.services->resources;
             m_Cmd->SetTexture(cache.GetWaterImage(ResourceCache::WaterImage::WindRipples), SRV_WindRipples, RHI::ShaderStage::Pixel);
             m_Cmd->SetTexture(cache.GetWaterImage(ResourceCache::WaterImage::Detail), SRV_WaterDetail, RHI::ShaderStage::Pixel);
-            if (RHI::ISampler* sampler = cache.GetWaterSampler()) m_Cmd->SetSampler(sampler, 3, RHI::ShaderStage::Pixel);
+            if (RHI::ISampler* sampler = cache.GetWaterSampler(ctx.textureBias)) m_Cmd->SetSampler(sampler, 3, RHI::ShaderStage::Pixel);
         }
         else if (material.GetShadingModel() == ShadingModel::Waterfall)
         {
             ResourceCache& cache = *ctx.services->resources;
             m_Cmd->SetTexture(cache.GetWaterImage(ResourceCache::WaterImage::Fall), SRV_FallImage, RHI::ShaderStage::Pixel);
-            if (RHI::ISampler* sampler = cache.GetWaterSampler()) m_Cmd->SetSampler(sampler, 3, RHI::ShaderStage::Pixel);
+            if (RHI::ISampler* sampler = cache.GetWaterSampler(ctx.textureBias)) m_Cmd->SetSampler(sampler, 3, RHI::ShaderStage::Pixel);
         }
     }
 
