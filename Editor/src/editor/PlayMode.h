@@ -55,6 +55,11 @@ namespace DXEngine
         // The entity the game is looked at through right now (invalid: the editor's camera).
         Entity ViewEntity(EditorContext& ctx) const;
 
+        // The game went to another scene: the scene holds other entities now. Stop puts back the one that was edited all the same.
+        void SceneChanged(EditorContext& ctx);
+        // The edited scene as it was when Play started (a SceneSnapshot's text; "" while nothing is played).
+        const std::string& EditedScene() const { return m_Snapshot.Text(); }
+
     private:
         Outcome Restore(EditorContext& ctx, IAssetBridge& bridge);
 

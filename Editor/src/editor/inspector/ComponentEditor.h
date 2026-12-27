@@ -133,5 +133,6 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeColliderEditor();
     std::unique_ptr<IComponentEditor> MakeRigidBodyEditor();
     std::unique_ptr<IComponentEditor> MakeTriggerEditor();
+    std::unique_ptr<IComponentEditor> MakeSceneDoorEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeGameplayEditors();   // character controller, rotator, mover
 }

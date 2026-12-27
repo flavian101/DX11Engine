@@ -66,11 +66,22 @@ namespace DXEngine
             return IsProject(folder) ? std::optional<fs::path>(folder) : std::nullopt;
         }
 
-        std::string ToJson(const ProjectInfo& info)
+        std::string ToJson(const ProjectInfo& info, const std::string& over)
         {
             Json::Value o = Json::Value::MakeObject();
+            if (Json::ParseResult known = Json::Parse(over); known.ok && known.value.IsObject()) o = std::move(known.value);
+            const auto text = [](Json::Value& in, const char* key, const std::string& value) { if (value.empty()) in.Erase(key); else in.Set(key, value); };
             o.Set("format", kFormat).Set("version", kVersion).Set("name", info.name);
-            if (!info.startScene.empty()) o.Set("startScene", info.startScene);
+            text(o, "startScene", info.startScene);
+            if (o.Has("game") || info.game != ProjectInfo::Game{})
+            {
+                Json::Value game = o["game"].IsObject() ? o["game"] : Json::Value::MakeObject();
+                text(game, "title", info.game.title);
+                game.Set("width", info.game.width).Set("height", info.game.height).Set("fullScreen", info.game.fullScreen);
+                text(game, "icon", info.game.icon);
+                text(game, "loadingPicture", info.game.loadingPicture);
+                o.Set("game", std::move(game));
+            }
             return o.Dump(2) + "\n";
         }
 
@@ -87,6 +98,14 @@ namespace DXEngine
             ProjectInfo info;
             info.name = j["name"].AsString();
             info.startScene = j["startScene"].AsString();
+            const Json::Value& game = j["game"];
+            const ProjectInfo::Game usual;
+            info.game.title = game["title"].AsString();
+            info.game.width = std::clamp(game["width"].AsInt(usual.width), 960, 16384);               // (GameProject's limits)
+            info.game.height = std::clamp(game["height"].AsInt(usual.height), 600, 16384);
+            info.game.fullScreen = game["fullScreen"].AsBool(false);
+            info.game.icon = game["icon"].AsString();
+            info.game.loadingPicture = game["loadingPicture"].AsString();
             out = std::move(info);
             return true;
         }
@@ -134,6 +153,24 @@ namespace DXEngine
             r.folder = at;
             r.ok = true;
             return r;
+        }
+
+        std::string Save(const fs::path& file, const ProjectInfo& info)
+        {
+            std::string before;
+            ReadText(file, before);
+            const std::string now = ToJson(info, before);
+            if (now == before) return {};
+            // whole or not at all: written beside it, then put in its place
+            fs::path made = file;
+            made += ".new";
+            std::error_code ec;
+            if (WriteText(made, now)) fs::rename(made, file, ec);
+            else ec = std::make_error_code(std::errc::io_error);
+            if (!ec) return {};
+            std::error_code ignored;
+            fs::remove(made, ignored);
+            return "'" + file.generic_string() + "' cannot be written";
         }
 
         bool Enter(const fs::path& folder)

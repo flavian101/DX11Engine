@@ -23,6 +23,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ReflectionProbeComponent.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/animation/AnimationEventsJson.h"
 #include "scene/animation/AnimationStatesJson.h"
 #include "scene/keyframes/Keyframes.h"
@@ -464,6 +465,15 @@ namespace DXEngine
             if (had) toScene.Registry().get<MoverComponent>(to).trigger = trigger;
         }
 
+        void ShareSceneDoor(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const SceneDoorComponent* own = toScene.Registry().try_get<SceneDoorComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid trigger = had ? own->trigger : Uuid();
+            ShareKeepingRuntime<SceneDoorComponent>(fromScene, from, toScene, to);
+            if (had) toScene.Registry().get<SceneDoorComponent>(to).trigger = trigger;
+        }
+
         // A copy of what the Timeline shows at some other moment has its own values again: those of time 0
         void CopyKeyframes(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
@@ -772,6 +782,28 @@ namespace DXEngine
             t.characters = tj["characters"].AsBool(t.characters);
             t.things = tj["things"].AsBool(t.things);
             e.Add<TriggerComponent>(std::move(t));
+        }
+
+        void SaveSceneDoor(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const SceneDoorComponent& d = e.Get<SceneDoorComponent>();
+            Value dj = Value::MakeObject();
+            dj.Set("scene", d.scene).Set("arriveAt", d.arriveAt).Set("fade", d.fade).Set("colour", Floats(&d.colour.x, 3));
+            if (d.trigger) dj.Set("trigger", d.trigger.ToString());
+            o.Set("sceneDoor", std::move(dj));
+        }
+
+        void LoadSceneDoor(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["sceneDoor"].IsObject()) return;
+            const Value& dj = j["sceneDoor"];
+            SceneDoorComponent d;
+            d.scene = dj["scene"].AsString();
+            d.arriveAt = dj["arriveAt"].AsString();
+            ReadClamped(ctx, dj, "scene door", "fade", d.fade, 0.0f, 60.0f);
+            if (dj.Has("colour") && !ReadFloats(dj["colour"], &d.colour.x, 3)) ctx.Warn(ctx.who + ": the scene door's colour is not 3 numbers, kept black");
+            if (dj.Has("trigger") && !Uuid::Parse(dj["trigger"].AsString(), d.trigger)) ctx.Warn(ctx.who + ": the trigger of the scene door is not an id, it uses its own");
+            e.Add<SceneDoorComponent>(std::move(d));
         }
 
         void SaveWaterRipples(ComponentSaveContext&, Entity e, Value& o)
@@ -1296,6 +1328,9 @@ namespace DXEngine
 
         t = &registry.Register<TriggerComponent>("Trigger", "trigger");
         t->save = SaveTrigger; t->load = LoadTrigger; t->share = ShareKeepingRuntime<TriggerComponent>;
+
+        t = &registry.Register<SceneDoorComponent>("Scene door", "sceneDoor");
+        t->save = SaveSceneDoor; t->load = LoadSceneDoor; t->share = ShareSceneDoor;
 
         t = &registry.Register<ReflectionProbeComponent>("Reflection probe", "reflectionProbe");
         t->save = SaveReflectionProbe; t->load = LoadReflectionProbe;

@@ -29,6 +29,13 @@ namespace DXEngine
         if (retired.Alive()) m_Retired.push_back(std::move(retired));
     }
 
+    void ModelLibrary::RetainOnly(const std::set<std::string>& paths)
+    {
+        std::vector<std::string> others;
+        for (const ImportedModel& model : m_Models) if (!paths.count(model.path)) others.push_back(model.path);
+        for (const std::string& path : others) Remove(path);
+    }
+
     void ModelLibrary::Clear()
     {
         for (const ImportedModel& model : m_Models) Retire(model);

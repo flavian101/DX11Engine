@@ -14,6 +14,7 @@
 // ============================================================================
 #include <cstddef>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,8 @@ namespace DXEngine
         const ImportedModel* Find(const std::string& path) const;
         bool Contains(const std::string& path) const { return Find(path) != nullptr; }
         bool Remove(const std::string& path);                 // the instances in the scene keep working: they share the data
+        // Lets go of every model that is not among these paths.
+        void RetainOnly(const std::set<std::string>& paths);
         void NoteInstance(const std::string& path);
         // The files of some models have other names now: the models go on under those. (LoadedNames changes what else says the old ones.)
         void Rename(const RenamedFiles& renamed);

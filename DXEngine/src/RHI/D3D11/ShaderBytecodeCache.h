@@ -4,7 +4,7 @@
 // not at every start.
 //
 // A file is named by a hash of everything the result depends on: the source AFTER the preprocessor (so every included file and every
-// define is in it), the entry point, the profile, the compile flags and the compiler's version. A changed shader therefore simply
+// define is in it, but not the folders the files are in), the entry point, the profile, the compile flags and the compiler's version. A changed shader therefore simply
 // finds nothing and is compiled; nothing is ever read stale. A file that is damaged is not used either (see Read).
 //
 // The folder is the engine's, not a project's: every project uses the same shaders. (Application sets it.) Any thread.
@@ -24,7 +24,8 @@ namespace DXEngine::RHI
         // The file for this shader ("" when the cache is off).
         std::string FileFor(const void* preprocessed, size_t size, const std::string& entryPoint, const char* profile, uint32_t flags);
 
-        // The compiled shader. False when there is none, or the file is not a whole one.
+        // The compiled shader. False when there is none, or the file is not a whole one. The file's time becomes now: one that was used after the last
+        // change of any shader is one of the shaders as they are (Build Game takes those along).
         bool Read(const std::string& file, std::vector<uint8_t>& bytecode);
         // To a temporary name first, so a half-written file is never read. False when it cannot be written (a read-only folder): the
         // shader works all the same, it is only compiled again next time.

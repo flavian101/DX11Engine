@@ -14,7 +14,9 @@
 //
 // The .dxproject file:
 //
-//     { "format": "dxengine.project", "version": 1, "name": "My Game", "startScene": "assets/scenes/level1.dxscene" }
+//     { "format": "dxengine.project", "version": 1, "name": "My Game", "startScene": "assets/scenes/level1.dxscene",
+//       "game": { "title": "My Game", "width": 1280, "height": 720, "fullScreen": false,       what File > Build Game makes of it (all of it may be missing)
+//                 "icon": "assets/textures/icon.png", "loadingPicture": "assets/textures/loading.png" } }
 //
 // Unknown keys are ignored, so an older editor opens a newer project as far as it can. The engine's own files (shaders, the terrain
 // presets' textures) are not in a project: see EngineRoot and AssetNames' "engine:" names.
@@ -28,7 +30,18 @@ namespace DXEngine
     struct ProjectInfo
     {
         std::string name;
-        std::string startScene;          // relative to the project folder; "" = none yet
+        std::string startScene;          // the scene the game starts with, relative to the project folder; "" = none yet
+
+        // The game's window (GameProject has the same, for the built game).
+        struct Game
+        {
+            std::string title;           // "" = the project's name
+            int width = 1280, height = 720;
+            bool fullScreen = false;
+            std::string icon;            // a picture; "" = the engine's
+            std::string loadingPicture;  // shown while a scene is loaded; "" = none
+            bool operator==(const Game&) const = default;
+        } game;
     };
 
     namespace Project
@@ -44,7 +57,8 @@ namespace DXEngine
         // A project folder, or a .dxproject file (it names its folder) -> the folder, absolute. Nothing when it is neither.
         std::optional<std::filesystem::path> FolderOf(const std::filesystem::path& folderOrFile);
 
-        std::string ToJson(const ProjectInfo& info);
+        // 'over': the text of the file as it is; what this version does not know in it stays.
+        std::string ToJson(const ProjectInfo& info, const std::string& over = {});
         // False (with 'error') when the text is not a project file or was made by a newer version. 'out' is untouched then.
         bool FromJson(const std::string& text, ProjectInfo& out, std::string* error = nullptr);
 
@@ -62,6 +76,9 @@ namespace DXEngine
         // assets/textures and a .gitignore. The folder is made when missing; one that is a project already is refused, and so is a
         // file. What the folder holds already stays (a folder of models becomes a project around them).
         Opened Create(const std::filesystem::path& folder, const std::string& name = {});
+
+        // Writes 'info' into a .dxproject. "" = done, else why not.
+        std::string Save(const std::filesystem::path& file, const ProjectInfo& info);
 
         // Makes 'folder' (a project) the working directory. False when it cannot be entered.
         bool Enter(const std::filesystem::path& folder);

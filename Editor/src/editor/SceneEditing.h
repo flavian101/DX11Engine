@@ -85,6 +85,8 @@ namespace DXEngine
 
         // A Trigger (physics/TriggerComponent.h) of 2 m that stands on the entity.
         Entity CreateTrigger(Scene& scene, Entity parent = Entity());
+        // A Scene door (scene/SceneDoorComponent.h) with its Trigger: as wide as a doorway, and as high. It leads nowhere yet.
+        Entity CreateSceneDoor(Scene& scene, Entity parent = Entity());
         // One round 'mover' and a metre and a half further on every side, beside it in the hierarchy (it must not move along).
         Entity CreateTriggerFor(Scene& scene, Entity mover);
 

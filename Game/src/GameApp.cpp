@@ -1,20 +1,25 @@
 #include "DXEngine.h"
 #include "app/Main.h"
 #include "core/Log.h"
+#include "assets/AssetNames.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "game/CameraDirector.h"
 #include "game/GameInput.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
+#include "game/SceneChanger.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
+#include "resources/texture/ImageLoader.h"
 #include "scene/SceneCamera.h"
-#include "scene/SceneSerializer.h"
 #include "scene/ViewRange.h"
 #include "scene/WorldSystems.h"
+#include "scene/rock/RockComponent.h"
+#include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainQuery.h"
-#include <fstream>
-#include <sstream>
+#include <functional>
+#include <optional>
+#include <set>
 
 using namespace DXEngine;
 
@@ -28,10 +33,30 @@ using namespace DXEngine;
 // The view is the scene's primary CameraComponent (a Player's eyes, say); a scene without one is flown through (W A S D, the mouse
 // while it is held: click). Gameplay is the engine's built-in systems (GameSystems): characters, rotators, movers.
 //   click  the mouse looks       Esc  lets the mouse go; again: quit
+//   Alt + Enter  the whole screen, and back
+// Scene doors lead from one scene to the next (SceneChanger).
+struct FoundGame
+{
+    std::vector<std::filesystem::path> folders;                     // where a game.json was looked for
+    std::optional<FoundGameProject> game;
+    std::string error;                                              // why the one found cannot be used
+
+    static FoundGame Look()
+    {
+        FoundGame f;
+        wchar_t exe[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (length > 0 && length < MAX_PATH) f.folders.push_back(std::filesystem::path(exe).parent_path());
+        f.folders.push_back(std::filesystem::current_path());
+        f.game = FindGameProject(f.folders, &f.error);
+        return f;
+    }
+};
+
 class GameLayer : public Layer
 {
 public:
-    GameLayer() : Layer("GameLayer") {}
+    explicit GameLayer(FoundGame found) : Layer("GameLayer"), m_Found(std::move(found)) {}
 
     void OnAttach() override
     {
@@ -42,11 +67,10 @@ public:
         m_Fly->SetMoveSpeed(8.0f);
         m_View = std::make_shared<Camera>();
 
-        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
+        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Doors.IsUnderWay() ? PlayerInput() : m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
 
         if (!OpenGame()) Application::Get().GetWindow().RequestClose();                          // (it has said why)
-        TransformSystem::Update(m_Scene);
-        m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last
+        m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last (anew in each scene)
     }
 
     void OnDetach() override { m_Game.Stop(m_Scene); }
@@ -54,13 +78,15 @@ public:
     void OnUpdate(float dt) override
     {
         m_FrameInput = m_Input.Read();
-        if (!m_Game.Update(m_Scene, dt))                            // gameplay first: it writes components, the systems below derive the rest
+        StepDoors(dt);
+        const float gameTime = m_Doors.GameTime(dt);
+        if (!m_Game.Update(m_Scene, gameTime))                            // gameplay first: it writes components, the systems below derive the rest
             Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
-        AnimationSystem::Update(m_Scene, dt);
+        AnimationSystem::Update(m_Scene, gameTime);
         Environment::DriveCelestialLights(m_Scene);
         TransformSystem::Update(m_Scene);
         m_World.Update(m_Scene, Renderer::Get().GetDevice(), dt);    // seams, plants and water, as in the editor
-        ParticleSystem::Update(m_Scene, dt);
+        ParticleSystem::Update(m_Scene, gameTime);
         m_Environment.Update(m_Scene, Renderer::Get());              // the scene's sky and light
 
         std::shared_ptr<Camera> camera;
@@ -104,82 +130,93 @@ public:
 private:
     static constexpr float kEyeHeight = 1.7f;                       // metres above the ground (the fly camera)
 
-    // game.json -> the start scene. False when there is no game.json or its scene cannot be opened: a box has said so.
+    // game.json -> how the game looks, and its first scene is on its way. False when there is no game.json: a box has said so.
     bool OpenGame()
     {
-        std::vector<std::filesystem::path> folders;
-        wchar_t exe[MAX_PATH];
-        const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        if (length > 0 && length < MAX_PATH) folders.push_back(std::filesystem::path(exe).parent_path());
-        folders.push_back(std::filesystem::current_path());
-
-        std::string error;
-        const std::optional<FoundGameProject> found = FindGameProject(folders, &error);
-        if (!found)
+        if (!m_Found.game)
         {
-            if (!error.empty()) Complain("game.json cannot be used: " + error);
+            if (!m_Found.error.empty()) Complain("game.json cannot be used: " + m_Found.error);
             else
             {
                 std::string looked;
-                for (const std::filesystem::path& folder : folders)
+                for (const std::filesystem::path& folder : m_Found.folders)
                     if (looked.find("\n    " + folder.string() + "\n") == std::string::npos) looked += "\n    " + folder.string() + "\n";
                 Complain("There is no game here to play: no game.json was found in\n" + looked + "\nMake one in the editor with File > Build Game.");
             }
             return false;
         }
-        SetWindowTextW(Application::Get().GetWindow().GetHwnd(), Widen(found->project.title).c_str());
+        const GameProject& project = m_Found.game->project;
         RenderEnvironment environment = Renderer::Get().GetEnvironment();
-        environment.antiAliasing = found->project.antiAliasing;
-        environment.shading.waterMirrorSteps = found->project.waterMirrorSteps;
+        environment.antiAliasing = project.antiAliasing;
+        environment.shading.waterMirrorSteps = project.waterMirrorSteps;
         Renderer::Get().SetEnvironment(environment);
+        const std::string root = m_Found.game->folder.generic_string();
+        if (!project.loadingPicture.empty())
+            m_LoadingPicture = ImageLoader::LoadTexture2D(*Renderer::Get().GetDevice(), AssetNames::FromStoredPath(project.loadingPicture, root), TextureColorSpace::Linear);
 
-        const std::filesystem::path scenePath = found->project.StartScenePath(found->folder);
-        std::ifstream in(scenePath, std::ios::binary);
-        if (!in)
-        {
-            Complain("The start scene '" + scenePath.generic_string() + "' cannot be read.");
-            return false;
-        }
-        std::ostringstream text;
-        text << in.rdbuf();
-
-        // the engine's own asset services, rooted where game.json is (the scene's names are relative to that folder)
-        auto device = Renderer::Get().GetDevice();
+        // the engine's own asset services, rooted where game.json is (the scenes' names are relative to that folder)
+        const auto device = Renderer::Get().GetDevice();
         const auto shared = ModelLoader::MakeShared();
-        const auto reader = [&] { return MakeModelLoaderFunction([device] { return device; }, shared); };
-        m_Importer.SetLoadFunction(reader());
-        m_Importer.LoadInBackground({ reader(), reader() });                         // the scene's models are read side by side
-        EngineAssetBridge bridge(device, m_Models, m_Importer, m_Log, found->folder.generic_string());
-        const SceneSerializer::LoadResult loaded = SceneSerializer::Load(text.str(), m_Scene, bridge);
-        m_Importer.LoadInBackground({});
-        for (const std::string& w : loaded.warnings) Log::Warning("Scene", w);       // (what the importer said is in the Log already: ImportLog)
-        for (const std::string& w : loaded.missing) Log::Warning("Scene", w);
-        if (!loaded.ok)
+        m_Reader = [device, shared] { return MakeModelLoaderFunction([device] { return device; }, shared); };
+        m_Importer.SetLoadFunction(m_Reader());
+
+        m_DoorHost.bridge = [this, device, root]
         {
-            Complain("The start scene '" + scenePath.generic_string() + "' cannot be loaded: " + loaded.error);
-            return false;
-        }
+            m_Importer.LoadInBackground({ m_Reader(), m_Reader() });                 // the scene's models are read side by side
+            auto bridge = std::make_unique<EngineAssetBridge>(device, m_Models, m_Importer, m_Log, root);
+            m_Bridge = bridge.get();
+            return bridge;
+        };
+        m_DoorHost.log = [](const std::string& line, bool warning) { if (warning) Log::Warning("Scene", line); else Log::Info("Scene", line); };
+        m_DoorHost.build = [device](Scene& scene) { RockSystem::Update(scene, device); };
+        m_DoorHost.changed = [this] { SceneChanged(); };
+        m_DoorHost.settled = [this] { return !m_Environment.IsBuilding(); };
+
+        SceneChanger::Request first;
+        first.scene = project.StartScenePath(m_Found.game->folder).generic_string();
+        m_Doors.Begin(first);                                       // read after the first picture is there, so the window is not empty meanwhile
+        return true;
+    }
+
+    // Another scene is there (the first one, or through a Scene door): what was only for the one before goes.
+    void SceneChanged()
+    {
+        m_Models.RetainOnly(m_Bridge->ModelsUsed());
+        std::set<uint64_t> grounds;
+        for (auto [id, terrain] : m_Scene.Registry().view<TerrainComponent>().each())
+            if (terrain.settings.source == TerrainSettings::Source::Data) grounds.insert(terrain.settings.dataId);
+        TerrainDataStore::Instance().RetainOnly(grounds);
+        m_Director.Reset();                                         // a cut to its camera
+        Renderer::Get().CutViews();
+        Renderer::Get().RequestReflectionProbes();
 
         // no camera in the scene: fly, from above the middle of it
-        TransformSystem::Update(m_Scene);
         m_Fly->GetCamera()->SetPosition({ 0.0f, GroundAt(0.0f, 0.0f) + 10.0f, 20.0f });
         m_Fly->GetCamera()->SetRotation({ -0.3f, 0.0f, 0.0f });
-        return true;
+    }
+
+    // Scene doors: before the game's systems. The picture over everything, too.
+    void StepDoors(float dt)
+    {
+        const bool first = m_Doors.Current().empty();
+        m_Doors.Update(m_Scene, m_Game, dt, m_DoorHost);
+        if (m_Importer.LoadsInBackground()) m_Importer.LoadInBackground({});          // (nobody reads anything while it is played)
+        if (first && !m_Doors.Error().empty() && !m_Closing)
+        {
+            m_Closing = true;
+            Complain("The game cannot start: " + m_Doors.Error() + ".");
+            Application::Get().GetWindow().RequestClose();
+        }
+        ScreenCover cover;
+        cover.amount = m_Doors.Cover();
+        std::copy_n(&m_Doors.Colour().x, 3, cover.colour);
+        cover.picture = m_LoadingPicture;
+        Renderer::Get().GetMainView().SetCover(std::move(cover));
     }
 
     static void Complain(const std::string& text)
     {
         MessageBoxA(Application::Get().GetWindow().GetHwnd(), text.c_str(), "Game", MB_OK | MB_ICONWARNING);
-    }
-
-    static std::wstring Widen(const std::string& s)
-    {
-        if (s.empty()) return {};
-        const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-        std::wstring w(static_cast<size_t>(n), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
-        if (!w.empty()) w.pop_back();
-        return w;
     }
 
     float GroundAt(float x, float z)
@@ -206,8 +243,15 @@ private:
         if (p.y < ground + kEyeHeight) { p.y = ground + kEyeHeight; camera->SetPosition(p); }
     }
 
+    FoundGame m_Found;
     Scene m_Scene;
     GameRuntime m_Game;
+    SceneChanger m_Doors;                                           // from scene to scene
+    SceneChanger::Host m_DoorHost;
+    EngineAssetBridge* m_Bridge = nullptr;                          // of the scene being loaded, while it is
+    std::function<ModelImporter::LoadFunction()> m_Reader;
+    std::shared_ptr<RHI::ITexture> m_LoadingPicture;                // null: the screen is black meanwhile
+    bool m_Closing = false;
     GameInput m_Input;
     WorldSystems m_World;
     EnvironmentSync m_Environment;
@@ -220,13 +264,38 @@ private:
     CameraDirector m_Director;                                      // which of them, and the blend from one to the next
 };
 
+static std::wstring Widen(const std::string& s)
+{
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    if (!w.empty()) w.pop_back();
+    return w;
+}
+
 class GameApp : public Application
 {
 public:
-    GameApp() : Application() { PushLayer(new GameLayer()); }
+    explicit GameApp(FoundGame found) : Application(WindowFor(found)) { PushLayer(new GameLayer(std::move(found))); }
+
+private:
+    static WindowSettings WindowFor(const FoundGame& found)
+    {
+        WindowSettings window;
+        if (!found.game) return window;
+        const GameProject& project = found.game->project;
+        window.title = Widen(project.title);
+        window.width = project.width;
+        window.height = project.height;
+        window.fullScreen = project.fullScreen;
+        return window;
+    }
 };
 
 Application* DXEngine::CreateApplication()
 {
-    return new GameApp();
+    // Real pixels: without it Windows draws the game smaller on a screen that is set to 125 % and stretches the picture.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    return new GameApp(FoundGame::Look());
 }

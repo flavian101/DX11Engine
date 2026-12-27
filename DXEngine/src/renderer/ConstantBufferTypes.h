@@ -430,6 +430,16 @@ namespace DXEngine {
     };
     static_assert(sizeof(LinesConstants) == 16, "LinesConstants must match cbuffer LinesData");
 
+    // Constant buffer b6 (CB_Post_Process) while CoverPass draws. MIRRORED by cbuffer CoverData in Cover.ps.hlsl.
+    struct CoverConstants
+    {
+        float colour[3];
+        float amount;
+        float size[2];             // of the view, in pixels
+        float picture[2];          // the picture's size; 0 = none
+    };
+    static_assert(sizeof(CoverConstants) == 32, "CoverConstants must match cbuffer CoverData");
+
     // One element of SRV_LineInstances. MIRRORED by struct LineInstance in Lines.vs.hlsl (the world matrix as rows, like InstanceData).
     struct LineInstance
     {

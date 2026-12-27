@@ -31,6 +31,11 @@ int main()
                                   Cache::FileFor(text.data(), text.size(), "main", "vs_5_0", 0), Cache::FileFor(text.data(), text.size(), "main", "ps_5_0", 1) }).size() == 5);
 
     std::vector<uint8_t> bytes;
+    {   // the same shader in another folder is the same shader; one more line of it is not
+        const auto named = [](const std::string& t) { return Cache::FileFor(t.data(), t.size(), "main", "ps_5_0", 0); };
+        const auto in = [](const std::string& folder) { return "#line 1 \"" + folder + "a.hlsl\"\nfloat a;\n#line 1 \"" + folder + "b.hlsli\"\nfloat b;\n"; };
+        CHECK(named(in("D:/engine/")) == named(in("C:/game/")) && named(in("D:/engine/")) != named(in("D:/engine/") + "float c;\n") && named(in("D:/engine/")) != named("float a;\n"));
+    }
     CHECK(!Cache::Read(file, bytes));
     { fs::create_directories(root); std::ofstream(file, std::ios::binary) << "not a shader"; }
     CHECK(!Cache::Read(file, bytes));

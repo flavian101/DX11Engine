@@ -5,6 +5,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/keyframes/KeyframesComponent.h"
 #include <algorithm>
@@ -157,6 +158,7 @@ namespace DXEngine
             Entity one = copy;
             if (MoverComponent* m = one.TryGet<MoverComponent>()) follow(m->trigger);
             if (KeyframesComponent* k = one.TryGet<KeyframesComponent>()) follow(k->trigger);
+            if (SceneDoorComponent* d = one.TryGet<SceneDoorComponent>()) follow(d->trigger);
             if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())
                 for (AnimationValue& v : a->values) follow(v.trigger);
         }

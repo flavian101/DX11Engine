@@ -67,6 +67,8 @@ dx_add_test(physics/scene_physics_tests)        # what is solid in a scene: Coll
 dx_add_test(physics/convex_pieces_tests)       # a model cut into tight pieces that follow it (a table, a statue, a ring), and what falls because of it
 dx_add_test(physics/scatter_physics_tests)      # what a Scatter places as something solid: trunks, hulls, only near somebody, kept while nothing changes
 dx_add_test(game/trigger_tests)                 # who enters and leaves an area, and a door that opens for them
+dx_add_test(game/scene_changer_tests)           # Scene doors: walking into one, the fade, the other scene, the arrival, and back
+dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
 dx_add_test(scene/view_range_tests)             # places the game draws only from near: what is left out, by whom, saved and loaded
@@ -188,6 +190,7 @@ dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the li
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
 dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look
+dx_add_test(editor/build_game_window_tests EDITOR)   # File > Build Game: the settings kept in the .dxproject, the scenes listed, the build in the background
 dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph window with the mouse: nodes, wires, undo; the Graph of a material in the Inspector; --look
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
@@ -198,6 +201,7 @@ dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the G
 dx_add_test(renderer/terrain_paint_render_tests GPU)   # a painted layer shows in the rendered picture
 dx_add_test(renderer/terrain_gpu_render_tests GPU)     # the GPU terrain draws the picture the chunk meshes draw (full detail, LOD, shadows, sculpt, holes)
 dx_add_test(renderer/lines_tests GPU)                   # lines over the picture (collision shapes): in front, faint behind, whole on a surface
+dx_add_test(renderer/cover_tests GPU)                   # a colour and a picture over the finished picture: a fade, a loading picture
 dx_add_test(renderer/selection_outline_tests GPU)       # the outline around a selection: on the edge, fainter behind a wall, nothing elsewhere
 dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a picture eight times as fine: still, moving camera, moving things; no trembling, no trails
 dx_add_test(renderer/ambient_occlusion_tests GPU)      # how much of the sky a floor sees before a wall, against the exact answer; what must not be darkened

@@ -558,7 +558,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   when somebody comes near (`trigger_tests`). Phase 5 is done: Rigid bodies fall, are pushed and carried, and the editor's Drop to rest lets a pile of stones
   settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`). A model that falls is up to 16 tight pieces, not one (`convex_pieces_tests`).
   Measured in Release with `edit_benchmark` (1025 x 1025 terrain, 379 000 scattered things, 500 falling boxes): physics 5.8 ms a frame while they settle,
-  1.6 ms at rest. Next: switching scenes, on Triggers. Audio is decided only when a game needs it.
+  1.6 ms at rest. Switching scenes, on Triggers, is done ("Scene doors" below). Audio is decided only when a game needs it.
   What a small story game still misses, with how other engines do it and an order to build in: [ENGINE_GAPS.md](ENGINE_GAPS.md).
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
@@ -1325,19 +1325,36 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     card's time; with a range it is 44 to 54 ms, against 47 to 57 without that valley. Everything that stands on a hidden ground needs the same range as the ground, or it hangs in the air.
     Test: `view_range_tests`.
   * *`Game.exe` plays editor scenes*: it reads `game.json` (`GameProject`: title, start scene) next to the exe or in the working folder,
-    loads the scene through `EngineAssetBridge` rooted there, and looks through the primary camera (a fly camera when there is none). No
+    loads the scene through `EngineAssetBridge` rooted there (while the loading picture is shown), and looks through the primary camera (a fly camera when there is none). No
     `game.json`, or a scene that cannot be opened: a box says so and it closes.
   * *The forest is a scene now* (`samples/Forest`, a project; it was built in C++, `ForestScene.cpp`): hills with grass, a Scatter of pines, the
     procedural sky with its sun and moon, and a Player. Open it in the editor to change it; building `Game` copies it next to `Game.exe`
     (`cmake/StageProject.cmake`), so that has something to play. The editor opens a project's start scene when it has no last scene of its own
     (`ProjectStartup::StartingScene`). Tests: `sample_project_tests`, `project_startup_tests`.
-  * *File > Build Game...*: picks a folder (remembered), saves the scene first, and `GameBuild::Build` copies `Game.exe` with its DLLs, the
-    shaders, the scene (`scenes/`) and every file it names: textures, cube-map faces, heightmaps, sculpted `terrains/<id>.terrain`, and
+  * *Scene doors* (`SceneDoorComponent`; Inspector: Gameplay, "Scene Door"; `+` > "Scene Door (to another scene)" makes one with its Trigger): a character that comes into
+    the Trigger goes on in another scene. It says which scene, at which of its objects the character arrives (an empty one will do; it stands there and looks where the
+    object looks; none: where that scene has it), how long the fade takes and in which colour. The component only notices who went in (`GameSystems::MakeSceneDoorSystem`); `SceneChanger` does the rest, the same for
+    `Game.exe` and for Play: fade out, let go of the old scene, load the other, wait until its sky is made and pictures come quickly again (at most 6 s), fade in. Whoever arrives in a doorway has to
+    step out before it leads back. The keys do nothing meanwhile. A scene that is not there or is broken: the game stays where it is and the log says so. In Play, a door back to
+    the scene that is being edited finds it as it was when Play was pressed, saved or not, and Stop puts it back. Each scene starts anew when it is entered; what stays the same is in
+    [ENGINE_GAPS.md](ENGINE_GAPS.md). The fade and the loading picture are a pass of their own (`CoverPass`, the last one; it costs nothing while nothing is covered).
+    Tests: `scene_changer_tests`, `cover_tests`, `play_mode_tests`.
+  * *File > Build Game...* (`BuildGameWindow`, `GameBuild`): a window with the game's title (also the name of its program), the scene it starts in, its icon, its loading picture, its window's size or
+    full screen (kept in the `.dxproject`), and the folder it goes to (remembered). Under it are the scenes that go along: the first one and every scene its doors lead to, and theirs, with what is
+    wrong with a door (`SceneFiles`). The build runs in the background with its progress there and in the loading bar, and can be stopped. It copies the runtime with its DLLs, the
+    shaders, the scenes and every file they name: textures, cube-map faces, heightmaps, sculpted `terrains/<id>.terrain`, and
     models with the files they name inside them (`.bin`, `.mtl`, textures, found by scanning the model file). A file inside the project
-    keeps its path; one outside goes to `external/<folder>-<hash>/`; the scene is rewritten to the new relative names. A missing file
-    keeps its name and is a warning. The cooked textures of the images copied come along in `.cache/textures` (after the merge with C and D; the cooked name was changed to leave out the folder for this, cook version 2, so the textures are cooked once more).
+    keeps its path; one outside goes to `external/<folder>-<hash>/`; the scenes are rewritten to the new relative names. A missing file
+    keeps its name and is a warning. The cooked textures of the images copied come along in `.cache/textures`, and so do the compiled shaders that were used since any shader was changed last
+    (`.cache/shaders`): look at each scene in the editor once before building, or the game compiles what is missing while it runs
+    (a big scene stood still for about 40 s at its first start without them). For this a compiled shader's name does not depend on the folder its source is in.
+    Everything is looked up first, so a build that cannot work (a broken scene, no program, too little room on the disk) leaves the folder as it was. Building again writes only what is different; `.build.json` in the folder says what the
+    builds wrote there, so what the game does not need any more is removed, but never a file that somebody else put there or changed. The icon is put into the copied program
+    (`ProgramIcon`: an `.ico`, or any picture, made into the sizes Windows wants).
+  * *The game's window*: the size or full screen from `game.json`; Alt + Enter changes between them (a window without a frame over the screen; the screen's resolution stays). `Game.exe`
+    counts in the screen's real pixels: on a screen set to 125 % a 1280 x 720 window is 1280 x 720, not drawn smaller and stretched by Windows. The editor does not do that yet. Test: `window_tests`.
   * Tests: `game_systems_tests` (cameras, character on a slope / jump / mouse look, rotator, mover, input, `game.json`),
-    `game_build_tests` (builds into a temp folder and loads the scene from there with a file-checking bridge and with `EngineAssetBridge`;
+    `build_game_window_tests`, `game_build_tests` (scenes behind doors, building again, stopping, the icon; builds into a temp folder and loads the scene from there with a file-checking bridge and with `EngineAssetBridge`;
     run as `game_build_tests <scene> <project root> <output> <Game.exe>` it builds a real scene and plays ten seconds of it headless),
     `scene_serializer_tests` (camera and gameplay round trip and repairs), `play_mode_tests` (Play through the scene camera, undone by Stop).
   * Note: a Debug `Game.exe` on a 1000 x 1000 terrain draws only a few frames a second, and a frame is at most 0.1 s of game time, so a

@@ -69,6 +69,15 @@ namespace DXEngine
         DirectX::XMFLOAT4 colour{ 1.0f, 1.0f, 1.0f, 1.0f };      // display colour (sRGB, 0..1); much fainter where something is in front
     };
 
+    // Something over a view's finished picture: a fade, a loading picture (CoverPass). Colours are display colours (sRGB, 0..1), not exposed or
+    // tone mapped.
+    struct ScreenCover
+    {
+        float amount = 0.0f;                            // 0 = none (and it costs nothing), 1 = nothing of the scene is seen
+        float colour[3] = { 0.0f, 0.0f, 0.0f };
+        std::shared_ptr<RHI::ITexture> picture;         // over the colour, as large as fits without being cut; loaded as data, not as sRGB. Null: none
+    };
+
     // How the outline looks. Colours are display colours (sRGB, 0..1), drawn over the finished picture.
     struct OutlineSettings
     {

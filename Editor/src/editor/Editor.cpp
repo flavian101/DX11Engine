@@ -21,6 +21,8 @@
 #include "scene/prefab/PrefabLibrary.h"
 #include "assets/EngineRoot.h"
 #include "assets/Project.h"
+#include "scene/rock/RockComponent.h"
+#include "resources/texture/ImageLoader.h"
 #include "ProjectStartup.h"
 #include "game/GameBuild.h"
 #include "scene/SceneCamera.h"
@@ -126,6 +128,7 @@ namespace DXEngine
         scenes.log = [this](const std::string& line, bool warning) { LogLine(line, warning); };
         m_SceneBrowser.SetHooks(std::move(scenes));
         m_SceneBrowser.SetRoot(ProjectRoot());
+        ConnectBuildGame();
         // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
     }
@@ -189,48 +192,34 @@ namespace DXEngine
 
     void Editor::BuildGame()
     {
-        if (!m_Ctx.scene) { Notify("Nothing to build: there is no scene"); return; }
-        if (IsPlaying()) Stop();
-        // the game starts with the scene as it is saved: save first when it has changes (or was never saved)
-        if (m_SceneFile->Path().empty() || m_SceneFile->IsModified(m_Ctx))
-            if (!m_SceneFile->Save(m_Ctx) || m_SceneFile->Path().empty())
-            {
-                Notify(m_SceneFile->IsAskingForName() ? "Build Game: name the scene, then build again" : "Build Game: save the scene first");
-                return;
-            }
+        if (!m_BuildGame.IsOpen()) m_BuildGame.SetProject(ProjectRoot(), m_BuildGame.Folder().empty() ? m_Prefs.buildFolder : m_BuildGame.Folder());
+        m_BuildGame.Show();
+    }
 
-        const std::string folder = PlatformDialogs::PickFolder("Build the game into this folder");
-        if (folder.empty()) return;
-
-        GameBuild::Options options;
-        options.output = folder;
-        options.scene = m_SceneFile->Path();
-        options.projectRoot = ProjectRoot();
-        options.engineRoot = EngineRoot::Get();          // the shaders and the engine's content come from there, not from the project
-        options.executable = GameExecutable();
-        options.title = std::filesystem::path(m_SceneFile->Path()).stem().string();
-        options.antiAliasing = Renderer::Get().GetEnvironment().antiAliasing;
-        options.waterMirrorSteps = Renderer::Get().GetEnvironment().shading.waterMirrorSteps;
-        if (options.executable.empty())
+    void Editor::ConnectBuildGame()
+    {
+        BuildGameWindow::Hooks hooks;
+        hooks.openScene = [this] { return m_SceneFile->Path().empty() ? std::string() : AssetNames::ToStoredPath(m_SceneFile->Path(), ProjectRoot()); };
+        hooks.save = [this]
         {
-            LogLine("build: Game.exe was not found next to the editor or in the build folder (build the Game target)", true);
-            Notify("Build Game: Game.exe was not found (build the Game target first)");
-            return;
-        }
-
-        const GameBuild::Result r = GameBuild::Build(options);
-        for (const std::string& w : r.warnings) LogLine("build: " + w, true);
-        if (!r.ok)
+            if (IsPlaying()) Stop();
+            if (!m_SceneFile->Path().empty() && !m_SceneFile->IsModified(m_Ctx)) return true;
+            return m_SceneFile->Save(m_Ctx) && !m_SceneFile->Path().empty();
+        };
+        hooks.fill = [this](GameBuild::Options& options)
         {
-            LogLine("build: " + r.error, true);
-            Notify("Build Game failed: " + r.error);
-            return;
-        }
-        LogLine("build: " + std::to_string(r.copied.size()) + " files written to " + folder, false);
-        m_Prefs.buildFolder = folder;
-        SaveEditorPrefs(m_Prefs);
-        Notify("Game built in " + folder + (r.warnings.empty() ? std::string() : "  (" + std::to_string(r.warnings.size()) + " warnings in the Content Browser's log)"));
-        PlatformDialogs::RevealInFileBrowser((std::filesystem::path(folder) / options.executable.filename()).generic_string());
+            options.engineRoot = EngineRoot::Get();          // the shaders and the engine's content come from there, not from the project
+            options.executable = GameExecutable();
+            options.antiAliasing = Renderer::Get().GetEnvironment().antiAliasing;
+            options.waterMirrorSteps = Renderer::Get().GetEnvironment().shading.waterMirrorSteps;
+        };
+        hooks.pickFolder = [] { return PlatformDialogs::PickFolder("Build the game into this folder"); };
+        hooks.showInExplorer = [](const std::string& path) { PlatformDialogs::RevealInFileBrowser(path); };
+        hooks.start = [this](const std::string& path) { if (!PlatformDialogs::StartProgram(path)) Notify("The game could not be started"); };
+        hooks.built = [this](const std::string& folder) { m_Prefs.buildFolder = folder; SaveEditorPrefs(m_Prefs); };
+        hooks.log = [this](const std::string& line, bool warning) { LogLine(line, warning); };
+        hooks.notify = [this](const std::string& text) { Notify(text); };
+        m_BuildGame.SetHooks(std::move(hooks));
     }
 
     void Editor::RememberScene(const std::string& path)
@@ -629,6 +618,7 @@ namespace DXEngine
             return false;
         }
 
+        m_Doors.Reset();
         m_Notice.clear();
         m_NoticeSeconds = 0.0f;
         SetUiEnabled(false);
@@ -674,7 +664,11 @@ namespace DXEngine
     void Editor::Stop()
     {
         if (!IsPlaying()) return;
+        const bool elsewhere = !m_Doors.Current().empty();        // it went through a Scene door: the last picture is of another place
+        m_Doors.Reset();
+        ShowCover();
         const PlayMode::Outcome r = m_Play.Stop(m_Ctx, m_Game, MakeBridge());
+        if (elsewhere && Renderer::HasInstance()) Renderer::Get().CutViews();
         for (const std::string& w : r.warnings) LogLine("play: " + w, true);
 
         // the scene has new entities (or, when it could not be restored, still the old ones): the handles the editor kept come back
@@ -700,13 +694,58 @@ namespace DXEngine
     void Editor::Update(float deltaSeconds)
     {
         if (!IsPlaying() || !m_Game || !m_Ctx.scene) return;
-        if (m_Game->Update(*m_Ctx.scene, deltaSeconds)) return;
+        StepSceneDoors(deltaSeconds);
+        if (m_Game->Update(*m_Ctx.scene, m_Doors.GameTime(deltaSeconds))) return;
 
         // a system threw: the game has stopped itself. End the session, so the scene is back and the error is not lost.
         const std::string why = m_Game->LastError();
         LogLine("play: the game stopped: " + why, true);
         Stop();
         Notify("Play stopped: " + why);
+    }
+
+    void Editor::StepSceneDoors(float deltaSeconds)
+    {
+        SceneChanger::Host host;
+        host.bridge = [this] { return MakeBridge(); };
+        host.log = [this](const std::string& line, bool warning) { LogLine("play: " + line, warning); };
+        // back in the scene that is being edited: as it was when Play was pressed, saved or not
+        host.text = [this](const std::string& scene, std::string& text, bool& snapshot)
+        {
+            if (m_SceneFile->Path().empty() || !ProjectScenes::SamePath(AssetNames::FromStoredPath(scene, ProjectRoot()), m_SceneFile->Path())) return false;
+            text = m_Play.EditedScene();
+            snapshot = true;
+            return !text.empty();
+        };
+        host.build = [this](Scene& scene) { RockSystem::Update(scene, Device()); };
+        host.changed = [this]
+        {
+            m_Play.SceneChanged(m_Ctx);
+            Renderer::Get().CutViews();
+            Renderer::Get().RequestReflectionProbes();
+        };
+        host.settled = [this] { return !m_EnvironmentSync.IsBuilding(); };
+        m_Doors.Update(*m_Ctx.scene, *m_Game, deltaSeconds, host);
+        ShowCover();
+    }
+
+    void Editor::ShowCover()
+    {
+        if (!Renderer::HasInstance()) return;
+        ScreenCover cover;
+        cover.amount = m_Doors.Cover();
+        std::copy_n(&m_Doors.Colour().x, 3, cover.colour);
+        if (!m_Doors.IsUnderWay()) m_LoadingPicture.reset();
+        else if (!m_LoadingPicture)                       // the built game's (Build Game): looked up once on the way
+        {
+            const Project::Opened project = Project::Open(ProjectRoot());
+            std::shared_ptr<RHI::ITexture> picture;
+            if (project.ok && !project.info.game.loadingPicture.empty())
+                picture = ImageLoader::LoadTexture2D(*Renderer::Get().GetDevice(), AssetNames::FromStoredPath(project.info.game.loadingPicture, ProjectRoot()), TextureColorSpace::Linear);
+            m_LoadingPicture = picture;
+        }
+        if (m_LoadingPicture) cover.picture = *m_LoadingPicture;
+        Renderer::Get().GetMainView().SetCover(std::move(cover));
     }
 
     void Editor::ApplyEnvironment()
@@ -881,6 +920,7 @@ namespace DXEngine
         }
 
         { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
+        m_BuildGame.Update();
         LoadingBar::Draw();                             // work under way in the background (also while playing)
         {
             // what is solid, over the next picture: also while playing (a selection only counts in the editor)
@@ -985,6 +1025,7 @@ namespace DXEngine
             }
         }
         { DX_CPU_SCOPE("Scene file"); m_SceneFile->OnImGui(m_Ctx); }                       // the "unsaved changes" question, while one is pending
+        m_BuildGame.OnImGui();
         { DX_CPU_SCOPE("Scene dialogs"); m_SceneBrowser.DrawDialogs(); }                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
         m_Ctx.prefabs.DrawDialog(m_Ctx);
@@ -1161,7 +1202,7 @@ namespace DXEngine
             if (ImGui::MenuItem("Build Game...", nullptr, false, scene != nullptr))
                 BuildGame();
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("A folder with Game.exe that starts with this scene, and every file the scene uses");
+                ImGui::SetTooltip("A folder that runs without the editor: the game, its scenes and every file they use");
             ImGui::Separator();
             if (ImGui::MenuItem("Exit", "Esc"))
                 RequestQuit();

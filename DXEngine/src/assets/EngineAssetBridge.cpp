@@ -35,7 +35,7 @@ namespace DXEngine
     const ImportedModel* EngineAssetBridge::EnsureModel(const std::string& storedPath)
     {
         const std::string full = AssetNames::FromStoredPath(storedPath, m_Root);
-        if (const ImportedModel* known = m_Models.Find(full)) return known;
+        if (const ImportedModel* known = m_Models.Find(full)) { m_Used.insert(known->path); return known; }
         // One that could not be read is not read again for each of its parts (and said each time), unless the file is another one by now.
         std::error_code ec;
         const auto written = std::filesystem::last_write_time(std::filesystem::path(std::u8string(full.begin(), full.end())), ec);
@@ -43,6 +43,7 @@ namespace DXEngine
         if (const auto failed = m_Unreadable.find(full); failed != m_Unreadable.end() && failed->second == stamp) return nullptr;
         const ModelImporter::Result r = m_Importer.Import(m_Models, m_Log, full);     // the importer logs what happened
         if (!r.model) m_Unreadable[full] = stamp;
+        else m_Used.insert(r.model->path);
         return r.model;
     }
 

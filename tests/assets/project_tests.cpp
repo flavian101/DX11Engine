@@ -61,6 +61,16 @@ static void TestTheFile()
     CHECK(!Project::FromJson("{ \"format\": \"dxengine.scene\", \"version\": 1 }", untouched, &error) && untouched.name == "kept" && !error.empty());
     CHECK(!Project::FromJson("{ \"format\": \"dxengine.project\", \"version\": 99 }", untouched, &error) && error.find("newer") != std::string::npos);
     CHECK(!Project::FromJson("not json", untouched, &error));
+    // the game's window and pictures; none of it said: the usual, and nothing is written about it
+    CHECK(back.game == ProjectInfo::Game{} && Project::ToJson(info).find("game") == std::string::npos);
+    info.game = { "The Isle", 1920, 1080, true, "assets/i.png", "assets/l.png" };
+    CHECK(Project::FromJson(Project::ToJson(info), back) && back.game == info.game);
+    // written over a file from a newer editor: what is not known here stays
+    const std::string newer = R"({ "format": "dxengine.project", "version": 1, "name": "x", "future": [1, 2], "game": { "saves": 3, "icon": "old.png" } })";
+    info.game.icon.clear();
+    const std::string over = Project::ToJson(info, newer);
+    CHECK(over.find("\"future\"") != std::string::npos && over.find("\"saves\"") != std::string::npos && over.find("old.png") == std::string::npos);
+    CHECK(Project::FromJson(over, back) && back.game == info.game && back.name == "Island");
     CHECK(Project::FromJson("{ \"format\": \"dxengine.project\", \"version\": 1, \"future\": [1, 2] }", back));   // unknown keys are fine
 }
 

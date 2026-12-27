@@ -4,6 +4,7 @@
 #include "EditorTheme.h"
 #include "SceneEditing.h"
 #include "physics/TriggerComponent.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/EditorFlags.h"
 #include "scene/LinkedCopies.h"
@@ -30,6 +31,7 @@ namespace DXEngine
             if (e.Has<MeshRendererComponent>()) return { Icon::Mesh, p.kindMesh };
             if (e.Has<ScatterComponent>())      return { Icon::Grid, p.kindTexture };
             if (e.Has<ReflectionProbeComponent>()) return { Icon::Probe, p.kindProbe };
+            if (e.Has<SceneDoorComponent>())    return { Icon::Door, p.kindTrigger };
             if (e.Has<TriggerComponent>())      return { Icon::Trigger, p.kindTrigger };
             return { Icon::Entity, p.kindEmpty };
         }

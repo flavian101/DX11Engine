@@ -333,6 +333,14 @@ namespace DXEngine::PlatformDialogs
         return done;
     }
 
+    bool StartProgram(const std::string& path)
+    {
+        std::wstring wide = Widen(path);
+        std::replace(wide.begin(), wide.end(), L'/', L'\\');
+        const std::wstring folder = wide.substr(0, wide.find_last_of(L'\\'));
+        return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, folder.c_str(), SW_SHOWNORMAL)) > 32;
+    }
+
     void RevealInFileBrowser(const std::string& path)
     {
         if (path.empty()) return;

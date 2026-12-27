@@ -3,6 +3,8 @@
 #include "editor/PropertyGrid.h"
 #include "physics/ColliderShapes.h"
 #include "physics/TriggerComponent.h"
+#include "scene/SceneDoorComponent.h"
+#include "scene/keyframes/KeyframesComponent.h"
 
 #include "imgui.h"
 
@@ -53,11 +55,16 @@ namespace DXEngine
                 // what waits for it
                 std::string waiting;
                 const Uuid own = ctx.scene->GetUuid(e);
-                for (const auto [id, mover, name] : ctx.scene->Registry().view<MoverComponent, NameComponent>().each())
-                    if (mover.trigger == own) waiting += (waiting.empty() ? "" : ", ") + name.name;
+                const auto waits = [&](const std::string& name) { waiting += (waiting.empty() ? "" : ", ") + name; };
+                entt::registry& registry = ctx.scene->Registry();
+                for (const auto [id, mover, name] : registry.view<MoverComponent, NameComponent>().each()) if (mover.trigger == own) waits(name.name);
+                for (const auto [id, keyframes, name] : registry.view<KeyframesComponent, NameComponent>().each()) if (keyframes.trigger == own) waits(name.name);
+                bool door = false;
+                for (const auto [id, d] : registry.view<SceneDoorComponent>().each()) door |= d.trigger == own || (!d.trigger && id == e.Id());
                 if (!t.characters && !t.things) PropertyGrid::Note("It notices nobody.");
-                else if (waiting.empty()) PropertyGrid::Note("Nothing waits for it yet: a Mover can (Waits for).");
-                else                 PropertyGrid::Note("Somebody inside moves: %s", waiting.c_str());
+                else if (!waiting.empty()) PropertyGrid::Note("Somebody inside moves: %s", waiting.c_str());
+                else if (!door)            PropertyGrid::Note("Nothing waits for it yet: a Mover can (Waits for), and a Scene Door.");
+                if (door)                  PropertyGrid::Note("Who goes in goes on in another scene (Scene Door).");
             }
         };
     }

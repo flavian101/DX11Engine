@@ -117,6 +117,7 @@ namespace DXEngine
         const std::vector<Highlight>* highlights = nullptr;      // the view's (Renderer::Render); null or empty = no outline
         OutlineSettings outline;                                  // the view's; SelectionOutlinePass reads it
         const std::vector<DrawnLines>* lines = nullptr;           // the view's (Renderer::Render); LinesPass draws them
+        const ScreenCover* cover = nullptr;                       // the view's (Renderer::Render); CoverPass draws it
         const HiddenSet* hidden = nullptr;                        // the view's left-out entities (Renderer::Render); null = none
 
         // ---- produced by SceneExtraction ----

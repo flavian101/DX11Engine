@@ -9,6 +9,7 @@
 #include "game/Triggers.h"
 #include "physics/ColliderShapes.h"
 #include "physics/TriggerComponent.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/scatter/ScatterSurfaces.h"
 #include "scene/scatter/ScatterSystem.h"
 #include "scene/ReflectionProbeComponent.h"
@@ -579,6 +580,17 @@ namespace DXEngine
         {
             Entity e = CreateEmpty(scene, "Trigger", parent);
             e.Add<TriggerComponent>();
+            return e;
+        }
+
+        Entity CreateSceneDoor(Scene& scene, Entity parent)
+        {
+            Entity e = CreateEmpty(scene, "Scene Door", parent);
+            TriggerComponent trigger;
+            trigger.offset = { 0.0f, 1.25f, 0.0f };
+            trigger.size = { 2.0f, 2.5f, 1.0f };
+            e.Add<TriggerComponent>(std::move(trigger));
+            e.Add<SceneDoorComponent>();
             return e;
         }
 

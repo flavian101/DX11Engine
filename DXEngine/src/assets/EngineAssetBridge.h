@@ -5,6 +5,7 @@
 #include "scene/SceneSerializer.h"
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -72,6 +73,9 @@ namespace DXEngine
         // Its terrains are remembered too, so putting a scene back rebuilds only the ground that changed.
         void Reuse(Scene& alive) override;
 
+        // The models that were asked for through this bridge and are there (the library's paths): what a scene loaded with it uses.
+        const std::set<std::string>& ModelsUsed() const { return m_Used; }
+
     private:
         static std::string TextureKey(const std::string& name, TextureSlot slot);
 
@@ -84,6 +88,7 @@ namespace DXEngine
         ModelImporter&     m_Importer;
         Assets::ImportLog& m_Log;
         std::string        m_Root;
+        std::set<std::string> m_Used;
         std::unordered_map<std::string, std::filesystem::file_time_type> m_Unreadable;   // models that could not be, and how old the file was then
         std::unordered_map<std::string, std::shared_ptr<RHI::ITexture>> m_Textures;   // by name + colour space
         std::vector<TerrainPrevious> m_PreviousTerrains;   // of the scene given to Reuse: unchanged chunks and paint images are taken over

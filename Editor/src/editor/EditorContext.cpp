@@ -149,6 +149,7 @@ namespace DXEngine
         }
 
         if (IconItem(Icon::Trigger, pal.kindTrigger, "Trigger (notices who walks in)")) place(SceneEditing::CreateTrigger(scene, parent));
+        if (IconItem(Icon::Door, pal.kindTrigger, "Scene Door (to another scene)")) place(SceneEditing::CreateSceneDoor(scene, parent));
 
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));

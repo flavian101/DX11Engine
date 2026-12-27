@@ -57,6 +57,14 @@ namespace DXEngine
         return CameraDirector::Pick(*ctx.scene);
     }
 
+    void PlayMode::SceneChanged(EditorContext& ctx)
+    {
+        m_Director.Reset();                                 // a cut to the new scene's camera
+        ctx.selection.Clear();
+        ctx.hand.Clear();
+        for (Entity& e : m_Kept) e = Entity();              // (Stop finds them again by id)
+    }
+
     std::shared_ptr<Camera> PlayMode::ViewCamera(EditorContext& ctx, float aspect, float deltaSeconds)
     {
         std::shared_ptr<Camera> editor = ctx.camera ? ctx.camera->GetCamera() : nullptr;

@@ -10,7 +10,7 @@ namespace DXEngine {
 
 #define BIND_EVENT_FN(x) std::bind(&Window::x, this, std::placeholders::_1)
 
-	Window::Window(HINSTANCE hInstance, int nCmdShow, LPCWSTR windowTitle, LPCWSTR windowClass, int width, int height)
+	Window::Window(HINSTANCE hInstance, int nCmdShow, LPCWSTR windowTitle, LPCWSTR windowClass, int width, int height, bool fullScreen)
 		:
 		hInstance(hInstance),
 		nShowWnd(nCmdShow),
@@ -25,6 +25,7 @@ namespace DXEngine {
 		{
 			MessageBox(hwnd, L"failed to create Window", L"ERROR", MB_OK | MB_ICONERROR);
 		}
+		if (fullScreen) SetFullScreen(true);
 	}
 
 	HWND Window::GetHwnd() const
@@ -73,7 +74,7 @@ namespace DXEngine {
 		// The requested size is the CLIENT area (what is rendered and clicked), not the outer window with its title bar and
 		// borders. Treating one as the other stretches the back buffer into a smaller area and every click lands off target.
 		RECT outer = { 0, 0, m_Width, m_Height };
-		AdjustWindowRectEx(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0);
+		AdjustWindowRectExForDpi(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());      // (96 for a program that does not know about it)
 		RECT work = {};
 		SystemParametersInfo(SPI_GETWORKAREA, 0, &work, 0);
 		const int outerW = (std::min)(static_cast<int>(outer.right - outer.left), static_cast<int>(work.right - work.left));
@@ -285,6 +286,12 @@ namespace DXEngine {
 			if (m_EventCallback) m_EventCallback(e);
 			return e.Handled ? 0 : DefWindowProc(hWnd, msg, wParam, lParam);
 		}
+		case WM_SYSKEYDOWN:
+			if (wParam == VK_RETURN && (lParam & (1 << 29)) && !(lParam & (1 << 30))) { SetFullScreen(!m_FullScreen); return 0; }      // Alt + Enter
+			break;
+		case WM_SYSCHAR:
+			if (wParam == VK_RETURN) return 0;       // (or Windows beeps at it)
+			break;
 		case WM_SYSCOMMAND:
 			// Alt pressed and let go alone would put the window in menu mode (the next key goes to a menu it does not have). Alt is a
 			// modifier here (the editor camera's Alt + drag): keep it one. Alt+F4 and the title bar's menu still work.
@@ -335,6 +342,28 @@ namespace DXEngine {
 	void Window::RequestClose()
 	{
 		PostMessage(hwnd, WM_CLOSE, 0, 0);       // posted, not sent: it arrives between frames, never inside the one that asked
+	}
+	void Window::SetFullScreen(bool on)
+	{
+		if (on == m_FullScreen || !hwnd) return;
+		if (on)
+		{
+			m_Windowed.length = sizeof(m_Windowed);
+			MONITORINFO screen{ sizeof(screen) };
+			if (!GetWindowPlacement(hwnd, &m_Windowed) || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &screen)) return;
+			m_FullScreen = true;
+			SetWindowLongPtrW(hwnd, GWL_STYLE, (GetWindowLongPtrW(hwnd, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+			const RECT& r = screen.rcMonitor;
+			SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		}
+		else
+		{
+			m_FullScreen = false;
+			SetWindowLongPtrW(hwnd, GWL_STYLE, (GetWindowLongPtrW(hwnd, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_POPUP)) | WS_OVERLAPPEDWINDOW);
+			if (!IsWindowVisible(hwnd)) m_Windowed.showCmd = SW_HIDE;      // (or it would be shown)
+			SetWindowPlacement(hwnd, &m_Windowed);
+			SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		}
 	}
 	void Window::CaptureCursor()
 	{

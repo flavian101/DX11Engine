@@ -7,7 +7,10 @@
 #include "assets/model/ModelImportSettings.h"
 #include "assets/model/ModelFiles.h"
 #include "assets/model/TextureSearch.h"
+#include "assets/Project.h"
 #include "game/GameBuild.h"
+#include "game/SceneFiles.h"
+#include "platform/windows/ProgramIcon.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
 #include "scene/GameRuntime.h"
@@ -30,6 +33,8 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <atomic>
+#include <windows.h>
 
 using namespace DXEngine;
 namespace fs = std::filesystem;
@@ -127,11 +132,11 @@ struct FolderBridge : IAssetBridge
 };
 
 // A project and, outside it, the files a scene may also use (an imported ship with its buffer and textures, a heightmap).
-struct Project
+struct TestProject
 {
     fs::path temp, root, elsewhere, bin, output;
 
-    Project()
+    TestProject()
     {
         temp = fs::temp_directory_path() / "dx_game_build_tests";
         fs::remove_all(temp);
@@ -159,11 +164,11 @@ struct Project
         // a 3 x 3 heightmap, brighter to the right
         WriteFile(elsewhere / "hills.r16", std::string("\0\0\0\x20\0\x40\0\0\0\x20\0\x40\0\0\0\x20\0\x40", 18));
     }
-    ~Project() { std::error_code ec; fs::remove_all(temp, ec); }
+    ~TestProject() { std::error_code ec; fs::remove_all(temp, ec); }
 };
 
 // The scene as the editor would save it: a box with a project texture, an imported ship, a heightmap terrain, a cube map sky.
-static std::string MakeScene(Project& p)
+static std::string MakeScene(TestProject& p)
 {
     FolderBridge bridge;
     bridge.root = p.root.generic_string();
@@ -211,7 +216,7 @@ static std::string MakeScene(Project& p)
 // ------------------------------------------------------------------------------------------------ tests
 static void TestBuildAndLoad()
 {
-    Project p;
+    TestProject p;
     const std::string text = MakeScene(p);
     WriteFile(p.root / "scenes/island.dxscene", text);
     CHECK(text.find(p.elsewhere.generic_string()) != std::string::npos);      // the editor's scene names files outside the project
@@ -298,7 +303,7 @@ static void TestBuildAndLoad()
 // time of change, which is all a cooked name depends on. Cooked files of images the build does not take stay behind.
 static void TestCookedTexturesComeAlong()
 {
-    Project p;
+    TestProject p;
     WriteFile(p.root / "scenes/island.dxscene", MakeScene(p));
     const fs::path cache = p.root / ".cache/textures";
     const fs::path grass = p.root / "assets/textures/grass.jpg", hull = p.elsewhere / "ship/tex/hull paint.png", unused = p.root / "assets/textures/unused.jpg";
@@ -360,7 +365,7 @@ static void TestCookedTexturesComeAlong()
 // the same place relative to the model, where the importer will find them again in the game.
 static void TestTexturesBesideTheModelsFolder()
 {
-    Project p;
+    TestProject p;
     const fs::path horse = p.root / "assets/models/horse";
     // as a binary FBX has them: strings between length bytes, one with a stray letter after it
     std::string fbx = "Kaydara FBX Binary";
@@ -425,7 +430,7 @@ static void TestTexturesBesideTheModelsFolder()
 
 static void TestSculptedGroundAndMissingFiles()
 {
-    Project p;
+    TestProject p;
     WriteFile(p.root / "terrains/00000000000000ab.terrain", "sculpted heights");
     WriteFile(p.root / "scenes/carved.dxscene", R"({ "format": "dxengine.scene", "version": 1, "entities": [
         { "id": "0000000000000001", "name": "Ground", "terrain": { "source": "data", "dataId": "00000000000000ab", "revision": 3 } },
@@ -448,7 +453,7 @@ static void TestSculptedGroundAndMissingFiles()
 // A prefab goes along like the scene does: what it names too, and the prefabs inside it, one inside itself included.
 static void TestPrefabs()
 {
-    Project p;
+    TestProject p;
     const auto image = [&](const char* name) { WriteFile(p.root / name, "picture"); };
     image("assets/textures/brass.png");
     image("assets/textures/red.png");
@@ -476,7 +481,7 @@ static void TestPrefabs()
 // A material file names a graph, and the picture that the graph reads.
 static void TestMaterialGraphs()
 {
-    Project p;
+    TestProject p;
     WriteFile(p.root / "assets/textures/noise.png", "picture");
     WriteFile(p.root / "assets/materials/Fire.dxgraph", R"({ "format": "dxengine.materialgraph", "version": 1, "nodes": [ { "id": 1, "type": "Output", "at": [0, 0] } ], "links": [] })");
     WriteFile(p.root / "assets/materials/Torch.dxmat", R"({ "format": "dxengine.material", "version": 1, "material": { "shading": "Lit", "graph": { "file": "assets/materials/Fire.dxgraph" }, "textures": { "GraphColor0": "assets/textures/noise.png" } } })");
@@ -492,9 +497,261 @@ static void TestMaterialGraphs()
     CHECK(Json::Parse(ReadFile(p.output / "assets/materials/Torch.dxmat")).value["material"]["graph"]["file"].AsString() == "assets/materials/Fire.dxgraph");
 }
 
+static std::string DoorScene(const std::string& entities) { return R"({ "format": "dxengine.scene", "version": 3, "entities": [ )" + entities + " ] }"; }
+static std::string ADoor(const char* id, const char* name, const std::string& scene, const char* arrive)
+{
+    return std::string(R"({ "id": "00000000000000)") + id + R"(", "name": ")" + name + R"(", "sceneDoor": { "scene": ")" + scene + R"(", "arriveAt": ")" + arrive + R"(" } })";
+}
+static bool Among(const std::vector<std::string>& list, const std::string& part)
+{
+    for (const std::string& s : list) if (s.find(part) != std::string::npos) return true;
+    return false;
+}
+
+// Three scenes whose doors lead round in a circle, one behind a prefab's door, one that nobody leads to; one from outside the project.
+static fs::path MakeConnected(TestProject& p)
+{
+    const fs::path far_ = p.temp / "elsewhere" / "tower.dxscene";
+    WriteFile(p.root / "assets/textures/moss.png", "moss");
+    WriteFile(p.root / "assets/textures/bones.png", "bones");
+    WriteFile(p.root / "assets/textures/loading.png", "loading");
+    WriteFile(p.root / "assets/prefabs/gate.dxprefab", R"({ "format": "dxengine.prefab", "version": 1, "entities": [ { "id": "00000000000000c1", "name": "Gate" },)"
+              + ADoor("c2", "Fog", "assets/scenes/cliff.dxscene", "Inside the gate") + " ] }");
+    const std::string gate = R"({ "id": "00000000000000d1", "name": "Copy", "prefab": { "file": "assets/prefabs/gate.dxprefab" } })";
+    const std::string box = R"({ "id": "00000000000000e1", "name": "Box", "meshRenderer": { "mesh": "primitive/cube?size=1", "materials": [ { "material": { "name": "m", "textures": { "Diffuse": "assets/textures/)";
+    WriteFile(p.root / "assets/scenes/fort.dxscene", DoorScene(ADoor("01", "Down", "assets/scenes/crypt.dxscene", "Stairs") + "," + gate + "," + box + R"(moss.png" } } } ] } })"));
+    WriteFile(p.root / "assets/scenes/crypt.dxscene", DoorScene(ADoor("01", "Up", "assets/scenes/fort.dxscene", "Down") + R"(, { "id": "0000000000000002", "name": "Stairs" },)" + box + R"(bones.png" } } } ] } })"));
+    WriteFile(p.root / "assets/scenes/cliff.dxscene", DoorScene(ADoor("01", "To the tower", far_.generic_string(), "") + "," + gate + R"(, { "id": "0000000000000002", "name": "Inside the gate" })"));
+    WriteFile(far_, DoorScene(ADoor("01", "Back", "Assets\\\\Scenes\\\\Cliff.dxscene", "Copy")));
+    WriteFile(p.root / "assets/scenes/alone.dxscene", DoorScene(""));
+    return far_;
+}
+
+static GameBuild::Options ConnectedOptions(const TestProject& p)
+{
+    GameBuild::Options options;
+    options.output = p.output;
+    options.scene = p.root / "assets/scenes/fort.dxscene";
+    options.projectRoot = p.root;
+    options.executable = p.bin / "Game.exe";
+    options.title = "Ash: the \"Fort\"";
+    options.programName = options.title;
+    options.loadingPicture = "assets/textures/loading.png";
+    options.width = 1600;
+    options.height = 900;
+    options.fullScreen = true;
+    return options;
+}
+
+static void TestScenesBehindDoors()
+{
+    TestProject p;
+    const fs::path tower = MakeConnected(p);
+    const GameBuild::Options options = ConnectedOptions(p);
+    const GameBuild::Result r = GameBuild::Build(options);
+    for (const std::string& w : r.warnings) std::printf("  warning: %s\n", w.c_str());
+    CHECK(r.ok && r.warnings.empty() && r.scenes == 4 && r.removed.empty());
+    for (const char* file : { "assets/scenes/fort.dxscene", "assets/scenes/crypt.dxscene", "assets/scenes/cliff.dxscene", "assets/textures/moss.png", "assets/textures/bones.png", "assets/textures/loading.png", "assets/prefabs/gate.dxprefab" })
+        CHECK(fs::is_regular_file(p.output / file));
+    CHECK(!fs::exists(p.output / "assets/scenes/alone.dxscene"));
+    CHECK(r.program == fs::absolute(p.output) / "Ash_ the _Fort_.exe" && fs::is_regular_file(r.program) && !fs::exists(p.output / "Game.exe") && !fs::exists(p.output / "Ash_ the _Fort_.exe.new"));
+    GameProject project;
+    CHECK(GameProject::FromJson(ReadFile(p.output / "game.json"), project).ok);
+    CHECK(project.startScene == "assets/scenes/fort.dxscene" && project.title == options.title && project.width == 1600 && project.height == 900 && project.fullScreen && project.loadingPicture == "assets/textures/loading.png");
+
+    // the scene from elsewhere has another name there, and the door to it says so; its door back leads into the build, not to the project
+    std::string towerName;
+    for (const std::string& file : r.copied) if (file.find("tower.dxscene") != std::string::npos) towerName = file;
+    CHECK(towerName.rfind("external/", 0) == 0);
+    CHECK(Json::Parse(ReadFile(p.output / "assets/scenes/cliff.dxscene")).value["entities"].At(0)["sceneDoor"]["scene"].AsString() == towerName);
+    const auto read = [&](const std::string& stored, std::string& text) { text = ReadFile(p.output / stored); return !text.empty(); };
+    const std::vector<SceneFiles::Reached> inside = SceneFiles::From(project.startScene, read);
+    CHECK(inside.size() == 4);
+    for (const SceneFiles::Reached& scene : inside) CHECK(scene.found && scene.problems.empty() && scene.scene.find(p.temp.generic_string()) == std::string::npos);
+
+    // what is wrong with doors is said, and the game is built all the same
+    WriteFile(p.root / "assets/scenes/fort.dxscene", DoorScene(ADoor("01", "Down", "assets/scenes/crypt.dxscene", "Cellar") + "," + ADoor("02", "Nowhere", "", "") + "," + ADoor("03", "Lost", "assets/scenes/lost.dxscene", "")));
+    const GameBuild::Result odd = GameBuild::Build(options);
+    CHECK(odd.ok && Among(odd.warnings, "'Cellar'") && Among(odd.warnings, "'Nowhere' leads nowhere") && Among(odd.warnings, "'Lost' leads to 'assets/scenes/lost.dxscene'"));
+    CHECK(Among(odd.warnings, "'Down'") );            // the crypt's door back arrives at "Down", which is still there
+    (void)tower;
+}
+
+static void TestBuildingAgain()
+{
+    TestProject p;
+    MakeConnected(p);
+    GameBuild::Options options = ConnectedOptions(p);
+    const GameBuild::Result first = GameBuild::Build(options);
+    CHECK(first.ok && first.written == first.copied.size() && first.bytes == first.bytesWritten);
+    // nothing changed: nothing is written
+    const GameBuild::Result again = GameBuild::Build(options);
+    CHECK(again.ok && again.written == 0 && again.bytesWritten == 0 && again.copied.size() == first.copied.size() && again.bytes == first.bytes && again.removed.empty());
+    // one picture, one scene: those two
+    WriteFile(p.root / "assets/textures/moss.png", "greener moss");
+    WriteFile(p.root / "assets/scenes/crypt.dxscene", DoorScene(R"({ "id": "0000000000000002", "name": "Stairs" })"));
+    // ... and what the crypt does not name any more goes. What the player or somebody else put there stays, and so does what they changed.
+    WriteFile(p.output / "saves/one.sav", "a saved game");
+    WriteFile(p.output / ".cache/textures/new.dds", "cooked by the game");
+    const GameBuild::Result some = GameBuild::Build(options);
+    CHECK(some.ok && some.written == 2 && ReadFile(p.output / "assets/textures/moss.png") == "greener moss");
+    CHECK(some.removed.size() == 1 && some.removed[0] == "assets/textures/bones.png" && !fs::exists(p.output / "assets/textures/bones.png"));
+    CHECK(fs::exists(p.output / "saves/one.sav") && fs::exists(p.output / ".cache/textures/new.dds"));
+    // another name for the program: the old one goes. A file that was changed in the folder is somebody's own.
+    WriteFile(p.output / "assets/textures/loading.png", "painted over");
+    options.programName = "Ash";
+    options.loadingPicture.clear();
+    const GameBuild::Result renamed = GameBuild::Build(options);
+    CHECK(renamed.ok && fs::exists(p.output / "Ash.exe") && !fs::exists(p.output / "Ash_ the _Fort_.exe") && ReadFile(p.output / "assets/textures/loading.png") == "painted over");
+    // the folders that are empty now go too
+    WriteFile(p.root / "assets/scenes/fort.dxscene", DoorScene(""));
+    const GameBuild::Result bare = GameBuild::Build(options);
+    CHECK(bare.ok && bare.scenes == 1 && !fs::exists(p.output / "assets/prefabs") && !fs::exists(p.output / "external"));
+
+    // a record that names files outside the folder is not believed
+    WriteFile(p.temp / "precious.txt", "mine");
+    const auto stampOf = [](const fs::path& f) { return std::to_string(fs::file_size(f)) + "-" + std::to_string(fs::last_write_time(f).time_since_epoch().count()); };
+    const std::string mine = stampOf(p.temp / "precious.txt");
+    WriteFile(p.output / ".build.json", R"({ "format": "dxengine.build", "version": 1, "files": { "../precious.txt": ")" + mine + R"(", ")" + (p.temp / "precious.txt").generic_string() + R"(": ")" + mine + R"(", "assets/../../precious.txt": ")" + mine + R"(" } })");
+    CHECK(GameBuild::Build(options).ok && ReadFile(p.temp / "precious.txt") == "mine");
+}
+
+// The compiled shaders that were used since a shader was changed; the game using them (their time) changes nothing for the next build.
+static void TestCompiledShaders()
+{
+    TestProject p;
+    MakeConnected(p);
+    const fs::path cache = p.root / ".cache/shaders";
+    const auto now = fs::last_write_time(p.root / "assets/shaders/Lit.hlsl");
+    for (const char* name : { "old.dxbc", "used.dxbc", "later.dxbc", "half.dxbc.12-3.tmp" }) WriteFile(cache / name, name);
+    fs::last_write_time(cache / "old.dxbc", now - std::chrono::hours(1));
+    fs::last_write_time(cache / "used.dxbc", now + std::chrono::hours(1));
+    fs::last_write_time(cache / "later.dxbc", now + std::chrono::hours(3));
+    const GameBuild::Options options = ConnectedOptions(p);
+    CHECK(GameBuild::Build(options).ok);
+    const fs::path built = p.output / ".cache/shaders";
+    CHECK(fs::exists(built / "used.dxbc") && fs::exists(built / "later.dxbc") && !fs::exists(built / "old.dxbc") && !fs::exists(built / "half.dxbc.12-3.tmp"));
+    WriteFile(built / "its own.dxbc", "compiled by the game");
+    fs::last_write_time(built / "used.dxbc", now + std::chrono::hours(9));
+    CHECK(GameBuild::Build(options).written == 0);
+    // a shader is changed: what was used before that does not go along any more
+    fs::last_write_time(p.root / "assets/shaders/Lit.hlsl", now + std::chrono::hours(2));
+    const GameBuild::Result r = GameBuild::Build(options);
+    CHECK(r.ok && r.removed.size() == 1 && !fs::exists(built / "used.dxbc") && fs::exists(built / "later.dxbc") && fs::exists(built / "its own.dxbc"));
+}
+
+static void TestStopping()
+{
+    TestProject p;
+    MakeConnected(p);
+    GameBuild::Options options = ConnectedOptions(p);
+    std::atomic<bool> stop = true;
+    options.stop = &stop;
+    GameBuild::Result r = GameBuild::Build(options);
+    CHECK(!r.ok && r.stopped && !fs::exists(p.output));                      // before anything was written
+    // in the middle of it: what is there is known, so the next build finishes it
+    stop = false;
+    int files = 0;
+    uint64_t last = 0;
+    bool backwards = false, looked = false;
+    options.progress = [&](const std::string&, uint64_t done, uint64_t total)
+    {
+        if (total == 0) { looked = true; return; }
+        backwards |= done < last || done > total;
+        last = done;
+        if (++files == 5) stop = true;
+    };
+    r = GameBuild::Build(options);
+    CHECK(!r.ok && r.stopped && r.copied.size() == 5 && looked && !backwards && fs::exists(p.output / ".build.json"));
+    stop = false;
+    files = -1000;
+    last = 0;
+    r = GameBuild::Build(options);
+    CHECK(r.ok && r.written == r.copied.size() - 4 && !backwards);           // (all but the program are recognized: that one is only trusted after a whole build)
+}
+
+// The program's own icon, in a real program (this one).
+static void TestIcon()
+{
+    TestProject p;
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    fs::copy_file(self, p.bin / "Game.exe", fs::copy_options::overwrite_existing);
+    // a picture twice as wide as it is high: red, half of it see-through (an uncompressed TGA)
+    std::string tga("\0\0\2\0\0\0\0\0\0\0\0\0\x40\0\x20\0\x20\x28", 18);
+    for (int i = 0; i < 64 * 32; ++i) tga += std::string("\0\0\xff", 3) + (i % 64 < 32 ? '\xff' : '\0');
+    WriteFile(p.root / "assets/textures/icon.tga", tga);
+    std::string why;
+    const std::vector<ProgramIcon::Size> sizes = ProgramIcon::Read(p.root / "assets/textures/icon.tga", why);
+    CHECK(why.empty() && sizes.size() == 7 && sizes[0].width == 256 && sizes.back().width == 16 && sizes.back().data.size() == 40 + 16 * 16 * 4 + 16 * 4);
+    WriteFile(p.root / "assets/scenes/a.dxscene", DoorScene(""));
+    GameBuild::Options options;
+    options.output = p.output;
+    options.scene = p.root / "assets/scenes/a.dxscene";
+    options.projectRoot = p.root;
+    options.executable = p.bin / "Game.exe";
+    options.icon = p.root / "assets/textures/icon.tga";
+    const auto pixelsOf = [&](int side)
+    {
+        const HMODULE module = LoadLibraryExW((p.output / "Game.exe").c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        const HICON icon = module ? static_cast<HICON>(LoadImageW(module, MAKEINTRESOURCEW(103), IMAGE_ICON, side, side, 0)) : nullptr;      // as the window asks for it
+        std::vector<uint32_t> pixels;
+        ICONINFO info{};
+        if (icon && GetIconInfo(icon, &info))
+        {
+            pixels.resize(static_cast<size_t>(side) * side);
+            BITMAPINFO b{};
+            b.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
+            const HDC dc = GetDC(nullptr);
+            GetDIBits(dc, info.hbmColor, 0, static_cast<UINT>(side), pixels.data(), &b, DIB_RGB_COLORS);
+            ReleaseDC(nullptr, dc);
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+        }
+        if (icon) DestroyIcon(icon);
+        if (module) FreeLibrary(module);
+        return pixels;
+    };
+    const GameBuild::Result r = GameBuild::Build(options);
+    CHECK(r.ok && r.warnings.empty());
+    for (const int side : { 16, 32, 48, 256 })
+    {
+        const std::vector<uint32_t> px = pixelsOf(side);
+        const auto at = [&](int x, int y) { return px[static_cast<size_t>(y) * side + x]; };
+        CHECK(!px.empty() && at(side / 4, side / 2) == 0xffff0000u && (at(side * 3 / 4, side / 2) >> 24) == 0 && (at(side / 4, 1) >> 24) == 0);       // red; see-through; beside the picture
+    }
+    CHECK(GameBuild::Build(options).written == 0);                           // the changed program is known again
+    // the program still is one: Windows starts it
+    STARTUPINFOW start{ sizeof(start) };
+    PROCESS_INFORMATION process{};
+    std::wstring line = L"\"" + (p.output / "Game.exe").wstring() + L"\" --nothing";
+    DWORD code = 99;
+    if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process))
+    {
+        WaitForSingleObject(process.hProcess, 20000);
+        GetExitCodeProcess(process.hProcess, &code);
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+    }
+    CHECK(code == 0);
+    // an .ico out of the engine: the sizes in it, as they are
+    const std::vector<ProgramIcon::Size> ico = ProgramIcon::Read(fs::path(DX_ENGINE_ROOT) / "assets/icon/icon.ico", why);
+    CHECK(why.empty() && !ico.empty());
+    // no picture: the engine's icon, and it is said
+    WriteFile(p.root / "assets/textures/icon.tga", "nothing");
+    const GameBuild::Result bad = GameBuild::Build(options);
+    CHECK(bad.ok && bad.warnings.size() == 1 && Among(bad.warnings, "icon"));
+}
+
+static void TestNames()
+{
+    CHECK(GameBuild::FileName("Ash & Embers") == "Ash & Embers" && GameBuild::FileName("a/b:c?") == "a_b_c_" && GameBuild::FileName(" dots... ") == "dots");
+    CHECK(GameBuild::FileName("") == "" && GameBuild::FileName("con") == "_con" && GameBuild::FileName("COM1.x") == "_COM1.x" && GameBuild::FileName("...") == "" && GameBuild::FileName("console") == "console");
+}
+
 static void TestRefusals()
 {
-    Project p;
+    TestProject p;
     WriteFile(p.root / "scenes/a.dxscene", R"({ "format": "dxengine.scene", "version": 1, "entities": [] })");
     WriteFile(p.root / "scenes/broken.dxscene", "{ not json");
     GameBuild::Options options;
@@ -535,11 +792,25 @@ static int BuildByHand(char** argv)
     options.projectRoot = argv[2];
     options.output = argv[3];
     options.executable = argv[4];
+    options.engineRoot = DX_ENGINE_ROOT;
     options.title = fs::path(argv[1]).stem().string();
+    if (const DXEngine::Project::Opened project = DXEngine::Project::Open(options.projectRoot); project.ok)       // as the window does (BuildGameWindow)
+    {
+        const ProjectInfo::Game& game = project.info.game;
+        options.title = options.programName = game.title.empty() ? project.info.name : game.title;
+        if (!game.icon.empty()) options.icon = options.projectRoot / game.icon;
+        options.loadingPicture = game.loadingPicture;
+        options.width = game.width;
+        options.height = game.height;
+        options.fullScreen = game.fullScreen;
+    }
+    const auto began = std::chrono::steady_clock::now();
     const GameBuild::Result r = GameBuild::Build(options);
     for (const std::string& w : r.warnings) std::printf("warning: %s\n", w.c_str());
     std::printf(r.ok ? "built: %zu files, start scene %s\n" : "failed: %s\n", r.ok ? r.copied.size() : 0, r.ok ? r.startScene.generic_string().c_str() : r.error.c_str());
     if (!r.ok) return 1;
+    std::printf("%.1f s, %zu scenes, %.0f MB; written: %zu files, %.0f MB; removed: %zu\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                r.scenes, r.bytes / 1048576.0, r.written, r.bytesWritten / 1048576.0, r.removed.size());
 
     // loaded back from the build (as Game.exe does, without a device): the ground under every character
     ModelLibrary models;
@@ -581,6 +852,7 @@ static int BuildByHand(char** argv)
 int main(int argc, char** argv)
 {
     if (argc == 5) return BuildByHand(argv);
+    if (argc == 2) return 0;                                 // (TestIcon starts a copy of this program)
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "build into a folder, load the scene from there",   TestBuildAndLoad },
@@ -591,6 +863,12 @@ int main(int argc, char** argv)
         { "material graphs: the file, and its pictures",       TestMaterialGraphs },
         { "refusals: the project itself, no runtime, bad scene", TestRefusals },
         { "where files go",                                    TestDestinations },
+        { "every scene behind a door",                         TestScenesBehindDoors },
+        { "building again: only what changed",                 TestBuildingAgain },
+        { "compiled shaders",                                  TestCompiledShaders },
+        { "stopping it",                                       TestStopping },
+        { "the program's icon",                                TestIcon },
+        { "a name for the program",                            TestNames },
     };
     for (const Test& t : tests)
     {

@@ -33,7 +33,7 @@ namespace DXEngine
         // Somebody is in it. False when there is no such Trigger.
         bool Occupied(Scene& scene, Uuid trigger);
 
-        // Entities were duplicated: every original with its copy. A copied Mover (or Keyframes, or animation value) that waited for a Trigger which was copied
+        // Entities were duplicated: every original with its copy. A copied Mover (or Keyframes, Scene door, or animation value) that waited for a Trigger which was copied
         // along waits for the copy.
         void Copied(Scene& scene, const std::vector<std::pair<Entity, Entity>>& pairs);
     }

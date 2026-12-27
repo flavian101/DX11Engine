@@ -16,8 +16,14 @@ namespace DXEngine {
 	class Application
 	{
 	public:
-		Application();
-
+		// What its window is like from its first moment.
+		struct WindowSettings
+		{
+			std::wstring title = L"DXEngine";
+			int width = 1270, height = 720;       // of the picture; never larger than the screen has room for
+			bool fullScreen = false;              // Window::SetFullScreen
+		};
+		explicit Application(const WindowSettings& window = WindowSettings());
 
 		virtual ~Application();
 

@@ -505,6 +505,41 @@ static void TestPlayLooksThroughTheSceneCamera()
     CHECK(play2.Stop(ctx2, nullptr, BridgeOf(plain)).ok);
 }
 
+// Through a Scene door while playing: another scene, other entities, the same ids or none. Stop: the edited scene, its selection, the editor's camera.
+static void TestStopAfterAnotherScene()
+{
+    World w;
+    EditorContext ctx;
+    ctx.scene = &w.scene;
+    ctx.selection.Set(w.arm);
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    PlayMode play;
+    const std::string before = w.Text();
+    CHECK(play.Start(ctx, &game, BridgeOf(w)).ok);
+    CHECK(!play.EditedScene().empty());
+
+    Scene other;
+    other.CreateEntity("Crypt");
+    const std::string crypt = SceneSerializer::Save(other, w.bridge).text;
+    for (int there = 0; there < 2; ++there)                              // there, and from there to the next
+    {
+        game.Stop(w.scene);
+        CHECK(SceneSerializer::Load(crypt, w.scene, w.bridge).ok);
+        TransformSystem::Update(w.scene);
+        CHECK(game.Start(w.scene));
+        play.SceneChanged(ctx);
+        CHECK(play.IsPlaying() && !ctx.selection.Get().IsValid() && ctx.selection.All().empty());
+        (void)play.ViewCamera(ctx, 1.0f, 0.1f);
+        CHECK(game.Update(w.scene, 0.1f));
+    }
+    CHECK(!w.scene.FindByName("Rig").IsValid());
+    const auto r = play.Stop(ctx, &game, BridgeOf(w));
+    CHECK(r.ok && !play.IsPlaying() && SameText(before, w.Text()));
+    CHECK(ctx.selection.Get().IsValid() && ctx.selection.Get().Get<NameComponent>().name == "Arm");
+    CHECK(play.EditedScene().empty());
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -522,6 +557,7 @@ int main()
         { "play: a game that cannot start",                     TestGameThatCannotStartLeavesTheSceneAlone },
         { "play: a stop that cannot restore still ends play",   TestStopThatCannotRestoreStillEndsThePlay },
         { "play: through the scene camera, built-in gameplay",  TestPlayLooksThroughTheSceneCamera },
+        { "play: another scene, then stop",                     TestStopAfterAnotherScene },
     };
     for (const Test& t : tests)
     {

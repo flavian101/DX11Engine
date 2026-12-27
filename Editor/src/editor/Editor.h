@@ -3,9 +3,12 @@
 #include "EditorPrefs.h"
 #include "EditorViews.h"
 #include "PlayMode.h"
+#include "game/SceneChanger.h"
+#include "BuildGameWindow.h"
 #include "UndoHistory.h"
 #include "AssetsPanel.h"
 #include "assets/model/ModelLoader.h"
+#include <optional>
 #include <filesystem>
 #include "AnimationStatesPanel.h"
 #include "TimelinePanel.h"
@@ -88,14 +91,17 @@ namespace DXEngine
         // OnUpdate (F1), not in the middle of a UI frame.
         void Stop();
         bool IsPlaying() const { return !m_Enabled; }
+        // On the way through a Scene door: the game gets no keys until the other scene is seen.
+        bool IsChangingScene() const { return m_Doors.IsUnderWay(); }
+        // What animations and particles move on by this frame (nothing while another scene is loaded but not seen yet). After Update.
+        float GameTime(float deltaSeconds) const { return m_Doors.GameTime(deltaSeconds); }
         // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
         // camera; otherwise the editor's. Call it after the game and the transforms have been updated.
         std::shared_ptr<Camera> ViewCamera(float deltaSeconds = 0.0f);
         // Playing, and looking through a camera of the scene (not the editor's): the game owns the mouse and keys.
         bool PlaysThroughSceneCamera() { return IsPlaying() && m_Play.ViewEntity(m_Ctx).IsValid(); }
 
-        // File > Build Game: saves the scene when needed, asks for a folder and builds a game there that starts with this scene
-        // (GameBuild). The outcome goes to the status bar and the Content Browser's log.
+        // File > Build Game: opens the window with the game's settings and the build (BuildGameWindow).
         void BuildGame();
         // Closing the editor (Escape, the window's X, File > Exit): stops Play, asks about unsaved changes, then closes the window.
         // MayClose: the close that follows may go ahead.
@@ -174,6 +180,9 @@ namespace DXEngine
         void DrawMainMenu();
         void DrawDockspace();
         void DrawShortcutsWindow();
+        void ConnectBuildGame();
+        void StepSceneDoors(float deltaSeconds);          // while playing: somebody went through a Scene door
+        void ShowCover();                                 // its fade, over the game's picture
         void DrawPlayHint();
         void ToggleStressTest();
 
@@ -199,6 +208,9 @@ namespace DXEngine
         bool           m_UndoRequested = false;
         bool           m_RedoRequested = false;
         PlayMode       m_Play;
+        SceneChanger   m_Doors;                     // the Scene doors, while playing
+        std::optional<std::shared_ptr<RHI::ITexture>> m_LoadingPicture;      // on the way through one: looked up (null: the project has none)
+        BuildGameWindow m_BuildGame;
         GameRuntime*   m_Game = nullptr;            // the host's, may be null
         EditorPrefs    m_Prefs;
         EditorViews    m_Views;

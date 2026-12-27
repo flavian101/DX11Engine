@@ -1,4 +1,8 @@
 #pragma once
+#include <windows.h>
+#include <functional>
+#include <memory>
+#include <string>
 #include "events/Event.h"
 #include <optional>
 
@@ -15,7 +19,7 @@ namespace DXEngine {
 
 		Window(HINSTANCE hInstance, int nCmdShow,
 			LPCWSTR windowTitle, LPCWSTR windowClass,
-			int width, int height);
+			int width, int height, bool fullScreen = false);
 		Window(const Window&) = delete;
 		Window& operator=(const Window&) = delete;
 		~Window();
@@ -26,6 +30,11 @@ namespace DXEngine {
 		void QuitWindow();          // closes now, asking no one
 		// Asks to close, as the title bar's X does: a WindowCloseEvent that an app may refuse (marked Handled), to ask about unsaved work first.
 		void RequestClose();
+		// Over the whole screen it is on, without a frame, and back to where it was (Alt + Enter does the same). The screen's own resolution
+		// stays: what costs less is drawing the scene smaller (AntiAliasingSettings::renderScale).
+		void SetFullScreen(bool on);
+		bool IsFullScreen() const { return m_FullScreen; }
+		void SetTitle(const std::wstring& title) { SetWindowTextW(hwnd, title.c_str()); }
 		void CaptureCursor();
 		void ReleaseCursor();
 		bool IsCursorCaptured() const { return m_IsCursorCaptured; }
@@ -48,6 +57,8 @@ namespace DXEngine {
 		int m_Width;
 		int m_Height;
 		EventCallbackFn m_EventCallback;
+		bool m_FullScreen = false;
+		WINDOWPLACEMENT m_Windowed{};        // where it was before it filled the screen
 		POINT m_SavedCursor{ 0, 0 };         // where the cursor was when it was captured (screen coordinates)
 		NativeMessageHook m_NativeMessageHook;
 		bool m_IsCursorCaptured;

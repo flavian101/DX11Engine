@@ -468,7 +468,7 @@ static void TestRotatorAndMover()
 
     GameRuntime game;
     GameSystems::RegisterBuiltIn(game);
-    CHECK(game.SystemCount() == 11);
+    CHECK(game.SystemCount() == 12);
     CHECK(game.Start(scene));
     for (int i = 0; i < 10; ++i) CHECK(game.Update(scene, 0.1f));       // one second
 
@@ -515,12 +515,17 @@ static void TestGameProject()
     p.startScene = "scenes/island.dxscene";
     p.antiAliasing = { AntiAliasing::Fxaa, 0.65f, 0.67f };
     p.waterMirrorSteps = 8;
+    p.width = 1600; p.height = 900; p.fullScreen = true; p.loadingPicture = "assets/a.png";
     GameProject back;
     const GameProject::ParseResult r = GameProject::FromJson(p.ToJson(), back);
     CHECK(r.ok && r.warnings.empty() && back.title == p.title && back.startScene == p.startScene);
     CHECK(back.StartScenePath("C:/games/island").generic_string() == "C:/games/island/scenes/island.dxscene");
 
     CHECK(back.antiAliasing == p.antiAliasing && back.waterMirrorSteps == 8);
+    CHECK(back.width == 1600 && back.height == 900 && back.fullScreen && back.loadingPicture == "assets/a.png");
+    GameProject small;                                      // a window as it was before it could be chosen; one that makes no sense
+    CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", small).ok && small.width == 1280 && small.height == 720 && !small.fullScreen && small.loadingPicture.empty());
+    CHECK(GameProject::FromJson("{ \"startScene\": \"a\", \"width\": 3, \"height\": 1e9 }", small).ok && small.width == GameProject::kLeastWidth && small.height == GameProject::kMostSize);
     GameProject older;                                       // a game built before there was a choice; a name nobody knows; too sharp
     CHECK(GameProject::FromJson("{ \"startScene\": \"a\" }", older).warnings.empty() && older.antiAliasing == AntiAliasingSettings() && older.waterMirrorSteps == 0);
     const GameProject::ParseResult odd = GameProject::FromJson("{ \"startScene\": \"a\", \"antiAliasing\": \"msaa\", \"sharpness\": 9, \"renderScale\": 0.1, \"waterMirrorSteps\": 500 }", older);

@@ -66,6 +66,7 @@ namespace DXEngine::AssetPicker
             case Kind::Rock:        return Icon::Mesh;
             case Kind::Material:    return Icon::Material;
             case Kind::MaterialGraph: return Icon::States;
+            case Kind::Scene:       return Icon::SceneFile;
             default:                return Icon::Image;
             }
         }
@@ -82,6 +83,7 @@ namespace DXEngine::AssetPicker
             case Kind::Scatter:     return "scatter presets";
             case Kind::Material:    return "materials";
             case Kind::MaterialGraph: return "material graphs";
+            case Kind::Scene:       return "scenes";
             default:                return "textures";
             }
         }
@@ -98,6 +100,7 @@ namespace DXEngine::AssetPicker
             case Kind::Scatter:     return [] { return PlatformDialogs::OpenScatterFile(); };
             case Kind::Material:    return [] { return PlatformDialogs::OpenMaterialFile(); };
             case Kind::MaterialGraph: return [] { return PlatformDialogs::OpenMaterialGraphFile(); };
+            case Kind::Scene:       return [] { return PlatformDialogs::OpenSceneFile(); };
             default:                return [] { return PlatformDialogs::OpenImageFile(); };
             }
         }
@@ -296,6 +299,7 @@ namespace DXEngine::AssetPicker
         case Kind::Scatter:     return ext == ".dxscatter";
         case Kind::Material:    return k == Assets::AssetKind::Material;
         case Kind::MaterialGraph: return k == Assets::AssetKind::MaterialGraph;
+        case Kind::Scene:       return k == Assets::AssetKind::Scene;
         }
         return false;
     }

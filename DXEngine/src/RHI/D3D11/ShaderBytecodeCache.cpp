@@ -27,6 +27,19 @@ namespace DXEngine::RHI
                 for (size_t i = 0; i < size; ++i) { hash ^= bytes[i]; hash *= 1099511628211ull; }
             }
 
+            // The preprocessor's text without its "#line" lines: they say in which file (with its whole path) a line stood, which changes nothing in
+            // what is compiled, and the same shader in another folder (a built game's) must have the same name.
+            void MixText(uint64_t& hash, const char* text, size_t size)
+            {
+                for (size_t at = 0; at < size;)
+                {
+                    const void* newline = std::memchr(text + at, '\n', size - at);
+                    const size_t end = newline ? static_cast<size_t>(static_cast<const char*>(newline) - text) + 1 : size;
+                    if (end - at < 5 || std::memcmp(text + at, "#line", 5) != 0) Mix(hash, text + at, end - at);
+                    at = end;
+                }
+            }
+
             // a compiled shader says how long it is: "DXBC", 16 bytes of checksum, 1, the whole size
             bool LooksWhole(const std::vector<uint8_t>& b)
             {
@@ -56,7 +69,7 @@ namespace DXEngine::RHI
             const std::string settings = entryPoint + "|" + profile + "|" + std::to_string(flags) + "|" + std::to_string(D3D_COMPILER_VERSION);
             // two hashes of different starts: 128 bits, so that two shaders sharing a file is out of the question
             uint64_t a = 1469598103934665603ull, b = 0x9e3779b97f4a7c15ull;
-            for (uint64_t* h : { &a, &b }) { Mix(*h, settings.data(), settings.size() + 1); Mix(*h, preprocessed, size); }
+            for (uint64_t* h : { &a, &b }) { Mix(*h, settings.data(), settings.size() + 1); MixText(*h, static_cast<const char*>(preprocessed), size); }
             char name[48];
             std::snprintf(name, sizeof(name), "%016llx%016llx.dxbc", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
             return (fs::path(directory) / name).generic_string();
@@ -71,6 +84,9 @@ namespace DXEngine::RHI
             if (!LooksWhole(bytes)) return false;
             bytecode = std::move(bytes);
             ++g_Read;
+            in.close();
+            std::error_code ec;
+            fs::last_write_time(fs::path(file), fs::file_time_type::clock::now(), ec);      // (a folder nobody may write in: never mind)
             return true;
         }
 

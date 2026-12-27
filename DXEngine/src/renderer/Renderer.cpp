@@ -12,6 +12,7 @@
 #include "MaterialSystem.h"
 #include "ShaderCache.h"
 #include "Passes/ClearPass.h"
+#include "Passes/CoverPass.h"
 #include "Core/GpuProfiler.h"
 #include "Passes/DepthPrepass.h"
 #include "Passes/ForwardPass.h"
@@ -194,6 +195,8 @@ namespace DXEngine
         g.graph.AddPass<LinesPass>("lines");             // after the tone mapping: an editor's lines over the finished picture (collision shapes)
         g.graph.AddPass<SelectionOutlinePass>("selection outline");   // after the tone mapping: an editor's outline over the finished picture
 
+        g.graph.AddPass<CoverPass>("cover");             // over everything: a fade, a loading picture
+
         if (!g.graph.Compile() || !g.graph.Initialize(g.frame))
         {
             Say("ERROR: Renderer::Init - render graph setup failed\n");
@@ -338,6 +341,7 @@ namespace DXEngine
         f.highlights = &view.GetHighlights();
         f.outline = view.GetOutline();
         f.lines = &view.GetLines();
+        f.cover = &view.GetCover();
         g.hiddenScratch.clear();
         g.hiddenScratch.insert(view.GetHidden().begin(), view.GetHidden().end());
         f.hidden = g.hiddenScratch.empty() ? nullptr : &g.hiddenScratch;

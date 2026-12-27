@@ -18,6 +18,9 @@ namespace DXEngine
     //       "antiAliasing": "temporal",               "off", "fxaa" or "temporal" (as without it)
     //       "sharpness": 0.3,                         0 .. 1, with "temporal"
     //       "renderScale": 1,                         0.5 .. 1, with "temporal": the share of the window's width and height the scene is drawn at
+    //       "width": 1280, "height": 720,             of the window's picture
+    //       "fullScreen": false,                      true: the whole screen from the start (Alt + Enter changes it)
+    //       "loadingPicture": "assets/textures/a.png",  shown while a scene is loaded; without it the screen is black
     //       "waterMirrorSteps": 0                     how carefully water mirrors its banks: 0 = not (as without it), 8 is normal, 32 the most
     //     }
     //
@@ -27,9 +30,14 @@ namespace DXEngine
     {
         static constexpr const char* kFileName = "game.json";
         static constexpr int kVersion = 1;
+        static constexpr int kDefaultWidth = 1280, kDefaultHeight = 720;
+        static constexpr int kLeastWidth = 960, kLeastHeight = 600, kMostSize = 16384;       // (a window cannot be made smaller, see Window)
 
         std::string title = "DXEngine Game";
         std::string startScene;
+        int width = kDefaultWidth, height = kDefaultHeight;
+        bool fullScreen = false;
+        std::string loadingPicture;
         AntiAliasingSettings antiAliasing;
         int waterMirrorSteps = 0;
 

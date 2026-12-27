@@ -392,6 +392,10 @@ namespace DXEngine::RHI
 		}
 		if (FAILED(hr)) return false;
 
+		// Alt + Enter is the window's (Window::SetFullScreen): DXGI's own answer changes the screen's mode
+		if (ComPtr<IDXGIFactory> factory; SUCCEEDED(m_SwapChain->GetParent(IID_PPV_ARGS(&factory))))
+			factory->MakeWindowAssociation(static_cast<HWND>(windowHandle), DXGI_MWA_NO_ALT_ENTER);
+
 		// which GPU it is (the Statistics panel shows it)
 		if (!adapter)
 		{

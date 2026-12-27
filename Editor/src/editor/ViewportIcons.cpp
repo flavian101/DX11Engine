@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ViewportIcons.h"
 #include "physics/TriggerComponent.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/EditorFlags.h"
 #include "EditorSelection.h"
@@ -64,10 +65,10 @@ namespace DXEngine::ViewportIcons
                 icon.icon = Icon::Probe;
                 colour = pal.kindProbe;
             }
-            else if (e.Has<TriggerComponent>() && !e.Has<MeshRendererComponent>())
+            else if ((e.Has<TriggerComponent>() || e.Has<SceneDoorComponent>()) && !e.Has<MeshRendererComponent>())
             {
                 if (!settings.triggers) continue;
-                icon.icon = Icon::Trigger;
+                icon.icon = e.Has<SceneDoorComponent>() ? Icon::Door : Icon::Trigger;
                 colour = pal.kindTrigger;
             }
             else continue;

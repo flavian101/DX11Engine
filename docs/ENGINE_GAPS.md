@@ -80,7 +80,7 @@ Three facts decide what can be made without code today:
 | Gap | Importance | Size |
 |---|---|---|
 | Audio (music, ambience, footsteps, voices) | 5 | large |
-| Text and pictures on the screen (subtitles, hints, letters, title, fade to black) | 5 | medium |
+| Text and pictures on the screen (subtitles, hints, letters, title) | 5 | medium |
 | Game logic without code: when X (and Y, and Z) then do A, wait, do B | 5 | medium |
 | Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile | 4 | small |
 | Values keyframes do not reach (a graph's numbers, the environment, waves, switches) | 4 | small |
@@ -95,7 +95,7 @@ Three facts decide what can be made without code today:
 | Carry, mount, hang something on a bone | 3 | medium |
 | Save games and checkpoints | 3 | medium |
 | Respawn, kill areas, teleport | 3 | small |
-| Going to another scene (and loading in parts) | 3 | medium |
+| Scenes that remember what happened in them, and loading a world in parts (Scene doors are done) | 3 | medium |
 | Pause, main menu, settings | 3 | medium |
 | Gamepad and own keys | 3 | small |
 | Scripts / a game's own code in the editor | 3 | large |
@@ -120,6 +120,17 @@ Three facts decide what can be made without code today:
 | Pictures thrown by lights (cookies) | 1 | small |
 | Other languages | 1 | small |
 | Things that break | 1 | medium |
+
+A game with fighting needs these on top. For a world that is only explored they do not matter, so they are kept apart:
+
+| Gap | Size |
+|---|---|
+| Health and damage | small |
+| Attacks: a weapon that hits during a part of its clip | medium |
+| Stamina, and a dodge that cannot be hit | small |
+| Lock-on: the camera and the character stay turned to an enemy | medium |
+| Enemies that see, follow, attack and give up | large |
+| Resting place: health back, enemies back, the place to return to | small |
 
 Under "Read" are the pages that were opened while writing this (December 2026).
 
@@ -257,17 +268,19 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Proposal:** TeleportComponent beside a Trigger {to: an entity, whom, turn as it stands, fade}. With 'to: the last checkpoint' it is respawn. Resets the character's runtime (speed, stepLag) and calls Camera Cut.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/trigger-volume-actors-in-unreal-engine, https://docs.unity3d.com/ScriptReference/MonoBehaviour.OnTriggerEnter.html, https://docs.godotengine.org/en/stable/classes/class_area3d.html
 
-### Going to another scene (and loading in parts) (importance 3, medium)
+### Scenes that remember, and loading a world in parts (importance 3, medium)
 
-- **What is there:** Game.exe loads one scene in OnAttach and never another (Game/src/GameApp.cpp:150). ROADMAP.md:558 names 'switching scenes, on Triggers' as next. Nothing loads part of a world.
-- **Today:** One scene holds everything: interiors as closed places far away or under ground, entered through a cave (terrain holes).
+- **What is there:** A Scene door leads to another scene, with a fade and a loading picture ([ROADMAP.md](ROADMAP.md), "Scene doors"). Nothing goes along but who plays: each scene starts anew
+  every time it is entered, so a door that was opened is shut again and the character is the other scene's own. A scene is loaded whole while the screen is covered; both scenes' models are in memory for that moment.
+- **Today:** Let a scene's changes not matter to the others, or keep one-way ways one-way.
 - **Others:** Unity: SceneManager.LoadSceneAsync (single or additive). Godot: change scenes. Unreal: Level Streaming with volumes.
-- **Proposal:** SceneDoorComponent beside a Trigger {scene, arrive at: name of an entity, fade}. The host (Game.exe and Play) gets a request from the runtime at the end of the frame; models are already read in the background (ModelImporter::LoadInBackground). Facts go along. Build Game must follow the named scenes. Loading parts of a world: separate and large, not needed for a small game.
+- **Proposal:** The small runtime record that save games need (see Save games and checkpoints), kept per scene while the game runs, and the facts, which belong to the game and not to a scene. Loading parts of a
+  world while it is played: separate and large, not needed for a small game.
 - **Read:** https://docs.unity3d.com/ScriptReference/SceneManagement.SceneManager.LoadSceneAsync.html, https://docs.godotengine.org/en/stable/tutorials/scripting/change_scenes_manually.html, https://dev.epicgames.com/documentation/en-us/unreal-engine/level-streaming-overview-in-unreal-engine
 
 ### Pause, main menu, settings (importance 3, medium)
 
-- **What is there:** GameRuntime has Start/Stop/Update but no pause or time scale (sc/scene/GameRuntime.h). Escape lets the mouse go, again: quits (Game/src/GameApp.cpp:93-97). game.json knows title, start scene, anti-aliasing, sharpness (sc/game/GameProject.h).
+- **What is there:** GameRuntime has Start/Stop/Update but no pause or time scale (sc/scene/GameRuntime.h). Escape lets the mouse go, again: quits (Game/src/GameApp.cpp:93-97). game.json knows the title, the start scene, the window and how the picture is drawn (sc/game/GameProject.h); Alt + Enter is the only setting a player can change.
 - **Today:** None. Title picture and ending words as 3D objects in the scene.
 - **Others:** Unity: Time.timeScale. Godot: SceneTree.paused with a process mode per node. Unreal: UMG menus.
 - **Proposal:** GameRuntime::SetTimeScale (0 = pause; the host also stops animation, particles and water clocks). A built-in small menu in Game.exe (Continue, sound, mouse speed, quality, Quit) once screen text exists; scene-made menus later with ScreenButton.
@@ -453,3 +466,48 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Others:** Unreal: Chaos Destruction. Unity/Godot: swap for pre-broken pieces (general knowledge).
 - **Proposal:** BreaksComponent {prefab of pieces, by a push harder than, or on Trigger}: hides itself, places the prefab with its speed. Needs switching off/placing prefabs.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/destruction-overview
+
+## Fighting
+
+Written down for a game in the manner of Dark Souls, before any of it is built. All of them are meant as components of the engine that any game can use, not as code of one
+game. Under "Others" is general knowledge; no pages were read for these.
+
+### Health and damage (small)
+
+- **What is there:** Nothing. No component has a number that something else can lower.
+- **Today:** No way round it.
+- **Others:** Unreal has damage events on every actor and leaves the health to the game. Unity and Godot leave both to the game.
+- **Proposal:** HealthComponent {most, now, comes back per second, side} and DamageComponent beside a Trigger or a Collider {how much, how often, which sides}. What happens at 0 is not its business: it sets a
+  Signal and a value of Animation states (hurt, dead), like the Character controller's own values do. Falling from high up is damage too. A bar for it needs pictures on the screen.
+
+### Attacks (medium)
+
+- **What is there:** Animation states can play a swing on a Signal, Animation events mark moments of a clip, root motion carries the step forward. No key starts an attack: the keys are fixed (sc/game/GameInput.cpp), and
+  there is nothing on a bone to carry a weapon or to hit with.
+- **Today:** No way round it.
+- **Others:** Unreal: notify states on a montage that sweep the weapon between two frames. Unity: animation events that switch a collider on and off.
+- **Proposal:** AnimationEventDoes::HitStart / HitEnd, and between them a shape hung on a bone is swept from its last place to its new one each step (PhysicsWorld), so a fast swing misses nothing; each one is hit once a swing.
+  Needs: things on a bone, own keys, health.
+
+### Stamina and dodge (small)
+
+- **What is there:** Running and jumping cost nothing. A roll can be played with root motion once a key can start it.
+- **Proposal:** StaminaComponent {most, comes back per second, waits before it does, costs of running, jumping, dodging, attacking}; the controller asks it first. The part of a clip that cannot be hit is a pair of Animation events.
+
+### Lock-on (medium)
+
+- **What is there:** A Spring arm follows its character and can come round behind it; CameraDirector blends between cameras. Neither looks at another entity, and the character looks where it walks or where the camera looks
+  (CharacterFacing).
+- **Proposal:** LockOnComponent on whoever can be aimed at {point, how far}, a key that takes the nearest to the middle of the picture and changes to the next one, a Spring arm that keeps both in the picture, and
+  CharacterFacing::Target with side steps chosen by Animation states (the walking direction as a value).
+
+### Enemies (large)
+
+- **What is there:** Every Character controller gets the player's keys; there is no path finding.
+- **Proposal:** Three parts that are useful alone: a source of input for each character (see "Characters that are not the player"), a sense {how far and how wide it sees, whether something is in the way}, and a behaviour in
+  states (stand, walk a path, follow, attack, go back) that can be made like Animation states. A navigation mesh only when the places get complicated: on open ground and in simple halls walking straight and sliding along walls is enough to begin with.
+
+### Resting place (small)
+
+- **What is there:** Triggers and Scene doors.
+- **Proposal:** The CheckpointComponent of "Save games and checkpoints" with two more switches: health back, and everything of a chosen side back where the scene has it.

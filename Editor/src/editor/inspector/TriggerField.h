@@ -11,7 +11,7 @@ namespace DXEngine
     {
         // The entity, invalid when there is no such Trigger (any more).
         Entity Of(Scene& scene, Uuid trigger);
-        // Marks its edits itself.
-        void Draw(EditorContext& ctx, Uuid& trigger, const char* tooltip);
+        // Marks its edits itself. 'none': what it says without one.
+        void Draw(EditorContext& ctx, Uuid& trigger, const char* tooltip, const char* none = "Nothing");
     }
 }

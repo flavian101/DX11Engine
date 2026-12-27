@@ -8,6 +8,7 @@
 #include "RHI/GraphicsDevice.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/prefab/PrefabComponent.h"
 #include "scene/rock/RockComponent.h"
 #include "scene/scatter/ScatterComponent.h"
@@ -78,6 +79,7 @@ namespace DXEngine::LoadedNames
             for (ScatterItem& item : scatter.items)
                 for (ScatterVariant& variant : item.variants) { change(variant.model); for (const auto& material : variant.materials) textures.Of(material); }
         for (auto [id, rock] : registry.view<RockComponent>().each()) change(rock.asset);
+        for (auto [id, door] : registry.view<SceneDoorComponent>().each()) change(door.scene);
         const std::function<std::string(const AssetReferences::Reference&)> now = [&](const AssetReferences::Reference& r) { return renamed(r); };
         for (auto [id, copy] : registry.view<PrefabComponent>().each())
         {

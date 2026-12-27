@@ -27,6 +27,8 @@ namespace DXEngine
     {
         Json::Value o = Json::Value::MakeObject();
         o.Set("format", kFormat).Set("version", kVersion).Set("title", title).Set("startScene", startScene);
+        o.Set("width", width).Set("height", height).Set("fullScreen", fullScreen);
+        if (!loadingPicture.empty()) o.Set("loadingPicture", loadingPicture);
         o.Set("antiAliasing", AntiAliasingId(antiAliasing.method)).Set("sharpness", std::round(antiAliasing.sharpness * 1000.0) / 1000.0);
         o.Set("renderScale", std::round(antiAliasing.renderScale * 1000.0) / 1000.0);
         o.Set("waterMirrorSteps", waterMirrorSteps);
@@ -48,6 +50,10 @@ namespace DXEngine
         else if (j.Has("title")) result.warnings.push_back("the title is not a text, used '" + project.title + "'");
         project.startScene = j["startScene"].AsString();
         if (project.startScene.empty()) result.warnings.push_back("there is no start scene");
+        project.width = std::clamp(j["width"].AsInt(kDefaultWidth), kLeastWidth, kMostSize);
+        project.height = std::clamp(j["height"].AsInt(kDefaultHeight), kLeastHeight, kMostSize);
+        project.fullScreen = j["fullScreen"].AsBool(false);
+        project.loadingPicture = j["loadingPicture"].AsString();
         if (j.Has("antiAliasing"))
         {
             const std::string id = j["antiAliasing"].AsString();

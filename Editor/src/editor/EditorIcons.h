@@ -21,6 +21,7 @@ namespace DXEngine
         Ruler,                                                // the measuring tool
         Lock, Unlock, Filter,                                 // the hierarchy: locked / not, filter by type
         Trigger,                                              // an area that notices who walks in
+        Door,                                                 // a way to another scene
         Prefab,                                               // a copy of something kept in a file
         Probe,                                                // a place's own reflections
         Material,                                             // how a surface looks
