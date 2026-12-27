@@ -633,7 +633,7 @@ namespace DXEngine
 
                 if (PropertyGrid::Section("Collision") && PropertyGrid::Begin("collision")) { Collision(ctx, s, item); PropertyGrid::End(); }
                 if (item.solid == ScatterItem::Solid::Exact)
-                    PropertyGrid::Note("Every triangle counts, leaves too. Its trunk or its hull is quicker.");
+                    PropertyGrid::Note("As it is drawn, within a centimetre, leaves too. Its trunk or its hull is quicker.");
                 if (PropertyGrid::Section("Rules")) Rules(ctx, self, s, item);
                 Painted(ctx, self, s, item);
                 ByHand(ctx, s, item);

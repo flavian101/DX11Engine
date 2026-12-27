@@ -1573,7 +1573,7 @@ static void TestCameraAndGameplayRoundTrip()
     lift.Add<MoverComponent>(m);
     ColliderComponent solid;
     solid.shape = ColliderShape::Capsule; solid.offset = { 0.0f, 1.5f, 0.25f }; solid.size = { 1.0f, 2.0f, 3.0f };
-    solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f; solid.axis = 2;
+    solid.radius = 0.75f; solid.height = 3.5f; solid.friction = 0.2f; solid.bounce = 0.4f; solid.axis = 2; solid.mostPieces = 40; solid.tolerance = 0.025f;
     lift.Add<ColliderComponent>(solid);
     Entity area = scene.CreateEntity("Area");
     TriggerComponent near_;
@@ -1687,6 +1687,7 @@ static void TestCameraAndGameplayLoadRepairs()
     CHECK(area.shape == ColliderShape::Box && area.size.x == 2.0f && area.radius == 0.0f);
     const ColliderComponent& s = scene.FindByName("Door").Get<ColliderComponent>();
     CHECK(s.shape == ColliderShape::Automatic && s.size.x == 1.0f && s.bounce == 1.0f);
+    CHECK(s.tolerance == 0.0f && s.mostPieces == 16);             // (from before these were settings: exactly as it was)
 }
 
 int main()

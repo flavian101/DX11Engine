@@ -63,7 +63,8 @@ namespace DXEngine
 
         const NumberField<ColliderComponent> kColliderFields[] = {
             { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
-            { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f } };
+            { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f },
+            { "tolerance", &ColliderComponent::tolerance, 0.0f, 1.0f } };
 
         const EnumName<RippleDetail> kRippleDetails[] = { { RippleDetail::Fine, "fine" }, { RippleDetail::Normal, "normal" }, { RippleDetail::Coarse, "coarse" } };
 
@@ -738,6 +739,7 @@ namespace DXEngine
             Value cj = Value::MakeObject();
             cj.Set("shape", NameOf(kColliderShapes, c.shape)).Set("offset", Floats(&c.offset.x, 3)).Set("size", Floats(&c.size.x, 3));
             for (const auto& field : kColliderFields) cj.Set(field.key, c.*field.field);
+            if (c.mostPieces != 16) cj.Set("pieces", static_cast<double>(c.mostPieces));
             if (c.axis != 1) cj.Set("axis", c.axis == 0 ? "x" : "z");
             o.Set("collider", std::move(cj));
         }
@@ -747,6 +749,8 @@ namespace DXEngine
             if (!j["collider"].IsObject()) return;
             const Value& cj = j["collider"];
             ColliderComponent c;
+            c.tolerance = 0.0f;                          // (a scene from before there was one: its triangles stay exact)
+            if (cj.Has("pieces")) c.mostPieces = static_cast<uint8_t>(std::clamp(cj["pieces"].AsNumber(16.0), 1.0, 64.0));
             if (cj.Has("shape") && !ParseEnum(kColliderShapes, cj["shape"].AsString(), c.shape)) ctx.Warn(ctx.who + ": unknown collider shape, kept automatic");
             if (cj.Has("offset") && !ReadFloats(cj["offset"], &c.offset.x, 3)) ctx.Warn(ctx.who + ": collider offset is not 3 numbers, kept the default");
             if (cj.Has("size") && !ReadFloats(cj["size"], &c.size.x, 3)) ctx.Warn(ctx.who + ": collider size is not 3 numbers, kept the default");

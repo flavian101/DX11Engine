@@ -5,6 +5,7 @@
 #include "core/LoadProgress.h"
 #include "resources/mesh/MeshResource.h"
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 namespace DXEngine
@@ -61,10 +62,12 @@ namespace DXEngine
             JobSystem::Get().ParallelFor(missing.size(), [&](size_t k)
             {
                 const ColliderShapes::Plan& plan = plans[missing[k]];
-                const PhysicsShapePtr shape = ColliderShapes::Make(plan, ColliderShapes::Corners(plan));
+                PhysicsShapePtr shape;
+                const std::shared_ptr<const Known> known = MakeShape(plan, ColliderShapes::Corners(plan), shape);
                 {
                     const std::lock_guard<std::mutex> lock(m_Mutex);
                     entries[missing[k]]->shape = shape;
+                    entries[missing[k]]->known = known;
                     entries[missing[k]]->shapeMade = true;
                 }
                 const size_t now = ++done;
@@ -94,13 +97,38 @@ namespace DXEngine
         auto corners = std::make_shared<const std::vector<XMFLOAT3>>(shapeMade ? std::vector<XMFLOAT3>() : ColliderShapes::Corners(plan));
         JobSystem::Get().Submit([this, entry, plan, corners, shape, shapeMade, busy = BusyWork::Start("Preparing collision shapes")]
         {
-            const PhysicsShapePtr made = shapeMade ? shape : ColliderShapes::Make(plan, *corners);
+            PhysicsShapePtr made = shape;
+            const std::shared_ptr<const Known> known = shapeMade ? nullptr : MakeShape(plan, *corners, made);
             auto lines = std::make_shared<const std::vector<XMFLOAT3>>(made ? PhysicsShapes::Lines(*made) : std::vector<XMFLOAT3>());
             const std::lock_guard<std::mutex> lock(m_Mutex);
             entry->shape = made; entry->shapeMade = true;
+            if (known) entry->known = known;
             entry->lines = std::move(lines);
             entry->drawing = false;
         });
+        return nullptr;
+    }
+
+    std::shared_ptr<const ShapeCache::Known> ShapeCache::MakeShape(const ColliderShapes::Plan& plan, const std::vector<XMFLOAT3>& corners, PhysicsShapePtr& shape)
+    {
+        const auto began = std::chrono::steady_clock::now();
+        shape = ColliderShapes::Make(plan, corners);
+        auto known = std::make_shared<Known>();
+        known->makeMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - began).count();
+        known->drawn = corners.size() / 3;
+        known->none = !shape;
+        if (shape) known->cost = PhysicsShapes::CostOf(*shape);
+        return known;
+    }
+
+    std::shared_ptr<const ShapeCache::Known> ShapeCache::CostOf(const ColliderShapes::Plan& plan)
+    {
+        if (plan.pieces.empty()) return nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(m_Mutex);
+            if (const std::shared_ptr<Entry> entry = EntryOf(plan); entry->shapeMade) return entry->known;
+        }
+        LinesOf(plan);                                           // (makes both; whoever looks at the numbers looks at the shape next)
         return nullptr;
     }
 

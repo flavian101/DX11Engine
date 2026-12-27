@@ -1026,6 +1026,7 @@ namespace DXEngine
         }
         { DX_CPU_SCOPE("Scene file"); m_SceneFile->OnImGui(m_Ctx); }                       // the "unsaved changes" question, while one is pending
         m_BuildGame.OnImGui();
+        { DX_CPU_SCOPE("Collision costs"); m_CollisionCosts.OnImGui(m_Ctx, m_ShowCollisionCosts); }
         { DX_CPU_SCOPE("Scene dialogs"); m_SceneBrowser.DrawDialogs(); }                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
         m_Ctx.prefabs.DrawDialog(m_Ctx);
@@ -1291,7 +1292,9 @@ namespace DXEngine
             ImGui::MenuItem(MaterialGraphPanel::kWindowTitle, nullptr, &m_ShowMaterialGraph);
             ImGui::Separator();
             ImGui::MenuItem("Collision", nullptr, &m_Ctx.showCollision);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("What is solid while the game runs, as lines (also during Play). Green: stands still, blue: moves");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("What is solid while the game runs, as lines (also during Play). Green: stands still, red: that too, and heavy, blue: moves");
+            ImGui::MenuItem("Collision costs", nullptr, &m_ShowCollisionCosts);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("What each solid model costs, the heaviest first, and a button to make it quicker");
             if (ImGui::BeginMenu("UI scale"))
             {
                 for (float s : EditorTheme::kScales)

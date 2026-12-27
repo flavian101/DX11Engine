@@ -168,7 +168,7 @@ namespace DXEngine
     std::vector<DrawnLines> CollisionView::Collect(Scene& scene, const EditorSelection& selection, bool all, bool playing, const XMFLOAT3* eye)
     {
         std::vector<DrawnLines> lines;
-        const XMFLOAT4 still{ 0.35f, 0.95f, 0.45f, 0.9f }, moving{ 0.40f, 0.70f, 1.0f, 0.95f };
+        const XMFLOAT4 still{ 0.35f, 0.95f, 0.45f, 0.9f }, moving{ 0.40f, 0.70f, 1.0f, 0.95f }, heavy{ 1.0f, 0.32f, 0.26f, 0.95f };
         std::unordered_set<uint32_t> hidden;
         if (!playing)
             for (const uint32_t id : EditorFlags::HiddenEntities(scene)) hidden.insert(id);
@@ -205,8 +205,12 @@ namespace DXEngine
             const XMFLOAT4& colour = Moves(scene, e, character) ? moving : still;
             if (character) return;
             if (PutSized(lines, *collider, pose, colour)) return;
-            if (const ShapeCache::Lines made = ShapeCache::Get().LinesOf(ColliderShapes::PlanFor(scene, e, *collider, pose)); made && !made->empty())
-                Put(lines, made, StandsAt(pose), colour);
+            const ColliderShapes::Plan plan = ColliderShapes::PlanFor(scene, e, *collider, pose);
+            if (const ShapeCache::Lines made = ShapeCache::Get().LinesOf(plan); made && !made->empty())
+            {
+                const std::shared_ptr<const ShapeCache::Known> known = ShapeCache::Get().CostOf(plan);
+                Put(lines, made, StandsAt(pose), known && known->cost.Heavy() ? heavy : colour);
+            }
         };
 
         size_t room = kMostScattered;

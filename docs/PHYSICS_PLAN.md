@@ -33,8 +33,8 @@ move a character. Only its `.cpp` files include Jolt. Components, scene files an
 
 ### Three components, each on its own
 
-- **Collider**: the entity is solid. A shape: *Automatic*, box, sphere, capsule, hull (one tight wrapping), pieces (up to 16 tight
-  wrappings that follow the model) or the exact triangles, with an offset
+- **Collider**: the entity is solid. A shape: *Automatic*, box, sphere, capsule, hull (one tight wrapping), pieces (tight
+  wrappings that follow the model, 16 at most or as many as one says) or the triangles (within 1 cm, or exactly), with an offset
   and a size; plus friction and bounce.
 - **Rigid body**: the entity falls and is pushed. Mass, damping, gravity on or off, and which axes are locked. Needs a Collider.
 - **Trigger**: an area that is not solid and notices what enters and leaves. Uses the same shapes.
@@ -50,8 +50,8 @@ Character controller, because a character is moved by its own rules and not by f
 **Tools > Colliders** adds them to the selection or the whole scene, or takes them away, in one undo step. **Add when placing** (off at first, the
 editor remembers it) gives every model, rock and basic shape one as it is placed.
 
-*Automatic* means: a rock gets a hull, a box or sphere gets itself, a model that never moves gets its exact triangles (taken from a coarser level
-of detail when it is heavy), and one with a Rigid body gets pieces, because Jolt's triangle shapes are meant for things that stay put.
+*Automatic* means: a rock gets a hull, a box or sphere gets itself, a model that never moves gets its triangles (within 1 cm, see "How closely
+and at what cost"), and one with a Rigid body gets pieces, because Jolt's triangle shapes are meant for things that stay put.
 
 ### Physics exists only while the game runs
 
@@ -151,7 +151,7 @@ Measured in Release: a 1025 x 1025 terrain and 500 rocks take about 30 ms at Pla
 
 | File | What it does |
 |---|---|
-| `physics/ShapeCache` | Keeps the shapes made of meshes, and their lines, between plays. Makes them on workers |
+| `physics/ShapeCache` | Keeps the shapes made of meshes, and their lines, between plays, and what each costs. Makes them on workers |
 | `renderer/Passes/LinesPass` | Lines in the world over a view's picture, for anything that wants them (`RenderView::SetLines`) |
 | `editor/CollisionView` | From what is solid in a scene to those lines |
 | `editor/ColliderHandles` | "Edit shape": dots on a box, sphere or capsule to drag |
@@ -249,10 +249,26 @@ Measured in Release: 1000 Triggers and one character take 0.10 ms a frame.
 - **What falls keeps its shape** (`physics/ConvexPieces`). One tight wrap round a statue with raised arms on a wide base is a cone. So the model is filled
   with about 30 000 small cubes, and the piece with the most air in its wrap is cut in two where that leaves the least, again and again; pieces that are
   as good as one go together again. Each piece is then the wrap of the model's own points, cut off exactly at the planes. A table becomes a top and four
-  legs, a thing without hollows stays one piece, and there are never more than 16. Models that are open from below (scanned ones) count as closed. The cavity of a
-  house with thick walls is found as far as 16 pieces go; for a room somebody walks into, leave the Rigid body off (then it is exact).
+  legs, a thing without hollows stays one piece, and there are never more than 16, or as many as *At most* says (up to 64). Models that are open from below (scanned ones) count as closed. The cavity of a
+  house with thick walls is found as far as 16 pieces go; for a room somebody walks into, leave the Rigid body off (then it is its triangles).
   Measured in Release: 0.1 to 0.5 s for models of 200 000 to 800 000 triangles, once (`ShapeCache`), on a worker for the picture.
-- **Not there yet**: telling a game what hit what. Triggers cover the first uses.
+- **How closely and at what cost.** A character is tested against every triangle near it, and what it touches against each other, so it is not the size of a
+  model that costs but how many triangles there are in one place. Measured in Release with models of The Hollow (`collision_benchmark`; the slowest of a
+  hundred steps of a character that walks against it, one step a frame):
+
+  | Model | Exactly as drawn | Within 1 cm | 16 wraps |
+  |---|---|---|---|
+  | Statue, 803 000 triangles, 9 m high | 36 ms, 12.4 MB, made in 1.2 s | 0.25 ms, 0.2 MB, made in 0.5 s | 0.07 ms, off by 6 cm (middle of all lines) |
+  | Chest, 103 000 triangles, 1 m | 587 ms | 0.8 ms | 0.06 ms, off by 0.5 cm |
+  | Staircase, 67 000 triangles, 13 m | 2.4 ms | 0.7 ms | 0.2 ms, off by 21 cm |
+  | Wreck, 168 000 triangles, 33 m | 0.06 ms | 0.05 ms | 0.07 ms, off by 90 cm |
+
+  Therefore *Within* (`ColliderComponent::tolerance`): the triangles may lie about so far from the drawn ones, 1 cm for a new Collider (of a small thing a hundredth of its size), 0 for exactly those.
+  Scenes from before it stay exact. From about 3 cm on thin things (a plank, a railing) may get holes. What stands still is followed better by triangles than by any number
+  of wraps; wraps are for what falls. A Scatter's items that are solid "exactly as they look" are within 1 cm too.
+- **View > Collision costs** (`CollisionCosts`) lists what each shape costs, the ones that are dense in one place first, and **Simplify** gives the heavy ones (2 500 triangles and more in a cubic metre)
+  the 1 cm. View > Collision draws those red. The whole of The Hollow: 23.4 MB made in 2.3 s with 4 heavy ones, simplified 5.3 MB in 1.2 s with none.
+- **Not there yet**: shapes kept on the disk (they are made anew at each start of a program); telling a game what hit what. Triggers cover the first uses.
 
 Measured in Release: 500 boxes take 0.7 ms a frame while they settle and 0.14 ms at rest. Ten boxes on each other are within 14 mm of their place after a
 minute. Dropping 60 stones on a hill takes about 0.15 s. The play case of `edit_benchmark` (a 1025 x 1025 terrain with 379 000 scattered things, up to

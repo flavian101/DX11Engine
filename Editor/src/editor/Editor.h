@@ -5,6 +5,7 @@
 #include "PlayMode.h"
 #include "game/SceneChanger.h"
 #include "BuildGameWindow.h"
+#include "CollisionCosts.h"
 #include "UndoHistory.h"
 #include "AssetsPanel.h"
 #include "assets/model/ModelLoader.h"
@@ -211,6 +212,8 @@ namespace DXEngine
         SceneChanger   m_Doors;                     // the Scene doors, while playing
         std::optional<std::shared_ptr<RHI::ITexture>> m_LoadingPicture;      // on the way through one: looked up (null: the project has none)
         BuildGameWindow m_BuildGame;
+        CollisionCostWindow m_CollisionCosts;
+        bool m_ShowCollisionCosts = false;
         GameRuntime*   m_Game = nullptr;            // the host's, may be null
         EditorPrefs    m_Prefs;
         EditorViews    m_Views;

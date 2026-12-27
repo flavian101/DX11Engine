@@ -27,6 +27,11 @@ namespace DXEngine
         float height = 2.0f;                             // capsule: from end to end
         uint8_t axis = 1;                                // capsule: along the entity's own x (0), y (1) or z (2)
 
+        // How closely the model is followed. Pieces: at most so many wraps. Triangles: they may lie up to this far (metres) from the drawn ones, which
+        // makes few of many (a character that walks against a dense model costs milliseconds); 0 = exactly the drawn ones.
+        uint8_t mostPieces = 16;
+        float tolerance = 0.01f;
+
         float friction = 0.5f;                           // 0 = ice
         float bounce = 0.0f;                             // 0 = none, 1 = all of it
 
@@ -34,7 +39,7 @@ namespace DXEngine
         {
             return shape == o.shape && offset.x == o.offset.x && offset.y == o.offset.y && offset.z == o.offset.z
                 && size.x == o.size.x && size.y == o.size.y && size.z == o.size.z
-                && radius == o.radius && height == o.height && axis == o.axis && friction == o.friction && bounce == o.bounce;
+                && radius == o.radius && height == o.height && axis == o.axis && mostPieces == o.mostPieces && tolerance == o.tolerance && friction == o.friction && bounce == o.bounce;
         }
     };
 }

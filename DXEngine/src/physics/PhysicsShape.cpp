@@ -2,6 +2,7 @@
 #include "JoltCommon.h"
 #include "core/Log.h"
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Core/UnorderedSet.h>
 #include <Jolt/Geometry/ConvexHullBuilder.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
@@ -9,6 +10,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -21,6 +23,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -254,6 +257,36 @@ namespace DXEngine
             const JPH::Vec3 middle = shape.shape->GetCenterOfMass(), lo = middle + box.mMin, hi = middle + box.mMax;
             low = { lo.GetX(), lo.GetY(), lo.GetZ() };
             high = { hi.GetX(), hi.GetY(), hi.GetZ() };
+        }
+
+        Cost CostOf(const PhysicsShape& shape)
+        {
+            JPH::Shape::VisitedShapes seen;
+            const JPH::Shape::Stats all = shape.shape->GetStatsRecursive(seen);
+            Cost cost{ all.mSizeBytes, all.mNumTriangles, 0 };
+            const std::function<void(const JPH::Shape*)> count = [&](const JPH::Shape* s)
+            {
+                if (s->GetType() == JPH::EShapeType::Compound) for (const JPH::CompoundShape::SubShape& part : static_cast<const JPH::CompoundShape*>(s)->GetSubShapes()) count(part.mShape);
+                else if (s->GetType() == JPH::EShapeType::Decorated) count(static_cast<const JPH::DecoratedShape*>(s)->GetInnerShape());
+                else if (s->GetType() == JPH::EShapeType::Convex) ++cost.pieces;
+            };
+            count(shape.shape);
+            if (cost.pieces > 0) return cost;
+            // its triangles, by the cubic metre their middles are in
+            JPH::Shape::GetTrianglesContext walk;
+            shape.shape->GetTrianglesStart(walk, JPH::AABox::sBiggest(), shape.shape->GetCenterOfMass(), JPH::Quat::sIdentity(), JPH::Vec3::sOne());
+            constexpr int kAtOnce = 256;
+            std::vector<JPH::Float3> batch(kAtOnce * 3);
+            std::unordered_map<uint64_t, size_t> metres;
+            const JPH::Vec3 lowest = shape.shape->GetCenterOfMass() + shape.shape->GetLocalBounds().mMin;
+            for (int found; (found = shape.shape->GetTrianglesNext(walk, kAtOnce, batch.data())) > 0;)
+                for (int t = 0; t < found; ++t)
+                {
+                    const JPH::Vec3 middle = (JPH::Vec3(batch[t * 3]) + JPH::Vec3(batch[t * 3 + 1]) + JPH::Vec3(batch[t * 3 + 2])) / 3.0f - lowest;
+                    const auto part = [](float v) { return static_cast<uint64_t>(std::max(v, 0.0f)) & 0x1FFFFF; };
+                    cost.crowd = std::max(cost.crowd, ++metres[part(middle.GetX()) | part(middle.GetY()) << 21 | part(middle.GetZ()) << 42]);
+                }
+            return cost;
         }
 
         bool Touch(const PhysicsShape& a, const XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA, const PhysicsShape& b, const XMFLOAT3& positionB, const DirectX::XMFLOAT4& rotationB)

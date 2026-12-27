@@ -4,6 +4,7 @@
 // thing's shape is always shown.
 //
 //   green   stands still
+//   red     stands still, and is heavy: a character that walks there pays for it (CollisionCosts)
 //   blue    moves: a character, something a Mover or a Rotator carries, or a Rigid body
 //   yellow  a Trigger: not solid, it notices who walks in; orange while somebody is in it. A selected Mover shows the one it waits for
 //

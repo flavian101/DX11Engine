@@ -52,6 +52,9 @@ namespace DXEngine
             std::string Key() const;
         };
         Plan PlanFor(Scene& scene, Entity entity, const ColliderComponent& collider, const Pose& pose);
+        // Fewer triangles that lie within about 'tolerance' of these; of a small thing, within a hundredth of its size. (Corners in and out, three by three.)
+        std::vector<DirectX::XMFLOAT3> Simplified(const std::vector<DirectX::XMFLOAT3>& corners, float tolerance);
+
         // The corners of the pieces' triangles in the body's space, three by three. (None for a box, a sphere or a capsule.)
         std::vector<DirectX::XMFLOAT3> Corners(const Plan& plan);
         PhysicsShapePtr Make(const Plan& plan, const std::vector<DirectX::XMFLOAT3>& corners);

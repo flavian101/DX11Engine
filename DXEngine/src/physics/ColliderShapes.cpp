@@ -8,6 +8,7 @@
 #include "resources/mesh/MeshResource.h"
 #include "scene/rock/RockComponent.h"
 #include "scene/terrain/Heightfield.h"
+#include <meshoptimizer.h>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -145,6 +146,8 @@ namespace DXEngine
         {
             std::string key;
             Put(key, collider.shape);
+            if (collider.shape == ColliderShape::Pieces) Put(key, collider.mostPieces);
+            if (collider.shape == ColliderShape::Triangles) Put(key, collider.tolerance);
             if (OfTheModel(collider.shape))
             {
                 for (const Piece& piece : pieces) { Put(key, piece.mesh.get()); Put(key, piece.mesh->GetDataVersion()); PutRounded(key, piece.to); }
@@ -153,6 +156,26 @@ namespace DXEngine
             Put(key, collider.offset); Put(key, collider.size); Put(key, collider.radius); Put(key, collider.height); Put(key, collider.axis);
             PutRounded(key, toBody);
             return key;
+        }
+
+        std::vector<XMFLOAT3> Simplified(const std::vector<XMFLOAT3>& corners, float tolerance)
+        {
+            XMFLOAT3 lowest, highest;
+            const size_t count = corners.size() / 3 * 3;
+            if (count == 0 || !(tolerance > 0.0f) || !BoxAround(corners, lowest, highest)) return corners;
+            const float size = std::max({ highest.x - lowest.x, highest.y - lowest.y, highest.z - lowest.z });
+            if (!std::isfinite(size) || size <= 0.0f) return corners;
+            // the same place is the same corner, whatever is drawn there (a model has many for one place: a seam in its texture)
+            std::vector<unsigned int> corner(count), kept(count);
+            const size_t places = meshopt_generateVertexRemap(corner.data(), nullptr, count, corners.data(), count, sizeof(XMFLOAT3));
+            std::vector<XMFLOAT3> at(places);
+            meshopt_remapVertexBuffer(at.data(), corners.data(), count, sizeof(XMFLOAT3), corner.data());
+            const size_t left = meshopt_simplify(kept.data(), corner.data(), count, &at[0].x, places, sizeof(XMFLOAT3), 0, std::min(tolerance, size * 0.01f),
+                                                 meshopt_SimplifyErrorAbsolute, nullptr);
+            if (left == 0 || left >= count) return corners;
+            std::vector<XMFLOAT3> out(left);
+            for (size_t i = 0; i < left; ++i) out[i] = at[kept[i]];
+            return out;
         }
 
         std::vector<XMFLOAT3> Corners(const Plan& plan) { return CornersOf(plan.pieces); }
@@ -183,11 +206,17 @@ namespace DXEngine
             default: break;
             }
             if (corners.empty()) return nullptr;
-            if (c.shape == ColliderShape::Triangles) return PhysicsShapes::Triangles(corners);
+            if (c.shape == ColliderShape::Triangles) return PhysicsShapes::Triangles(c.tolerance > 0.0f ? Simplified(corners, c.tolerance) : corners);
             if (c.shape == ColliderShape::Pieces)
             {
+                // more pieces are only of use when smaller hollows are seen, and worth one
+                ConvexPieces::Settings how;
+                how.mostPieces = std::max<size_t>(c.mostPieces, 1);
+                const float finer = std::max(static_cast<float>(how.mostPieces) / 16.0f, 1.0f);
+                how.cubes = static_cast<size_t>(static_cast<float>(how.cubes) * finer);
+                how.air /= finer;
                 std::vector<PhysicsShapes::Part> wraps;
-                for (const std::vector<XMFLOAT3>& piece : ConvexPieces::Split(corners))
+                for (const std::vector<XMFLOAT3>& piece : ConvexPieces::Split(corners, how))
                     if (PhysicsShapePtr wrap = WrapOf(piece)) wraps.push_back({ std::move(wrap) });
                 if (wraps.size() == 1) return wraps.front().shape;
                 if (PhysicsShapePtr all = wraps.empty() ? nullptr : PhysicsShapes::Together(wraps)) return all;

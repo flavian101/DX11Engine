@@ -45,6 +45,17 @@ namespace DXEngine
         // The box round it, along the body's own axes.
         void Bounds(const PhysicsShape& shape, DirectX::XMFLOAT3& low, DirectX::XMFLOAT3& high);
 
+        // What it takes: 'bytes' of memory, the triangles it is tested against (of a wrap: its faces), and how many wraps, boxes and the like it is
+        // made of (0: triangles). 'crowd': of triangles, how many there are in the cubic metre with the most. That, not their number, is what a
+        // character that walks there pays for: it is tested against each one near it, and what it touches against each other.
+        struct Cost
+        {
+            size_t bytes = 0, triangles = 0, pieces = 0, crowd = 0;
+            static constexpr size_t kCrowded = 2'500;            // a step beside so many takes about half a millisecond and more; 10'000 several, 100'000 half a second
+            bool Heavy() const { return crowd >= kCrowded; }
+        };
+        Cost CostOf(const PhysicsShape& shape);
+
         // Whether the two overlap, where they stand. (Not for Triangles or Ground against each other.)
         bool Touch(const PhysicsShape& a, const DirectX::XMFLOAT3& positionA, const DirectX::XMFLOAT4& rotationA,
                    const PhysicsShape& b, const DirectX::XMFLOAT3& positionB, const DirectX::XMFLOAT4& rotationB);

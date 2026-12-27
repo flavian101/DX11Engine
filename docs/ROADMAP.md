@@ -550,6 +550,8 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
 * `CameraComponent`; the editor fly camera is a controller, not part of the engine camera.
 * Input actions (named, rebindable) instead of polling keys in layers; `Esc` stops play mode, it does not quit.
 * A game layer / runtime loop separate from the editor layer (`GameRuntime` exists since P3c; what is left is an application shell that loads a scene file and runs it).
+* Collision on models: how closely a Collider follows its model is a setting, and View > Collision costs shows what each one costs and makes the heavy ones quick
+  ([PHYSICS_PLAN.md](PHYSICS_PLAN.md), "How closely and at what cost"; `collider_detail_tests`, `collision_costs_tests`, `collision_benchmark`).
 * Physics: Jolt, in five phases ([PHYSICS_PLAN.md](PHYSICS_PLAN.md)). Phase 1 is done: terrain (holes included) and Colliders are solid, the player and the
   spring arm use them. Tests: `physics_world_tests`, `scene_physics_tests` (a staircase of stones, a cave, lifts at 20 to 3000 frames a second). Phase 2 is done:
   physics only where a scene uses it, View > Collision, sizes dragged in the viewport, Tools > Colliders, shapes kept between plays (`collider_tools_tests`,
