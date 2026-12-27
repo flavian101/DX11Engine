@@ -21,6 +21,8 @@
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
+#include "SoundCreation.h"
+#include "inspector/SoundField.h"
 #include "assets/FileOps.h"
 #include "assets/model/ModelAsset.h"
 #include "core/LoadProgress.h"
@@ -90,6 +92,7 @@ namespace DXEngine
             case AssetKind::Material: return "Material";
             case AssetKind::MaterialGraph: return "Material graph";
             case AssetKind::Font:    return "Font";
+            case AssetKind::Sound:   return "Sound";
             case AssetKind::Shader:  return "Shader";
             case AssetKind::Skybox:  return e.isCubeMap ? "Skybox - cube map" : "Skybox - HDRI";
             case AssetKind::Texture:
@@ -134,7 +137,7 @@ namespace DXEngine
     namespace
     {
         constexpr const char* kViewNames[] = { "folder", "used", "favourites", "recent" };                       // (in the order of AssetsPanel::View)
-        constexpr const char* kChipNames[] = { "all", "models", "textures", "skyboxes", "scenes", "prefabs", "materials", "other" };
+        constexpr const char* kChipNames[] = { "all", "models", "textures", "skyboxes", "scenes", "prefabs", "materials", "sounds", "other" };
         template<size_t N> size_t IndexIn(const char* const (&names)[N], const std::string& name)
         {
             for (size_t i = 0; i < N; ++i) if (name == names[i]) return i;
@@ -271,6 +274,7 @@ namespace DXEngine
         case Chip::Scenes:   return KindBit(AssetKind::Scene);
         case Chip::Prefabs:  return KindBit(AssetKind::Prefab);
         case Chip::Materials: return KindBit(AssetKind::Material) | KindBit(AssetKind::MaterialGraph);
+        case Chip::Sounds:   return KindBit(AssetKind::Sound);
         case Chip::Other:    return kMaskOther;
         case Chip::All:      break;
         }
@@ -664,8 +668,23 @@ namespace DXEngine
     void AssetsPanel::AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths)
     {
         std::vector<std::string> models, prefabs;
+        size_t sounds = 0;
         for (const std::string& path : paths)
         {
+            if (ctx.scene && Assets::ClassifyFile(path.substr(path.find_last_of("/\\") + 1)) == AssetKind::Sound)
+            {
+                // one beside the other
+                Entity e = SoundCreation::Create(*ctx.scene, SoundCreation::Kind::Here, {}, {}, AssetNames::ToStoredPath(path, ctx.projectRoot));
+                DirectX::XMFLOAT3 at = ctx.SpawnPoint();
+                at.x += static_cast<float>(sounds);
+                e.Get<TransformComponent>().position = at;
+                e.Get<TransformComponent>().MarkDirty();
+                if (sounds++ == 0) ctx.selection.Set(e); else ctx.selection.Add(e);
+                ctx.revealSelection = true;
+                ctx.MarkEdited();
+                NoteUsed(path);
+                continue;
+            }
             const AssetKind kind = Assets::ClassifyFile(path.substr(path.find_last_of("/\\") + 1));
             if (kind == AssetKind::Model) models.push_back(path);
             else if (kind == AssetKind::Prefab) prefabs.push_back(path);
@@ -1635,7 +1654,7 @@ namespace DXEngine
         const bool folders = m_View == View::Folders;
         const auto counts = !folders ? m_Counts : Assets::CountByKind(m_Entries, m_Current, searching);
         auto at = [&](AssetKind k) { return static_cast<int>(counts[static_cast<size_t>(k)]); };
-        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material) + at(AssetKind::MaterialGraph) + at(AssetKind::Font);
+        const int content = at(AssetKind::Model) + at(AssetKind::Texture) + at(AssetKind::Skybox) + at(AssetKind::Scene) + at(AssetKind::Prefab) + at(AssetKind::Material) + at(AssetKind::MaterialGraph) + at(AssetKind::Font) + at(AssetKind::Sound);
         const int other = at(AssetKind::Shader) + at(AssetKind::Other);
 
         struct ChipInfo { Chip chip; const char* label; int count; };
@@ -1647,6 +1666,7 @@ namespace DXEngine
             { Chip::Scenes,   "Scenes",   at(AssetKind::Scene) },
             { Chip::Prefabs,  "Prefabs",  at(AssetKind::Prefab) },
             { Chip::Materials, "Materials", at(AssetKind::Material) + at(AssetKind::MaterialGraph) },
+            { Chip::Sounds,   "Sounds",   at(AssetKind::Sound) },
             { Chip::Other,    "Other",    other },
         };
         for (size_t i = 0; i < std::size(chips); ++i)
@@ -2041,6 +2061,7 @@ namespace DXEngine
                                                                : e.kind == AssetKind::Prefab ? "Drop on the viewport to place a copy"
                                                                : e.kind == AssetKind::Material ? "Drop on an object, or on a material in the Inspector"
                                                                : e.kind == AssetKind::MaterialGraph ? "Drop on a material's Graph in the Inspector"
+                                                               : e.kind == AssetKind::Sound ? "Drop on the viewport to hear it from there, or on a Sound in the Inspector"
                                                                : e.kind == AssetKind::Font ? "Drop on a Screen text's Font in the Inspector"
                                                                                        : "Drop on a field that takes it (a material's or a terrain layer's texture ...)");
             if (TargetOf(ctx, e).Has()) ImGui::TextColored(EditorTheme::Colors().textDim, several ? "Drop on a folder to move them there" : "Drop on a folder to move it there");
@@ -2102,6 +2123,9 @@ namespace DXEngine
             break;
         case AssetKind::MaterialGraph:
             MaterialTools::OpenGraph(ctx, FullPath(e.path));
+            break;
+        case AssetKind::Sound:
+            ctx.sounds.Listen(SoundField::IsHeard(ctx, FullPath(e.path)) ? std::string() : FullPath(e.path));
             break;
         case AssetKind::Texture:
             m_ShowDetails = true;                                // the details pane has the big picture
@@ -2173,6 +2197,10 @@ namespace DXEngine
         }
         case AssetKind::Skybox:
             if (ImGui::MenuItem("Set as scene sky")) SetSky(ctx, e);
+            break;
+        case AssetKind::Sound:
+            if (ImGui::MenuItem(SoundField::IsHeard(ctx, full) ? "Stop" : "Listen to it")) ctx.sounds.Listen(SoundField::IsHeard(ctx, full) ? std::string() : full);
+            if (ImGui::MenuItem("Put it into the scene", nullptr, false, ctx.scene != nullptr)) AddAllToScene(ctx, { full });
             break;
         case AssetKind::Scene:
             if (ImGui::MenuItem("Open scene", nullptr, false, static_cast<bool>(m_OpenScene))) m_OpenScene(ctx, full);
@@ -2255,6 +2283,9 @@ namespace DXEngine
                 ImGui::TextColored(c.textDim, "Drag it onto a texture field (a material, a terrain layer) to use it.");
             break;
         }
+        case AssetKind::Sound:
+            ImGui::TextColored(c.textDim, "Double click to listen to it. Drag it into the viewport to have it heard from there.");
+            break;
         case AssetKind::Scene:
             ImGui::TextColored(c.textDim, "Double click to open it.");
             break;
@@ -2424,6 +2455,18 @@ namespace DXEngine
             if (ImGui::Button("Set as scene sky", wide)) SetSky(ctx, e);
             ImGui::PopStyleColor();
             break;
+        case AssetKind::Sound:
+        {
+            const bool heard = SoundField::IsHeard(ctx, full);
+            ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+            if (ImGui::Button(heard ? "Stop" : "Listen to it", wide)) ctx.sounds.Listen(heard ? std::string() : full);
+            ImGui::PopStyleColor();
+            if (ctx.soundMuted) ImGui::TextColored(c.textDim, "The editor is muted (beside Play).");
+            ImGui::BeginDisabled(!ctx.scene);
+            if (ImGui::Button("Put it into the scene", ImVec2(-1.0f, 0.0f))) AddAllToScene(ctx, { full });
+            ImGui::EndDisabled();
+            break;
+        }
         case AssetKind::Scene:
             ImGui::BeginDisabled(!m_OpenScene);
             ImGui::PushStyleColor(ImGuiCol_Button, c.accent);

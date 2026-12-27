@@ -1,4 +1,4 @@
-# Third-party libraries. Everything lives in DXEngine/vendor (git submodules, except stb) and is built here, once, as
+# Third-party libraries. Everything lives in DXEngine/vendor (git submodules, except stb and miniaudio) and is built here, once, as
 # plain static libraries that the engine links by target name.
 
 set(DXENGINE_VENDOR_DIR "${CMAKE_SOURCE_DIR}/DXEngine/vendor")
@@ -54,6 +54,9 @@ endforeach()
 add_subdirectory(${DXENGINE_VENDOR_DIR}/JoltPhysics/Build ${CMAKE_BINARY_DIR}/DXEngine/vendor/JoltPhysics)
 set(CMAKE_CXX_FLAGS_DEBUG "${DXENGINE_SAVED_CXX_FLAGS_DEBUG}")
 
+# ---- miniaudio (mackron/miniaudio, public domain or MIT-0, v0.11.26) with stb_vorbis: sound files, mixing, loudspeakers; used only inside src/audio -----
+add_subdirectory(${DXENGINE_VENDOR_DIR}/miniaudio)
+
 # ---- DirectXTex (microsoft/DirectXTex, MIT): DDS files and BC compression for the cooked texture cache -----------------
 # Only the library. BUILD_DX11 keeps its GPU BC6H / BC7 encoder (its shaders are compiled with the SDK's fxc); the CPU
 # encoders are run from the engine's own job system, so OpenMP is not used.
@@ -108,7 +111,7 @@ target_include_directories(dx_vendor_headers INTERFACE
 )
 
 # Keep the third-party targets together in the Visual Studio solution
-foreach(vendor_target assimp zlibstatic meshoptimizer Jolt DirectXTex ImGui ImGuizmo)
+foreach(vendor_target assimp zlibstatic meshoptimizer Jolt miniaudio DirectXTex ImGui ImGuizmo)
     if(TARGET ${vendor_target})
         set_target_properties(${vendor_target} PROPERTIES FOLDER "ThirdParty")
     endif()
@@ -118,7 +121,7 @@ endforeach()
 # Build Game takes the folder along
 set(DXENGINE_LICENSE_DIR "${CMAKE_BINARY_DIR}/licenses")
 foreach(license "JoltPhysics/LICENSE=JoltPhysics" "assimp/LICENSE=assimp" "DirectXTex/LICENSE=DirectXTex" "entt/LICENSE=EnTT"
-                "meshoptimizer/LICENSE.md=meshoptimizer" "tinyexr/LICENSE=tinyexr")
+                "meshoptimizer/LICENSE.md=meshoptimizer" "miniaudio/LICENSE=miniaudio" "tinyexr/LICENSE=tinyexr")
     string(REPLACE "=" ";" license "${license}")
     list(GET license 0 license_file)
     list(GET license 1 license_name)

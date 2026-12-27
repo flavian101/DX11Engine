@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "GameProject.h"
+#include "audio/SoundJson.h"
 #include "serialization/Json.h"
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,7 @@ namespace DXEngine
         o.Set("format", kFormat).Set("version", kVersion).Set("title", title).Set("startScene", startScene);
         o.Set("width", width).Set("height", height).Set("fullScreen", fullScreen);
         if (!loadingPicture.empty()) o.Set("loadingPicture", loadingPicture);
+        if (sound != SoundMix{}) o.Set("sound", SoundJson::Write(sound));
         o.Set("antiAliasing", AntiAliasingId(antiAliasing.method)).Set("sharpness", std::round(antiAliasing.sharpness * 1000.0) / 1000.0);
         o.Set("renderScale", std::round(antiAliasing.renderScale * 1000.0) / 1000.0);
         o.Set("waterMirrorSteps", waterMirrorSteps);
@@ -54,6 +56,7 @@ namespace DXEngine
         project.height = std::clamp(j["height"].AsInt(kDefaultHeight), kLeastHeight, kMostSize);
         project.fullScreen = j["fullScreen"].AsBool(false);
         project.loadingPicture = j["loadingPicture"].AsString();
+        project.sound = SoundJson::ReadMix(j["sound"]);
         if (j.Has("antiAliasing"))
         {
             const std::string id = j["antiAliasing"].AsString();

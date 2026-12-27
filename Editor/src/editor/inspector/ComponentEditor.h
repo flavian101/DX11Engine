@@ -15,7 +15,7 @@ namespace DXEngine
     // An editor keeps its own UI state (the Euler angles of a rotation, a terrain's draft) and marks its own edits (ctx.MarkEdited)
     // where a change is not a value widget (ImGui's edits are noticed by the editor by themselves).
     // ==================================================================
-    enum class ComponentCategory : uint8_t { General, Rendering, Lighting, Effects, Animation, World, Physics, Gameplay, Screen };
+    enum class ComponentCategory : uint8_t { General, Rendering, Lighting, Effects, Animation, World, Physics, Gameplay, Screen, Sound };
     const char* CategoryName(ComponentCategory category);
 
     class IComponentEditor
@@ -135,5 +135,6 @@ namespace DXEngine
     std::unique_ptr<IComponentEditor> MakeTriggerEditor();
     std::unique_ptr<IComponentEditor> MakeSceneDoorEditor();
     std::vector<std::unique_ptr<IComponentEditor>> MakeScreenEditors();     // what a game shows over its picture: rect, text, image, button, menu
+    std::vector<std::unique_ptr<IComponentEditor>> MakeSoundEditors();      // what is heard: sound, sound space
     std::vector<std::unique_ptr<IComponentEditor>> MakeGameplayEditors();   // character controller, rotator, mover
 }

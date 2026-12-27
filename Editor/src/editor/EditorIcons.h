@@ -23,6 +23,7 @@ namespace DXEngine
         Trigger,                                              // an area that notices who walks in
         Door,                                                 // a way to another scene
         Screen, Letters,                                      // what is over the picture: anything, a text (or a font)
+        Sound, SoundOff,                                      // a loudspeaker; a silent one
         Prefab,                                               // a copy of something kept in a file
         Probe,                                                // a place's own reflections
         Material,                                             // how a surface looks

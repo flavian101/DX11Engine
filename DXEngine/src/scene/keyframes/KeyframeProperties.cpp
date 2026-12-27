@@ -4,6 +4,7 @@
 #include "resources/mesh/Mesh.h"
 #include "scene/Components.h"
 #include "scene/SceneMaterials.h"
+#include "audio/SoundComponents.h"
 #include "ui/ScreenComponents.h"
 #include <algorithm>
 #include <cmath>
@@ -165,6 +166,18 @@ namespace DXEngine
             all.push_back({ "animator.speed", "Animator: speed", KeyframeKind::Number, [](Entity e, int) { return e.Has<AnimatorComponent>(); },
                 [](Entity e, int) { return One(e.Get<AnimatorComponent>().speed); },
                 [](Entity e, int, const XMFLOAT4& v) { e.Get<AnimatorComponent>().speed = v.x; }, nullptr, -10.0f, 10.0f });
+
+            const auto sound = [](Entity e, int) { return e.Has<SoundComponent>(); };
+            all.push_back({ "sound.volume", "Sound: volume", KeyframeKind::Number, sound,
+                [](Entity e, int) { return One(e.Get<SoundComponent>().volume); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<SoundComponent>().volume = std::clamp(v.x, 0.0f, SoundComponent::kLoudest); }, nullptr, 0.0f, SoundComponent::kLoudest });
+            all.push_back({ "sound.pitch", "Sound: pitch", KeyframeKind::Number, sound,
+                [](Entity e, int) { return One(e.Get<SoundComponent>().pitch); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<SoundComponent>().pitch = std::clamp(v.x, SoundComponent::kLowest, SoundComponent::kHighest); }, nullptr, SoundComponent::kLowest, SoundComponent::kHighest });
+            all.push_back({ "sound.on", "Sound: on", KeyframeKind::YesNo, sound,
+                [](Entity e, int) { return One(e.Get<SoundComponent>().on ? 1.0f : 0.0f); },
+                [](Entity e, int, const XMFLOAT4& v) { e.Get<SoundComponent>().on = v.x >= 0.5f; } });
+            all.back().hint = "Turned on, it is heard from its start: one moment on a Timeline.";
 
             const auto rect = [](Entity e, int) { return e.Has<ScreenRectComponent>(); };
             all.push_back({ "screen.opacity", "Screen: opacity", KeyframeKind::Number, rect,

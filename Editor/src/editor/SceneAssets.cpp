@@ -68,6 +68,7 @@ namespace DXEngine
             case AssetKind::Material: return "a material";
             case AssetKind::MaterialGraph: return "a material graph";
             case AssetKind::Font:    return "a font";
+            case AssetKind::Sound:   return "a sound";
             default:                 return "a file of that kind";
             }
         }

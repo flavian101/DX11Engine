@@ -68,6 +68,7 @@ namespace DXEngine::AssetPicker
             case Kind::MaterialGraph: return Icon::States;
             case Kind::Scene:       return Icon::SceneFile;
             case Kind::Font:        return Icon::Letters;
+            case Kind::Sound:       return Icon::Sound;
             default:                return Icon::Image;
             }
         }
@@ -86,6 +87,7 @@ namespace DXEngine::AssetPicker
             case Kind::MaterialGraph: return "material graphs";
             case Kind::Scene:       return "scenes";
             case Kind::Font:        return "fonts";
+            case Kind::Sound:       return "sounds";
             default:                return "textures";
             }
         }
@@ -104,6 +106,7 @@ namespace DXEngine::AssetPicker
             case Kind::MaterialGraph: return [] { return PlatformDialogs::OpenMaterialGraphFile(); };
             case Kind::Scene:       return [] { return PlatformDialogs::OpenSceneFile(); };
             case Kind::Font:        return [] { return PlatformDialogs::OpenFontFile(); };
+            case Kind::Sound:       return [] { return PlatformDialogs::OpenSoundFile(); };
             default:                return [] { return PlatformDialogs::OpenImageFile(); };
             }
         }
@@ -304,6 +307,7 @@ namespace DXEngine::AssetPicker
         case Kind::MaterialGraph: return k == Assets::AssetKind::MaterialGraph;
         case Kind::Scene:       return k == Assets::AssetKind::Scene;
         case Kind::Font:        return k == Assets::AssetKind::Font;
+        case Kind::Sound:       return k == Assets::AssetKind::Sound;
         }
         return false;
     }

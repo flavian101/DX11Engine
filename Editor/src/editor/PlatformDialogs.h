@@ -50,6 +50,7 @@ namespace DXEngine::PlatformDialogs
     std::string OpenMaterialFile();
     std::string OpenMaterialGraphFile();
     std::string OpenFontFile();
+    std::string OpenSoundFile();
 
     // Any file, for a kind that has no dialog of its own. 'title' is the dialog's caption.
     std::string OpenAnyFile(const std::string& title);

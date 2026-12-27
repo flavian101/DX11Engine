@@ -1,4 +1,5 @@
 #include "AssetIndex.h"
+#include "audio/SoundLibrary.h"
 #include "AssetCatalog.h"
 #include "FileOps.h"
 #include <algorithm>
@@ -81,6 +82,7 @@ namespace DXEngine::Assets
         case AssetKind::Material: return "Material";
         case AssetKind::MaterialGraph: return "Material graph";
         case AssetKind::Font:    return "Font";
+        case AssetKind::Sound:   return "Sound";
         case AssetKind::Shader:  return "Shader";
         case AssetKind::Other:   return "File";
         }
@@ -99,6 +101,7 @@ namespace DXEngine::Assets
         case AssetKind::Material: return "Materials";
         case AssetKind::MaterialGraph: return "Material graphs";
         case AssetKind::Font:    return "Fonts";
+        case AssetKind::Sound:   return "Sounds";
         case AssetKind::Shader:  return "Shaders";
         case AssetKind::Other:   return "Files";
         }
@@ -138,6 +141,7 @@ namespace DXEngine::Assets
         if (e == ".dxmat") return AssetKind::Material;
         if (e == ".dxgraph") return AssetKind::MaterialGraph;
         if (e == ".ttf" || e == ".otf") return AssetKind::Font;
+        if (SoundLibrary::IsSoundExtension(e)) return AssetKind::Sound;
         if (OneOf(e, { ".hlsl", ".hlsli", ".fx", ".fxh" })) return AssetKind::Shader;
         return AssetKind::Other;
     }

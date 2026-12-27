@@ -26,6 +26,9 @@ namespace DXEngine
         float outlineWidth = 2.0f;     // viewport Show menu: the selection outline's width in pixels (1 .. 6)
         int   showIcons = 7;           // viewport Show menu: icons of lights (1), cameras (2), particle emitters (4)
         bool  showScreen = true;       // ... : the game's texts and buttons over the scene
+        bool  soundIcons = true;       // ... : icons of sounds
+        bool  soundMuted = false;      // the toolbar's loudspeaker
+        float soundVolume = 1.0f;      // ... (0 .. 1)
         bool  cameraPreview = true;    // viewport Show menu: a selected camera's view in the corner
         bool  showCollision = false;   // View > Collision
         bool  triggerIcons = true;    // viewport Show menu: icons of triggers

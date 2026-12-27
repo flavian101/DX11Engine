@@ -44,6 +44,8 @@ target_link_libraries(DXEngineCore
 target_link_libraries(DXEngineCore PRIVATE DirectXTex)
 # Collision and physics, used only inside src/physics
 target_link_libraries(DXEngineCore PRIVATE Jolt)
+# Sound files, mixing and the loudspeakers, used only inside src/audio
+target_link_libraries(DXEngineCore PRIVATE miniaudio)
 
 # The D3D11 backend and the texture loader need these. Visual Studio takes them from the #pragma comment(lib) lines in
 # dxpch.h; naming them here makes every linker (and every target that links the core) get them.

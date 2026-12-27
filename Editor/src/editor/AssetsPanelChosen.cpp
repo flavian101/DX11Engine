@@ -283,6 +283,7 @@ namespace DXEngine
         add(of(AssetKind::Material), "material", "materials");
         add(of(AssetKind::MaterialGraph), "material graph", "material graphs");
         add(of(AssetKind::Font), "font", "fonts");
+        add(of(AssetKind::Sound), "sound", "sounds");
         add(of(AssetKind::Shader), "shader", "shaders");
         add(of(AssetKind::Other), "other file", "other files");
         return text;

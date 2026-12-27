@@ -1,5 +1,7 @@
 // The events of an animated model in the editor (Editor/src/editor/AnimationEventsView.h) and the two Inspector sections beside the Animator: real ImGui
 // frames with no window and no GPU, driven with the mouse. "--look <folder>" also writes pictures of them.
+#include "audio/SoundComponents.h"
+#include "game/AnimationEventsSystem.h"
 #include "UiPicture.h"
 #include "editor/AnimationEventsView.h"
 #include "editor/AnimationStatesPanel.h"
@@ -226,6 +228,16 @@ static void Footsteps()
     ParticleSystem::Update(b.scene, 0.05f);
     CHECK(ParticleSystem::AliveCount(dust.Get<ParticleEmitterComponent>()) == 33 && !b.ctx.editsPending);
     if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events.ppm"); }
+    // ... and a sound of its own, that waits to be asked for: not the one that is there from the start
+    b.scene.CreateEntity("Breath", b.model).Add<SoundComponent>();
+    b.Events()[1].does = AnimationEventDoes::Sound;
+    b.Draw(2);
+    CHECK(b.Click("Give it a sound", row));
+    Entity steps = b.scene.FindByName("Footsteps");
+    CHECK(steps.IsValid() && steps.Has<SoundComponent>() && steps.Get<SoundComponent>().plays == SoundPlays::WhenAsked && b.scene.GetParent(steps) == b.model);
+    CHECK(AnimationEventDoing::TargetOf(b.scene, b.model, b.Events()[1]) == steps);
+    b.Draw(2);
+    if (!g_look.empty()) { b.Mouse(ImVec2(5, 5)); Picture(g_look + "/events_sound.ppm"); }
 }
 
 static void BesideTheAnimator()

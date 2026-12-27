@@ -444,6 +444,7 @@ namespace DXEngine
             runtime.Add(MakeTriggerSystem());                      // a game's own systems, added after these, see who entered in this frame
             runtime.Add(MakeSceneDoorSystem());                    // who went into one this frame: the host's SceneChanger takes them there
             runtime.Add(MakeParticlesSystem(physics));             // who is where is known: what waits for them begins
+            runtime.Add(MakeSoundsSystem(physics));                // what is behind a wall (SoundHost plays them)
             runtime.Add(MakeWaterRipplesSystem());                 // where everybody went this frame, in the water
             runtime.Add(MakeAnimationSourcesSystem());             // last: how everybody went, and who is in a Trigger, for the animation states
         }

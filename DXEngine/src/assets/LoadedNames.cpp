@@ -9,6 +9,7 @@
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneDoorComponent.h"
+#include "audio/SoundComponents.h"
 #include "ui/ScreenComponents.h"
 #include "scene/prefab/PrefabComponent.h"
 #include "scene/rock/RockComponent.h"
@@ -81,6 +82,7 @@ namespace DXEngine::LoadedNames
                 for (ScatterVariant& variant : item.variants) { change(variant.model); for (const auto& material : variant.materials) textures.Of(material); }
         for (auto [id, rock] : registry.view<RockComponent>().each()) change(rock.asset);
         for (auto [id, door] : registry.view<SceneDoorComponent>().each()) change(door.scene);
+        for (auto [id, sound] : registry.view<SoundComponent>().each()) for (std::string& file : sound.files) change(file);
         for (auto [id, button] : registry.view<ScreenButtonComponent>().each()) change(button.scene);
         for (auto [id, text] : registry.view<ScreenTextComponent>().each()) change(text.font);
         for (auto [id, image] : registry.view<ScreenImageComponent>().each()) change(image.picture);

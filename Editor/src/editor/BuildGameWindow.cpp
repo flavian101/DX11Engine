@@ -125,6 +125,7 @@ namespace DXEngine
         options.programName = options.title;
         if (!game.icon.empty()) options.icon = AssetNames::FromStoredPath(game.icon, m_Root);
         options.loadingPicture = game.loadingPicture;
+        options.sound = game.sound;
         options.width = game.width;
         options.height = game.height;
         options.fullScreen = game.fullScreen;

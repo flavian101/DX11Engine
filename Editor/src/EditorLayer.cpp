@@ -72,6 +72,7 @@ void EditorLayer::OnUpdate(float dt)
 	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
 	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(dt);
 	if (m_Editor.IsPlaying() && camera) Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));   // as Game.exe does
+	m_Editor.Hear(camera, dt);                        // what is heard: the game, or a file somebody listens to
 	m_Editor.ShowScreen();                            // the scene's texts and pictures over it
 	Renderer::Get().BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene

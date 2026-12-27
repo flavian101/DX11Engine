@@ -4,6 +4,7 @@
 #include "EditorSelection.h"
 #include "ColliderHandles.h"
 #include "ScreenRects.h"
+#include "game/SoundHost.h"
 #include "MeasureTool.h"
 #include "KeyframePreview.h"
 #include "PrefabTools.h"
@@ -62,6 +63,10 @@ namespace DXEngine
         bool            showCollision = false;   // what is solid, as lines (View > Collision; CollisionView)
         ColliderHandles colliderHandles;     // a Collider's size dragged in the viewport ("Edit shape" in its Inspector)
         ScreenRects     screenRects;         // what the game shows over its picture, in the viewport: seen, moved, sized
+        SoundHost       sounds;              // what is heard: the game while it plays, else a file somebody listens to
+        bool            soundMuted = false;  // the editor makes no sound (the loudspeaker in the toolbar), and how loud it is; not the game's own volumes
+        float           soundVolume = 1.0f;
+        bool            showSoundVolumes = false;       // the window with those (SoundVolumes)
         bool            solidWhenPlaced = false; // what is put into the scene gets a Collider (Tools > Colliders; ColliderTools)
         std::unique_ptr<IGizmo> gizmo = std::make_unique<NullGizmo>();
 

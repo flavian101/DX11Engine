@@ -3,6 +3,7 @@
 #include "EditorPrefs.h"
 #include "EditorViews.h"
 #include "PlayMode.h"
+#include "SoundVolumes.h"
 #include "game/SceneChanger.h"
 #include "game/ScreenHost.h"
 #include "BuildGameWindow.h"
@@ -102,6 +103,8 @@ namespace DXEngine
         // The scene's texts, pictures and buttons over the main view: the game's while playing, else as they are laid out (Show > Screen). Once a
         // frame, before the scene is drawn.
         void ShowScreen();
+        // What is heard: the game while playing, else the file somebody listens to. Once a frame, with the camera the picture is of.
+        void Hear(const std::shared_ptr<Camera>& camera, float deltaSeconds);
         // What animations and particles move on by this frame (nothing while another scene is loaded but not seen yet). After Update.
         float GameTime(float deltaSeconds) const { return IsPlaying() && m_Screen.Paused() ? 0.0f : m_Doors.GameTime(deltaSeconds); }
         // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
@@ -219,6 +222,7 @@ namespace DXEngine
         bool           m_RedoRequested = false;
         PlayMode       m_Play;
         SceneChanger   m_Doors;                     // the Scene doors, while playing
+        SoundVolumes   m_Volumes;                   // how loud the game's groups are
         ScreenHost     m_Screen;                    // texts, buttons, menus, while playing
         std::optional<std::shared_ptr<RHI::ITexture>> m_LoadingPicture;      // on the way through one: looked up (null: the project has none)
         BuildGameWindow m_BuildGame;

@@ -22,6 +22,7 @@ namespace DXEngine
         bool  cameras = true;
         bool  particles = true;
         bool  triggers = true;
+        bool  sounds = true;
         float size = 28.0f;              // pixels (times the UI scale)
         float maxDistance = 250.0f;      // metres: beyond it an icon is not drawn
         float fadeFrom = 0.6f;           // of maxDistance: from there it fades out

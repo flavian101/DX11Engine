@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "Application.h"
+#include "audio/SoundEngine.h"
 #include "core/CpuProfiler.h"
 #include "events/Event.h"
 #include "input/Input.h"
@@ -31,6 +32,7 @@ namespace DXEngine {
 		int nCmdShow = SW_SHOW;
 
 		s_Instance = this;
+		SoundEngine::EnableOutput(std::wstring_view(GetCommandLineW()).find(L"--no-sound") == std::wstring_view::npos);
 
 		// Everything the engine says (Trace included) goes to .cache/logs/<program>.log in the working folder, the project root: there is
 		// no console window, and the debugger is not always attached.
@@ -91,6 +93,7 @@ namespace DXEngine {
 		// Layers own scenes (meshes, materials, textures) and the UI backend, which all hold device objects: they go
 		// before the renderer does. (They used to be deleted by the member destructors AFTER Renderer::Shutdown.)
 		m_LayerStack.Clear();
+		SoundEngine::Shutdown();
 		m_Renderer.reset();
 		ModelCache::WaitForWrites();
 		TextureCache::ReleaseEncoder();

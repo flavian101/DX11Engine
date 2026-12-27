@@ -15,6 +15,7 @@
 #include "ScenePlacement.h"
 #include "SelectionHighlights.h"
 #include "LightShapes.h"
+#include "audio/SoundComponents.h"
 #include "ViewportIcons.h"
 #include "ViewAxisWidget.h"
 #include "modes/EditorModes.h"
@@ -152,6 +153,10 @@ namespace DXEngine
         {
             for (const char* type : { AssetsPanel::kModelPayload, PrefabTools::kPayload })
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) ctx.droppedAssets = PathPayload::Read(*payload);
+            // sounds: heard from where they come to stand
+            if (const ImGuiPayload* dragged = ImGui::GetDragDropPayload(); dragged && dragged->Data && dragged->IsDataType(AssetsPanel::kFilePayload)
+                && Assets::ClassifyFile(static_cast<const char*>(dragged->Data)) == Assets::AssetKind::Sound)
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(AssetsPanel::kFilePayload)) ctx.droppedAssets = PathPayload::Read(*payload);
             // a material file: onto what is under the mouse
             const ImGuiPayload* held = ImGui::GetDragDropPayload();
             if (held && held->Data && held->IsDataType(AssetsPanel::kFilePayload) && MaterialLibrary::IsFile(static_cast<const char*>(held->Data)) && ctx.scene && ctx.camera)
@@ -596,6 +601,18 @@ namespace DXEngine
                 for (int side = 0; side < 4; ++side)
                     for (int i = 0; i < 24; ++i) line(at(side, i), at(side, i + 1), outline, 1.5f);
             }
+            // how far it is heard: as loud as it gets within the inner circles, no longer beyond the outer ones
+            const SoundComponent* sound = e.TryGet<SoundComponent>();
+            if (sound && sound->inWorld)
+            {
+                const XMFLOAT4X4& w = e.Get<TransformComponent>().world;
+                std::vector<XMFLOAT3> inner, outer;
+                LightShapes::Ball(inner, { w._41, w._42, w._43 }, sound->nearest);
+                LightShapes::Ball(outer, { w._41, w._42, w._43 }, sound->farthest);
+                const ImU32 colour = ImGui::ColorConvertFloat4ToU32(EditorTheme::Colors().kindSound), faint = (colour & 0x00FFFFFFu) | (110u << 24);
+                for (size_t i = 0; i + 1 < inner.size(); i += 2) line(inner[i], inner[i + 1], colour, 1.5f);
+                for (size_t i = 0; i + 1 < outer.size(); i += 2) line(outer[i], outer[i + 1], faint, 1.0f);
+            }
             const EntityBounds bounds = ComputeEntityBounds(e);
             if (bounds.hasBox)
             {
@@ -615,7 +632,7 @@ namespace DXEngine
                 const ImU32 faint = (outline & 0x00FFFFFFu) | (110u << 24);
                 for (size_t i = 0; i + 1 < shape.faint.size(); i += 2) line(shape.faint[i], shape.faint[i + 1], faint, 1.0f);
             }
-            else if (!e.Has<CameraComponent>() && !ctx.hand.Has(ctx))      // no mesh, no icon: axes at the position (not while one of its things is chosen)
+            else if (!e.Has<CameraComponent>() && !sound && !ctx.hand.Has(ctx))      // no mesh, no icon: axes at the position (not while one of its things is chosen)
             {
                 const XMFLOAT3 c = bounds.center;
                 const float len = bounds.radius;

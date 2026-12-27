@@ -117,6 +117,7 @@ namespace DXEngine::PlatformDialogs
 
         constexpr FileKind kMaterial { L"Material files", L"dxmat", L"Use a material file", L"" };
         constexpr FileKind kFont { L"Fonts", L"ttf;*.otf", L"Use a font", L"" };
+        constexpr FileKind kSound { L"Sounds", L"wav;*.mp3;*.flac;*.ogg", L"Use a sound", L"" };
         constexpr FileKind kMaterialGraph { L"Material graphs", L"dxgraph", L"Use a material graph", L"" };
 
         std::wstring Filter(const FileKind& kind)
@@ -216,6 +217,7 @@ namespace DXEngine::PlatformDialogs
     std::string OpenMaterialFile() { return OpenFileOfKind(kMaterial); }
     std::string OpenMaterialGraphFile() { return OpenFileOfKind(kMaterialGraph); }
     std::string OpenFontFile() { return OpenFileOfKind(kFont); }
+    std::string OpenSoundFile() { return OpenFileOfKind(kSound); }
 
     std::string OpenHeightmapFile()
     {

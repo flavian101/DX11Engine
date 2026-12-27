@@ -64,7 +64,8 @@ static void TestTheFile()
     // the game's window and pictures; none of it said: the usual, and nothing is written about it
     CHECK(back.game == ProjectInfo::Game{} && Project::ToJson(info).find("game") == std::string::npos);
     info.game = { "The Isle", 1920, 1080, true, "assets/i.png", "assets/l.png" };
-    CHECK(Project::FromJson(Project::ToJson(info), back) && back.game == info.game);
+    info.game.sound.groups[3] = 0.3f;
+    CHECK(Project::FromJson(Project::ToJson(info), back) && back.game == info.game && back.game.sound.groups[3] == 0.3f);
     // written over a file from a newer editor: what is not known here stays
     const std::string newer = R"({ "format": "dxengine.project", "version": 1, "name": "x", "future": [1, 2], "game": { "saves": 3, "icon": "old.png" } })";
     info.game.icon.clear();

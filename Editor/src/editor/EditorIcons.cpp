@@ -374,6 +374,24 @@ namespace DXEngine
                 for (const int i : { 1, 3, 5 }) l->AddLine(sp(0, 0), hex[i], col, th);
                 break;
             }
+            case Icon::Sound:        // a loudspeaker, and what comes out of it
+            case Icon::SoundOff:     // ... or does not
+            {
+                const ImVec2 body[] = { sp(-0.42f, -0.14f), sp(-0.24f, -0.14f), sp(-0.02f, -0.36f), sp(-0.02f, 0.36f), sp(-0.24f, 0.14f), sp(-0.42f, 0.14f) };
+                l->AddPolyline(body, IM_ARRAYSIZE(body), col, ImDrawFlags_Closed, th);
+                if (icon == Icon::SoundOff)
+                {
+                    l->AddLine(sp(0.14f, -0.15f), sp(0.42f, 0.15f), col, th);
+                    l->AddLine(sp(0.14f, 0.15f), sp(0.42f, -0.15f), col, th);
+                    break;
+                }
+                for (const float r : { 0.20f, 0.38f })
+                {
+                    l->PathArcTo(sp(0.04f, 0.0f), size * r, -0.85f, 0.85f, 12);
+                    l->PathStroke(col, 0, th);
+                }
+                break;
+            }
             case Icon::Trigger:      // the corners of an area, somebody in it
                 for (const float x : { -1.0f, 1.0f })
                     for (const float y : { -1.0f, 1.0f })

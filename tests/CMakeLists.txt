@@ -73,6 +73,9 @@ dx_add_test(game/scene_changer_tests)           # Scene doors: walking into one,
 dx_add_test(ui/text_tests)                      # text without a device: a font file, its letters as distance fields, lines, words that go on in the next one
 dx_add_test(ui/screen_tests)                    # what a game has on its screen: places, bars, times and Triggers, menus and buttons, saved, copied, keyed
 dx_add_test(game/screen_host_tests)            # the same in a window: keys and the mouse button as events, a menu holds the game, what its buttons ask for
+dx_add_test(audio/sound_reader_tests)           # sound files: .wav .flac .mp3 .ogg, no sounds, without a gap, short ones in memory, long ones while they are heard
+dx_add_test(audio/sound_mixer_tests)            # many sounds into one: exact numbers, pitch, left and right, no clicks, dull, echo, too loud. --time
+dx_add_test(audio/sound_scene_tests)            # sounds in a scene, without loudspeakers: where, when, menus, scene doors, echo, walls, footsteps. --time
 dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)

@@ -11,6 +11,7 @@
 #include "scene/water/TerrainWater.h"
 #include "SceneEditing.h"
 #include "ScreenCreation.h"
+#include "SoundCreation.h"
 #include "physics/TriggerComponent.h"
 #include "ui/ScreenComponents.h"
 #include "EditorIcons.h"
@@ -177,6 +178,21 @@ namespace DXEngine
         onScreen(Icon::Letters, "Hint (while somebody is there)", ScreenCreation::Kind::Hint);
         onScreen(Icon::Screen, "Fade to black (when walking in)", ScreenCreation::Kind::FadeToBlack);
         onScreen(Icon::Screen, "Fade from black (at the start)", ScreenCreation::Kind::FadeFromBlack);
+
+        ImGui::SeparatorText("Sound");
+        const auto heard = [&](Icon icon, const char* label, SoundCreation::Kind kind)
+        {
+            if (!IconItem(icon, pal.kindSound, label)) return;
+            Entity trigger = ctx.selection.Get();                // it waits for the selected one
+            if (parent.IsValid() && parent.Has<TriggerComponent>()) trigger = parent;
+            place(SoundCreation::Create(scene, kind, parent, trigger));
+        };
+        heard(Icon::Sound, "Sound (from where it stands)", SoundCreation::Kind::Here);
+        heard(Icon::Sound, "Sound when walking in", SoundCreation::Kind::WalkingIn);
+        heard(Icon::Sound, "Sound when asked for (footsteps)", SoundCreation::Kind::WhenAsked);
+        heard(Icon::Sound, "Ambience (everywhere)", SoundCreation::Kind::Ambience);
+        heard(Icon::Sound, "Music", SoundCreation::Kind::Music);
+        heard(Icon::Sound, "Echo of a place", SoundCreation::Kind::EchoOfAPlace);
 
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));

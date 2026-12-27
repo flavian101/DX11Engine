@@ -15,12 +15,12 @@ namespace DXEngine
         return e.IsValid() && e.Has<TriggerComponent>() ? e : Entity();
     }
 
-    void TriggerField::Draw(EditorContext& ctx, Uuid& trigger, const char* tooltip, const char* none)
+    void TriggerField::Draw(EditorContext& ctx, Uuid& trigger, const char* tooltip, const char* none, const char* label)
     {
         Scene& scene = *ctx.scene;
         const Entity now = Of(scene, trigger);
         const std::string text = !trigger ? none : now.IsValid() ? scene.Registry().get<NameComponent>(now.Id()).name : "(missing)";
-        PropertyGrid::Label("Waits for", tooltip);
+        PropertyGrid::Label(label, tooltip);
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##waits", text.c_str()))
         {

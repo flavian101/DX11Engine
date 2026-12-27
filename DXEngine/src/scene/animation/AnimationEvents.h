@@ -11,8 +11,8 @@ namespace DXEngine
     // Animation events: something happens at a moment of a clip. A hoof comes down, a sword hits, a hand lets go. A component beside the Animator,
     // with or without Animation states; the clips are named, so a model that is imported again keeps its events.
     //
-    //   Without code   an event can do something by itself while the game runs: particles, a signal for the animation states, somebody's keyframes
-    //                  (game/AnimationEventsSystem.cpp)
+    //   Without code   an event can do something by itself while the game runs: particles, a sound, a signal for the animation states, somebody's
+    //                  keyframes (game/AnimationEventsSystem.cpp)
     //   With code      a game system asks what happened since its last frame:
     //                      if (AnimationEvents::Happened(events, "Hit")) ...
     //
@@ -27,7 +27,8 @@ namespace DXEngine
         Nothing,            // it is there for the game's code
         Particles,          // a Particle emitter gives off 'amount' particles at once
         Signal,             // a signal of Animation states is fired
-        Keyframes           // somebody's Keyframes play, from their start
+        Keyframes,          // somebody's Keyframes play, from their start
+        Sound               // a Sound is heard: a footstep
     };
 
     struct AnimationEvent

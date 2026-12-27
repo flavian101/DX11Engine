@@ -560,7 +560,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
   when somebody comes near (`trigger_tests`). Phase 5 is done: Rigid bodies fall, are pushed and carried, and the editor's Drop to rest lets a pile of stones
   settle (`falling_tests`, `rigid_body_tests`, `drop_to_rest_tests`). A model that falls is up to 16 tight pieces, not one (`convex_pieces_tests`).
   Measured in Release with `edit_benchmark` (1025 x 1025 terrain, 379 000 scattered things, 500 falling boxes): physics 5.8 ms a frame while they settle,
-  1.6 ms at rest. Switching scenes, on Triggers, is done ("Scene doors" below). Audio is decided only when a game needs it.
+  1.6 ms at rest. Switching scenes, on Triggers, is done ("Scene doors" below). Audio is done, too ("Sound" below).
   What a small story game still misses, with how other engines do it and an order to build in: [ENGINE_GAPS.md](ENGINE_GAPS.md).
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
@@ -677,7 +677,7 @@ needs the one before it):
     mouse holds a mark or the strip the model is seen at that moment. *Find the footsteps* puts one wherever a foot comes down. *Give it dust* makes an
     emitter that gives off particles only when an event asks (`EmitterPreset::Dust`, `ParticleEmitterComponent::Emit`).
   * Tests: `animation_events_tests`, `animation_events_view_tests` (`--look <folder>` writes pictures), `game_systems_tests`.
-  * *Not in A4:* events with a length (a sword that hurts from here to there), sounds (the engine has no audio yet), up and down by root motion, a turn for a
+  * *Not in A4:* events with a length (a sword that hurts from here to there), up and down by root motion, a turn for a
     clip that ends lying down.
 
 ### Terrain and world building (its own series, T1 to T4)
@@ -1373,6 +1373,17 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     Letters come from an atlas of distances (`Font`, stb_truetype), so one size of it is sharp at every size. `GameScreen` decides what is seen and what a button does, without a device; `ScreenHost` brings it the keys and the mouse, the same for `Game.exe` and for Play:
     while there is something to click the mouse is free and steers nobody. `ScreenPass` draws it after the anti-aliasing and the tone mapping, in display colours: no light, exposure or smaller scene touches it.
     A scene without any of it draws nothing more. Build Game takes the fonts and pictures along, and the scenes buttons lead to. Tests: `text_tests`, `screen_tests`, `screen_host_tests`, `screen_render_tests`, `game_build_tests`, `editor_ui_tests`.
+  * *Sound* (`audio/`, `game/SoundHost`; `+` > Sound; Inspector: Sound): two components. **Sound**: one or several files (`.wav`, `.mp3`, `.flac`, `.ogg`; of several another one each time), how loud and how high and by how
+    much that varies, when it plays (from the start, while somebody is in a Trigger, or when it is asked for), once or again and again with a pause or without a gap, fading in and out, and from where: the object, or everywhere (music, wind).
+    From an object it is as loud as it gets within one distance and gone at another, on its side, duller far away and behind the head, and if wanted behind walls and with Doppler. **Sound Space**: a place with an echo of its
+    own that may shut out what is outside; its shape is a Trigger. An Animation event asks for a sound (*Give it a sound*), and so does a Screen button; keyframes reach the volume, the pitch and On. Music and Menus go on behind a menu, and
+    music that the next scene has too goes on through a Scene door. Who listens is the camera the picture is of.
+    [miniaudio](https://miniaud.io) reads the files, mixes and speaks to Windows (`vendor/miniaudio`, compiled in: no DLL). Left and right, distance, Doppler and the echo are the engine's own nodes in its graph (`SoundMixer`). Files come in the
+    background; a long one is streamed. At most 64 sounds are mixed; one that is out of hearing is not, only its time goes on. Measured in Release: 0.12 ms a frame for 1000 sounds in a scene of which 56 are heard, and 0.63 ms for 10 ms of
+    64 dull voices with an echo, on the sound's own thread. A scene without a sound opens nothing.
+    In the editor a file is heard with a double click in the Content Browser or with the arrow in the Inspector, and dropped into the viewport it becomes a Sound; circles show how far it is heard. The loudspeaker beside Play mutes the editor.
+    View > Sound volumes sets how loud effects, ambience, voices, music and menus are: they are the project's, and Build Game gives them to the game with the files. `--no-sound` starts a program without loudspeakers.
+    Tests: `sound_reader_tests`, `sound_mixer_tests`, `sound_scene_tests` (none of them makes a noise), `editor_ui_tests`, `animation_events_view_tests`, `game_build_tests`.
   * *File > Build Game...* (`BuildGameWindow`, `GameBuild`): a window with the game's title (also the name of its program), the scene it starts in, its icon, its loading picture, its window's size or
     full screen (kept in the `.dxproject`), and the folder it goes to (remembered). Under it are the scenes that go along: the first one and every scene its doors lead to, and theirs, with what is
     wrong with a door (`SceneFiles`). The build runs in the background with its progress there and in the loading bar, and can be stopped. It copies the runtime with its DLLs, the

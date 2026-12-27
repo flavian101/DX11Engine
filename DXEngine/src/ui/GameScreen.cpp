@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "GameScreen.h"
+#include "audio/SoundComponents.h"
 #include "ScreenComponents.h"
 #include "ScreenLayout.h"
 #include "game/Triggers.h"
@@ -176,6 +177,7 @@ namespace DXEngine
         }
         if (!fired) return asked;
 
+        if (SoundComponent* s = fired.TryGet<SoundComponent>()) s->Ask();                                     // it clicks
         const ScreenButtonComponent& b = fired.Get<ScreenButtonComponent>();
         switch (b.does)
         {

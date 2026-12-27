@@ -12,7 +12,7 @@ follow from reading the code and were not tried.
 
 | The story wants | The scene does this | Missing |
 |---|---|---|
-| Music, wind, hooves, a bell that rings | Nothing. The bell only swings, and the hooves only raise dust | Audio |
+| Music, wind, hooves, a bell that rings | Nothing. The bell only swings, and the hooves only raise dust | Nothing any more: Sounds, once there are files for them |
 | To say what happened, or to end with a title | It is told without words: a stag of light leads the way and three lost things rise | Nothing any more: Screen texts on Triggers |
 | The camera to show the valley at the end | The player's camera rises a few metres by keys on its Spring arm, and its field of view opens a little. It cannot turn to the valley or cut away | Nothing any more: a second camera with keys on `camera.priority` |
 | Lanterns that light once somebody has passed | One Trigger with Keyframes for each waystone | Works well |
@@ -38,7 +38,7 @@ follow from reading the code and were not tried.
    solved by them; the scene itself still does it the old way.
 2. *Done:* **text on the screen**, with menus and fading to black ([ROADMAP.md](ROADMAP.md), "The screen").
 3. **"When ... then ..." with facts**: the story's memory. Saving, tasks and the interact key build on it.
-4. **Audio.** It adds the most to the mood of a scene like this one. It comes fourth only because it is large and nothing else waits for it.
+4. *Done:* **sound**: from a place, music, footsteps, echoes, volumes ([ROADMAP.md](ROADMAP.md), "Sound").
 5. **Who drives a character, following and paths**, for animals and companions.
 6. **Atmosphere zones**: fog, exposure and colours by place or event.
 
@@ -79,7 +79,6 @@ Three facts decide what can be made without code today:
 
 | Gap | Importance | Size |
 |---|---|---|
-| Audio (music, ambience, footsteps, voices) | 5 | large |
 | Game logic without code: when X (and Y, and Z) then do A, wait, do B | 5 | medium |
 | Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile | 4 | small |
 | Values keyframes do not reach (a graph's numbers, the environment, waves, switches) | 4 | small |
@@ -116,6 +115,7 @@ Three facts decide what can be made without code today:
 | Ropes, hinges, hanging things, cloth | 2 | medium |
 | Birds, fish, butterflies in a flock | 2 | small |
 | Shadow limits and picture settings are not part of a scene or game | 2 | small |
+| Sound: steps that know the ground, blows of things that fall, a river along its course, who listens (sounds, music and echoes are done) | 2 | small |
 | Text in the world, and things on the screen that follow an object or show a value of the game (text, pictures and menus on the screen are done) | 2 | small |
 | Pictures thrown by lights (cookies) | 1 | small |
 | Other languages | 1 | small |
@@ -133,14 +133,6 @@ A game with fighting needs these on top. For a world that is only explored they 
 | Resting place: health back, enemies back, the place to return to | small |
 
 Under "Read" are the pages that were opened while writing this (December 2026).
-
-### Audio (music, ambience, footsteps, voices) (importance 5, large)
-
-- **What is there:** No audio library or API in sc/, Editor/src, Game/src or DXEngine/CMakeLists.txt (links only assimp, meshoptimizer, DirectXTex, Jolt). docs/ROADMAP.md:656 'the engine has no audio yet', :558 'decided only when a game needs it'. Nearest: Project import already sorts .wav/.mp3/.ogg/.flac into 'sounds' (sc/assets/ProjectImport.cpp:218); animation events mark footsteps (sc/scene/animation/AnimationEvents.h).
-- **Today:** None inside the engine. Music can only be played by another program beside the game.
-- **Others:** Unreal: AudioComponent with attenuation. Unity: AudioSource + AudioListener. Godot: AudioStreamPlayer (flat) and AudioStreamPlayer3D (distance, direction, Doppler, heard from the camera).
-- **Proposal:** SoundComponent {file, volume, pitch, loop, playing, 3D or flat, nearest/farthest distance, optional Trigger, group: music/effects/voices}; SoundSystem in src/game, stopped with Play. Listener = the camera CameraDirector shows. New AnimationEventDoes::Sound for hooves. Sound files join AssetReferences so Build Game packs them. Backend behind one door like Jolt: miniaudio (one file, public domain, decoders and 3D sound inside) or XAudio2 (part of Windows; needs X3DAudio and an own decoder). First step (flat + 3D loops, one-shots) is medium; groups, fades and reverb zones later.
-- **Read:** https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/Engine/UAudioComponent, https://docs.unity3d.com/Manual/class-AudioSource.html, https://docs.godotengine.org/en/stable/classes/class_audiostreamplayer3d.html, https://learn.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-introduction, https://miniaud.io/
 
 ### Game logic without code: when X (and Y, and Z) then do A, wait, do B (importance 5, medium)
 
@@ -435,6 +427,21 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Today:** Give castsShadows to at most 8 local lights that can be near at once; the rest are lit without.
 - **Others:** Unreal/Unity/Godot keep such limits in project or quality settings (general knowledge).
 - **Proposal:** A 'picture' object in game.json written by Build Game: shadow distance, atlas, shadowed lights, shading quality. Later chosen in the settings menu.
+
+### Sound: what is still missing (importance 2, small)
+
+- **What is there:** Sounds from a place or everywhere, on Triggers, asked for by animation events and buttons, music through menus and Scene doors, echoes, walls, volumes ([ROADMAP.md](ROADMAP.md), "Sound").
+- **Not there:**
+  - *Steps that know the ground.* A footstep is one Sound with several files, the same on grass, wood and stone. A Collider and a terrain's layers have no name for what they are made of.
+  - *Blows.* A Rigid body that falls makes no sound: contacts of the physics ask nobody.
+  - *Who listens.* It is the camera. In third person other engines put the ears between the camera and the character, or let one choose.
+  - *Along a river.* A Sound is a point; a stream needs several, or one that glides to the nearest point of its course.
+  - *Surround and headphones.* The output is left and right. Above, below and behind are told only by being duller. Of a file with more than two channels the first two are heard.
+  - *Files.* No `.m4a` and no `.wma`: miniaudio does not read them. No bit of a long file is played by itself (a cue), and there are no crossfades between two songs in one scene but by keyframes.
+- **Others:** Unreal: physical materials choose the step, a listener can be moved, HRTF plug-ins, sound along a spline. Unity: AudioListener is a component. Godot: AudioListener3D, area buses.
+- **Proposal:** a name for the ground (`surface` on a Collider and on a terrain layer) and in a Sound files for each; `soundOnHit` {how hard, at least} beside a Rigid body; `ListenerComponent`; `along` on a Sound, naming a river.
+  The player's own volumes belong to the settings menu.
+- **Read:** https://miniaud.io/
 
 ### Text in the world, and things on the screen that follow (importance 2, small)
 

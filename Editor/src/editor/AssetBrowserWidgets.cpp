@@ -21,6 +21,7 @@ namespace DXEngine::BrowserUi
         case AssetKind::MaterialGraph: return c.kindShader;
         case AssetKind::Shader:  return c.kindShader;
         case AssetKind::Font:    return c.kindScreen;
+        case AssetKind::Sound:   return c.kindSound;
         case AssetKind::Other:   return c.kindEmpty;
         }
         return c.kindEmpty;
@@ -39,6 +40,7 @@ namespace DXEngine::BrowserUi
         case AssetKind::MaterialGraph: return Icon::States;
         case AssetKind::Shader:  return Icon::Code;
         case AssetKind::Font:    return Icon::Letters;
+        case AssetKind::Sound:   return Icon::Sound;
         case AssetKind::Other:   return Icon::File;
         }
         return Icon::File;

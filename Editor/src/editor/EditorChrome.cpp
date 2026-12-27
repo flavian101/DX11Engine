@@ -139,6 +139,7 @@ namespace DXEngine
                     ImGui::Checkbox("Cameras", &ctx.icons.cameras);
                     ImGui::Checkbox("Particle emitters", &ctx.icons.particles);
                     ImGui::Checkbox("Triggers", &ctx.icons.triggers);
+                    ImGui::Checkbox("Sounds", &ctx.icons.sounds);
                     ImGui::Checkbox("Camera preview", &ctx.cameraPreview);
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A selected camera's view, in the viewport's corner");
                     ImGui::Checkbox("Screen", &ctx.screenRects.visible);
@@ -181,7 +182,7 @@ namespace DXEngine
                 // ---- right side: display switches and play
                 const float buttons = ImGui::GetFrameHeight();
                 const float spacing = ImGui::GetStyle().ItemSpacing.x;
-                const float group = buttons * 3.0f + spacing * 5.0f + 1.0f;
+                const float group = buttons * 4.0f + spacing * 6.0f + 1.0f;
                 ImGui::SameLine();
                 // right aligned when there is room, otherwise after the tools: never on top of them
                 ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - group - ImGui::GetStyle().WindowPadding.x));
@@ -195,6 +196,21 @@ namespace DXEngine
                 {
                     env.shadows.enabled = !env.shadows.enabled;
                     Renderer::Get().SetEnvironment(env);
+                }
+                ImGui::SameLine();
+                if (EditorIcons::Button("##sound", ctx.soundMuted ? Icon::SoundOff : Icon::Sound, false, ctx.soundMuted ? "Sound: the editor is muted" : "Sound: how loud the editor is"))
+                    ImGui::OpenPopup("##soundpopup");
+                if (ImGui::BeginPopup("##soundpopup"))
+                {
+                    ImGui::TextDisabled("Here in the editor");
+                    ImGui::Checkbox("Mute", &ctx.soundMuted);
+                    float percent = ctx.soundVolume * 100.0f;
+                    ImGui::SetNextItemWidth(160.0f * scale);
+                    if (ImGui::SliderFloat("Volume", &percent, 0.0f, 100.0f, "%.0f %%")) ctx.soundVolume = percent * 0.01f;
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("The game's own volumes...")) ctx.showSoundVolumes = true;
+                    if (SoundEngine::Exists() && !SoundEngine::Get().IsHeard() && !SoundEngine::Get().Problem().empty()) ImGui::TextColored(EditorTheme::Colors().warning, "%s", SoundEngine::Get().Problem().c_str());
+                    ImGui::EndPopup();
                 }
                 Divider();
                 if (EditorIcons::Button("##play", Icon::Play, false, "Play: the scene fills the window and the game runs  (F1 stops it and puts the scene back)"))
@@ -233,11 +249,12 @@ namespace DXEngine
                 {
                     ImGui::TextUnformatted(e.Get<NameComponent>().name.c_str());
                     ImGui::SameLine();
-                    ImGui::TextColored(pal.textDim, "%s%s%s%s",
+                    ImGui::TextColored(pal.textDim, "%s%s%s%s%s",
                                        e.Has<MeshRendererComponent>() ? " mesh" : "",
                                        e.Has<LightComponent>() ? " light" : "",
                                        e.Has<ParticleEmitterComponent>() ? " particles" : "",
-                                       e.Has<SkyboxComponent>() ? " sky" : "");
+                                       e.Has<SkyboxComponent>() ? " sky" : "",
+                                       e.Has<SoundComponent>() ? " sound" : "");
                 }
                 else
                     ImGui::TextColored(pal.textDim, "Nothing selected");

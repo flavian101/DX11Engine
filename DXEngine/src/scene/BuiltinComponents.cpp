@@ -24,6 +24,7 @@
 #include "physics/TriggerComponent.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/SceneDoorComponent.h"
+#include "audio/SoundJson.h"
 #include "scene/animation/AnimationEventsJson.h"
 #include "scene/animation/AnimationStatesJson.h"
 #include "scene/keyframes/Keyframes.h"
@@ -484,6 +485,18 @@ namespace DXEngine
             const Uuid trigger = had ? own->trigger : Uuid();
             ShareKeepingRuntime<SceneDoorComponent>(fromScene, from, toScene, to);
             if (had) toScene.Registry().get<SceneDoorComponent>(to).trigger = trigger;
+        }
+
+        // which Trigger a sound or a sound space is about is each copy's own
+        template<class T>
+        void ShareSound(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const T* own = toScene.Registry().try_get<T>(to);
+            const bool had = own != nullptr;
+            const Uuid trigger = had ? own->trigger : Uuid();
+            if constexpr (requires(T t) { t.runtime; }) ShareKeepingRuntime<T>(fromScene, from, toScene, to);
+            else toScene.Registry().emplace_or_replace<T>(to, fromScene.Registry().get<T>(from));
+            if (had) toScene.Registry().get<T>(to).trigger = trigger;
         }
 
         // ---- what is on the screen: which Trigger one waits for, and which menu a button opens, are each copy's own
@@ -1425,6 +1438,16 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["rootMotion"].IsObject()) e.Add<RootMotionComponent>(RootMotionJson::Read(ctx, j["rootMotion"])); };
         t->share = ShareKeepingRuntime<RootMotionComponent>;
+
+        t = &registry.Register<SoundComponent>("Sound", "sound");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("sound", SoundJson::Write(e.Get<SoundComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["sound"].IsObject()) e.Add<SoundComponent>(SoundJson::ReadSound(ctx, j["sound"])); };
+        t->share = ShareSound<SoundComponent>;
+
+        t = &registry.Register<SoundSpaceComponent>("Sound space", "soundSpace");
+        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("soundSpace", SoundJson::Write(e.Get<SoundSpaceComponent>())); };
+        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["soundSpace"].IsObject()) e.Add<SoundSpaceComponent>(SoundJson::ReadSpace(ctx, j["soundSpace"])); };
+        t->share = ShareSound<SoundSpaceComponent>;
 
         t = &registry.Register<ScreenRectComponent>("Screen rect", "screenRect");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenRect", ScreenJson::Write(e.Get<ScreenRectComponent>())); };

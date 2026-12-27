@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "Project.h"
+#include "audio/SoundJson.h"
 #include "serialization/Json.h"
 #include <algorithm>
 #include <fstream>
@@ -80,6 +81,7 @@ namespace DXEngine
                 game.Set("width", info.game.width).Set("height", info.game.height).Set("fullScreen", info.game.fullScreen);
                 text(game, "icon", info.game.icon);
                 text(game, "loadingPicture", info.game.loadingPicture);
+                if (Json::Value sound = SoundJson::Write(info.game.sound); info.game.sound != SoundMix{}) game.Set("sound", std::move(sound)); else game.Erase("sound");
                 o.Set("game", std::move(game));
             }
             return o.Dump(2) + "\n";
@@ -106,6 +108,7 @@ namespace DXEngine
             info.game.fullScreen = game["fullScreen"].AsBool(false);
             info.game.icon = game["icon"].AsString();
             info.game.loadingPicture = game["loadingPicture"].AsString();
+            info.game.sound = SoundJson::ReadMix(game["sound"]);
             out = std::move(info);
             return true;
         }

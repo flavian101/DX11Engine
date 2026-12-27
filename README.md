@@ -81,6 +81,9 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
 * **Text, menus and fades:** `+` > **Screen** puts something over the picture: a text, a picture, a bar, a button, a pause menu, a title screen, the name of a place, a hint, a fade to black. It is
   seen in the viewport as the game will show it: click it, drag it, pull its edges. With a Trigger selected, the name, the hint and the fade wait for that one; otherwise they get their own, to be moved
   to its place. In the Inspector, **Screen Rect** says where it is and when it is seen. A menu shows while it, or something in it, is selected. **Show > Screen** hides all of it while you build.
+* **Sound:** drop a `.wav`, `.mp3`, `.flac` or `.ogg` file into the viewport and it is heard from there; the circles show how far. Or `+` > **Sound**: music, ambience, a sound when somebody walks in, footsteps (an Animation
+  Event asks for them), the echo of a place. Double click a file in the Content Browser to listen to it. A scene is heard in **Play** and in the game; the loudspeaker beside Play mutes the editor. **View > Sound volumes** says how
+  loud effects, ambience, voices, music and menus are in the game.
 * **Animation Events** (Inspector > Add Component, on something with an Animator; also in **View > Animation** for a state's clips): something that happens at a
   moment of an animation. **Find the footsteps** puts one wherever a foot comes down; or drag along the strip until the model is seen where you want it and double
   click there. Each can give off particles (**Give it dust** makes an emitter for it), fire a signal of the Animation states or play keyframes. **Root Motion** lets an

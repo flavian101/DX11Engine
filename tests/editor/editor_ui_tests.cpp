@@ -22,6 +22,12 @@
 #include "editor/SceneFileController.h"
 #include "editor/ScreenCreation.h"
 #include "editor/ScreenRects.h"
+#include "editor/HierarchyModel.h"
+#include "editor/SoundCreation.h"
+#include "editor/SoundVolumes.h"
+#include "editor/ViewportIcons.h"
+#include "assets/Project.h"
+#include "../audio/SoundTestFiles.h"
 #include "ui/ScreenComponents.h"
 #include "ui/ScreenLayout.h"
 #include "editor/SceneBrowser.h"
@@ -5177,6 +5183,126 @@ static void TestScreenThings()
     CHECK(v.ctx.selection.Is(v.middle));
 }
 
+// Nothing comes out of the loudspeakers: the program has not asked for them (SoundEngine::EnableOutput).
+static void TestSounds()
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "dx_editor_sound_tests";
+    fs::remove_all(root);
+    CHECK(Project::Create(root, "Bells").ok);
+    const fs::path bell = root / "assets/sounds/bell.wav", wind = root / "assets/sounds/wind.wav";
+    fs::create_directories(bell.parent_path());
+    WriteWav(bell, Tone(440, 1.0f, 48000), 1, 48000);
+    WriteWav(wind, Tone(100, 2.0f, 48000), 1, 48000);
+    CHECK(AssetPicker::Accepts(AssetPicker::Kind::Sound, "a/b.ogg") && AssetPicker::Accepts(AssetPicker::Kind::Sound, "b.WAV") && !AssetPicker::Accepts(AssetPicker::Kind::Sound, "b.png"));
+
+    using K = SoundCreation::Kind;
+    {
+        UiEnv env;
+        Scene scene; EditorContext ctx; ctx.scene = &scene;
+        InspectorPanel panel;
+        bool open = true;
+        auto draw = [&]
+        {
+            ImGui::SetNextWindowPos(ImVec2(40, 20));
+            ImGui::SetNextWindowSize(ImVec2(440, 680));
+            panel.OnImGui(ctx, &open);
+        };
+        Entity trigger = scene.CreateEntity("Gate");
+        trigger.Add<TriggerComponent>();
+        for (const K kind : { K::Here, K::Ambience, K::Music, K::WalkingIn, K::WhenAsked, K::Button, K::EchoOfAPlace })
+        {
+            const bool waits = kind == K::WalkingIn || kind == K::EchoOfAPlace, echo = kind == K::EchoOfAPlace;
+            Entity alone = SoundCreation::Create(scene, kind);
+            Entity with = SoundCreation::Create(scene, kind, Entity(), trigger, bell.generic_string());
+            CHECK(alone.Has<SoundComponent>() == !echo && alone.Has<SoundSpaceComponent>() == echo && alone.Has<TriggerComponent>() == waits && !with.Has<TriggerComponent>());
+            CHECK((echo ? with.Get<SoundSpaceComponent>().trigger : with.Get<SoundComponent>().trigger) == (waits ? scene.GetUuid(trigger) : Uuid()));
+            CHECK(IsOfType(with, "sound") && !IsOfType(with, "empty") && !IsOfType(trigger, "sound"));
+            for (Entity e : { alone, with })
+            {
+                ctx.selection.Set(e);
+                for (int i = 0; i < 3; ++i) Frame(draw);
+                if (!g_look.empty()) Picture(g_look + "/sound_" + std::to_string(static_cast<int>(kind)) + (e == with ? "_file.ppm" : ".ppm"));
+            }
+        }
+        ctx.selection.Set(trigger);                                                // who waits for it
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        if (!g_look.empty()) Picture(g_look + "/sound_trigger.ppm");
+
+        // heard here, and stopped again
+        Entity e = SoundCreation::Create(scene, K::Here, {}, {}, bell.generic_string());
+        e.Get<SoundComponent>().files.push_back(wind.generic_string());
+        ctx.selection.Set(e);
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        ImGuiWindow* w = ImGui::FindWindowByName("Inspector");
+        const int first = 0;
+        const ImGuiID row = ImHashData(&first, sizeof first, ImHashStr("sound", 0, ImHashStr("Sound", 0, ImHashStr("Sound", 0, w->ID))));
+        CHECK(ClickItem(draw, "Inspector", "##listen", row, 8.0f) && ctx.sounds.Listening() == bell.generic_string());
+        SoundEngine::Get().Library().Finish();
+        for (int i = 0; i < 3; ++i) { Frame(draw); ctx.sounds.Idle(0.02f); }
+        CHECK(SoundEngine::Get().Mixer().PlayingCount() == 1 && !SoundEngine::Get().IsHeard());
+        if (!g_look.empty()) Picture(g_look + "/sound_listening.ppm");
+        CHECK(ClickItem(draw, "Inspector", "##listen", row, 8.0f) && ctx.sounds.Listening().empty());
+        CHECK(!ctx.editsPending);                                                  // (it changes nothing)
+    }
+    {
+        // the volumes, kept with the project
+        UiEnv env;
+        SoundVolumes volumes;
+        CHECK(volumes.Of(root.generic_string()) == SoundMix());
+        Project::Opened project = Project::Open(root);
+        project.info.game.sound.groups[static_cast<size_t>(SoundGroup::Music)] = 0.5f;
+        project.info.game.title = "Bells";
+        fs::last_write_time(project.file, fs::last_write_time(project.file) - std::chrono::seconds(5));
+        volumes.Of(root.generic_string());
+        CHECK(Project::Save(project.file, project.info).empty() && volumes.Of(root.generic_string()).Of(SoundGroup::Music) == 0.5f);      // written by somebody else meanwhile
+        bool open = true;
+        std::string problem;
+        auto draw = [&] { ImGui::SetNextWindowPos(ImVec2(40, 20)); volumes.OnImGui(root.generic_string(), open, [&](const std::string& line) { problem = line; }); };
+        for (int i = 0; i < 3; ++i) Frame(draw);
+        if (!g_look.empty()) Picture(g_look + "/sound_volumes.ppm");
+        ImGuiWindow* w = ImGui::FindWindowByName(SoundVolumes::kWindowTitle);
+        CHECK(ClickItem(draw, SoundVolumes::kWindowTitle, "##v", ImHashStr("Voices", 0, ImHashStr("sound volumes", 0, w->ID)), 12.0f));
+        Frame(draw);
+        const SoundMix kept = Project::Open(root).info.game.sound;
+        CHECK(problem.empty() && kept.groups[static_cast<size_t>(SoundGroup::Voices)] < 0.9f && kept.Of(SoundGroup::Music) == 0.5f && kept == volumes.Of(root.generic_string()));
+        CHECK(Project::Open(root).info.game.title == "Bells");
+    }
+    {
+        // the Content Browser: listened to, and put into the scene (as when dropped on the viewport)
+        UiEnv env;
+        Scene scene; EditorContext ctx; ctx.scene = &scene; ctx.projectRoot = root.generic_string();
+        AssetsPanel panel;
+        panel.SetAssetsFolder((root / "assets").generic_string());
+        bool open = true;
+        auto draw = [&] { ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ImVec2(1000, 600)); panel.OnImGui(ctx, &open); };
+        panel.OpenFolder("sounds");
+        for (int i = 0; i < 3; ++i) { panel.Update(ctx); Frame(draw); }
+        if (!g_look.empty()) Picture(g_look + "/sound_browser.ppm");
+        ctx.droppedAssets = { bell.generic_string(), wind.generic_string() };
+        panel.Update(ctx);
+        Entity a = scene.FindByName("bell"), b = scene.FindByName("wind");
+        CHECK(a.IsValid() && b.IsValid() && ctx.selection.Count() == 2 && ctx.editsPending);
+        if (a.IsValid()) CHECK(a.Get<SoundComponent>().files == std::vector<std::string>{ "assets/sounds/bell.wav" } && a.Get<SoundComponent>().repeats);
+    }
+    // ---- in the viewport: how far it is heard, and its icon
+    ViewportMultiRig v;
+    Entity e = SoundCreation::Create(v.scene, K::Here);
+    e.Get<TransformComponent>().position = { 0, -2, 0 };
+    v.ctx.selection.Set(e);
+    v.Draw();
+    if (!g_look.empty()) Picture(g_look + "/sound_viewport.ppm");
+    v.ctx.selection.Clear();
+    v.Click(v.Screen({ 0, -2, 0 }));
+    CHECK(v.ctx.selection.Is(e));
+    v.ctx.icons.sounds = false;
+    v.Click(v.Screen({ 0, -2, 0 }));
+    CHECK(!v.ctx.selection.Is(e));
+    SoundEngine::Shutdown();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 int main(int argc, char** argv)
 {
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
@@ -5195,6 +5321,7 @@ int main(int argc, char** argv)
         { "viewport panel: camera, outline, pick, frame",   TestViewportWithCamera },
         { "viewport: a Collider shaped by hand",             TestShapeAColliderByHand },
         { "the screen: made, edited, moved and sized",       TestScreenThings },
+        { "sounds: made, chosen, listened to, dropped, volumes", TestSounds },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
         { "landscape mode: biome presets ask before paint", TestTerrainBiomeButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },

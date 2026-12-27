@@ -10,6 +10,7 @@
 #include "game/GameSystems.h"
 #include "game/SceneChanger.h"
 #include "game/ScreenHost.h"
+#include "game/SoundHost.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureStreaming.h"
@@ -37,7 +38,8 @@ using namespace DXEngine;
 // while it is held: click). Gameplay is the engine's built-in systems (GameSystems): characters, rotators, movers.
 //   click  the mouse looks       Esc  lets the mouse go; again: quit (a scene with a menu on Esc: that menu)
 //   Alt + Enter  the whole screen, and back
-// Scene doors lead from one scene to the next (SceneChanger). Texts, pictures, buttons and menus are over the picture (ScreenHost).
+// Scene doors lead from one scene to the next (SceneChanger). Texts, pictures, buttons and menus are over the picture (ScreenHost),
+// sounds and music are heard (SoundHost).
 struct FoundGame
 {
     std::vector<std::filesystem::path> folders;                     // where a game.json was looked for
@@ -77,7 +79,7 @@ public:
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last (anew in each scene)
     }
 
-    void OnDetach() override { m_Game.Stop(m_Scene); }
+    void OnDetach() override { m_Game.Stop(m_Scene); m_Sounds.Reset(); }
 
     void OnUpdate(float dt) override
     {
@@ -107,6 +109,7 @@ public:
             camera = m_Fly->GetCamera();
         }
 
+        m_Sounds.Update(m_Scene, SoundEar::Of(*camera), { gameTime, dt, m_Screen.Paused(), m_Doors.Cover() });
         Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));     // places seen only from near
         const Window& window = Application::Get().GetWindow();
         ScreenHost::Show(m_Scene, Renderer::Get().GetMainView(), static_cast<float>(window.GetWidth()), static_cast<float>(window.GetHeight()));
@@ -160,6 +163,7 @@ private:
         environment.shading.waterMirrorSteps = project.waterMirrorSteps;
         Renderer::Get().SetEnvironment(environment);
         const std::string root = m_Found.game->folder.generic_string();
+        m_Sounds.mix = project.sound;
         if (!project.loadingPicture.empty())
             m_LoadingPicture = ImageLoader::LoadTexture2D(*Renderer::Get().GetDevice(), AssetNames::FromStoredPath(project.loadingPicture, root), TextureColorSpace::Linear);
 
@@ -197,6 +201,7 @@ private:
         TerrainDataStore::Instance().RetainOnly(grounds);
         TextureStreaming::Expect();
         ScreenDrawing::Prepare(m_Scene);
+        m_Sounds.SceneChanged(m_Scene);
         m_Director.Reset();                                         // a cut to its camera
         Renderer::Get().CutViews();
         Renderer::Get().RequestReflectionProbes();
@@ -271,6 +276,7 @@ private:
     SceneChanger m_Doors;                                           // from scene to scene
     SceneChanger::Host m_DoorHost;
     ScreenHost m_Screen;                                            // texts, buttons, menus
+    SoundHost m_Sounds;
     EngineAssetBridge* m_Bridge = nullptr;                          // of the scene being loaded, while it is
     std::function<ModelImporter::LoadFunction()> m_Reader;
     std::shared_ptr<RHI::ITexture> m_LoadingPicture;                // null: the screen is black meanwhile

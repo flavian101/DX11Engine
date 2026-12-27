@@ -6,6 +6,7 @@
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "ui/ScreenComponents.h"
+#include "audio/SoundComponents.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/EditorFlags.h"
 #include "scene/LinkedCopies.h"
@@ -34,6 +35,7 @@ namespace DXEngine
             if (e.Has<ReflectionProbeComponent>()) return { Icon::Probe, p.kindProbe };
             if (e.Has<ScreenRectComponent>())
                 return { e.Has<ScreenTextComponent>() && !e.Has<ScreenButtonComponent>() ? Icon::Letters : e.Has<ScreenImageComponent>() && !e.Has<ScreenMenuComponent>() ? Icon::Image : Icon::Screen, p.kindScreen };
+            if ((e.Has<SoundComponent>() || e.Has<SoundSpaceComponent>()) && !e.Has<MeshRendererComponent>()) return { Icon::Sound, p.kindSound };
             if (e.Has<SceneDoorComponent>())    return { Icon::Door, p.kindTrigger };
             if (e.Has<TriggerComponent>())      return { Icon::Trigger, p.kindTrigger };
             return { Icon::Entity, p.kindEmpty };

@@ -11,7 +11,7 @@ namespace DXEngine
     {
         const EnumName<AnimationEventDoes> kDoes[] = {
             { AnimationEventDoes::Nothing, "nothing" }, { AnimationEventDoes::Particles, "particles" },
-            { AnimationEventDoes::Signal, "signal" }, { AnimationEventDoes::Keyframes, "keyframes" } };
+            { AnimationEventDoes::Signal, "signal" }, { AnimationEventDoes::Keyframes, "keyframes" }, { AnimationEventDoes::Sound, "sound" } };
     }
 
     Value AnimationEventsJson::Write(const AnimationEventsComponent& events)

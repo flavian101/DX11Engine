@@ -16,11 +16,13 @@
 //
 //     { "format": "dxengine.project", "version": 1, "name": "My Game", "startScene": "assets/scenes/level1.dxscene",
 //       "game": { "title": "My Game", "width": 1280, "height": 720, "fullScreen": false,       what File > Build Game makes of it (all of it may be missing)
-//                 "icon": "assets/textures/icon.png", "loadingPicture": "assets/textures/loading.png" } }
+//                 "icon": "assets/textures/icon.png", "loadingPicture": "assets/textures/loading.png",
+//                 "sound": { "all": 0.9, "music": 0.7 } } }                                       (effects, ambience, voices, menus; what is missing is 1)
 //
 // Unknown keys are ignored, so an older editor opens a newer project as far as it can. The engine's own files (shaders, the terrain
 // presets' textures) are not in a project: see EngineRoot and AssetNames' "engine:" names.
 // ============================================================================
+#include "audio/SoundComponents.h"
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -40,6 +42,7 @@ namespace DXEngine
             bool fullScreen = false;
             std::string icon;            // a picture; "" = the engine's
             std::string loadingPicture;  // shown while a scene is loaded; "" = none
+            SoundMix sound;              // how loud the music, the voices ... are to each other
             bool operator==(const Game&) const = default;
         } game;
     };

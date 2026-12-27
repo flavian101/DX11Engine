@@ -5,6 +5,7 @@
 #include "editor/AssetPicker.h"
 #include "editor/EditorContext.h"
 #include "editor/PropertyGrid.h"
+#include "editor/SoundCreation.h"
 #include "physics/TriggerComponent.h"
 #include "ui/Font.h"
 #include "ui/ScreenComponents.h"
@@ -241,6 +242,11 @@ namespace DXEngine
                 PropertyGrid::Color3("Chosen", &b.chosen.x);
                 PropertyGrid::End();
                 PropertyGrid::Note("The colours of all that is in it are taken times these. The mouse chooses it, or the arrow keys and Enter.");
+                if (!e.Has<SoundComponent>())
+                {
+                    if (ImGui::SmallButton("Give it a sound")) { e.Add<SoundComponent>(SoundCreation::Settings(SoundCreation::Kind::Button)); ctx.MarkEdited(); }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Heard when it is clicked: a Sound that waits to be asked for");
+                }
                 if (b.does == ButtonDoes::GoToScene)
                     if (const std::string problem = ArrivalField::Problem(b.arriveAt, b.scene); !problem.empty()) PropertyGrid::Note("%s", problem.c_str());
                 if (b.does == ButtonDoes::CloseMenu && ctx.scene)

@@ -5,6 +5,8 @@
 #include "EditorTheme.h"
 #include "PropertyGrid.h"
 #include "SceneEditing.h"
+#include "SoundCreation.h"
+#include "inspector/SoundField.h"
 #include "game/AnimationEventsSystem.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Components.h"
@@ -23,7 +25,7 @@ namespace DXEngine
     {
         constexpr float kFlash = 0.35f;                          // seconds a mark stays lit
         constexpr const char* kFootstep = "Footstep";
-        const char* kDoes[] = { "Nothing (for a game's code)", "Particles", "Fires a signal", "Plays keyframes" };
+        const char* kDoes[] = { "Nothing (for a game's code)", "Particles", "Fires a signal", "Plays keyframes", "Sound" };
 
         // Where the clip is right now, 0..1; below 0 when it does not play
         float PlaysAt(Entity animated, const std::string& clip)
@@ -290,7 +292,7 @@ namespace DXEngine
                 if (ImGui::IsItemActive()) { events.runtime.lookClip = m_Clip; events.runtime.lookPart = e.at; }
             }
             int does = static_cast<int>(e.does);
-            if (PropertyGrid::Combo("Does", does, kDoes, 4)) { e.does = static_cast<AnimationEventDoes>(does); e.target = Uuid(); changed = true; }
+            if (PropertyGrid::Combo("Does", does, kDoes, IM_ARRAYSIZE(kDoes))) { e.does = static_cast<AnimationEventDoes>(does); e.target = Uuid(); changed = true; }
             if (e.does != AnimationEventDoes::Nothing)
             {
                 const Entity named = e.target ? scene.FindByUuid(e.target) : Entity();
@@ -304,6 +306,7 @@ namespace DXEngine
                     if (ImGui::Selectable("Its own", !e.target)) { e.target = Uuid(); changed = true; }
                     if (e.does == AnimationEventDoes::Particles)      Targets<ParticleEmitterComponent>(scene, e.target, changed);
                     else if (e.does == AnimationEventDoes::Signal)    Targets<AnimationStatesComponent>(scene, e.target, changed);
+                    else if (e.does == AnimationEventDoes::Sound)     Targets<SoundComponent>(scene, e.target, changed);
                     else                                              Targets<KeyframesComponent>(scene, e.target, changed);
                     ImGui::EndCombo();
                 }
@@ -312,6 +315,7 @@ namespace DXEngine
                     float amount = static_cast<float>(e.amount);
                     if (PropertyGrid::Float("How many", amount, 0.2f, 0.0f, static_cast<float>(AnimationEvent::kMostParticles), "%.0f")) e.amount = static_cast<int>(std::lround(amount));
                 }
+                if (e.does == AnimationEventDoes::Sound && found.IsValid()) SoundField::Files(ctx, scene.Registry().get<SoundComponent>(found.Id()));
                 if (e.does == AnimationEventDoes::Signal)
                 {
                     PropertyGrid::Label("Signal");
@@ -349,6 +353,17 @@ namespace DXEngine
                     changed = true;
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Particle emitter at its feet that gives off dust only when an event asks for it");
+                PropertyGrid::SameLineIfFits("Remove it");
+            }
+            else if (e.does == AnimationEventDoes::Sound)
+            {
+                if (ImGui::Button("Give it a sound"))
+                {
+                    SoundCreation::Create(scene, SoundCreation::Kind::WhenAsked, animated);
+                    e.target = Uuid();
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Sound at its feet that is heard only when an event asks for it");
                 PropertyGrid::SameLineIfFits("Remove it");
             }
             else PropertyGrid::Note(e.does == AnimationEventDoes::Signal ? "There are no Animation states to fire it in." : "There are no Keyframes on it: choose whose.");

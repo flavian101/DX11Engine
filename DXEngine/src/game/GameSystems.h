@@ -62,6 +62,7 @@ namespace DXEngine
 
         std::unique_ptr<IGameSystem> MakeTriggerSystem();
         std::unique_ptr<IGameSystem> MakeParticlesSystem(std::shared_ptr<ScenePhysics> physics);
+        std::unique_ptr<IGameSystem> MakeSoundsSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics);
 
         // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide'), trailing ('lagSpeed').

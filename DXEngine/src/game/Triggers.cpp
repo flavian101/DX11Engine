@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "Triggers.h"
+#include "audio/SoundComponents.h"
 #include "game/GameSystems.h"
 #include "physics/ColliderShapes.h"
 #include "physics/RigidBodyComponent.h"
@@ -161,6 +162,8 @@ namespace DXEngine
             if (KeyframesComponent* k = one.TryGet<KeyframesComponent>()) follow(k->trigger);
             if (SceneDoorComponent* d = one.TryGet<SceneDoorComponent>()) follow(d->trigger);
             if (ParticleEmitterComponent* p = one.TryGet<ParticleEmitterComponent>()) follow(p->trigger);
+            if (SoundComponent* s = one.TryGet<SoundComponent>()) follow(s->trigger);
+            if (SoundSpaceComponent* s = one.TryGet<SoundSpaceComponent>()) follow(s->trigger);
             if (ScreenRectComponent* r = one.TryGet<ScreenRectComponent>()) follow(r->trigger);
             if (ScreenButtonComponent* b = one.TryGet<ScreenButtonComponent>()) follow(b->menu);
             if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())

@@ -30,6 +30,13 @@ namespace DXEngine::LightShapes
         }
     }
 
+    void Ball(std::vector<XMFLOAT3>& out, const XMFLOAT3& centre, float radius, int segments)
+    {
+        Circle(out, centre, { 1, 0, 0 }, { 0, 1, 0 }, radius, segments);          // world aligned: a ball does not turn
+        Circle(out, centre, { 1, 0, 0 }, { 0, 0, 1 }, radius, segments);
+        Circle(out, centre, { 0, 1, 0 }, { 0, 0, 1 }, radius, segments);
+    }
+
     LightShape Build(const LightComponent& light, const XMFLOAT4X4& world, int segments)
     {
         LightShape shape;
@@ -41,9 +48,7 @@ namespace DXEngine::LightShapes
         switch (light.type)
         {
         case LightType::Point:
-            Circle(shape.solid, p, { 1, 0, 0 }, { 0, 1, 0 }, range, segments);       // world aligned: a sphere does not turn
-            Circle(shape.solid, p, { 1, 0, 0 }, { 0, 0, 1 }, range, segments);
-            Circle(shape.solid, p, { 0, 1, 0 }, { 0, 0, 1 }, range, segments);
+            Ball(shape.solid, p, range, segments);
             break;
 
         case LightType::Spot:

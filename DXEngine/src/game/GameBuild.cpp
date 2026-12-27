@@ -195,6 +195,7 @@ namespace DXEngine
                     project.height = m_Options.height;
                     project.fullScreen = m_Options.fullScreen;
                     if (!m_Options.loadingPicture.empty()) project.loadingPicture = MapFile(m_Options.loadingPicture);
+                    project.sound = m_Options.sound;
                     project.antiAliasing = m_Options.antiAliasing;
                     project.waterMirrorSteps = m_Options.waterMirrorSteps;
                     CopyCookedTextures();

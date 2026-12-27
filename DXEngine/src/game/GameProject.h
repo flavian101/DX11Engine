@@ -1,4 +1,5 @@
 #pragma once
+#include "audio/SoundComponents.h"
 #include "renderer/Core/AntiAliasing.h"
 #include <filesystem>
 #include <optional>
@@ -21,6 +22,7 @@ namespace DXEngine
     //       "width": 1280, "height": 720,             of the window's picture
     //       "fullScreen": false,                      true: the whole screen from the start (Alt + Enter changes it)
     //       "loadingPicture": "assets/textures/a.png",  shown while a scene is loaded; without it the screen is black
+    //       "sound": { "all": 1, "music": 0.7 },      how loud: all of it, and effects, ambience, voices, music, menus; what is missing is 1
     //       "waterMirrorSteps": 0                     how carefully water mirrors its banks: 0 = not (as without it), 8 is normal, 32 the most
     //     }
     //
@@ -38,6 +40,7 @@ namespace DXEngine
         int width = kDefaultWidth, height = kDefaultHeight;
         bool fullScreen = false;
         std::string loadingPicture;
+        SoundMix sound;
         AntiAliasingSettings antiAliasing;
         int waterMirrorSteps = 0;
 

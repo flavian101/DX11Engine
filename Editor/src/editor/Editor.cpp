@@ -70,6 +70,9 @@ namespace DXEngine
         m_Ctx.icons.triggers = m_Prefs.triggerIcons;
         m_Ctx.cameraPreview = m_Prefs.cameraPreview;
         m_Ctx.screenRects.visible = m_Prefs.showScreen;
+        m_Ctx.icons.sounds = m_Prefs.soundIcons;
+        m_Ctx.soundMuted = m_Prefs.soundMuted;
+        m_Ctx.soundVolume = m_Prefs.soundVolume;
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
         m_Assets.Importer().SetLoadFunction(MakeModelLoaderFunction([this] { return Device(); }, m_Loaded));
 
@@ -525,6 +528,8 @@ namespace DXEngine
             if (files.Wait() && m_Assets.IsReading()) Notify("It is done as soon as the files being read are loaded");
             return;
         }
+        m_Ctx.sounds.Reset();                             // (a long sound that is listened to holds on to its file)
+        if (!m_Ctx.sounds.IsSilent()) return;             // in a moment
         if (files.HasWaited()) { files.LookAgain(m_Ctx); return; }
         CommitEdits();
         m_Ctx.timeline.Rest(m_Ctx);
@@ -569,6 +574,7 @@ namespace DXEngine
         if (!r.renamed.Empty() || !r.deleted.empty())
         {
             Fonts::Forget();
+            if (SoundEngine::Exists()) SoundEngine::Get().Library().Refresh();
             if (Renderer::HasInstance()) Renderer::Get().ForgetSprites();
         }
         m_Assets.FilesChanged(m_Ctx, r);
@@ -628,6 +634,7 @@ namespace DXEngine
 
         m_Doors.Reset();
         m_Screen.Reset();
+        m_Ctx.sounds.Reset();
         ScreenDrawing::Prepare(*m_Ctx.scene);
         m_Notice.clear();
         m_NoticeSeconds = 0.0f;
@@ -677,6 +684,7 @@ namespace DXEngine
         const bool elsewhere = !m_Doors.Current().empty();        // it went through a Scene door: the last picture is of another place
         m_Doors.Reset();
         m_Screen.Reset();
+        m_Ctx.sounds.Reset();
         ShowCover();
         const PlayMode::Outcome r = m_Play.Stop(m_Ctx, m_Game, MakeBridge());
         if (elsewhere && Renderer::HasInstance()) Renderer::Get().CutViews();
@@ -727,6 +735,14 @@ namespace DXEngine
         return false;
     }
 
+    void Editor::Hear(const std::shared_ptr<Camera>& camera, float deltaSeconds)
+    {
+        if (SoundEngine::Exists()) SoundEngine::Get().Mixer().SetVolume(m_Ctx.soundMuted ? 0.0f : m_Ctx.soundVolume);
+        if (!IsPlaying() || !m_Ctx.scene || !camera) { m_Ctx.sounds.Idle(deltaSeconds); return; }
+        m_Ctx.sounds.mix = m_Volumes.Of(ProjectRoot());
+        m_Ctx.sounds.Update(*m_Ctx.scene, SoundEar::Of(*camera), { GameTime(deltaSeconds), deltaSeconds, m_Screen.Paused(), m_Doors.Cover() });
+    }
+
     void Editor::ShowScreen()
     {
         if (!m_Ctx.scene || !Renderer::HasInstance() || !Application::HasInstance()) return;
@@ -757,6 +773,7 @@ namespace DXEngine
         host.changed = [this]
         {
             m_Play.SceneChanged(m_Ctx);
+            m_Ctx.sounds.SceneChanged(*m_Ctx.scene);
             ScreenDrawing::Prepare(*m_Ctx.scene);
             TextureStreaming::Expect();
             Renderer::Get().CutViews();
@@ -1065,6 +1082,7 @@ namespace DXEngine
         }
         { DX_CPU_SCOPE("Scene file"); m_SceneFile->OnImGui(m_Ctx); }                       // the "unsaved changes" question, while one is pending
         m_BuildGame.OnImGui();
+        m_Volumes.OnImGui(ProjectRoot(), m_Ctx.showSoundVolumes, [this](const std::string& line) { LogLine(line, true); });
         { DX_CPU_SCOPE("Collision costs"); m_CollisionCosts.OnImGui(m_Ctx, m_ShowCollisionCosts); }
         { DX_CPU_SCOPE("Scene dialogs"); m_SceneBrowser.DrawDialogs(); }                      // Save Scene / Open Scene / Rename / Delete, while one is open
 
@@ -1095,12 +1113,16 @@ namespace DXEngine
         const int icons = (m_Ctx.icons.lights ? 1 : 0) | (m_Ctx.icons.cameras ? 2 : 0) | (m_Ctx.icons.particles ? 4 : 0);
         if ((m_Ctx.showBounds != m_Prefs.showBounds || m_Ctx.outline.width != m_Prefs.outlineWidth || icons != m_Prefs.showIcons
              || m_Ctx.showCollision != m_Prefs.showCollision || m_Ctx.solidWhenPlaced != m_Prefs.solidWhenPlaced
-             || m_Ctx.icons.triggers != m_Prefs.triggerIcons || m_Ctx.cameraPreview != m_Prefs.cameraPreview || m_Ctx.screenRects.visible != m_Prefs.showScreen) && !ImGui::IsAnyItemActive())
+             || m_Ctx.icons.triggers != m_Prefs.triggerIcons || m_Ctx.cameraPreview != m_Prefs.cameraPreview || m_Ctx.screenRects.visible != m_Prefs.showScreen
+             || m_Ctx.icons.sounds != m_Prefs.soundIcons || m_Ctx.soundMuted != m_Prefs.soundMuted || m_Ctx.soundVolume != m_Prefs.soundVolume) && !ImGui::IsAnyItemActive())
         {
             m_Prefs.showIcons = icons;
             m_Prefs.triggerIcons = m_Ctx.icons.triggers;
             m_Prefs.cameraPreview = m_Ctx.cameraPreview;
             m_Prefs.showScreen = m_Ctx.screenRects.visible;
+            m_Prefs.soundIcons = m_Ctx.icons.sounds;
+            m_Prefs.soundMuted = m_Ctx.soundMuted;
+            m_Prefs.soundVolume = m_Ctx.soundVolume;
             m_Prefs.showCollision = m_Ctx.showCollision;
             m_Prefs.solidWhenPlaced = m_Ctx.solidWhenPlaced;
             m_Prefs.showBounds = m_Ctx.showBounds;                 // the viewport's Show menu, remembered once a drag has ended
@@ -1333,6 +1355,8 @@ namespace DXEngine
             ImGui::Separator();
             ImGui::MenuItem("Collision", nullptr, &m_Ctx.showCollision);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("What is solid while the game runs, as lines (also during Play). Green: stands still, red: that too, and heavy, blue: moves");
+            ImGui::MenuItem(SoundVolumes::kWindowTitle, nullptr, &m_Ctx.showSoundVolumes);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("How loud the game's music, effects ... are to each other");
             ImGui::MenuItem("Collision costs", nullptr, &m_ShowCollisionCosts);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("What each solid model costs, the heaviest first, and a button to make it quicker");
             if (ImGui::BeginMenu("UI scale"))

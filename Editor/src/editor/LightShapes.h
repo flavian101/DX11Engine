@@ -19,6 +19,8 @@ namespace DXEngine
     namespace LightShapes
     {
         // 'world': the light entity's world matrix (position, and +Z = where it points). 'segments' per circle.
+        // A ball about 'centre', as three circles: how far a sound is heard.
+        void Ball(std::vector<DirectX::XMFLOAT3>& out, const DirectX::XMFLOAT3& centre, float radius, int segments = 48);
         LightShape Build(const LightComponent& light, const DirectX::XMFLOAT4X4& world, int segments = 48);
     }
 }

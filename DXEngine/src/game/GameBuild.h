@@ -55,6 +55,7 @@ namespace DXEngine
             std::string programName;                // the game's .exe is called this ("My Game", without .exe); empty = as the executable is
             std::filesystem::path icon;             // an .ico or a picture (ProgramIcon); empty = the engine's
             std::string loadingPicture;             // as the project stores it; empty = none (GameProject)
+            SoundMix sound;                        // how loud the groups are to each other
             int width = GameProject::kDefaultWidth, height = GameProject::kDefaultHeight;
             bool fullScreen = false;
             AntiAliasingSettings antiAliasing;      // what the game is drawn with (game.json)

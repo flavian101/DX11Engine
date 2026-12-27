@@ -219,7 +219,7 @@ namespace DXEngine
             bool ForScene() const { return addToScene || then; }
             bool Undisturbed(const EditorContext& ctx, const std::vector<Uuid>& selected) const;     // nothing has been done or chosen since
         };
-        enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Materials, Other };
+        enum class Chip { All, Models, Textures, Skyboxes, Scenes, Prefabs, Materials, Sounds, Other };
         struct GridItem { const Assets::FolderNode* folder = nullptr; size_t asset = 0; };      // folder != null: a folder tile; else its place in Shown()
         // A file of "Used by this scene": as an entry (outside the assets folder: 'path' is the full one), and what the scene says about it.
         struct UsedEntry { Assets::AssetEntry entry; SceneAsset info; };

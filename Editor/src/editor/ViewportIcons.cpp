@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ViewportIcons.h"
+#include "audio/SoundComponents.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "scene/ReflectionProbeComponent.h"
@@ -7,6 +8,7 @@
 #include "EditorSelection.h"
 #include "EditorTheme.h"
 #include "ViewportMath.h"
+#include "ui/ScreenComponents.h"
 #include "scene/Components.h"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +66,12 @@ namespace DXEngine::ViewportIcons
                 if (!settings.lights) continue;
                 icon.icon = Icon::Probe;
                 colour = pal.kindProbe;
+            }
+            else if ((e.Has<SoundComponent>() || e.Has<SoundSpaceComponent>()) && !e.Has<MeshRendererComponent>() && !e.Has<ScreenRectComponent>())
+            {
+                if (!settings.sounds) continue;
+                icon.icon = Icon::Sound;
+                colour = pal.kindSound;
             }
             else if ((e.Has<TriggerComponent>() || e.Has<SceneDoorComponent>()) && !e.Has<MeshRendererComponent>())
             {

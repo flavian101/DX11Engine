@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "game/AnimationEventsSystem.h"
+#include "audio/SoundComponents.h"
 #include "game/AnimationSources.h"
 #include "game/GameSystems.h"
 #include "scene/Scene.h"
@@ -12,10 +13,14 @@ namespace DXEngine
     namespace
     {
         template<typename T>
+        bool Waits(const T&) { return true; }
+        bool Waits(const SoundComponent& s) { return s.plays == SoundPlays::WhenAsked; }       // (not the breathing beside the footsteps)
+
+        template<typename T>
         Entity FirstBelow(Scene& scene, Entity entity)
         {
             if (!entity.IsValid()) return {};
-            if (entity.Has<T>()) return entity;
+            if (const T* c = entity.TryGet<T>(); c && Waits(*c)) return entity;
             for (Entity child = scene.FirstChild(entity); child.IsValid(); child = scene.NextSibling(child))
                 if (const Entity found = FirstBelow<T>(scene, child); found.IsValid()) return found;
             return {};
@@ -56,6 +61,7 @@ namespace DXEngine
         case AnimationEventDoes::Particles: return About<ParticleEmitterComponent>(scene, animated, e);
         case AnimationEventDoes::Signal:    return About<AnimationStatesComponent>(scene, animated, e);
         case AnimationEventDoes::Keyframes: return About<KeyframesComponent>(scene, animated, e);
+        case AnimationEventDoes::Sound:     return About<SoundComponent>(scene, animated, e);
         }
         return {};
     }
@@ -68,6 +74,7 @@ namespace DXEngine
         {
         case AnimationEventDoes::Nothing:   break;
         case AnimationEventDoes::Particles: who.Get<ParticleEmitterComponent>().Emit(std::clamp(e.amount, 0, AnimationEvent::kMostParticles)); break;
+        case AnimationEventDoes::Sound:     who.Get<SoundComponent>().Ask(); break;
         case AnimationEventDoes::Signal:    return AnimationStates::Fire(who.Get<AnimationStatesComponent>(), e.signal);
         case AnimationEventDoes::Keyframes:
         {

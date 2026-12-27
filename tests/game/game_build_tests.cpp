@@ -1,6 +1,7 @@
 // File > Build Game without the editor: GameBuild copies the runtime, the shaders, the start scene and every file the scene names into
 // a temp folder, rewrites the names to point there, and the scene loads from that folder alone (with the engine's own bridge too).
 // No GPU: the "Game.exe" is a stand-in file and textures are checked by name, not decoded.
+#include "audio/SoundComponents.h"
 #include "assets/AssetNames.h"
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelCache.h"
@@ -149,6 +150,7 @@ struct TestProject
         WriteFile(root / "assets/shaders/Lit.hlsl", "float4 main() : SV_Target { return 1; }");
         WriteFile(root / "assets/shaders/include/Common.hlsli", "// common");
         WriteFile(root / "licenses/JoltPhysics.txt", "Copyright Jorrit Rouwe");
+        WriteFile(root / "licenses/miniaudio.txt", "David Reid");
         WriteFile(root / "assets/textures/grass.jpg", "grass pixels");
         WriteFile(root / "assets/textures/unused.jpg", "not named by the scene");
         for (const char* face : { "px", "nx", "py", "ny", "pz", "nz" }) WriteFile(root / (std::string("assets/sky/") + face + ".png"), face);
@@ -217,8 +219,15 @@ static std::string MakeScene(TestProject& p)
     title.Add<ScreenButtonComponent>().does = ButtonDoes::GoToScene;
     title.Get<ScreenButtonComponent>().scene = "scenes/end.dxscene";
 
+    // what is heard: several files of one sound, one of them from elsewhere
+    Entity bell = scene.CreateEntity("Bell");
+    bell.Add<SoundComponent>().files = { "assets/sounds/bell.wav", (p.elsewhere / "gong.ogg").generic_string() };
+
     const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
     CHECK(saved.warnings.empty());
+    WriteFile(p.root / "assets/sounds/bell.wav", "ding");
+    WriteFile(p.root / "assets/sounds/unused.wav", "dong");
+    WriteFile(p.elsewhere / "gong.ogg", "a gong");
     WriteFile(p.root / "assets/fonts/Old.ttf", "letters");
     WriteFile(p.elsewhere / "frame.png", "a frame");
     WriteFile(p.root / "scenes/end.dxscene", saved.text);                                  // the same scene again: its button leads to itself
@@ -241,6 +250,7 @@ static void TestBuildAndLoad()
     options.title = "Island";
     options.antiAliasing.method = AntiAliasing::Fxaa;
     options.waterMirrorSteps = 5;
+    options.sound.groups[static_cast<size_t>(SoundGroup::Music)] = 0.5f;
     const GameBuild::Result r = GameBuild::Build(options);
     CHECK(r.ok && r.error.empty());
     for (const std::string& w : r.warnings) std::printf("  warning: %s\n", w.c_str());
@@ -253,12 +263,14 @@ static void TestBuildAndLoad()
     CHECK(fs::is_regular_file(p.output / "assets/shaders/Lit.hlsl") && fs::is_regular_file(p.output / "assets/shaders/include/Common.hlsli"));
     GameProject project;
     CHECK(GameProject::FromJson(ReadFile(p.output / "game.json"), project).ok);
-    CHECK(project.title == "Island" && project.startScene == "scenes/island.dxscene" && project.antiAliasing.method == AntiAliasing::Fxaa && project.waterMirrorSteps == 5);
+    CHECK(project.title == "Island" && project.startScene == "scenes/island.dxscene" && project.antiAliasing.method == AntiAliasing::Fxaa && project.waterMirrorSteps == 5 && project.sound == options.sound);
+    CHECK(fs::is_regular_file(p.output / "licenses/miniaudio.txt"));
     CHECK(project.StartScenePath(p.output) == r.startScene && fs::is_regular_file(r.startScene));
 
     // what the scene names, and only that
     CHECK(fs::is_regular_file(p.output / "assets/textures/grass.jpg"));                    // inside the project: the same place
     CHECK(!fs::exists(p.output / "assets/textures/unused.jpg"));
+    CHECK(ReadFile(p.output / "assets/sounds/bell.wav") == "ding" && !fs::exists(p.output / "assets/sounds/unused.wav"));
     CHECK(fs::is_regular_file(p.output / "assets/fonts/Old.ttf") && r.scenes == 2 && fs::is_regular_file(p.output / "scenes/end.dxscene"));
     CHECK(fs::is_regular_file(p.output / "assets/sky/nz.png"));
     const std::string built = ReadFile(r.startScene);
@@ -266,14 +278,16 @@ static void TestBuildAndLoad()
     CHECK(built.find(p.root.generic_string()) == std::string::npos);
     const Json::ParseResult parsed = Json::Parse(built);
     CHECK(parsed.ok);
-    std::string shipName, heightmap, frame;
+    std::string shipName, heightmap, frame, gong;
     for (size_t i = 0; i < parsed.value["entities"].Size(); ++i)
     {
         const Json::Value& e = parsed.value["entities"].At(i);
         if (e["name"].AsString() == "Ship") shipName = e["meshRenderer"]["mesh"].AsString();
+        if (e["name"].AsString() == "Bell") gong = e["sound"]["files"].At(1).AsString();
         if (e["name"].AsString() == "Title") frame = e["screenImage"]["picture"].AsString();
         if (e["name"].AsString() == "Hills") heightmap = e["terrain"]["heightmap"].AsString();
     }
+    CHECK(gong.rfind("external/", 0) == 0 && ReadFile(p.output / gong) == "a gong");
     CHECK(frame.rfind("external/", 0) == 0 && ReadFile(p.output / frame) == "a frame");
     std::string shipFile; AssetNames::ModelPart part{}; size_t index = 99;
     CHECK(AssetNames::ParseModelPart(shipName, shipFile, part, index) && index == 0);
@@ -826,6 +840,7 @@ static int BuildByHand(char** argv)
         options.width = game.width;
         options.height = game.height;
         options.fullScreen = game.fullScreen;
+        options.sound = game.sound;
     }
     const auto began = std::chrono::steady_clock::now();
     const GameBuild::Result r = GameBuild::Build(options);

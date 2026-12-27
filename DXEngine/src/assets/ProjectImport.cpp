@@ -221,7 +221,6 @@ namespace DXEngine
             if (extension == ".dxscatter") return "scatter";
             if (extension == ".dxfoliage") return "foliage";
             if (extension == ".r16" || extension == ".raw") return "heightmaps";
-            for (const char* sound : { ".wav", ".mp3", ".ogg", ".flac" }) if (extension == sound) return "sounds";
             if (ModelFiles::IsModel(ToPath(file))) return "models";
             switch (Assets::ClassifyFile(name))
             {
@@ -232,6 +231,7 @@ namespace DXEngine
             case Assets::AssetKind::Material: return "materials";
             case Assets::AssetKind::MaterialGraph: return "materials";
             case Assets::AssetKind::Font:    return "fonts";
+            case Assets::AssetKind::Sound:   return "sounds";
             case Assets::AssetKind::Texture: return FacesWith(Whole(ToPath(file))).empty() ? "textures" : "skies";
             default:                         return "files";
             }
