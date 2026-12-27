@@ -43,6 +43,9 @@ namespace DXEngine
     public:
         bool Initialize(FrameContext& ctx);          // create the shared constant buffers
         void BeginPass(FrameContext& ctx);           // per-pass state: camera matrices, sampler, lights
+        // What the lights, their shadows, the sky and the probes are read from, for another stage than the pixel shader (which BeginPass gives them).
+        void BindLights(FrameContext& ctx, RHI::ShaderStage stage);
+        void UnbindLights(RHI::ShaderStage stage);
 
         void Draw(FrameContext& ctx, const DrawItem& item);                       // 3D item: all its instances in one draw
         // Only the solid pixels of a blended item, with their depth (nothing when its material has none: Material::HasSolidPart). The Draw

@@ -105,10 +105,10 @@ Three facts decide what can be made without code today:
 | Swimming and being under water | 3 | medium |
 | Animation layers, masks, additive clips | 3 | medium |
 | Clips from other files | 3 | medium |
-| Particles: soft edges, collision, trails, sub-emitters, starting on a Trigger | 3 | medium |
 | Light shafts / volumetric fog | 3 | medium |
 | Decals (moss, cracks, footprints, painted signs) | 3 | medium |
 | Plants and cloth that move in the wind | 3 | small |
+| Particles that give off particles (soft edges, light, bouncing, ribbons and starting on a Trigger are done) | 2 | small |
 | Pathfinding (navigation mesh) | 2 | large |
 | Objectives / quest list | 2 | small |
 | Head look-at and feet on slopes (IK) | 2 | medium |
@@ -349,13 +349,13 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Proposal:** AnimatorComponent::clipFiles: more models whose clips are added under 'file: clip' when the bone names fit (a warning lists what does not). Same skeleton first, retargeting later. Model cache already keeps clips.
 - **Read:** https://docs.godotengine.org/en/stable/classes/class_skeletonmodifier3d.html
 
-### Particles: soft edges, collision, trails, sub-emitters, starting on a Trigger (importance 3, medium)
+### Particles that give off particles (importance 2, small)
 
-- **What is there:** ROADMAP.md:589 'P5 (not done): soft particles'; flags z, w reserved (sc/particles/ParticleRenderPack.h:41). ParticleEmitterComponent has no trigger; the simulation knows no surfaces, trails or children (sc/particles/ParticleSim.h). Limit of 100 000 per emitter.
-- **Today:** Start: Animation event burst, or move the emitter in with a Mover. Hard edges of mist: keep big puffs off the ground, small alpha. Trail: a high rate on something that moves (particles stay in the world).
-- **Others:** Unity: Collision, Triggers, Sub Emitters modules, ParticleSystem.Play. Godot: collision shapes and sub-emitters. Unreal: Niagara.
-- **Proposal:** Soft edges first (depth copy t43 exists for glass; one distance in render settings). Trigger id on the emitter as Movers have. Ground collision against the terrain's height only (cheap). Ribbons later.
-- **Read:** https://docs.unity3d.com/Manual/PartSysTriggersModule.html, https://docs.unity3d.com/Manual/PartSysCollisionModule.html, https://docs.unity3d.com/ScriptReference/ParticleSystem.Play.html, https://docs.godotengine.org/en/stable/tutorials/3d/particles/collision.html, https://docs.godotengine.org/en/stable/tutorials/3d/particles/subemitters.html
+- **What is there:** Done since this list was made: soft edges, lit by the scene, starting on a Trigger, bouncing off what is solid, a ribbon behind each particle ([ROADMAP.md](ROADMAP.md), Particles P5). A particle cannot start another emitter where it is born, touches something or ends.
+- **Today:** A splash where rain lands or smoke behind a spark: a second emitter in the same place, not at the exact spot. An Animation event or a Trigger starts a burst.
+- **Others:** Unity: Sub Emitters module (birth, collision, death). Godot: sub-emitters. Unreal: Niagara events.
+- **Proposal:** An emitter names another entity's emitter and a moment (born, touched, ended); the simulation hands on the places, the other one gives off a few particles at each.
+- **Read:** https://docs.godotengine.org/en/stable/tutorials/3d/particles/subemitters.html
 
 ### Light shafts / volumetric fog (importance 3, medium)
 

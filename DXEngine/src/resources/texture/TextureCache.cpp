@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 
 namespace DXEngine
@@ -330,6 +331,90 @@ namespace DXEngine
             std::lock_guard<std::mutex> lock(g_Mutex);
             ++g_Stats.read;
             return true;
+        }
+
+        uint32_t StartFor(RHI::TextureFormat format, uint32_t width, uint32_t height, uint32_t mipLevels, uint32_t level)
+        {
+            level = (std::min)(level, mipLevels > 0 ? mipLevels - 1 : 0u);
+            if (format != RHI::TextureFormat::BC7_UNORM && format != RHI::TextureFormat::BC7_SRGB) return level;
+            while (level > 0 && ((width >> level) == 0 || (height >> level) == 0 || (width >> level) % 4 != 0 || (height >> level) % 4 != 0)) --level;
+            return level;
+        }
+
+        uint32_t LevelWithin(uint32_t width, uint32_t height, uint32_t mipLevels, uint32_t largestSide)
+        {
+            uint32_t level = 0;
+            while (level + 1 < mipLevels && ((std::max)(width, height) >> level) > largestSide) ++level;
+            return level;
+        }
+
+        uint64_t BytesFrom(RHI::TextureFormat format, uint32_t width, uint32_t height, uint32_t mipLevels, uint32_t firstLevel)
+        {
+            uint64_t bytes = 0;
+            for (uint32_t level = firstLevel; level < mipLevels; ++level)
+            {
+                size_t pitch = 0, rows = 0;
+                LevelLayout(format, (std::max)(1u, width >> level), (std::max)(1u, height >> level), pitch, rows);
+                bytes += static_cast<uint64_t>(pitch) * rows;
+            }
+            return bytes;
+        }
+
+        namespace
+        {
+            // The files Write makes: "DDS ", a header of 124 bytes, the DX10 one of 20, and the levels, largest first. Any other is not read.
+            // 'choose' says from the whole picture's description which level to begin with.
+            template <class Choose>
+            bool ReadFrom(const std::string& file, PreparedImage& image, std::string* error, Choose&& choose)
+            {
+                constexpr size_t kHeader = 4 + 124 + 20;
+                uint32_t head[kHeader / 4];
+                std::ifstream in(fs::path(file), std::ios::binary);
+                if (!in || !in.read(reinterpret_cast<char*>(head), kHeader)) { Fail(error, "no cooked copy yet"); return false; }
+                PreparedImage read = image;
+                read.height = head[3];
+                read.width = head[4];
+                read.mipLevels = (std::max)(1u, head[7]);
+                const uint32_t format = head[32], dimension = head[33], misc = head[34], slices = head[35], alpha = head[36];
+                constexpr uint32_t kLargest = 16384;
+                if (head[0] != 0x20534444u || head[1] != 124 || head[21] != 0x30315844u /* DX10 */ || dimension != 3 || (misc & 4) != 0 || slices != 1
+                    || !FromDxgi(static_cast<DXGI_FORMAT>(format), read.format) || read.width == 0 || read.height == 0 || read.width > kLargest || read.height > kLargest || read.mipLevels > 15)
+                {
+                    Fail(error, "the cooked copy '" + file + "' is not a texture this engine cooks");
+                    return false;
+                }
+                switch (alpha & 7)                                 // (DDS_ALPHA_MODE, as Metadata writes it)
+                {
+                case 1:  read.alpha = RHI::TextureAlpha::Soft;    break;
+                case 3:  read.alpha = RHI::TextureAlpha::Opaque;  break;
+                case 4:  read.alpha = RHI::TextureAlpha::Cutout;  break;
+                default: read.alpha = RHI::TextureAlpha::Unknown; break;
+                }
+                if (image.colorSpace == TextureColorSpace::SRGB && read.alpha == RHI::TextureAlpha::Unknown) { Fail(error, "the cooked copy '" + file + "' is an older one"); return false; }
+                read.firstLevel = StartFor(read.format, read.width, read.height, read.mipLevels, choose(read));
+                const uint64_t all = BytesFrom(read.format, read.width, read.height, read.mipLevels, 0);
+                const uint64_t wanted = BytesFrom(read.format, read.width, read.height, read.mipLevels, read.firstLevel);
+                in.seekg(0, std::ios::end);
+                if (static_cast<uint64_t>(in.tellg()) != kHeader + all) { Fail(error, "the cooked copy '" + file + "' is not whole"); return false; }
+                read.data.resize(static_cast<size_t>(wanted));
+                in.seekg(static_cast<std::streamoff>(kHeader + all - wanted));
+                if (!in.read(reinterpret_cast<char*>(read.data.data()), static_cast<std::streamsize>(wanted))) { Fail(error, "the cooked copy '" + file + "' could not be read"); return false; }
+                image = std::move(read);
+                image.fromCache = true;
+                std::lock_guard<std::mutex> lock(g_Mutex);
+                ++g_Stats.read;
+                return true;
+            }
+        }
+
+        bool ReadSmall(const std::string& file, uint32_t largestSide, PreparedImage& image, std::string* error)
+        {
+            return ReadFrom(file, image, error, [&](const PreparedImage& i) { return LevelWithin(i.width, i.height, i.mipLevels, largestSide); });
+        }
+
+        bool ReadLevels(const std::string& file, uint32_t firstLevel, PreparedImage& image, std::string* error)
+        {
+            return ReadFrom(file, image, error, [&](const PreparedImage&) { return firstLevel; });
         }
 
         bool Write(const std::string& file, const PreparedImage& image, std::string* error)

@@ -85,7 +85,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | t41 | `StructuredBuffer<InstanceData>`: the world matrix of every drawn object, four float4 rows (`InstanceGPU`, 64 bytes), VERTEX stage only. A draw of N identical objects is one draw of N instances; the vertex shader reads `Instances[InstanceBase + SV_InstanceID]` (D3D does not add the start instance to `SV_InstanceID`). The shadow pass binds its own buffer here | `InstanceSystem` (bound by `MeshDrawer`) |
 | b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
-| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one; while it runs, the scene's own depth for `PictureDepthPass` | `ForwardPass`, `PictureDepthPass` |
+| t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one; while they run, the scene's own depth for `PictureDepthPass` and for particles with soft edges | `ForwardPass`, `PictureDepthPass`, `ParticlePass` |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
@@ -592,7 +592,16 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
 * P1, P2 (done, tested natively): `DXEngine/src/particles/`: the fixed-step emitter, seeded random numbers, bursts, shapes, wind, size / alpha / colour curves.
 * P3 (done in code and tests, **GPU check pending**): drawing. `ParticleEmitterComponent`, `ParticleSystem`, `ParticleExtraction`, `ParticlePass` (one instanced draw per emitter, premultiplied or additive, depth read-only), the shaders, the scene file form (undo and Play need it), and the editor's Add menu and **Inspector section** to look at an effect while editing it. The first P3 commits were written against another source tree: their files were in a top-level `src/` no target compiled, using classes and shader helpers this renderer does not have; they were ported here, and the particle code has since been compiled and tested against THIS tree.
 * P4 (started): **done:** the entity's rotation turns the shape (`Emitter::SetOrientation`: the cone's axis and the box / disc / line; the start velocity, gravity and wind stay in the world, so smoke still rises however the campfire is turned; scale is ignored; the viewport draws the turned axis). **Also done:** the scene has a wind (`SceneEnvironment::windSpeed` m/s and `windHeading`, a compass heading: 0 = toward +Z, 90 degrees = toward +X; saved with the environment only when it blows, edited in Renderer > Wind); `ParticleSystem` hands it to every emitter and an emitter's Wind influence decides how much of it pushes the particles. **Not done:** gusts, picking an emitter in the viewport, more presets.
-* P5 (not done): soft particles (read the scene depth), a flickering light for fire.
+* P5 (done): what makes them part of the place they are in. Each is off by default, and an emitter without it is drawn and simulated as before.
+  * *Soft edges* (`ParticleRenderSettings::softness`, metres): a puff fades out before something solid instead of ending in a hard line. The pass reads the scene's own
+    depth (t43) while it is bound read-only.
+  * *Lit by the scene* (`lighting`, 0..1): sun with its shadows, lamps and the light from all around, worked out at the corners of each particle (vertex shader), not at every pixel.
+  * *Starts on a Trigger* (`ParticleEmitterComponent::trigger`, `goesOn`; `game/ParticlesSystem.cpp`): held until somebody is in there, from the beginning of its cycle.
+  * *Bounces* (`GroundSettings`): off what the running game says is solid (terrain and Colliders), in the editor off the terrains; or it is gone at the first touch, like rain.
+    Each particle asks ten times a second for the way ahead: 1000 bouncing ones cost 0.09 ms a frame (Release).
+  * *Ribbons* (`TrailSettings`): each particle draws where it has just been, narrower and fainter towards the end.
+  * Add > Effects also has Embers, Mist and Rain. Tests: `particle_sim_tests`, `particle_render_tests`, `trigger_tests`, `particle_picture_tests` (GPU).
+  * **Not done:** particles that give off particles (sub-emitters), a flickering light for fire, ribbons that join one particle to the next.
 
 ### Animation (its own series, A1 to A4)
 
@@ -1215,6 +1224,20 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     bar drawn in the window: a scene is opened from inside an ImGui frame, where no other frame can be drawn.)
   * *Numbers*: the import report gives the time of each step (read, textures, build); the Statistics panel shows the texture memory
     (`D3D11Texture` counts what is alive), what the cache read and cooked, and the compression time; opening a scene logs its time.
+  * *A size for each picture* (`TextureSettings`, "<picture>.import" beside it, `max_size=1024`; Content Browser > a picture > Texture settings). The smaller of it and the
+    model's own limit counts. The file goes along when the picture is moved, imported, deleted or built into a game. *Apply* reads the picture again in place: whatever
+    uses it has the new size, nothing is reloaded.
+  * *Only the detail that is seen* (`TextureStreaming`, `TextureNeeds`; Editor and Game, switch in Renderer > Memory and loading). A picture begins with its levels up to 256
+    pixels, read from the end of its cooked file. Every few frames each view says how many pixels one repeat of a picture covers (`MeshResource::GetRepeatLength`: how far a repeat
+    reaches on the mesh), and the levels it lacks are read on worker threads and put into the same texture between two frames. Nothing is given back until memory runs short:
+    first what has not been seen for longest, then what is finer than its view needs. What it may take is what the card's budget leaves beside everything else.
+    A scene door opens when the pictures of the new scene are sharp.
+    - Measured on The Hollow (1920x1080, Quadro P520, `scene_benchmark` with and without `--stream`): textures 1462 -> 467 MB, the card 1042 -> 725 of 1673 MB, frame time the
+      same (39.6 and 39.9 ms). In the still picture no colour value differs by more than 25 of 255 and fewer than 0.001 % by more than 8.
+    - Asks for the whole picture: material graphs, terrain, water, the sky. Not taking part: sprites, cube maps, previews, and what is not kept cooked.
+    - What it cannot do yet: only what a view draws is asked for. A cut to a camera somewhere else begins with the small levels for a moment, and the shadow of a leaf that is
+      itself out of the picture is cut out with them.
+    - `texture_streaming_tests` (GPU): six ways of looking at a wall are the same picture as with all of it on the card; too little memory; a lost cooked file; another size in place.
   * Measured on `ship_pinnace_4k.gltf` (21 textures at 4K, Debug, `model_loader_tests <model> [cache folder]`): without the cache
     10.4 s (the decoding now side by side) and 2389 MB of textures; the first load with the cache 51 s (the GPU compression, once);
     after that 3.3 s (textures 0.5 s) and 597 MB. In the editor, `ship.dxscene` opens with its models loaded about 15 s after start

@@ -73,6 +73,7 @@ namespace DXEngine
             const EmitterSettings& s = c.settings;
             Value o = Value::MakeObject();
             o.Set("playing", c.playing).Set("timeScale", c.timeScale);
+            if (c.trigger) o.Set("trigger", c.trigger.ToString()).Set("goesOn", c.goesOn);
             o.Set("maxParticles", s.maxParticles).Set("seed", static_cast<double>(s.seed)).Set("spawnRate", s.spawnRate);
             Value bursts = Value::MakeArray();
             for (const Burst& b : s.bursts) { Value bj = Value::MakeObject(); bj.Set("time", b.time).Set("count", b.count); bursts.Push(bj); }
@@ -89,10 +90,17 @@ namespace DXEngine
             o.Set("sizeOverLife", CurveToJson(s.sizeOverLife)).Set("alphaOverLife", CurveToJson(s.alphaOverLife))
              .Set("colorOverLife", GradientToJson(s.colorOverLife)).Set("sizeVariation", s.sizeVariation);
 
+            Value ground = Value::MakeObject();
+            ground.Set("on", s.ground.on).Set("bounce", s.ground.bounce).Set("friction", s.ground.friction).Set("dies", s.ground.dies);
+            o.Set("ground", ground);
+            Value trail = Value::MakeObject();
+            trail.Set("seconds", s.trail.seconds).Set("width", s.trail.width).Set("points", s.trail.points);
+            o.Set("trail", trail);
+
             const ParticleRenderSettings& r = s.render;
             Value render = Value::MakeObject();
             render.Set("blend", NameOf(kBlend, r.blend)).Set("sort", NameOf(kSort, r.sort)).Set("texture", r.texture)
-                  .Set("size", r.size).Set("randomRotation", r.randomRotation);
+                  .Set("size", r.size).Set("randomRotation", r.randomRotation).Set("softness", r.softness).Set("lighting", r.lighting);
             Value fb = Value::MakeObject();
             fb.Set("columns", r.flipbook.columns).Set("rows", r.flipbook.rows).Set("frames", r.flipbook.frames).Set("overLife", r.flipbook.overLife)
               .Set("fps", r.flipbook.fps).Set("randomStart", r.flipbook.randomStart).Set("blendFrames", r.flipbook.blendFrames);
@@ -109,6 +117,8 @@ namespace DXEngine
 
             rd.Bool(j, "playing", out.playing);
             rd.Num(j, "timeScale", out.timeScale);
+            if (j.Has("trigger") && !Uuid::Parse(j["trigger"].AsString(), out.trigger)) warnings.push_back(who + ": the trigger the particles wait for is not an id, they wait for none");
+            rd.Bool(j, "goesOn", out.goesOn);
             rd.Int(j, "maxParticles", s.maxParticles);
             if (j.Has("seed")) { if (j["seed"].IsNumber() && std::isfinite(j["seed"].AsNumber()) && j["seed"].AsNumber() >= 0.0 && j["seed"].AsNumber() <= 4294967295.0) s.seed = static_cast<std::uint32_t>(j["seed"].AsNumber()); else rd.Warn("seed", "is not a whole number from 0 to 4294967295"); }
             rd.Num(j, "spawnRate", s.spawnRate);
@@ -150,6 +160,17 @@ namespace DXEngine
             rd.GradientOf(j, "colorOverLife", s.colorOverLife);
             rd.Num(j, "sizeVariation", s.sizeVariation);
 
+            if (j["ground"].IsObject())
+            {
+                const Value& gj = j["ground"];
+                rd.Bool(gj, "on", s.ground.on); rd.Num(gj, "bounce", s.ground.bounce); rd.Num(gj, "friction", s.ground.friction); rd.Bool(gj, "dies", s.ground.dies);
+            }
+            if (j["trail"].IsObject())
+            {
+                const Value& tj = j["trail"];
+                rd.Num(tj, "seconds", s.trail.seconds); rd.Num(tj, "width", s.trail.width); rd.Int(tj, "points", s.trail.points);
+            }
+
             if (j["render"].IsObject())
             {
                 const Value& rj = j["render"];
@@ -159,6 +180,8 @@ namespace DXEngine
                 if (rj.Has("texture")) { if (rj["texture"].IsString()) r.texture = rj["texture"].AsString(); else rd.Warn("texture", "is not a text"); }
                 rd.Num(rj, "size", r.size);
                 rd.Num(rj, "randomRotation", r.randomRotation);
+                rd.Num(rj, "softness", r.softness);
+                rd.Num(rj, "lighting", r.lighting);
                 if (rj["flipbook"].IsObject())
                 {
                     const Value& fj = rj["flipbook"];

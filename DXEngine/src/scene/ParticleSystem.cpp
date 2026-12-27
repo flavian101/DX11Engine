@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ParticleSystem.h"
 #include "Scene.h"
+#include "terrain/TerrainQuery.h"
 #include <algorithm>
 #include <cmath>
 
@@ -34,6 +35,7 @@ namespace DXEngine
             c.runtime.emitter->SetOrigin(position);
             c.runtime.emitter->SetOrientation(right, up);
             c.runtime.emitter->SetWind({ wind.x, wind.y, wind.z });
+            c.runtime.emitter->Hold(c.runtime.held);
 
             const int more = std::exchange(c.emitRequested, 0);
             if (!c.playing) return;
@@ -42,6 +44,31 @@ namespace DXEngine
             const float dt = std::isfinite(deltaSeconds) ? std::clamp(deltaSeconds, 0.0f, ParticleSystem::kMaxFrameSeconds) : 0.0f;
             if (dt * scale > 0.0f)
                 c.runtime.emitter->Update(dt * scale);
+        }
+    }
+
+    namespace
+    {
+        // The terrains as something to bounce off
+        Particles::SolidQuery GroundOf(Scene& scene)
+        {
+            return [&scene](const Particles::Float3& from, const Particles::Float3& to, Particles::SolidPlane& hit)
+            {
+                float a = 0.0f, b = 0.0f;
+                if (!TerrainQuery::HeightAt(scene, from.x, from.z, a) || !TerrainQuery::HeightAt(scene, to.x, to.z, b)) return false;
+                const float above = from.y - a, under = b - to.y;
+                if (under <= 0.0f || above < -0.5f) return false;              // it stays above it; or it is in a cellar
+                const float t = std::clamp(above / std::max(above + under, 1e-6f), 0.0f, 1.0f);
+                hit.point = { from.x + (to.x - from.x) * t, 0.0f, from.z + (to.z - from.z) * t };
+                constexpr float kStep = 0.25f;
+                float x = 0.0f, z = 0.0f;
+                TerrainQuery::HeightAt(scene, hit.point.x, hit.point.z, hit.point.y);
+                if (!TerrainQuery::HeightAt(scene, hit.point.x + kStep, hit.point.z, x)) x = hit.point.y;
+                if (!TerrainQuery::HeightAt(scene, hit.point.x, hit.point.z + kStep, z)) z = hit.point.y;
+                const float nx = hit.point.y - x, nz = hit.point.y - z, length = std::sqrt(nx * nx + kStep * kStep + nz * nz);
+                hit.normal = { nx / length, kStep / length, nz / length };
+                return true;
+            };
         }
     }
 
@@ -60,7 +87,15 @@ namespace DXEngine
         const DirectX::XMFLOAT3 wind = scene.GetEnvironment().WindVelocity();
         auto view = scene.Registry().view<TransformComponent, ParticleEmitterComponent>();
         for (auto [entity, transform, emitter] : view.each())
+        {
+            if (emitter.runtime.emitter)
+            {
+                if (!emitter.settings.ground.on)  emitter.runtime.emitter->SetSolid(nullptr);
+                else if (emitter.runtime.solid)   emitter.runtime.emitter->SetSolid(emitter.runtime.solid);
+                else                              emitter.runtime.emitter->SetSolid(GroundOf(scene));      // the editor's view: nothing is solid there but the ground
+            }
             UpdateEmitterWorld(emitter, transform.world, deltaSeconds, wind);
+        }
     }
 
     std::size_t ParticleSystem::AliveCount(const ParticleEmitterComponent& c)

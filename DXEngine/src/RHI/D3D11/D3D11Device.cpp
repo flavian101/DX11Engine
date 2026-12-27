@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "core/Log.h"
 #include "D3D11Device.h"
+#include <dxgi1_4.h>
 #include "D3D11Query.h"
 #include "D3D11Readback.h"
 #include "D3D11Pipeline.h"
@@ -93,8 +94,9 @@ namespace DXEngine::RHI
 		outPixels.clear();
 		auto* d3dTexture = static_cast<D3D11Texture*>(texture);
 		ID3D11Texture2D* source = d3dTexture ? d3dTexture->GetD3D11Texture2D() : nullptr;
-		if (!source)
-			return false;                                      // null, or not a 2D texture
+		if (!source || mipLevel < d3dTexture->GetFirstLevel())
+			return false;                                      // null, or not a 2D texture, or that level is not there now
+		mipLevel -= d3dTexture->GetFirstLevel();
 
 		D3D11_TEXTURE2D_DESC desc;
 		source->GetDesc(&desc);
@@ -241,7 +243,14 @@ namespace DXEngine::RHI
 				DXGI_ADAPTER_DESC adapterDesc;
 				adapter->GetDesc(&adapterDesc);
 
-				stats.totalAllocated = adapterDesc.DedicatedVideoMemory;        // (D3D11 does not say how much is in use)
+				stats.totalAllocated = adapterDesc.DedicatedVideoMemory;
+				ComPtr<IDXGIAdapter3> adapter3;
+				DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+				if (SUCCEEDED(adapter.As(&adapter3)) && SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+				{
+					stats.inUse = static_cast<size_t>(info.CurrentUsage);
+					stats.budget = static_cast<size_t>(info.Budget);
+				}
 			}
 		}
 		stats.textureMemory = D3D11Texture::LiveBytes();

@@ -275,7 +275,7 @@ namespace DXEngine::TerrainLayerArrays
         std::string key = std::to_string(maxSize);
         for (const TerrainLayer& l : layers)
             for (const auto* t : { &l.albedo, &l.normal, &l.roughnessMap, &l.occlusionMap, &l.heightMap })
-                key += "|" + FileOf(*t);
+                if (key += "|" + FileOf(*t); *t) key += "@" + std::to_string((*t)->GetWidth()) + "x" + std::to_string((*t)->GetHeight());      // (its settings may change)
         return key;
     }
 

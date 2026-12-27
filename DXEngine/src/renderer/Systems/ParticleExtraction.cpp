@@ -56,6 +56,18 @@ namespace DXEngine
 
             const std::vector<Particles::ParticleInstance>& instances = m_Packer.Instances();
             out.instances.insert(out.instances.end(), instances.begin(), instances.begin() + count);
+
+            // their ribbons first, so that a spark is drawn over its own
+            if (const uint32_t points = m_Packer.TrailPoints(); points && out.instances.size() < kMaxParticleInstances)
+            {
+                ParticleDraw trails = draw;
+                trails.trailPoints = points;
+                trails.firstInstance = static_cast<uint32_t>(out.instances.size());
+                trails.instanceCount = std::min(count, (kMaxParticleInstances - trails.firstInstance) / points);
+                const std::vector<Particles::ParticleInstance>& places = m_Packer.Trails();
+                out.instances.insert(out.instances.end(), places.begin(), places.begin() + static_cast<size_t>(trails.instanceCount) * points);
+                if (trails.instanceCount) out.draws.push_back(trails);
+            }
             out.draws.push_back(draw);
 
             ++stats.particleEmitters;

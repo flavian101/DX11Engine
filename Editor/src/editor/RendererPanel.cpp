@@ -19,6 +19,7 @@
 #include <filesystem>
 #include "resources/texture/ImageDecode.h"
 #include "resources/texture/TextureCache.h"
+#include "resources/texture/TextureStreaming.h"
 #include "renderer/Core/AutoExposure.h"
 #include "assets/AssetNames.h"
 #include "resources/material/Material.h"
@@ -838,7 +839,19 @@ namespace DXEngine
                 {
                     const RHI::IGraphicsDevice::MemoryStats memory = device->GetMemoryStats();
                     PropertyGrid::Text("GPU", "%s", device->GetCapabilities().deviceName.c_str());
+                    if (memory.budget) PropertyGrid::Text("In use", "%.0f of %.0f MB", memory.inUse / (1024.0 * 1024.0), memory.budget / (1024.0 * 1024.0));
                     PropertyGrid::Text("Textures", "%u, %.0f MB", memory.textureCount, memory.textureMemory / (1024.0 * 1024.0));
+                }
+                // only the detail of each picture that is seen
+                TextureStreaming::Settings streaming = TextureStreaming::GetSettings();
+                if (PropertyGrid::Checkbox("Only the detail seen", streaming.enabled, "Reads the finest levels of a picture only when something with it is close, and lets them go when memory\nruns short. Off: every picture is there in full."))
+                    TextureStreaming::SetSettings(streaming);
+                if (streaming.enabled)
+                {
+                    const TextureStreaming::Stats s = TextureStreaming::GetStats();
+                    PropertyGrid::Text("Pictures", "%.0f of %.0f MB, %u of %u in full", s.held / (1024.0 * 1024.0), s.all / (1024.0 * 1024.0), s.whole, s.pictures);
+                    if (s.limit) PropertyGrid::Text("They may take", "%.0f MB", s.limit / (1024.0 * 1024.0));
+                    if (s.loading || s.tooCoarse) PropertyGrid::Text("Not sharp yet", "%u (%u on their way)", s.tooCoarse, s.loading);
                 }
                 // the cooked texture cache, this run: a first load cooks (compresses on the GPU), later ones read
                 const TextureCache::Stats cache = TextureCache::GetStats();

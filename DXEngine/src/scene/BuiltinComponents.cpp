@@ -456,6 +456,16 @@ namespace DXEngine
             toScene.Registry().emplace_or_replace<T>(to, std::move(value));
         }
 
+        // the same effect; what lives of it is each copy's own, and so is which Trigger it waits for
+        void ShareParticles(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const ParticleEmitterComponent* own = toScene.Registry().try_get<ParticleEmitterComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid trigger = had ? own->trigger : Uuid();
+            ShareKeepingRuntime<ParticleEmitterComponent>(fromScene, from, toScene, to);
+            if (had) toScene.Registry().get<ParticleEmitterComponent>(to).trigger = trigger;
+        }
+
         // which Trigger a Mover waits for is about where it is: each linked copy keeps its own
         void ShareMover(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
@@ -1294,7 +1304,7 @@ namespace DXEngine
         t->save = SaveLight; t->load = LoadLight;
 
         t = &registry.Register<ParticleEmitterComponent>("Particle emitter", "particles");
-        t->save = SaveParticles; t->load = LoadParticles; t->share = ShareKeepingRuntime<ParticleEmitterComponent>;
+        t->save = SaveParticles; t->load = LoadParticles; t->share = ShareParticles;
 
         t = &registry.Register<CameraComponent>("Camera", "camera");
         t->save = SaveCamera; t->load = LoadCamera; t->copy = CopyCamera; t->share = ShareCamera;

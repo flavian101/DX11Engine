@@ -23,6 +23,7 @@
 #include "assets/Project.h"
 #include "scene/rock/RockComponent.h"
 #include "resources/texture/ImageLoader.h"
+#include "resources/texture/TextureStreaming.h"
 #include "ProjectStartup.h"
 #include "game/GameBuild.h"
 #include "scene/SceneCamera.h"
@@ -721,10 +722,11 @@ namespace DXEngine
         host.changed = [this]
         {
             m_Play.SceneChanged(m_Ctx);
+            TextureStreaming::Expect();
             Renderer::Get().CutViews();
             Renderer::Get().RequestReflectionProbes();
         };
-        host.settled = [this] { return !m_EnvironmentSync.IsBuilding(); };
+        host.settled = [this] { return !m_EnvironmentSync.IsBuilding() && TextureStreaming::Settled(); };
         m_Doors.Update(*m_Ctx.scene, *m_Game, deltaSeconds, host);
         ShowCover();
     }

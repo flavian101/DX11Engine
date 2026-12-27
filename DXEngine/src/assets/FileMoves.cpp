@@ -59,6 +59,8 @@ namespace DXEngine::FileMoves
             const std::string e = Lower(Utf8(ToPath(name).extension()));
             return e == ".dxscene" || e == ".dxprefab" || e == ".dxmat" || e == ".dxgraph" || e == ".dxscatter" || e == ".dxfoliage" || e == ".dxrock" || e == ".dxproject" || e == ".terrain" || e == ".import" || e == ".bak";
         }
+        // A model and a picture may have settings beside them, "<file>.import" (ModelImportSettings, TextureSettings).
+        bool HasSettings(const fs::path& file) { return ModelFiles::IsModel(file) || Assets::IsTextureExtension(Lower(Utf8(file.extension()))); }
         bool IsGltf(const fs::path& file) { const std::string e = Lower(Utf8(file.extension())); return e == ".gltf" || e == ".glb"; }
 
         // What a file of a model is to it.
@@ -143,9 +145,9 @@ namespace DXEngine::FileMoves
             else
             {
                 goes(from, target);
-                if (ModelFiles::IsModel(source))
+                if (HasSettings(source))
                 {
-                    if (project.KeyOf(from) != project.KeyOf(target) && fs::exists(project.Whole(target + ".import"), ec)) no("There are import settings of another model at " + Quoted(target + ".import") + ".");
+                    if (project.KeyOf(from) != project.KeyOf(target) && fs::exists(project.Whole(target + ".import"), ec)) no("There are import settings of another file at " + Quoted(target + ".import") + ".");
                     else if (fs::is_regular_file(project.Whole(from + ".import"), ec)) goes(from + ".import", target + ".import");
                 }
             }
@@ -250,6 +252,12 @@ namespace DXEngine::FileMoves
                 if (shared.count(key)) plan.copies.push_back(m);
                 else if (to.emplace(key, m.to).second) plan.along.push_back(m);
             }
+            for (auto* list : { &plan.along, &plan.copies })             // (a picture's own settings, with it)
+                for (size_t i = 0, count = list->size(); i < count; ++i)
+                {
+                    const Move settings{ (*list)[i].from + ".import", (*list)[i].to + ".import" };
+                    if (fs::is_regular_file(project.Whole(settings.from), ec) && !fs::exists(project.Whole(settings.to), ec) && !to.count(project.KeyOf(settings.from))) list->push_back(settings);
+                }
             for (const Move& m : copies) if (!shared.count(project.KeyOf(m.to))) plan.unneeded.push_back(m);
         }
 
@@ -444,7 +452,7 @@ namespace DXEngine::FileMoves
             {
                 out.asked.push_back(file);
                 goes(file);
-                if (ModelFiles::IsModel(project.Whole(file)) && fs::is_regular_file(project.Whole(file + ".import"), ec)) goes(file + ".import");
+                if (HasSettings(project.Whole(file)) && fs::is_regular_file(project.Whole(file + ".import"), ec)) goes(file + ".import");
             }
         }
 
@@ -500,6 +508,8 @@ namespace DXEngine::FileMoves
             out.along.push_back(name);
             if (const uintmax_t size = fs::file_size(project.Whole(name), ec); !ec) out.alongBytes += size;
         }
+        for (size_t i = 0, count = out.along.size(); i < count; ++i)
+            if (const std::string settings = out.along[i] + ".import"; fs::is_regular_file(project.Whole(settings), ec)) out.along.push_back(settings);
         out.stopped = stopped();
         return out;
     }

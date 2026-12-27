@@ -230,7 +230,7 @@ namespace DXEngine
             texture = ImageLoader::LoadCubeMapForSlot(*m_Device, faces, slot);
         }
         else
-            texture = ImageLoader::LoadForSlot(*m_Device, AssetNames::FromStoredPath(name, m_Root), slot);
+            texture = ImageLoader::LoadForSlot(*m_Device, AssetNames::FromStoredPath(name, m_Root), slot, true, true);
 
         if (!texture) m_Log.Warning("scene: the texture '" + name + "' could not be loaded");
         else m_Textures.emplace(key, texture);

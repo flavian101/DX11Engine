@@ -39,7 +39,7 @@ namespace DXEngine
             std::string folder;                  // of its own: "" = one file, straight into the folder asked for
             std::string main;                    // the 'at' of the file itself
             std::vector<Item> items;             // the file first
-            Item settings;                       // a model's ".import" (no 'at': it has none)
+            Item settings;                       // a model's or a picture's ".import" (no 'at': it has none)
         };
 
         constexpr size_t kChunk = 1 << 20;
@@ -118,7 +118,12 @@ namespace DXEngine
             if (!ModelFiles::IsModel(file))
             {
                 const std::vector<fs::path> faces = Assets::IsTextureExtension(Lower(Utf8(file.extension()))) ? FacesWith(file) : std::vector<fs::path>{};
-                if (faces.empty() || !file.parent_path().has_filename()) return plan;
+                if (faces.empty() || !file.parent_path().has_filename())
+                {
+                    const fs::path settings = ToPath(Utf8(file) + ".import");       // (TextureSettings::FileFor)
+                    if (fs::is_regular_file(settings, ec)) plan.settings = { settings, plan.main + ".import", fs::file_size(settings, ec) };
+                    return plan;
+                }
                 plan.folder = Utf8(file.parent_path().filename());
                 for (const fs::path& face : faces) if (face.filename() != file.filename()) add(face, Utf8(face.filename()));
                 return plan;
@@ -142,6 +147,7 @@ namespace DXEngine
                 const fs::path at = (base / ToPath(f.at)).lexically_normal();
                 if (at.empty() || at.is_absolute() || *at.begin() == "..") continue;
                 add(f.from, Utf8(at));
+                if (const fs::path settings = ToPath(Utf8(f.from) + ".import"); fs::is_regular_file(settings, ec)) add(settings, Utf8(at) + ".import");
             }
             const fs::path settings = ToPath(Utf8(file) + ".import");               // (ModelImportSettings::FileFor)
             if (fs::is_regular_file(settings, ec)) plan.settings = { settings, plan.main + ".import", fs::file_size(settings, ec) };

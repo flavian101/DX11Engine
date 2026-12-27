@@ -191,6 +191,18 @@ namespace DXEngine::RHI
 
     }
 
+    ID3D11DepthStencilView* D3D11Texture::GetReadOnlyDSV()
+    {
+        if (!m_ReadOnlyDSV && m_DSV)
+        {
+            D3D11_DEPTH_STENCIL_VIEW_DESC desc;
+            m_DSV->GetDesc(&desc);
+            desc.Flags = D3D11_DSV_READ_ONLY_DEPTH | (m_Desc.format == TextureFormat::D24_UNORM_S8_UINT ? D3D11_DSV_READ_ONLY_STENCIL : 0u);
+            m_Device->CreateDepthStencilView(m_Texture2D.Get(), &desc, m_ReadOnlyDSV.GetAddressOf());
+        }
+        return m_ReadOnlyDSV ? m_ReadOnlyDSV.Get() : m_DSV.Get();
+    }
+
     bool D3D11Texture::CreateTexture2D(const TextureDesc& desc) {
         DXGI_FORMAT format = GetResourceFormat(desc.format);   // TYPELESS for depth formats, see above
 
@@ -455,10 +467,25 @@ namespace DXEngine::RHI
         return blockCount * bytesPerBlock;
     }
 
+    bool D3D11Texture::TakeLevels(ITexture& other)
+    {
+        auto& from = static_cast<D3D11Texture&>(other);
+        if (&from == this || m_Desc.type != TextureType::Texture2D || from.m_Desc.type != TextureType::Texture2D || !m_CountedBytes || !from.m_CountedBytes || !from.IsValid()) return false;
+        m_Texture2D.Swap(from.m_Texture2D);
+        m_SRV.Swap(from.m_SRV);
+        m_RTV.Swap(from.m_RTV);
+        m_SliceRTVs.swap(from.m_SliceRTVs);
+        std::swap(m_CountedBytes, from.m_CountedBytes);
+        std::swap(m_Desc, from.m_Desc);
+        SetDebugName(std::string(m_DebugName));
+        return true;
+    }
+
     bool D3D11Texture::Update(const void* data, uint32_t mipLevel, uint32_t arraySlice) {
-        if (!data) {
+        if (!data || mipLevel < m_Desc.firstLevel) {
             return false;
         }
+        mipLevel -= m_Desc.firstLevel;
 
         if (m_Texture2D) {
             uint32_t subresource = D3D11CalcSubresource(mipLevel, arraySlice, m_Desc.mipLevels);
@@ -503,7 +530,7 @@ namespace DXEngine::RHI
 
     bool D3D11Texture::UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height)
     {
-        if (!data || !m_Texture2D || IsCompressedFormat(m_Desc.format) || width == 0 || height == 0 || x + width > m_Desc.width || y + height > m_Desc.height)
+        if (!data || m_Desc.firstLevel || !m_Texture2D || IsCompressedFormat(m_Desc.format) || width == 0 || height == 0 || x + width > m_Desc.width || y + height > m_Desc.height)
             return false;
         const D3D11_BOX box{ x, y, 0, x + width, y + height, 1 };
         m_Context->UpdateSubresource(m_Texture2D.Get(), 0, &box, data, width * GetBytesPerPixel(m_Desc.format), 0);
@@ -517,6 +544,8 @@ namespace DXEngine::RHI
             Log::Warning("RHI", "D3D11Texture: Cannot Read pixles as either outData or m_Texture2D in null");
             return false;
         }
+        if (mipLevel < m_Desc.firstLevel) return false;
+        mipLevel -= m_Desc.firstLevel;
 
         // Create staging texture
         D3D11_TEXTURE2D_DESC texDesc;

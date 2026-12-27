@@ -7,7 +7,10 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
+#include "scene/ParticleSystem.h"
 #include "scene/Scene.h"
+#include "scene/TransformSystem.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -267,6 +270,95 @@ static void TestManyCostLittle()
     CHECK(!ScenePhysics::Needed(scene));
 }
 
+static void TestParticlesThatWait()
+{
+    Scene scene;
+    Entity area = Area(scene, { 0, 0, 0 });
+    Entity who = Somebody(scene, { 10, 0, 0 });
+    who.Remove<CharacterControllerComponent>();
+    who.Add<CharacterControllerComponent>().gravity = 0.0f;
+    const auto effect = [&](bool waits, bool goesOn)
+    {
+        Entity e = scene.CreateEntity("effect");
+        ParticleEmitterComponent p;
+        p.settings.spawnRate = 60.0f;
+        p.settings.lifetimeMin = p.settings.lifetimeMax = 0.2f;
+        if (waits) p.trigger = scene.GetUuid(area);
+        p.goesOn = goesOn;
+        e.Add<ParticleEmitterComponent>(p);
+        return e;
+    };
+    Entity always = effect(false, false), inside = effect(true, false), after = effect(true, true);
+    Entity linked = effect(false, false);
+    const auto alive = [](Entity e) { return ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()); };
+    GameRuntime game;
+    const auto run = [&](int frames) { for (int i = 0; i < frames; ++i) { game.Update(scene, 1.0f / 60.0f); ParticleSystem::Update(scene, 1.0f / 60.0f); } };
+    TransformSystem::Update(scene);
+    for (int i = 0; i < 30; ++i) ParticleSystem::Update(scene, 1.0f / 60.0f);
+    CHECK(alive(inside) > 5);                                  // the editor shows it, with nobody there
+    GameSystems::RegisterBuiltIn(game);
+    CHECK(game.Start(scene));
+    run(20);
+    CHECK(alive(always) > 5 && alive(inside) == 0 && alive(after) == 0);
+    who.Get<TransformComponent>().position = { 0, 0, 0 };
+    run(20);
+    CHECK(alive(inside) > 5 && alive(after) > 5);
+    who.Get<TransformComponent>().position = { 10, 0, 0 };
+    run(20);
+    CHECK(alive(always) > 5 && alive(inside) == 0 && alive(after) > 5);
+    who.Get<TransformComponent>().position = { 0, 0, 0 };
+    run(20);
+    CHECK(alive(inside) > 5);
+    who.Get<TransformComponent>().position = { 10, 0, 0 };
+    game.Stop(scene);
+    for (int i = 0; i < 30; ++i) ParticleSystem::Update(scene, 1.0f / 60.0f);
+    CHECK(alive(inside) > 5);                                  // the editor's again
+    // copied together with its area it waits for the copy
+    Entity other = Area(scene, { 50, 0, 0 });
+    Triggers::Copied(scene, { { area, other }, { inside, linked } });
+    CHECK(linked.Get<ParticleEmitterComponent>().trigger.IsNull());
+    linked.Get<ParticleEmitterComponent>().trigger = scene.GetUuid(area);
+    Triggers::Copied(scene, { { area, other }, { inside, linked } });
+    CHECK(linked.Get<ParticleEmitterComponent>().trigger == scene.GetUuid(other));
+}
+
+// Off a box in the running game (the physics' things), off the ground in the editor
+static void TestParticlesThatBounce()
+{
+    Scene scene;
+    Entity floor = scene.CreateEntity("floor");
+    floor.Get<TransformComponent>().position = { 0, -0.5f, 0 };
+    floor.Get<TransformComponent>().scale = { 40, 1, 40 };
+    floor.Add<MeshRendererComponent>().mesh = std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 1.0f)), nullptr);
+    floor.Add<ColliderComponent>();
+    Entity e = scene.CreateEntity("drops");
+    e.Get<TransformComponent>().position = { 0, 2, 0 };
+    ParticleEmitterComponent p;
+    p.settings.spawnRate = 100.0f; p.settings.lifetimeMin = p.settings.lifetimeMax = 3.0f; p.settings.maxParticles = 1000;
+    p.settings.gravity = { 0.0f, -9.81f, 0.0f }; p.settings.startVelocity = { 0, 0, 0 };
+    p.settings.render.size = 0.1f;
+    p.settings.ground.on = true;
+    e.Add<ParticleEmitterComponent>(p);
+    GameRuntime game;
+    GameSystems::RegisterBuiltIn(game);
+    TransformSystem::Update(scene);
+    CHECK(game.Start(scene));
+    for (int i = 0; i < 240; ++i) { game.Update(scene, 1.0f / 60.0f); ParticleSystem::Update(scene, 1.0f / 60.0f); }
+    const auto lowest = [&] { float y = 99.0f; for (const Particles::Float3& at : e.Get<ParticleEmitterComponent>().runtime.emitter->Positions()) y = std::min(y, at.y); return y; };
+    CHECK(ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()) > 250 && lowest() > 0.0f && lowest() < 0.1f);
+    // what the game knows is solid costs: said for a thousand of them
+    e.Get<ParticleEmitterComponent>().settings.spawnRate = 1000.0f;
+    e.Get<ParticleEmitterComponent>().settings.maxParticles = 1000;
+    e.Get<ParticleEmitterComponent>().MarkChanged();
+    for (int i = 0; i < 120; ++i) { game.Update(scene, 1.0f / 60.0f); ParticleSystem::Update(scene, 1.0f / 60.0f); }
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 120; ++i) ParticleSystem::Update(scene, 1.0f / 60.0f);
+    std::printf("  %zu that bounce: %.3f ms a frame\n", ParticleSystem::AliveCount(e.Get<ParticleEmitterComponent>()), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 120);
+    game.Stop(scene);
+    for (int i = 0; i < 240; ++i) ParticleSystem::Update(scene, 1.0f / 60.0f);
+    CHECK(lowest() < -5.0f);                                   // no game, no terrain: nothing is solid
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -277,6 +369,8 @@ int main()
         { "a Mover that waits",               TestAMoverThatWaits },
         { "through a door that opens",        TestThroughTheDoor },
         { "many areas",                       TestManyCostLittle },
+        { "particles that wait",              TestParticlesThatWait },
+        { "particles that bounce",            TestParticlesThatBounce },
     };
     for (const Test& t : tests)
     {

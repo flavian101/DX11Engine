@@ -148,9 +148,9 @@ namespace DXEngine
             return changed;
         }
 
-        bool Slider(const char* label, float& value, float min, float max, const char* format)
+        bool Slider(const char* label, float& value, float min, float max, const char* format, const char* tooltip)
         {
-            Label(label);
+            Label(label, tooltip);
             ImGui::PushID(label);
             const bool changed = ImGui::SliderFloat("##v", &value, min, max, format);
             ImGui::PopID();

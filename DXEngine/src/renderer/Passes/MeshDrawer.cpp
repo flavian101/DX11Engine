@@ -87,46 +87,58 @@ namespace DXEngine
         // the world matrices of this view's objects. Null UNBINDS, so a frame without instances reads nothing stale.
         m_Cmd->SetBuffer(ctx.instanceBuffer, SRV_Instances, RHI::ShaderStage::Vertex);
 
-        if (ctx.lightBuffer)
-            m_Cmd->SetConstantBuffer(ctx.lightBuffer, CB_Scene_Lights, RHI::ShaderStage::Pixel);
-
-        // The point + spot lights. Bound unconditionally: a null buffer UNBINDS the slot, so the pixel shader can
-        // never read a buffer left over from an earlier frame.
-        m_Cmd->SetBuffer(ctx.localLightBuffer, SRV_Lights, RHI::ShaderStage::Pixel);
-
-        // Which of those lights reach which part of the screen (the cluster grid).
-        if (ctx.clusterBuffer)
-            m_Cmd->SetConstantBuffer(ctx.clusterBuffer, CB_Cluster_Data, RHI::ShaderStage::Pixel);
-        m_Cmd->SetBuffer(ctx.clusterRangeBuffer, SRV_ClusterRanges, RHI::ShaderStage::Pixel);
-        m_Cmd->SetBuffer(ctx.lightIndexBuffer,   SRV_LightIndices,  RHI::ShaderStage::Pixel);
-
         if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler(ctx.textureBias)) m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Pixel);
         if (RHI::ISampler* sampler = ctx.services->resources->GetDefaultSampler())
             m_Cmd->SetSampler(sampler, 0, RHI::ShaderStage::Vertex);       // the terrain's displacement reads the layer images (as the depth passes do: never finer)
         if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
             m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Vertex);         // ... and its paint weights
 
+        BindLights(ctx, RHI::ShaderStage::Pixel);
+    }
+
+    void MeshDrawer::BindLights(FrameContext& ctx, RHI::ShaderStage stage)
+    {
+        if (stage != RHI::ShaderStage::Pixel) UploadDrawConstants(0);          // (whether shadows fall on it is said per draw: b9)
+        if (ctx.lightBuffer)
+            m_Cmd->SetConstantBuffer(ctx.lightBuffer, CB_Scene_Lights, stage);
+
+        // The point + spot lights. Bound unconditionally: a null buffer UNBINDS the slot, so the pixel shader can
+        // never read a buffer left over from an earlier frame.
+        m_Cmd->SetBuffer(ctx.localLightBuffer, SRV_Lights, stage);
+
+        // Which of those lights reach which part of the screen (the cluster grid).
+        if (ctx.clusterBuffer)
+            m_Cmd->SetConstantBuffer(ctx.clusterBuffer, CB_Cluster_Data, stage);
+        m_Cmd->SetBuffer(ctx.clusterRangeBuffer, SRV_ClusterRanges, stage);
+        m_Cmd->SetBuffer(ctx.lightIndexBuffer,   SRV_LightIndices,  stage);
+
         // The scene's image based lighting (diffuse SH in b8, prefiltered reflections, the sky, the BRDF table). Same rule as the
         // lights: bound unconditionally, a null texture UNBINDS, so a scene without an environment never reads a stale sky.
         if (ctx.ibl.constants)
-            m_Cmd->SetConstantBuffer(ctx.ibl.constants, CB_Environment, RHI::ShaderStage::Pixel);
-        m_Cmd->SetTexture(ctx.ibl.specular, SRV_EnvSpecular, RHI::ShaderStage::Pixel);
-        m_Cmd->SetTexture(ctx.ibl.brdfLut,  SRV_EnvBrdfLut,  RHI::ShaderStage::Pixel);
-        m_Cmd->SetTexture(ctx.ibl.sky,      SRV_EnvSky,      RHI::ShaderStage::Pixel);
-        m_Cmd->SetBuffer(ctx.ibl.probes,      SRV_Probes,     RHI::ShaderStage::Pixel);
-        m_Cmd->SetTexture(ctx.ibl.probeCubes, SRV_ProbeCubes, RHI::ShaderStage::Pixel);
-        m_Cmd->SetTexture(ctx.ibl.probeLight, SRV_ProbeLight, RHI::ShaderStage::Pixel);
+            m_Cmd->SetConstantBuffer(ctx.ibl.constants, CB_Environment, stage);
+        m_Cmd->SetTexture(ctx.ibl.specular, SRV_EnvSpecular, stage);
+        m_Cmd->SetTexture(ctx.ibl.brdfLut,  SRV_EnvBrdfLut,  stage);
+        m_Cmd->SetTexture(ctx.ibl.sky,      SRV_EnvSky,      stage);
+        m_Cmd->SetBuffer(ctx.ibl.probes,      SRV_Probes,     stage);
+        m_Cmd->SetTexture(ctx.ibl.probeCubes, SRV_ProbeCubes, stage);
+        m_Cmd->SetTexture(ctx.ibl.probeLight, SRV_ProbeLight, stage);
         if (RHI::ISampler* clamp = ctx.services->resources->GetLinearClampSampler())
-            m_Cmd->SetSampler(clamp, 2, RHI::ShaderStage::Pixel);
+            m_Cmd->SetSampler(clamp, 2, stage);
 
         // Shadows. The atlas and the views are bound unconditionally for the same reason as the lights: null UNBINDS, so
         // a frame without shadows can never read last frame's atlas (and the shadow pass can always bind it as a target).
-        m_Cmd->SetTexture(ctx.shadows.atlas,       SRV_ShadowAtlas, RHI::ShaderStage::Pixel);
-        m_Cmd->SetBuffer(ctx.shadows.viewBuffer,   SRV_ShadowViews, RHI::ShaderStage::Pixel);
+        m_Cmd->SetTexture(ctx.shadows.atlas,       SRV_ShadowAtlas, stage);
+        m_Cmd->SetBuffer(ctx.shadows.viewBuffer,   SRV_ShadowViews, stage);
         if (ctx.shadows.constantBuffer)
-            m_Cmd->SetConstantBuffer(ctx.shadows.constantBuffer, CB_Shadow_Data, RHI::ShaderStage::Pixel);
+            m_Cmd->SetConstantBuffer(ctx.shadows.constantBuffer, CB_Shadow_Data, stage);
         if (RHI::ISampler* shadowSampler = ctx.services->resources->GetShadowSampler())
-            m_Cmd->SetSampler(shadowSampler, 1, RHI::ShaderStage::Pixel);
+            m_Cmd->SetSampler(shadowSampler, 1, stage);
+    }
+
+    void MeshDrawer::UnbindLights(RHI::ShaderStage stage)
+    {
+        for (const uint32_t slot : { SRV_Lights, SRV_ClusterRanges, SRV_LightIndices, SRV_ShadowViews, SRV_Probes }) m_Cmd->SetBuffer(nullptr, slot, stage);
+        for (const uint32_t slot : { SRV_ShadowAtlas, SRV_EnvSpecular, SRV_EnvBrdfLut, SRV_EnvSky, SRV_ProbeCubes, SRV_ProbeLight }) m_Cmd->SetTexture(nullptr, slot, stage);
     }
 
     // ------------------------------------------------------------------

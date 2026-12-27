@@ -10,6 +10,7 @@
 #include "assets/model/ModelImportSettings.h"
 #include "platform/windows/ProgramIcon.h"
 #include "resources/texture/TextureCache.h"
+#include "resources/texture/TextureSettings.h"
 #include "serialization/Json.h"
 #include <algorithm>
 #include <cctype>
@@ -392,7 +393,12 @@ namespace DXEngine
                     const bool ok = !ec;
                     if (ok) m_Items.push_back({ destination, from, {}, Item::Kind::File, size });
                     else Warn("'" + from.generic_string() + "' could not be copied: " + ec.message());
-                    if (ok && Assets::IsTextureExtension(ExtensionOf(from))) m_Images.push_back(from);
+                    if (ok && Assets::IsTextureExtension(ExtensionOf(from)))
+                    {
+                        m_Images.push_back(from);
+                        const fs::path settings = TextureSettings::FileFor(from.string());
+                        if (fs::is_regular_file(settings, ec)) Copy(settings, destination + ".import");
+                    }
                     m_Copied[destination] = ok;
                     m_From[fs::path(destination).lexically_normal().u8string()] = from.lexically_normal();
                     return ok;
@@ -416,12 +422,18 @@ namespace DXEngine
                         for (const std::string& picture : ModelCache::CookedPictures((models / name).string(), model.string()))
                             if (fs::is_regular_file(cache / picture, ec)) Copy(cache / picture, ".cache/textures/" + picture);
                     }
-                    const std::vector<uint32_t> caps(std::begin(ModelImportSettings::kTextureSizes), std::end(ModelImportSettings::kTextureSizes));
                     const std::vector<fs::path> images = m_Images;          // Copy below adds to the list only for images, never for .dds
                     for (const fs::path& image : images)
+                    {
+                        // (what a model may limit it to, and its own limit: the smaller one is in the name)
+                        const uint32_t own = TextureSettings::LoadFor(image.string()).maxSize;
+                        std::set<uint32_t> sizes;
+                        for (const uint32_t cap : ModelImportSettings::kTextureSizes) sizes.insert(TextureSettings::Smaller(cap, own));
+                        const std::vector<uint32_t> caps(sizes.begin(), sizes.end());
                         for (const std::string& name : TextureCache::CookedNamesFor(image.string(), caps))
                             if (fs::is_regular_file(cache / name, ec))
                                 Copy(cache / name, ".cache/textures/" + name);
+                    }
                 }
 
                 void Write(const std::string& destination, std::string text)

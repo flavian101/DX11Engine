@@ -98,8 +98,8 @@ namespace DXEngine
 
         // A particle emitter: an entity with a ParticleEmitterComponent at the origin of its parent (the caller places it). The presets are
         // ready-made settings (ParticleDemoEffects.h); Empty is the default EmitterSettings, a small fountain of soft dots.
-        enum class EmitterPreset { Empty, Campfire, Smoke, Dust };        // (Dust: only when an animation event asks for it)
-        const char* EmitterPresetName(EmitterPreset preset);                  // "Empty emitter", "Campfire", "Smoke"
+        enum class EmitterPreset { Empty, Campfire, Embers, Smoke, Mist, Rain, Dust };        // (Dust: only when an animation event asks for it)
+        const char* EmitterPresetName(EmitterPreset preset);                  // "Empty emitter", "Campfire", "Smoke" ...
         ParticleEmitterComponent MakeEmitter(EmitterPreset preset);
         Entity CreateParticleEmitter(Scene& scene, EmitterPreset preset, Entity parent = Entity());
 

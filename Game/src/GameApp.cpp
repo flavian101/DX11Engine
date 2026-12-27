@@ -11,6 +11,7 @@
 #include "game/SceneChanger.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "resources/texture/ImageLoader.h"
+#include "resources/texture/TextureStreaming.h"
 #include "scene/SceneCamera.h"
 #include "scene/ViewRange.h"
 #include "scene/WorldSystems.h"
@@ -60,6 +61,7 @@ public:
 
     void OnAttach() override
     {
+        TextureStreaming::SetSettings({ .enabled = true });         // only as much of each picture on the card as is seen
         Renderer::Get().SetEnvironment(RenderEnvironment());
         Renderer::Get().SetClearColor(0.0013f, 0.0025f, 0.0066f);
 
@@ -170,7 +172,7 @@ private:
         m_DoorHost.log = [](const std::string& line, bool warning) { if (warning) Log::Warning("Scene", line); else Log::Info("Scene", line); };
         m_DoorHost.build = [device](Scene& scene) { RockSystem::Update(scene, device); };
         m_DoorHost.changed = [this] { SceneChanged(); };
-        m_DoorHost.settled = [this] { return !m_Environment.IsBuilding(); };
+        m_DoorHost.settled = [this] { return !m_Environment.IsBuilding() && TextureStreaming::Settled(); };       // (its pictures are sharp when it is shown)
 
         SceneChanger::Request first;
         first.scene = project.StartScenePath(m_Found.game->folder).generic_string();
@@ -186,6 +188,7 @@ private:
         for (auto [id, terrain] : m_Scene.Registry().view<TerrainComponent>().each())
             if (terrain.settings.source == TerrainSettings::Source::Data) grounds.insert(terrain.settings.dataId);
         TerrainDataStore::Instance().RetainOnly(grounds);
+        TextureStreaming::Expect();
         m_Director.Reset();                                         // a cut to its camera
         Renderer::Get().CutViews();
         Renderer::Get().RequestReflectionProbes();

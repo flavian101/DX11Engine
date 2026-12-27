@@ -181,6 +181,11 @@ namespace DXEngine
 		std::shared_ptr<const MeshBvh> PrepareBvh() const;
 		bool IsBvhBuilding() const;
 
+		// How far one repeat of a texture reaches over drawn submesh 'submesh' (0 texture coordinate to 1), in the mesh's units, where it is
+		// stretched the most: from it and the distance follows how finely a texture is seen (TextureStreaming). Looked at in some hundred
+		// triangles, the first time it is asked for. 0: no texture coordinates, or all the same. A huge number: it cannot be said.
+		float GetRepeatLength(size_t submesh) const;
+
 		// A new number, never used by another mesh, each time the vertices, the indices or the submeshes change: for what is worked out from
 		// the triangles (the scatter system's places on a model). 0 = nothing was ever set.
 		uint64_t GetDataVersion() const { return m_DataVersion; }
@@ -243,6 +248,7 @@ namespace DXEngine
 		struct BvhSlot;
 		mutable std::shared_ptr<BvhSlot> m_Bvh;
 		uint64_t m_DataVersion = 0;
+		mutable std::vector<float> m_RepeatLengths;    // [drawn submesh] (below 0: not looked at yet)
 		void DropBvh();                               // the triangles changed: the tree goes, and the version is a new one
 
 	};

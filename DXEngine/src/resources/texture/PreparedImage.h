@@ -19,7 +19,13 @@ namespace DXEngine
         uint32_t           height = 0;
         uint32_t           mipLevels = 0;
         RHI::TextureAlpha  alpha = RHI::TextureAlpha::Unknown;      // of a colour picture (sRGB): kept in its cooked copy too
+        uint32_t           firstLevel = 0;       // 'data' begins at this level (width, height and mipLevels are the whole picture's): TextureStreaming
         std::vector<uint8_t> data;
+
+        // How it was asked for, to read it again another time
+        uint32_t           sizeCap = 0;          // the caller's (a model's import setting), without the picture's own (TextureSettings)
+        bool               mips = true;
+        bool               streams = false;      // only a part of it needs to be there
 
         std::string cookedFile;                  // where its cooked copy belongs ("" = the cache is off, or the source has no file)
         bool        fromCache = false;           // read from 'cookedFile': nothing is left to do but upload it

@@ -149,7 +149,78 @@ namespace DXEngine
     {
         static std::atomic<uint64_t> versions{ 0 };
         m_Bvh.reset();
+        m_RepeatLengths.clear();
         m_DataVersion = ++versions;
+    }
+
+    float MeshResource::GetRepeatLength(size_t submesh) const
+    {
+        const size_t count = std::max<size_t>(1, m_SubMeshes.size());
+        if (submesh >= count) return 0.0f;
+        if (m_RepeatLengths.size() != count) m_RepeatLengths.assign(count, -1.0f);
+        float& known = m_RepeatLengths[submesh];
+        if (known >= 0.0f) return known;
+        known = 0.0f;
+        if (!m_VertexData || m_VertexData->GetVertexCount() == 0) return known;
+        const VertexLayout& layout = m_VertexData->GetLayout();
+        const RHI::VertexAttribute* position = layout.FindAttribute(RHI::VertexAttributeType::Position);
+        const RHI::VertexAttribute* uv = layout.FindAttribute(RHI::VertexAttributeType::TexCoord0);
+        if (!position || !uv) return known;
+        if (uv->Format != RHI::DataFormat::Float2 || position->Format != RHI::DataFormat::Float3 || m_Topology != RHI::PrimitiveTopology::TriangleList) return known = 1.0e30f;
+        const auto start = [&](const RHI::VertexAttribute& a) { return static_cast<const uint8_t*>(static_cast<const VertexData&>(*m_VertexData).GetVertexData(a.Slot)) + a.Offset; };
+        const uint8_t* points = start(*position);
+        const uint8_t* uvs = start(*uv);
+        const size_t pointStride = layout.GetStride(position->Slot), uvStride = layout.GetStride(uv->Slot), vertices = m_VertexData->GetVertexCount();
+
+        IndexRange range = GetIndexRange(submesh, 0);
+        const bool indexed = HasIndices();
+        if (!indexed) range = { 0, static_cast<uint32_t>(vertices) };
+        const size_t triangles = range.count / 3, step = std::max<size_t>(1, triangles / 512);
+        struct Seen { float length, area; };
+        std::vector<Seen> seen;
+        float whole = 0.0f;
+        for (size_t t = 0; t < triangles; t += step)
+        {
+            DirectX::XMFLOAT3 p[3];
+            DirectX::XMFLOAT2 c[3];
+            bool inside = true;
+            for (size_t k = 0; k < 3; ++k)
+            {
+                const size_t at = range.start + t * 3 + k;
+                const size_t v = indexed ? m_IndexData->GetIndex(at) : at;
+                if (v >= vertices) { inside = false; break; }
+                std::memcpy(&p[k], points + v * pointStride, sizeof(p[k]));
+                std::memcpy(&c[k], uvs + v * uvStride, sizeof(c[k]));
+            }
+            if (!inside) continue;
+            // in the triangle's own plane: one side along x
+            const DirectX::XMVECTOR a = DirectX::XMVectorSubtract(DirectX::XMLoadFloat3(&p[1]), DirectX::XMLoadFloat3(&p[0]));
+            const DirectX::XMVECTOR b = DirectX::XMVectorSubtract(DirectX::XMLoadFloat3(&p[2]), DirectX::XMLoadFloat3(&p[0]));
+            const float ax = DirectX::XMVectorGetX(DirectX::XMVector3Length(a));
+            if (!(ax > 0.0f)) continue;
+            const float bx = DirectX::XMVectorGetX(DirectX::XMVector3Dot(a, b)) / ax;
+            const float by = DirectX::XMVectorGetX(DirectX::XMVector3Length(DirectX::XMVector3Cross(a, b))) / ax;
+            if (!(by > 0.0f)) continue;
+            const float u1 = c[1].x - c[0].x, v1 = c[1].y - c[0].y, u2 = c[2].x - c[0].x, v2 = c[2].y - c[0].y;
+            // d(uv)/d(place), and how much it stretches in its two main directions
+            const float ux = u1 / ax, vx = v1 / ax, uy = (u2 - ux * bx) / by, vy = (v2 - vx * bx) / by;
+            const float sum = ux * ux + vx * vx + uy * uy + vy * vy, det = std::fabs(ux * vy - uy * vx);
+            const float root = std::sqrt(std::max(sum * sum - 4.0f * det * det, 0.0f));
+            const float most = std::sqrt(0.5f * (sum + root)), least = std::sqrt(std::max(0.5f * (sum - root), 0.0f));
+            if (!(most > 1e-6f)) continue;                               // (one spot of the picture: any size of it will do)
+            const float area = 0.5f * ax * by;
+            seen.push_back({ 1.0f / std::max(least, most * 0.25f), area });      // (a sampler evens out up to 4 : 1)
+            whole += area;
+        }
+        // the longest but for the last fiftieth of the surface: a sliver somewhere does not decide
+        std::sort(seen.begin(), seen.end(), [](const Seen& x, const Seen& y) { return x.length < y.length; });
+        float covered = 0.0f;
+        for (const Seen& s : seen)
+        {
+            known = s.length;
+            if ((covered += s.area) >= whole * 0.98f) break;
+        }
+        return known;
     }
 
     std::shared_ptr<const MeshBvh> MeshResource::PrepareBvh() const

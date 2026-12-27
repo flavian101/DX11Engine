@@ -38,9 +38,10 @@ static_assert(sizeof(ParticleInstance) == 48, "ParticleInstance is read by the G
 // The numbers that are the same for every particle of one draw. 48 bytes: the HLSL twin is `cbuffer ParticleDraw` in particle.hlsli.
 struct ParticleDrawConstants {
     float flipbook[4];            // columns, rows, frames, blendFrames (0 or 1)
-    float flags[4];               // x: 1 when a texture is bound, y: 1 when the blend is additive, z and w: unused (P5: soft particle distance)
+    float flags[4];               // x: 1 when a texture is bound, y: 1 when the blend is additive, z: the metres over which it fades before something solid, w: how much it is lit
     std::uint32_t instanceBase;   // where this draw's first particle is in the shared instance buffer (SV_InstanceID starts at 0 in every draw)
-    std::uint32_t padding[3];
+    std::uint32_t trailPoints;    // 0: quads. Else every so many instances are the places of ONE ribbon, from the particle to its end
+    std::uint32_t padding[2];
 };
 static_assert(sizeof(ParticleDrawConstants) == 48, "a constant buffer is a whole number of 16-byte registers");
 
@@ -68,13 +69,18 @@ public:
     // Rebuilds Instances() from the emitter's living particles. The buffers inside are reused, so a steady effect allocates nothing after a few frames.
     PackResult Pack(const Emitter& emitter, const CameraView& camera);
     const std::vector<ParticleInstance>& Instances() const { return instances_; }
+    // The ribbons of the same particles (TrailSettings), in the same order: TrailPoints() places each. Empty without trails.
+    const std::vector<ParticleInstance>& Trails() const { return trails_; }
+    std::uint32_t TrailPoints() const { return trailPoints_; }
 
     // The constants that go with the last Pack.
     static ParticleDrawConstants MakeConstants(const ParticleRenderSettings& render, bool hasTexture);
 
 private:
     Appearance appearance_;
-    std::vector<ParticleInstance> instances_;
+    std::vector<ParticleInstance> instances_, trails_;
+    std::vector<Float3> trail_;
+    std::uint32_t trailPoints_ = 0;
     std::vector<float> depth_;
     std::vector<std::uint32_t> order_;
 };

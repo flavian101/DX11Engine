@@ -13,6 +13,7 @@ namespace DXEngine
         const Particles::ParticleRenderSettings* render = nullptr;
         uint32_t firstInstance = 0;
         uint32_t instanceCount = 0;
+        uint32_t trailPoints   = 0;      // 0: a quad for each instance. Else ribbons: instanceCount of them, each of so many instances
         float    distance      = 0.0f;   // from the camera to the middle of the effect: far effects are drawn first (alpha needs the order)
     };
 

@@ -300,6 +300,11 @@ namespace DXEngine::RHI
 
 		m_Context->OMSetRenderTargets(1, &rtv, dsv);
 	}
+	void D3D11CommandBuffer::SetRenderTargetReadingDepth(ITexture* colorTarget, ITexture* depthTarget)
+	{
+		ID3D11RenderTargetView* rtv = colorTarget ? static_cast<D3D11Texture*>(colorTarget)->GetRTV() : nullptr;
+		m_Context->OMSetRenderTargets(1, &rtv, depthTarget ? static_cast<D3D11Texture*>(depthTarget)->GetReadOnlyDSV() : nullptr);
+	}
 	void D3D11CommandBuffer::SetRenderTargets(ITexture** colorTargets, uint32_t count, ITexture* depthTarget)
 	{
 		std::vector<ID3D11RenderTargetView*> rtvs(count);

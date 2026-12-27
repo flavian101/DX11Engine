@@ -547,6 +547,12 @@ namespace DXEngine::RHI
 
         const void* initialData = nullptr;
         std::string debugName;
+
+        // A 2D texture that is only the end of a larger picture's chain of levels, without the first 'firstLevel' ones: the sizes above are
+        // those of what is there, these the whole picture's, which is what the texture says it has (ITexture::GetFirstLevel).
+        uint32_t firstLevel = 0;
+        uint32_t wholeWidth = 0;
+        uint32_t wholeHeight = 0;
     };
 
     // ============================================================================

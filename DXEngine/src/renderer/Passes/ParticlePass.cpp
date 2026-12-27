@@ -73,7 +73,9 @@ namespace DXEngine
         if (!m_Instances->Update(batch.instances.data(), total * static_cast<uint32_t>(sizeof(Particles::ParticleInstance)), 0)) return;
 
         // 2. WHERE we draw: the HDR scene, with the scene's depth bound for the depth TEST (the pipeline never writes it).
-        cmd->SetRenderTarget(ctx.targets.color, ctx.targets.depth);
+        //    An effect with soft edges reads that depth as well, at the same time: nobody writes it.
+        cmd->SetRenderTargetReadingDepth(ctx.targets.color, ctx.targets.depth);
+        cmd->SetTexture(ctx.targets.depth, SRV_SceneDepth, RHI::ShaderStage::Pixel);
         RHI::ViewportDesc vp;
         vp.width    = static_cast<float>(ctx.targets.color->GetWidth());
         vp.height   = static_cast<float>(ctx.targets.color->GetHeight());
@@ -89,6 +91,9 @@ namespace DXEngine
         cmd->SetConstantBuffer(m_Constants.get(), CB_Particle, RHI::ShaderStage::Vertex);
         cmd->SetConstantBuffer(m_Constants.get(), CB_Particle, RHI::ShaderStage::Pixel);
 
+        const bool lit = std::any_of(batch.draws.begin(), batch.draws.end(), [](const ParticleDraw& d) { return d.render->lighting > 0.0f; });
+        if (lit) m_Drawer.BindLights(ctx, RHI::ShaderStage::Vertex);          // (lit corner by corner: puffs are big and soft, and many)
+
         // 4. One draw per emitter, far effect first.
         for (const ParticleDraw& draw : batch.draws)
         {
@@ -97,20 +102,25 @@ namespace DXEngine
                 program, render.blend == Particles::ParticleBlend::Additive ? RHI::BlendMode::Additive : RHI::BlendMode::Premultiplied);
             if (!pipeline) continue;
 
-            RHI::ITexture* sprite = Sprite(ctx, render.texture);
+            RHI::ITexture* sprite = draw.trailPoints ? nullptr : Sprite(ctx, render.texture);
             Particles::ParticleDrawConstants constants = Particles::InstancePacker::MakeConstants(render, sprite != nullptr);
             constants.instanceBase = draw.firstInstance;
+            constants.trailPoints = draw.trailPoints;
             m_Constants->Update(&constants, sizeof(constants), 0);
 
             cmd->SetPipeline(pipeline.get());
             cmd->SetTexture(sprite, static_cast<uint32_t>(TextureSlot::Diffuse), RHI::ShaderStage::Pixel);
-            cmd->DrawInstanced(6, draw.instanceCount, 0, 0);               // two triangles per particle, every particle of the emitter in ONE call
+            const uint32_t quads = draw.trailPoints ? draw.trailPoints - 1 : 1;
+            cmd->DrawInstanced(6 * quads, draw.instanceCount, 0, 0);       // two triangles per particle, every particle of the emitter in ONE call
 
             ++ctx.stats.drawCalls;
-            ctx.stats.trianglesRendered += 2 * draw.instanceCount;
+            ctx.stats.trianglesRendered += 2 * quads * draw.instanceCount;
         }
 
         // 5. Leave nothing bound that the next picture draws into or over.
+        if (lit) m_Drawer.UnbindLights(RHI::ShaderStage::Vertex);
+        cmd->SetTexture(nullptr, SRV_SceneDepth, RHI::ShaderStage::Pixel);
+        cmd->SetRenderTarget(ctx.targets.color, ctx.targets.depth);
         cmd->SetBuffer(nullptr, SRV_ParticleInstances, RHI::ShaderStage::Vertex);
         cmd->SetTexture(nullptr, static_cast<uint32_t>(TextureSlot::Diffuse), RHI::ShaderStage::Pixel);
     }

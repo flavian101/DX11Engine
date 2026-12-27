@@ -81,6 +81,12 @@ namespace DXEngine::RHI
 		//Binding
 		virtual void* GetNativeHandle()const = 0; //platform-specific handle
 
+		// Takes what 'other' (a 2D texture nobody else uses) holds, in place of its own: whoever has this texture sees that from now on,
+		// and 'other' has what it held. Another size and format are fine. Between frames, on the thread that draws. False when it cannot.
+		virtual bool TakeLevels(ITexture& other) { (void)other; return false; }
+		// The finest level that is there (0: all of it is; TextureDesc::firstLevel). The levels before it cannot be read or written.
+		virtual uint32_t GetFirstLevel() const { return 0; }
+
 		// What its alpha says, for a picture that was loaded (ImageLoader sets it)
 		TextureAlpha GetAlpha() const { return m_Alpha; }
 		void SetAlpha(TextureAlpha alpha) { m_Alpha = alpha; }
@@ -228,6 +234,8 @@ namespace DXEngine::RHI
 
 		//render Targets
 		virtual void SetRenderTarget(ITexture* colorTarget, ITexture* depthTarget = nullptr) = 0;
+		// The same, and the depth may be read by a shader (SetTexture) while things are tested against it. Nothing may write it meanwhile.
+		virtual void SetRenderTargetReadingDepth(ITexture* colorTarget, ITexture* depthTarget) { SetRenderTarget(colorTarget, depthTarget); }
 		virtual void SetRenderTargets(ITexture** colorTargets, uint32_t count, ITexture* depthTarget = nullptr) = 0;
 		// One mip level of one picture of a texture that has several (a render target): 'arraySlice' counts the faces of a cube, six for each
 		// cube of an array of them (+X -X +Y -Y +Z -Z). The viewport is the caller's to set, to that mip level's size.
@@ -323,6 +331,8 @@ namespace DXEngine::RHI
 			size_t textureMemory;
 			uint32_t bufferCount;
 			uint32_t textureCount;
+			size_t   inUse;          // of the graphics card's own memory, by this program (0: Windows does not say)
+			size_t   budget;         // and how much of it Windows lets this program have; past it, things are moved out and back, which stutters
 		};
 		virtual MemoryStats GetMemoryStats() const = 0;
 

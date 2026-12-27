@@ -20,6 +20,7 @@ namespace DXEngine
     //   4. the origin follows the entity's world position (particles already alive stay where they are: a moving emitter leaves a trail), and the
     //      SHAPE follows its world rotation (the cone's axis, the box / disc / line; start velocity, gravity and wind stay in the world)
     //   5. the scene's wind (SceneEnvironment::WindVelocity) is handed to the emitter; it only acts when the emitter's Wind influence is above 0
+    //      What it bounces off (GroundSettings) is what the running game says is solid, else the terrains.
     //   6. playing                  -> simulate dt * timeScale (a frame longer than kMaxFrameSeconds is cut: a breakpoint or a hitch must not
     //                                  make a thousand particles at once)
     // ==================================================================

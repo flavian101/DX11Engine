@@ -153,7 +153,10 @@ namespace DXEngine
 
         ImGui::SeparatorText("Effects");
         if (IconItem(Icon::Particles, pal.kindParticles, "Campfire"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire, parent));
+        if (IconItem(Icon::Particles, pal.kindParticles, "Embers"))        place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Embers, parent));
         if (IconItem(Icon::Particles, pal.kindParticles, "Smoke"))           place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Smoke, parent));
+        if (IconItem(Icon::Particles, pal.kindParticles, "Mist"))           place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Mist, parent));
+        if (IconItem(Icon::Particles, pal.kindParticles, "Rain"))           place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Rain, parent));
         if (IconItem(Icon::Particles, pal.kindParticles, "Empty emitter"))   place(SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Empty, parent));
     }
 }

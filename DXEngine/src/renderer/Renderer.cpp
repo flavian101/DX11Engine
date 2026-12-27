@@ -36,6 +36,8 @@
 #include "Systems/ReflectionProbeSystem.h"
 #include "Systems/SceneExtraction.h"
 #include "Systems/ShadowSystem.h"
+#include "Systems/TextureNeeds.h"
+#include "resources/texture/TextureStreaming.h"
 
 #include "RHI/GraphicsDevice.h"
 #include "camera/Camera.h"
@@ -82,6 +84,7 @@ namespace DXEngine
         std::shared_ptr<ParticlePass> particles;         // one of them
 
         SceneExtraction extraction;                      // CPU systems, run by Render
+        TextureNeeds textureNeeds;
         std::unordered_map<uint32_t, HighlightStyle> highlightScratch;   // the view's highlights by entity, rebuilt per view
         HiddenSet hiddenScratch;                                         // the view's left-out entities, rebuilt per view
         ImpostorSystem impostors;                        // pictures of the scattered things, for far away; extraction asks for them
@@ -228,6 +231,7 @@ namespace DXEngine
         g.services.shaders.reset();
         g.services.resources.reset();
         Mesh::FinishDepthBuffers();        // made on other threads, with the device
+        TextureStreaming::Shutdown();      // so are these
         g.services.device->Shutdown();     // device last: everything above may hold GPU objects
         g.services.device.reset();
         m_Impl.reset();
@@ -450,6 +454,7 @@ namespace DXEngine
             g.extraction.SetMotion(f.temporal ? &f.temporal->objects : nullptr);
             g.extraction.SetImpostors(g.wireframe ? nullptr : &g.impostors);
             { DX_CPU_SCOPE("Scene extraction"); g.extraction.Extract(*f.scene.world, ec, f.batches, f.stats); }   // scene -> batches
+            if (TextureStreaming::Asking()) { DX_CPU_SCOPE("Texture needs"); g.textureNeeds.Tell(f.batches, ec); }     // which pictures have to be how fine
             g.extraction.SetHighlights(nullptr);
             g.extraction.SetMotion(nullptr);
             g.extraction.SetHighlightedThings(nullptr);
@@ -596,6 +601,7 @@ namespace DXEngine
         if (!m_Impl) return;
         ClearWindow();                                  // (nobody drew an interface)
         m_Impl->services.device->Present();
+        TextureStreaming::Update(m_Impl->services.device);        // pictures that arrived, between two frames
         m_Impl->viewsThisFrame = 0;
     }
 

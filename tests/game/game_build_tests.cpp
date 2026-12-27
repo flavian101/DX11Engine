@@ -353,6 +353,12 @@ static void TestCookedTexturesComeAlong()
             hullFound = TextureCache::CookedNameFor(entry.path().string(), TextureColorSpace::SRGB, 2048, true, true) == hullCooked;
     CHECK(hullFound);
 
+    // a picture with a limit of its own: the setting goes along, and only what is cooked with it
+    WriteFile(p.root / "assets/textures/grass.jpg.import", "max_size=1024\n");
+    fs::remove_all(p.output);
+    CHECK(GameBuild::Build(options).ok && fs::is_regular_file(p.output / "assets/textures/grass.jpg.import"));
+    CHECK(!fs::exists(built / grassCooked) && fs::is_regular_file(built / grassLinear) && fs::is_regular_file(built / hullCooked));
+
     // no cache in the project: nothing to copy, and no warning
     fs::remove_all(p.root / ".cache");
     fs::remove_all(p.output);

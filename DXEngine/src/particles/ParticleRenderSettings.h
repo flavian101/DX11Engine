@@ -35,11 +35,14 @@ struct ParticleRenderSettings {
     std::string texture;         // an image file: its colour and its alpha are the sprite. Empty = a soft round sprite made in the shader
     FlipbookSettings flipbook;
     float size = 0.5f;           // metres across at a size multiplier of 1 (the size curve of EmitterSettings multiplies it)
+    float softness = 0.0f;       // metres: how far before something solid it fades out, instead of being cut off along a hard line (and before the eye). 0 = cut off
+    float lighting = 0.0f;       // 0..1: how much its colour is lit by the scene's lights, like a surface's. 0 = it shines by itself, 1 = dark where it is dark
     float randomRotation = 0.0f; // 0..1: each particle is turned by up to this fraction of a full turn, picked from its own random number
 
     static constexpr int kFlipbookCellsMax = 16;       // columns and rows are each limited to this
     static constexpr float kFpsMax = 240.0f;
     static constexpr float kSizeMax = 1000.0f;
+    static constexpr float kSoftnessMax = 100.0f;
     static constexpr std::size_t kTextureNameMax = 260;
 
     // Puts every field in range; a number that is not finite becomes the default of that field.

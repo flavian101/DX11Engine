@@ -49,6 +49,18 @@ namespace DXEngine
         // is: made before that was looked at, so its mips let leaves go thin; it is cooked again, under the same name.
         bool Read(const std::string& file, PreparedImage& image, std::string* error = nullptr);
 
+        // Only the levels from one on, reading no more of the file than those: from the finest that is at most 'largestSide' large
+        // (ReadSmall), or from 'firstLevel' (ReadLevels). A little finer when a texture cannot begin there (StartFor).
+        bool ReadSmall(const std::string& file, uint32_t largestSide, PreparedImage& image, std::string* error = nullptr);
+        bool ReadLevels(const std::string& file, uint32_t firstLevel, PreparedImage& image, std::string* error = nullptr);
+
+        // The level a texture that need not begin before 'level' begins with: a compressed one can only where both sides are multiples of 4.
+        uint32_t StartFor(RHI::TextureFormat format, uint32_t width, uint32_t height, uint32_t mipLevels, uint32_t level);
+        // The finest level at most 'largestSide' large (the last one when none is).
+        uint32_t LevelWithin(uint32_t width, uint32_t height, uint32_t mipLevels, uint32_t largestSide);
+        // The bytes of a picture's levels from 'firstLevel' on.
+        uint64_t BytesFrom(RHI::TextureFormat format, uint32_t width, uint32_t height, uint32_t mipLevels, uint32_t firstLevel);
+
         // Writes 'image' as a cooked copy (to a temporary name first, so a half-written file is never read).
         bool Write(const std::string& file, const PreparedImage& image, std::string* error = nullptr);
 

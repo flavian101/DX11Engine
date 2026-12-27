@@ -3,6 +3,7 @@
 // compressed stays RGBA8; a broken cooked file is not used.
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureCache.h"
+#include "resources/texture/TextureSettings.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -47,6 +48,52 @@ static size_t Bc7Bytes(uint32_t w, uint32_t h, uint32_t mips)
         h = (std::max)(1u, h / 2);
     }
     return total;
+}
+
+// Only the end of a cooked file: the levels are the ones of the whole, and a file that is cut short is not used
+static void TestParts(const fs::path& root)
+{
+    const fs::path image = root / "src" / "wide.tga";
+    WriteTga(image, 256, 128, 40);
+    const PreparedImage made = ImageLoader::PrepareTexture2D(image.string(), TextureColorSpace::SRGB);
+    const std::string file = (root / "cache" / "wide.dds").string();
+    PreparedImage packed = made;
+    CHECK(TextureCache::CompressBC7(packed, nullptr) && TextureCache::Write(file, packed));
+    for (const PreparedImage* whole : { &packed })
+        for (uint32_t level = 0; level < whole->mipLevels; ++level)
+        {
+            PreparedImage part;
+            part.colorSpace = TextureColorSpace::SRGB;
+            CHECK(TextureCache::ReadLevels(file, level, part));
+            CHECK(part.width == 256 && part.height == 128 && part.mipLevels == 9 && part.format == whole->format && part.alpha == whole->alpha && part.fromCache);
+            CHECK(part.firstLevel == (std::min)(level, 5u));                        // 8 x 4 is the last a compressed texture can begin with
+            const uint64_t bytes = TextureCache::BytesFrom(part.format, 256, 128, 9, part.firstLevel);
+            CHECK(part.data.size() == bytes && std::equal(part.data.begin(), part.data.end(), whole->data.end() - static_cast<ptrdiff_t>(bytes)));
+        }
+    PreparedImage part;
+    part.colorSpace = TextureColorSpace::SRGB;
+    CHECK(TextureCache::ReadSmall(file, 64, part) && part.firstLevel == 2 && TextureCache::ReadSmall(file, 4096, part) && part.firstLevel == 0);
+    CHECK(TextureCache::BytesFrom(packed.format, 256, 128, 9, 0) == packed.data.size() && Bc7Bytes(256, 128, 9) == packed.data.size());
+    fs::resize_file(file, fs::file_size(file) - 16);
+    CHECK(!TextureCache::ReadLevels(file, 3, part) && part.firstLevel == 0);
+    CHECK(!TextureCache::ReadLevels((root / "cache" / "none.dds").string(), 3, part) && !TextureCache::ReadLevels(image.string(), 0, part));
+}
+
+// The size a picture's own settings give it (TextureSettings), beside what a model asks for
+static void TestSettings(const fs::path& root)
+{
+    std::vector<std::string> problems;
+    CHECK(TextureSettings::Parse("# x\nmax_size = 512\r\n\n", &problems).maxSize == 512 && problems.empty());
+    CHECK(TextureSettings::Parse("max_size=500\ncolour=red\nnothing\n", &problems).IsDefault() && problems.size() == 3);
+    CHECK(TextureSettings::Parse(TextureSettings{ 2048 }.Format()) == TextureSettings{ 2048 });
+    CHECK(TextureSettings::Smaller(0, 0) == 0 && TextureSettings::Smaller(0, 256) == 256 && TextureSettings::Smaller(512, 256) == 256 && TextureSettings::Smaller(128, 0) == 128);
+
+    const std::string image = (root / "src" / "limited.tga").string();
+    WriteTga(image, 256, 256, 7);
+    CHECK(TextureSettings::LoadFor(image).IsDefault() && TextureSettings::SaveFor(image, { 128 }) && fs::exists(image + ".import") && TextureSettings::LoadFor(image).maxSize == 128);
+    CHECK(ImageLoader::PrepareTexture2D(image, TextureColorSpace::SRGB).width == 128);
+    CHECK(ImageLoader::PrepareTexture2D(image, TextureColorSpace::SRGB, true, 64).width == 64 && ImageLoader::PrepareTexture2D(image, TextureColorSpace::SRGB, true, 1024).width == 128);
+    CHECK(TextureSettings::SaveFor(image, {}) && !fs::exists(image + ".import") && ImageLoader::PrepareTexture2D(image, TextureColorSpace::SRGB).width == 256);
 }
 
 int main()
@@ -171,6 +218,9 @@ int main()
     }
 
     // ---- a missing source: an error, not an exception
+    TestParts(root);
+    TestSettings(root);
+
     PreparedImage missing = ImageLoader::PrepareTexture2D((root / "src" / "missing.tga").string(), TextureColorSpace::SRGB);
     CHECK(!missing.ok() && !missing.error.empty());
 

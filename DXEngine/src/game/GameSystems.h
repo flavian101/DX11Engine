@@ -30,6 +30,7 @@ namespace DXEngine
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
     //   Trigger               TriggerComponent: who is in it, who entered and who left (game/Triggers.h)
     //   Water ripples         WaterRipplesComponent: rings where characters, Rigid bodies and Water disturbers move in water (game/WaterRipples.h)
+    //   Particles             ParticleEmitterComponent: held until somebody is in its Trigger; what is solid, for what bounces (particles/ParticleSim.h)
     //   Animation sources     AnimationStatesComponent: speed, on the ground ... for the rules that choose the animation (game/AnimationSources.h)
     //
     // They run in that order, before animation and transforms are derived (GameRuntime). Each one only writes the components of the
@@ -60,6 +61,7 @@ namespace DXEngine
         Entity LookPivot(Scene& scene, Entity character);
 
         std::unique_ptr<IGameSystem> MakeTriggerSystem();
+        std::unique_ptr<IGameSystem> MakeParticlesSystem(std::shared_ptr<ScenePhysics> physics);
         std::unique_ptr<IGameSystem> MakeSpringArmSystem(std::shared_ptr<ScenePhysics> physics);
 
         // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide'), trailing ('lagSpeed').

@@ -77,6 +77,15 @@ static void TestOneFile()
     const auto pine = ProjectImport::Bring(d.away + "/pine.glb", d.assets + "/models");
     CHECK(pine.ok && pine.files == 2 && pine.file == d.assets + "/models/pine.glb" && Read(d.assets + "/models/pine.glb.import") == "unit=cm\n" && !d.HasLeftovers());
 
+    // ... and a picture's: with it alone, and with a model that needs it
+    Put(d.away + "/moss.png", "moss"); Put(d.away + "/moss.png.import", "max_size=512\n");
+    const auto moss = ProjectImport::Bring(d.away + "/moss.png", d.assets + "/textures");
+    CHECK(moss.ok && moss.files == 2 && Read(d.assets + "/textures/moss.png.import") == "max_size=512\n");
+    Put(d.away + "/hut/hut.obj", "mtllib hut.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n"); Put(d.away + "/hut/hut.mtl", "newmtl a\nmap_Kd planks.png\n");
+    Put(d.away + "/hut/planks.png", "planks"); Put(d.away + "/hut/planks.png.import", "max_size=256\n");
+    const auto hut = ProjectImport::Bring(d.away + "/hut/hut.obj", d.assets + "/models");
+    CHECK(hut.ok && Read(d.assets + "/models/hut/planks.png.import") == "max_size=256\n");
+
     // no such file; a folder that cannot be made
     CHECK(!ProjectImport::Bring(d.away + "/none.glb", d.assets + "/models").ok);
     const auto blocked = ProjectImport::Bring(d.away + "/oak.glb", d.assets + "/models/oak.glb/inside");

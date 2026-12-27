@@ -11,6 +11,7 @@
 #include "ModelImportSettings.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/TextureCache.h"
+#include "resources/texture/TextureSettings.h"
 #include "core/Log.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -94,7 +95,7 @@ namespace DXEngine
 
     void ModelLoader::ForgetCooked(const RenamedFiles& renamed)
     {
-        const std::vector<uint32_t> caps(std::begin(ModelImportSettings::kTextureSizes), std::end(ModelImportSettings::kTextureSizes));
+        const std::vector<uint32_t> caps(std::begin(TextureSettings::kSizes), std::end(TextureSettings::kSizes));       // (a model's are among them)
         const std::string pictures = TextureCache::Directory();
         bool ground = false;                                                    // (the kept layers of a terrain are named by their pictures)
         renamed.ForEach([&](const std::string& was, const std::string& now)

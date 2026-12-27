@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/inspector/ParticlesInspector.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/TriggerField.h"
 #include "editor/SceneEditing.h"
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
@@ -194,6 +195,16 @@ namespace DXEngine
                 changed |= Vec3Row("Gravity", s.gravity, 0.05f, -EmitterSettings::kGravityMax, EmitterSettings::kGravityMax);
                 changed |= PropertyGrid::Float("Drag", s.drag, 0.01f, 0.0f, EmitterSettings::kDragMax, "%.2f /s");
                 changed |= PropertyGrid::Float("Wind influence", s.windInfluence, 0.01f, 0.0f, EmitterSettings::kWindInfluenceMax, "%.2f /s");
+                changed |= PropertyGrid::Checkbox("Bounces", s.ground.on, "Off what is solid: the ground, Colliders and whoever stands there. In the editor's view only the ground; the rest is there while the game plays.");
+                if (s.ground.on)
+                {
+                    changed |= PropertyGrid::Checkbox("Gone at a touch", s.ground.dies, "Rain and snow: what touches something is gone.");
+                    if (!s.ground.dies)
+                    {
+                        changed |= PropertyGrid::Slider("Bounce", s.ground.bounce, 0.0f, 1.0f, "%.2f");
+                        changed |= PropertyGrid::Slider("Friction", s.ground.friction, 0.0f, 1.0f, "%.2f");
+                    }
+                }
                 PropertyGrid::End();
             }
             PropertyGrid::Note("Wind influence follows the scene's wind (Renderer panel > Wind). 0 = ignores it.");
@@ -247,6 +258,9 @@ namespace DXEngine
                 changed |= PropertyGrid::Float("Size", r.size, 0.01f, 0.0f, ParticleRenderSettings::kSizeMax, "%.2f m");
                 changed |= PropertyGrid::Slider("Size variation", s.sizeVariation, 0.0f, 1.0f);
                 changed |= PropertyGrid::Slider("Random rotation", r.randomRotation, 0.0f, 1.0f, "%.2f turns");
+                changed |= PropertyGrid::Float("Soft edges", r.softness, 0.01f, 0.0f, ParticleRenderSettings::kSoftnessMax, "%.2f m",
+                                               "How far before the ground or a wall it fades out. 0 = cut off along a hard line, where it goes into something.");
+                changed |= PropertyGrid::Slider("Lit", r.lighting, 0.0f, 1.0f, "%.2f", "How much the scene's lights, their shadows and the sky light it: 1 for smoke, dust and mist, 0 for what shines by itself.");
 
                 // the sprite: a file path. It is applied when the field is left (or Enter), not on every key: a half-typed path is not a file.
                 PropertyGrid::Label("Sprite", "An image under the project folder. Empty = a soft round dot made by the shader.");
@@ -281,6 +295,23 @@ namespace DXEngine
         }
     }
 
+    static bool DrawTrail(EmitterSettings& s)
+    {
+        bool changed = false;
+        if (PropertyGrid::Begin("trail"))
+        {
+            changed |= PropertyGrid::Float("Length", s.trail.seconds, 0.01f, 0.0f, EmitterSettings::kTrailSecondsMax, "%.2f s", "How long ago its end was where it is. 0 = none.");
+            if (s.trail.seconds > 0.0f)
+            {
+                changed |= PropertyGrid::Slider("Width", s.trail.width, 0.0f, 1.0f, "%.2f");
+                changed |= IntRow("Corners", s.trail.points, EmitterSettings::kTrailPointsMin, EmitterSettings::kTrailPointsMax, "More make the curve of what turns quickly smoother.");
+            }
+            PropertyGrid::End();
+        }
+        PropertyGrid::Note("A ribbon where each particle has just been: sparks, embers, a shooting star.");
+        return changed;
+    }
+
     bool DrawParticleEmitterBody(ParticleEmitterComponent& c)
     {
 
@@ -310,11 +341,15 @@ namespace DXEngine
         ImGui::PopStyleColor();
 
         // ---- presets
-        ImGui::TextDisabled("Load preset:");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Campfire")) { s = CampfireEffect(); c.Restart(); changed = true; }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Smoke"))    { s = SmokeEffect();    c.Restart(); changed = true; }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##preset", "Load a preset"))
+        {
+            struct Preset { const char* name; EmitterSettings (*make)(); };
+            for (const Preset& p : { Preset{ "Campfire", CampfireEffect }, Preset{ "Embers", EmbersEffect }, Preset{ "Smoke", SmokeEffect }, Preset{ "Mist", MistEffect },
+                                     Preset{ "Rain", RainEffect }, Preset{ "Dust", DustEffect } })
+                if (ImGui::Selectable(p.name)) { s = p.make(); c.Restart(); changed = true; }
+            ImGui::EndCombo();
+        }
 
         // ---- settings
         if (Group("Emission", true))       { changed |= DrawEmission(s);  ImGui::TreePop(); }
@@ -322,6 +357,7 @@ namespace DXEngine
         if (Group("Shape"))                { changed |= DrawShape(s);     ImGui::TreePop(); }
         if (Group("Over lifetime"))        { changed |= DrawOverLife(s);  ImGui::TreePop(); }
         if (Group("Appearance", true))     { changed |= DrawAppearance(s); ImGui::TreePop(); }
+        if (Group("Trail"))                { changed |= DrawTrail(s);     ImGui::TreePop(); }
         if (Group("Random seed"))
         {
             if (PropertyGrid::Begin("seed"))                    // every row needs its table: PropertyGrid::Label starts a table row
@@ -361,7 +397,8 @@ namespace DXEngine
                 if (!ImGui::BeginMenu(Name())) return false;
                 bool added = false;
                 static const SceneEditing::EmitterPreset kPresets[] = {
-                    SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Smoke };
+                    SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Embers,
+                    SceneEditing::EmitterPreset::Smoke, SceneEditing::EmitterPreset::Mist, SceneEditing::EmitterPreset::Rain };
                 for (SceneEditing::EmitterPreset preset : kPresets)
                     if (ImGui::MenuItem(SceneEditing::EmitterPresetName(preset)))
                     {
@@ -374,7 +411,26 @@ namespace DXEngine
 
             void Draw(EditorContext& ctx, Entity e) override
             {
-                if (DrawParticleEmitterBody(e.Get<ParticleEmitterComponent>())) ctx.MarkEdited();      // the settings changed: an undo step
+                ParticleEmitterComponent& c = e.Get<ParticleEmitterComponent>();
+                if (DrawParticleEmitterBody(c)) ctx.MarkEdited();      // the settings changed: an undo step
+                if (!ctx.scene) return;
+                if (PropertyGrid::Begin("starts"))
+                {
+                    TriggerField::Draw(ctx, c.trigger, "A Trigger: in the game it begins when somebody comes in. Nothing: it is there from the start.");
+                    if (c.trigger && PropertyGrid::Checkbox("Goes on", c.goesOn, "On when they have left too. Off: it ends then, and begins again with the next who comes.")) ctx.MarkEdited();
+                    PropertyGrid::End();
+                }
+                if (!c.trigger)
+                {
+                    if (ImGui::Button("Begin when somebody comes near"))
+                    {
+                        const Uuid trigger = ctx.scene->GetUuid(SceneEditing::CreateTriggerFor(*ctx.scene, e));
+                        e.Get<ParticleEmitterComponent>().trigger = trigger;
+                        ctx.MarkEdited();
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Puts a Trigger round it, and waits for that");
+                }
+                else if (!TriggerField::Of(*ctx.scene, c.trigger).IsValid()) PropertyGrid::Note("There is no such Trigger any more: it never begins.");
             }
         };
     }

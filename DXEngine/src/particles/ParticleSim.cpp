@@ -132,6 +132,11 @@ void EmitterSettings::Clamp()
     ClampGradient(colorOverLife);
     ClampCurve(alphaOverLife, 0.0f, 1.0f, 1.0f);
     sizeVariation = Limit(sizeVariation, 0.0f, 1.0f, defaults.sizeVariation);
+    ground.bounce = Limit(ground.bounce, 0.0f, 1.0f, defaults.ground.bounce);
+    ground.friction = Limit(ground.friction, 0.0f, 1.0f, defaults.ground.friction);
+    trail.seconds = Limit(trail.seconds, 0.0f, kTrailSecondsMax, defaults.trail.seconds);
+    trail.width = Limit(trail.width, 0.0f, 1.0f, defaults.trail.width);
+    trail.points = std::clamp(trail.points, kTrailPointsMin, kTrailPointsMax);
     render.Clamp();
 
     // Bursts: drop the ones that can never fire (no particles, negative or not-a-number time), keep the time order, keep at most kBurstsMax.
@@ -156,6 +161,8 @@ void ParticleRenderSettings::Clamp()
     flipbook.fps = Limit(flipbook.fps, 0.0f, kFpsMax, defaults.flipbook.fps);
     size = Limit(size, 0.0f, kSizeMax, defaults.size);
     randomRotation = Limit(randomRotation, 0.0f, 1.0f, defaults.randomRotation);
+    softness = Limit(softness, 0.0f, kSoftnessMax, defaults.softness);
+    lighting = Limit(lighting, 0.0f, 1.0f, defaults.lighting);
 }
 
 // ---- the emitter -------------------------------------------------------------------------------------------------------------------------------
@@ -189,6 +196,7 @@ bool Emitter::Emitting() const { return !finished_; }
 void Emitter::Reset()
 {
     positions_.clear(); velocities_.clear(); ages_.clear(); lifetimes_.clear(); randoms_.clear();
+    ahead_.clear(); trails_.clear(); trailCounts_.clear();
     const std::size_t capacity = static_cast<std::size_t>(settings_.maxParticles);
     positions_.reserve(capacity); velocities_.reserve(capacity); ages_.reserve(capacity); lifetimes_.reserve(capacity); randoms_.reserve(capacity);
     rng_.Seed(settings_.seed);
@@ -200,10 +208,18 @@ void Emitter::Reset()
     finished_ = false;
 }
 
+void Emitter::Hold(bool held)
+{
+    if (held_ && !held) { ticks_ = 0; burstIndex_ = 0; spawnCarry_ = 0.0; finished_ = false; }
+    held_ = held;
+}
+
 void Emitter::SetSettings(const EmitterSettings& settings)
 {
+    const int points = settings_.trail.points;
     settings_ = settings;
     settings_.Clamp();
+    if (settings_.trail.points != points) { trails_.clear(); trailCounts_.clear(); }      // (laid out by the number of points)
     UpdateBasis();       // the seed applies at the next Reset: re-seeding in the middle of a run would not be the same effect
     const std::size_t capacity = static_cast<std::size_t>(settings_.maxParticles);
     if (positions_.size() > capacity) {
@@ -287,7 +303,15 @@ void Emitter::Remove(std::size_t i)
     if (i != last) {
         positions_[i] = positions_[last]; velocities_[i] = velocities_[last];
         ages_[i] = ages_[last]; lifetimes_[i] = lifetimes_[last]; randoms_[i] = randoms_[last];
+        if (last < ahead_.size()) ahead_[i] = ahead_[last];
+        if (last < trailCounts_.size()) {
+            const std::size_t points = static_cast<std::size_t>(settings_.trail.points);
+            std::copy_n(trails_.begin() + static_cast<std::ptrdiff_t>(last * points), points, trails_.begin() + static_cast<std::ptrdiff_t>(i * points));
+            trailCounts_[i] = trailCounts_[last];
+        }
     }
+    if (last < ahead_.size()) ahead_.pop_back();
+    if (last < trailCounts_.size()) { trailCounts_.pop_back(); trails_.resize(trailCounts_.size() * static_cast<std::size_t>(settings_.trail.points)); }
     positions_.pop_back(); velocities_.pop_back(); ages_.pop_back(); lifetimes_.pop_back(); randoms_.pop_back();
 }
 
@@ -362,7 +386,7 @@ void Emitter::Step()
     const float h = static_cast<float>(kStepSeconds);
 
     // 1. Births: the rate, then the bursts whose step has come.
-    if (!finished_) {
+    if (!finished_ && !held_) {
         spawnCarry_ += static_cast<double>(settings_.spawnRate) * kStepSeconds;
         long long births = static_cast<long long>(std::floor(spawnCarry_ + 1e-9));   // the offset: 100/s must give 100 in a second, not 99
         spawnCarry_ = std::max(0.0, spawnCarry_ - static_cast<double>(births));
@@ -377,6 +401,8 @@ void Emitter::Step()
     const float keep = std::exp(-settings_.drag * h);   // drag as a factor per step: the same pull at any step size
     const float windPull = 1.0f - std::exp(-settings_.windInfluence * h);   // the share of the gap to the wind closed in one step; exactly 0 without influence
     const Float3& g = settings_.gravity;
+    FitExtras();                                        // (for those just born)
+    const bool touches = !ahead_.empty();
     for (std::size_t i = 0; i < positions_.size();) {
         ages_[i] += h;
         if (ages_[i] >= lifetimes_[i]) { Remove(i); continue; }   // the particle swapped into slot i has not been aged yet: look at slot i again
@@ -387,16 +413,106 @@ void Emitter::Step()
         positions_[i].x += v.x * h;
         positions_[i].y += v.y * h;
         positions_[i].z += v.z * h;
+        if (touches && ahead_[i].solid && Touch(i)) { Remove(i); continue; }
         ++i;
     }
+    ++stepsRun_;
+    if (!trailCounts_.empty() && stepsRun_ % static_cast<std::uint64_t>(TrailSteps()) == 0) KeepTrails();
 
     // 3. The clock, in whole steps.
+    if (held_) return;
     ++ticks_;
-    ++stepsRun_;
     if (settings_.duration > 0.0f && ticks_ >= static_cast<std::uint64_t>(DurationTicks())) {
         if (settings_.loop) { ticks_ = 0; burstIndex_ = 0; }
         else finished_ = true;
     }
+}
+
+void Emitter::FitExtras()
+{
+    const std::size_t n = positions_.size();
+    if (settings_.ground.on && solid_) ahead_.resize(n); else ahead_.clear();
+    if (settings_.trail.seconds > 0.0f) {
+        const std::size_t points = static_cast<std::size_t>(settings_.trail.points);
+        for (std::size_t i = trailCounts_.size(); i < n; ++i) { trailCounts_.push_back(1); trails_.resize((i + 1) * points, positions_[i]); }      // (all of it where it was born)
+    } else if (!trailCounts_.empty()) { trails_.clear(); trailCounts_.clear(); }
+}
+
+int Emitter::TrailSteps() const
+{
+    return std::max(1, static_cast<int>(std::lround(static_cast<double>(settings_.trail.seconds) * kStepsPerSecond / (settings_.trail.points - 1))));
+}
+
+void Emitter::KeepTrails()
+{
+    const std::size_t points = static_cast<std::size_t>(settings_.trail.points);
+    for (std::size_t i = 0; i < trailCounts_.size(); ++i) {
+        Float3* own = trails_.data() + i * points;
+        std::copy_backward(own, own + points - 1, own + points);
+        own[0] = positions_[i];
+        trailCounts_[i] = std::min(trailCounts_[i] + 1, settings_.trail.points);
+    }
+}
+
+void Emitter::TrailOf(std::size_t i, std::vector<Float3>& out) const
+{
+    const std::size_t points = static_cast<std::size_t>(settings_.trail.points);
+    out.assign(points + 1, positions_[i]);
+    if (i >= trailCounts_.size()) return;                 // born since the last step
+    const Float3* own = trails_.data() + i * points;
+    const std::size_t count = static_cast<std::size_t>(trailCounts_[i]);
+    for (std::size_t k = 0; k < points; ++k) out[k + 1] = own[std::min(k, count - 1)];
+    if (count == points) {                                // its end moves up a little every step, not a whole point at a time
+        const float gone = static_cast<float>(stepsRun_ % static_cast<std::uint64_t>(TrailSteps())) / static_cast<float>(TrailSteps());
+        Float3& last = out[points];
+        const Float3& before = out[points - 1];
+        last = { last.x + (before.x - last.x) * gone, last.y + (before.y - last.y) * gone, last.z + (before.z - last.z) * gone };
+    }
+}
+
+namespace {
+constexpr float kLookSeconds = 0.1f;      // how far ahead a particle asks what is in its way
+float Dot(const Float3& a, const Float3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+}  // namespace
+
+void Emitter::LookAhead(float seconds)
+{
+    const float t = std::max(seconds, kLookSeconds);
+    const Float3& g = settings_.gravity;
+    const float room = 0.25f * settings_.render.size + 0.02f;
+    for (std::size_t i = 0; i < positions_.size(); ++i) {
+        Ahead& a = ahead_[i];
+        if (ages_[i] < a.until) continue;
+        a.until = ages_[i] + t - seconds * 0.5f;           // (whole frames: a little early rather than one too late)
+        const Float3& p = positions_[i];
+        const Float3& v = velocities_[i];
+        Float3 way = { (v.x + g.x * t * 0.5f) * t, (v.y + g.y * t * 0.5f) * t, (v.z + g.z * t * 0.5f) * t };
+        const float length = std::sqrt(Dot(way, way));
+        if (length < 1e-6f) continue;                      // it lies still: what it lies on is still there
+        const float more = (length + room) / length;       // and as far as it reaches itself
+        a.solid = solid_(p, { p.x + way.x * more, p.y + way.y * more, p.z + way.z * more }, a.plane);
+    }
+}
+
+bool Emitter::Touch(std::size_t i)
+{
+    const SolidPlane& s = ahead_[i].plane;
+    Float3& p = positions_[i];
+    const float reach = 0.25f * settings_.render.size * settings_.sizeOverLife.Eval(std::clamp(ages_[i] / lifetimes_[i], 0.0f, 1.0f), 1.0f);     // (most sprites are empty at their edge)
+    const float in = reach - Dot({ p.x - s.point.x, p.y - s.point.y, p.z - s.point.z }, s.normal);
+    if (in <= 0.0f) return false;
+    if (settings_.ground.dies) return true;
+    p = { p.x + s.normal.x * in, p.y + s.normal.y * in, p.z + s.normal.z * in };
+    Float3& v = velocities_[i];
+    const float into = Dot(v, s.normal);
+    if (into >= 0.0f) return false;
+    // what a step of gravity gives a thing that lies there does not make it hop
+    const float out = -into > 0.25f ? -into * settings_.ground.bounce : 0.0f;
+    // the friction of a touch: all of it for a knock, its share of a second for what slides along
+    const float keep = -into > 0.25f ? 1.0f - settings_.ground.friction : std::pow(1.0f - settings_.ground.friction, 12.0f * static_cast<float>(kStepSeconds));
+    v = { (v.x - s.normal.x * into) * keep + s.normal.x * out, (v.y - s.normal.y * into) * keep + s.normal.y * out, (v.z - s.normal.z * into) * keep + s.normal.z * out };
+    if (out > 0.0f) ahead_[i].until = 0.0f;                 // it goes another way now
+    return false;
 }
 
 void Emitter::Emit(int count)
@@ -417,6 +533,8 @@ void Emitter::Update(float dt)
         steps = static_cast<int>(whole);
         frameCarry_ = std::max(0.0, frameCarry_ - static_cast<double>(steps) * kStepSeconds);
     }
+    FitExtras();
+    if (steps > 0 && !ahead_.empty()) LookAhead(static_cast<float>(steps * kStepSeconds));
     for (int s = 0; s < steps; ++s) Step();
 }
 

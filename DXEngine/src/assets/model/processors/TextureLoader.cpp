@@ -125,7 +125,8 @@ namespace DXEngine
         image.name = name;
         image.colorSpace = colorSpace;
         image.cookedFile = cookedFile;
-        TextureCache::Read(cookedFile, image, &image.error);
+        image.streams = true;
+        ImageLoader::ReadCooked(image, &image.error);
         return image;
     }
 
@@ -142,7 +143,7 @@ namespace DXEngine
         }
         const aiTexture* texture = scene->mTextures[index];
         if (texture->mHeight == 0)                       // a png, a jpg: mWidth is its size in bytes
-            return ImageLoader::PrepareFromMemory(reinterpret_cast<const uint8_t*>(texture->pcData), texture->mWidth, name, colorSpace, true, maxSize);
+            return ImageLoader::PrepareFromMemory(reinterpret_cast<const uint8_t*>(texture->pcData), texture->mWidth, name, colorSpace, true, maxSize, true);
 
         const size_t count = static_cast<size_t>(texture->mWidth) * texture->mHeight;      // plain pixels
         std::vector<uint8_t> pixels(count * 4);
@@ -153,7 +154,7 @@ namespace DXEngine
             pixels[i * 4 + 2] = texture->pcData[i].b;
             pixels[i * 4 + 3] = texture->pcData[i].a;
         }
-        return ImageLoader::PrepareFromRGBA8(std::move(pixels), texture->mWidth, texture->mHeight, name, colorSpace, true, maxSize);
+        return ImageLoader::PrepareFromRGBA8(std::move(pixels), texture->mWidth, texture->mHeight, name, colorSpace, true, maxSize, true);
     }
 
     std::string TextureLoader::CacheKey(const std::string& filepath, TextureColorSpace colorSpace) const
@@ -167,7 +168,7 @@ namespace DXEngine
         PreparedImage image;
         std::error_code existsError;
         if (std::filesystem::is_regular_file(std::filesystem::path(filepath), existsError))
-            image = ImageLoader::PrepareTexture2D(filepath, colorSpace, true, maxSize);
+            image = ImageLoader::PrepareTexture2D(filepath, colorSpace, true, maxSize, true);
         else
             image.error = "the texture file is missing: " + filepath;
 
@@ -176,7 +177,7 @@ namespace DXEngine
             const std::string alternate = FindAlternateImage(filepath);
             if (!alternate.empty())
             {
-                PreparedImage instead = ImageLoader::PrepareTexture2D(alternate, colorSpace, true, maxSize);
+                PreparedImage instead = ImageLoader::PrepareTexture2D(alternate, colorSpace, true, maxSize, true);
                 if (instead.ok())
                     image = std::move(instead);
             }

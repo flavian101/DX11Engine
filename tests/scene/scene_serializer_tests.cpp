@@ -1146,6 +1146,12 @@ static void TestParticleEmitterRoundTrip()
     emitter.settings.shape.launchSpeedMax = 2.5f;
     emitter.settings.render.texture = "textures/spark.png";
     emitter.settings.render.flipbook = { 4, 4, 16, false, 24.0f, true, false };
+    emitter.settings.render.softness = 0.35f;
+    emitter.settings.render.lighting = 0.75f;
+    emitter.settings.ground = { true, 0.7f, 0.1f, true };
+    emitter.settings.trail = { 0.8f, 0.25f, 12 };
+    emitter.trigger = Uuid{ 99 };
+    emitter.goesOn = true;
     emitter.playing = false;
     emitter.timeScale = 0.5f;
     fire.Add<ParticleEmitterComponent>(emitter);
@@ -1175,6 +1181,9 @@ static void TestParticleEmitterRoundTrip()
         CHECK(b.render.blend == a.render.blend && b.render.texture == "textures/spark.png");
         CHECK(b.render.flipbook.columns == 4 && b.render.flipbook.frames == 16 && !b.render.flipbook.overLife &&
               Near(b.render.flipbook.fps, 24.0f) && b.render.flipbook.randomStart && !b.render.flipbook.blendFrames);
+        CHECK(Near(b.render.softness, 0.35f) && Near(b.render.lighting, 0.75f) && c.trigger == Uuid{ 99 } && c.goesOn);
+        CHECK(b.ground.on && b.ground.dies && Near(b.ground.bounce, 0.7f) && Near(b.ground.friction, 0.1f));
+        CHECK(Near(b.trail.seconds, 0.8f) && Near(b.trail.width, 0.25f) && b.trail.points == 12);
         CHECK(!c.runtime.emitter);                       // only the settings are a file's business: the effect starts again
     }
     CHECK(found == 1);                                   // the plain entity got no emitter

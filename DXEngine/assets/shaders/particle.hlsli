@@ -15,9 +15,10 @@ struct ParticleInstance {
 
 cbuffer ParticleDraw : register(b10) {
     float4 flipbook;        // columns, rows, frames, blendFrames
-    float4 particleFlags;   // x = 1 when a sprite texture is bound, y = 1 when the blend is additive
+    float4 particleFlags;   // x = 1 when a sprite texture is bound, y = 1 when the blend is additive, z = metres over which it fades before something solid, w = how much it is lit
     uint   ParticleBase;    // index in ParticleInstances of this draw's first particle (SV_InstanceID starts at 0 in every draw)
-    uint3  particlePadding;
+    uint   ParticleTrail;   // 0: quads. Else every instance is a ribbon through so many ParticleInstances, from the particle to its end
+    uint2  particlePadding;
 };
 
 #endif

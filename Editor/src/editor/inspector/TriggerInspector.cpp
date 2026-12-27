@@ -59,11 +59,14 @@ namespace DXEngine
                 entt::registry& registry = ctx.scene->Registry();
                 for (const auto [id, mover, name] : registry.view<MoverComponent, NameComponent>().each()) if (mover.trigger == own) waits(name.name);
                 for (const auto [id, keyframes, name] : registry.view<KeyframesComponent, NameComponent>().each()) if (keyframes.trigger == own) waits(name.name);
+                std::string effects;
+                for (const auto [id, p, name] : registry.view<ParticleEmitterComponent, NameComponent>().each()) if (p.trigger == own) effects += (effects.empty() ? "" : ", ") + name.name;
                 bool door = false;
                 for (const auto [id, d] : registry.view<SceneDoorComponent>().each()) door |= d.trigger == own || (!d.trigger && id == e.Id());
                 if (!t.characters && !t.things) PropertyGrid::Note("It notices nobody.");
                 else if (!waiting.empty()) PropertyGrid::Note("Somebody inside moves: %s", waiting.c_str());
-                else if (!door)            PropertyGrid::Note("Nothing waits for it yet: a Mover can (Waits for), and a Scene Door.");
+                else if (!door && effects.empty()) PropertyGrid::Note("Nothing waits for it yet: a Mover can (Waits for), a Particle emitter, and a Scene Door.");
+                if (!effects.empty() && (t.characters || t.things)) PropertyGrid::Note("Somebody inside starts: %s", effects.c_str());
                 if (door)                  PropertyGrid::Note("Who goes in goes on in another scene (Scene Door).");
             }
         };

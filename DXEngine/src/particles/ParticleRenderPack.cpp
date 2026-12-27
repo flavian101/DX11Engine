@@ -42,6 +42,8 @@ ParticleDrawConstants InstancePacker::MakeConstants(const ParticleRenderSettings
     c.flipbook[3] = render.flipbook.blendFrames ? 1.0f : 0.0f;
     c.flags[0] = hasTexture ? 1.0f : 0.0f;
     c.flags[1] = render.blend == ParticleBlend::Additive ? 1.0f : 0.0f;
+    c.flags[2] = render.softness;
+    c.flags[3] = render.lighting;
     return c;
 }
 
@@ -103,6 +105,27 @@ PackResult InstancePacker::Pack(const Emitter& emitter, const CameraView& camera
         }
     }
     result.count = instances_.size();
+
+    trails_.clear();
+    trailPoints_ = 0;
+    if (settings.trail.seconds > 0.0f && settings.trail.width > 0.0f) {
+        trailPoints_ = static_cast<std::uint32_t>(settings.trail.points + 1);
+        trails_.reserve(order_.size() * trailPoints_);
+        for (std::size_t k = 0; k < order_.size(); ++k) {
+            emitter.TrailOf(order_[k], trail_);
+            for (std::uint32_t n = 0; n < trailPoints_; ++n) {
+                const float left = 1.0f - static_cast<float>(n) / static_cast<float>(trailPoints_ - 1);
+                ParticleInstance out = instances_[k];
+                const Float3& p = trail_[n];
+                out.position[0] = p.x; out.position[1] = p.y; out.position[2] = p.z;
+                out.size *= settings.trail.width * (0.25f + 0.75f * left);
+                out.color[3] *= left;
+                trails_.push_back(out);
+                result.boundsMin = { std::min(result.boundsMin.x, p.x), std::min(result.boundsMin.y, p.y), std::min(result.boundsMin.z, p.z) };
+                result.boundsMax = { std::max(result.boundsMax.x, p.x), std::max(result.boundsMax.y, p.y), std::max(result.boundsMax.z, p.z) };
+            }
+        }
+    }
     return result;
 }
 

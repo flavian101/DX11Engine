@@ -362,10 +362,14 @@ namespace DXEngine
     struct ParticleEmitterRuntime
     {
         std::shared_ptr<Particles::Emitter> emitter;     // null until the first ParticleSystem::Update
+        // A running game's (GameSystems::MakeParticlesSystem):
+        bool held = false;                               // it waits for its Trigger: nothing is born
+        bool begun = false;                              // somebody has been in there
+        Particles::SolidQuery solid;                     // what is solid; empty = the terrains only
 
         ParticleEmitterRuntime() = default;
         ParticleEmitterRuntime(const ParticleEmitterRuntime&) {}                                  // a copy starts without particles
-        ParticleEmitterRuntime& operator=(const ParticleEmitterRuntime&) { emitter.reset(); return *this; }
+        ParticleEmitterRuntime& operator=(const ParticleEmitterRuntime&) { emitter.reset(); held = begun = false; solid = nullptr; return *this; }
     };
 
     struct ParticleEmitterComponent
@@ -375,6 +379,9 @@ namespace DXEngine
         float timeScale = 1.0f;       // 1 = real time; 0.1 shows a fast effect slowly, 2 shows a slow one quickly. 0..kTimeScaleMax
 
         static constexpr float kTimeScaleMax = 10.0f;
+
+        Uuid trigger;                 // in a running game nothing is born until somebody is in this Trigger; then its time begins anew. None: from the start
+        bool goesOn = false;          // false: it ends when they leave (and begins again with the next who comes), true: it goes on from then on
 
         // requests for the next ParticleSystem::Update (it clears them)
         bool settingsChanged  = false;

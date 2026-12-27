@@ -228,6 +228,8 @@ namespace DXEngine
                 showProbe(e);
                 if (const MoverComponent* mover = e.TryGet<MoverComponent>(); mover && mover->trigger)
                     if (Entity trigger = scene.FindByUuid(mover->trigger); trigger.IsValid() && !selection.Is(trigger)) showTrigger(trigger);
+                if (const ParticleEmitterComponent* p = e.TryGet<ParticleEmitterComponent>(); p && p->trigger)
+                    if (Entity trigger = scene.FindByUuid(p->trigger); trigger.IsValid() && !selection.Is(trigger)) showTrigger(trigger);
                 scattered(e);
             }
             return lines;

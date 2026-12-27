@@ -5,6 +5,7 @@
 #include "editor/SceneEditing.h"
 #include "editor/modes/EditorModes.h"
 #include "game/GameSystems.h"
+#include "resources/texture/TextureStreaming.h"
 #include "scene/ParticleSystem.h"
 #include "scene/ViewRange.h"
 
@@ -19,6 +20,7 @@ EditorLayer::~EditorLayer() = default;
 
 void EditorLayer::OnAttach()
 {
+	TextureStreaming::SetSettings({ .enabled = true });        // only as much of each picture on the card as is seen
 	Renderer::Get().SetEnvironment(RenderEnvironment());      // defaults: dim bluish ambient, ACES Filmic tone mapping at EV 0, gamma 2.2, clustered lights
 
 	m_Camera = std::make_shared<EditorCamera>();

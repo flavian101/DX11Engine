@@ -376,6 +376,23 @@ static void TestWhatIsTheSame()
     CHECK(FileOps::CheckName(pines + ".png").empty() && !FileOps::CheckName(std::string(230, 'a')).empty());
 }
 
+// A picture's own settings (TextureSettings) go where it goes: by itself, and along with the model that needs it
+static void TestAPicturesSettings()
+{
+    Disk d;
+    d.Put("assets/props/crate.obj", kObj);
+    d.Put("assets/props/crate.mtl", kMtl);
+    d.Put("assets/props/wood.png", "wood");
+    d.Put("assets/props/wood.png.import", "max_size=512");
+    d.Put("assets/moss.png", "moss");
+    d.Put("assets/moss.png.import", "max_size=256");
+    CHECK(d.Do("assets/moss.png", "assets/ground/lichen.png").ok && d.Read("assets/ground/lichen.png.import") == "max_size=256" && !d.Has("assets/moss.png.import"));
+    CHECK(d.Do("assets/props/crate.obj", "assets/new/crate.obj").ok && d.Has("assets/new/wood.png") && d.Read("assets/new/wood.png.import") == "max_size=512" && !d.Has("assets/props/wood.png.import"));
+    const FileMoves::Deletion del = FileMoves::LookAtDeleting(d.root, { "assets/new/crate.obj" });
+    CHECK(Names(del.along.begin(), del.along.end()) == Names({ "assets/new/crate.mtl", "assets/new/wood.png", "assets/new/wood.png.import" }));
+    CHECK(FileMoves::LookAtDeleting(d.root, { "assets/ground/lichen.png" }).files.size() == 2);
+}
+
 static void TestDeleting()
 {
     Disk d;
@@ -458,6 +475,7 @@ int main()
     TestAllOrNothing();
     TestWhatOthersHave();
     TestWhatIsTheSame();
+    TestAPicturesSettings();
     TestDeleting();
     if (g_failed) { std::printf("%d checks failed\n", g_failed); return 1; }
     std::printf("file_moves_tests: all checks passed\n");

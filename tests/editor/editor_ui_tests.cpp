@@ -75,6 +75,7 @@
 #include "resources/material/Material.h"
 #include "imgui.h"
 #include "imgui_internal.h"      // ImGuiContext::ActiveIdHasBeenEditedThisFrame (what the editor reads to notice edits)
+#include "editor/TextureSettingsEditor.h"
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -343,7 +344,8 @@ static void TestInspectorParticleEmitter()
     InspectorPanel panel;
     bool open = true;
 
-    const SceneEditing::EmitterPreset presets[] = { SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Smoke };
+    const SceneEditing::EmitterPreset presets[] = { SceneEditing::EmitterPreset::Empty, SceneEditing::EmitterPreset::Campfire, SceneEditing::EmitterPreset::Embers,
+                                                      SceneEditing::EmitterPreset::Smoke, SceneEditing::EmitterPreset::Mist, SceneEditing::EmitterPreset::Rain };
     for (SceneEditing::EmitterPreset preset : presets)
     {
         Entity e = SceneEditing::CreateParticleEmitter(scene, preset);
@@ -360,6 +362,10 @@ static void TestInspectorParticleEmitter()
     Entity e = SceneEditing::CreateParticleEmitter(scene, SceneEditing::EmitterPreset::Campfire);
     e.Get<ParticleEmitterComponent>().settings.render.texture = "textures/spark.png";       // the flipbook rows
     e.Get<ParticleEmitterComponent>().settings.render.flipbook = { 4, 4, 16, false, 12.0f, true, true };
+    e.Get<ParticleEmitterComponent>().settings.trail.seconds = 0.2f;                         // and what is only there when it is on
+    e.Get<ParticleEmitterComponent>().settings.ground.on = true;
+    const Uuid area = scene.GetUuid(SceneEditing::CreateTriggerFor(scene, e));
+    e.Get<ParticleEmitterComponent>().trigger = area;
     ctx.selection.Set(e);
     for (int i = 0; i < 3; ++i)
     {
@@ -3185,6 +3191,47 @@ static void TestPrefabTools()
 }
 
 // A Scatter is made over what is selected (else over the ground); its section adds a surface, an item and a rule, which take effect.
+// The size of one picture (TextureSettingsEditor): chosen, applied to its file, taken back; another picture shows its own
+static void TestTextureSettingsEditor()
+{
+    UiEnv env;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "dx_texture_settings_test";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const std::string bark = (root / "bark.png").string(), leaf = (root / "leaf.png").string();
+    for (const std::string& f : { bark, leaf }) std::ofstream(f) << "x";
+    std::ofstream(leaf + ".import") << "max_size=512\nsharpness=3\n";
+
+    TextureSettingsEditor editor;
+    std::string shown = bark;
+    int saved = 0;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(60, 40));
+        ImGui::SetNextWindowSize(ImVec2(320, 400));
+        if (ImGui::Begin("Picture")) saved += editor.Draw(shown, 2048, 1024, nullptr);
+        ImGui::End();
+    };
+    const auto popup = [] { auto& open = ImGui::GetCurrentContext()->OpenPopupStack; return open.empty() || !open.back().Window ? "" : open.back().Window->Name; };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const ImGuiID own = ImHashStr("texture_settings", 0, ImGui::FindWindowByName("Picture")->ID);
+    CHECK(editor.Edited().IsDefault() && !editor.HasChanges() && saved == 0 && !fs::exists(bark + ".import"));       // looking writes nothing
+
+    CHECK(ClickItem(draw, "Picture", "##maxsize", own) && ClickItem(draw, popup(), "1024 px"));
+    CHECK(editor.Edited().maxSize == 1024 && editor.HasChanges() && !fs::exists(bark + ".import"));
+    CHECK(ClickItem(draw, "Picture", "Revert", own) && !editor.HasChanges() && editor.Edited().IsDefault());
+    CHECK(ClickItem(draw, "Picture", "##maxsize", own) && ClickItem(draw, popup(), "256 px") && ClickItem(draw, "Picture", "Apply", own));
+    CHECK(saved == 1 && !editor.HasChanges() && TextureSettings::LoadFor(bark).maxSize == 256);
+
+    shown = leaf;
+    for (int i = 0; i < 2; ++i) Frame(draw);
+    CHECK(editor.Saved().maxSize == 512 && !editor.HasChanges());
+    CHECK(ClickItem(draw, "Picture", "##maxsize", own) && ClickItem(draw, popup(), "As in the file") && ClickItem(draw, "Picture", "Apply", own));
+    CHECK(saved == 2 && !fs::exists(leaf + ".import") && TextureSettings::LoadFor(bark).maxSize == 256);             // nothing to say: no file
+    fs::remove_all(root);
+}
+
 static void TestScatterSection()
 {
     UiEnv env;
@@ -5043,6 +5090,7 @@ int main()
         { "assets panel: models in the background",       TestModelsInTheBackground },
         { "content browser: kinds, folders, search, actions", TestContentBrowser },
         { "renderer panel: looking changes nothing",        TestRendererPanel },
+        { "texture settings: chosen, applied, taken back",  TestTextureSettingsEditor },
         { "hierarchy: row order, selection, expand",        TestHierarchyRowsOrderAndSelection },
         { "hierarchy: the eye hides in the editor, the lock", TestHierarchyEyeTogglesVisibility },
         { "hierarchy: rename (double click, F2, Esc)",      TestHierarchyRename },

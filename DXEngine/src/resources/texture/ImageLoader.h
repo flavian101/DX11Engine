@@ -40,19 +40,26 @@ namespace DXEngine
         //                     decoded, capped to 'maxSize' and mipped. Never throws; a failure is in 'error'.
         //   CreatePrepared:   any thread (making a texture needs no context). An image not from the cache is compressed (GPU BC7, when the cache is on) and its
         //                     cooked copy written; then it is uploaded. The image's pixels are released either way.
+        // The picture's own settings count too (TextureSettings): the smaller limit is the one it gets.
+        // 'streams': it is for a material, whose need of it is known (TextureStreaming): when that is on, it begins with its small levels.
         static PreparedImage PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace,
-                                              bool generateMipChain = true, uint32_t maxSize = 0);
+                                              bool generateMipChain = true, uint32_t maxSize = 0, bool streams = false);
         static std::shared_ptr<RHI::ITexture> CreatePrepared(RHI::IGraphicsDevice& device, PreparedImage& image);
+        // CreatePrepared without telling TextureStreaming of it: the levels 'image' has, at most 'largestSide' large (0: all of those).
+        // image.firstLevel then says which the texture begins with.
+        static std::shared_ptr<RHI::ITexture> CreateLevels(RHI::IGraphicsDevice& device, PreparedImage& image, uint32_t largestSide = 0);
         // The same first half for a picture that is inside a model file: encoded (png, jpg), or raw RGBA8 pixels. Its cooked copy is
         // named by its bytes (TextureCache::CookedFileForBytes).
         static PreparedImage PrepareFromMemory(const uint8_t* data, size_t sizeBytes, const std::string& debugName, TextureColorSpace colorSpace,
-                                               bool generateMipChain = true, uint32_t maxSize = 0);
+                                               bool generateMipChain = true, uint32_t maxSize = 0, bool streams = false);
         static PreparedImage PrepareFromRGBA8(std::vector<uint8_t> rgba, uint32_t width, uint32_t height, const std::string& debugName,
-                                              TextureColorSpace colorSpace, bool generateMipChain = true, uint32_t maxSize = 0);
+                                              TextureColorSpace colorSpace, bool generateMipChain = true, uint32_t maxSize = 0, bool streams = false);
+        // Its cooked copy, for a picture that has one: the whole, or its small levels when it streams.
+        static bool ReadCooked(PreparedImage& image, std::string* error = nullptr);
 
         // The colour space comes from the slot the texture is meant for: Diffuse -> sRGB, Normal -> linear, ...
         static std::shared_ptr<RHI::ITexture> LoadForSlot(RHI::IGraphicsDevice& device, const std::string& path,
-                                                          TextureSlot slot, bool generateMipChain = true);
+                                                          TextureSlot slot, bool generateMipChain = true, bool streams = false);
 
         // Decode an image that is already in memory (for example a PNG/JPG embedded in a glTF/FBX).
         static std::shared_ptr<RHI::ITexture> LoadTexture2DFromMemory(RHI::IGraphicsDevice& device,

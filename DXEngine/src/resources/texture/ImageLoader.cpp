@@ -6,6 +6,8 @@
 
 #include "ImageDecode.h"       // the decoding (stb_image, Radiance HDR, OpenEXR) lives there, away from the GPU
 #include "TextureCache.h"
+#include "TextureSettings.h"
+#include "TextureStreaming.h"
 
 #include <algorithm>
 #include <vector>
@@ -75,13 +77,24 @@ namespace DXEngine
         }
     }
 
-    PreparedImage ImageLoader::PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize)
+    bool ImageLoader::ReadCooked(PreparedImage& image, std::string* error)
+    {
+        const TextureStreaming::Settings streaming = TextureStreaming::GetSettings();
+        return image.streams && streaming.enabled ? TextureCache::ReadSmall(image.cookedFile, streaming.startSize, image, error)
+                                                  : TextureCache::Read(image.cookedFile, image, error);
+    }
+
+    PreparedImage ImageLoader::PrepareTexture2D(const std::string& path, TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize, bool streams)
     {
         PreparedImage prepared;
         prepared.name = path;
         prepared.colorSpace = colorSpace;
+        prepared.sizeCap = maxSize;
+        prepared.mips = generateMipChain;
+        prepared.streams = streams && generateMipChain;
+        maxSize = TextureSettings::Smaller(maxSize, TextureSettings::LoadFor(path).maxSize);
         prepared.cookedFile = TextureCache::CookedFileFor(path, colorSpace, maxSize, generateMipChain);
-        if (!prepared.cookedFile.empty() && TextureCache::Read(prepared.cookedFile, prepared))
+        if (!prepared.cookedFile.empty() && ReadCooked(prepared))
             return prepared;                                            // cooked before: nothing to decode
 
         try
@@ -102,13 +115,16 @@ namespace DXEngine
     }
 
     PreparedImage ImageLoader::PrepareFromMemory(const uint8_t* data, size_t sizeBytes, const std::string& debugName, TextureColorSpace colorSpace,
-                                                 bool generateMipChain, uint32_t maxSize)
+                                                 bool generateMipChain, uint32_t maxSize, bool streams)
     {
         PreparedImage prepared;
         prepared.name = debugName;
         prepared.colorSpace = colorSpace;
+        prepared.sizeCap = maxSize;
+        prepared.mips = generateMipChain;
+        prepared.streams = streams && generateMipChain;
         prepared.cookedFile = TextureCache::CookedFileForBytes(data, sizeBytes, colorSpace, maxSize, generateMipChain);
-        if (!prepared.cookedFile.empty() && TextureCache::Read(prepared.cookedFile, prepared))
+        if (!prepared.cookedFile.empty() && ReadCooked(prepared))
             return prepared;
         try
         {
@@ -121,14 +137,17 @@ namespace DXEngine
     }
 
     PreparedImage ImageLoader::PrepareFromRGBA8(std::vector<uint8_t> rgba, uint32_t width, uint32_t height, const std::string& debugName,
-                                                TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize)
+                                                TextureColorSpace colorSpace, bool generateMipChain, uint32_t maxSize, bool streams)
     {
         PreparedImage prepared;
         prepared.name = debugName;
         prepared.colorSpace = colorSpace;
+        prepared.sizeCap = maxSize;
+        prepared.mips = generateMipChain;
+        prepared.streams = streams && generateMipChain;
         if (width == 0 || height == 0 || rgba.size() < static_cast<size_t>(width) * height * 4) { prepared.error = "invalid pixel data for '" + debugName + "'"; return prepared; }
         prepared.cookedFile = TextureCache::CookedFileForBytes(rgba.data(), rgba.size(), colorSpace, maxSize, generateMipChain);
-        if (!prepared.cookedFile.empty() && TextureCache::Read(prepared.cookedFile, prepared))
+        if (!prepared.cookedFile.empty() && ReadCooked(prepared))
             return prepared;
         try { FillLevels(prepared, rgba, width, height, generateMipChain, maxSize); }
         catch (const std::exception& e) { prepared.error = "'" + debugName + "': " + e.what(); }
@@ -136,6 +155,14 @@ namespace DXEngine
     }
 
     std::shared_ptr<RHI::ITexture> ImageLoader::CreatePrepared(RHI::IGraphicsDevice& device, PreparedImage& image)
+    {
+        const TextureStreaming::Settings streaming = TextureStreaming::GetSettings();
+        auto texture = CreateLevels(device, image, image.streams && streaming.enabled ? streaming.startSize : 0);
+        TextureStreaming::Add(texture, image);
+        return texture;
+    }
+
+    std::shared_ptr<RHI::ITexture> ImageLoader::CreateLevels(RHI::IGraphicsDevice& device, PreparedImage& image, uint32_t largestSide)
     {
         if (!image.ok())
         {
@@ -155,14 +182,24 @@ namespace DXEngine
             if (!keep || !error.empty()) image.cookedFile.clear();     // there is none
         }
 
+        // (only what can be read again later may be left out)
+        const uint32_t had = image.firstLevel;
+        if (largestSide > 0 && !image.cookedFile.empty())
+            image.firstLevel = std::max(had, TextureCache::StartFor(image.format, image.width, image.height, image.mipLevels,
+                                                                    TextureCache::LevelWithin(image.width, image.height, image.mipLevels, largestSide)));
+        const auto bytes = [&](uint32_t from) { return TextureCache::BytesFrom(image.format, image.width, image.height, image.mipLevels, from); };
+
         RHI::TextureDesc desc;
         desc.type        = RHI::TextureType::Texture2D;
         desc.format      = image.format;
-        desc.width       = image.width;
-        desc.height      = image.height;
-        desc.mipLevels   = image.mipLevels;
-        desc.initialData = image.data.data();
+        desc.width       = std::max(1u, image.width >> image.firstLevel);
+        desc.height      = std::max(1u, image.height >> image.firstLevel);
+        desc.mipLevels   = image.mipLevels - image.firstLevel;
+        desc.initialData = image.data.data() + (bytes(had) - bytes(image.firstLevel));
         desc.debugName   = image.name;
+        desc.firstLevel  = image.firstLevel;
+        desc.wholeWidth  = image.width;
+        desc.wholeHeight = image.height;
         auto texture = CreateTexture(device, desc);
         if (texture) texture->SetAlpha(image.alpha);
         image.data.clear();                                             // the GPU has it now
@@ -267,9 +304,10 @@ namespace DXEngine
 
     // ---- the slot table decides the colour space ----
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadForSlot(RHI::IGraphicsDevice& device, const std::string& path,
-                                                            TextureSlot slot, bool generateMipChain)
+                                                            TextureSlot slot, bool generateMipChain, bool streams)
     {
-        return LoadTexture2D(device, path, MaterialSlots::Info(slot).colorSpace, generateMipChain);
+        PreparedImage image = PrepareTexture2D(path, MaterialSlots::Info(slot).colorSpace, generateMipChain, 0, streams);
+        return CreatePrepared(device, image);
     }
 
     std::shared_ptr<RHI::ITexture> ImageLoader::LoadCubeMapForSlot(RHI::IGraphicsDevice& device,

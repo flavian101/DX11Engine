@@ -33,10 +33,10 @@ namespace DXEngine::RHI
         // ITexture
         TextureType GetType() const override { return m_Desc.type; }
         TextureFormat GetFormat() const override { return m_Desc.format; }
-        uint32_t GetWidth() const override { return m_Desc.width; }
-        uint32_t GetHeight() const override { return m_Desc.height; }
+        uint32_t GetWidth() const override { return m_Desc.firstLevel ? m_Desc.wholeWidth : m_Desc.width; }
+        uint32_t GetHeight() const override { return m_Desc.firstLevel ? m_Desc.wholeHeight : m_Desc.height; }
         uint32_t GetDepth() const override { return m_Desc.depth; }
-        uint32_t GetMipLevels() const override { return m_Desc.mipLevels; }
+        uint32_t GetMipLevels() const override { return m_Desc.mipLevels + m_Desc.firstLevel; }
         uint32_t GetArraySize() const override { return m_Desc.arraySize; }
         uint32_t GetSampleCount() const override { return m_Desc.sampleCount; }
 
@@ -44,6 +44,9 @@ namespace DXEngine::RHI
         bool Update(const void* data, uint32_t mipLevel, uint32_t arraySlice) override;
         bool UpdateRegion(const void* data, uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
         bool ReadPixels(void* outData, uint32_t mipLevel = 0, uint32_t arraySlice = 0) override;
+
+        bool TakeLevels(ITexture& other) override;
+        uint32_t GetFirstLevel() const override { return m_Desc.firstLevel; }
 
         bool GenerateMips() override;
         void* GetNativeHandle() const override { return m_SRV.Get(); }
@@ -54,6 +57,8 @@ namespace DXEngine::RHI
         ID3D11ShaderResourceView* GetSRV() const { return m_SRV.Get(); }
         ID3D11RenderTargetView* GetRTV() const { return m_RTV.Get(); }
         ID3D11DepthStencilView* GetDSV() const { return m_DSV.Get(); }
+        // For a depth buffer that shaders read while things are tested against it; made when first asked for
+        ID3D11DepthStencilView* GetReadOnlyDSV();
         // A view to draw into one mip level of one picture (a face of a cube, a slice of an array); made when first asked for, and kept.
         // Null when this texture is no render target, or has no such picture.
         ID3D11RenderTargetView* GetSliceRTV(uint32_t mipLevel, uint32_t arraySlice);
@@ -71,7 +76,7 @@ namespace DXEngine::RHI
         ComPtr<ID3D11Texture3D> m_Texture3D;
         ComPtr<ID3D11ShaderResourceView> m_SRV;
         ComPtr<ID3D11RenderTargetView> m_RTV;
-        ComPtr<ID3D11DepthStencilView> m_DSV;
+        ComPtr<ID3D11DepthStencilView> m_DSV, m_ReadOnlyDSV;
         std::unordered_map<uint32_t, ComPtr<ID3D11RenderTargetView>> m_SliceRTVs;      // by subresource
         ComPtr<ID3D11Device> m_Device;
         ComPtr<ID3D11DeviceContext> m_Context;

@@ -30,6 +30,7 @@
 #include "ParticleRenderSettings.h"
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace DXEngine::Particles {
@@ -93,6 +94,26 @@ struct Gradient {
     Float3 Eval(float t) const;                  // white if there are no keys
 };
 
+// What is solid stops them: they bounce off it, slide and come to rest, or are gone.
+struct GroundSettings {
+    bool on = false;
+    float bounce = 0.4f;     // 0..1: how much of the speed into the surface comes back out
+    float friction = 0.3f;   // 0..1: how much of the speed along it is lost at each touch
+    bool dies = false;       // gone at the first touch (rain, snow)
+};
+
+// Each particle draws a ribbon where it has just been: a spark, a shooting star. Narrower and fainter towards its end.
+struct TrailSettings {
+    float seconds = 0.0f;    // how long ago its end was where it is; 0 = none
+    float width = 0.4f;      // at the particle, as a part of the particle's size
+    int points = 8;          // corners of its curve: more for what turns quickly
+};
+
+// A flat piece of something solid that a particle is about to meet: a point of it and the way it faces (length 1).
+struct SolidPlane { Float3 point, normal = { 0.0f, 1.0f, 0.0f }; };
+// Asked for the way of a particle, from one point to another: is there something solid between them?
+using SolidQuery = std::function<bool(const Float3& from, const Float3& to, SolidPlane& hit)>;
+
 // The scene's wind (WindSettings: a direction in degrees, 0 = +X and 90 = +Z, the way it blows TOWARD, and a speed in m/s) as a velocity in m/s.
 Float3 WindVelocity(float directionDegrees, float speed);
 
@@ -122,6 +143,9 @@ struct EmitterSettings {
     Curve alphaOverLife = Curve::Constant(1.0f);
     float sizeVariation = 0.0f;                     // 0..1: each particle's size is scaled by 1 +- this, picked with its own random number
 
+    GroundSettings ground;
+    TrailSettings trail;
+
     // --- how it is drawn (P3): blend, sort, sprite, flipbook, size. ParticleRenderSettings.h ---
     ParticleRenderSettings render;
 
@@ -141,6 +165,8 @@ struct EmitterSettings {
     static constexpr int kCurveKeysMax = 16;
     static constexpr float kSizeMax = 1000.0f;                  // limit of a size curve's values
     static constexpr float kColorMax = 64.0f;                   // limit of a colour component
+    static constexpr float kTrailSecondsMax = 10.0f;
+    static constexpr int kTrailPointsMin = 2, kTrailPointsMax = 32;
 
     // Puts every field in range. A number that is not finite (NaN, infinity) becomes the default of that field.
     void Clamp();
@@ -178,6 +204,16 @@ public:
     void SetWind(const Float3& windVelocity);
     const Float3& Wind() const { return wind_; }
 
+    // What is solid (GroundSettings::on). Empty: nothing is. Each particle asks ten times a second for the way it will go until then, not at every step.
+    void SetSolid(SolidQuery solid) { solid_ = std::move(solid); }
+
+    // Held: nothing is born and the cycle stands still; what lives goes on. Letting go starts the cycle from its beginning (bursts and all).
+    void Hold(bool held);
+    bool IsHeld() const { return held_; }
+
+    // The ribbon of particle i, from where it is now to its end: settings.trail.points + 1 places (a young one repeats its last). Only with trail.seconds > 0.
+    void TrailOf(std::size_t i, std::vector<Float3>& out) const;
+
     // Size, colour and alpha of every living particle right now (t = age / lifetime): the buffers are resized and reused, so call it once a frame.
     void SampleAppearance(Appearance& out) const;
 
@@ -207,6 +243,11 @@ private:
     int DurationTicks() const;
     long long BurstTick(const Burst& b) const;
     void UpdateBasis();              // the shape's local X and Z from its axis
+    void LookAhead(float seconds);   // asks 'solid_' for the particles whose last answer has run out
+    bool Touch(std::size_t i);       // back out of what it has gone into; true: that was its end
+    void KeepTrails();               // where every particle is, into its trail
+    void FitExtras();                // the arrays that only some emitters need, as long as the others
+    int TrailSteps() const;          // steps from one point of a trail to the next
     void SkipPastBursts();           // burstIndex_ := the first burst that has not fired yet at the current tick
 
     EmitterSettings settings_;
@@ -218,6 +259,12 @@ private:
     Rng rng_;
     std::vector<Float3> positions_, velocities_;
     std::vector<float> ages_, lifetimes_, randoms_;
+    struct Ahead { SolidPlane plane; float until = 0.0f; bool solid = false; };      // until: the age at which it asks again
+    std::vector<Ahead> ahead_;             // only with settings_.ground.on
+    std::vector<Float3> trails_;           // only with a trail: settings_.trail.points places for each particle, the newest first
+    std::vector<int> trailCounts_;         // how many of them it has been at
+    SolidQuery solid_;
+    bool held_ = false;
     std::uint64_t ticks_ = 0;        // steps into the current cycle (integers: no drifting clock)
     double frameCarry_ = 0.0;        // simulated time that has not made a whole step yet
     double spawnCarry_ = 0.0;        // the fraction of a particle that has not been born yet

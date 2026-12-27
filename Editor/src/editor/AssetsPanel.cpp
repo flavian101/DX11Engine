@@ -2451,6 +2451,9 @@ namespace DXEngine
             if (ImGui::Button("Open the graph", wide)) MaterialTools::OpenGraph(ctx, full);
             break;
         case AssetKind::Texture:
+            if (m_TextureSettings.Draw(full, static_cast<uint32_t>(std::max(thumb.sourceWidth, 0)), static_cast<uint32_t>(std::max(thumb.sourceHeight, 0)), ctx.device))
+                m_Log.Info(Assets::FileStem(full) + ": its settings were saved; what shows it reads it again");
+            ImGui::Spacing();
             if (EntryNamed(e.path) && ImGui::Button("Make a material", ImVec2(-1.0f, 0.0f))) MakeMaterialOf(ctx, MaterialTools::SetOf(e, m_Entries));
             break;
         default:

@@ -73,6 +73,7 @@ namespace DXEngine::RHI
 
 		//render Targets
 		virtual void SetRenderTarget(ITexture* colorTarget, ITexture* depthTarget = nullptr)override;
+		void SetRenderTargetReadingDepth(ITexture* colorTarget, ITexture* depthTarget) override;
 		virtual void SetRenderTargets(ITexture** colorTargets, uint32_t count, ITexture* depthTarget = nullptr)override;
 		virtual void ClearRenderTarget(ITexture* target, float r, float g, float b, float a) override;
 		virtual void ClearDepthStencil(ITexture* target, float depth, uint8_t stencil = 0) override;

@@ -563,8 +563,157 @@ static void TestRobustness()
     CHECK(r.Emitting());
 }
 
+// ---- what is solid: a floor at y = 0 and a wall at x = 3
+static bool FloorAndWall(const Float3& from, const Float3& to, SolidPlane& hit)
+{
+    if (from.y >= 0.0f && to.y < 0.0f) { hit.point = { from.x, 0.0f, from.z }; hit.normal = { 0.0f, 1.0f, 0.0f }; return true; }
+    if (from.x <= 3.0f && to.x > 3.0f) { hit.point = { 3.0f, from.y, from.z }; hit.normal = { -1.0f, 0.0f, 0.0f }; return true; }
+    return false;
+}
+
+static void TestGround()
+{
+    EmitterSettings s = Quiet();
+    s.bursts = { { 0.0f, 50 } };
+    s.lifetimeMin = s.lifetimeMax = 60.0f;
+    s.startVelocity = { 1.0f, 0.0f, 0.0f }; s.velocityJitter = { 0.5f, 0.5f, 0.5f };
+    s.gravity = { 0.0f, -9.81f, 0.0f };
+    s.render.size = 0.2f;                                     // (a quarter of it, 5 cm, keeps it off)
+    s.ground.on = true; s.ground.bounce = 0.5f; s.ground.friction = 0.2f;
+
+    // They fall two metres, never go through, bounce lower every time and come to rest; at 60, 20 and 5 frames a second.
+    for (const float frame : { 1.0f / 60.0f, 1.0f / 20.0f, 0.2f }) {
+        Emitter e(s);
+        e.SetSolid(FloorAndWall);
+        e.SetOrigin({ 0.0f, 2.0f, 0.0f });
+        float lowest = 9.0f, furthest = -9.0f, second = 0.0f;
+        bool met = false;
+        for (float t = 0.0f; t < 30.0f; t += frame) {
+            e.Update(frame);
+            float highest = 0.0f;
+            for (const Float3& p : e.Positions()) { lowest = std::min(lowest, p.y); furthest = std::max(furthest, p.x); highest = std::max(highest, p.y); }
+            if (t > 0.84f && t < 1.1f) second = std::max(second, highest);
+            met |= highest < 0.6f;
+        }
+        CHECK(e.Count() == 50 && met);
+        CHECK(lowest > -0.01f && furthest < 3.01f);
+        CHECK(second > 0.3f && second < 1.2f);                 // a quarter of the height, for half of the speed
+        float moving = 0.0f, high = 0.0f;
+        for (const Float3& v : e.Velocities()) moving = std::max(moving, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
+        for (const Float3& p : e.Positions()) high = std::max(high, p.y);
+        CHECK(moving < 0.1f && high < 0.06f && high > 0.04f);  // at rest, on it and not half in it
+    }
+
+    // Gone at a touch; without a word about what is solid, or with it off, they fall through.
+    s.ground.dies = true;
+    Emitter rain(s);
+    rain.SetSolid(FloorAndWall);
+    rain.SetOrigin({ 0.0f, 2.0f, 0.0f });
+    RunSeconds(rain, 0.3, 1.0f / 60.0f);
+    CHECK(rain.Count() == 50);
+    RunSeconds(rain, 1.0, 1.0f / 60.0f);
+    CHECK(rain.Count() == 0);
+    Emitter blind(s);
+    RunSeconds(blind, 2.0, 1.0f / 60.0f);
+    CHECK(blind.Count() == 50 && blind.Positions()[0].y < -5.0f);
+
+    // It asks seldom: ten times a second for each, not at every one of the 120 steps.
+    s.ground.dies = false; s.gravity = { 0.0f, 0.0f, 0.0f };
+    int asked = 0;
+    Emitter counts(s);
+    counts.SetSolid([&](const Float3&, const Float3&, SolidPlane&) { ++asked; return false; });
+    RunSeconds(counts, 2.0, 1.0f / 60.0f);
+    CHECK(asked > 50 * 15 && asked < 50 * 26);
+}
+
+static void TestTrails()
+{
+    EmitterSettings s = Quiet();
+    s.bursts = { { 0.0f, 3 } };
+    s.lifetimeMin = s.lifetimeMax = 5.0f;
+    s.startVelocity = { 2.0f, 0.0f, 0.0f };
+    s.trail.seconds = 0.5f; s.trail.points = 10;
+    Emitter e(s);
+    std::vector<Float3> trail;
+    // a young one's is only as long as its way
+    RunSeconds(e, 0.1, 1.0f / 60.0f);
+    e.TrailOf(0, trail);
+    CHECK(trail.size() == 11 && trail[0].x == e.Positions()[0].x && Near(trail.back().x, 0.0, 0.03));
+    RunSeconds(e, 1.0, 1.0f / 60.0f);
+    float shortest = 9.0f, longest = 0.0f;
+    bool ordered = true;
+    for (int f = 0; f < 30; ++f) {
+        e.Update(1.0f / 60.0f);
+        e.TrailOf(1, trail);
+        for (std::size_t k = 1; k < trail.size(); ++k) ordered &= trail[k].x <= trail[k - 1].x + 1e-5f;
+        const float length = trail.front().x - trail.back().x;                // 2 m/s for half a second: one metre
+        shortest = std::min(shortest, length); longest = std::max(longest, length);
+    }
+    CHECK(ordered && shortest > 0.9f && longest < 1.1f && longest - shortest < 0.02f);      // and it does not twitch
+
+    // Those that die take theirs along; everybody else keeps their own.
+    EmitterSettings busy = Quiet();
+    busy.spawnRate = 200.0f; busy.lifetimeMin = 0.05f; busy.lifetimeMax = 1.0f;
+    busy.shape.type = ShapeType::Box; busy.shape.boxSize = { 100.0f, 0.0f, 0.0f };
+    busy.startVelocity = { 0.0f, 1.0f, 0.0f };
+    busy.trail.seconds = 0.3f; busy.trail.points = 4;
+    Emitter b(busy);
+    bool own = true;
+    for (int f = 0; f < 240; ++f) {
+        b.Update(1.0f / 60.0f);
+        for (std::size_t i = 0; i < b.Count(); ++i) {
+            b.TrailOf(i, trail);
+            for (const Float3& p : trail) own &= std::fabs(p.x - b.Positions()[i].x) < 1e-3f && p.y <= b.Positions()[i].y + 1e-4f;
+        }
+    }
+    CHECK(own && b.Count() > 50);
+
+    // The same particles with and without: a trail changes nothing about where they go.
+    busy.trail.seconds = 0.0f;
+    Emitter plain(busy);
+    RunSeconds(plain, 4.0, 1.0f / 60.0f);
+    CHECK(plain.Count() == b.Count());
+    // The number of corners changed while it runs
+    busy.trail.seconds = 0.3f; busy.trail.points = 9;
+    b.SetSettings(busy);
+    b.Update(1.0f / 60.0f);
+    b.TrailOf(0, trail);
+    CHECK(trail.size() == 10);
+}
+
+static void TestHeld()
+{
+    EmitterSettings s = Quiet();
+    s.bursts = { { 0.0f, 10 }, { 0.5f, 7 } };
+    s.lifetimeMin = s.lifetimeMax = 1.0f; s.duration = 1.0f; s.loop = false;
+    Emitter e(s);
+    e.Hold(true);
+    RunSeconds(e, 2.0, 1.0f / 60.0f);
+    CHECK(e.Count() == 0 && e.Spawned() == 0 && !e.IsFinished());
+    e.Hold(false);                                             // now its time begins
+    RunSeconds(e, 0.25, 1.0f / 60.0f);
+    CHECK(e.Count() == 10);
+    e.Hold(true);                                              // held in the middle: who lives lives on, the second burst does not come
+    RunSeconds(e, 0.5, 1.0f / 60.0f);
+    CHECK(e.Count() == 10);
+    RunSeconds(e, 1.0, 1.0f / 60.0f);
+    CHECK(e.Count() == 0);
+    e.Hold(false);                                             // and again from the beginning
+    e.Hold(false);
+    RunSeconds(e, 0.75, 1.0f / 60.0f);
+    CHECK(e.Spawned() == 27);
+    RunSeconds(e, 3.0, 1.0f / 60.0f);
+    CHECK(e.IsFinished() && e.Spawned() == 27);
+    e.Hold(true); e.Hold(false);
+    RunSeconds(e, 0.25, 1.0f / 60.0f);
+    CHECK(e.Spawned() == 37);
+}
+
 int main()
 {
+    TestGround();
+    TestTrails();
+    TestHeld();
     TestRng();
     TestClamp();
     TestRate();

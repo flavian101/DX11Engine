@@ -96,12 +96,13 @@ static void TestLayoutAgreesWithTheShader()
 
     // The constant buffer: the same fields as ParticleDrawConstants, the same size, at the register the renderer binds it to (CB_Particle).
     const std::vector<Field> cb = ParseFields(hlsli, "cbuffer ParticleDraw");
-    CHECK(cb.size() == 4);
-    if (cb.size() == 4) {
+    CHECK(cb.size() == 5);
+    if (cb.size() == 5) {
         CHECK(cb[0].type == "float4" && cb[0].name == "flipbook");
         CHECK(cb[1].type == "float4" && cb[1].name == "particleFlags");
         CHECK(cb[2].type == "uint" && cb[2].name == "ParticleBase");
-        CHECK(cb[3].type == "uint3");
+        CHECK(cb[3].type == "uint" && cb[3].name == "ParticleTrail");
+        CHECK(cb[4].type == "uint2");
     }
     int cbBytes = 0;
     for (const Field& f : cb) cbBytes += HlslSize(f.type);
@@ -446,6 +447,9 @@ static void TestDemoEffects()
     const Case cases[] = {
         { "campfire", CampfireEffect(), ParticleBlend::Additive, false, 80.0 * 1.25 },   // rate x mean life
         { "smoke", SmokeEffect(), ParticleBlend::Alpha, true, 12.0 * 4.0 },
+        { "embers", EmbersEffect(), ParticleBlend::Additive, false, 25.0 * 2.1 },
+        { "mist", MistEffect(), ParticleBlend::Alpha, true, 6.0 * 9.0 },               // (in ten seconds not all of it is there yet)
+        { "rain", RainEffect(), ParticleBlend::Alpha, false, 700.0 * 2.0 },            // (nothing solid here)
     };
     for (const Case& c : cases) {
         EmitterSettings clamped = c.settings;
@@ -460,6 +464,7 @@ static void TestDemoEffects()
         CHECK(Near(static_cast<double>(e.Count()), c.expectedAlive, c.expectedAlive * 0.2));   // steady state: births per second x mean life
         const PackResult r = packer.Pack(e, cam);
         CHECK(r.count > 0 && r.count <= e.Count());
+        if (c.settings.ground.on || c.settings.shape.type == ShapeType::Box) continue;          // (they fall, and mist lies flat)
         CHECK(r.boundsMax.y - r.boundsMin.y > 0.5f && r.boundsMax.y - r.boundsMin.y < 20.0f);   // a plume of a few metres, not a speck and not a sky
         CHECK(r.boundsMin.y > -1.0f);                                   // nothing sinks into the ground: it rises
     }

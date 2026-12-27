@@ -4,6 +4,7 @@
 //
 //   scene_benchmark <project folder> <scene, relative to it> [--camera x y z pitch yaw] [--frames n] [--size w h]
 //                   [--anti-aliasing off|fxaa|temporal] [--render-scale 0.5..1] [--pictures <folder>] [--passes] [--only still|turn|walk] [--hide <part of a name>] [--warm-up n]
+//                   [--stream]   (only the detail of each picture that is seen: TextureStreaming, as the game does it)
 //                   [--no shadows|soft-shadows|filter|ambient-occlusion|bloom|fog|impostors]
 //
 // (A camera as the editor keeps it: a line of <project>/.editor/editor_views.ini.) Three parts from the same place, n frames each: the
@@ -26,6 +27,7 @@
 #include "assets/EngineRoot.h"
 #include "assets/model/ModelCache.h"
 #include "resources/texture/TextureCache.h"
+#include "resources/texture/TextureStreaming.h"
 #include "RHI/D3D11/ShaderBytecodeCache.h"
 #include "scene/ParticleSystem.h"
 #include "scene/Scene.h"
@@ -83,6 +85,7 @@ int main(int argc, char** argv)
         else if (a == "--anti-aliasing" && i + 1 < argc) antiAliasing = AntiAliasingFrom(argv[++i], antiAliasing);
         else if (a == "--pictures" && i + 1 < argc) pictures = std::filesystem::absolute(argv[++i]).generic_string();
         else if (a == "--passes") passes = true;
+        else if (a == "--stream") TextureStreaming::SetSettings({ .enabled = true });
         else if (a == "--only" && i + 1 < argc) only = argv[++i];
         else if (a == "--hide" && i + 1 < argc) hide.emplace_back(argv[++i]);
         else if (a == "--warm-up" && i + 1 < argc) warmUp = std::max(1, std::atoi(argv[++i]));
@@ -189,6 +192,16 @@ int main(int argc, char** argv)
         before = now;
         now = Middle(times);
     }
+
+    const auto memory = [&](const char* when)
+    {
+        const RHI::IGraphicsDevice::MemoryStats m = device->GetMemoryStats();
+        std::printf("%-6s %u textures, %.0f MB; the card: %.0f of %.0f MB\n", when, m.textureCount, m.textureMemory / 1048576.0, m.inUse / 1048576.0, m.budget / 1048576.0);
+        if (const TextureStreaming::Stats s = TextureStreaming::GetStats(); TextureStreaming::Enabled())
+            std::printf("       streamed: %u pictures, %.0f of %.0f MB, %u in full, %u coarser than wanted, %u on their way; they may take %.0f MB\n", s.pictures, s.held / 1048576.0,
+                        s.all / 1048576.0, s.whole, s.tooCoarse, s.loading, s.limit / 1048576.0);
+    };
+    memory("ready");
 
     // ---- the three parts
     struct Part { const char* name; float turn, walk; };         // a frame: radians, metres

@@ -1,7 +1,8 @@
 #include "common.hlsli"
+#include "behind.hlsli"
 #include "particle.hlsli"
 
-// The sprite of a particle (roadmap P3). Unlit: a particle is a glow, a puff or a spark, not a surface. The output is PREMULTIPLIED
+// The sprite of a particle (roadmap P3). A particle is a glow, a puff or a spark, not a surface: its colour comes lit from the vertex shader when the emitter asks for it. The output is PREMULTIPLIED
 // (rgb * alpha, alpha), so ONE shader serves both blends: Premultiplied = ONE, INV_SRC_ALPHA and Additive = ONE, ONE (ResourceCache::GetParticlePipeline).
 // Like every shader here it writes LINEAR light that may exceed 1: TonemapPass turns it into a picture.
 //
@@ -47,6 +48,17 @@ float4 main(ParticlePsIn input) : SV_TARGET
         const float2 centered = input.uv * 2.0f - 1.0f;
         const float edge = saturate(1.0f - length(centered));
         sprite = float4(1.0f, 1.0f, 1.0f, edge * edge * (3.0f - 2.0f * edge));
+    }
+
+    // Soft edges: thinner the nearer the solid thing behind it is, instead of a hard line where the quad cuts into it. And before the eye,
+    // so that walking through smoke is no row of pictures that jump away.
+    [branch]
+    if (particleFlags.z > 0.0f)
+    {
+        const float own = ViewDepthOf(input.position.z);
+        const float gap = ViewDepthOf(sceneDepth.Load(int3(input.position.xy, 0))) - own;
+        const float room = saturate(min(gap, own) / particleFlags.z);
+        sprite.a *= room * room * (3.0f - 2.0f * room);
     }
 
     const float4 result = sprite * input.color;   // the sprite's colour tinted by the particle's, its alpha scaled by the particle's
