@@ -90,7 +90,7 @@ Three facts decide what can be made without code today:
 | Time of day, fog, exposure, wind and colours that change in a place or on an event | 4 | medium |
 | The camera goes through leaves and other things without a Collider | 4 | small |
 | A thing that glows lights nothing around it | 3 | small |
-| Kits of parts come in as one piece | 3 | small |
+| Kits of parts: a single part cannot be dragged from the Content browser (keeping them apart is done) | 3 | small |
 | Plants: no picture quality setting that thins them out (impostors and drawing the scene smaller are done) | 3 | small |
 | Carry, mount, hang something on a bone | 3 | medium |
 | Save games and checkpoints | 3 | medium |
@@ -204,12 +204,12 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 - **Others:** Unreal's Lumen and Godot's SDFGI carry it; Unity bakes it into light maps (general knowledge, no page checked).
 - **Proposal:** Not global light. A switch "gives light" on the Mesh renderer: the engine makes a point light in the middle of the mesh with the material's glow colour, and a strength and a reach that can be set. It follows the mesh, its glow keys and its visibility. With things on a bone (below), a lantern in a hand works too.
 
-### Kits of parts come in as one piece (importance 3, small)
+### Kits of parts: a single part cannot be dragged from the Content browser (importance 3, small)
 
-- **What is there:** Importing merges meshes of the same material (`optimizeMeshes` in sc/assets/model/ModelLoadOptions.h is on, with OptimizeMeshes and OptimizeGraph in ModelLoader.cpp:568). A kit of seven castle walls or four ferns becomes one mesh that can only be placed whole.
+- **What is there:** Importing merges meshes of the same material. The import setting "Keep the parts apart" (`keep_parts`) stops that: each piece is an object of its own in the copy, but the kit is still placed whole and the pieces not wanted are deleted.
 - **Today:** The kits for The Hollow were cut into one glTF file for each piece by a script outside the engine.
 - **Others:** Unity and Unreal can keep a file's meshes apart and place each (general knowledge, no page checked).
-- **Proposal:** An import setting "Keep the parts apart" for each model: a new field in ModelImportSettings (the .import file) and in the editor, and a flag of its own in the loader, since `optimizeMeshes` also switches the reordering for the GPU (ModelPostProcessor.cpp:30). Then in the Content browser the model opens to its parts, each of which can be dragged into the scene or given to a Scatter: `model.gltf#part/fort_gate`, the same form as `#material/0`.
+- **Proposal:** In the Content browser the model opens to its parts, each of which can be dragged into the scene or given to a Scatter: `model.gltf#part/fort_gate`, the same form as `#material/0`.
 
 ### Plants: no picture quality setting that thins them out (importance 3, small)
 

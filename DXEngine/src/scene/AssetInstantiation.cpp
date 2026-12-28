@@ -3,6 +3,8 @@
 #include "assets/model/ModelAsset.h"
 #include "resources/mesh/Mesh.h"
 
+using namespace DirectX;
+
 namespace DXEngine
 {
     namespace SceneFactory
@@ -62,6 +64,34 @@ namespace DXEngine
                     if (skinned)
                         target.Add<SkinnedMeshComponent>();
                 }
+            }
+
+            // the lights: the node's own entity when nothing else needs it and the light shines along +Z, as every Light does; else one below it
+            for (const ModelLight& light : asset->lights)
+            {
+                if (light.node >= entities.size()) continue;
+                Entity target = entities[light.node];
+                const XMVECTOR direction = XMLoadFloat3(&light.direction);
+                const float ahead = XMVectorGetZ(direction);
+                const bool straight = light.kind == ModelLight::Kind::Point || ahead > 0.99999f;
+                const bool centred = light.position.x == 0.0f && light.position.y == 0.0f && light.position.z == 0.0f;
+                if (!straight || !centred || target.Has<LightComponent>() || target.Has<MeshRendererComponent>())
+                {
+                    target = scene.CreateEntity(light.name.empty() ? "Light" : light.name, target);
+                    auto& t = target.Get<TransformComponent>();
+                    t.position = light.position;
+                    if (!straight)                              // the shortest turn from +Z to it (half way round: about X)
+                        XMStoreFloat4(&t.rotation, ahead < -0.99999f ? XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f)
+                            : XMQuaternionNormalize(XMVectorAdd(XMVector3Cross(XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), direction), XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f + ahead))));
+                }
+                auto& l = target.Add<LightComponent>();
+                l.type = light.kind == ModelLight::Kind::Directional ? LightType::Directional : light.kind == ModelLight::Kind::Spot ? LightType::Spot : LightType::Point;
+                l.color = light.color;
+                l.intensity = light.intensity;
+                l.range = light.range;
+                l.innerConeDegrees = light.innerConeDegrees;
+                l.outerConeDegrees = light.outerConeDegrees;
+                l.falloff = light.inverseSquare ? LightFalloff::InverseSquare : LightFalloff::Smooth;
             }
             return root;
         }

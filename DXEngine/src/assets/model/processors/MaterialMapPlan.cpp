@@ -1,6 +1,7 @@
 #include "MaterialMapPlan.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace DXEngine
 {
@@ -148,6 +149,12 @@ namespace DXEngine
     float ImportedRoughness(float roughness, bool hasMap, bool cutout)
     {
         return cutout && !hasMap && roughness < 0.3f ? 0.6f : roughness;
+    }
+
+    float RoughnessFromShininess(float shininess)
+    {
+        if (!(shininess > 0.0f)) return 1.0f;
+        return std::clamp(std::pow(2.0f / (shininess + 2.0f), 0.25f), 0.05f, 1.0f);      // (the GGX alpha is the roughness squared)
     }
 
     Glass ImportedGlass(float transmission, float thickness, float attenuationDistance, const float attenuationColor[3])

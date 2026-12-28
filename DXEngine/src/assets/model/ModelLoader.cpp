@@ -18,6 +18,8 @@
 #include "resources/material/Material.h"
 #include "scene/animation/AnimationClip.h"
 #include "processors/AnimationProcessor.h"
+#include "processors/LightImport.h"
+#include "processors/LodImport.h"
 #include "processors/MaterialProcessor.h"
 #include "processors/MeshProcessor.h"
 #include "processors/ModelPostProcessor.h"
@@ -30,6 +32,8 @@
 #include <assimp/scene.h>
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <mutex>
 
 namespace DXEngine
@@ -51,6 +55,54 @@ namespace DXEngine
             std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(path), ec);
             if (ec) absolute = std::filesystem::path(path);
             return absolute.lexically_normal().generic_string() + "|" + options.Key();
+        }
+
+        // The number of the light on a glTF node, -1 = none. (assimp gives a light the name of ONE node: the other lamps of its kind would stay dark.)
+        int GltfLightOn(const aiNode* node)
+        {
+            aiMetadata extensions, light;
+            if (!node->mMetaData || !node->mMetaData->Get("extensions", extensions) || !extensions.Get("KHR_lights_punctual", light)) return -1;
+            uint64_t index = 0;
+            return light.Get("light", index) && index < 100000 ? static_cast<int>(index) : -1;
+        }
+
+        // The children of 'node' that are levels of detail of each other, each group finest first. (One alone is an object like any other.)
+        std::vector<std::vector<const aiNode*>> LodGroups(const aiNode* node)
+        {
+            std::map<std::string, std::map<int, const aiNode*>> found;
+            for (unsigned int i = 0; i < node->mNumChildren; ++i)
+            {
+                std::string base;
+                int level = 0;
+                if (ParseLodName(node->mChildren[i]->mName.C_Str(), base, level)) found[base].emplace(level, node->mChildren[i]);
+            }
+            std::vector<std::vector<const aiNode*>> groups;
+            for (const auto& [base, levels] : found)
+            {
+                if (levels.size() < 2) continue;
+                groups.emplace_back();
+                for (const auto& [level, child] : levels) groups.back().push_back(child);
+            }
+            return groups;
+        }
+
+        struct PlacedMesh { unsigned int mesh = 0; aiMatrix4x4 toParent; };       // toParent: to the space its group stands in
+        void CollectMeshes(const aiNode* node, const aiMatrix4x4& above, std::vector<PlacedMesh>& out)
+        {
+            const aiMatrix4x4 here = above * node->mTransformation;
+            for (unsigned int i = 0; i < node->mNumMeshes; ++i) out.push_back({ node->mMeshes[i], here });
+            for (unsigned int i = 0; i < node->mNumChildren; ++i) CollectMeshes(node->mChildren[i], here, out);
+        }
+
+        void BoxOf(const aiScene* scene, const std::vector<PlacedMesh>& placed, aiVector3D& lo, aiVector3D& hi)
+        {
+            lo = aiVector3D(FLT_MAX); hi = aiVector3D(-FLT_MAX);
+            for (const PlacedMesh& p : placed)
+                for (unsigned int v = 0; v < scene->mMeshes[p.mesh]->mNumVertices; ++v)
+                {
+                    const aiVector3D at = p.toParent * scene->mMeshes[p.mesh]->mVertices[v];
+                    for (unsigned int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], at[k]); hi[k] = std::max(hi[k], at[k]); }
+                }
         }
     }
 
@@ -164,7 +216,14 @@ namespace DXEngine
         std::shared_ptr<ModelAsset>                                 asset = std::make_shared<ModelAsset>();
         std::shared_ptr<Skeleton>                                   skeleton;
         std::unordered_map<unsigned int, std::shared_ptr<Material>> materialOf;      // assimp material -> ours (made once)
-        std::unordered_map<unsigned int, uint32_t>                  meshOf;          // assimp mesh -> asset mesh (made once)
+        std::map<std::vector<unsigned int>, uint32_t>               meshOf;          // assimp mesh (and those of its levels) -> asset mesh (made once)
+        bool                                                        gltf = false;
+        std::vector<std::unique_ptr<aiLight>>                       fileLights;
+        std::vector<SourceLight>                                    lights;
+        float                                                       unit = 1.0f;     // metres in one unit of the file, where assimp did not turn it into them
+        struct Level { unsigned int mesh = 0; aiMatrix4x4 toBase; };
+        std::map<std::pair<const aiNode*, unsigned int>, std::vector<Level>> levelsOf;       // a mesh on its node -> its coarser ones
+        size_t                                                      shapeKeys = 0;   // meshes that have some
 
         explicit ImportContext(const ModelLoadOptions& o) : options(o) {}
     };
@@ -243,20 +302,27 @@ namespace DXEngine
 
         m_Files->files.clear();
         m_TextureLoader->StartModel();
-        const aiScene* scene = m_Importer->ReadFile(filePath, ProcessingFlags(options));
+        const std::string gltf = ReadGltfJson(filePath);
+        if (const std::string why = GltfUnreadable(gltf); !why.empty()) { m_LastError = why; return nullptr; }
+
+        // As it is first; merged, triangulated and turned round when it is known what has to stay as it is.
+        ImportContext ctx(options);
+        ctx.gltf = !gltf.empty();
+        const aiScene* scene = m_Importer->ReadFile(filePath, 0);
+        if (scene && !(scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) && scene->mRootNode)
+            scene = m_Importer->ApplyPostProcessing(PrepareScene(ctx, const_cast<aiScene*>(scene)));
         if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode)
         {
             m_LastError = m_Importer->GetErrorString();
-            if (m_LastError.empty()) m_LastError = "the file could not be read";
+            if (m_LastError.empty()) m_LastError = scene ? "there are no meshes in the file" : "the file could not be read";
             return nullptr;
         }
         if (stopped()) return nullptr;
         const double readTime = seconds(start);
 
-        ImportContext ctx(options);
         ctx.scene = scene;
         ctx.directory = std::filesystem::path(filePath).parent_path().string();
-        if (options.loadMaterials) ctx.notes = ReadGltfNotes(filePath);
+        if (options.loadMaterials) ctx.notes = ParseGltfNotes(gltf);
 
         m_TextureLoader->SetCurrentScene(scene);           // embedded textures ("*0") belong to THIS scene, only while it is read
 
@@ -321,6 +387,7 @@ namespace DXEngine
     {
         CookedModel cooked;
         cooked.nodes = asset.nodes;
+        cooked.lights = asset.lights;
         cooked.skeleton = asset.skeleton;
         cooked.clips = asset.clips;
         cooked.warnings = asset.warnings;
@@ -430,6 +497,7 @@ namespace DXEngine
             asset->AddMesh(m.name, std::move(mesh));
         }
         asset->nodes = std::move(cooked.nodes);
+        asset->lights = std::move(cooked.lights);
         asset->skeleton = std::move(cooked.skeleton);
         asset->clips = std::move(cooked.clips);
         asset->warnings = std::move(cooked.warnings);
@@ -485,6 +553,13 @@ namespace DXEngine
 
         // ---- node tree and meshes (a mesh used by several nodes is built once)
         BuildNodes(ctx, scene->mRootNode, -1);
+        if (ctx.shapeKeys > 0)
+            asset.warnings.push_back(std::to_string(ctx.shapeKeys) + " meshes have shape keys (morph targets): they keep the shape they have without them");
+
+        asset.lights = ImportedLights(ctx.lights, ctx.gltf, ctx.options.lightStrength);
+        for (const ModelLight& light : asset.lights)
+            if (light.kind == ModelLight::Kind::Directional)
+                asset.warnings.push_back("The light '" + light.name + "' is a sun: it lights the whole scene, beside the sun the scene has (Import settings > Lights)");
 
         // ---- animations: only with a skeleton to drive
         if (scene->HasAnimations() && ctx.options.loadAnimations)
@@ -504,21 +579,41 @@ namespace DXEngine
 
         const uint32_t index = asset.AddNode(nodeName, parent, ToRowMajor(node->mTransformation));
 
+        AddLights(ctx, node, index);
+
         for (unsigned int i = 0; i < node->mNumMeshes; ++i)
         {
             const unsigned int assimpIndex = node->mMeshes[i];
-            if (auto known = ctx.meshOf.find(assimpIndex); known != ctx.meshOf.end())
+            const auto planned = ctx.levelsOf.find({ node, assimpIndex });
+            std::vector<unsigned int> key{ assimpIndex };
+            if (planned != ctx.levelsOf.end())
+                for (const ImportContext::Level& level : planned->second) key.push_back(level.mesh);
+            if (auto known = ctx.meshOf.find(key); known != ctx.meshOf.end())
             {
                 asset.AttachMesh(index, known->second);
                 continue;
             }
 
             const aiMesh* source = ctx.scene->mMeshes[assimpIndex];
-            std::shared_ptr<MeshResource> resource = m_MeshProcessor->ProcessMesh(source, ctx.scene, ctx.skeleton, ctx.options);
+            std::shared_ptr<MeshResource> resource = BuildMesh(ctx, source);
             if (!resource)
             {
                 asset.warnings.push_back("Mesh '" + std::string(source->mName.C_Str()) + "' could not be imported and is missing");
                 continue;
+            }
+
+            if (planned != ctx.levelsOf.end())
+            {
+                // each is put in order for the GPU by itself: afterwards they share their buffers
+                std::vector<LodPiece> levels;
+                for (const ImportContext::Level& level : planned->second)
+                    if (std::shared_ptr<MeshResource> coarse = BuildMesh(ctx, ctx.scene->mMeshes[level.mesh]))
+                    {
+                        if (ctx.options.optimizeMeshes) coarse->OptimizeForRendering();
+                        levels.push_back({ std::move(coarse), ToRowMajor(level.toBase) });
+                    }
+                if (ctx.options.optimizeMeshes) resource->OptimizeForRendering();
+                AddLodLevels(*resource, levels);
             }
 
             auto mesh = std::make_shared<Mesh>(resource, m_Device);
@@ -531,13 +626,187 @@ namespace DXEngine
                 meshName = "Mesh_" + std::to_string(asset.meshes.size());
 
             const uint32_t meshIndex = asset.AddMesh(meshName, std::move(mesh));
-            ctx.meshOf[assimpIndex] = meshIndex;
+            ctx.meshOf[key] = meshIndex;
             asset.AttachMesh(index, meshIndex);
         }
 
+        std::vector<const aiNode*> levels;                  // these are part of their finest one now
+        if (ctx.options.fileLods)
+            for (const std::vector<const aiNode*>& group : LodGroups(node))
+            {
+                PlanLods(ctx, group[0], group);
+                levels.insert(levels.end(), group.begin() + 1, group.end());
+            }
         for (unsigned int i = 0; i < node->mNumChildren; ++i)
-            BuildNodes(ctx, node->mChildren[i], static_cast<int>(index));
+            if (std::find(levels.begin(), levels.end(), node->mChildren[i]) == levels.end())
+                BuildNodes(ctx, node->mChildren[i], static_cast<int>(index));
         return index;
+    }
+
+    std::shared_ptr<MeshResource> ModelLoader::BuildMesh(ImportContext& ctx, const aiMesh* source)
+    {
+        if (source->mNumAnimMeshes > 0) ++ctx.shapeKeys;
+        return m_MeshProcessor->ProcessMesh(source, ctx.scene, ctx.skeleton, ctx.options);
+    }
+
+    void ModelLoader::PlanLods(ImportContext& ctx, const aiNode* base, const std::vector<const aiNode*>& levels)
+    {
+        if (ctx.options.lodLevels == 0) return;                     // always the full mesh, as asked for
+
+        // The meshes of a level belong to the full ones by their materials: one each.
+        struct Full { const aiNode* node; unsigned int mesh; aiMatrix4x4 toParent; bool goesOn; };
+        std::map<unsigned int, Full> full;
+        bool clear = true;
+        const std::function<void(const aiNode*, const aiMatrix4x4&)> collect = [&](const aiNode* node, const aiMatrix4x4& above)
+        {
+            const aiMatrix4x4 here = above * node->mTransformation;
+            for (unsigned int i = 0; i < node->mNumMeshes; ++i)
+                clear &= full.emplace(ctx.scene->mMeshes[node->mMeshes[i]]->mMaterialIndex, Full{ node, node->mMeshes[i], here, true }).second;
+            for (unsigned int i = 0; i < node->mNumChildren; ++i) collect(node->mChildren[i], here);
+        };
+        collect(base, aiMatrix4x4());
+
+        std::vector<PlacedMesh> whole;
+        CollectMeshes(base, aiMatrix4x4(), whole);
+        aiVector3D lo, hi;
+        BoxOf(ctx.scene, whole, lo, hi);
+
+        for (size_t l = 1; l < levels.size(); ++l)
+        {
+            std::vector<PlacedMesh> coarse;
+            CollectMeshes(levels[l], aiMatrix4x4(), coarse);
+            if (coarse.empty()) continue;                           // (nothing is left of it from there on: the level before stays)
+
+            std::set<unsigned int> seen;
+            bool fits = clear;
+            for (const PlacedMesh& p : coarse)
+            {
+                const aiMesh* mesh = ctx.scene->mMeshes[p.mesh];
+                const auto to = full.find(mesh->mMaterialIndex);
+                fits = fits && to != full.end() && seen.insert(mesh->mMaterialIndex).second && mesh->HasBones() == ctx.scene->mMeshes[to->second.mesh]->HasBones();
+            }
+            if (!fits)
+            {
+                ctx.asset->warnings.push_back("'" + std::string(levels[l]->mName.C_Str()) + "' and coarser ones are left out: they can only be levels of detail of '" +
+                                              base->mName.C_Str() + "' with the same materials, one mesh for each");
+                return;
+            }
+
+            // Some files have the levels side by side, to be looked at: those are moved back to where the full one is.
+            aiVector3D lo2, hi2;
+            BoxOf(ctx.scene, coarse, lo2, hi2);
+            aiMatrix4x4 back;
+            if (lo.x > hi2.x || lo2.x > hi.x || lo.y > hi2.y || lo2.y > hi.y || lo.z > hi2.z || lo2.z > hi.z)
+            {
+                const aiMatrix4x4 &a = base->mTransformation, &b = levels[l]->mTransformation;
+                aiMatrix4x4::Translation(aiVector3D(a.a4 - b.a4, a.b4 - b.b4, a.c4 - b.c4), back);
+            }
+
+            for (auto& [material, f] : full)
+            {
+                const auto same = std::find_if(coarse.begin(), coarse.end(), [&, m = material](const PlacedMesh& p) { return ctx.scene->mMeshes[p.mesh]->mMaterialIndex == m; });
+                f.goesOn = f.goesOn && same != coarse.end();
+                if (!f.goesOn) continue;
+                ImportContext::Level level;
+                level.mesh = same->mesh;
+                if (!ctx.scene->mMeshes[same->mesh]->HasBones())     // (a skinned one is in the model's space already)
+                {
+                    aiMatrix4x4 inverse = f.toParent;
+                    level.toBase = inverse.Inverse() * back * same->toParent;
+                }
+                ctx.levelsOf[{ f.node, f.mesh }].push_back(level);
+            }
+        }
+    }
+
+    unsigned int ModelLoader::PrepareScene(ImportContext& ctx, aiScene* scene)
+    {
+        unsigned int flags = ProcessingFlags(ctx.options);
+        if (ctx.options.useFileUnit) ctx.unit = m_Importer->GetPropertyFloat(AI_CONFIG_APP_SCALE_KEY, 1.0f);
+
+        // Nodes that mean something without a mesh, or by their name, stay when the others are merged.
+        std::set<std::string> keep;
+        const std::function<void(const aiNode*)> look = [&](const aiNode* node)
+        {
+            if (GltfLightOn(node) >= 0) keep.insert(node->mName.C_Str());
+            if (ctx.options.fileLods)
+                for (const auto& group : LodGroups(node))
+                    for (const aiNode* level : group) keep.insert(level->mName.C_Str());
+            for (unsigned int i = 0; i < node->mNumChildren; ++i) look(node->mChildren[i]);
+        };
+        look(scene->mRootNode);
+
+        // The lights are taken along here, and the cameras are not used: assimp refuses a whole file for one that no node has, or two.
+        for (unsigned int i = 0; i < scene->mNumLights; ++i)
+        {
+            keep.insert(scene->mLights[i]->mName.C_Str());
+            ctx.fileLights.emplace_back(scene->mLights[i]);
+        }
+        delete[] scene->mLights;
+        scene->mLights = nullptr;
+        scene->mNumLights = 0;
+        for (unsigned int i = 0; i < scene->mNumCameras; ++i)
+        {
+            keep.insert(scene->mCameras[i]->mName.C_Str());
+            delete scene->mCameras[i];
+        }
+        delete[] scene->mCameras;
+        scene->mCameras = nullptr;
+        scene->mNumCameras = 0;
+
+        std::string list;
+        for (const std::string& name : keep)
+        {
+            if (name.empty()) continue;
+            if (name.find('\'') != std::string::npos) { flags &= ~aiProcess_OptimizeGraph; continue; }      // (its list has no way to write that)
+            list += "'" + name + "' ";
+        }
+        m_Importer->SetPropertyString(AI_CONFIG_PP_OG_EXCLUDE_LIST, list);
+        return flags;
+    }
+
+    void ModelLoader::AddLights(ImportContext& ctx, const aiNode* node, uint32_t index)
+    {
+        if (!ctx.options.loadLights) return;
+        const int numbered = ctx.gltf ? GltfLightOn(node) : -1;
+        for (size_t i = 0; i < ctx.fileLights.size(); ++i)
+        {
+            if (!ctx.fileLights[i] || (ctx.gltf ? static_cast<int>(i) != numbered : !(ctx.fileLights[i]->mName == node->mName))) continue;
+            const aiLight& from = *ctx.fileLights[i];
+            SourceLight light;
+            light.name = node->mName.C_Str();
+            light.node = index;
+            switch (from.mType)
+            {
+            case aiLightSource_DIRECTIONAL: light.kind = SourceLight::Kind::Directional; break;
+            case aiLightSource_POINT:       light.kind = SourceLight::Kind::Point; break;
+            case aiLightSource_SPOT:        light.kind = SourceLight::Kind::Spot; break;
+            case aiLightSource_AMBIENT:
+                ctx.asset->warnings.push_back("The light '" + light.name + "' lights everything evenly: left out, the scene's sky does that");
+                continue;
+            default:
+                light.kind = SourceLight::Kind::Area;
+                ctx.asset->warnings.push_back("The light '" + light.name + "' is an area light: it comes in as a wide spot");
+                break;
+            }
+            light.color = { from.mColorDiffuse.r, from.mColorDiffuse.g, from.mColorDiffuse.b };
+
+            const float mirror = ctx.options.makeLeftHanded ? -1.0f : 1.0f;                 // (assimp turns the nodes round, not what is on them)
+            light.position = { from.mPosition.x * ctx.unit, from.mPosition.y * ctx.unit, from.mPosition.z * ctx.unit * mirror };
+            light.direction = { from.mDirection.x, from.mDirection.y, from.mDirection.z * mirror };
+
+            const float metres = ctx.unit * ctx.options.globalScale;
+            float range = 0.0f;
+            if (ctx.gltf && node->mMetaData && node->mMetaData->Get("PBR_LightRange", range)) light.range = range * metres;
+            light.constant = from.mAttenuationConstant;
+            light.linear = from.mAttenuationLinear / metres;
+            light.quadratic = from.mAttenuationQuadratic / (metres * metres);
+            const float half = ctx.gltf ? 1.0f : 0.5f;                                      // glTF: from the middle to the edge; the others: across
+            light.innerAngle = from.mAngleInnerCone * half;
+            light.outerAngle = from.mAngleOuterCone * half;
+            ctx.lights.push_back(std::move(light));
+            if (!ctx.gltf) ctx.fileLights[i].reset();                                       // (a second node of that name has none)
+        }
     }
 
     std::shared_ptr<Material> ModelLoader::MaterialFor(ImportContext& ctx, unsigned int materialIndex)
@@ -566,7 +835,7 @@ namespace DXEngine
         if (options.generateNormals)          flags |= aiProcess_GenSmoothNormals;
         if (options.generateTangents)         flags |= aiProcess_CalcTangentSpace;
         if (options.flipUVs)                  flags |= aiProcess_FlipUVs;
-        if (options.optimizeMeshes)           flags |= aiProcess_OptimizeMeshes | aiProcess_OptimizeGraph;
+        if (options.optimizeMeshes && !options.keepParts) flags |= aiProcess_OptimizeMeshes | aiProcess_OptimizeGraph;
         if (options.joinIdenticalVertices)    flags |= aiProcess_JoinIdenticalVertices;
         if (options.removeRedundantMaterials) flags |= aiProcess_RemoveRedundantMaterials;
         if (options.fixInfacingNormals)       flags |= aiProcess_FixInfacingNormals;

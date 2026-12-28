@@ -61,6 +61,16 @@ namespace DXEngine
         }
     }
 
+    const char* ToString(VertexColorUse use)
+    {
+        switch (use)
+        {
+        case VertexColorUse::On:  return "on";
+        case VertexColorUse::Off: return "off";
+        default:                  return "auto";
+        }
+    }
+
     float ModelImportSettings::MetresPerUnit() const
     {
         if (unit == Unit::Custom) return customScale;
@@ -78,6 +88,11 @@ namespace DXEngine
         base.maxTextureSize = maxTextureSize;
         base.lodLevels = lodLevels;
         base.lodReduction = lodReduction;
+        base.fileLods = fileLods;
+        base.keepParts = keepParts;
+        base.vertexColors = vertexColors;
+        base.loadLights = lights;
+        base.lightStrength = lightStrength;
         return base;
     }
 
@@ -91,6 +106,11 @@ namespace DXEngine
         out << "max_texture=" << maxTextureSize << "\n";
         out << "lod_levels=" << lodLevels << "\n";
         out << "lod_reduction=" << lodReduction << "\n";
+        out << "file_lods=" << (fileLods ? 1 : 0) << "\n";
+        out << "keep_parts=" << (keepParts ? 1 : 0) << "\n";
+        out << "vertex_colors=" << ToString(vertexColors) << "\n";
+        out << "lights=" << (lights ? 1 : 0) << "\n";
+        out << "light_strength=" << lightStrength << "\n";
         return out.str();
     }
 
@@ -152,6 +172,25 @@ namespace DXEngine
                 float v = 0.0f;
                 if (ParseFloat(value, v) && v >= 0.1f && v <= 0.9f) s.lodReduction = v;
                 else problem("line " + std::to_string(number) + ": lod_reduction must be a number from 0.1 to 0.9, not '" + value + "'");
+            }
+            else if (key == "file_lods" || key == "keep_parts" || key == "lights")
+            {
+                bool& target = key == "file_lods" ? s.fileLods : key == "keep_parts" ? s.keepParts : s.lights;
+                if (value == "0" || value == "1") target = value == "1";
+                else problem("line " + std::to_string(number) + ": " + key + " must be 0 or 1, not '" + value + "'");
+            }
+            else if (key == "vertex_colors")
+            {
+                if (value == "auto") s.vertexColors = VertexColorUse::Auto;
+                else if (value == "on") s.vertexColors = VertexColorUse::On;
+                else if (value == "off") s.vertexColors = VertexColorUse::Off;
+                else problem("line " + std::to_string(number) + ": vertex_colors must be auto, on or off, not '" + value + "'");
+            }
+            else if (key == "light_strength")
+            {
+                float v = 0.0f;
+                if (ParseFloat(value, v) && v > 0.0f) s.lightStrength = v;
+                else problem("line " + std::to_string(number) + ": the light strength must be a number above 0, not '" + value + "'");
             }
             else
                 problem("line " + std::to_string(number) + ": unknown setting '" + key + "'");

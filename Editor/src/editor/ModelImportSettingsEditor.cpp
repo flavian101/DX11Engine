@@ -126,6 +126,39 @@ namespace DXEngine
         if (ImGui::SliderFloat("##lodkeep", &keep, 10.0f, 90.0f, "%.0f %% of the triangles"))
             m_Edit.lodReduction = keep / 100.0f;
         ImGui::EndDisabled();
+        ImGui::Checkbox("Use the file's own levels", &m_Edit.fileLods);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Objects called 'Rock_LOD0', 'Rock_LOD1' and so on are one rock, drawn coarser from afar.\n"
+                              "Off: they are objects like any other, all seen at once.");
+        ImGui::Checkbox("Keep the parts apart", &m_Edit.keepParts);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Usually small meshes with the same material are merged, which draws faster. On: every object of the file\n"
+                              "stays one of its own, to be moved or deleted (a kit of walls, a set of plants).");
+
+        Label("Colours painted on the vertices");
+        ImGui::SetNextItemWidth(width);
+        const auto colorsName = [](VertexColorUse use) { return use == VertexColorUse::On ? "Always" : use == VertexColorUse::Off ? "Never" : "Where they are meant as colour"; };
+        if (ImGui::BeginCombo("##vertexcolors", colorsName(m_Edit.vertexColors)))
+        {
+            for (VertexColorUse use : { VertexColorUse::Auto, VertexColorUse::On, VertexColorUse::Off })
+                if (ImGui::Selectable(colorsName(use), m_Edit.vertexColors == use)) m_Edit.vertexColors = use;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("They tint the surface. In a glTF they always mean that; in other files they are used when there is no colour\n"
+                              "picture, because many keep something else in them (how far leaves sway). Never: a model with odd stains.");
+
+        ImGui::Checkbox("Lights", &m_Edit.lights);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The file's lamps come along with copies placed from now on. They cast no shadows until you say so.");
+        ImGui::BeginDisabled(!m_Edit.lights);
+        Label("Light strength");
+        ImGui::SetNextItemWidth(width);
+        float strength = m_Edit.lightStrength;
+        if (ImGui::DragFloat("##lightstrength", &strength, 0.01f, 0.001f, 1000.0f, "%.3f x") && strength > 0.0f) m_Edit.lightStrength = strength;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Every program counts light in its own way: when the lamps come in too bright or too dark, all of them at once.");
+        ImGui::EndDisabled();
 
         for (const std::string& p : m_Problems)
         {
@@ -164,6 +197,13 @@ namespace DXEngine
         {
             ImGui::PushStyleColor(ImGuiCol_Text, c.textDim);
             ImGui::TextWrapped("Copies already in the scene get the new meshes and textures but keep their size and turn; copies added from now on use the new unit and up axis.");
+            ImGui::PopStyleColor();
+        }
+
+        if (imported && (m_Edit.fileLods != m_Saved.fileLods || m_Edit.keepParts != m_Saved.keepParts))
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, c.warning);
+            ImGui::TextWrapped("The model will consist of other parts. Copies already in a scene know theirs by number and will show the wrong ones: place them anew.");
             ImGui::PopStyleColor();
         }
 

@@ -141,6 +141,8 @@ namespace DXEngine
             std::to_string(asset->materials.size()) + " materials";
         if (asset->IsSkinned())
             summary += ", " + std::to_string(asset->clips.size()) + " animations";
+        if (!asset->lights.empty())
+            summary += ", " + std::to_string(asset->lights.size()) + (asset->lights.size() == 1 ? " light" : " lights");
         DirectX::XMFLOAT3 lo, hi;                              // the size: a model at the wrong scale shows at once
         if (asset->ComputeBounds(lo, hi))
             summary += ", " + FormatSize(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z);

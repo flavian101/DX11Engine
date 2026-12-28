@@ -23,12 +23,53 @@ namespace DXEngine
             n.name = m["name"].AsString();
             const Json::Value& specular = m["extensions"]["KHR_materials_specular"];
             n.noReflection = specular["specularFactor"].IsNumber() && specular["specularFactor"].AsFloat(1.0f) <= 0.0f;
-            const Json::Value& moved = m["pbrMetallicRoughness"]["baseColorTexture"]["extensions"]["KHR_texture_transform"];
-            for (size_t k = 0; k < 2; ++k)
+
+            const Json::Value& extensions = m["extensions"];
+            const Json::Value& through = extensions["KHR_materials_diffuse_transmission"];
+            n.lightThrough = std::clamp(through["diffuseTransmissionFactor"].AsFloat(0.0f), 0.0f, 1.0f);
+            if (through["diffuseTransmissionColorFactor"].Size() == 3)
+                for (size_t k = 0; k < 3; ++k) n.throughColor[k] = std::clamp(through["diffuseTransmissionColorFactor"].At(k).AsFloat(1.0f), 0.0f, 1.0f);
+
+            // ---- where the pictures lie: the engine has one place for all of them, and one set of texture coordinates
+            const Json::Value& pbr = m["pbrMetallicRoughness"];
+            const struct { const char* name; const Json::Value& picture; } pictures[] = {
+                { "colour", pbr["baseColorTexture"] }, { "normal", m["normalTexture"] }, { "metallic / roughness", pbr["metallicRoughnessTexture"] },
+                { "occlusion", m["occlusionTexture"] }, { "glow", m["emissiveTexture"] } };
+            bool placed = false;
+            std::string elsewhere, secondSet;
+            const auto add = [](std::string& list, const char* what) { list += (list.empty() ? "" : ", ") + std::string(what); };
+            for (const auto& [name, picture] : pictures)
             {
-                if (moved["scale"].Size() == 2)  n.tile[k] = moved["scale"].At(k).AsFloat(1.0f);
-                if (moved["offset"].Size() == 2) n.offset[k] = moved["offset"].At(k).AsFloat(0.0f);
+                if (!picture.IsObject()) continue;
+                const Json::Value& moved = picture["extensions"]["KHR_texture_transform"];
+                float tile[2] = { 1.0f, 1.0f }, offset[2] = { 0.0f, 0.0f };
+                for (size_t k = 0; k < 2; ++k)
+                {
+                    if (moved["scale"].Size() == 2)  tile[k] = moved["scale"].At(k).AsFloat(1.0f);
+                    if (moved["offset"].Size() == 2) offset[k] = moved["offset"].At(k).AsFloat(0.0f);
+                }
+                if (!placed) { std::copy(tile, tile + 2, n.tile); std::copy(offset, offset + 2, n.offset); placed = true; }
+                else if (!std::equal(tile, tile + 2, n.tile) || !std::equal(offset, offset + 2, n.offset)) add(elsewhere, name);
+                if (moved["rotation"].AsFloat(0.0f) != 0.0f) n.left.push_back("the " + std::string(name) + " picture is turned in the file: it is not turned here");
+                if (picture["texCoord"].AsInt(0) != 0 || moved["texCoord"].AsInt(0) != 0) add(secondSet, name);
             }
+            if (!elsewhere.empty()) n.left.push_back("tiled differently from its first picture in the file, but alike here: " + elsewhere);
+            if (!secondSet.empty()) n.left.push_back("made for the second set of texture coordinates, but shown with the first: " + secondSet);
+
+            // ---- layers the engine does not have
+            const Json::Value &coat = extensions["KHR_materials_clearcoat"], &sheen = extensions["KHR_materials_sheen"];
+            if (coat["clearcoatTexture"].IsObject() || coat["clearcoatRoughnessTexture"].IsObject() || coat["clearcoatNormalTexture"].IsObject())
+                n.left.push_back("the pictures of its clear coat are not used: the coat is the same all over");
+            if (specular["specularTexture"].IsObject() || specular["specularColorTexture"].IsObject())
+                n.left.push_back("the pictures of its reflectance are not used: it reflects the same all over");
+            bool velvet = false;
+            for (size_t k = 0; k < sheen["sheenColorFactor"].Size(); ++k) velvet |= sheen["sheenColorFactor"].At(k).AsFloat(0.0f) > 0.0f;
+            std::string unknown;
+            if (velvet) add(unknown, "sheen (velvet)");
+            if (extensions["KHR_materials_iridescence"]["iridescenceFactor"].AsFloat(0.0f) > 0.0f) add(unknown, "iridescence");
+            if (extensions["KHR_materials_anisotropy"]["anisotropyStrength"].AsFloat(0.0f) != 0.0f) add(unknown, "anisotropy (brushed metal)");
+            if (extensions["KHR_materials_dispersion"]["dispersion"].AsFloat(0.0f) > 0.0f) add(unknown, "dispersion");
+            if (!unknown.empty()) n.left.push_back("the engine's materials do not have: " + unknown);
             notes.push_back(std::move(n));
         }
         return notes;
@@ -46,6 +87,21 @@ namespace DXEngine
             else for (size_t i = 0; i < things.Size(); ++i) note(things.At(i));
         }
         return true;
+    }
+
+    std::string GltfUnreadable(const std::string& json)
+    {
+        const Json::ParseResult parsed = Json::Parse(json);
+        if (!parsed.ok) return {};
+        const Json::Value& required = parsed.value["extensionsRequired"];
+        for (size_t i = 0; i < required.Size(); ++i)
+        {
+            const std::string& name = required.At(i).AsString();
+            if (name == "KHR_draco_mesh_compression") return "its meshes are compressed with Draco, which can not be read. Export it again without compression";
+            if (name == "EXT_meshopt_compression" || name == "KHR_meshopt_compression") return "its meshes are compressed with meshopt, which can not be read. Export it again without compression";
+            if (name == "KHR_mesh_quantization") return "its meshes are quantized (KHR_mesh_quantization, as gltfpack makes them), which can not be read. Export it again without (gltfpack -noq)";
+        }
+        return {};
     }
 
     std::vector<GltfMaterialNotes> ReadGltfNotes(const std::string& file) { return ParseGltfNotes(ReadGltfJson(file)); }

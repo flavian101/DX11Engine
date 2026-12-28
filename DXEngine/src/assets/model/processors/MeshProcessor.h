@@ -43,7 +43,7 @@ namespace DXEngine
         // Layout creation
 		VertexLayout CreateVertexLayout(
 			const aiMesh* aiMesh,
-			bool needsSkinning,
+			bool needsSkinning, bool colors,
 			const ModelLoadOptions& options) const;
 
 	private:

@@ -22,6 +22,7 @@
 
 struct aiScene;
 struct aiNode;
+struct aiMesh;
 namespace Assimp { class Importer; }
 
 namespace DXEngine
@@ -29,6 +30,8 @@ namespace DXEngine
     class ModelAsset;
     class Material;
     class Skeleton;
+    class Mesh;
+    class MeshResource;
     class TextureLoader;
     class MaterialProcessor;
     class MeshProcessor;
@@ -77,6 +80,12 @@ namespace DXEngine
         void Cook(const std::string& cookedFile, const std::string& filePath, const ModelAsset& asset, std::vector<std::string> files);
         std::shared_ptr<ModelAsset> BuildAsset(ImportContext& ctx);
         uint32_t BuildNodes(ImportContext& ctx, const aiNode* node, int parent);
+        // Before assimp merges and tidies up: takes the lights out, and notes which nodes have to stay. Returns the flags to go on with.
+        unsigned int PrepareScene(ImportContext& ctx, aiScene* scene);
+        void AddLights(ImportContext& ctx, const aiNode* node, uint32_t index);
+        std::shared_ptr<MeshResource> BuildMesh(ImportContext& ctx, const aiMesh* source);
+        // The coarser objects beside 'base' become levels of its meshes (LodImport.h).
+        void PlanLods(ImportContext& ctx, const aiNode* base, const std::vector<const aiNode*>& levels);
         std::shared_ptr<Material> MaterialFor(ImportContext& ctx, unsigned int materialIndex);
         static unsigned int ProcessingFlags(const ModelLoadOptions& options);
 

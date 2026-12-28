@@ -76,6 +76,7 @@ namespace DXEngine
         // carries the root node's transform), a MeshRenderer wherever a node has a mesh, and for a skinned model an
         // Animator on the root plus a SkinnedMeshComponent on every skinned mesh. Meshes, materials, skeleton and clips are
         // SHARED with the asset (and with every other instance); the playback state is the instance's own.
+        // The model's lamps become Lights, without shadows (only a few lights at a time can have them).
         // Returns an invalid Entity if 'asset' is null or has no nodes.
         Entity Instantiate(Scene& scene, const std::shared_ptr<ModelAsset>& asset, const std::string& name);
 

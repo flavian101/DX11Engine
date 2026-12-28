@@ -168,6 +168,10 @@ namespace DXEngine
         if (anySkinned && !IsSkinned())
             problems.push_back("The model has skinned meshes but no skeleton");
 
+        for (const ModelLight& light : lights)
+            if (light.node >= nodes.size())
+                problems.push_back("The light '" + light.name + "' is on node " + std::to_string(light.node) + " which does not exist");
+
         for (size_t i = 0; i < clips.size(); ++i)
             if (!clips[i])
                 problems.push_back("Animation clip " + std::to_string(i) + " is null");

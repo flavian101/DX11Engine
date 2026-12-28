@@ -162,6 +162,28 @@ static void CheckModel(ModelLoader& loader, const char* relativePath, bool expec
     for (const std::string& w : asset->warnings) std::printf("      warning: %s\n", w.c_str());
 }
 
+// What comes out of many files, one after the other: model_loader_tests --list <text file, a model in each line>. Nothing is kept.
+static int ReadModels(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& list)
+{
+    std::ifstream in(list);
+    ModelLoader loader(device);
+    for (std::string path; std::getline(in, path);)
+    {
+        if (!path.empty() && path.back() == '\r') path.pop_back();
+        if (path.empty()) continue;
+        std::printf("%s\n", path.c_str());                        // (first: who is it that crashes)
+        std::fflush(stdout);
+        const auto asset = loader.LoadModel(path);
+        if (!asset) { std::printf("    failed: %s\n", loader.GetLastError().c_str()); continue; }
+        size_t triangles = 0;
+        for (const ModelMesh& m : asset->meshes) triangles += m.mesh->GetResource()->GetLodTriangleCount(0);
+        std::printf("    %zu nodes, %zu meshes, %zu triangles, %zu materials, %zu lights, %zu clips%s\n", asset->nodes.size(), asset->meshes.size(), triangles, asset->materials.size(),
+                    asset->lights.size(), asset->clips.size(), asset->Validate().empty() ? "" : "  NOT VALID");
+        for (const std::string& w : asset->warnings) std::printf("    - %s\n", w.c_str());
+    }
+    return 0;
+}
+
 // "model_loader_tests <model> [cache folder]": how long one model takes, without the cooked texture cache, then with it twice
 // (the first fills it, the second reads it). For measuring by hand; ctest runs it with no arguments.
 static int TimeModel(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& path, const std::string& cache)
@@ -411,6 +433,150 @@ static void CheckBesideTheRenderer(const std::shared_ptr<RHI::IGraphicsDevice>& 
     std::filesystem::remove_all(root, ec);
 }
 
+// A glTF with everything beside the meshes: a street with two lanterns that share ONE light of the file, a sun, an unused light, two cameras of
+// one name; a rock with three levels of detail of its own (the last beside the others, to be looked at), painted on its vertices; a wall in
+// two pieces of one material, and a rock whose coarser level has another material.
+static std::string WriteStreet(const std::filesystem::path& folder)
+{
+    std::filesystem::create_directories(folder);
+    std::string bin, views, accessors, meshes;
+    int accessorCount = 0, meshCount = 0;
+    const auto accessor = [&](const void* data, size_t bytes, int component, size_t count, const char* type, const std::string& more, int target)
+    {
+        views += (views.empty() ? "" : ",") + std::string("{\"buffer\":0,\"byteOffset\":") + std::to_string(bin.size()) + ",\"byteLength\":" + std::to_string(bytes) + ",\"target\":" + std::to_string(target) + "}";
+        accessors += (accessors.empty() ? "" : ",") + std::string("{\"bufferView\":") + std::to_string(accessorCount) + ",\"componentType\":" + std::to_string(component) + ",\"count\":" + std::to_string(count) + ",\"type\":\"" + type + "\"" + more + "}";
+        bin.append(static_cast<const char*>(data), bytes);
+        return accessorCount++;
+    };
+    const auto ball = [&](uint32_t segments, int material, bool painted)
+    {
+        const auto mesh = MeshResource::CreateSphere("ball", 1.0f, segments);
+        const size_t n = mesh->GetVertexData()->GetVertexCount();
+        std::vector<XMFLOAT3> p(n), normal(n);
+        std::vector<XMFLOAT4> color(n, XMFLOAT4(0.25f, 0.5f, 1.0f, 1.0f));
+        for (size_t i = 0; i < n; ++i)
+        {
+            p[i] = mesh->GetVertexData()->GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Position);
+            normal[i] = mesh->GetVertexData()->GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Normal);
+        }
+        std::vector<uint32_t> index(mesh->GetIndexData()->GetIndexCount());
+        for (size_t i = 0; i < index.size(); ++i) index[i] = mesh->GetIndexData()->GetIndex(i);
+        const int a = accessor(p.data(), n * 12, 5126, n, "VEC3", ",\"min\":[-1,-1,-1],\"max\":[1,1,1]", 34962), b = accessor(normal.data(), n * 12, 5126, n, "VEC3", "", 34962);
+        const int c = painted ? accessor(color.data(), n * 16, 5126, n, "VEC4", "", 34962) : -1;
+        const int d = accessor(index.data(), index.size() * 4, 5125, index.size(), "SCALAR", "", 34963);
+        meshes += (meshes.empty() ? "" : ",") + std::string("{\"primitives\":[{\"attributes\":{\"POSITION\":") + std::to_string(a) + ",\"NORMAL\":" + std::to_string(b) +
+                  (painted ? ",\"COLOR_0\":" + std::to_string(c) : std::string()) + "},\"indices\":" + std::to_string(d) + ",\"material\":" + std::to_string(material) + "}]}";
+        return std::to_string(meshCount++);
+    };
+    const std::string fine = ball(32, 0, true), middle = ball(16, 0, true), coarse = ball(8, 0, true), brick = ball(12, 1, false), brick2 = ball(12, 1, false),
+                      fine2 = ball(32, 0, false), other = ball(8, 1, false);
+    const std::string down = "\"rotation\":[-0.70710678,0,0,0.70710678],";              // glTF lights shine along -Z: this one down
+    std::ofstream(folder / "street.bin", std::ios::binary) << bin;
+    std::ofstream(folder / "street.gltf", std::ios::binary) <<
+        "{\"asset\":{\"version\":\"2.0\"},\"extensionsUsed\":[\"KHR_lights_punctual\"],\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":["
+        "{\"name\":\"street\",\"children\":[1,2,3,4,5,6,7,8,9,10,11,12]},"
+        "{\"name\":\"lantern\"," + down + "\"translation\":[1,3,2],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},"
+        "{\"name\":\"lantern\"," + down + "\"translation\":[5,3,2],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},"
+        "{\"name\":\"sun\",\"extensions\":{\"KHR_lights_punctual\":{\"light\":1}}},"
+        "{\"name\":\"view\",\"camera\":0},{\"name\":\"view\",\"camera\":0},"
+        "{\"name\":\"Rock_LOD0\",\"mesh\":" + fine + ",\"translation\":[0,0,4]},{\"name\":\"Rock_LOD1\",\"mesh\":" + middle + ",\"translation\":[0,0,4]},"
+        "{\"name\":\"Rock_LOD2\",\"mesh\":" + coarse + ",\"translation\":[9,0,4]},"
+        "{\"name\":\"brick\",\"mesh\":" + brick + "},{\"name\":\"brick2\",\"mesh\":" + brick2 + ",\"translation\":[2,0,0]},"
+        "{\"name\":\"Odd_LOD0\",\"mesh\":" + fine2 + "},{\"name\":\"Odd_LOD1\",\"mesh\":" + other + "}],"
+        "\"cameras\":[{\"type\":\"perspective\",\"perspective\":{\"yfov\":1,\"znear\":0.1}}],"
+        "\"extensions\":{\"KHR_lights_punctual\":{\"lights\":[{\"type\":\"spot\",\"intensity\":68300,\"color\":[1,0.5,0],\"range\":12,\"spot\":{\"innerConeAngle\":0.2,\"outerConeAngle\":0.5}},"
+        "{\"type\":\"directional\",\"intensity\":1366},{\"type\":\"point\"}]}},"
+        "\"materials\":[{\"name\":\"stone\",\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"name\":\"brick\",\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"baseColorFactor\":[1,0,0,1]}}],"
+        "\"meshes\":[" + meshes + "],\"accessors\":[" + accessors + "],\"bufferViews\":[" + views + "],\"buffers\":[{\"uri\":\"street.bin\",\"byteLength\":" + std::to_string(bin.size()) + "}]}";
+    return (folder / "street.gltf").generic_string();
+}
+
+static const ModelNode* NodeOf(const ModelAsset& asset, const char* name)
+{
+    for (const ModelNode& n : asset.nodes) if (n.name == name) return &n;
+    return nullptr;
+}
+
+static void CheckStreet(const std::shared_ptr<RHI::IGraphicsDevice>& device)
+{
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "dxengine_model_loader_tests_street";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    const std::string street = WriteStreet(root / "assets");
+    ModelCache::SetDirectory((root / "models").generic_string());
+    for (const bool kept : { false, true })                       // read from the file, then from the copy kept ready
+    {
+        ModelLoader loader(device);
+        const auto asset = loader.LoadModel(street);
+        CHECK(asset != nullptr);
+        if (!asset) { std::printf("  street: %s\n", loader.GetLastError().c_str()); break; }
+        ModelCache::WaitForWrites();
+        CHECK(asset->loadTimes.cooked == kept && asset->Validate().empty());
+
+        // ---- the lights: both lanterns, down; the sun along the file's -Z, which is the engine's +Z
+        CHECK(asset->lights.size() == 3);
+        Scene scene;
+        SceneFactory::Instantiate(scene, asset, "Street");
+        TransformSystem::Update(scene);
+        int lanterns = 0, suns = 0;
+        for (auto [id, t, light] : scene.Registry().view<TransformComponent, LightComponent>().each())
+        {
+            const XMFLOAT3 at = t.WorldPosition(), forward = t.WorldForward();
+            if (light.type == LightType::Directional) { ++suns; CHECK(std::fabs(forward.z - 1.0f) < 1e-3f && std::fabs(light.intensity - 2.0f) < 1e-3f); continue; }
+            ++lanterns;
+            CHECK(light.type == LightType::Spot && std::fabs(light.intensity - 100.0f) < 1e-2f && light.range == 12.0f && light.color.y == 0.5f && std::fabs(light.outerConeDegrees - 28.648f) < 1e-2f);
+            CHECK(std::fabs(forward.y + 1.0f) < 1e-3f && std::fabs(at.y - 3.0f) < 1e-3f && std::fabs(at.z + 2.0f) < 1e-3f && (std::fabs(at.x - 1.0f) < 1e-3f || std::fabs(at.x - 5.0f) < 1e-3f));
+        }
+        CHECK(lanterns == 2 && suns == 1);
+
+        // ---- the rock: one mesh with the file's own levels, the last where the others are; its colours; the other levels are gone
+        const ModelNode* rock = NodeOf(*asset, "Rock_LOD0");
+        CHECK(rock && rock->meshes.size() == 1 && !NodeOf(*asset, "Rock_LOD1") && !NodeOf(*asset, "Rock_LOD2") && !NodeOf(*asset, "Odd_LOD1"));
+        if (rock && rock->meshes.size() == 1)
+        {
+            const MeshResource& r = *asset->meshes[rock->meshes[0]].mesh->GetResource();
+            CHECK(r.GetLodCount() == 3 && r.GetLodTriangleCount(1) < r.GetLodTriangleCount(0) && r.GetLodTriangleCount(2) < r.GetLodTriangleCount(1));
+            CHECK(r.GetLodError(1) > 0.0f && r.GetLodError(2) >= r.GetLodError(1));
+            float farthest = 0.0f;
+            for (size_t v = 0; v < r.GetVertexData()->GetVertexCount(); ++v)
+            {
+                const XMFLOAT3 p = r.GetVertexData()->GetAttribute<XMFLOAT3>(v, RHI::VertexAttributeType::Position);
+                farthest = std::max(farthest, std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z));
+            }
+            CHECK(farthest < 1.01f);
+            CHECK(r.GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::Color0) &&
+                  std::fabs(r.GetVertexData()->GetAttribute<XMFLOAT4>(0, RHI::VertexAttributeType::Color0).y - 0.5f) < 1e-3f);
+        }
+        // ---- a level of another material: left out, and said; the engine makes its own
+        const ModelNode* odd = NodeOf(*asset, "Odd_LOD0");
+        CHECK(odd && odd->meshes.size() == 1 && asset->meshes[odd->meshes[0]].mesh->GetResource()->GetLodCount() > 1);
+        bool said = false, sunSaid = false;
+        for (const std::string& w : asset->warnings) { said |= w.find("Odd_LOD1") != std::string::npos; sunSaid |= w.find("is a sun") != std::string::npos; }
+        CHECK(said && sunSaid);
+    }
+
+    ModelLoader loader(device);
+    ModelLoadOptions apart;
+    apart.keepParts = true; apart.fileLods = false; apart.loadLights = false; apart.vertexColors = VertexColorUse::Off;
+    const auto parts = loader.LoadModel(street, apart), merged = loader.LoadModel(street);
+    CHECK(parts && merged && parts->meshes.size() == 7 && NodeOf(*parts, "brick") && NodeOf(*parts, "brick2") && NodeOf(*parts, "Rock_LOD2") && parts->lights.empty());
+    CHECK(merged && merged->meshes.size() == 3);                  // two rocks, and the bricks as one
+    if (parts) for (const ModelMesh& m : parts->meshes) CHECK(!m.mesh->GetResource()->GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::Color0));
+    ModelLoadOptions fullOnly;
+    fullOnly.lodLevels = 0;
+    const auto full = loader.LoadModel(street, fullOnly);
+    CHECK(full && full->meshes.size() == 3);
+    if (full) for (const ModelMesh& m : full->meshes) CHECK(m.mesh->GetResource()->GetLodCount() == 1);
+
+    // ---- packed so that it would come in as nonsense: refused, with what to do about it
+    std::ofstream(root / "assets" / "packed.gltf") << "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]}";
+    CHECK(!loader.LoadModel((root / "assets" / "packed.gltf").generic_string()) && loader.GetLastError().find("Draco") != std::string::npos);
+
+    ModelCache::WaitForWrites();
+    ModelCache::SetDirectory("");
+    std::filesystem::remove_all(root, ec);
+}
+
 // What a program that draws notices of a load: model_loader_tests --beside <model> <cache folder>. Frames that clear, map a buffer and present,
 // first alone, then beside the first import of the model, then beside the load of its kept copy.
 static int TimeBeside(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& model, const std::string& cache)
@@ -482,6 +648,8 @@ int main(int argc, char** argv)
     g_device = device;
     CheckClipNames();
     std::printf("GPU: %s\n", device->GetCapabilities().deviceName.c_str());
+    if (argc >= 3 && std::string(argv[1]) == "--list")
+        return ReadModels(device, argv[2]);
     if (argc >= 4 && std::string(argv[1]) == "--beside")
         return TimeBeside(device, argv[2], argv[3]);
     if (argc >= 2)
@@ -512,6 +680,7 @@ int main(int argc, char** argv)
     }
 
     CheckBesideTheRenderer(device);
+    CheckStreet(device);
 
     ModelLoader loader(device);
     std::printf("models in %s/assets/models:\n", DX_SAMPLES_DIR);

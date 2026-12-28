@@ -60,6 +60,10 @@ static CookedModel MakeModel(const fs::path& folder)
     root.name = "root";
     child.name = "child"; child.parent = 0; child.position = { 1, 2, 3 }; child.meshes = { 0 };
     m.nodes = { root, child };
+    ModelLight lamp;
+    lamp.name = "lamp"; lamp.node = 1; lamp.kind = ModelLight::Kind::Spot; lamp.color = { 1.0f, 0.5f, 0.25f }; lamp.intensity = 7.0f; lamp.range = 12.0f;
+    lamp.outerConeDegrees = 44.0f; lamp.inverseSquare = true; lamp.position = { 0, 1, 0 }; lamp.direction = { 0, -1, 0 };
+    m.lights = { lamp };
 
     m.skeleton = std::make_shared<Skeleton>();
     Bone hip, knee;
@@ -120,6 +124,9 @@ int main()
     if (!read) { std::printf("  why: %s\n", why.c_str()); return 1; }
     CHECK(ModelCache::GetStats().written == 1 && ModelCache::GetStats().read == 1);
     CHECK(out.nodes.size() == 2 && out.nodes[1].name == "child" && out.nodes[1].parent == 0 && out.nodes[1].position.z == 3.0f && out.nodes[1].meshes == std::vector<uint32_t>{ 0 });
+    CHECK(out.lights.size() == 1 && out.lights[0].name == "lamp" && out.lights[0].node == 1 && out.lights[0].kind == ModelLight::Kind::Spot && out.lights[0].color.z == 0.25f &&
+          out.lights[0].intensity == 7.0f && out.lights[0].range == 12.0f && out.lights[0].outerConeDegrees == 44.0f && out.lights[0].inverseSquare &&
+          out.lights[0].position.y == 1.0f && out.lights[0].direction.y == -1.0f);
     CHECK(out.materials.size() == 2 && out.materials[0].name == "paint" && out.materials[0].properties.roughness == 0.37f && out.materials[0].textures.size() == 2);
     CHECK(out.materials[0].textures[0].name == in.materials[0].textures[0].name && out.materials[0].textures[0].slot == TextureSlot::Diffuse);
     CHECK(out.materials[0].textures[1].name == "*0" && out.materials[0].textures[1].cooked == "embedded-0123.dds");

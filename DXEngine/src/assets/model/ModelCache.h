@@ -51,6 +51,7 @@ namespace DXEngine
 
         std::vector<ModelNode> nodes;
         std::vector<MeshData> meshes;
+        std::vector<ModelLight> lights;
         std::vector<MaterialData> materials;
         std::shared_ptr<Skeleton> skeleton;
         std::vector<std::shared_ptr<AnimationClip>> clips;
@@ -63,7 +64,7 @@ namespace DXEngine
 
     namespace ModelCache
     {
-        constexpr uint32_t kVersion = 9;     // raise it when what the importer makes of a file changes, or what is stored (2: blended leaves are cut-outs; 3: reflectance, clear coat, light through leaves, specular / glossiness; 4: glass; 5: every animation of a file has a name of its own; 6: a model that was copied finds its own files; 8: packed images by their names, gloss maps; 9: a skeleton of all meshes' bones)
+        constexpr uint32_t kVersion = 10;    // raise it when what the importer makes of a file changes, or what is stored (2: blended leaves are cut-outs; 3: reflectance, clear coat, light through leaves, specular / glossiness; 4: glass; 5: every animation of a file has a name of its own; 6: a model that was copied finds its own files; 8: packed images by their names, gloss maps; 9: a skeleton of all meshes' bones; 10: lights, vertex colours, a file's own levels of detail)
 
         // "" turns the cache off (the default). The folder is made when the first model is written.
         void SetDirectory(const std::string& directory);

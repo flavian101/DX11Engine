@@ -67,6 +67,7 @@ namespace DXEngine {
 
         size_t reordered = 0;
         for (ModelMesh& entry : asset->meshes) {
+            if (entry.mesh && entry.mesh->GetResource() && entry.mesh->GetResource()->GetLodCount() > 1) continue;      // (the file's own levels: done, see ModelLoader)
             if (entry.mesh && entry.mesh->IsValid() && entry.mesh->OptimizeForRendering())
                 ++reordered;
         }
@@ -85,8 +86,10 @@ namespace DXEngine {
         // every mesh on its own (each once, should two entries share one): the simplifier reads only its mesh, and no mesh is drawn while
         // the model loads
         std::vector<Mesh*> meshes;
+        uint32_t fromFile = 0;                                          // these have levels an artist made
         for (const ModelMesh& entry : asset->meshes)
-            if (entry.mesh && entry.mesh->IsValid() && std::find(meshes.begin(), meshes.end(), entry.mesh.get()) == meshes.end())
+            if (entry.mesh && entry.mesh->IsValid() && entry.mesh->GetResource()->GetLodCount() > 1) ++fromFile;
+            else if (entry.mesh && entry.mesh->IsValid() && std::find(meshes.begin(), meshes.end(), entry.mesh.get()) == meshes.end())
                 meshes.push_back(entry.mesh.get());
         std::atomic<uint32_t> made{ 0 };
         const std::atomic<bool>* stop = LoadProgress::StopFlag();      // (of this thread: the workers have none)
@@ -95,7 +98,7 @@ namespace DXEngine {
             if (stop && stop->load(std::memory_order_relaxed)) return;
             if (meshes[i]->GenerateLods(settings) > 0) made.fetch_add(1);
         });
-        asset->loadTimes.lodMeshes = made.load();
+        asset->loadTimes.lodMeshes = made.load() + fromFile;
         asset->loadTimes.lods = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     }
 

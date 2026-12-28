@@ -3,9 +3,37 @@
 #include "MeshProcessor.h"
 #include "resources/mesh/TangentMath.h"
 #include "scene/animation/AnimationController.h"
+#include <assimp/GltfMaterial.h>
+#include <cmath>
 
 namespace DXEngine
 {
+	namespace
+	{
+		bool IsGltf(const aiMaterial* material)
+		{
+			aiString mode;                                      // (only glTF has one)
+			return material && material->Get(AI_MATKEY_GLTF_ALPHAMODE, mode) == AI_SUCCESS;
+		}
+
+		// See VertexColorUse. White ones change nothing: they would only make the vertices larger.
+		bool WantsColors(const aiMesh* mesh, const aiMaterial* material, VertexColorUse use)
+		{
+			if (use == VertexColorUse::Off || !mesh->HasVertexColors(0)) return false;
+			const bool gltf = IsGltf(material);
+			if (use == VertexColorUse::Auto && !gltf && material &&
+				(material->GetTextureCount(aiTextureType_DIFFUSE) > 0 || material->GetTextureCount(aiTextureType_BASE_COLOR) > 0)) return false;
+			for (unsigned int i = 0; i < mesh->mNumVertices; ++i)
+			{
+				const aiColor4D& c = mesh->mColors[0][i];
+				if (c.r < 0.999f || c.g < 0.999f || c.b < 0.999f || (gltf && c.a < 0.999f)) return true;
+			}
+			return false;
+		}
+
+		float ToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+	}
+
 	std::shared_ptr<MeshResource> MeshProcessor::ProcessMesh(
 		const aiMesh* aiMesh,
 		const aiScene* scene,
@@ -21,8 +49,11 @@ namespace DXEngine
 		// FIX: Determine if THIS mesh needs skinning
 		bool meshNeedsSkinning = aiMesh->HasBones() && skeleton;
 
+		const aiMaterial* material = aiMesh->mMaterialIndex < scene->mNumMaterials ? scene->mMaterials[aiMesh->mMaterialIndex] : nullptr;
+		const bool colors = WantsColors(aiMesh, material, options.vertexColors);
+
 		// Create vertex layout based on mesh properties
-		VertexLayout layout = CreateVertexLayout(aiMesh, meshNeedsSkinning, options);
+		VertexLayout layout = CreateVertexLayout(aiMesh, meshNeedsSkinning, colors, options);
 
 		// Create and setup vertex data
 		auto vertexData = std::make_unique<VertexData>(layout);
@@ -38,6 +69,17 @@ namespace DXEngine
 
 		// Process vertex attributes (positions, normals, etc)
 		ProcessVertexData(aiMesh, vertexData.get(), skeleton);
+		if (colors)
+		{
+			// glTF's are linear and may be see-through; the others are written as one sees them, and their alpha is seldom meant
+			const bool gltf = IsGltf(material);
+			for (unsigned int i = 0; i < aiMesh->mNumVertices; ++i)
+			{
+				const aiColor4D& c = aiMesh->mColors[0][i];
+				const DirectX::XMFLOAT4 color = gltf ? DirectX::XMFLOAT4(c.r, c.g, c.b, c.a) : DirectX::XMFLOAT4(ToLinear(c.r), ToLinear(c.g), ToLinear(c.b), 1.0f);
+				vertexData->SetAttribute(i, RHI::VertexAttributeType::Color0, color);
+			}
+		}
 
 		// Create index data
 		auto indexData = std::make_unique<IndexData>(
@@ -260,6 +302,7 @@ namespace DXEngine
 	VertexLayout MeshProcessor::CreateVertexLayout(
 		const aiMesh* aiMesh,
 		bool needsSkinning,
+		bool colors,
 		const ModelLoadOptions& options) const
 	{
 		VertexLayout layout;
@@ -285,6 +328,10 @@ namespace DXEngine
 		// Additional UV sets
 		for (unsigned int i = 1; i < aiMesh->GetNumUVChannels() && i < 4; i++) {
 			layout.TexCoord(i);
+		}
+
+		if (colors) {
+			layout.Color(0);
 		}
 
 		// Only add skinning data if THIS mesh actually needs it

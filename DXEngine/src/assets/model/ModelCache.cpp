@@ -393,6 +393,20 @@ namespace DXEngine
                     if (node.parent >= static_cast<int>(i)) in.ok = false;
                     out.nodes.push_back(std::move(node));
                 }
+                for (size_t i = 0, n = in.Count(80); i < n && in.ok; ++i)
+                {
+                    ModelLight light;
+                    light.name = in.Text();
+                    light.node = in.Pod<uint32_t>();
+                    light.kind = static_cast<ModelLight::Kind>(in.Pod<uint32_t>());
+                    light.color = in.Pod<DirectX::XMFLOAT3>();
+                    light.intensity = in.Pod<float>(); light.range = in.Pod<float>();
+                    light.innerConeDegrees = in.Pod<float>(); light.outerConeDegrees = in.Pod<float>();
+                    light.inverseSquare = in.Pod<uint32_t>() != 0;
+                    light.position = in.Pod<DirectX::XMFLOAT3>(); light.direction = in.Pod<DirectX::XMFLOAT3>();
+                    if (light.node >= out.nodes.size() || light.kind > ModelLight::Kind::Spot) in.ok = false;
+                    out.lights.push_back(std::move(light));
+                }
                 if (in.Pod<uint8_t>() != 0)
                 {
                     out.skeleton = std::make_shared<Skeleton>();
@@ -541,6 +555,16 @@ namespace DXEngine
                 w.Pod(static_cast<int32_t>(node.parent));
                 w.Pod(node.position); w.Pod(node.rotation); w.Pod(node.scale);
                 w.Array(node.meshes);
+            }
+            w.Count(cooked.lights.size());
+            for (const ModelLight& light : cooked.lights)
+            {
+                w.Text(light.name);
+                w.Pod(light.node); w.Pod(static_cast<uint32_t>(light.kind));
+                w.Pod(light.color); w.Pod(light.intensity); w.Pod(light.range);
+                w.Pod(light.innerConeDegrees); w.Pod(light.outerConeDegrees);
+                w.Pod(static_cast<uint32_t>(light.inverseSquare ? 1 : 0));
+                w.Pod(light.position); w.Pod(light.direction);
             }
             w.Pod(static_cast<uint8_t>(cooked.skeleton ? 1 : 0));
             if (cooked.skeleton)

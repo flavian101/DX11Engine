@@ -36,6 +36,22 @@ namespace DXEngine
         bool                  skinned = false;         // the vertices carry bone indices and weights
     };
 
+    // A lamp or a sun of the file, on one of its nodes (processors/LightImport.h). Each instance gets a Light of its own from it.
+    struct ModelLight
+    {
+        enum class Kind : uint32_t { Directional, Point, Spot };
+        std::string name;
+        uint32_t    node = 0;
+        Kind        kind = Kind::Point;
+        DirectX::XMFLOAT3 color{ 1.0f, 1.0f, 1.0f };
+        float       intensity = 1.0f;
+        float       range = 10.0f;                              // metres (point, spot)
+        float       innerConeDegrees = 20.0f, outerConeDegrees = 30.0f;     // spot, from its middle to its edge
+        bool        inverseSquare = false;                      // fades as real light does, not as the engine's gentle curve
+        DirectX::XMFLOAT3 position{ 0.0f, 0.0f, 0.0f };         // on its node
+        DirectX::XMFLOAT3 direction{ 0.0f, 0.0f, 1.0f };        // the way it shines, on its node, of length 1
+    };
+
     class ModelAsset
     {
     public:
@@ -44,6 +60,7 @@ namespace DXEngine
 
         std::vector<ModelNode> nodes;                  // nodes[0] is the root; a parent always comes before its children
         std::vector<ModelMesh> meshes;
+        std::vector<ModelLight> lights;
         std::vector<std::shared_ptr<Material>>      materials;   // every material the meshes use, each once
         std::shared_ptr<Skeleton>                   skeleton;    // null when nothing in the file is skinned
         std::vector<std::shared_ptr<AnimationClip>> clips;
@@ -89,7 +106,7 @@ namespace DXEngine
         size_t GetMemoryUsage() const;
 
         // Everything wrong with the structure, one line each (empty = fine): a node whose parent does not come first, a
-        // mesh index that does not exist, a null mesh, skinned meshes without a skeleton, a clip that is null.
+        // mesh index that does not exist, a null mesh, skinned meshes without a skeleton, a clip that is null, a light on no node.
         std::vector<std::string> Validate() const;
     };
 

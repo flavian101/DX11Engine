@@ -1154,6 +1154,20 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     written only when something differs from the defaults, and a bad line is reported, not fatal. The Content Browser shows them for a
     selected model (`ModelImportSettingsEditor`, a component of its own) with *Apply and reimport*; `.import` files are not listed as assets.
     The LOD and compression settings arrive with phases D and C.
+  * *More of what is in the file* (added later):
+    - Lights (`ModelLight`, `LightImport`): point, spot and sun; an area light becomes a wide spot. Copies get them as Light components that
+      cast no shadow. A glTF light in candela or lux is divided by 683 (what Blender multiplies by), an FBX one in watts by 4 pi. Which of
+      these a file means is judged from how bright it is, so there is a strength beside it (`lights`, `light_strength`).
+    - Vertex colours (`vertex_colors`): multiply the base colour. Automatic takes a glTF's always, another format's only where the material has
+      no colour picture, because they are often masks there.
+    - *Keep the parts apart* (`keep_parts`): a kit's pieces are not merged by material.
+    - Materials: the roughness of OBJ, DAE and 3DS comes from their shininess; a glTF's light through leaves (diffuse transmission) and
+      its picture tiling, whichever picture carries it. What a file has and the engine does not use (sheen, a second set of texture
+      coordinates, shape keys...) is said in the import log. A glTF packed with Draco, meshopt or quantized numbers is refused with what to do.
+    - Not read: cameras, shape keys, animation of nodes without a skeleton.
+    - Every model is imported once more for it. File levels and kept parts change which mesh has which number, and placed copies know
+      their meshes by number: the settings say so.
+    - Tests: `model_parts_tests`, `model_loader_tests` (a street with all of it, read from the file and from its cooked copy).
   * *A reimport reaches the copies already in the scene* (`SceneFactory::UpdateInstances`): meshes, the materials a renderer names and
     the Animator's skeleton and clips are swapped by index from the old asset to the new one. Their transforms stay as the user left them,
     so a new unit or up axis applies to copies added afterwards; the panel says so.
@@ -1360,8 +1374,10 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     coarser and too small.
   * Measured: the ship (168k triangles) gets levels down to 17k in 0.24 s (Debug); `ship.dxscene` from its saved view draws 944k
     triangles at 42 FPS instead of 1,087k at 30 (the GPU change below counts for part of it).
-  * Not done: a model's own `_LOD0.._LODn` meshes are not joined into one mesh's levels (they are separate meshes with vertices of their
-    own; that needs the vertex buffers merged); no cross-fade between levels (a level pops); no HLOD or occlusion culling.
+  * *A model's own levels* (added later, `LodImport`): meshes named `Rock_LOD0`, `Rock_LOD1`... become the levels of one mesh, each with vertices of its
+    own behind the full ones, matched by material. A level that does not fit is left out, and the log says so. `file_lods` in the import
+    settings switches it off. Test: `model_parts_tests`.
+  * Not done: no cross-fade between levels (a level pops); no HLOD or occlusion culling.
   * Also: the device is created on the high-performance GPU (`D3D11Device::PickAdapter`, DXGI 1.6 GPU preference; the EXEs also export
     the NVIDIA / AMD switchable-graphics hints). It was the integrated one on a laptop with two. The Statistics panel names the GPU.
   * Tests: `mesh_lod_tests` (levels shrink over the same vertices, what drops them, 16-bit indices, normals from level 0, submeshes that

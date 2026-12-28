@@ -54,6 +54,16 @@ static void TestDefaultsAndLoadOptions()
     CHECK(a.Key() != b.Key());
     b = a; b.lodReduction = 0.3f;
     CHECK(a.Key() != b.Key());
+    b = a; b.fileLods = false;
+    CHECK(a.Key() != b.Key());
+    b = a; b.keepParts = true;
+    CHECK(a.Key() != b.Key());
+    b = a; b.vertexColors = VertexColorUse::Off;
+    CHECK(a.Key() != b.Key());
+    b = a; b.loadLights = false;
+    CHECK(a.Key() != b.Key());
+    b = a; b.lightStrength = 2.0f;
+    CHECK(a.Key() != b.Key());
 
     // levels of detail reach the loader
     ModelImportSettings lod;
@@ -62,6 +72,11 @@ static void TestDefaultsAndLoadOptions()
     CHECK(!lod.IsDefault() && lod.ToLoadOptions().lodLevels == 0 && lod.ToLoadOptions().lodReduction == 0.25f);
     CHECK(ModelImportSettings{}.ToLoadOptions().lodLevels == 4);
     CHECK(a.Key() == ModelLoadOptions{}.Key());
+}
+
+static void CheckOptions(const ModelLoadOptions& o)
+{
+    CHECK(!o.fileLods && o.keepParts && o.vertexColors == VertexColorUse::On && !o.loadLights && o.lightStrength == 0.25f);
 }
 
 static void TestTextRoundTripAndBadLines()
@@ -73,6 +88,12 @@ static void TestTextRoundTripAndBadLines()
     s.maxTextureSize = 2048;
     s.lodLevels = 2;
     s.lodReduction = 0.3f;
+    s.fileLods = false;
+    s.keepParts = true;
+    s.vertexColors = VertexColorUse::On;
+    s.lights = false;
+    s.lightStrength = 0.25f;
+    CheckOptions(s.ToLoadOptions());
     std::vector<std::string> problems;
     CHECK(ModelImportSettings::Parse(s.Format(), &problems) == s && problems.empty());
 
@@ -86,13 +107,14 @@ static void TestTextRoundTripAndBadLines()
     // junk is reported and skipped; what is good on the other lines is kept
     problems.clear();
     const ModelImportSettings r = ModelImportSettings::Parse(
-        "# comment\n\n  unit = cm  \nup=sideways\nscale=-3\nmax_texture=1000\ncolour=red\nno equals sign\nmax_texture=512\nlod_levels=9\nlod_reduction=1.5\nlod_levels=3\r\n", &problems);
+        "# comment\n\n  unit = cm  \nup=sideways\nscale=-3\nmax_texture=1000\ncolour=red\nno equals sign\nmax_texture=512\nlod_levels=9\nlod_reduction=1.5\nlod_levels=3\r\nlights=maybe\nvertex_colors=blue\nlight_strength=0\nkeep_parts=1\n", &problems);
     CHECK(r.unit == ModelImportSettings::Unit::Centimetres);
     CHECK(r.up == ModelImportSettings::UpAxis::File);
     CHECK(r.customScale == 1.0f);
     CHECK(r.maxTextureSize == 512);
     CHECK(r.lodLevels == 3 && r.lodReduction == 0.5f);
-    CHECK(problems.size() == 7);
+    CHECK(r.keepParts && r.lights && r.vertexColors == VertexColorUse::Auto && r.lightStrength == 1.0f);
+    CHECK(problems.size() == 10);
     CHECK(ModelImportSettings::Parse("") == ModelImportSettings{});
 }
 

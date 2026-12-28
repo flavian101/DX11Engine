@@ -33,6 +33,11 @@ namespace DXEngine
         uint32_t lodLevels = 4;
         float    lodReduction = 0.5f;
         static constexpr uint32_t kMaxLodLevels = 6;
+        bool     fileLods = true;              // objects called "..._LOD0", "..._LOD1" are the levels of one mesh; false: objects like any other
+        bool     keepParts = false;            // nothing is merged: every object of the file can be moved on its own
+        VertexColorUse vertexColors = VertexColorUse::Auto;
+        bool     lights = true;                // the file's lamps come along
+        float    lightStrength = 1.0f;         // times what the file says
 
         bool operator==(const ModelImportSettings&) const = default;
         bool IsDefault() const { return *this == ModelImportSettings{}; }
@@ -57,5 +62,6 @@ namespace DXEngine
 
     const char* ToString(ModelImportSettings::Unit unit);              // "file", "m", "cm", "mm", "in", "ft", "custom"
     const char* ToString(ModelImportSettings::UpAxis up);              // "file", "y", "z"
+    const char* ToString(VertexColorUse use);                          // "auto", "on", "off"
     const char* DisplayName(ModelImportSettings::Unit unit);           // "As the file says", "Metres", ...
 }

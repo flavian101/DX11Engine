@@ -133,10 +133,14 @@ namespace DXEngine
 		float roughness = 0.5f;
 
 		aiMat->Get(AI_MATKEY_OPACITY, opacity);
-		aiMat->Get(AI_MATKEY_SHININESS, shininess);
+		const bool hasShininess = aiMat->Get(AI_MATKEY_SHININESS, shininess) == AI_SUCCESS;
 		FileFactors fileFactors;
 		fileFactors.metallic  = aiMat->Get(AI_MATKEY_METALLIC_FACTOR, metallic) == AI_SUCCESS;
 		fileFactors.roughness = aiMat->Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness) == AI_SUCCESS;
+
+		// Neither roughness nor metallic (OBJ, Collada, 3DS): the sharpness of its highlight says how rough it is. 0 is what they write when nobody
+		// set one, and says nothing.
+		if (!fileFactors.roughness && hasShininess && shininess > 0.0f) roughness = RoughnessFromShininess(shininess);
 
 		// Written the other way (specular / glossiness)? assimp then reports metallic and roughness all the same: what a file that says nothing
 		// means by it, solid metal.
@@ -305,6 +309,9 @@ namespace DXEngine
 		const bool roughnessMap = mat.GetTexture(TextureSlot::Roughness) || mat.GetTexture(TextureSlot::Specular);
 		mat.SetRoughness(ImportedRoughness(p.roughness, roughnessMap, cutout));
 		mat.SetLightThrough(ImportedLightThrough(cutout, twoSided, p.metallic), { 1.0f, 1.0f, 1.0f });
+		if (notes && notes->lightThrough > 0.0f) mat.SetLightThrough(notes->lightThrough, { notes->throughColor[0], notes->throughColor[1], notes->throughColor[2] });
+		if (notes && warnings)
+			for (const std::string& left : notes->left) warnings->push_back(mat.GetName() + ": " + left);
 		if (warnings && cutout && p.metallic >= 0.5f && !mat.GetTexture(TextureSlot::Metallic) && !mat.GetTexture(TextureSlot::Specular))
 			warnings->push_back(mat.GetName() + ": cut-out, and the file says it is metal. If these are leaves, set Metallic to 0: they are dark otherwise");
 	}
