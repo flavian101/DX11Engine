@@ -13,7 +13,9 @@
 #include "particles/ParticleSim.h"
 #include "scene/animation/AnimationController.h"
 #include "scene/foliage/TerrainFoliage.h"
+#include "scene/path/PathComponent.h"
 #include "scene/scatter/ScatterComponent.h"
+#include "scene/terrain/GroundShapeComponent.h"
 #include "scene/terrain/TerrainBlend.h"
 #include "scene/terrain/TerrainLayers.h"
 #include "scene/terrain/TerrainSettings.h"
@@ -217,19 +219,20 @@ namespace DXEngine
     // A place a river passes through, relative to its entity (it lies on the ground), and how wide it is there.
     struct RiverPoint { float x = 0.0f, z = 0.0f, width = 1.0f; };
 
-    // What a river dug out of the land, so that it can be put back: per terrain (its data id), the samples it changed and by how much.
-    struct RiverBed
+    // What something changed in the land, so that it can be put back (GroundLand): per terrain (its data id), the samples and by how much.
+    struct GroundRecord
     {
         struct Dug
         {
             uint64_t terrain = 0;
             std::vector<uint32_t> samples;
             std::vector<float> change;
-            bool stale = false;          // the river changed while that terrain was not loaded: dug again once it is (DigChanged)
+            bool stale = false;          // it changed while that terrain was not loaded: done again once it is
         };
         std::vector<Dug> terrains;
-        uint64_t course = 0;             // what it was dug for (TerrainWater::CourseOf)
+        uint64_t course = 0;             // what it was made for (TerrainWater::CourseOf, GroundShaping::KeyOf)
     };
+    using RiverBed = GroundRecord;       // what a river dug
 
     struct RiverComponent
     {

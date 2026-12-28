@@ -83,6 +83,16 @@ namespace DXEngine
         // scene's first terrain.
         Entity CreateScatter(Scene& scene, const std::vector<Entity>& on, Entity parent = Entity());
 
+        // A path (scene/path/PathComponent.h) without points yet. Line: only that. Road: the ground is shaped and painted along it. Terrace: a
+        // ring, and the ground inside it is brought to its height.
+        enum class PathKind { Line, Road, Terrace };
+        Entity CreatePath(Scene& scene, PathKind kind, Entity parent = Entity());
+        // The terrain's texture layer that looks most like a road, by its name; the second one when none does.
+        int RoadLayer(Scene& scene);
+        // How high a path's point is in the world, and moving it there (it stays where it is as seen from above).
+        float PathPointHeight(Entity path, int point);
+        void SetPathHeight(Entity path, int point, float height);
+
         // A Trigger (physics/TriggerComponent.h) of 2 m that stands on the entity.
         Entity CreateTrigger(Scene& scene, Entity parent = Entity());
         // A Scene door (scene/SceneDoorComponent.h) with its Trigger: as wide as a doorway, and as high. It leads nowhere yet.

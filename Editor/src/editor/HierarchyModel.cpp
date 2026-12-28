@@ -24,7 +24,7 @@ namespace DXEngine
     // ---------------------------------------------------------------- the search box
     const std::vector<const char*>& HierarchyTypes()
     {
-        static const std::vector<const char*> types = { "mesh", "light", "camera", "terrain", "water", "particles", "animator", "player", "trigger", "door", "probe", "screen", "sound", "empty", "sky" };
+        static const std::vector<const char*> types = { "mesh", "light", "camera", "terrain", "water", "particles", "animator", "player", "trigger", "door", "path", "probe", "screen", "sound", "empty", "sky" };
         return types;
     }
 
@@ -40,6 +40,7 @@ namespace DXEngine
         if (type == "player" || type == "character")   return e.Has<CharacterControllerComponent>();
         if (type == "trigger" || type == "triggers")   return e.Has<TriggerComponent>();
         if (type == "door" || type == "doors")         return e.Has<SceneDoorComponent>();
+        if (type == "path" || type == "paths")         return e.Has<PathComponent>();
         if (type == "screen" || type == "ui")          return e.Has<ScreenRectComponent>();
         if (type == "sound" || type == "sounds")       return e.Has<SoundComponent>() || e.Has<SoundSpaceComponent>();
         if (type == "probe" || type == "probes")       return e.Has<ReflectionProbeComponent>();
@@ -50,7 +51,7 @@ namespace DXEngine
             return !e.Has<MeshRendererComponent>() && !e.Has<LightComponent>() && !e.Has<CameraComponent>() && !e.Has<ParticleEmitterComponent>()
                 && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>() && !e.Has<TriggerComponent>() && !e.Has<SceneDoorComponent>()
                 && !e.Has<ReflectionProbeComponent>() && !e.Has<ScreenRectComponent>()
-                && !e.Has<SoundComponent>() && !e.Has<SoundSpaceComponent>();
+                && !e.Has<SoundComponent>() && !e.Has<SoundSpaceComponent>() && !e.Has<PathComponent>();
         return false;
     }
 

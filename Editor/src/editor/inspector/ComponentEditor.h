@@ -129,6 +129,7 @@ namespace DXEngine
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterEditors();      // river, lake, sea, the look, and an older flat sheet
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterWavesEditors();         // a lake or a sea that goes up and down
     std::vector<std::unique_ptr<IComponentEditor>> MakeWaterRipplesEditors();       // rings on a body of water, and what makes more or less of them
+    std::vector<std::unique_ptr<IComponentEditor>> MakePathEditors();       // a path, the ground shaped and painted along it, what follows one
     std::unique_ptr<IComponentEditor> MakeCameraEditor();
     std::unique_ptr<IComponentEditor> MakeColliderEditor();
     std::unique_ptr<IComponentEditor> MakeRigidBodyEditor();

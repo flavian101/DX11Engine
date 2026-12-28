@@ -1,5 +1,7 @@
 #include "dxpch.h"
 #include "SceneEditing.h"
+#include "scene/terrain/GroundPainting.h"
+#include "scene/terrain/GroundShaping.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/water/TerrainWater.h"
 #include "assets/AssetNames.h"
@@ -28,6 +30,7 @@
 #include <filesystem>
 #include <optional>
 #include <algorithm>
+#include <cctype>
 #include <unordered_map>
 #include <unordered_set>
 #include <random>
@@ -48,11 +51,13 @@ namespace DXEngine
                 return true;
             }
 
-            // What the rivers of a subtree dug is put back before they go.
-            void HealRivers(Scene& scene, Entity e, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+            // What the rivers and paths of a subtree did to the ground is put back before they go.
+            void HealGround(Scene& scene, Entity e, const std::shared_ptr<RHI::IGraphicsDevice>& device)
             {
+                GroundPainting::Heal(scene, e, device);
+                GroundShaping::Heal(scene, e, device);
                 if (e.Has<RiverComponent>()) TerrainWater::Heal(scene, e, device);
-                for (Entity child : scene.GetChildren(e)) HealRivers(scene, child, device);
+                for (Entity child : scene.GetChildren(e)) HealGround(scene, child, device);
             }
 
             // Copies 'source' under 'parent' (invalid = a root) and recurses into its children. Every registered component is copied
@@ -160,7 +165,7 @@ namespace DXEngine
         size_t DestroyEntities(Scene& scene, const std::vector<Entity>& entities, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             const std::vector<Entity> roots = Roots(scene, entities);
-            for (Entity e : roots) HealRivers(scene, e, device);
+            for (Entity e : roots) HealGround(scene, e, device);
             std::vector<Entity> going = roots;
             for (size_t i = 0; i < going.size(); ++i)
                 for (Entity child : scene.GetChildren(going[i])) going.push_back(child);
@@ -579,6 +584,57 @@ namespace DXEngine
             s.AddItem(ScatterComponent::ItemOf("rock"));
             Entity e = CreateEmpty(scene, "Scatter", parent);
             e.Add<ScatterComponent>(std::move(s));
+            return e;
+        }
+
+        float PathPointHeight(Entity path, int point)
+        {
+            const std::vector<PathPoint>& points = path.Get<PathComponent>().points;
+            if (point < 0 || point >= static_cast<int>(points.size())) return 0.0f;
+            return DirectX::XMVectorGetY(DirectX::XMVector3TransformCoord(DirectX::XMLoadFloat3(&points[point].at), path.Get<TransformComponent>().World()));
+        }
+
+        void SetPathHeight(Entity path, int point, float height)
+        {
+            std::vector<PathPoint>& points = path.Get<PathComponent>().points;
+            if (point < 0 || point >= static_cast<int>(points.size()) || !std::isfinite(height)) return;
+            const DirectX::XMMATRIX world = path.Get<TransformComponent>().World();
+            DirectX::XMVECTOR determinant;
+            const DirectX::XMMATRIX inverse = DirectX::XMMatrixInverse(&determinant, world);
+            if (std::fabs(DirectX::XMVectorGetX(determinant)) < 1e-12f) return;
+            const DirectX::XMVECTOR at = DirectX::XMVectorSetY(DirectX::XMVector3TransformCoord(DirectX::XMLoadFloat3(&points[point].at), world), height);
+            DirectX::XMStoreFloat3(&points[point].at, DirectX::XMVector3TransformCoord(at, inverse));
+        }
+
+        int RoadLayer(Scene& scene)
+        {
+            static constexpr const char* kNames[] = { "road", "path", "gravel", "dirt", "mud", "soil", "earth", "sand", "stone" };
+            for (const char* wanted : kNames)
+                for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each())
+                    for (size_t i = 0; i < terrain.layers.size(); ++i)
+                    {
+                        std::string name = terrain.layers[i].name;
+                        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (name.find(wanted) != std::string::npos) return static_cast<int>(i);
+                    }
+            return 1;
+        }
+
+        Entity CreatePath(Scene& scene, PathKind kind, Entity parent)
+        {
+            Entity e = CreateEmpty(scene, kind == PathKind::Road ? "Road" : kind == PathKind::Terrace ? "Terrace" : "Path", parent);
+            PathComponent path;
+            path.closed = kind == PathKind::Terrace;
+            path.width = kind == PathKind::Road ? 5.0f : kind == PathKind::Terrace ? 0.0f : 2.0f;
+            e.Add<PathComponent>(std::move(path));
+            if (kind == PathKind::Line) return e;
+            GroundShapeComponent shape;
+            shape.area = kind == PathKind::Terrace;
+            e.Add<GroundShapeComponent>(std::move(shape));
+            if (kind != PathKind::Road) return e;
+            GroundPaintComponent paint;
+            paint.layer = RoadLayer(scene);
+            e.Add<GroundPaintComponent>(std::move(paint));
             return e;
         }
 

@@ -17,6 +17,7 @@ namespace DXEngine
             {
                 return e.Has<TerrainComponent>() || e.Has<WaterComponent>() || e.Has<RiverComponent>()
                     || e.Has<LakeComponent>() || e.Has<SeaComponent>() || e.Has<SkyboxComponent>()
+                    || e.Has<GroundShapeComponent>() || e.Has<GroundPaintComponent>()
                     || (e.Has<UnloadedComponent>() && e.Get<UnloadedComponent>().Find("terrain"));     // (a terrain whose ground is not there)
             }
 

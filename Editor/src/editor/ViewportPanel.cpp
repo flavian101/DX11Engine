@@ -15,6 +15,8 @@
 #include "ScenePlacement.h"
 #include "SelectionHighlights.h"
 #include "LightShapes.h"
+#include "editor/modes/PathMode.h"
+#include "scene/path/PathLine.h"
 #include "audio/SoundComponents.h"
 #include "ViewportIcons.h"
 #include "ViewAxisWidget.h"
@@ -601,6 +603,13 @@ namespace DXEngine
                 for (int side = 0; side < 4; ++side)
                     for (int i = 0; i < 24; ++i) line(at(side, i), at(side, i + 1), outline, 1.5f);
             }
+            // a path, and the one it follows
+            const auto path = [&](Entity which)
+            {
+                if (const std::shared_ptr<const PathLine> way = which.IsValid() ? Paths::LineOf(which) : nullptr) PathMode::Draw(ctx, *way, imageX, imageY, imageW, imageH, false);
+            };
+            if (ctx.Modes().Active() != EditorModeId::Path || !ctx.selection.IsPrimary(e)) path(e);
+            if (const PathFollowerComponent* follower = e.TryGet<PathFollowerComponent>(); follower && follower->path) path(ctx.scene->FindByUuid(follower->path));
             // how far it is heard: as loud as it gets within the inner circles, no longer beyond the outer ones
             const SoundComponent* sound = e.TryGet<SoundComponent>();
             if (sound && sound->inWorld)

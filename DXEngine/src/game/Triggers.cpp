@@ -159,6 +159,7 @@ namespace DXEngine
             };
             Entity one = copy;
             if (MoverComponent* m = one.TryGet<MoverComponent>()) follow(m->trigger);
+            if (PathFollowerComponent* f = one.TryGet<PathFollowerComponent>()) { follow(f->trigger); follow(f->path); }
             if (KeyframesComponent* k = one.TryGet<KeyframesComponent>()) follow(k->trigger);
             if (SceneDoorComponent* d = one.TryGet<SceneDoorComponent>()) follow(d->trigger);
             if (ParticleEmitterComponent* p = one.TryGet<ParticleEmitterComponent>()) follow(p->trigger);

@@ -61,6 +61,7 @@ namespace DXEngine
             if (key == "show_collision" && (v == 0.0f || v == 1.0f)) prefs.showCollision = v == 1.0f;
             if (key == "show_screen" && (v == 0.0f || v == 1.0f)) prefs.showScreen = v == 1.0f;
             if (key == "sound_icons" && (v == 0.0f || v == 1.0f)) prefs.soundIcons = v == 1.0f;
+            if (key == "path_icons" && (v == 0.0f || v == 1.0f)) prefs.pathIcons = v == 1.0f;
             if (key == "sound_muted" && (v == 0.0f || v == 1.0f)) prefs.soundMuted = v == 1.0f;
             if (key == "sound_volume" && v >= 0.0f && v <= 1.0f) prefs.soundVolume = v;
             if (key == "trigger_icons" && (v == 0.0f || v == 1.0f)) prefs.triggerIcons = v == 1.0f;
@@ -82,6 +83,7 @@ namespace DXEngine
         text += prefs.showCollision ? "show_collision=1\n" : "show_collision=0\n";
         text += prefs.showScreen ? "show_screen=1\n" : "show_screen=0\n";
         text += prefs.soundIcons ? "sound_icons=1\n" : "sound_icons=0\n";
+        text += prefs.pathIcons ? "path_icons=1\n" : "path_icons=0\n";
         text += prefs.soundMuted ? "sound_muted=1\n" : "sound_muted=0\n";
         snprintf(buffer, sizeof(buffer), "sound_volume=%.3f\n", prefs.soundVolume);
         text += buffer;

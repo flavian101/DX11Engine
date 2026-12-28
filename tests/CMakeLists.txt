@@ -106,6 +106,7 @@ dx_add_test(scene/scatter_tests)                 # things placed by rules on ter
 dx_add_test(scene/scatter_planted_tests)         # things planted in a Scatter: a terrain's older foliage becomes one, every plant where it was; editing, erasing, undo
 dx_add_test(scene/terrain_layer_arrays_tests)   # terrain layers packed into two texture arrays: the slices, the masks, the key, resizing
 dx_add_test(scene/terrain_rules_tests)          # layer rules from slope and height, applying them to the paint, saved with the scene
+dx_add_test(scene/path_tests)                   # paths: the line, the ground shaped and painted along it and put back, plants that keep off it, saved; --cost
 dx_add_test(scene/terrain_water_tests)          # seas and lakes cut to the ground, rivers carved and falling, saved with the scene
 dx_add_test(scene/view_volume_tests)            # what a perspective and an orthographic camera see, against the projection itself
 dx_add_test(scene/water_shapes_tests)          # rivers, falls and the pattern squares as numbers: water that parts round stones, falls that leave the rock; --cost
@@ -122,6 +123,7 @@ dx_add_test(scene/animation_events_tests)      # animation events and root motio
 dx_add_test(scene/keyframes_tests)             # keyframes: the curve, turning, what can be keyed, played in the game, saved, recorded, moved as a whole
 
 dx_add_test(game/game_systems_tests)            # scene cameras (primary, view, frustum), character controller on terrain, rotator, mover, input, game.json
+dx_add_test(game/path_following_tests)          # things that go along a path: any frame rate, there and back, round, on a Trigger, on the ground
 dx_add_test(game/camera_director_tests)         # which camera the game looks through (priority, blends), ortho lens, spring arms
 dx_add_test(game/sample_project_tests)          # samples/Forest: the project Game.exe plays when it is run from the build
 dx_add_test(game/game_build_tests)              # File > Build Game: runtime, shaders, the scene and every file it names copied, names rewritten, loaded from there
@@ -204,6 +206,7 @@ dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph windo
 dx_add_test(editor/content_browser_tests EDITOR) # the Content Browser: favourites, recent files, how it was left, several chosen with the mouse, moved, deleted, added; --look
 dx_add_test(editor/editor_ui_tests EDITOR)      # the editor panels through real ImGui frames (ImGui's assertions are the oracle);
                                                 # two renderer-side functions are stubbed in the test, so the renderer is never linked
+set_tests_properties(editor_ui_tests PROPERTIES TIMEOUT 240)      # the largest one: a minute in Debug by itself, two beside others
 
 # ---- need a real D3D11 device (run by hand after touching src/RHI, the profiler or the importer) ------------------------
 dx_add_test(rhi/d3d11_device_tests GPU)         # queries, fences, V-Sync, the GPU profiler end to end

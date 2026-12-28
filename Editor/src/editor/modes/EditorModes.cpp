@@ -2,6 +2,7 @@
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
 #include "editor/modes/WaterMode.h"
+#include "editor/modes/PathMode.h"
 #include "editor/modes/RockMode.h"
 #include "editor/modes/ScatterMode.h"
 #include "editor/EditorTheme.h"
@@ -29,10 +30,11 @@ namespace DXEngine
 
     void ViewportInput::Hint(ImDrawList* dl, const char* text) const
     {
-        const ImVec2 size = ImGui::CalcTextSize(text);
+        const float wrap = std::max(imageW - 26.0f, 80.0f);                    // (on more lines where the viewport is too narrow for it)
+        const ImVec2 size = ImGui::CalcTextSize(text, nullptr, false, wrap);
         const ImVec2 at(imageX + 10.0f, imageY + imageH - size.y - 12.0f);
         dl->AddRectFilled(ImVec2(at.x - 6, at.y - 4), ImVec2(at.x + size.x + 6, at.y + size.y + 4), IM_COL32(0, 0, 0, 170), 4.0f);
-        dl->AddText(at, IM_COL32(255, 255, 255, 235), text);
+        dl->AddText(nullptr, 0.0f, at, IM_COL32(255, 255, 255, 235), text, nullptr, wrap);
     }
 
     // ---------------------------------------------------------------- Select: what the viewport does by itself
@@ -48,7 +50,7 @@ namespace DXEngine
             {
                 PropertyGrid::Note("Click an entity in the viewport to select it; drag over empty space for a box. Ctrl / Shift add to the selection.");
                 PropertyGrid::Note("W E R move, rotate and scale it with the gizmo, Q hides the gizmo, F frames the selection.");
-                PropertyGrid::Note("Landscape shapes and paints a terrain, Scatter places rocks, plants and models by rules and by brush, Water makes rivers, lakes and seas, Rock makes and sculpts a rock.");
+                PropertyGrid::Note("Landscape shapes and paints a terrain, Scatter places rocks, plants and models by rules and by brush, Water makes rivers, lakes and seas, Rock makes and sculpts a rock, Path draws roads, terraces and the way something goes.");
                 return false;
             }
         };
@@ -58,7 +60,8 @@ namespace DXEngine
     EditorModes::EditorModes()
         : m_Select(std::make_unique<SelectMode>()), m_Landscape(std::make_unique<LandscapeMode>(m_Brush)),
           m_Water(std::make_unique<WaterMode>()),
-          m_Rock(std::make_unique<RockMode>()), m_Scatter(std::make_unique<ScatterMode>())
+          m_Rock(std::make_unique<RockMode>()), m_Scatter(std::make_unique<ScatterMode>()),
+          m_Path(std::make_unique<PathMode>())
     {
     }
 
@@ -72,6 +75,7 @@ namespace DXEngine
         case EditorModeId::Water:     return *m_Water;
         case EditorModeId::Rock:      return *m_Rock;
         case EditorModeId::Scatter:   return *m_Scatter;
+        case EditorModeId::Path:      return *m_Path;
         case EditorModeId::Select:    break;
         }
         return *m_Select;
@@ -82,6 +86,7 @@ namespace DXEngine
     WaterMode& EditorModes::Water() { return *m_Water; }
     RockMode& EditorModes::Rock() { return *m_Rock; }
     ScatterMode& EditorModes::Scatter() { return *m_Scatter; }
+    PathMode& EditorModes::Path() { return *m_Path; }
     bool EditorModes::ShapingGround() const { return Get(m_Active).ShapingGround(); }
 
     void EditorModes::Enter(EditorContext& ctx, EditorModeId id)
@@ -211,6 +216,7 @@ namespace DXEngine
             if (ImGui::IsKeyPressed(ImGuiKey_3, false)) Enter(ctx, EditorModeId::Scatter);
             if (ImGui::IsKeyPressed(ImGuiKey_4, false)) Enter(ctx, EditorModeId::Water);
             if (ImGui::IsKeyPressed(ImGuiKey_5, false)) Enter(ctx, EditorModeId::Rock);
+            if (ImGui::IsKeyPressed(ImGuiKey_6, false)) Enter(ctx, EditorModeId::Path);
         }
         if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false))
         {

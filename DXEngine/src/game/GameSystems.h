@@ -19,6 +19,7 @@ namespace DXEngine
     //
     //   Mover                 MoverComponent: there and back between where it stood and 'offset' further on, always or for who is in a Trigger
     //   Rotator               RotatorComponent: turns at a constant rate
+    //   Paths                 PathFollowerComponent: goes along a path (PathsSystem.h)
     //   Keyframes             KeyframesComponent: its entity's values as somebody laid them down over time (scene/keyframes/Keyframes.h)
     //   Animation events      AnimationEventsComponent: what a moment of an animation does: particles, a signal, keyframes (scene/animation/AnimationEvents.h)
     //   Root motion           RootMotionComponent: an animation that goes somewhere takes its entity or character along (scene/animation/RootMotion.h)

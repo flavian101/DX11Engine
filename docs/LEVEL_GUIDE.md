@@ -119,6 +119,15 @@ Then in the tab *Sculpt*, from large to small:
 4. **Roughen** and **Erode** the slopes. Never the places people walk on.
 5. **Smooth** where a path meets a terrace.
 
+**Terraces and roads are better drawn than brushed.** *Create > Terrace* and *Create > Road* (or Path mode, Shift+6): click one point after the other on the ground, Enter
+when done. A terrace is a ring, and the ground inside it goes to its height. A road is made even and painted. Drag a point and the ground follows; what the road
+has left is as it was before. So you can change your mind at any time, which a brush does not allow.
+
+* **Ctrl + drag** a point moves it up and down. In the Tools window, under *Point*, is its exact height: type the numbers of your plan there. *All points at this height* makes a
+  terrace flat.
+* The *Inspector* has the rest under *Ground shape*: how wide the sides are, and whether they are soft, a straight slope or a cliff with ledges.
+* Keep a road below 20 degrees where people should walk: 5 m up needs 14 m of road.
+
 The ground is one height for every spot. So it can make a very steep cliff, but **never an overhang, a cave or an arch**. Those are models in front of it: this scene
 has hundreds of rock faces leant against its cliffs, and that is how most games do it.
 
@@ -141,7 +150,7 @@ origin in the same place.
 ### 7. Water, plants, rocks
 
 Water first (a river digs its bed and changes the ground), then trees, then grass. A **Scatter** places them by rules: not on steep ground, not in water,
-not within 4 m of the path. Rules beat placing by hand, because you will change the ground again.
+not within 4 m of the path (the rule *Distance to objects*, with your roads and terraces as its objects). Rules beat placing by hand, because you will change the ground again.
 
 ### 8. Light and mood
 
@@ -193,5 +202,5 @@ Measured on this laptop (Quadro P520) in Release at 1920 x 1080, in six places: 
 | Rock faces | Models leant against the ground, for what the ground cannot do |
 | The high monastery | Towers one can only see |
 | Woods and cliffs | The Scatter: trees, grass, ferns, stones |
-| Kept clear | Invisible markers that keep the Scatter off paths and floors |
+| Kept clear | Invisible markers that keep the Scatter off paths and floors. A path does this now without any |
 | Plan (fights and finds) | Empty markers: which fight or find belongs where |

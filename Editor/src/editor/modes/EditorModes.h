@@ -8,13 +8,14 @@ namespace DXEngine
     class LandscapeMode;
     class WaterMode;
     class RockMode;
+    class PathMode;
     class ScatterMode;
 
     // ==================================================================
     // The editor's modes and which one is active (EditorContext::Modes()). Switching ends what the old mode had under way.
     //
     //   mode bar        over the top right of the viewport, one button a mode
-    //   Shift+1 .. 5    Select, Landscape, Scatter, Water, Rock
+    //   Shift+1 .. 6    Select, Landscape, Scatter, Water, Rock, Path
     //   T               Landscape on / off (a terrain is selected)
     //   the brush       one size, strength and falloff for Landscape mode (Brush(); the editor keeps it between runs)
     //   Esc, Q W E R    back to Select (Q W E R also pick the gizmo tool)
@@ -36,6 +37,7 @@ namespace DXEngine
         WaterMode& Water();
         RockMode& Rock();
         ScatterMode& Scatter();
+        PathMode& Path();
 
         // The "Tools" window: the mode buttons, then the active mode's tools. True when it changed the scene.
         bool DrawWindow(EditorContext& ctx, bool* open);
@@ -49,8 +51,8 @@ namespace DXEngine
         bool ShapingGround() const;
 
         TerrainBrush& Brush() { return m_Brush; }
-        // The modes in the order of the mode bar (and of Shift+1 .. 5).
-        static constexpr EditorModeId kAll[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Scatter, EditorModeId::Water, EditorModeId::Rock };
+        // The modes in the order of the mode bar (and of Shift+1 .. 6).
+        static constexpr EditorModeId kAll[] = { EditorModeId::Select, EditorModeId::Landscape, EditorModeId::Scatter, EditorModeId::Water, EditorModeId::Rock, EditorModeId::Path };
 
     private:
         IEditorMode& Get(EditorModeId id);
@@ -64,6 +66,7 @@ namespace DXEngine
         std::unique_ptr<WaterMode> m_Water;
         std::unique_ptr<RockMode> m_Rock;
         std::unique_ptr<ScatterMode> m_Scatter;
+        std::unique_ptr<PathMode> m_Path;
         EditorModeId m_Active = EditorModeId::Select;
         bool m_ShowPanel = false;           // a mode was chosen: the Tools window opens and its tab comes to the front
     };

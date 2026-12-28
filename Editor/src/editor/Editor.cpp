@@ -71,6 +71,7 @@ namespace DXEngine
         m_Ctx.cameraPreview = m_Prefs.cameraPreview;
         m_Ctx.screenRects.visible = m_Prefs.showScreen;
         m_Ctx.icons.sounds = m_Prefs.soundIcons;
+        m_Ctx.icons.paths = m_Prefs.pathIcons;
         m_Ctx.soundMuted = m_Prefs.soundMuted;
         m_Ctx.soundVolume = m_Prefs.soundVolume;
         // imports read the file with the engine's loader, on the device the editor holds when the first one runs
@@ -1114,13 +1115,14 @@ namespace DXEngine
         if ((m_Ctx.showBounds != m_Prefs.showBounds || m_Ctx.outline.width != m_Prefs.outlineWidth || icons != m_Prefs.showIcons
              || m_Ctx.showCollision != m_Prefs.showCollision || m_Ctx.solidWhenPlaced != m_Prefs.solidWhenPlaced
              || m_Ctx.icons.triggers != m_Prefs.triggerIcons || m_Ctx.cameraPreview != m_Prefs.cameraPreview || m_Ctx.screenRects.visible != m_Prefs.showScreen
-             || m_Ctx.icons.sounds != m_Prefs.soundIcons || m_Ctx.soundMuted != m_Prefs.soundMuted || m_Ctx.soundVolume != m_Prefs.soundVolume) && !ImGui::IsAnyItemActive())
+             || m_Ctx.icons.sounds != m_Prefs.soundIcons || m_Ctx.icons.paths != m_Prefs.pathIcons || m_Ctx.soundMuted != m_Prefs.soundMuted || m_Ctx.soundVolume != m_Prefs.soundVolume) && !ImGui::IsAnyItemActive())
         {
             m_Prefs.showIcons = icons;
             m_Prefs.triggerIcons = m_Ctx.icons.triggers;
             m_Prefs.cameraPreview = m_Ctx.cameraPreview;
             m_Prefs.showScreen = m_Ctx.screenRects.visible;
             m_Prefs.soundIcons = m_Ctx.icons.sounds;
+            m_Prefs.pathIcons = m_Ctx.icons.paths;
             m_Prefs.soundMuted = m_Ctx.soundMuted;
             m_Prefs.soundVolume = m_Ctx.soundVolume;
             m_Prefs.showCollision = m_Ctx.showCollision;
@@ -1444,12 +1446,13 @@ namespace DXEngine
                 { "Left drag (viewport)", "Select everything inside the box" },
                 { "Ctrl + A", "Select all (Content Browser: every tile shown; there too: Ctrl or Shift + click, or draw a box)" },
                 { "Q  W  E  R", "Select / move / rotate / scale tool (and back to Select mode)" },
-                { "Shift + 1  2  3  4  5", "Select / Landscape / Scatter / Water / Rock mode (or the mode bar over the viewport)" },
+                { "Shift + 1  2  3  4  5  6", "Select / Landscape / Scatter / Water / Rock / Path mode (or the mode bar over the viewport)" },
                 { "T", "Landscape mode on / off (a terrain is selected)" },
                 { "1 .. 7  (Landscape, Sculpt)", "Raise, Lower, Smooth, Flatten, Roughen, Erode, Hole;  Shift: the other way" },
                 { "1 .. 8  (Landscape, Paint)", "The texture layer the brush paints" },
                 { "1 .. 7  (Scatter)", "Paint, Erase, Reset, Place one, Select, Reapply, Replace;  Shift: the other way;  Ctrl + click: cover that object too" },
-                { "[ ]  or  Ctrl + wheel", "Brush smaller / bigger;  in Water mode: lake depth, river width" },
+                { "[ ]  or  Ctrl + wheel", "Brush smaller / bigger;  in Water mode: lake depth, river width;  in Path mode: width" },
+                { "Drag a point  (Path)", "Moves it along the ground;  Ctrl: up and down;  Shift: level;  C: a corner;  O: a ring;  Del: removes it;  Enter: done" },
                 { "Enter  (Water)", "Done with a river's course;  Del removes its chosen point" },
                 { "F", "Frame the selection" },
                 { "F2", "Rename (Hierarchy; Content Browser: the file or folder)" },

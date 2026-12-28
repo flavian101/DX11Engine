@@ -19,16 +19,19 @@
 
 namespace DXEngine
 {
+    class PathLine;
     class ScatterPoints;
     class Splatmap;
     class WaterSheets;
 
-    // An object a rule measures from: the box round a mesh, turned with it.
+    // An object a rule measures from: the box round a mesh, turned with it, or a path.
     struct ScatterBox
     {
         DirectX::XMFLOAT4X4 toBox{};                     // world -> the box's space (distances stay as they are)
         DirectX::XMFLOAT3 centre{}, extents{};
-        float Distance(const DirectX::XMFLOAT3& world) const;      // 0 inside it
+        const PathLine* line = nullptr;                  // measured from its edge, seen from above (ScatterInputs::Object holds it)
+        // 0 inside it. 'area': so is what a closed path goes round. No further than 'most' is looked.
+        float Distance(const DirectX::XMFLOAT3& world, bool area = false, float most = 1.0e9f) const;
     };
 
     // A place something may stand, as the rules see it.

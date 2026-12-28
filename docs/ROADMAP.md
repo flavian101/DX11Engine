@@ -725,7 +725,8 @@ needs the one before it):
     the density and the rules are asked afterwards. An item with density 0 stands only where it is painted. Samples are 1 m apart on a terrain
     (more on one over 4 km), on a model a 64th of its longest side but no finer than 10 cm unless it is small. Only the tiles of places a stroke
     reached are made again. The mask is saved in the scene, packed (about a byte a sample where it is smooth).
-  * *Patches* is noise that covers the share it says; *Distance to objects* measures to the boxes of the meshes of the chosen objects and follows them.
+  * *Patches* is noise that covers the share it says; *Distance to objects* measures to the boxes of the meshes of the chosen objects, or to the edge of a
+    path (inside a ring counts as on it), and follows them.
   * *Measured* (the same scene): a dab of a 10 m brush 3.3 ms at worst with all 3 items, the widest brush (200 m) held over everything 87 ms a
     dab; with all of it painted an undo loads in 275 ms.
   * *Edits* (`ScatterEdit`, `ScatterEditing.h`) are saved with the Scatter and undone like anything else. What was moved, turned, resized, given
@@ -777,10 +778,10 @@ needs the one before it):
   * Tests: `scatter_tests`, `scatter_model_tests`, `scatter_planted_tests`, `scatter_selection_tests`, `scatter_surfaces_tests`, `older_foliage_tests`,
     `editor_ui_tests` (its section, one thing in the viewport and in the Inspector, the brush, many at once, items from files),
     `selection_outline_tests` and `terrain_paint_render_tests` (GPU).
-* Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Scatter, Water and Rock are `IEditorMode`s held by `EditorModes`
+* Editor modes (`Editor/src/editor/modes/`): Select, Landscape, Scatter, Water, Rock and Path are `IEditorMode`s held by `EditorModes`
   (`EditorContext::Modes()`). The active mode takes the viewport's left button and keys first (`OnViewport`, `HandleKeys`), says whether the
   gizmo shows, and draws its tools in the **Tools** window (which replaces the Terrain window). A mode bar sits in the top right of the
-  picture; Shift+1 .. 5, T and Esc switch, and Q W E R go back to Select. Landscape mode holds the brush, the stroke and what the old
+  picture; Shift+1 .. 6, T and Esc switch, and Q W E R go back to Select. Landscape mode holds the brush, the stroke and what the old
   Terrain window kept in globals; Water mode holds the river-course and lake tools (once `WaterViewportTool`). A brush stroke reshaping the
   ground is reported to `WorldSystems` through the modes. Test: `editor_ui_tests` (modes: switching, and a stroke in Landscape).
 * Mode tools (Phase 5). One brush part, `modes/TerrainBrushTool` (the ray onto the ground, the ring, the stroke, Ctrl + wheel for the
@@ -1016,6 +1017,29 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
     on the material is box mapped (a seam where the side it is laid from changes). In a Debug build a rock of detail 5 takes about 0.3 s to
     build, so dragging a Shape slider stutters there (about 15 ms in Release), and a linked rock that is scattered is built again at the
     end of each edit.
+
+### Paths
+
+A path is only a line through the world (`PathComponent`, `scene/path/`): points in the entity's own space, each with a width and whether it is a corner, open or a ring. By itself it does
+nothing. Other components, each of its own, use one. Rows of pieces along a path are meant to be the next.
+
+* **The line** (`PathLine`): a curve through the points as seen from above (centripetal Catmull-Rom, as a river's), its height never above or below the two points it runs between. Asked by
+  distance along it, or for what is nearest to a spot. It is made when it is first asked for, and again when the path or its place has changed.
+* **Ground shape** (`GroundShapeComponent`, on the path's entity): brings the terrain to the path's height, over its width, or everywhere inside a ring; only up, only down, or both; with soft
+  sides, a straight slope or ledges, even or uneven. What it changed is kept with it, sample by sample, as a river keeps its bed (`GroundLand`, now shared by both). So it goes again without a
+  trace, also after sculpting on it. Shapes over each other are laid in the order of the Hierarchy, whichever was moved last. Rivers through one dig again.
+* **Ground paint** (`GroundPaintComponent`): one texture layer along the path or inside the ring. Where the rules paint the terrain it lies over what they give, every time they do. On paint made
+  by hand it keeps what was under it, and leaves alone what was painted over it since.
+* **Follow path** (`PathFollowerComponent`, `game/PathsSystem`): goes along a path in the running game; speed, start, what it does at the end, easing, beside and above the line, on the ground, turning
+  with it (level or not), on a Trigger. Where it is depends on the time, not on the frame rate.
+* **Scatter**: the rule *Distance to objects* takes paths.
+* **When:** the ground follows when a gesture ends (`WorldSystems::Settle`, before the undo step), so moving a point and what it does to the ground are one step. A copy, also one of a prefab, has
+  changed nothing yet and does so where it is put.
+* **Editor:** *Path mode* (Shift+6, `modes/PathMode.h`), *Create > Path / Road / Terrace*, a section for each component in the Inspector.
+* *Measured* (Release, a terrain of 1025 x 1025 samples): a road of 1.8 km laid down in about 65 ms, and as long again whenever one of its points moves; painted in about 90 ms; a plateau 300 m wide over it 115 ms.
+* *Limits.* One height for each spot: no tunnel, no bridge. A terrain that is turned or scaled is left alone. A path has at most 1000 points. A Character controller does not follow a path. A path that shapes or
+  paints the ground cannot be a linked copy.
+* Tests: `path_tests` (`--cost`), `path_following_tests`, `editor_ui_tests` (a path with the mouse and its keys, its sections).
 
 ### Models, loading, cameras and the game runtime (its own series, phases A to E)
 

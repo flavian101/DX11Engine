@@ -2,6 +2,7 @@
 #include "ScatterSystem.h"
 #include "ScatterGenerator.h"
 #include "ScatterObjectModel.h"
+#include "scene/path/PathLine.h"
 #include "core/BusyWork.h"
 #include "core/JobSystem.h"
 #include "resources/material/Material.h"
@@ -260,9 +261,21 @@ namespace DXEngine
         }
 
         // What a rule measures from when an object is chosen: a box round each mesh at and below it. One without any is a point (an empty
-        // object as a marker).
-        void Boxes(Scene& scene, Entity e, std::vector<ScatterBox>& out)
+        // object as a marker). A path is measured from its line.
+        void Boxes(Scene& scene, Entity e, const ScatterInputs* last, ScatterInputs::Object& object)
         {
+            std::vector<ScatterBox>& out = object.boxes;
+            if (std::shared_ptr<const PathLine> line = Paths::LineOf(e); line && !line->Empty())
+            {
+                // (read again after an undo it is another line that says the same: the one it was made with stays)
+                if (last)
+                    for (const ScatterInputs::Object& o : last->objects)
+                        for (const auto& l : o.lines) if (l->Hash() == line->Hash()) line = l;
+                ScatterBox b;
+                b.line = line.get();
+                out.push_back(b);
+                object.lines.push_back(std::move(line));
+            }
             if (const MeshRendererComponent* r = e.TryGet<MeshRendererComponent>(); r && r->mesh && !e.Has<SkyboxComponent>() && !e.Has<TerrainComponent>())
             {
                 XMFLOAT4X4 rigid;
@@ -278,10 +291,10 @@ namespace DXEngine
                 b.extents = box.Extents;
                 out.push_back(b);
             }
-            for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) Boxes(scene, c, out);
+            for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) Boxes(scene, c, last, object);
         }
 
-        void GatherObjects(Scene& scene, ScatterInputs& in)
+        void GatherObjects(Scene& scene, const ScatterInputs* last, ScatterInputs& in)
         {
             for (const ScatterItem& item : in.items)
                 for (const ScatterRule& rule : item.rules)
@@ -292,9 +305,9 @@ namespace DXEngine
                         if (std::any_of(in.objects.begin(), in.objects.end(), [&](const ScatterInputs::Object& o) { return o.entity == id; })) continue;
                         Entity e = scene.FindByUuid(id);
                         if (!e) continue;                    // (gone: it does not count, until an undo brings it back)
-                        ScatterInputs::Object object{ id, {} };
-                        Boxes(scene, e, object.boxes);
-                        if (object.boxes.empty() && !e.Has<TerrainComponent>())
+                        ScatterInputs::Object object{ id, {}, {} };
+                        Boxes(scene, e, last, object);
+                        if (object.boxes.empty() && !e.Has<TerrainComponent>() && !e.Has<PathComponent>())
                         {
                             ScatterBox point;
                             XMStoreFloat4x4(&point.toBox, XMMatrixIdentity());
@@ -360,7 +373,7 @@ namespace DXEngine
                 if (!s.planted.empty()) in.planted = std::make_shared<const std::vector<ScatterPlanted>>(s.planted);       // (shares its tiles)
                 changed = true;
             }
-            GatherObjects(scene, in);
+            GatherObjects(scene, last, in);
             changed |= !last || !SameObjects(*last, in);
 
             const bool paint = in.Asks(&ScatterRuleType::readsPaint);

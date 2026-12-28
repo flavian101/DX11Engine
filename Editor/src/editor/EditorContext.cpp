@@ -2,6 +2,7 @@
 #include "editor/ColliderTools.h"
 #include "EditorContext.h"
 #include "modes/EditorModes.h"
+#include "modes/PathMode.h"
 #include "modes/WaterMode.h"
 #include "modes/RockMode.h"
 #include "camera/Camera.h"
@@ -68,6 +69,19 @@ namespace DXEngine
         if (IconItem(Icon::Mesh, pal.kindMesh, "Rock")) ctx.Modes().Rock().CreateRock(ctx, "Boulder");      // on the ground, in Rock mode
         ImGui::EndDisabled();
         if (IconItem(Icon::Grid, pal.kindTexture, "Scatter")) place(SceneEditing::CreateScatter(scene, ctx.selection.All(), parent));   // over what is selected
+
+        ImGui::SeparatorText("Path");
+        const auto path = [&](const char* label, SceneEditing::PathKind kind)
+        {
+            if (!IconItem(Icon::Path, pal.kindPath, label)) return;
+            ctx.selection.Set(SceneEditing::CreatePath(scene, kind, parent));       // not place(): it is where its first point is clicked
+            ctx.revealSelection = true;
+            ctx.MarkEdited();
+            ctx.Modes().Path().Edit(ctx);
+        };
+        path("Path (something can follow it)", SceneEditing::PathKind::Line);
+        path("Road (shapes and paints the ground)", SceneEditing::PathKind::Road);
+        path("Terrace (brings the ground to a height)", SceneEditing::PathKind::Terrace);
 
         // water: each kind is its own entity, built from the ground (rivers and lakes are shaped in the viewport)
         ImGui::SeparatorText("Water");

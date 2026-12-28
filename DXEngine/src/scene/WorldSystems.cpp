@@ -5,6 +5,8 @@
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/terrain/GroundPainting.h"
+#include "scene/terrain/GroundShaping.h"
 #include "scene/scatter/ScatterSystem.h"
 
 namespace DXEngine
@@ -30,6 +32,9 @@ namespace DXEngine
 
     bool WorldSystems::Settle(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool opened)
     {
-        return TerrainWater::DigChanged(scene, device, opened);
+        bool changed = GroundShaping::Settle(scene, device, opened);
+        changed |= TerrainWater::DigChanged(scene, device, opened);
+        if (!opened) changed |= GroundPainting::Settle(scene, device);
+        return changed;
     }
 }

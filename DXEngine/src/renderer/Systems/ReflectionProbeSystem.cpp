@@ -114,6 +114,7 @@ namespace DXEngine
         for (const auto [id, animator] : registry.view<AnimatorComponent>().each()) if (animator.playing) add(add, scene.Wrap(id));
         // (a Mover that waits for a Trigger is a door: most of the time it is shut, and belongs in the picture)
         for (const auto [id, mover] : registry.view<MoverComponent>().each()) if (!mover.trigger) add(add, scene.Wrap(id));
+        for (const auto [id, follower] : registry.view<PathFollowerComponent>().each()) if (!follower.trigger && follower.path) add(add, scene.Wrap(id));
         return moving;
     }
 

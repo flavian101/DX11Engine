@@ -42,6 +42,7 @@ namespace DXEngine
         for (auto& water : MakeWaterEditors()) editors.Add(std::move(water));
         for (auto& waves : MakeWaterWavesEditors()) editors.Add(std::move(waves));
         for (auto& ripples : MakeWaterRipplesEditors()) editors.Add(std::move(ripples));
+        for (auto& path : MakePathEditors()) editors.Add(std::move(path));
         editors.Add(MakeRockEditor());
         editors.Add(MakeScatterEditor());
         editors.Add(MakeCameraEditor());

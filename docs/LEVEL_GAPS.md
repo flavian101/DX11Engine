@@ -14,8 +14,8 @@ large = more (estimates). "How it was done" is the way round it in the scene. **
 | **Building** | | |
 | Simple building shapes: boxes, ramps, stairs and walls with a size in metres (blockout) | 5 | medium |
 | Pieces laid in a row, along a line or over an area | 5 | medium |
-| Terraces, ramps and roads on the terrain by exact numbers | 5 | medium |
-| A path (spline) that shapes the ground and sets walls beside it | 4 | medium |
+| Terraces, ramps and roads on the terrain by exact numbers | *done* | |
+| A path that sets walls beside it (it shapes and paints the ground now) | 4 | with the rows |
 | A plan picture shown on the ground to build after | 3 | small |
 | **Rock and ground** | | |
 | Cliff pieces placed against steep ground, leaning with it | 4 | medium |
@@ -24,7 +24,7 @@ large = more (estimates). "How it was done" is the way round it in the scene. **
 | Decals: moss, cracks, ivy, wet streaks | 3 | medium |
 | Distant land as a thing of its own | 2 | medium |
 | **Plants** | | |
-| Keep-out areas and paths for a Scatter | 4 | small |
+| Keep-out areas and paths for a Scatter | *done, but for roofs and floors* | small |
 | Climbing plants, and things that hang | 2 | medium |
 | Wind | 3 | small |
 | **Playing it** | | |
@@ -57,20 +57,20 @@ large = more (estimates). "How it was done" is the way round it in the scene. **
 - **Proposal:** `RowComponent` {pieces with weights, width of one piece, ends, corners, a seed}: drag from one point to another, and the row fills itself. The same for an area of
   floor. Children are ordinary linked copies, so a single one can still be changed.
 
-### Terraces, ramps and roads by exact numbers (importance 5, medium)
+### Terraces, ramps and roads by exact numbers (done)
 
-- **What is there:** Flatten works towards the height under the start of the stroke, with a round brush. A river digs its own bed (`TerrainWater::Dig`). Heightmaps come in
-  as 16-bit pictures.
-- **How it was done:** Written as numbers: outlines with heights, ways with heights at each point, and stairs. `land.py` made the ground from them. When the
-  whole level was made much higher, only those numbers changed. By hand it would have meant starting again.
-- **Proposal:** `TerrainShapeComponent`: an outline or a line with a height, a width, and how it falls off (soft, steep, cliff with ledges). It shapes the ground below it as the river
-  does, puts it back when it is moved, and so can be changed at any time. This is what Unreal calls landscape splines and edit layers (general knowledge).
+- **What was missing:** Flatten works towards the height under the start of the stroke, with a round brush. The ground of the monastery was made by a script from outlines with
+  heights and ways with heights at each point. When the level was made much higher, only those numbers changed; by hand it would have meant starting again.
+- **What is there now:** A *Path* (Create > Path, Road or Terrace) with a *Ground shape* and a *Ground paint* on it. Each point has a height and a width in numbers. The ground follows when a point
+  is moved, and is as it was where the path has left. A ring brings everything inside it to its height, with soft sides, a straight slope or ledges. How it works: [ROADMAP.md](ROADMAP.md), "Paths".
+- **Still missing:** Stairs in the ground (a ramp is all it can do, and models are laid on it), a tunnel or a bridge (a terrain has one height for each spot), and one path that belongs to two shapes
+  (each has its own).
 
-### A path that shapes the ground and sets walls (importance 4, medium)
+### A path that sets walls beside it (importance 4, with the rows of pieces)
 
-- **What is there:** Only a river has a course of points. See "Following a path" in ENGINE_GAPS.md.
+- **What is there:** The path shapes the ground, paints it, keeps plants off, and leads whatever follows it. Nothing sets pieces along it yet.
 - **How it was done:** `beside(way, distance, pieces)` in the script.
-- **Proposal:** One `PathComponent`, used by many: the ground (above), rows of pieces, keep-out for a Scatter, animals that follow it, a camera on rails.
+- **Proposal:** The row of pieces (above) takes a path as its line.
 
 ### A plan picture on the ground (importance 3, small)
 
@@ -109,11 +109,11 @@ See ENGINE_GAPS.md. This level wants them for moss on walls, streaks under windo
 
 ## Plants
 
-### Keep-out areas for a Scatter (importance 4, small)
+### Keep-out areas for a Scatter (done, but for roofs and floors)
 
-- **What is there:** A rule "distance to these objects", from their centres. Painting by hand where nothing should grow.
-- **How it was done:** Hundreds of invisible empty entities laid along the paths and across the floors ("Kept clear" in the Hierarchy).
-- **Proposal:** The rule takes boxes (as a Trigger has) and paths, and a switch "not where a roof or a floor is".
+- **What was missing:** The rule *Distance to objects* measured only to the boxes of meshes, so paths and floors were kept free with hundreds of invisible empty entities ("Kept clear" in the Hierarchy).
+- **What is there now:** The rule takes paths too. It measures to the edge of a road, and the inside of a ring counts as the path: keep away from it, or grow only there.
+- **Still missing:** A switch "not where a roof or a floor is".
 
 ### Climbing plants and wind
 
@@ -179,7 +179,7 @@ What every game can use comes first; what belongs to this kind of game comes aft
 **The engine**
 
 1. **Simple building shapes.** Then you can make levels yourself, without a script and without a kit.
-2. **The path, and ground shaped by it.** Terraces, roads and keep-out areas for plants come from the same piece of work.
+2. *Done:* **the path, and ground shaped by it**: terraces, roads, keep-out areas for plants, and things that follow it.
 3. **Rows of pieces**, along a line or a path.
 4. **Cliff pieces that lie against the slope**, and models that run into the ground without an edge.
 5. **Decals, wind, light shafts.**

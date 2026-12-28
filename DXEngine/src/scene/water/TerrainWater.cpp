@@ -3,6 +3,7 @@
 #include "scene/water/WaterBed.h"
 #include "scene/water/FallSheets.h"
 #include "scene/water/RiverSurface.h"
+#include "scene/terrain/GroundLand.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
@@ -24,86 +25,17 @@ namespace DXEngine
 
     namespace
     {
-        constexpr float kNone = std::numeric_limits<float>::infinity();       // no ground here
-
-        // A terrain that water can lie on: moved, but not turned or scaled.
-        struct Land
-        {
-            Entity entity;
-            const Heightfield* ground = nullptr;
-            float x = 0.0f, y = 0.0f, z = 0.0f;       // world position of its middle
-            uint64_t id = 0;                          // its data id
-            std::unordered_map<uint32_t, float> dug;  // what one river changed, to see the land without it
-
-            float Left() const { return x - ground->Width() * 0.5f; }
-            float Front() const { return z - ground->Depth() * 0.5f; }
-            bool Holds(float wx, float wz) const
-            {
-                return std::fabs(wx - x) <= ground->Width() * 0.5f + 1e-3f && std::fabs(wz - z) <= ground->Depth() * 0.5f + 1e-3f;
-            }
-            bool Hole(float wx, float wz) const { return ground->HoleAt(wx - x, wz - z); }
-            // the height of a sample as it was before the river dug
-            float Sample(uint32_t c, uint32_t r) const
-            {
-                float h = ground->At(c, r);
-                if (!dug.empty())
-                    if (const auto it = dug.find(r * ground->Columns() + c); it != dug.end()) h -= it->second;
-                return h;
-            }
-            float Height(float wx, float wz) const
-            {
-                if (dug.empty()) return y + ground->HeightAt(wx - x, wz - z);
-                const float fx = std::clamp((wx - Left()) / ground->Spacing(), 0.0f, static_cast<float>(ground->Columns() - 1));
-                const float fz = std::clamp((wz - Front()) / ground->Spacing(), 0.0f, static_cast<float>(ground->Rows() - 1));
-                const uint32_t c = std::min(static_cast<uint32_t>(fx), ground->Columns() - 2), r = std::min(static_cast<uint32_t>(fz), ground->Rows() - 2);
-                const float tx = fx - static_cast<float>(c), tz = fz - static_cast<float>(r);
-                const float front = Sample(c, r) + (Sample(c + 1, r) - Sample(c, r)) * tx;
-                const float back = Sample(c, r + 1) + (Sample(c + 1, r + 1) - Sample(c, r + 1)) * tx;
-                return y + front + (back - front) * tz;
-            }
-        };
+        using namespace GroundLand;
 
         // Every terrain water can lie on; with 'without', as it is without what that river dug.
         std::vector<Land> AllLand(Scene& scene, const RiverBed* without = nullptr)
         {
-            std::vector<Land> land;
-            for (auto [id, terrain, transform] : scene.Registry().view<TerrainComponent, TransformComponent>().each())
-            {
-                if (!terrain.heightfield) continue;
-                const XMFLOAT4X4& w = transform.world;
-                const float unit[9] = { w._11 - 1, w._12, w._13, w._21, w._22 - 1, w._23, w._31, w._32, w._33 - 1 };
-                if (std::any_of(std::begin(unit), std::end(unit), [](float off) { return std::fabs(off) > 1e-4f; })) continue;
-                Land l;
-                l.entity = scene.Wrap(id);
-                l.ground = terrain.heightfield.get();
-                l.x = w._41; l.y = w._42; l.z = w._43;
-                l.id = terrain.settings.source == TerrainSettings::Source::Data ? terrain.settings.dataId : 0;
-                if (without && l.id != 0)
-                    for (const RiverBed::Dug& d : without->terrains)
-                        if (d.terrain == l.id)
-                            for (size_t i = 0; i < d.samples.size() && i < d.change.size(); ++i) l.dug[d.samples[i]] = d.change[i];
-                land.push_back(std::move(l));
-            }
+            std::vector<Land> land = GroundLand::All(scene);
+            if (without) for (Land& l : land) l.Without(*without);
             return land;
         }
 
-        // Where terrains lie over each other the ground is what one sees from above (as TerrainQuery::HeightAt): the highest that is not cut
-        // away there. 'top' starts as kNone, 'topIsHole' as true.
-        void OnTop(float& top, bool& topIsHole, float height, bool hole)
-        {
-            if (top != kNone && (hole != topIsHole ? hole : height <= top)) return;
-            top = height;
-            topIsHole = hole;
-        }
-
-        float HeightOfLand(const std::vector<Land>& land, float x, float z)
-        {
-            float top = kNone;
-            bool topIsHole = true;
-            for (const Land& l : land)
-                if (l.Holds(x, z)) OnTop(top, topIsHole, l.Height(x, z), l.Hole(x, z));
-            return top;
-        }
+        float HeightOfLand(const std::vector<Land>& land, float x, float z) { return GroundLand::HeightOf(land, x, z); }
 
         GroundFunction GroundOf(const std::vector<Land>& land)
         {
@@ -620,46 +552,6 @@ namespace DXEngine
             return out;
         }
 
-        // The terrains that could not be loaded and have the ground with this id (a deleted one's is nobody's; a duplicate has the same).
-        std::vector<Entity> WaitingFor(Scene& scene, uint64_t ground)
-        {
-            char name[48];
-            std::snprintf(name, sizeof name, "terrains/%016llx.terrain", static_cast<unsigned long long>(ground));
-            std::vector<Entity> found;
-            for (auto [id, unloaded] : scene.Registry().view<UnloadedComponent>().each())
-                if (const UnloadedComponent::Part* part = unloaded.Find("terrain"))
-                    if (std::find(part->files.begin(), part->files.end(), name) != part->files.end()) found.push_back(scene.Wrap(id));
-            return found;
-        }
-
-        // What rivers dug that went while this terrain's ground was away, put back into it.
-        bool FillIn(Scene& scene, Entity owner, const std::shared_ptr<RHI::IGraphicsDevice>& device)
-        {
-            UnloadedComponent& unloaded = owner.Get<UnloadedComponent>();
-            const Json::Value beds = Json::Parse(unloaded.Find("riverBeds")->text).value;
-            std::erase_if(unloaded.parts, [](const UnloadedComponent::Part& p) { return p.key == "riverBeds"; });
-            if (unloaded.parts.empty()) owner.Remove<UnloadedComponent>();
-            SampleRect rect;
-            const TerrainSettings settings = owner.Get<TerrainComponent>().settings;      // (it gets a ground of its own when it shares this one)
-            for (size_t i = 0; i < beds.Size(); ++i)
-            {
-                RiverBed::Dug dug;
-                if (!SceneJson::DugFromJson(beds.At(i), dug) || settings.source != TerrainSettings::Source::Data || settings.dataId != dug.terrain) continue;
-                if (!TerrainEditing::MakeSculptable(scene, owner)) return false;
-                Heightfield& ground = *owner.Get<TerrainComponent>().heightfield;
-                for (size_t k = 0; k < dug.samples.size(); ++k)
-                {
-                    const uint32_t c = dug.samples[k] % ground.Columns(), r = dug.samples[k] / ground.Columns();
-                    if (r >= ground.Rows()) continue;
-                    ground.At(c, r) = static_cast<const Heightfield&>(ground).At(c, r) - dug.change[k];
-                    rect.Include(SampleRect{ c, r, c, r });
-                }
-            }
-            if (rect.empty()) return false;
-            TerrainEditing::Publish(scene, owner, rect, device);
-            return true;
-        }
-
         // Puts back what the river dug and, when 'dig', digs for the course it has now.
         bool Redig(Scene& scene, Entity river, bool dig, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
@@ -671,61 +563,31 @@ namespace DXEngine
 
             auto bed = std::make_shared<RiverBed>();
             bed->course = TerrainWater::CourseOf(scene, river);
-            // What it dug into a terrain that is not loaded now cannot be put back: it stays written down, and is when that terrain is there again
-            if (settings.bed)
-                for (const RiverBed::Dug& d : settings.bed->terrains)
-                    if (std::none_of(land.begin(), land.end(), [&](const Land& l) { return l.id == d.terrain; }) && !WaitingFor(scene, d.terrain).empty())
-                    {
-                        bed->terrains.push_back(d);
-                        bed->terrains.back().stale = true;
-                    }
+            GroundLand::KeepWaiting(scene, land, settings.bed.get(), *bed);
             // (all of them before the first one changes: each looks at the others, and digging gives a terrain new heights)
             std::vector<std::unordered_map<uint32_t, float>> channels(land.size());
             if (dig && settings.carve && shape.nodes.size() > 1)
                 for (size_t i = 0; i < land.size(); ++i) channels[i] = Channel(land, land[i], settings, shape);
-            bool changed = false;
+            struct Work { Entity terrain; std::unordered_map<uint32_t, float> heights; RiverBed::Dug record; };
+            std::vector<Work> work;
             for (size_t i = 0; i < land.size(); ++i)
             {
                 const Land& l = land[i];
-                std::unordered_map<uint32_t, float>& wanted = channels[i];
-                if (wanted.empty() && l.dug.empty()) continue;
-
-                Entity owner = l.entity;
-                if (!TerrainEditing::MakeSculptable(scene, owner)) continue;
-                TerrainComponent& terrain = owner.Get<TerrainComponent>();
-                Heightfield& ground = *terrain.heightfield;
-                const Heightfield& read = ground;
-                const uint32_t samples = ground.Columns() * ground.Rows();
-                SampleRect rect;
-                RiverBed::Dug record;
-                record.terrain = terrain.settings.dataId;
-                const auto set = [&](uint32_t at, float height)
-                {
-                    const uint32_t c = at % ground.Columns(), r = at / ground.Columns();
-                    if (read.At(c, r) == height) return;
-                    ground.At(c, r) = height;
-                    rect.Include(SampleRect{ c, r, c, r });
-                };
-                const auto original = [&](uint32_t at)
-                {
-                    float h = read.At(at % ground.Columns(), at / ground.Columns());
-                    if (const auto it = l.dug.find(at); it != l.dug.end()) h -= it->second;
-                    return h;
-                };
+                if (channels[i].empty() && l.dug.empty()) continue;
+                Work w{ l.entity, std::move(channels[i]), {} };
+                const uint32_t columns = l.ground->Columns(), samples = columns * l.ground->Rows();
+                for (const auto& [at, height] : w.heights) w.record.samples.push_back(at);
+                std::sort(w.record.samples.begin(), w.record.samples.end());
+                for (const uint32_t at : w.record.samples) w.record.change.push_back(w.heights[at] - l.Sample(at % columns, at / columns));
                 for (const auto& [at, change] : l.dug)                       // put back what is not dug again
-                    if (at < samples && !wanted.count(at)) set(at, original(at));
-                std::vector<uint32_t> ordered;
-                for (const auto& [at, height] : wanted) ordered.push_back(at);
-                std::sort(ordered.begin(), ordered.end());
-                for (const uint32_t at : ordered)
-                {
-                    const float height = wanted[at];
-                    record.samples.push_back(at);
-                    record.change.push_back(height - original(at));
-                    set(at, height);
-                }
-                if (!record.samples.empty()) bed->terrains.push_back(std::move(record));
-                if (!rect.empty()) { TerrainEditing::Publish(scene, owner, rect, device); changed = true; }
+                    if (at < samples && !w.heights.count(at)) w.heights[at] = l.Sample(at % columns, at / columns);
+                work.push_back(std::move(w));
+            }
+            bool changed = false;
+            for (Work& w : work)
+            {
+                changed |= GroundLand::SetHeights(scene, w.terrain, w.heights, device, w.record.terrain);
+                if (!w.record.samples.empty()) bed->terrains.push_back(std::move(w.record));
             }
             river.Get<RiverComponent>().bed = std::move(bed);
             return changed;
@@ -915,25 +777,15 @@ namespace DXEngine
         bool DigChanged(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool onlyWaiting)
         {
             std::vector<Entity> rivers;
-            const auto IsLoaded = [&](uint64_t ground)
-            {
-                for (auto [id, terrain] : scene.Registry().view<TerrainComponent>().each())
-                    if (terrain.heightfield && terrain.settings.source == TerrainSettings::Source::Data && terrain.settings.dataId == ground) return true;
-                return false;
-            };
             for (const auto id : scene.Registry().view<RiverComponent>()) rivers.push_back(scene.Wrap(id));
-            bool changed = false;
-            std::vector<Entity> filled;
-            for (auto [id, unloaded, terrain] : scene.Registry().view<UnloadedComponent, TerrainComponent>().each())
-                if (terrain.heightfield && unloaded.Find("riverBeds")) filled.push_back(scene.Wrap(id));
-            for (const Entity& owner : filled) changed |= FillIn(scene, owner, device);
+            bool changed = GroundLand::FillInAll(scene, device);
             for (Entity river : rivers)
             {
                 const RiverComponent& body = river.Get<RiverComponent>();
                 if (body.bed && body.bed->course == CourseOf(scene, river)
-                    && std::none_of(body.bed->terrains.begin(), body.bed->terrains.end(), [&](const RiverBed::Dug& d) { return d.stale && IsLoaded(d.terrain); })) continue;
+                    && !GroundLand::WaitIsOver(scene, body.bed.get())) continue;
                 if (!body.bed && body.points.size() < 2) continue;
-                if (onlyWaiting && (!body.bed || std::none_of(body.bed->terrains.begin(), body.bed->terrains.end(), [](const RiverBed::Dug& d) { return d.stale; }))) continue;
+                if (onlyWaiting && !GroundLand::Waits(body.bed.get())) continue;
                 changed |= Redig(scene, river, true, device);
             }
             return changed;
@@ -943,19 +795,7 @@ namespace DXEngine
         {
             if (!river.IsValid() || !river.Has<RiverComponent>() || !river.Get<RiverComponent>().bed) return false;
             const bool changed = Redig(scene, river, false, device);
-            // (it goes, or is another kind of water now: what could not be put back is the terrain's to remember)
-            for (const RiverBed::Dug& dug : river.Get<RiverComponent>().bed->terrains)
-            {
-                for (Entity owner : WaitingFor(scene, dug.terrain))
-                {
-                    UnloadedComponent& unloaded = owner.Get<UnloadedComponent>();
-                    const auto part = std::find_if(unloaded.parts.begin(), unloaded.parts.end(), [](const UnloadedComponent::Part& p) { return p.key == "riverBeds"; });
-                    Json::Value beds = part != unloaded.parts.end() ? Json::Parse(part->text).value : Json::Value::MakeArray();
-                    beds.Push(SceneJson::DugToJson(dug));
-                    if (part != unloaded.parts.end()) part->text = beds.Dump(0);
-                    else unloaded.parts.push_back({ "riverBeds", beds.Dump(0) });
-                }
-            }
+            GroundLand::LeaveWithTerrains(scene, *river.Get<RiverComponent>().bed);       // (it goes, or is another kind of water now)
             river.Get<RiverComponent>().bed.reset();
             return changed;
         }

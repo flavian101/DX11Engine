@@ -2,6 +2,7 @@
 #include "GameSystems.h"
 #include "game/AnimationSources.h"
 #include "game/SceneChanger.h"
+#include "game/PathsSystem.h"
 #include "game/Triggers.h"
 #include "game/WaterRipples.h"
 #include "scene/Scene.h"
@@ -435,6 +436,7 @@ namespace DXEngine
             const auto physics = std::make_shared<ScenePhysics>();
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
+            runtime.Add(MakePathsSystem());
             runtime.Add(MakeKeyframesSystem());
             runtime.Add(MakeAnimationEventsSystem());       // what the animations of the frame before did, and where they went:
             runtime.Add(MakeRootMotionSystem());            // before the physics, which holds a character back that is carried into a wall

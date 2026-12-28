@@ -70,6 +70,10 @@
 #include "scene/ParticleSystem.h"
 #include "editor/ViewportPanel.h"
 #include "editor/modes/WaterMode.h"
+#include "scene/path/PathLine.h"
+#include "scene/terrain/TerrainQuery.h"
+#include "scene/WorldSystems.h"
+#include "editor/modes/PathMode.h"
 #include "scene/water/TerrainWater.h"
 #include "camera/Camera.h"
 #include "editor/EditorCamera.h"
@@ -5303,6 +5307,187 @@ static void TestSounds()
     fs::remove_all(root, ec);
 }
 
+// A path is drawn and changed with the mouse and its keys: on the ground, up and down, level, corners, a ring; the ground follows.
+static void TestViewportPath()
+{
+    static NoInput noInput;
+    Input::Init(&noInput);
+
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    ctx.camera = std::make_shared<EditorCamera>();
+    TerrainSettings settings = TerrainEditing::FlatSettings(129, 129, 1.0f);
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", settings, MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+    Camera& camera = *ctx.camera->GetCamera();
+    camera.SetPosition({ 0.0f, 60.0f, 40.0f });
+    camera.SetRotation({ -0.98f, 0.0f, 0.0f });
+
+    ViewportPanel panel;
+    bool open = true, tools = true;
+    ImGuiIO& io = ImGui::GetIO();
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(100, 100));
+        ImGui::SetNextWindowSize(ImVec2(800, 500));
+        panel.OnImGui(ctx, &open);
+        ImGui::SetNextWindowPos(ImVec2(920, 100));
+        ImGui::SetNextWindowSize(ImVec2(340, 500));
+        ctx.Modes().DrawWindow(ctx, &tools);
+        TransformSystem::Update(scene);
+    };
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const ViewportPanel::Rect img = panel.ImageRect();
+    const DirectX::XMFLOAT4X4 view = camera.GetViewMatrix4X4(), proj = camera.GetProjection4X4();
+    const auto screen = [&](float x, float y, float z)
+    {
+        DirectX::XMFLOAT2 s;
+        ViewportMath::ProjectToViewport({ x, y, z }, view, proj, img.width, img.height, s);
+        return ImVec2(img.x + s.x, img.y + s.y);
+    };
+    const auto move = [&](ImVec2 p) { io.AddMousePosEvent(p.x, p.y); Frame(draw); Frame(draw); };
+    const auto button = [&](bool down) { io.AddMouseButtonEvent(0, down); Frame(draw); };
+    const auto click = [&](ImVec2 p) { move(p); button(true); button(false); Frame(draw); };
+    const auto key = [&](ImGuiKey k) { io.AddKeyEvent(k, true); Frame(draw); io.AddKeyEvent(k, false); Frame(draw); };
+
+    click(screen(0, 0, 0));                                  // (the viewport has the keyboard)
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    key(ImGuiKey_6);
+    io.AddKeyEvent(ImGuiMod_Shift, false);
+    Frame(draw);
+    CHECK(ctx.Modes().Active() == EditorModeId::Path);
+    CHECK(ClickItem(draw, EditorModes::kWindowTitle, "Road"));
+    Entity road = ctx.selection.Get();
+    CHECK(road.IsValid() && road.Has<PathComponent>() && road.Has<GroundShapeComponent>() && road.Has<GroundPaintComponent>() && ctx.Modes().Active() == EditorModeId::Path);
+    const auto points = [&]() -> const std::vector<PathPoint>& { return road.Get<PathComponent>().points; };
+    const auto at = [&](size_t i, float x, float y, float z)
+    {
+        const auto o = road.Get<TransformComponent>().WorldPosition();
+        if (i >= points().size()) return false;
+        const auto& p = points()[i].at;
+        return std::fabs(o.x + p.x - x) < 0.8f && std::fabs(o.y + p.y - y) < 0.4f && std::fabs(o.z + p.z - z) < 0.8f;
+    };
+    click(screen(-15.0f, 0.0f, 0.0f));
+    click(screen(15.0f, 0.0f, 0.0f));
+    CHECK(points().size() == 2 && at(0, -15, 0, 0) && at(1, 15, 0, 0) && ctx.Modes().Path().Point() == 1 && ctx.editsPending);
+
+    move(screen(-15.0f, 0.1f, 0.0f));                        // along the ground
+    button(true);
+    move(screen(-15.0f, 0.0f, 10.0f));
+    button(false);
+    CHECK(points().size() == 2 && at(0, -15, 0, 10));
+
+    move(screen(15.0f, 0.1f, 0.0f));                         // up
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    button(true);
+    move(screen(15.0f, 6.1f, 0.0f));
+    button(false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(draw);
+    CHECK(points().size() == 2 && at(1, 15, 6, 0));
+    move(screen(15.0f, 6.1f, 0.0f));                         // in the air it keeps its height
+    button(true);
+    move(screen(20.0f, 6.0f, 5.0f));
+    button(false);
+    CHECK(at(1, 20, 6, 5));
+
+    // the ground follows, and a point put in between is on the line
+    CHECK(WorldSystems::Settle(scene, nullptr));
+    float height = 0.0f;
+    CHECK(TerrainQuery::HeightAt(scene, 20.0f, 5.0f, height) && std::fabs(height - (road.Get<TransformComponent>().position.y + points()[1].at.y)) < 0.1f);
+    const auto middle = Paths::LineOf(road)->At(Paths::LineOf(road)->Length() * 0.5f).at;
+    click(screen(middle.x, middle.y + 0.1f, middle.z));
+    CHECK(points().size() == 3 && at(1, middle.x, middle.y, middle.z) && ctx.Modes().Path().Point() == 1);
+
+    const float width = points()[1].width;
+    key(ImGuiKey_RightBracket);
+    CHECK(points()[1].width > width);
+    key(ImGuiKey_C);
+    CHECK(points()[1].corner);
+    key(ImGuiKey_O);
+    CHECK(road.Get<PathComponent>().closed);
+    key(ImGuiKey_O);
+    key(ImGuiKey_Delete);                                    // the point, not the road
+    CHECK(road.IsValid() && points().size() == 2 && !road.Get<PathComponent>().closed);
+    key(ImGuiKey_Escape);
+    CHECK(ctx.Modes().Active() == EditorModeId::Select && ctx.selection.Get() == road);
+
+    // a height in the world, also where the path's own place is somewhere else and turned
+    {
+        TransformComponent& place = road.Get<TransformComponent>();
+        const TransformComponent before = place;
+        place.position.y = 40.0f;
+        DirectX::XMStoreFloat4(&place.rotation, DirectX::XMQuaternionRotationRollPitchYaw(0.3f, 0.8f, 0.1f));
+        TransformSystem::Update(scene);
+        const std::vector<PathPoint> was = points();
+        const auto of = [&](const PathPoint& p) { DirectX::XMFLOAT3 w; DirectX::XMStoreFloat3(&w, DirectX::XMVector3TransformCoord(DirectX::XMLoadFloat3(&p.at), place.World())); return w; };
+        SceneEditing::SetPathHeight(road, 1, 68.0f);
+        CHECK(std::fabs(SceneEditing::PathPointHeight(road, 1) - 68.0f) < 1e-3f && std::fabs(of(points()[1]).x - of(was[1]).x) < 1e-3f && std::fabs(of(points()[1]).z - of(was[1]).z) < 1e-3f);
+        CHECK(points()[0].at.y == was[0].at.y);
+        road.Get<PathComponent>().points = was;
+        place = before;
+        TransformSystem::Update(scene);
+    }
+
+    // deleting it gives the ground back
+    SceneEditing::DestroyEntities(scene, { road }, nullptr);
+    CHECK(TerrainQuery::HeightAt(scene, 20.0f, 5.0f, height) && std::fabs(height) < 1e-3f);
+    TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
+}
+
+// The sections of a path and of what uses one: drawn in every state, their buttons, and the rest given back when one is taken off.
+static void TestPathSections()
+{
+    UiEnv env;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(65, 65, 1.0f), MaterialFactory::CreateLitMaterial("grass"));
+    TransformSystem::Update(scene);
+    const auto height = [&](float x, float z) { float h = -1e9f; TerrainQuery::HeightAt(scene, x, z, h); return h; };
+    Entity road = SceneEditing::CreatePath(scene, SceneEditing::PathKind::Road), ring = SceneEditing::CreatePath(scene, SceneEditing::PathKind::Terrace), cart = scene.CreateEntity("cart");
+    cart.Add<PathFollowerComponent>();
+    InspectorPanel panel;
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(10, 10));
+        ImGui::SetNextWindowSize(ImVec2(420, 1400));
+        panel.OnImGui(ctx, &open);
+        TransformSystem::Update(scene);
+    };
+    const auto scope = [&](const char* section) { return ImHashStr(section, 0, ImHashStr(section, 0, ImGui::FindWindowByName("Inspector")->ID)); };
+    const auto show = [&](Entity e) { ctx.selection.Set(e); for (int i = 0; i < 4; ++i) Frame(draw); };
+    for (Entity e : { road, ring, cart }) show(e);                           // without points, without a path
+    road.Get<PathComponent>().points = { { { -20, 3, 0 } }, { { 20, 4, 0 } } };
+    ring.Get<PathComponent>().points = { { { -20, 2, 10 } }, { { 20, 2, 10 } }, { { 0, 2, 25 } } };
+    ring.Get<GroundShapeComponent>().side = GroundSide::Ledges;
+    ring.Get<GroundShapeComponent>().ragged = 0.5f;
+    cart.Get<PathFollowerComponent>().path = Uuid::Generate();
+    show(cart);                                                               // one that is gone
+    cart.Get<PathFollowerComponent>().path = scene.GetUuid(road);
+    for (Entity e : { road, ring, cart }) show(e);
+    CHECK(WorldSystems::Settle(scene, nullptr) && std::fabs(height(0, 0) - 3.5f) < 0.1f && std::fabs(height(0, 15) - 2.0f) < 0.1f);
+
+    show(road);
+    ctx.editsPending = false;
+    CHECK(ClickItem(draw, "Inspector", "Other way round", scope("Path")) && ctx.editsPending && road.Get<PathComponent>().points[0].at.x == 20.0f);
+    CHECK(ClickItem(draw, "Inspector", "Edit in the viewport", scope("Path")) && ctx.Modes().Active() == EditorModeId::Path);
+    ctx.Modes().Path().Stop(ctx);
+    CHECK(ClickItem(draw, "Inspector", "Lay on the ground", scope("Path")));                 // on the ground without the road itself
+    CHECK(std::fabs(road.Get<PathComponent>().points[0].at.y) < 1e-3f && std::fabs(road.Get<PathComponent>().points[1].at.y) < 1e-3f);
+    road.Get<PathComponent>().points[0].at.y = 5.0f;
+    WorldSystems::Settle(scene, nullptr);
+    CHECK(std::fabs(height(18, 0) - 5.0f) < 0.5f);
+    const ComponentEditors editors = ComponentEditors::Default();
+    CHECK(editors.Find("Path") && editors.Find("Ground shape") && editors.Find("Ground paint") && editors.Find("Follow path"));
+    editors.Find("Ground shape")->Remove(ctx, road);
+    CHECK(!road.Has<GroundShapeComponent>() && std::fabs(height(18, 0)) < 1e-3f && std::fabs(height(0, 15) - 2.0f) < 0.1f);
+    show(road);
+    editors.Find("Path")->Remove(ctx, road);
+    show(road);                                                               // the paint without its path says so
+    CHECK(ClickItem(draw, "Inspector", "Add a Path", scope("Ground paint")) && road.Has<PathComponent>());
+    TerrainDataStore::Instance().Forget(ground.Get<TerrainComponent>().settings.dataId);
+}
+
 int main(int argc, char** argv)
 {
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
@@ -5366,6 +5551,8 @@ int main(int argc, char** argv)
         { "gizmo: a drag moves along the dragged axis",     TestGizmoTranslatesAlongTheDraggedAxis },
         { "gizmo: a child under a rotated, scaled parent",  TestViewportGizmoMovesAChildUnderATransformedParent },
         { "viewport: a river's course with the mouse",     TestViewportRiverCourse },
+        { "viewport: a path with the mouse and its keys",   TestViewportPath },
+        { "a path: its sections in the Inspector",         TestPathSections },
         { "modes: switching, and a stroke in Landscape",    TestViewportModesAndAStroke },
         { "modes: the bar over a gizmo, on the press",      TestModeBarOverAGizmo },
     };

@@ -29,6 +29,7 @@ namespace DXEngine
             ImVec4 kindLight    { 1.00f, 0.84f, 0.38f, 1.00f };
             ImVec4 kindSky      { 0.70f, 0.58f, 0.95f, 1.00f };
             ImVec4 kindParticles { 1.00f, 0.60f, 0.30f, 1.00f };
+            ImVec4 kindPath     { 1.00f, 0.80f, 0.42f, 1.00f };
             ImVec4 kindTrigger  { 0.98f, 0.86f, 0.30f, 1.00f };
             ImVec4 kindScreen   { 0.95f, 0.55f, 0.75f, 1.00f };
             ImVec4 kindSound    { 0.55f, 0.90f, 0.62f, 1.00f };

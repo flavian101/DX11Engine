@@ -61,8 +61,8 @@ namespace DXEngine
                 PropertyGrid::End();
                 if (!ctx.scene) return;
 
-                if (e.Has<MoverComponent>() || e.Has<RotatorComponent>())
-                    PropertyGrid::Note("A Mover or a Rotator says where it is: it does not fall.");
+                if (e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<PathFollowerComponent>())
+                    PropertyGrid::Note("A Mover, a Rotator or a path it follows says where it is: it does not fall.");
                 else if (e.Has<ScatterComponent>())
                     PropertyGrid::Note("What a Scatter places stands still: this does nothing here. For one that falls, click it in the viewport, press Make object, and give that a Rigid Body.");
                 else if (!RigidBodies::Falls(*ctx.scene, e))

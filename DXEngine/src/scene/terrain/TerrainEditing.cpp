@@ -5,6 +5,7 @@
 #include "scene/TransformSystem.h"
 #include "scene/Components.h"
 #include "scene/scatter/ScatterSurfaces.h"
+#include "scene/terrain/GroundPainting.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBlend.h"
 #include "scene/terrain/TerrainBuilder.h"
@@ -109,6 +110,7 @@ namespace DXEngine::TerrainEditing
         m_Stroke = std::make_unique<TerrainSculpt::Stroke>(tool, brush, flattenTo ? *flattenTo : ground.HeightAt(startX, startZ), at.x, at.z);
         m_Place = PlaceOf(terrain);
         m_FollowRules = TerrainLayers::AnyRule(m_Terrain->layers) && PaintFollowsRules(*m_Terrain);
+        if (m_FollowRules) m_Over = std::make_shared<const GroundPainting::Over>(scene, terrain);
         if (m_FollowRules) DropSharedImages(scene, terrain, *m_Terrain);
     }
 
@@ -125,6 +127,7 @@ namespace DXEngine::TerrainEditing
         const SampleRect grown = sculpted.Grown(1, ground.Columns(), ground.Rows());
         const bool partly = m_Terrain->paintFromRules && (m_FilledHere || (now && now->RulesPlace() == m_Place));
         const SampleRect written = TerrainBlend::FillMixed(ground, RulesOfSets(*m_Terrain), m_Terrain->mix.get(), *next, now.get(), partly ? &grown : nullptr, m_Place);
+        if (m_Over) m_Over->Apply(*next, &written);
         next->SetRulesPlace(m_Place);
         m_FilledHere = true;
         m_Terrain->paintFromRules = true;
@@ -225,6 +228,7 @@ namespace DXEngine::TerrainEditing
         auto splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
         const bool painted = terrain->splat && terrain->splat->Columns() == ground.Columns() && terrain->splat->Rows() == ground.Rows();
         TerrainBlend::FillMixed(ground, RulesOfSets(*terrain), terrain->mix.get(), *splat, painted ? terrain->splat.get() : nullptr, nullptr, place);
+        GroundPainting::Over(scene, entity).Apply(*splat);                       // what paths paint lies over what the rules give
         splat->SetRulesPlace(place);
         // compared before anything is touched: applying what is already there must not add an undo step
         if (painted ? splat->SameAs(*terrain->splat) : splat->IsBlank())
@@ -243,6 +247,37 @@ namespace DXEngine::TerrainEditing
         TerrainDataStore& store = TerrainDataStore::Instance();
         if (!sameStep) s.revision = store.NextRevision(s.dataId);
         store.Put(s.dataId, s.revision, *terrain->heightfield, terrain->splat.get(), terrain->foliage.get(), terrain->mix.get());
+        return true;
+    }
+
+    std::shared_ptr<Splatmap> RulesPaint(Scene& scene, Entity entity)
+    {
+        const TerrainComponent& terrain = entity.Get<TerrainComponent>();
+        const Heightfield& ground = *terrain.heightfield;
+        TransformSystem::Update(scene);
+        auto splat = std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
+        TerrainBlend::FillMixed(ground, RulesOfSets(terrain), terrain.mix.get(), *splat, nullptr, nullptr, PlaceOf(entity));
+        return splat;
+    }
+
+    bool EditPaint(Scene& scene, Entity entity, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::function<SampleRect(Splatmap&)>& edit)
+    {
+        if (!MakeSculptable(scene, entity)) return false;
+        TerrainComponent& terrain = entity.Get<TerrainComponent>();
+        const Heightfield& ground = *terrain.heightfield;
+        const bool painted = terrain.splat && terrain.splat->Columns() == ground.Columns() && terrain.splat->Rows() == ground.Rows();
+        auto next = painted ? std::make_shared<Splatmap>(*terrain.splat) : std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
+        const SampleRect rect = edit(*next);
+        if (rect.empty()) return false;
+        terrain.splat = std::move(next);
+        if (!painted) terrain.splatTextures = {};
+        DropSharedImages(scene, entity, terrain);
+        const bool images = terrain.splatTextures[0] && terrain.splatTextures[1];
+        TerrainSplatGpu::Upload(*terrain.splat, device, terrain.splatTextures, images ? &rect : nullptr);
+        TerrainSettings& s = terrain.settings;
+        TerrainDataStore& store = TerrainDataStore::Instance();
+        s.revision = store.NextRevision(s.dataId);
+        store.Put(s.dataId, s.revision, *terrain.heightfield, terrain.splat.get(), terrain.foliage.get(), terrain.mix.get());
         return true;
     }
 
@@ -267,6 +302,8 @@ namespace DXEngine::TerrainEditing
             }
         else
             written.push_back(TerrainBlend::FillMixed(ground, rules, terrain->mix.get(), *next, now.get(), nullptr, place));
+        const GroundPainting::Over over(scene, entity);
+        for (const SampleRect& rect : written) over.Apply(*next, &rect);
         next->SetRulesPlace(place);
         if (next->SameAs(*now))
         {
@@ -332,6 +369,7 @@ namespace DXEngine::TerrainEditing
         }
 
         ScatterSurfaces::LayersMoved(scene, entity, was, newIndex);     // what is scattered on one of them keeps to it
+        GroundPainting::LayersMoved(scene, entity, newIndex);
 
         SyncLayers(scene, entity, device);
         TerrainSettings& s = terrain->settings;
@@ -665,7 +703,7 @@ namespace DXEngine::TerrainEditing
         }
 
         // The paint follows the rules where the mix changed (the rules of every biome, by share), when the paint is the rules'.
-        void PaintFollowsMix(TerrainComponent& terrain, const SampleRect& changed, const RulePlace& place,
+        void PaintFollowsMix(TerrainComponent& terrain, const SampleRect& changed, const RulePlace& place, const GroundPainting::Over& over,
                              const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             if (changed.empty() || !terrain.paintFromRules || !terrain.heightfield) return;
@@ -677,6 +715,7 @@ namespace DXEngine::TerrainEditing
             auto next = now ? std::make_shared<Splatmap>(*now) : std::make_shared<Splatmap>(ground.Columns(), ground.Rows(), ground.Spacing());
             const bool partly = now && now->RulesPlace() == place;
             const SampleRect written = TerrainBlend::FillMixed(ground, rules, terrain.mix.get(), *next, now.get(), partly ? &changed : nullptr, place);
+            over.Apply(*next, &written);
             next->SetRulesPlace(place);
             if (now ? next->SameAs(*now) : next->IsBlank()) return;
             terrain.splat = std::move(next);
@@ -902,7 +941,7 @@ namespace DXEngine::TerrainEditing
             TerrainComponent& t = c.entity.Get<TerrainComponent>();
             CompactBlends(t);
             if (t.mix) TerrainSplatGpu::UploadMix(*t.mix, device, t.mixTexture);
-            PaintFollowsMix(t, c.rect, PlaceOf(c.entity), device);
+            PaintFollowsMix(t, c.rect, PlaceOf(c.entity), GroundPainting::Over(scene, c.entity), device);
             TerrainSettings& s = t.settings;
             TerrainDataStore& store = TerrainDataStore::Instance();
             s.revision = store.NextRevision(s.dataId);
@@ -948,6 +987,7 @@ namespace DXEngine::TerrainEditing
         if (!m_Terrain->mixTexture) TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Terrain->mixTexture);
         TransformSystem::Update(scene);
         m_Place = PlaceOf(terrain);
+        m_Over = std::make_shared<const GroundPainting::Over>(scene, terrain);
         m_Stroke = std::make_unique<TerrainPaint::Stroke>(set, brush);
     }
 
@@ -959,7 +999,7 @@ namespace DXEngine::TerrainEditing
         const SampleRect rect = m_Stroke->Move(*m_Terrain->mix, x, z, dt);
         if (rect.empty()) return false;
         TerrainSplatGpu::UploadMix(*m_Terrain->mix, m_Device, m_Terrain->mixTexture, &rect);
-        PaintFollowsMix(*m_Terrain, rect, m_Place, m_Device);
+        PaintFollowsMix(*m_Terrain, rect, m_Place, *m_Over, m_Device);
         m_Changed = true;
         return true;
     }

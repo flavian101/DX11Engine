@@ -60,7 +60,7 @@ namespace DXEngine
         std::shared_ptr<const std::vector<ScatterMask>> masks;       // null: nothing painted
         std::shared_ptr<const std::vector<ScatterPlanted>> planted;  // null: none
         // what the rules that are on measure from, as it is now
-        struct Object { Uuid entity; std::vector<ScatterBox> boxes; };
+        struct Object { Uuid entity; std::vector<ScatterBox> boxes; std::vector<std::shared_ptr<const PathLine>> lines; };      // (the lines its boxes point to)
         std::vector<Object> objects;
         const ScatterMask* MaskOf(uint32_t item, Uuid surface) const;
         const ScatterPlanted* PlantedOf(uint32_t item, Uuid surface) const;

@@ -21,6 +21,7 @@ namespace DXEngine
         Ruler,                                                // the measuring tool
         Lock, Unlock, Filter,                                 // the hierarchy: locked / not, filter by type
         Trigger,                                              // an area that notices who walks in
+        Path,                                                 // a line through the world
         Door,                                                 // a way to another scene
         Screen, Letters,                                      // what is over the picture: anything, a text (or a font)
         Sound, SoundOff,                                      // a loudspeaker; a silent one

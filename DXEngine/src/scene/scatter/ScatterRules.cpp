@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ScatterRules.h"
 #include "ScatterPoints.h"
+#include "scene/path/PathLine.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/water/WaterSheets.h"
 #include <algorithm>
@@ -10,9 +11,10 @@
 
 namespace DXEngine
 {
-    float ScatterBox::Distance(const DirectX::XMFLOAT3& world) const
+    float ScatterBox::Distance(const DirectX::XMFLOAT3& world, bool area, float most) const
     {
         using namespace DirectX;
+        if (line) return line->Distance(world.x, world.z, area, most);
         const XMVECTOR p = XMVector3TransformCoord(XMLoadFloat3(&world), XMLoadFloat4x4(&toBox));
         return XMVectorGetX(XMVector3Length(XMVectorMax(XMVectorAbs(p - XMLoadFloat3(&centre)) - XMLoadFloat3(&extents), XMVectorZero())));
     }
@@ -135,17 +137,18 @@ namespace DXEngine
                                          : cover > 1.0f - soft * 0.5f ? 1.0f + soft * 0.5f - std::sqrt(2.0f * soft * (1.0f - cover)) : cover;
                         return std::clamp((edge - share) / soft + 0.5f, 0.0f, 1.0f);
                     } });
-                t.push_back({ "distance", "Distance to objects", "Not too close to some objects, or only near them: a clearing round a house, stones along a wall. Measured from the box round each mesh.",
+                t.push_back({ "distance", "Distance to objects", "Not too close to some objects, or only near them: a clearing round a house, stones along a wall, a road without trees. Measured from the box round each mesh, and from the edge of a path.",
                     { Field{ "useLeast", "Keep away", "", Field::Kind::Check, 1.0f },
                       Field{ "least", "At least", "Closer than this there are none.", Field::Kind::Number, 3.0f, 0.0f, 10000.0f, 0.05f, "%.1f m", 0 },
                       Field{ "useMost", "Only near them", "", Field::Kind::Check, 0.0f },
                       Field{ "most", "Up to", "Further away there are none.", Field::Kind::Number, 20.0f, 0.0f, 10000.0f, 0.05f, "%.1f m", 2 },
-                      Field{ "fade", "Fade", "Thins out over this many metres before the limits.", Field::Kind::Number, 1.0f, 0.0f, 1000.0f, 0.05f, "%.1f m" } },
+                      Field{ "fade", "Fade", "Thins out over this many metres before the limits.", Field::Kind::Number, 1.0f, 0.0f, 1000.0f, 0.05f, "%.1f m" },
+                      Field{ "area", "Inside a closed path", "The area a closed path goes round counts as the path: keep away from it, or keep to it.", Field::Kind::Check, 1.0f } },
                     [](const float* v, const ScatterPlace& p)
                     {
                         if (!p.objects || p.objects->empty()) return 1.0f;           // (none chosen yet: nothing to say)
-                        float d = FLT_MAX;
-                        for (const ScatterBox& b : *p.objects) d = std::min(d, b.Distance(p.position));
+                        float d = std::max(v[0] > 0.5f ? v[1] : 0.0f, v[2] > 0.5f ? v[3] : 0.0f) + v[4] + 1.0f;          // (further than this makes no difference)
+                        for (const ScatterBox& b : *p.objects) d = std::min(d, b.Distance(p.position, v[5] > 0.5f, d));
                         return Between(v, d);
                     }, false, false, true });
                 t.push_back({ "follow", "Near other items", "Round the things of other items of this Scatter, or away from them: mushrooms round trees, no bushes under them. Where nothing of those items stands, there is nothing to be near.",

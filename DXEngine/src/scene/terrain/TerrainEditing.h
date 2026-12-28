@@ -13,6 +13,7 @@ namespace DXEngine
     class ModelAsset;
     class Material;
     namespace RHI { class IGraphicsDevice; class ITexture; }
+    namespace GroundPainting { class Over; }
 
     // ==================================================================
     // Editing a terrain's ground: what the sculpt tools do to a scene's terrain entity. No window, no mouse: the editor feeds it points
@@ -57,6 +58,13 @@ namespace DXEngine
 
         // Whether the paint may follow the rules by itself: it came from them, or nothing is painted. False once it was painted by hand.
         bool PaintFollowsRules(const TerrainComponent& terrain);
+
+        // What the rules give the terrain as it is, whatever is painted on it.
+        std::shared_ptr<Splatmap> RulesPaint(Scene& scene, Entity terrain);
+
+        // Changes the paint by other means than a brush: 'edit' gets the terrain's own weights and says which samples it wrote. The result is
+        // a new revision. False when nothing was written. Whether the paint is the rules' is not touched.
+        bool EditPaint(Scene& scene, Entity terrain, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::function<SampleRect(Splatmap&)>& edit);
 
         // A joined edge changed what lies beyond it (TerrainSeams set the ground's apron: the slope at an edge sample looks into the
         // neighbour), so paint that came from the rules is filled again along 'edges' (samples of the terrain's grid), or all over when it
@@ -190,6 +198,7 @@ namespace DXEngine
             std::unique_ptr<TerrainSculpt::Stroke> m_Stroke;
             bool m_Changed = false;
             bool m_FollowRules = false;      // the paint is the rules' (or blank): it follows the ground while it is shaped
+            std::shared_ptr<const GroundPainting::Over> m_Over;                  // what paths paint, over what the rules give
             RulePlace m_Place;               // where the terrain lies (the rules' ragged edges are laid out in the world)
             bool m_FilledHere = false;       // this stroke filled the whole paint from the rules at m_Place: the rest of it fills only parts
         };
@@ -269,6 +278,7 @@ namespace DXEngine
             TerrainComponent* m_Terrain = nullptr;
             std::shared_ptr<RHI::IGraphicsDevice> m_Device;
             std::unique_ptr<TerrainPaint::Stroke> m_Stroke;
+            std::shared_ptr<const GroundPainting::Over> m_Over;
             RulePlace m_Place;
             bool m_Changed = false;
         };

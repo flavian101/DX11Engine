@@ -140,6 +140,7 @@ namespace DXEngine
                     ImGui::Checkbox("Particle emitters", &ctx.icons.particles);
                     ImGui::Checkbox("Triggers", &ctx.icons.triggers);
                     ImGui::Checkbox("Sounds", &ctx.icons.sounds);
+                    ImGui::Checkbox("Paths", &ctx.icons.paths);
                     ImGui::Checkbox("Camera preview", &ctx.cameraPreview);
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A selected camera's view, in the viewport's corner");
                     ImGui::Checkbox("Screen", &ctx.screenRects.visible);

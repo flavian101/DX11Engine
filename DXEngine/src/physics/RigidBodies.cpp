@@ -35,7 +35,7 @@ namespace DXEngine
 
     bool RigidBodies::Falls(Scene& scene, Entity e)
     {
-        if (!e.Has<RigidBodyComponent>() || !e.Has<TransformComponent>() || e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<TerrainComponent>()
+        if (!e.Has<RigidBodyComponent>() || !e.Has<TransformComponent>() || e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<PathFollowerComponent>() || e.Has<TerrainComponent>()
             || e.Has<ScatterComponent>()) return false;                    // (what it scatters stands on other things: there is nothing here to fall)
         for (Entity p = e; p.IsValid(); p = scene.GetParent(p))
             if (p.Has<CharacterControllerComponent>()) return false;

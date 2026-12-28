@@ -27,6 +27,7 @@
 #include "audio/SoundJson.h"
 #include "scene/animation/AnimationEventsJson.h"
 #include "scene/animation/AnimationStatesJson.h"
+#include "scene/path/PathJson.h"
 #include "scene/keyframes/Keyframes.h"
 #include "scene/keyframes/KeyframesJson.h"
 #include "scene/foliage/FoliageAsset.h"
@@ -1107,6 +1108,47 @@ namespace DXEngine
             toScene.Registry().emplace_or_replace<RiverComponent>(to, std::move(river));
         }
 
+        // ---------------------------------------------------------------- paths, and what uses them
+        void SavePath(ComponentSaveContext&, Entity e, Value& o) { o.Set("path", PathJson::ToJson(e.Get<PathComponent>())); }
+        void LoadPath(ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["path"].IsObject()) e.Add<PathComponent>(PathJson::PathFromJson(ctx, j["path"])); }
+        void SaveFollower(ComponentSaveContext&, Entity e, Value& o) { o.Set("followPath", PathJson::ToJson(e.Get<PathFollowerComponent>())); }
+        void LoadFollower(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (j["followPath"].IsObject()) e.Add<PathFollowerComponent>(PathJson::FollowerFromJson(ctx, j["followPath"]));
+        }
+        void SaveGroundShape(ComponentSaveContext&, Entity e, Value& o) { o.Set("groundShape", PathJson::ToJson(e.Get<GroundShapeComponent>())); }
+        void LoadGroundShape(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (j["groundShape"].IsObject()) e.Add<GroundShapeComponent>(PathJson::ShapeFromJson(ctx, j["groundShape"]));
+        }
+        void SaveGroundPaint(ComponentSaveContext&, Entity e, Value& o) { o.Set("groundPaint", PathJson::ToJson(e.Get<GroundPaintComponent>())); }
+        void LoadGroundPaint(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (j["groundPaint"].IsObject()) e.Add<GroundPaintComponent>(PathJson::PaintFromJson(ctx, j["groundPaint"]));
+        }
+        // The original changed the ground; the copy does so itself, where it is moved to.
+        template<class T> void CopyWithoutRecord(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            T copy = fromScene.Registry().get<T>(from);
+            copy.record.reset();
+            copy.recordOf = {};
+            toScene.Registry().emplace_or_replace<T>(to, std::move(copy));
+        }
+        // which path it follows and which Trigger it waits for is about where it is: each linked copy keeps its own
+        void ShareFollower(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
+        {
+            const PathFollowerComponent* own = toScene.Registry().try_get<PathFollowerComponent>(to);
+            const bool had = own != nullptr;
+            const Uuid path = had ? own->path : Uuid(), trigger = had ? own->trigger : Uuid();
+            const float start = had ? own->start : 0.0f;
+            ShareKeepingRuntime<PathFollowerComponent>(fromScene, from, toScene, to);
+            if (!had) return;
+            PathFollowerComponent& now = toScene.Registry().get<PathFollowerComponent>(to);
+            now.path = path;
+            now.trigger = trigger;
+            now.start = start;
+        }
+
         void SaveLake(ComponentSaveContext&, Entity e, Value& o)
         {
             Value l = Value::MakeObject();
@@ -1408,6 +1450,18 @@ namespace DXEngine
 
         t = &registry.Register<WaterDisturberComponent>("Water disturber", "waterDisturber");
         t->save = SaveWaterDisturber; t->load = LoadWaterDisturber;
+
+        t = &registry.Register<PathComponent>("Path", "path");
+        t->save = SavePath; t->load = LoadPath;
+
+        t = &registry.Register<GroundShapeComponent>("Ground shape", "groundShape");
+        t->save = SaveGroundShape; t->load = LoadGroundShape; t->copy = CopyWithoutRecord<GroundShapeComponent>;
+
+        t = &registry.Register<GroundPaintComponent>("Ground paint", "groundPaint");
+        t->save = SaveGroundPaint; t->load = LoadGroundPaint; t->copy = CopyWithoutRecord<GroundPaintComponent>;
+
+        t = &registry.Register<PathFollowerComponent>("Follow path", "followPath");
+        t->save = SaveFollower; t->load = LoadFollower; t->share = ShareFollower;
 
         t = &registry.Register<RockComponent>("Rock", "rock");
         t->save = SaveRock; t->load = LoadRock;

@@ -55,7 +55,7 @@ namespace DXEngine
             if (e.Has<ColliderComponent>()) c.solid = true;
             for (const Entity& child : ChildrenOf(scene, e))
             {
-                if (child.Has<MoverComponent>() || child.Has<RotatorComponent>() || child.Has<RigidBodyComponent>() || child.Has<CharacterControllerComponent>()) c.moves = true;
+                if (child.Has<MoverComponent>() || child.Has<RotatorComponent>() || child.Has<PathFollowerComponent>() || child.Has<RigidBodyComponent>() || child.Has<CharacterControllerComponent>()) c.moves = true;
                 Look(scene, child, c);
             }
         }
@@ -168,7 +168,7 @@ namespace DXEngine
             if (e.Has<CharacterControllerComponent>()) return;
             if (e.Has<ColliderComponent>())
             {
-                if (e.Has<RigidBodyComponent>() || e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<TerrainComponent>() || e.Has<ScatterComponent>()) return;
+                if (e.Has<RigidBodyComponent>() || e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<PathFollowerComponent>() || e.Has<TerrainComponent>() || e.Has<ScatterComponent>()) return;
                 e.Add<RigidBodyComponent>();
                 ++added;
                 return;

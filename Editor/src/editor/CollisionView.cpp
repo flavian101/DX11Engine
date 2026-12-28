@@ -113,7 +113,7 @@ namespace DXEngine
             for (; e.IsValid(); e = scene.GetParent(e))
             {
                 if (e.Has<CharacterControllerComponent>()) character = true;
-                if (e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<RigidBodyComponent>()) moves = true;
+                if (e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<PathFollowerComponent>() || e.Has<RigidBodyComponent>()) moves = true;
             }
             return moves;
         }

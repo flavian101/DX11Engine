@@ -401,6 +401,12 @@ namespace DXEngine
                     }
                 l->AddCircleFilled(sp(0.0f, 0.0f), size * 0.12f, col);
                 break;
+            case Icon::Path:         // a bent line with its points
+                l->AddBezierCubic(sp(-0.36f, 0.34f), sp(0.42f, 0.30f), sp(-0.42f, -0.30f), sp(0.36f, -0.34f), col, th);
+                l->AddCircleFilled(sp(-0.36f, 0.34f), size * 0.10f, col);
+                l->AddCircleFilled(sp(0.0f, 0.0f), size * 0.10f, col);
+                l->AddCircleFilled(sp(0.36f, -0.34f), size * 0.10f, col);
+                break;
             case Icon::Door:         // a doorway, and an arrow into it
                 l->AddLine(sp(-0.06f, 0.42f), sp(-0.06f, -0.42f), col, th);
                 l->AddLine(sp(-0.06f, -0.42f), sp(0.40f, -0.42f), col, th);

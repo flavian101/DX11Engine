@@ -38,6 +38,7 @@ namespace DXEngine
             if ((e.Has<SoundComponent>() || e.Has<SoundSpaceComponent>()) && !e.Has<MeshRendererComponent>()) return { Icon::Sound, p.kindSound };
             if (e.Has<SceneDoorComponent>())    return { Icon::Door, p.kindTrigger };
             if (e.Has<TriggerComponent>())      return { Icon::Trigger, p.kindTrigger };
+            if (e.Has<PathComponent>())         return { Icon::Path, p.kindPath };
             return { Icon::Entity, p.kindEmpty };
         }
 

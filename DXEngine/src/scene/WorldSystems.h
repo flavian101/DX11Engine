@@ -23,8 +23,9 @@ namespace DXEngine
     //   RockSystem      the meshes of rocks, built from their settings and sculpting
     //   ScatterSystem   what the Scatters place on all of those, by their rules (on worker threads: it follows a moment later)
     //
-    // Settle() is the part that changes the scene's DATA rather than what is derived from it: rivers dig their beds for the course they have
-    // now. The editor calls it just before it records an undo step, so a river edit and its digging are one step.
+    // Settle() is the part that changes the scene's DATA rather than what is derived from it: paths shape and paint the ground for the course
+    // they have now (GroundShaping, GroundPainting), rivers dig their beds. The editor calls it just before it records an undo step, so
+    // an edit of a path and what it does to the ground are one step.
     // ==================================================================
     class WorldSystems
     {
@@ -36,7 +37,7 @@ namespace DXEngine
         // 'seconds' since the last frame: the waves go on by so much. True when a mesh was rebuilt.
         bool Update(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, float seconds = 0.0f);
 
-        // Rivers whose course changed dig again. True when a terrain changed (a new revision of its data).
+        // Paths and rivers whose course changed do it again. True when a terrain changed (a new revision of its data).
         // 'opened': the scene was just opened, only what waited for a missing terrain is done.
         static bool Settle(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, bool opened = false);
 

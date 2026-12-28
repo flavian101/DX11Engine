@@ -41,7 +41,7 @@ follow from reading the code and were not tried.
 2. *Done:* **text on the screen**, with menus and fading to black ([ROADMAP.md](ROADMAP.md), "The screen").
 3. **"When ... then ..." with facts**: the story's memory. Saving, tasks and the interact key build on it.
 4. *Done:* **sound**: from a place, music, footsteps, echoes, volumes ([ROADMAP.md](ROADMAP.md), "Sound").
-5. **Who drives a character, following and paths**, for animals and companions.
+5. **Who drives a character, and following**, for animals and companions. *Done:* things that go along a path ([ROADMAP.md](ROADMAP.md), "Paths").
 6. **Atmosphere zones**: fog, exposure and colours by place or event.
 
 ## Small faults found on the way
@@ -85,7 +85,7 @@ Three facts decide what can be made without code today:
 | Cut-scenes: a camera for a place, one that looks at somebody, a player who stands still meanwhile | 4 | small |
 | Values keyframes do not reach (a graph's numbers, the environment, waves, switches) | 4 | small |
 | Characters that are not the player (who drives a Character controller) | 4 | small |
-| Following a path (spline) | 4 | medium |
+| Following a path (spline): *done*, but for characters | 4 | small |
 | Interact key: press E to read, take, open, mount | 4 | small |
 | Time of day, fog, exposure, wind and colours that change in a place or on an event | 4 | medium |
 | The camera goes through leaves and other things without a Collider | 4 | small |
@@ -170,10 +170,8 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Following a path (spline) (importance 4, medium)
 
-- **What is there:** No path or spline component. The only spline is inside rivers: centripetal Catmull-Rom (sc/scene/water/RiverShape.cpp:35) with points edited in the viewport (RiverComponent::points).
-- **Today:** Keyframes with Smooth position keys pass through their points without corners; the turning must be keyed too, speed is uneven and heights over terrain must be typed in. A Rotator parent makes circles.
-- **Others:** Unreal: Spline components. Unity: Splines package (animate along a spline). Godot: Path3D + PathFollow3D (progress along the curve).
-- **Proposal:** PathComponent {points, closed} with the River's handles for editing, and FollowPathComponent {path, speed, loop/there and back/once, turn along it, stay on the ground, start on Trigger, stop at the end}. Works on any entity (fireflies, a boat, a camera, a bird) and, with drivenBy, on a character. Share the curve code with RiverShape.
+- **What is there:** Done ([ROADMAP.md](ROADMAP.md), "Paths"): a *Path* drawn in the viewport, and *Follow path* on whatever goes along it: speed, stops / goes back / starts again, on a Trigger, beside or above the line, on the ground, turning with it.
+- **What is left:** A Character controller does not walk along a path: it is always the player's (see "Characters that are not the player"). Waiting at a point, another speed on a stretch, and an event at a place of the path are not there; keyframes cannot move something along one. A river keeps its own course.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprint-splines-in-unreal-engine, https://docs.unity3d.com/Packages/com.unity.splines@2.7/manual/index.html, https://docs.godotengine.org/en/stable/classes/class_pathfollow3d.html
 
 ### Interact key: press E to read, take, open, mount (importance 4, small)

@@ -79,6 +79,12 @@ namespace DXEngine::ViewportIcons
                 icon.icon = e.Has<SceneDoorComponent>() ? Icon::Door : Icon::Trigger;
                 colour = pal.kindTrigger;
             }
+            else if (e.Has<PathComponent>() && !e.Has<MeshRendererComponent>())
+            {
+                if (!settings.paths) continue;
+                icon.icon = Icon::Path;
+                colour = pal.kindPath;
+            }
             else continue;
 
             const DirectX::XMFLOAT3 at{ transform.world._41, transform.world._42, transform.world._43 };

@@ -27,6 +27,7 @@ namespace DXEngine
         int   showIcons = 7;           // viewport Show menu: icons of lights (1), cameras (2), particle emitters (4)
         bool  showScreen = true;       // ... : the game's texts and buttons over the scene
         bool  soundIcons = true;       // ... : icons of sounds
+        bool  pathIcons = true;        // ... : icons of paths
         bool  soundMuted = false;      // the toolbar's loudspeaker
         float soundVolume = 1.0f;      // ... (0 .. 1)
         bool  cameraPreview = true;    // viewport Show menu: a selected camera's view in the corner

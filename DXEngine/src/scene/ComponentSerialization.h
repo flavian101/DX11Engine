@@ -268,10 +268,10 @@ namespace DXEngine
             return out;
         }
 
-        // The 4-byte values of a base64 text; empty when it is not one.
+        // The values of a base64 text; empty when it is not one.
         template<class T> std::vector<T> FromBase64(const std::string& text)
         {
-            static_assert(sizeof(T) == 4);
+            static_assert(std::is_trivially_copyable_v<T>);
             std::vector<unsigned char> bytes;
             bytes.reserve(text.size() / 4 * 3);
             uint32_t held = 0;
@@ -284,8 +284,8 @@ namespace DXEngine
                 held = held << 6 | static_cast<uint32_t>(at - kBase64);
                 if ((bits += 6) >= 8) bytes.push_back(static_cast<unsigned char>(held >> (bits -= 8)));
             }
-            std::vector<T> out(bytes.size() / 4);
-            if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * 4);
+            std::vector<T> out(bytes.size() / sizeof(T));
+            if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * sizeof(T));
             return out;
         }
     }
