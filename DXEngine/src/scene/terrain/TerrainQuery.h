@@ -33,8 +33,8 @@ namespace DXEngine
         bool Raycast(Scene& scene, const DirectX::XMFLOAT3& origin, const DirectX::XMFLOAT3& direction, TerrainHit& hit,
                      float maxDistance = 1.0e9f, const Filter& filter = {});
 
-        // The height of the ground at a place of the world: the LOWEST where terrains overlap (joined ones share their edge, so it is
-        // the same there). False where there is no ground. 'terrain', when given, says whose ground it was.
+        // The height of the ground at a place of the world. Where terrains overlap it is the one seen from above: the highest that has no hole
+        // there (joined ones share their edge, so it is the same there). False where there is no ground. 'terrain', when given, says whose ground it was.
         bool HeightAt(Scene& scene, float x, float z, float& height, const Filter& filter = {}, Entity* terrain = nullptr);
 
         // The terrain whose ground lies at (x, z) (as HeightAt), or an invalid entity.

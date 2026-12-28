@@ -685,7 +685,7 @@ needs the one before it):
 **How the code is organised** (the terrain / water / foliage revamp, in phases; Phases 1 to 6 done, tested without a screen):
 * Folders: `scene/terrain/` (the ground, its data, sculpting, paint, layers, joins), `scene/water/`, `scene/foliage/`.
 * `TerrainQuery` is the one way to ask about the ground: `Raycast` (nearest terrain, any transform; a filter keeps a brush on the terrains it may
-  touch; holes are seen through only for picking), `HeightAt` (the lowest ground where terrains overlap), `TerrainAt`. The brush, the water tools
+  touch; holes are seen through only for picking), `HeightAt` (where terrains overlap the one seen from above: the highest without a hole there), `TerrainAt`. The brush, the water tools
   and the Create menu use it. Test: `terrain_query_tests`.
 * Every brush stroke is a `TerrainEditing::ITerrainStroke` (`Move`, `Finish`), made by `TerrainEditing::BeginStroke` from a `BrushAction` (sculpt,
   paint, hole): the choice of stroke is made in one place, and the viewport holds one stroke.

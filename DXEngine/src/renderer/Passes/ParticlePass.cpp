@@ -93,6 +93,8 @@ namespace DXEngine
 
         const bool lit = std::any_of(batch.draws.begin(), batch.draws.end(), [](const ParticleDraw& d) { return d.render->lighting > 0.0f; });
         if (lit) m_Drawer.BindLights(ctx, RHI::ShaderStage::Vertex);          // (lit corner by corner: puffs are big and soft, and many)
+        else if (RHI::ISampler* shadows = ctx.services->resources->GetShadowSampler())
+            cmd->SetSampler(shadows, 1, RHI::ShaderStage::Vertex);           // (not read then, but the shader has it: Direct3D warns at every draw without)
 
         // 4. One draw per emitter, far effect first.
         for (const ParticleDraw& draw : batch.draws)

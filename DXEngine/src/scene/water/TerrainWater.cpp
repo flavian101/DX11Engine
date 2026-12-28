@@ -41,6 +41,7 @@ namespace DXEngine
             {
                 return std::fabs(wx - x) <= ground->Width() * 0.5f + 1e-3f && std::fabs(wz - z) <= ground->Depth() * 0.5f + 1e-3f;
             }
+            bool Hole(float wx, float wz) const { return ground->HoleAt(wx - x, wz - z); }
             // the height of a sample as it was before the river dug
             float Sample(uint32_t c, uint32_t r) const
             {
@@ -86,12 +87,22 @@ namespace DXEngine
             return land;
         }
 
+        // Where terrains lie over each other the ground is what one sees from above (as TerrainQuery::HeightAt): the highest that is not cut
+        // away there. 'top' starts as kNone, 'topIsHole' as true.
+        void OnTop(float& top, bool& topIsHole, float height, bool hole)
+        {
+            if (top != kNone && (hole != topIsHole ? hole : height <= top)) return;
+            top = height;
+            topIsHole = hole;
+        }
+
         float HeightOfLand(const std::vector<Land>& land, float x, float z)
         {
-            float lowest = kNone;
+            float top = kNone;
+            bool topIsHole = true;
             for (const Land& l : land)
-                if (l.Holds(x, z)) lowest = std::min(lowest, l.Height(x, z));
-            return lowest;
+                if (l.Holds(x, z)) OnTop(top, topIsHole, l.Height(x, z), l.Hole(x, z));
+            return top;
         }
 
         GroundFunction GroundOf(const std::vector<Land>& land)
@@ -137,6 +148,7 @@ namespace DXEngine
             map.columns = static_cast<int>(std::floor((x1 - map.x0) / step + 0.5f)) + 1;
             map.rows = static_cast<int>(std::floor((z1 - map.z0) / step + 0.5f)) + 1;
             map.height.assign(static_cast<size_t>(map.columns) * map.rows, kNone);
+            std::vector<bool> hole(map.height.size(), true);
             for (const Land& l : land)
             {
                 const int c0 = std::max(static_cast<int>(std::ceil((l.Left() - map.x0) / step - 1e-3f)), 0);
@@ -146,8 +158,11 @@ namespace DXEngine
                 for (int r = r0; r <= r1; ++r)
                     for (int c = c0; c <= c1; ++c)
                     {
-                        float& h = map.height[static_cast<size_t>(r) * map.columns + c];
-                        h = std::min(h, l.Height(map.x0 + c * step, map.z0 + r * step));
+                        const size_t at = static_cast<size_t>(r) * map.columns + c;
+                        const float x = map.x0 + c * step, z = map.z0 + r * step;
+                        bool topIsHole = hole[at];
+                        OnTop(map.height[at], topIsHole, l.Height(x, z), l.Hole(x, z));
+                        hole[at] = topIsHole;
                     }
             }
             return map;
@@ -528,7 +543,7 @@ namespace DXEngine
 
         // ---------------------------------------------------------------- the bed
         // New heights for the samples of one terrain that the river's channel and banks cover.
-        std::unordered_map<uint32_t, float> Channel(const Land& l, const RiverComponent& river, const RiverShape& shape)
+        std::unordered_map<uint32_t, float> Channel(const std::vector<Land>& land, const Land& l, const RiverComponent& river, const RiverShape& shape)
         {
             std::unordered_map<uint32_t, float> out;
             const std::vector<RiverNode>& nodes = shape.nodes;
@@ -569,6 +584,8 @@ namespace DXEngine
             for (const auto& [at, n] : nearest)
             {
                 const uint32_t c = at % l.ground->Columns(), r = at / l.ground->Columns();
+                // under another terrain the river does not run (joined ones share their edge: there both are dug)
+                if (land.size() > 1 && HeightOfLand(land, l.Left() + c * spacing, l.Front() + r * spacing) > l.y + l.Sample(c, r) + 0.05f) continue;
                 const float h = l.Sample(c, r), surface = n.surface - l.y, rim = surface - 0.12f;
                 float next = h;
                 if (n.distance <= n.half)
@@ -662,11 +679,15 @@ namespace DXEngine
                         bed->terrains.push_back(d);
                         bed->terrains.back().stale = true;
                     }
+            // (all of them before the first one changes: each looks at the others, and digging gives a terrain new heights)
+            std::vector<std::unordered_map<uint32_t, float>> channels(land.size());
+            if (dig && settings.carve && shape.nodes.size() > 1)
+                for (size_t i = 0; i < land.size(); ++i) channels[i] = Channel(land, land[i], settings, shape);
             bool changed = false;
-            for (const Land& l : land)
+            for (size_t i = 0; i < land.size(); ++i)
             {
-                std::unordered_map<uint32_t, float> wanted;
-                if (dig && settings.carve && shape.nodes.size() > 1) wanted = Channel(l, settings, shape);
+                const Land& l = land[i];
+                std::unordered_map<uint32_t, float>& wanted = channels[i];
                 if (wanted.empty() && l.dug.empty()) continue;
 
                 Entity owner = l.entity;

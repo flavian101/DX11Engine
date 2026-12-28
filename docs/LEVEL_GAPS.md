@@ -157,28 +157,35 @@ See ENGINE_GAPS.md. The height fog does most of the work here and does it well. 
 
 - **How it was done:** Seven emitters with very large, very faint particles. Each has to be placed and sized by hand.
 
-## Two faults found on the way
+## Two faults found on the way, both fixed
 
-Neither is fixed. The scene goes round both.
-
-* **A character climbs stairs at a sixth of its speed.** On steps 0.2 m high and 0.32 m deep (32 degrees) a player who runs 5.2 m/s moved forward at about 0.8 m/s: three flights of 10 m
-  took a minute. On a smooth slope of the same angle it keeps its full speed. Each flight in the scene now has an invisible Box collider laid over the edges of its steps ("Ramp over the
-  steps"), and the same stairs take 13 seconds. Games often do this by hand, but it should not be needed. Where to look: how `PhysicsWorld::MoveCharacter` steps up
-  (`ExtendedUpdate`, `DXEngine/src/physics/PhysicsWorld.cpp`); not looked into.
-* **A river measures from the wrong ground where two terrains lie over each other.** With a coarse terrain far below the real one, the river dug 22 m too deep and took an island in
-  the lake with it. Holes in the lower terrain would not help, as the river does not ask for them (`Land::Holds`, `DXEngine/src/scene/water/TerrainWater.cpp`). The mountains in the scene
-  are four terrains *beside* the first one for this reason.
+* **A character climbed stairs at a fraction of its speed.** The round of its foot touches the edge of the next step nearly all the time, which the physics library takes for a slope too
+  steep to stand on. That cost a third of the speed on the kit's stairs, and the Character controller took each of these moments for a wall and began to accelerate again. Now it
+  lifts over a low edge, goes the whole way and sets down (`PhysicsWorld::MoveCharacter`). Measured: 98 to 101 % of full speed on steps from 0.15 to 0.35 m high, at 30, 60 and 240 pictures a
+  second. In the level, three flights that took a minute take 12 seconds. The invisible boxes over the stairs ("Ramp over the steps") are not needed any more and can be deleted.
+* **A river measured from the wrong ground where two terrains lie over each other.** It took the lowest, dug 22 m too deep and took an island in the lake with it. Now the ground is what one
+  sees from above, everywhere: the highest that has no hole there (`TerrainQuery::HeightAt`, `TerrainWater`), and a river leaves a terrain alone that lies under another. So a large, coarse terrain for
+  the mountains may lie under the whole level.
 
 ## What worked well
 
 Terrain cliffs with rock laid on from three sides, the height fog, the river that dug its own bed and fell nearly 100 m, lamps by the dozen, the Scatter's rules, collision on
 every piece of the kit, echoes in the halls, place names, and the gate as a shortcut (a Mover and a Trigger). None of these needed anything new.
 
-## The order I would build them in
+## The order to build them in
 
-1. **Respawn, falling to one's death, a fire to rest at.** Without them a level with cliffs cannot be played.
-2. **Simple building shapes.** Then you can make levels yourself, without a script and without a kit.
-3. **The path, and ground shaped by it.** Terraces, roads and keep-out come from the same piece of work.
-4. **Rows of pieces.**
-5. **Interact key and ladders.**
-6. Fighting.
+What every game can use comes first; what belongs to this kind of game comes after.
+
+**The engine**
+
+1. **Simple building shapes.** Then you can make levels yourself, without a script and without a kit.
+2. **The path, and ground shaped by it.** Terraces, roads and keep-out areas for plants come from the same piece of work.
+3. **Rows of pieces**, along a line or a path.
+4. **Cliff pieces that lie against the slope**, and models that run into the ground without an edge.
+5. **Decals, wind, light shafts.**
+
+**The game's side** (still as components, but only wanted by some games)
+
+6. **Respawn, falling to one's death, a fire to rest at.** Without them a level with cliffs cannot be played to its end.
+7. **Interact key and ladders.**
+8. **Fighting.**

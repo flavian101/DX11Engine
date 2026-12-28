@@ -188,7 +188,7 @@ Measured on this laptop (Quadro P520) in Release at 1920 x 1080, in six places: 
 | A. ... to G. ... | The places of your map |
 | The crag | The ground one walks on |
 | The mountains around, ... | Four coarse terrains round the first, 2 km wide together. Only to be looked at |
-| Stairs | The flights. Over each lies an invisible smooth ramp, so that one runs up without bumping |
+| Stairs | The flights. The invisible ramps over them were needed before characters could climb steps at full speed; they can be deleted |
 | Terrace walls | The masonry that goes down into the cliffs |
 | Rock faces | Models leant against the ground, for what the ground cannot do |
 | The high monastery | Towers one can only see |

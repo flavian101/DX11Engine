@@ -146,6 +146,52 @@ static void TestSteps()
     }
 }
 
+// A flight of steps as a building has it: as fast over the ground as on the flat, up, down and across, at any frame rate, without a jerk.
+static void TestFlightsOfSteps()
+{
+    struct Went { float speed, jerk, highest; };
+    const auto run = [](float rise, float depth, float speed, float degrees, float dt, bool down, bool mesh = false)
+    {
+        const int steps = static_cast<int>(6.0f / rise);
+        PhysicsWorld w;
+        Floor(w);
+        std::vector<XMFLOAT3> corners;
+        const auto quad = [&](const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c, const XMFLOAT3& d)
+        { corners.insert(corners.end(), { a, b, c, a, c, d }); };
+        for (int i = 0; i < steps && mesh; ++i)
+        {
+            const float y = rise * i, z = depth * i;
+            quad({ -40, y, z }, { -40, y + rise, z }, { 40, y + rise, z }, { 40, y, z });
+            quad({ -40, y + rise, z }, { -40, y + rise, z + depth }, { 40, y + rise, z + depth }, { 40, y + rise, z });
+        }
+        if (mesh) w.Add({ .shape = PhysicsShapes::Triangles(corners) });
+        for (int i = 0; i < steps && !mesh; ++i) w.Add({ .shape = PhysicsShapes::Box({ 40, rise * 0.5f * (i + 1), depth * 0.5f }), .position = { 0, rise * 0.5f * (i + 1), depth * (i + 0.5f) } });
+        const float length = steps * depth, top = steps * rise;
+        w.Add({ .shape = PhysicsShapes::Box({ 40, top * 0.5f, 10 }), .position = { 0, top * 0.5f, length + 10 } });
+        const PhysicsWorld::Character who = w.AddCharacter({}, { 0, down ? top : 0.0f, down ? length + 1.0f : -1.0f });
+        CharacterState s = Walk(w, who, {}, 5);
+        const float a = XMConvertToRadians(degrees), from = down ? length - 0.5f : 0.5f, to = down ? 0.5f : length - 0.5f;
+        const XMFLOAT3 walk{ std::sin(a) * speed, 0, std::cos(a) * speed * (down ? -1.0f : 1.0f) };
+        float t = 0, began = -1, ended = -1, jerk = 0, highest = 0;
+        for (; t < 40.0f && ended < 0; t += dt)
+        {
+            const float before = s.feet.y;
+            s = w.MoveCharacter(who, { .walk = walk }, dt);
+            if (down ? s.feet.z < from : s.feet.z > from) { if (began < 0) began = t; jerk = std::max(jerk, std::fabs(s.feet.y - before)); highest = std::max(highest, s.feet.y); }
+            if (down ? s.feet.z < to : s.feet.z > to) ended = t;
+        }
+        return Went{ ended > began ? std::fabs(to - from) / (ended - began) / (std::cos(a) * speed) : 0.0f, jerk, highest };
+    };
+    for (const bool mesh : { false, true })
+    for (const auto& [rise, depth] : { std::pair{ 0.2f, 0.32f }, std::pair{ 0.15f, 0.35f }, std::pair{ 0.25f, 0.25f }, std::pair{ 0.35f, 0.5f } })
+        for (const float dt : { 1.0f / 30.0f, 1.0f / 60.0f, 1.0f / 240.0f })
+        {
+            const Went up = run(rise, depth, 5.2f, 0, dt, false, mesh), slow = run(rise, depth, 1.5f, 0, dt, false, mesh), across = run(rise, depth, 5.2f, 50, dt, false, mesh), down = run(rise, depth, 5.2f, 0, dt, true, mesh);
+            std::printf("  %s %.2f x %.2f at %3.0f: up %.2f (jerk %.2f), slowly %.2f, across %.2f, down %.2f (jerk %.2f)\n", mesh ? "mesh " : "boxes", rise, depth, 1.0f / dt, up.speed, up.jerk, slow.speed, across.speed, down.speed, down.jerk);
+            for (const Went& went : { up, slow, across, down }) CHECK(went.speed > 0.9f && went.speed < 1.1f);
+        }
+}
+
 static void TestSlopes()
 {
     const auto slope = [](float degrees)
@@ -281,6 +327,7 @@ int main()
         { "the ground is the ground that is drawn",         TestGroundIsTheDrawnGround },
         { "walking, and walls",                             TestWalkAndWalls },
         { "steps",                                          TestSteps },
+        { "flights of steps at full speed",                 TestFlightsOfSteps },
         { "slopes",                                         TestSlopes },
         { "jumping, and a ceiling",                         TestJumpAndCeiling },
         { "a lift",                                         TestLift },

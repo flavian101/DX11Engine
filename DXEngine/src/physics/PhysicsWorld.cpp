@@ -4,6 +4,7 @@
 #include "core/Log.h"
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhase.h>
@@ -36,6 +37,8 @@ namespace DXEngine
         constexpr JPH::uint kMostBodies = 65536;
         constexpr float kStickDown = 0.5f;           // metres: walking down a slope or a step keeps the feet on it instead of hopping
         constexpr float kFar = 100000.0f;            // metres: "at any depth"
+        constexpr float kLeastStep = 0.02f;          // metres: up a slanted edge at least so far at a time, or it slides back down
+        constexpr float kFootingAhead = 0.15f;       // metres: and only when there is something to stand on so far ahead
         constexpr float kStepNoticed = 0.02f;        // metres: a jump in height no larger is just uneven ground
         constexpr float kSinks = 0.005f;             // metres: how far things at rest may be in each other (it keeps them from trembling)
         constexpr float kLongest = 0.1f;             // seconds: a longer frame counts as this
@@ -212,6 +215,19 @@ namespace DXEngine
             if (!system.GetNarrowPhaseQueryNoLock().CastRay(down, hit)) return false;
             const JPH::BodyLockRead lock(system.GetBodyLockInterfaceNoLock(), hit.mBodyID);
             return lock.Succeeded() && !c.IsSlopeTooSteep(lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, down.GetPointOnRay(hit.mFraction)));
+        }
+
+        // How far a character at 'feet' could be lifted, at most 'height'.
+        float RoomAbove(const JPH::CharacterVirtual& c, JPH::RVec3Arg feet, float height) const
+        {
+            // (a little smaller than it is: the wall it leans on is not in the way)
+            constexpr float kSlimmer = 0.96f;
+            const JPH::Vec3 up(0, height, 0);
+            const JPH::RMat44 at = JPH::RMat44::sRotationTranslation(c.GetRotation(), feet).PreTranslated(c.GetShape()->GetCenterOfMass());
+            const JPH::RShapeCast lift(c.GetShape(), JPH::Vec3::sReplicate(kSlimmer), at, up);
+            JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+            system.GetNarrowPhaseQueryNoLock().CastShape(lift, {}, feet, hit, system.GetDefaultBroadPhaseLayerFilter(kMoving), system.GetDefaultLayerFilter(kMoving));
+            return hit.HadHit() ? hit.mHit.mFraction * height : height;
         }
 
         JPH::BroadPhaseLayerInterfaceTable     phases;
@@ -579,12 +595,50 @@ namespace DXEngine
         const JPH::ShapeFilter anyShape;
         JPH::CharacterVirtual::ExtendedUpdateSettings how;
         how.mStickToFloorStepDown = JPH::Vec3::sZero();                  // (done below: over a hilltop as well)
-        how.mWalkStairsStepUp = JPH::Vec3(0, stood && !jumps ? w.shape.stepHeight : 0.0f, 0);
+        how.mWalkStairsStepUp = JPH::Vec3::sZero();                      // (the same)
         c.ExtendedUpdate(seconds, JPH::Vec3(0, -std::max(move.gravity, 0.0f), 0), how, phases, layers, anyBody, anyShape, m->temp);
 
         const auto standing = [&] { return m->Standing(c, w.shape, stood && !jumps); };
         if (stood && !jumps && !standing())
             c.StickToFloor(JPH::Vec3(0, -kStickDown, 0), phases, layers, anyBody, anyShape, m->temp);
+
+        // A step: something low took a part of the way. The whole way once more, lifted over it and set down again. Whoever climbs a flight
+        // touches the edge of the next step with the round of the foot nearly all the time, from the side. To Jolt's own WalkStairs that is a
+        // slope too steep to stand on, and it stays behind; here Standing judges the footing, and nothing of the speed is lost.
+        const float wanted = walk.Length();
+        if (stood && !jumps && w.shape.stepHeight > 0.0f && wanted > 1e-3f)
+        {
+            const JPH::Vec3 ahead = walk / wanted;
+            const auto got = [&] { return JPH::Vec3(c.GetPosition() - before).Dot(ahead) - under.Dot(ahead) * seconds; };
+            const float plain = got();
+            if (plain < 0.99f * wanted * seconds)
+            {
+                JPH::StateRecorderImpl there;
+                c.SaveState(there);
+                const float room = m->RoomAbove(c, before, w.shape.stepHeight);
+                bool over = false;
+                if (room > 1e-3f)
+                {
+                    c.SetPosition(before + JPH::Vec3(0, room, 0));
+                    c.SetLinearVelocity(walk + under);
+                    c.Update(seconds, JPH::Vec3::sZero(), phases, layers, anyBody, anyShape, m->temp);
+                    // (what holds the foot may be no higher than a step, wherever the round of the foot comes to rest on it)
+                    over = got() > plain + 0.05f * wanted * seconds
+                        && c.StickToFloor(JPH::Vec3(0, -room - kStickDown, 0), phases, layers, anyBody, anyShape, m->temp) && standing()
+                        && static_cast<float>(c.GetGroundPosition().GetY() - before.GetY()) < w.shape.stepHeight + kSinks;
+                }
+                if (!over)
+                {
+                    there.Rewind();
+                    c.RestoreState(there);
+                    // On the slanted front of something low there is no footing yet, but a little farther on there is: that Jolt looks for
+                    if (c.CanWalkStairs(walk + under))
+                        c.WalkStairs(seconds, JPH::Vec3(0, w.shape.stepHeight, 0), ahead * std::max(kLeastStep, wanted * seconds - std::max(plain, 0.0f)), ahead * kFootingAhead,
+                                     JPH::Vec3::sZero(), phases, layers, anyBody, anyShape, m->temp);
+                }
+                c.SetLinearVelocity(speed);
+            }
+        }
 
         // ---- what came of it
         const float rose = static_cast<float>(c.GetPosition().GetY() - before.GetY());

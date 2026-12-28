@@ -198,6 +198,37 @@ static void TestARiverRunsDownAndFalls()
 }
 
 
+// A second terrain far below, as a coarse one that carries the mountains around: the river and the lake are the same as without it, and
+// it is not dug into.
+static void TestTerrainFarBelowDoesNotMatter()
+{
+    std::vector<float> dug[2];
+    std::vector<RiverNode> course[2];
+    Extent lake[2];
+    for (const bool below : { false, true })
+    {
+        Scene scene;
+        Entity deep;
+        std::vector<float> was;
+        if (below)
+        {
+            deep = MakeGround(scene, [](float x, float z) { return 0.3f * std::sin(x * 0.2f) * std::cos(z * 0.2f); });
+            deep.Get<TransformComponent>().position.y = -30.0f;
+            TransformSystem::Update(scene);
+            was = Heights(deep);
+        }
+        Entity ground = MakeGround(scene, [](float x, float z) { return std::hypot(x + 40.0f, z - 45.0f) < 10.0f ? Cliff(x, z) - 3.0f : Cliff(x, z); });
+        lake[below] = Of(scene, TerrainWater::CreateLake(scene, -40.0f, 45.0f, 19.0f, nullptr));
+        Entity river = TerrainWater::CreateRiver(scene, { { -50, 0, 0 }, { 0, 0, 6 }, { 50, 0, 0 } }, nullptr);
+        dug[below] = Heights(ground);
+        course[below] = TerrainWater::ShapeOf(scene, river).nodes;
+        if (below) CHECK(Heights(deep) == was);
+    }
+    CHECK(dug[0] == dug[1] && course[0].size() > 30 && course[0].size() == course[1].size());
+    for (size_t i = 0; i < std::min(course[0].size(), course[1].size()); ++i) CHECK(std::fabs(course[0][i].centre.y - course[1][i].centre.y) < 1e-4f);
+    CHECK(!lake[0].empty() && std::fabs(lake[0].x0 - lake[1].x0) < 1e-3f && std::fabs(lake[0].x1 - lake[1].x1) < 1e-3f);
+}
+
 // The river is changed while its ground is not loaded (the file is missing): when it is there again, the old bed is put back and the new one dug.
 static void TestARiverWaitsForItsGround()
 {
@@ -431,6 +462,8 @@ int main()
     TestALakeFillsOnlyItsOwnHollow();
     std::printf("TestALakeStaysWithinItsReach\n");
     TestALakeStaysWithinItsReach();
+    std::printf("TestTerrainFarBelowDoesNotMatter\n");
+    TestTerrainFarBelowDoesNotMatter();
     std::printf("TestARiverWaitsForItsGround\n");
     TestARiverWaitsForItsGround();
     std::printf("TestARiverRunsDownAndFalls\n");

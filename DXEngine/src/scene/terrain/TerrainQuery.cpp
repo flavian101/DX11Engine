@@ -66,14 +66,15 @@ namespace DXEngine::TerrainQuery
 
     bool HeightAt(Scene& scene, float x, float z, float& height, const Filter& filter, Entity* which)
     {
-        float lowest = 0.0f;
-        bool found = false;
+        float top = 0.0f;
+        bool found = false, topIsHole = true;
         for (auto [id, terrain, transform] : scene.Registry().view<TerrainComponent, TransformComponent>().each())
         {
             if (!terrain.heightfield || !Wanted(filter, id)) continue;
             const Heightfield& ground = *terrain.heightfield;
             const XMFLOAT4X4& w = transform.world;
             float h = 0.0f;
+            bool hole = false;
             if (Upright(w))
             {
                 XMMATRIX inverse;
@@ -84,6 +85,7 @@ namespace DXEngine::TerrainQuery
                 XMFLOAT3 world;
                 XMStoreFloat3(&world, XMVector3Transform(XMVectorSet(local.x, ground.HeightAt(local.x, local.z), local.z, 1.0f), XMLoadFloat4x4(&w)));
                 h = world.y;
+                hole = ground.HoleAt(local.x, local.z);
             }
             else                                                 // tilted: drop a ray onto this one ground from just above its highest point
             {
@@ -100,13 +102,20 @@ namespace DXEngine::TerrainQuery
                 TerrainHit hit;
                 if (!Raycast(scene, { x, top + 1.0f, z }, { 0.0f, -1.0f, 0.0f }, hit, 1.0e9f, Filter{ &one, filter.throughHoles })) continue;
                 h = hit.point.y;
+                if (ground.HoleCount() > 0)
+                {
+                    XMMATRIX inverse;
+                    XMFLOAT3 local;
+                    if (Inverse(w, inverse)) { XMStoreFloat3(&local, XMVector3Transform(XMLoadFloat3(&hit.point), inverse)); hole = ground.HoleAt(local.x, local.z); }
+                }
             }
-            if (found && h >= lowest) continue;
-            lowest = h;
+            if (found && (hole != topIsHole ? hole : h <= top)) continue;
+            top = h;
+            topIsHole = hole;
             found = true;
             if (which) *which = scene.Wrap(id);
         }
-        if (found) height = lowest;
+        if (found) height = top;
         return found;
     }
 

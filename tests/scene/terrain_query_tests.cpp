@@ -78,15 +78,21 @@ static void TestTurnedAndScaledTerrains()
     CHECK(TerrainQuery::TerrainAt(scene, 100.0f, -20.0f) == ground && !TerrainQuery::TerrainAt(scene, 900.0f, 0.0f).IsValid());
 }
 
-static void TestTheLowestGroundWhereTerrainsOverlap()
+static void TestTheGroundOnTopWhereTerrainsOverlap()
 {
     Scene scene;
-    Flat(scene, 0.0f, 0.0f, 0.0f, 4.0f, "a");
+    Entity a = Flat(scene, 0.0f, 0.0f, 0.0f, 4.0f, "a");
     Entity b = Flat(scene, 10.0f, 0.0f, 0.0f, 1.0f, "b");
     TransformSystem::Update(scene);
     float h = 0.0f;
     Entity which;
-    CHECK(TerrainQuery::HeightAt(scene, 5.0f, 0.0f, h, {}, &which) && Near(h, 1.0f) && which == b);
+    CHECK(TerrainQuery::HeightAt(scene, 5.0f, 0.0f, h, {}, &which) && Near(h, 4.0f) && which == a);
+    CHECK(TerrainQuery::HeightAt(scene, 40.0f, 0.0f, h, {}, &which) && Near(h, 1.0f) && which == b);       // past the edge of the other
+    a.Get<TerrainComponent>().heightfield->SetHole(37, 32, true);                                          // x 5..6: one looks down on the lower one
+    CHECK(TerrainQuery::HeightAt(scene, 5.5f, 0.5f, h, {}, &which) && Near(h, 1.0f) && which == b);
+    b.Get<TransformComponent>().position.x = 500.0f;
+    TransformSystem::Update(scene);
+    CHECK(TerrainQuery::HeightAt(scene, 5.5f, 0.5f, h, {}, &which) && Near(h, 4.0f) && which == a);       // nothing below: a hole has a height all the same
 }
 
 static void TestHolesAreSeenThroughOnlyWhenAsked()
@@ -111,7 +117,7 @@ int main()
     struct { const char* name; void (*fn)(); } tests[] = {
         { "query: a ray finds the nearest terrain",           TestARayFindsTheNearestTerrain },
         { "query: turned, scaled and tilted terrains",        TestTurnedAndScaledTerrains },
-        { "query: the lowest ground where terrains overlap",  TestTheLowestGroundWhereTerrainsOverlap },
+        { "query: the ground on top where terrains overlap",  TestTheGroundOnTopWhereTerrainsOverlap },
         { "query: holes are seen through only when asked",    TestHolesAreSeenThroughOnlyWhenAsked },
     };
     for (auto& t : tests)
