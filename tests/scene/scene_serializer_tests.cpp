@@ -1249,6 +1249,8 @@ static void TestTerrainRoundTrips()
     settings.amplitude = 7.5f; settings.featureSize = 41.0f; settings.octaves = 3; settings.uvRepeat = 6.0f;
     Entity ground = AddTerrain(f, settings);
     const Uuid id = f.scene.GetUuid(ground);
+    CHECK(CountOf(SceneSerializer::Save(f.scene, f.bridge).text, "\"variation\"") == 0);                // from before there was one: the file stays as it was
+    ground.Get<TerrainComponent>().variation = 0.6f;
 
     const auto saved = SceneSerializer::Save(f.scene, f.bridge);
     CHECK(saved.warnings.empty());
@@ -1260,6 +1262,7 @@ static void TestTerrainRoundTrips()
     CHECK(r.ok && r.warnings.empty() && f.bridge.terrainBuilds == 1);
     Entity back = loaded.FindByUuid(id);
     const TerrainComponent* t = back.TryGet<TerrainComponent>();
+    CHECK(t && t->variation == 0.6f);
     CHECK(t && t->settings == settings);
     CHECK(t && t->heightfield && t->heightfield->Columns() == 33 && t->heightfield->Rows() == 17);
     Heightfield direct(33, 17, 2.5f);

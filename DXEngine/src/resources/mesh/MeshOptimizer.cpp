@@ -50,7 +50,7 @@ namespace DXEngine::MeshOpt
 namespace DXEngine::MeshOpt
 {
     SimplifyResult Simplify(const uint32_t* indices, size_t indexCount, const float* positions, size_t vertexCount, size_t stride,
-                            size_t targetIndexCount, float maxError, const float* normals, size_t normalStride, const uint8_t* locked)
+                            size_t targetIndexCount, float maxError, const float* normals, size_t normalStride, const uint8_t* locked, bool prune, float normalWeight)
     {
         SimplifyResult result;
         if (!positions || stride < sizeof(float) * 3 || !ValidTriangles(indices, indexCount, vertexCount))
@@ -59,13 +59,13 @@ namespace DXEngine::MeshOpt
 
         result.indices.resize(indexCount);
         const bool withNormals = normals && normalStride >= sizeof(float) * 3;
-        const float weights[3] = { 0.5f, 0.5f, 0.5f };
+        const float weights[3] = { normalWeight, normalWeight, normalWeight };
         // Prune: separate small pieces may go (otherwise a model of many planks cannot get much coarser)
         const size_t count = meshopt_simplifyWithAttributes(result.indices.data(), indices, indexCount, positions, vertexCount, stride,
                                                             withNormals ? normals : nullptr, withNormals ? normalStride : 0,
                                                             withNormals ? weights : nullptr, withNormals ? 3 : 0,
                                                             reinterpret_cast<const unsigned char*>(locked), targetIndexCount, maxError,
-                                                            meshopt_SimplifyPrune, &result.error);
+                                                            prune ? meshopt_SimplifyPrune : 0, &result.error);
         if (count == 0 || count >= indexCount)
         {
             result.indices.clear();

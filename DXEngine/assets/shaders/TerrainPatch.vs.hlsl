@@ -247,6 +247,7 @@ PatchVertexOutput main(PatchVertexInput input)
     output.viewDir = CameraPosition - worldPos.xyz;
     output.time = Time;
     output.terrainCell = samplePos;
+    output.country = CountryAt(worldPos.xyz);
 #endif
     return output;
 }

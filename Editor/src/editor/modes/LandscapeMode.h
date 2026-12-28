@@ -82,6 +82,8 @@ namespace DXEngine
         bool LayerDetails(EditorContext& ctx, Entity selected);
         bool LayerRules(EditorContext& ctx, Entity selected);
         bool NeighboursSection(EditorContext& ctx, Entity selected);
+        bool CliffsSection(EditorContext& ctx, Entity selected);
+        bool NaturalSection(EditorContext& ctx, Entity selected);
 
         TerrainBrush& m_Brush;                             // EditorModes'
         TerrainBrushTool m_Tool;
@@ -90,6 +92,7 @@ namespace DXEngine
 
         // what the panel remembers between frames
         int   m_Preset = 1;
+        TerrainWeather m_Weather;                      // the settings of the Weather button
         bool  m_Hilly = false;
         float m_SeamBlend = TerrainStitch::kDefaultBlend;
         bool  m_SeamHalfway = false;

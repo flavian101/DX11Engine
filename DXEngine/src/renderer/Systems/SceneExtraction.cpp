@@ -2,8 +2,10 @@
 #include "SceneExtraction.h"
 #include "MotionHistory.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/rock/LooseStones.h"
 #include "scene/scatter/ScatterEditing.h"
 #include "scene/scatter/ScatterGenerator.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainGpu.h"
 #include "scene/terrain/TerrainLayerArrays.h"
@@ -178,6 +180,17 @@ namespace DXEngine
             d.splat1 = d.splat0 ? terrain.splatTextures[1].get() : nullptr;
             c.splats = d.splat1 ? 2.0f : (d.splat0 ? 1.0f : 0.0f);
             return d;
+        }
+
+        // The rock of the terrain's cliffs, when there is any to draw.
+        const CliffSkin* CliffsOf(const entt::registry& reg, entt::entity entity, TerrainPatchDraw& draw)
+        {
+            const CliffsComponent* cliffs = reg.try_get<CliffsComponent>(entity);
+            if (!cliffs || !cliffs->runtime.skin) return nullptr;
+            const CliffSettings& s = cliffs->runtime.skin->From().Inputs().settings;
+            draw.constants.cliffRock = static_cast<float>(s.rockLayer);
+            draw.constants.cliffLedge = static_cast<float>(s.ledgeLayer);
+            return cliffs->runtime.skin.get();
         }
 
         XMFLOAT3 ToTerrainSpace(const XMFLOAT4X4& world, const XMFLOAT3& p)
@@ -506,6 +519,33 @@ namespace DXEngine
                 ViewVolume local;
                 if (m_Config.frustumCulling) local = frustum.Moved(XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform.world)));
                 g->tree.Select(eye, settings, m_Config.frustumCulling ? &local : nullptr, m_NodeScratch);
+                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, layered, settings, eye));
+
+                // the rock on its steep ground: ordinary meshes, a draw a piece
+                if (const CliffSkin* cliffs = CliffsOf(reg, entity, m_PatchDraws.back()))
+                {
+                    const float scale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13), AxisLength(transform.world._21, transform.world._22, transform.world._23),
+                                                   AxisLength(transform.world._31, transform.world._32, transform.world._33) });
+                    for (const std::shared_ptr<CliffTile>& tile : cliffs->Tiles())
+                    {
+                        if (!tile->mesh || !tile->mesh->IsValid()) continue;
+                        ++stats.objectsSubmitted;
+                        DirectX::BoundingBox box;
+                        tile->box.Transform(box, XMLoadFloat4x4(&transform.world));
+                        if (m_Config.frustumCulling && frustum.Contains(box) == DISJOINT) { ++stats.objectsCulled; continue; }
+                        DrawItem rock;
+                        rock.mesh = tile->mesh;
+                        rock.lod = SelectLod(*tile->resource, scale, DistanceTo(box, LodEye(m_Config, camera)), camera, m_Config);
+                        rock.material = LodColour(m_Config, rock.lod, *material);
+                        rock.firstInstance = static_cast<uint32_t>(out.instances.size());
+                        rock.distanceToCamera = DistanceTo(box, camera.position);
+                        rock.receivesShadows = renderer.receivesShadows;
+                        rock.terrainPatch = &m_PatchDraws.back();
+                        if (rock.lod > 0) ++stats.objectsCoarser;
+                        out.instances.push_back(InstanceGPU{ transform.world });
+                        (queue == RenderQueue::Transparent ? out.transparent : out.opaque).push_back(std::move(rock));
+                    }
+                }
                 if (m_NodeScratch.empty()) { ++stats.objectsCulled; continue; }
                 const auto nearer = [&](const TerrainQuadtree::Node& n)
                 {
@@ -514,7 +554,6 @@ namespace DXEngine
                 };
                 std::sort(m_NodeScratch.begin(), m_NodeScratch.end(), [&](const auto& a, const auto& b) { return nearer(a) < nearer(b); });
 
-                m_PatchDraws.push_back(MakePatchDraw(*g, terrain, layered, settings, eye));
                 DrawItem item;
                 item.mesh = g->patch;
                 item.material = *material;
@@ -844,9 +883,9 @@ namespace DXEngine
     void SceneExtraction::ForEachScattered(Scene& scene, Use&& use) const
     {
         entt::registry& reg = scene.Registry();
-        for (auto [entity, scatter] : reg.view<ScatterComponent>().each())
+        EachScatter(reg, [&](entt::entity entity, const ScatterComponent& scatter)
         {
-            if (IsHidden(entity)) continue;
+            if (IsHidden(entity)) return;
             for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
             {
                 if (draw.item >= scatter.items.size() || (m_Hidden && m_Hidden->count(draw.surface) != 0)) continue;      // (what stands on a hidden thing is hidden)
@@ -880,7 +919,7 @@ namespace DXEngine
                     if (!m_ScatteredScratch.empty()) use(s);
                 }
             }
-        }
+        });
     }
 
     void SceneExtraction::ExtractShadowCasters(Scene& scene, std::vector<ShadowCaster>& items, std::vector<DirectX::BoundingSphere>& bounds,
@@ -975,6 +1014,29 @@ namespace DXEngine
                     c.cutout              = c.caster.CutoutMaterial();     // its material when it has holes (ShadowCaster::CutoutMaterial)
                     c.order               = static_cast<uint32_t>(m_CasterScratch.size());
                     m_CasterScratch.push_back(c);
+                }
+                if (const CliffsComponent* cliffs = reg.try_get<CliffsComponent>(entity); cliffs && cliffs->runtime.skin)
+                {
+                    const float scale = std::max({ AxisLength(transform.world._11, transform.world._12, transform.world._13), AxisLength(transform.world._21, transform.world._22, transform.world._23),
+                                                   AxisLength(transform.world._31, transform.world._32, transform.world._33) });
+                    for (const std::shared_ptr<CliffTile>& tile : cliffs->runtime.skin->Tiles())
+                    {
+                        if (!tile->mesh || !tile->mesh->IsValid()) continue;
+                        CasterCandidate c;
+                        c.sphere              = WorldSphereOf(tile->box, transform.world);
+                        c.caster.mesh         = tile->mesh.get();
+                        c.caster.material     = material->get();
+                        c.caster.submeshIndex = 0;
+                        c.caster.lod          = std::min(SelectLod(*tile->resource, scale, LodDistance(m_Config, *camera, c.sphere.Center, c.sphere.Radius), *camera, m_Config) + 1,
+                                                         tile->resource->GetLodCount() - 1);
+                        c.caster.lodScale     = m_Config.forcedLod < 0 ? scale : 0.0f;
+                        c.caster.world        = transform.world;
+                        c.sphere.Radius      *= m_Config.boundsMargin;
+                        c.cull                = static_cast<int>((*material)->GetCullMode());
+                        c.cutout              = c.caster.CutoutMaterial();
+                        c.order               = static_cast<uint32_t>(m_CasterScratch.size());
+                        m_CasterScratch.push_back(c);
+                    }
                 }
             }
         }

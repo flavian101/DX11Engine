@@ -31,8 +31,8 @@ namespace DXEngine
         };
         // The nearest thing the ray meets, nearer than 'within'. 'skip' (may be empty): the Scatters, and the surfaces, to leave out (hidden
         // ones ...). What is too far from the ray's origin to be drawn is not met. A big model whose triangles are still being sorted is
-        // passed through, unless 'wait'.
-        Hit Raycast(Scene& scene, const Ray& ray, float within = FLT_MAX, const std::function<bool(entt::entity)>& skip = {}, bool wait = false);
+        // passed through, unless 'wait'. 'stones': the stones at a river, a lake or a sea too ('scatter' is then the water, and there is no 'thing').
+        Hit Raycast(Scene& scene, const Ray& ray, float within = FLT_MAX, const std::function<bool(entt::entity)>& skip = {}, bool wait = false, bool stones = false);
 
         struct Standing
         {

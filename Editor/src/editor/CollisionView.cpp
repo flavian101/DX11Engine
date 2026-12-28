@@ -10,6 +10,7 @@
 #include "scene/Components.h"
 #include "scene/EditorFlags.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/rock/LooseStones.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include "scene/Scene.h"
 #include <cmath>
@@ -218,6 +219,8 @@ namespace DXEngine
         {
             if (const ScatterComponent* scatter = eye ? e.TryGet<ScatterComponent>() : nullptr; scatter && !hidden.contains(static_cast<uint32_t>(e.Id())))
                 PutScattered(lines, scene, *scatter, hidden, *eye, still, moving, room);
+            if (const PlacedStones* stones = eye ? LooseStones::Of(scene.Registry(), e.Id()) : nullptr; stones && !hidden.contains(static_cast<uint32_t>(e.Id())))
+                PutScattered(lines, scene, stones->scatter, hidden, *eye, still, moving, room);
         };
         if (!all)
         {
@@ -240,6 +243,7 @@ namespace DXEngine
         for (const entt::entity id : registry.view<CharacterControllerComponent, TransformComponent>(entt::exclude<ColliderComponent>)) show(scene.Wrap(id));
         for (const entt::entity id : registry.view<TriggerComponent, TransformComponent>()) showTrigger(scene.Wrap(id));
         for (const entt::entity id : registry.view<ScatterComponent>()) scattered(scene.Wrap(id));
+        for (const entt::entity id : registry.view<WaterComponent>()) scattered(scene.Wrap(id));
         return lines;
     }
 }

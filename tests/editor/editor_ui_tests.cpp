@@ -15,6 +15,8 @@
 #include "editor/modes/LandscapeMode.h"
 #include "editor/modes/ScatterMode.h"
 #include "scene/SceneFactory.h"
+#include "scene/terrain/CliffsComponent.h"
+#include "scene/terrain/Heightfield.h"
 #include "scene/terrain/Splatmap.h"
 #include "physics/ColliderComponent.h"
 #include "scene/terrain/TerrainData.h"
@@ -4594,6 +4596,71 @@ static void TestTerrainBiomeButtons()
     TerrainDataStore::Instance().Forget(t.settings.dataId);
 }
 
+// Landscape mode's Manage tab: rock on the steep ground and off again, all of the ground weathered; each an undo step.
+static void TestCliffsAndWeatherButtons()
+{
+    UiEnv env;
+    ModelLibrary models; ModelImporter importer; Assets::ImportLog log;
+    Scene scene; EditorContext ctx; ctx.scene = &scene;
+    ctx.makeBridge = [&]() -> std::unique_ptr<IAssetBridge>
+    { return std::make_unique<EngineAssetBridge>(nullptr, models, importer, log, std::filesystem::temp_directory_path().generic_string()); };
+    Entity ground = SceneFactory::CreateTerrain(scene, nullptr, "ground", TerrainEditing::FlatSettings(129, 129, 1.0f), MaterialFactory::CreateTerrainMaterial("ground"));
+    const Uuid id = scene.GetUuid(ground);
+    CHECK(TerrainEditing::MakeSculptable(scene, ground));
+    {
+        Heightfield& h = *ground.Get<TerrainComponent>().heightfield;           // a slope, then a wall
+        for (uint32_t row = 0; row < h.Rows(); ++row)
+            for (uint32_t column = 0; column < h.Columns(); ++column) h.At(column, row) = h.SampleZ(row) * 0.4f + 6.0f * std::clamp(h.SampleZ(row), 0.0f, 3.0f);
+        TerrainEditing::Publish(scene, ground, { 0, 0, 128, 128 }, nullptr);
+    }
+    UndoHistory history;
+    CHECK(history.Reset(scene, *ctx.makeBridge()).ok);
+    ctx.selection.Set(ground);
+    ctx.Modes().Enter(ctx, EditorModeId::Landscape);
+    ctx.Modes().Landscape().tools.tab = LandscapeMode::Tab::Manage;
+    bool open = true;
+    auto draw = [&]
+    {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(420, 720));
+        ctx.Modes().DrawWindow(ctx, &open);
+    };
+    const char* const panel = EditorModes::kWindowTitle;
+    for (int i = 0; i < 3; ++i) Frame(draw);
+    const ImGuiID tab = TabScope(panel, "landscape", "Manage");
+    const auto press = [&](const char* what)
+    {
+        ctx.selection.Set(ground = scene.FindByUuid(id));
+        Frame(draw);
+        ImGui::SetScrollY(ImGui::FindWindowByName(panel), 0.0f);
+        ctx.editsPending = false;
+        return ClickItem(draw, panel, what, tab);
+    };
+    CHECK(press("Rock on steep ground") && ground.Has<CliffsComponent>() && ctx.editsPending);
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    CliffSystem::Finish(scene);
+    CHECK(ground.Get<CliffsComponent>().runtime.skin && ground.Get<CliffsComponent>().runtime.skin->Triangles() > 100);
+    for (int i = 0; i < 3; ++i) Frame(draw);                                   // its settings drawn
+
+    const Heightfield before = *ground.Get<TerrainComponent>().heightfield;
+    const auto differs = [&]
+    {
+        const Heightfield& now = *scene.FindByUuid(id).Get<TerrainComponent>().heightfield;
+        float most = 0.0f;
+        for (uint32_t row = 0; row < now.Rows(); ++row)
+            for (uint32_t column = 0; column < now.Columns(); ++column) most = std::max(most, std::fabs(now.At(column, row) - before.At(column, row)));
+        return most;
+    };
+    CHECK(press("Weather the whole terrain") && ctx.editsPending && differs() > 0.3f);
+    CHECK(history.Record(scene, *ctx.makeBridge()).changed);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok && differs() == 0.0f && scene.FindByUuid(id).Has<CliffsComponent>());
+    CHECK(history.Redo(ctx, *ctx.makeBridge()).ok && differs() > 0.3f);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok);
+    CHECK(press("Take the rock away") && !ground.Has<CliffsComponent>() && ctx.editsPending);
+    CHECK(history.Undo(ctx, *ctx.makeBridge()).ok);
+    TerrainDataStore::Instance().Forget(scene.FindByUuid(id).Get<TerrainComponent>().settings.dataId);
+}
+
 
 // Clicks the close button on a component section of the Inspector (the small one at the section's right edge), scrolling down to it.
 template<typename Fn> static bool ClickRemove(Fn& draw, const char* section)
@@ -4773,6 +4840,7 @@ static void TestWaterRipplesSections()
     {
         ctx.selection.Set(e);
         for (int i = 0; i < 2; ++i) Frame(draw);
+        ImGui::SetScrollY(ImGui::FindWindowByName("Inspector"), 0.0f);        // (the button is at the top, and the last click may have been further down)
         ctx.editsPending = false;
         if (!ClickItem(draw, "Inspector", "Add component")) return false;
         const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
@@ -5509,6 +5577,7 @@ int main(int argc, char** argv)
         { "sounds: made, chosen, listened to, dropped, volumes", TestSounds },
         { "second view: own camera, own view, closes",      TestSecondViewPanel },
         { "landscape mode: biome presets ask before paint", TestTerrainBiomeButtons },
+        { "landscape mode: rock on steep ground, weathering", TestCliffsAndWeatherButtons },
         { "scene files: new, open, save, the question",     TestSceneFileController },
         { "scene files: open a chosen path",                TestSceneFileOpenPath },
         { "scene files: closing asks about unsaved changes", TestSceneFileQuit },

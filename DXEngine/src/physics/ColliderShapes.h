@@ -14,6 +14,7 @@
 namespace DXEngine
 {
     class Heightfield;
+    struct CliffTile;
     class MeshResource;
 
     namespace ColliderShapes
@@ -70,5 +71,7 @@ namespace DXEngine
         // ---- terrain: one shape per tile of the height grid (Heightfield::kTile squares along each side). A tile with holes is made of the
         // triangles that are left; one that is all hole gives null.
         PhysicsShapePtr GroundTile(const Heightfield& ground, uint32_t tileX, uint32_t tileZ, const DirectX::XMFLOAT4X4& toBody);
+        // A piece of the rock on its steep ground (CliffSkin), as it is drawn up close to within a few centimetres.
+        PhysicsShapePtr CliffPiece(const CliffTile& piece, const DirectX::XMFLOAT4X4& toBody);
     }
 }

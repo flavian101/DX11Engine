@@ -357,6 +357,7 @@ namespace DXEngine
                 material->CopyValuesFrom(*look->materials[0]);
             const std::vector<TerrainLayer> layers = source.terrain->layers;
             const std::string biome = source.terrain->biome;
+            const float variation = source.terrain->variation, heightBlend = source.terrain->heightBlend;
 
             Entity made = SceneFactory::CreateTerrain(scene, device, "Terrain", settings, material);      // (adds components: 'source.terrain' may move)
             if (!made.IsValid()) return Entity();
@@ -368,6 +369,8 @@ namespace DXEngine
             }
             ScatterSurfaces::AddBeside(scene, terrain, made);     // what is scattered on the one goes on over the other
             made.Get<TerrainComponent>().biome = biome;
+            made.Get<TerrainComponent>().variation = variation;
+            made.Get<TerrainComponent>().heightBlend = heightBlend;
             const Heightfield& shape = *made.Get<TerrainComponent>().heightfield;
             made.Get<TransformComponent>().position = { wanted.x0 + shape.Width() * 0.5f, source.y, wanted.z0 + shape.Depth() * 0.5f };
             TransformSystem::Update(scene);

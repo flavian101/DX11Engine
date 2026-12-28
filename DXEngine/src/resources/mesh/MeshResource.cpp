@@ -778,6 +778,12 @@ namespace DXEngine
                 }
         }
 
+        if (settings.keep && settings.keep->size() == vertexCount)
+        {
+            if (locked.empty()) locked = *settings.keep;
+            else for (size_t v = 0; v < vertexCount; ++v) locked[v] |= (*settings.keep)[v];
+        }
+
         size_t previousTriangles = 0;
         for (const IndexRange& r : base) previousTriangles += r.count / 3;
         std::vector<IndexRange> previous = base;
@@ -798,7 +804,7 @@ namespace DXEngine
                 if (from.count >= 3 * 8 && target < from.count)
                     simple = MeshOpt::Simplify(all.data() + from.start, from.count, positions, vertexCount, positionStride,
                                                target, settings.maxError, normals, normalStride,
-                                               locked.empty() ? nullptr : locked.data());
+                                               locked.empty() ? nullptr : locked.data(), !settings.keep, settings.normalWeight);
                 const IndexRange& before = previous[part];
                 if (simple.indices.empty() || simple.indices.size() >= before.count)
                 {

@@ -4,6 +4,7 @@
 #include "physics/ShapeCache.h"
 #include "scene/Components.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/rock/LooseStones.h"
 #include "scene/scatter/ScatterGenerator.h"
 #include <algorithm>
 #include <cfloat>
@@ -58,7 +59,8 @@ namespace DXEngine
         std::vector<Source> sources;
         std::vector<const ScatterItem*> items;                       // of each source
         std::vector<const FoliageModels*> shapes;
-        for (const auto [id, scatter] : registry.view<ScatterComponent>().each())
+        EachScatter(registry, [&](entt::entity id, const ScatterComponent& scatter)
+        {
             for (const ScatterComponent::Runtime::Draw& draw : scatter.runtime.draws)
             {
                 if (draw.item >= scatter.items.size()) continue;
@@ -74,6 +76,7 @@ namespace DXEngine
                 items.push_back(&item);
                 shapes.push_back(scatter.runtime.shapes.get());
             }
+        });
 
         const bool sameThings = m_Started && sources.size() == m_Sources.size()
             && std::equal(sources.begin(), sources.end(), m_Sources.begin(), [](const Source& a, const Source& b) { return a.SameThings(b); });

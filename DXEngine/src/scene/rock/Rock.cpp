@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "scene/rock/Rock.h"
+#include "scene/SpaceNoise.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/terrain/TerrainParallel.h"
@@ -49,63 +50,7 @@ namespace DXEngine
             });
         }
 
-        // ---------------------------------------------------------------- noise in space, the same for the same place and seed
-        uint32_t Hash(int x, int y, int z, uint32_t seed)
-        {
-            uint32_t h = seed * 0x9E3779B1u ^ static_cast<uint32_t>(x) * 0x85EBCA77u ^ static_cast<uint32_t>(y) * 0xC2B2AE3Du
-                       ^ static_cast<uint32_t>(z) * 0x27D4EB2Fu;
-            h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
-            return h;
-        }
-        float Unit(uint32_t h) { return static_cast<float>(h & 0xFFFFFFu) / 16777215.0f; }
-
-        // -1 .. 1, smooth between whole-number corners
-        float Value(const XMFLOAT3& p, uint32_t seed)
-        {
-            const float fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z);
-            const int x = static_cast<int>(fx), y = static_cast<int>(fy), z = static_cast<int>(fz);
-            const auto fade = [](float t) { return t * t * (3.0f - 2.0f * t); };
-            const float u = fade(p.x - fx), v = fade(p.y - fy), w = fade(p.z - fz);
-            const auto at = [&](int dx, int dy, int dz) { return Unit(Hash(x + dx, y + dy, z + dz, seed)) * 2.0f - 1.0f; };
-            const float a = at(0, 0, 0) + (at(1, 0, 0) - at(0, 0, 0)) * u, b = at(0, 1, 0) + (at(1, 1, 0) - at(0, 1, 0)) * u;
-            const float c = at(0, 0, 1) + (at(1, 0, 1) - at(0, 0, 1)) * u, d = at(0, 1, 1) + (at(1, 1, 1) - at(0, 1, 1)) * u;
-            const float lower = a + (b - a) * v, upper = c + (d - c) * v;
-            return lower + (upper - lower) * w;
-        }
-
-        // octaves of Value, each twice as fine and half as strong: -1 .. 1
-        float Fbm(const XMFLOAT3& p, int octaves, uint32_t seed)
-        {
-            float sum = 0.0f, amplitude = 1.0f, total = 0.0f, scale = 1.0f;
-            for (int o = 0; o < octaves; ++o)
-            {
-                sum += amplitude * Value(Mul(p, scale), seed + static_cast<uint32_t>(o) * 1013u);
-                total += amplitude;
-                amplitude *= 0.5f;
-                scale *= 2.03f;
-            }
-            return sum / total;
-        }
-
-        // Cells (Worley): how far from the line between the two nearest cells, 0 on it. One point a cell, scattered.
-        float CellBorder(const XMFLOAT3& p, uint32_t seed)
-        {
-            const int x = static_cast<int>(std::floor(p.x)), y = static_cast<int>(std::floor(p.y)), z = static_cast<int>(std::floor(p.z));
-            float first = 1e9f, second = 1e9f;
-            for (int dz = -1; dz <= 1; ++dz)
-                for (int dy = -1; dy <= 1; ++dy)
-                    for (int dx = -1; dx <= 1; ++dx)
-                    {
-                        const uint32_t h = Hash(x + dx, y + dy, z + dz, seed);
-                        const XMFLOAT3 point{ static_cast<float>(x + dx) + Unit(h), static_cast<float>(y + dy) + Unit(h * 747796405u + 1u),
-                                              static_cast<float>(z + dz) + Unit(h * 2891336453u + 7u) };
-                        const XMFLOAT3 d = Sub(point, p);
-                        const float distance = Dot(d, d);
-                        if (distance < first) { second = first; first = distance; }
-                        else if (distance < second) second = distance;
-                    }
-            return std::sqrt(second) - std::sqrt(first);
-        }
+        using namespace SpaceNoise;
 
         XMFLOAT3 SeedOffset(uint32_t seed, uint32_t salt)
         {
@@ -464,6 +409,19 @@ namespace DXEngine
             Normals(*surface);
             Bounds(*surface);
             return surface;
+        }
+
+        std::shared_ptr<RockSurface> Coarser(const RockSurface& surface, uint32_t detail)
+        {
+            auto out = std::make_shared<RockSurface>(surface);
+            if (detail >= surface.ball->detail) return out;
+            out->ball = BallAt(detail);
+            const size_t n = out->ball->directions.size();       // (a finer ball starts with the corners of the coarser: RockBall::parents)
+            out->positions.resize(n);
+            out->normals.resize(n);
+            if (out->crack.size() > n) out->crack.resize(n);
+            Bounds(*out);
+            return out;
         }
 
         RockSculpt Resampled(const RockSculpt& sculpt, uint32_t detail)

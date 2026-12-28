@@ -58,6 +58,11 @@ namespace DXEngine
 		static VertexLayout CreateTerrainPatch();
 		static constexpr const char* kTerrainPatchSemantic = "TERRAINPATCH";
 		bool IsTerrainPatch() const;
+		// The rock of a terrain's cliffs (CliffMesher): Position + Normal + four numbers of its own (UByte4N, kTerrainCliffSemantic): how much rock,
+		// how open, how light, how much of what lies on ledges. Drawn with TerrainCliff.vs.hlsl and the terrain's pixel shader.
+		static VertexLayout CreateTerrainCliff();
+		static constexpr const char* kTerrainCliffSemantic = "TERRAINCLIFF";
+		bool IsTerrainCliff() const;
 
 
 

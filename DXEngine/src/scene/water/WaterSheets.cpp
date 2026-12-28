@@ -5,6 +5,8 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
+#include "scene/rock/LooseStones.h"
+#include "scene/scatter/ScatterGenerator.h"
 #include "scene/Scene.h"
 #include <algorithm>
 #include <cmath>
@@ -70,8 +72,18 @@ namespace DXEngine
             const IndexData* indices = resource ? resource->GetIndexData() : nullptr;
             if (!vertices || !indices) continue;
             const XMMATRIX world = XMLoadFloat4x4(&transform.world);
+            const auto keep = [&](const Sheet& s) { if (s.x1 >= area.x0 && s.z1 >= area.z0 && s.x0 <= area.x1 && s.z0 <= area.z1) water->m_Sheets.push_back(s); };
             // (its stones too: nothing grows through them)
-            for (const IndexRange& part : SurfaceParts(*resource, true))
+            if (const PlacedStones* stones = LooseStones::Of(scene.Registry(), id))
+                for (const auto& tile : stones->scatter.runtime.placed->patches[0].tiles)
+                    for (const std::vector<XMFLOAT4X4>& kind : tile->matrices)
+                        for (const XMFLOAT4X4& m : kind)
+                        {
+                            DirectX::BoundingBox box({ 0, 0, 0 }, { 0.8f, 1.0f, 0.8f });
+                            box.Transform(box, XMLoadFloat4x4(&m) * world);
+                            keep({ box.Center.x - box.Extents.x, box.Center.z - box.Extents.z, box.Center.x + box.Extents.x, box.Center.z + box.Extents.z, box.Center.y + box.Extents.y });
+                        }
+            for (const IndexRange& part : SurfaceParts(*resource))
             for (size_t i = part.start; i + 2 < static_cast<size_t>(part.start) + part.count; i += 3)
             {
                 Sheet s{};
@@ -83,7 +95,7 @@ namespace DXEngine
                     if (corner == 0) s = { p.x, p.z, p.x, p.z, p.y };
                     s = { std::min(s.x0, p.x), std::min(s.z0, p.z), std::max(s.x1, p.x), std::max(s.z1, p.z), std::max(s.level, p.y) };
                 }
-                if (s.x1 >= area.x0 && s.z1 >= area.z0 && s.x0 <= area.x1 && s.z0 <= area.z1) water->m_Sheets.push_back(s);
+                keep(s);
             }
         }
         if (water->m_Sheets.empty()) return nullptr;

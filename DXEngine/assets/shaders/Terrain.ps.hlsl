@@ -53,6 +53,39 @@ float3 Mottled(float3 color, float2 p, float2 dx, float2 dy)
     return color * (1.0 + lerp(0.4, 0.06, saturate(brightness * 1.8)) * m);
 }
 
+// ---- Natural variation (TerrainComponent::variation, the fraction of terrainLayers.w): 0 = every repeat of a texture is the same, as it was made.
+//
+// A repeat is seen as a repeat because every stone in it comes back at the same distance. So the layers are read at another place of their images
+// every few metres (after Inigo Quilez, "texture repetition"). Where two places meet, each pixel takes one of the two by a fine grain: it is the
+// same rock on both sides, and mixing them would take two samples in the place of one, and half as long again.
+float Variation() { return saturate(frac(terrainLayers.w) * 2.0); }
+
+// How far away in its image every layer is read here, in repeats. 'noise': 0..1, a few of its hills across what is seen.
+float2 Elsewhere(float noise, float2 pixel)
+{
+    const float grain = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    const float i = floor(noise * 8.0 + (grain - 0.5) * 0.16);
+    return frac(sin(float2(3.0, 7.0) * i) * 43.71);
+}
+
+// Lighter and darker, warmer and cooler country, tens of metres across: what is left of a ground's own look from far away. About 1.
+float3 Country(float2 noise, float amount)
+{
+    const float big = noise.y - 0.5, middle = noise.x - 0.5;
+    const float light = 1.0 + amount * (0.6 * big + 0.4 * middle);
+    return light * (1.0 + amount * 0.16 * (big - middle) * float3(1.0, 0.1, -1.0));
+}
+
+// 'elsewhere', or nothing for layer 'k' of set 'set' that may not be read elsewhere: its height map moves the ground itself, which is worked out from the image as it is.
+float2 ForLayer(float2 elsewhere, uint set, uint k)
+{
+#if TERRAIN_PATCH
+    const bool moves = set == 0 ? (k < 4 ? PatchDisplaceA[k & 3] : PatchDisplaceB[k & 3]) > 0.0 : PatchBlend.z >= 0.5;
+    if (moves) elsewhere = float2(0.0, 0.0);
+#endif
+    return elsewhere;
+}
+
 // What one plane's layers give: the colour, the tangent-space normal, the roughness and the occlusion, each blended by the layers' weights.
 struct LayerMix
 {
@@ -105,7 +138,7 @@ uint4 SlicesOf(uint set)
 // Loops over the layers, that keep nothing per layer: most ground has one or two of the eight, and eight written out, with room for what each
 // of them gives, made every pixel pay for eight. The heights have to be known before anything can be mixed by them, so where layers meet their
 // images are read twice (the second time out of the cache).
-LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float4 wB)
+LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float4 wB, float2 elsewhere)
 {
     const uint4 slices = SlicesOf(set);
     const uint colorMask = slices.x, surfaceMask = slices.y, first = slices.z, count = slices.w;
@@ -126,7 +159,7 @@ LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float
                 [branch] if (i < count)
                 {
                     const float tile = max(LayerOf(set, i).tile, 0.1);
-                    height = terrainLayerColor.SampleGrad(standardSampler, float3(p / tile, first + i), dx / tile, dy / tile).a;
+                    height = terrainLayerColor.SampleGrad(standardSampler, float3(p / tile + ForLayer(elsewhere, set, i), first + i), dx / tile, dy / tile).a;
                 }
 #endif
                 highest = max(highest, weight + height);
@@ -149,15 +182,16 @@ LayerMix SampleLayers(uint set, float2 p, float2 dx, float2 dy, float4 wA, float
             const float tile = max(l.tile, 0.1);
             const float2 uv = p / tile, gx = dx / tile, gy = dy / tile;
             const bool inArrays = k < count;
+            const float2 at = uv + ForLayer(elsewhere, set, k);
             float4 colorHeight = float4(0.0, 0.0, 0.0, 0.5);         // rgb the colour, a the height
             float4 surface = float4(0.5, 0.5, 1.0, 1.0);             // rg the normal's x and y (0..1), b roughness, a occlusion
 #if HAS_TERRAIN_LAYER_ARRAYS
-            [branch] if (inArrays) colorHeight = terrainLayerColor.SampleGrad(standardSampler, float3(uv, first + k), gx, gy);
+            [branch] if (inArrays) colorHeight = terrainLayerColor.SampleGrad(standardSampler, float3(at, first + k), gx, gy);
 #endif
             [branch] if (!inArrays || ((colorMask >> k) & 1u) == 0u)
                 colorHeight.rgb = Mottled(l.color.rgb, uv, gx, gy);          // no image: the flat colour, mottled
 #if HAS_TERRAIN_LAYER_SURFACE
-            [branch] if (inArrays && ((surfaceMask >> k) & 1u) != 0u) surface = terrainLayerSurface.SampleGrad(standardSampler, float3(uv, first + k), gx, gy);
+            [branch] if (inArrays && ((surfaceMask >> k) & 1u) != 0u) surface = terrainLayerSurface.SampleGrad(standardSampler, float3(at, first + k), gx, gy);
 #endif
             float3 n = float3(surface.rg * 2.0 - 1.0, 0.0);
             if (dataChannels.w > 0.5)
@@ -268,7 +302,7 @@ void TerrainWeights(float2 gridUV, out float4 weightsA, out float4 weightsB)
 
 SceneOutput main(StandardVertexOutput input)
 {
-#if TERRAIN_PATCH
+#if TERRAIN_PATCH && !TERRAIN_CLIFF
     if (IsTerrainHole(input.terrainCell))
         discard;
 #endif
@@ -282,6 +316,16 @@ SceneOutput main(StandardVertexOutput input)
 
     float4 wA, wB;
     TerrainWeights(gridUV, wA, wB);
+#if TERRAIN_CLIFF
+    // rock, where the ground's own paint does not go on into it; on its ledges what lies there
+    const uint rockLayer = (uint)PatchCliffLayers.x, ledgeLayer = (uint)PatchCliffLayers.y;
+    const uint4 firstFour = uint4(0, 1, 2, 3), lastFour = uint4(4, 5, 6, 7);
+    wA = lerp(wA, float4(firstFour == rockLayer), input.cliff.x);
+    wB = lerp(wB, float4(lastFour == rockLayer), input.cliff.x);
+    const float ledge = input.cliff.w * input.cliff.x;
+    wA = lerp(wA, float4(firstFour == ledgeLayer), ledge);
+    wB = lerp(wB, float4(lastFour == ledgeLayer), ledge);
+#endif
 #if TERRAIN_PATCH
     const float4 shares = TerrainShares(input.terrainCell);         // the biomes (TerrainBlend)
 #else
@@ -311,6 +355,13 @@ SceneOutput main(StandardVertexOutput input)
     // layer ROLES (the painted weights) are the same for all of them, only whose ground fills each role changes across a blend.
     // Loops, so that SampleLayers (long: 8 layers written out) is in the program ONCE. Written out for each plane it was in there six times,
     // and compiling that took half a minute. Most ground is one plane and one biome: one turn.
+#if TERRAIN_PATCH
+    const float2 noise = input.country;                 // (worked out by the corner: it is smooth over metres, and small triangles make a pixel's work dear)
+#else
+    const float2 noise = CountryAt(p);
+#endif
+    float2 elsewhere = float2(0.0, 0.0);
+    [branch] if (Variation() > 0.0) elsewhere = Elsewhere(noise.x, input.position.xy);
     const uint biomes = shares.x >= 0.999 ? 1 : 4;
     [loop] for (uint i = 0; i < 3; ++i)
     {
@@ -323,7 +374,7 @@ SceneOutput main(StandardVertexOutput input)
                 const float share = biomes == 1 ? 1.0 : shares[set];
                 [branch] if (share > 0.001)
                 {
-                    const LayerMix m = SampleLayers(set, plane.p, plane.dx, plane.dy, wA, wB);
+                    const LayerMix m = SampleLayers(set, plane.p, plane.dx, plane.dy, wA, wB, elsewhere);
                     color += m.color * (share * plane.weight);
                     normal += m.normal * share;
                     roughnessSum += m.roughness * (share * plane.weight);
@@ -335,6 +386,11 @@ SceneOutput main(StandardVertexOutput input)
         }
     }
     N = normalize(worldNormal);
+    [branch] if (Variation() > 0.0) color *= Country(noise, Variation());
+#if TERRAIN_CLIFF
+    color *= (0.45 + 1.1 * input.cliff.z) * lerp(1.0, input.cliff.y, 0.75);
+    occlusionSum *= input.cliff.y;
+#endif
 
     Surface surface;
     surface.baseColor = color;

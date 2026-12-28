@@ -338,7 +338,7 @@ namespace DXEngine::TerrainLayerArrays
         const uint32_t own = set ? Ranges(terrain)[0].count : 0;
         const uint32_t ownBits = (1u << own) - 1u;
         const DirectX::XMFLOAT4 info{ terrain.heightBlend, set ? static_cast<float>(set->colorMask & ownBits) : 0.0f,
-                                      set ? static_cast<float>(set->surfaceMask & ownBits) : 0.0f, static_cast<float>(own) };
+                                      set ? static_cast<float>(set->surfaceMask & ownBits) : 0.0f, static_cast<float>(own) + 0.5f * std::clamp(terrain.variation, 0.0f, 0.99f) };
         const DirectX::XMFLOAT4& shown = material.GetProperties().terrainLayers;
         if (shown.x != info.x || shown.y != info.y || shown.z != info.z || shown.w != info.w) material.SetTerrainLayers(info);
     }

@@ -20,6 +20,7 @@ namespace DXEngine
     //   TerrainSeams    the lighting across the joins between neighbouring terrains
     //   WaterBodies     the meshes of seas, lakes and rivers, built from the ground
     //   WaterWaves      the waves with a height of lakes and seas that have a WaterWavesComponent
+    //   CliffSystem     the rock of steep ground, for terrains that have a CliffsComponent (on worker threads)
     //   RockSystem      the meshes of rocks, built from their settings and sculpting
     //   ScatterSystem   what the Scatters place on all of those, by their rules (on worker threads: it follows a moment later)
     //

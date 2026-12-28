@@ -81,7 +81,7 @@ namespace
 
     // A picture as a file (.tga), its rows from the top: a terrain layer's images are read from the files its textures were loaded from.
     std::shared_ptr<RHI::ITexture> LayerImage(const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::filesystem::path& path, TextureSlot slot,
-                                              int size, const std::function<std::array<uint8_t, 3>(int)>& row)
+                                              int size, const std::function<std::array<uint8_t, 3>(int, int)>& pixel)
     {
         std::vector<uint8_t> file(18, 0);
         file[2] = 2;
@@ -91,7 +91,7 @@ namespace
         for (int y = 0; y < size; ++y)
             for (int x = 0; x < size; ++x)
             {
-                const std::array<uint8_t, 3> c = row(y);
+                const std::array<uint8_t, 3> c = pixel(x, y);
                 file.insert(file.end(), { c[2], c[1], c[0], 255 });
             }
         std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
@@ -381,8 +381,8 @@ int main()
     {
         const std::filesystem::path folder = std::filesystem::temp_directory_path();
         const std::filesystem::path files[] = { folder / "dxengine_paint_stripes.tga", folder / "dxengine_paint_up.tga", folder / "dxengine_paint_down.tga" };
-        const auto bump = [](uint8_t green) { return [green](int) { return std::array<uint8_t, 3>{ 128, green, 218 }; }; };
-        const auto striped = LayerImage(device, files[0], TerrainAlbedoSlot(0), 64, [](int y) { const uint8_t v = y < 32 ? 255 : 0; return std::array<uint8_t, 3>{ v, v, v }; });   // the lower half black
+        const auto bump = [](uint8_t green) { return [green](int, int) { return std::array<uint8_t, 3>{ 128, green, 218 }; }; };
+        const auto striped = LayerImage(device, files[0], TerrainAlbedoSlot(0), 64, [](int, int y) { const uint8_t v = y < 32 ? 255 : 0; return std::array<uint8_t, 3>{ v, v, v }; });   // the lower half black
         const auto up = LayerImage(device, files[1], TerrainNormalSlot(0), 4, bump(218)), down = LayerImage(device, files[2], TerrainNormalSlot(0), 4, bump(38));
         CHECK(striped && up && down);
 
@@ -440,6 +440,59 @@ int main()
         }
         std::error_code ignored;
         for (const std::filesystem::path& file : files) std::filesystem::remove(file, ignored);
+    }
+
+    // natural variation: without it the picture on the ground comes back every repeat; with it no longer, and the ground is about as light as before
+    {
+        const std::filesystem::path file = std::filesystem::temp_directory_path() / "dxengine_paint_spots.tga";
+        const auto spots = LayerImage(device, file, TerrainAlbedoSlot(0), 64, [](int x, int y)
+        {
+            const uint32_t h = (uint32_t(x / 8) * 2654435761u + uint32_t(y / 8) * 40503u) ^ 0x5bd1e995u;
+            const uint8_t v = static_cast<uint8_t>(60 + ((h ^ (h >> 15)) * 2246822519u >> 24) / 2);
+            return std::array<uint8_t, 3>{ v, v, v };
+        });
+        CHECK(spots != nullptr);
+        Scene varied;
+        auto material = MaterialFactory::CreateTerrainMaterial("varied");
+        Entity ground = SceneFactory::CreateTerrain(varied, device, "varied", settings, material);
+        TerrainComponent& t = ground.Get<TerrainComponent>();
+        constexpr int kRepeat = 24;                                  // pixels: the picture is 128 across and shows 2 * 40 m * tan(half a radian)
+        t.layers[0].albedo = spots;
+        t.layers[0].tile = 2.0f * 40.0f * std::tan(0.5f) * kRepeat / 128.0f;
+        TerrainLayers::SyncMaterial(t.layers, *material);
+        SceneFactory::CreateDirectionalLight(varied, "Sun", { -0.2f, -1.0f, 0.2f }, { 1.0f, 1.0f, 1.0f }, 3.0f);
+        TransformSystem::Update(varied);
+        camera->SetPosition({ 0.0f, 40.0f, 0.0f });
+        camera->SetRotation({ -1.5f, 0.0f, 0.0f });
+        camera->GetViewMatrix4X4();
+        camera->GetProjection4X4();
+        // how alike the picture is to itself a repeat further on (1 = the same), and its mean
+        const auto look = [&](float variation, double& mean)
+        {
+            t.variation = variation;
+            TerrainLayerArrays::Update(varied, device);
+            renderer.Render(*view, &varied, camera);
+            std::vector<uint8_t> p;
+            const bool read = renderer.GetDevice()->ReadTexture(view->GetTexture(), 0, 0, p);
+            renderer.Present();
+            CHECK(read && p.size() >= 128 * 128 * 4);
+            if (!read) return 0.0;
+            double a = 0, b = 0, aa = 0, bb = 0, ab = 0, n = 0;
+            for (int y = 56; y < 72; ++y)
+                for (int x = 0; x + kRepeat < 128; ++x)
+                {
+                    const double u = p[(y * 128 + x) * 4 + 1], v = p[(y * 128 + x + kRepeat) * 4 + 1];
+                    a += u; b += v; aa += u * u; bb += v * v; ab += u * v; ++n;
+                }
+            mean = a / n;
+            return (ab / n - a / n * b / n) / std::sqrt(std::max((aa / n - a / n * a / n) * (bb / n - b / n * b / n), 1e-9));
+        };
+        double plain = 0.0, other = 0.0;
+        const double same = look(0.0f, plain), changed = look(1.0f, other);
+        std::printf("a repeat further on: %.2f alike; varied %.2f (mean %.0f -> %.0f)\n", same, changed, plain, other);
+        CHECK(same > 0.9 && changed < 0.7 && std::fabs(other - plain) < plain * 0.3);
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
     }
 
     // fog: it takes the ground towards its own colour, more with distance, and nothing when it is switched off

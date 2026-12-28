@@ -144,6 +144,7 @@ namespace DXEngine
         // A terrain with the default settings (129 x 129 noise hills, 192 m across): the ground, its mesh, a grass-coloured material.
         // It only RECEIVES shadows (a ground that casts its own would shade itself). Edit it in the Inspector (Terrain section).
         // 'settings' / 'name' make another size or a flat ground (TerrainEditing::FlatSettings). Invalid when the ground cannot be built.
+        constexpr float kNewVariation = 0.6f;       // TerrainComponent::variation of a terrain made in the editor
         Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, Entity parent = Entity(),
                              const TerrainSettings& settings = TerrainSettings{}, const std::string& name = "Terrain");
 

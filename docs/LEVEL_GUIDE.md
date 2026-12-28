@@ -128,8 +128,15 @@ has left is as it was before. So you can change your mind at any time, which a b
 * The *Inspector* has the rest under *Ground shape*: how wide the sides are, and whether they are soft, a straight slope or a cliff with ledges.
 * Keep a road below 20 degrees where people should walk: 5 m up needs 14 m of road.
 
-The ground is one height for every spot. So it can make a very steep cliff, but **never an overhang, a cave or an arch**. Those are models in front of it: this scene
-has hundreds of rock faces leant against its cliffs, and that is how most games do it.
+**Cliffs become rock by a button.** In the tab *Manage*, under *Cliffs*, press **Rock on steep ground**. Every slope steeper than an angle turns into a rock face with ledges and
+cracks, joined to the ground all round. Choose the *Kind of rock*, then how steep, and how far it stands out. It follows when you go on sculpting, people can stand on its ledges and
+nobody walks through it. So sculpt the cliffs only roughly: the rock does the rest.
+
+Under *Natural look* are two more things that make ground look less made. *Variation* stops the textures from repeating in rows. *Weather the whole terrain* breaks slopes into ridges
+and lets rain cut gullies, everywhere at once. Press it **before** you draw roads and terraces: it changes everything that is not level.
+
+The ground is one height for every spot. So it can make a very steep cliff, but **never a cave or an arch**. Those are models in front of it. (This scene was made before *Cliffs* existed:
+it has hundreds of rock faces leant against its cliffs instead.)
 
 In the tab *Paint* give rock to steep ground by a **rule** (Min slope about 40 degrees), and paint only the paths by hand.
 
@@ -149,7 +156,8 @@ origin in the same place.
 
 ### 7. Water, plants, rocks
 
-Water first (a river digs its bed and changes the ground), then trees, then grass. A **Scatter** places them by rules: not on steep ground, not in water,
+Water first (a river digs its bed and changes the ground), then trees, then grass. Rivers bring their stones with them; a lake or a sea gets some on its shore under *Stones* in the
+*Inspector*, where their colour, moss and whether they are solid is set too. A **Scatter** places them by rules: not on steep ground, not in water,
 not within 4 m of the path (the rule *Distance to objects*, with your roads and terraces as its objects). Rules beat placing by hand, because you will change the ground again.
 
 ### 8. Light and mood

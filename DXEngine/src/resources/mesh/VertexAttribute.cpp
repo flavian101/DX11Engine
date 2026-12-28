@@ -187,12 +187,28 @@ namespace DXEngine
         return layout;
     }
 
-    bool VertexLayout::IsTerrainPatch() const
+    namespace
     {
-        if (!((GetAttributeMask() >> static_cast<uint32_t>(RHI::VertexAttributeType::Custom)) & 1u)) return false;
-        const RHI::VertexAttribute* marker = FindAttribute(RHI::VertexAttributeType::Custom, 0);
-        return marker && marker->SemanticName == kTerrainPatchSemantic;
+        bool MarkedAs(const VertexLayout& layout, const char* semantic)
+        {
+            if (!((layout.GetAttributeMask() >> static_cast<uint32_t>(RHI::VertexAttributeType::Custom)) & 1u)) return false;
+            const RHI::VertexAttribute* marker = layout.FindAttribute(RHI::VertexAttributeType::Custom, 0);
+            return marker && marker->SemanticName == semantic;
+        }
     }
+
+    bool VertexLayout::IsTerrainPatch() const { return MarkedAs(*this, kTerrainPatchSemantic); }
+
+    VertexLayout VertexLayout::CreateTerrainCliff()
+    {
+        VertexLayout layout;
+        layout.Position().Normal();
+        layout.AddAttribute(RHI::VertexAttribute(RHI::VertexAttributeType::Custom, RHI::DataFormat::UByte4N, kTerrainCliffSemantic));
+        layout.Finalize();
+        return layout;
+    }
+
+    bool VertexLayout::IsTerrainCliff() const { return MarkedAs(*this, kTerrainCliffSemantic); }
 
     VertexLayout VertexLayout::CreateLit()
     {

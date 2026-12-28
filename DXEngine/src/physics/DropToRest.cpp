@@ -7,6 +7,7 @@
 #include "scene/EditorFlags.h"
 #include "scene/TransformSystem.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include <algorithm>
 #include <cfloat>
@@ -212,12 +213,15 @@ namespace DXEngine
                         }
                     }
                     else if (const TerrainComponent* terrain = e.TryGet<TerrainComponent>(); terrain && terrain->heightfield)
-                        AddGround(*terrain->heightfield, pose);
+                        {
+                        const CliffsComponent* cliffs = e.TryGet<CliffsComponent>();
+                        AddGround(*terrain->heightfield, cliffs ? cliffs->runtime.skin.get() : nullptr, pose);
+                    }
                 }
                 for (Entity c = m_Scene.FirstChild(e); c.IsValid(); c = m_Scene.NextSibling(c)) AddStill(c, covered);
             }
 
-            void AddGround(const Heightfield& ground, const ColliderShapes::Pose& pose)
+            void AddGround(const Heightfield& ground, const CliffSkin* cliffs, const ColliderShapes::Pose& pose)
             {
                 std::vector<PhysicsShapes::Part> tiles;
                 const XMMATRIX world = XMLoadFloat4x4(&pose.toBody) * XMMatrixRotationQuaternion(XMLoadFloat4(&pose.rotation)) * XMMatrixTranslationFromVector(XMLoadFloat3(&pose.position));
@@ -235,6 +239,20 @@ namespace DXEngine
                             box.Add(p);
                         }
                         if (Near(box)) if (PhysicsShapePtr tile = ColliderShapes::GroundTile(ground, x, z, pose.toBody)) tiles.push_back({ tile });
+                    }
+                if (cliffs)
+                    for (const std::shared_ptr<CliffTile>& piece : cliffs->Tiles())
+                    {
+                        Box box;
+                        XMFLOAT3 corners[8];
+                        piece->box.GetCorners(corners);
+                        for (const XMFLOAT3& corner : corners)
+                        {
+                            XMFLOAT3 p;
+                            XMStoreFloat3(&p, XMVector3TransformCoord(XMLoadFloat3(&corner), world));
+                            box.Add(p);
+                        }
+                        if (Near(box)) if (PhysicsShapePtr rock = ColliderShapes::CliffPiece(*piece, pose.toBody)) tiles.push_back({ rock });
                     }
                 if (!tiles.empty()) m_World.Add({ .shape = PhysicsShapes::Together(tiles), .position = pose.position, .rotation = pose.rotation, .friction = 0.8f });
             }

@@ -5,6 +5,7 @@
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/GroundPainting.h"
 #include "scene/terrain/GroundShaping.h"
 #include "scene/scatter/ScatterSystem.h"
@@ -14,6 +15,7 @@ namespace DXEngine
     void KeepBuiltWorld(Scene& alive)
     {
         RockSystem::KeepBuilt(alive);
+        CliffSystem::KeepBuilt(alive);
         TerrainWater::KeepBuilt(alive);
         ScatterSystem::KeepBuilt(alive);
     }
@@ -26,6 +28,7 @@ namespace DXEngine
         { DX_CPU_SCOPE("Water waves"); m_Waves.Update(scene, seconds); }
         { DX_CPU_SCOPE("Terrain layer arrays"); TerrainLayerArrays::Update(scene, device); }                    // the layers' images as the shader reads them (when they changed)
         { DX_CPU_SCOPE("Rocks"); rebuilt |= RockSystem::Update(scene, device); }                                // a rock whose shape, sculpt or look changed
+        { DX_CPU_SCOPE("Cliffs"); rebuilt |= CliffSystem::Update(scene, device); }                              // the rock of steep ground (on worker threads: it follows a moment later)
         { DX_CPU_SCOPE("Scatter"); ScatterSystem::Update(scene, m_Shapes, device); }                     // on the ground, the water and the rocks as they are now
         return rebuilt;
     }

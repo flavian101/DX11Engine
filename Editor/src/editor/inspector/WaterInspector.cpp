@@ -20,6 +20,17 @@ namespace DXEngine
     {
         bool IsBody(Entity e) { return e.Has<RiverComponent>() || e.Has<LakeComponent>() || e.Has<SeaComponent>(); }
 
+        void DrawStones(StoneSettings& s, const char* where, bool open)
+        {
+            if (!PropertyGrid::Section("Stones", open) || !PropertyGrid::Begin("stones")) return;
+            PropertyGrid::Slider("Amount", s.stones, 0.0f, 1.0f, "%.2f", where);
+            PropertyGrid::Float("Size", s.stoneSize, 0.02f, 0.1f, 6.0f, "%.2f m");
+            PropertyGrid::Color3("Colour", &s.stoneColor.x);
+            PropertyGrid::Slider("Moss", s.stoneMoss, 0.0f, 1.0f, "%.2f", "How much of what faces up is grown over.");
+            PropertyGrid::Checkbox("Solid", s.stonesSolid, "While the game runs they stop who walks into them.");
+            PropertyGrid::End();
+        }
+
         void RemoveWater(EditorContext& ctx, Entity e)
         {
             if (ctx.scene) TerrainWater::Heal(*ctx.scene, e, ctx.device);      // a river gives its land back
@@ -82,12 +93,7 @@ namespace DXEngine
                                         "How much the water piles up before stones and stands in waves where it runs fast. 0 = flat.");
                     PropertyGrid::End();
                 }
-                if (PropertyGrid::Section("Stones") && PropertyGrid::Begin("stones"))
-                {
-                    PropertyGrid::Slider("Amount", river.stones, 0.0f, 1.0f);
-                    PropertyGrid::Float("Size", river.stoneSize, 0.02f, 0.1f, 6.0f, "%.2f m");
-                    PropertyGrid::End();
-                }
+                DrawStones(river, "Along the banks, and in the rapids out in the stream.", true);
                 PropertyGrid::Note("It runs from the higher end to the lower. Steep stretches turn to rapids; a cliff makes a waterfall with a pool under it.");
             }
         };
@@ -127,6 +133,7 @@ namespace DXEngine
                         ctx.MarkEdited();
                     }
                 }
+                DrawStones(lake, "Along the shore. 0 = none.", false);
                 PropertyGrid::Note("It fills only the hollow it stands in: move it to another hollow and it fills that one.");
             }
         };
@@ -150,6 +157,7 @@ namespace DXEngine
                     PropertyGrid::Float("Open sea", sea->reach, 10.0f, 0.0f, 100000.0f, "%.0f m", "Water out to this far round the land, towards the horizon. 0 = only where there is ground.");
                     PropertyGrid::End();
                 }
+                DrawStones(*sea, "Along the shore. 0 = none.", false);
             }
         };
 

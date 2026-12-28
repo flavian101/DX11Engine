@@ -234,8 +234,22 @@ namespace DXEngine
     };
     using RiverBed = GroundRecord;       // what a river dug
 
-    struct RiverComponent
+    // Stones that lie at the water (rock/LooseStones): along a river's banks and in its rapids, on the shore of a lake or a sea.
+    struct PlacedStones;
+    struct StoneSettings
     {
+        float stones = 0.0f;             // 0 (none) .. 1
+        float stoneSize = 0.7f;          // metres
+        DirectX::XMFLOAT3 stoneColor{ 0.30f, 0.27f, 0.23f };      // linear
+        float stoneMoss = 0.0f;          // how much of what faces up is grown over, 0..1
+        bool  stonesSolid = false;       // whether they stop who walks into them while the game runs
+        std::shared_ptr<PlacedStones> placed;                     // worked out, never saved (WaterBodies)
+        std::shared_ptr<RHI::ITexture> stoneRelief;               // the same: the normal map of the rock of the ground they lie on, null = none
+    };
+
+    struct RiverComponent : StoneSettings
+    {
+        RiverComponent() { stones = 0.4f; }
         std::vector<RiverPoint> points;  // the course; water runs from the higher end to the lower
         // shape
         float width = 8.0f;              // metres
@@ -249,9 +263,6 @@ namespace DXEngine
         float bankHeight = 0.4f;         // ground beside the water, above it
         float bankWidth = 1.0f;          // how far the banks reach, in river widths
         bool  carve = true;              // dig the bed into the terrain
-        // stones along the banks and in the rapids
-        float stones = 0.4f;             // 0..1
-        float stoneSize = 0.7f;          // metres
         // the water
         float relief = 1.0f;             // how much it piles up before stones and stands in waves where it is fast; 0 = flat
         uint32_t seed = 1;
@@ -261,14 +272,21 @@ namespace DXEngine
     // Water that fills only the hollow its entity stands in; the entity's Y is the level. It spreads at most 'reach' metres from
     // the entity (0 = as far as the hollow goes): with the level above the rim of its hollow, or on a slope, the water would
     // otherwise run on over the land. Where it is stopped, it is cut off, and 'spills' says so.
-    struct LakeComponent
+    struct LakeComponent : StoneSettings
     {
+        LakeComponent() = default;
+        explicit LakeComponent(float r) : reach(r) {}
         float reach = 250.0f;
         bool spills = false;             // set by WaterBodies: the water reaches 'reach' and would run on further
     };
 
     // All ground below the entity's Y, and out to 'reach' metres round the land (0 = only over the land).
-    struct SeaComponent { float reach = 0.0f; };
+    struct SeaComponent : StoneSettings
+    {
+        SeaComponent() = default;
+        explicit SeaComponent(float r) : reach(r) {}
+        float reach = 0.0f;
+    };
 
     // ------------------------------------------------------------------
     // MeshRenderer: draw this mesh. Assets (mesh, materials) are SHARED between entities; nothing
@@ -425,6 +443,9 @@ namespace DXEngine
         // How much the layers' height maps decide where one gives way to another (0 = the painted weights alone, 1 = crisp edges along the
         // heights: stones standing out of sand). Only layers with a height map take part.
         float heightBlend = 0.5f;
+        // How much the ground varies by itself, 0..1: no two repeats of a texture look the same, and there is lighter and darker, warmer and
+        // cooler country tens of metres across. 0 = the textures as they are (what a terrain made before this had).
+        float variation = 0.0f;
         // Worked out, never saved: the layers' images as the shader reads them (TerrainLayerArrays, made by WorldSystems) and what they were
         // made from. Terrains whose layers name the same files share one set.
         std::shared_ptr<const TerrainLayerArraySet> layerArrays;

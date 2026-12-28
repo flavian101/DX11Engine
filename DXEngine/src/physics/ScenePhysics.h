@@ -30,6 +30,7 @@
 
 namespace DXEngine
 {
+    class CliffSkin;
     class ScenePhysics
     {
     public:
@@ -86,6 +87,7 @@ namespace DXEngine
             PhysicsWorld::Body body = PhysicsWorld::kNone;   // all its tiles as one, so that nothing trips over the borders between them
             std::shared_ptr<const Heightfield> heights;
             uint64_t version = 0;
+            std::shared_ptr<const CliffSkin> cliffs;         // the rock on its steep ground (null: none)
             DirectX::XMFLOAT4X4 world, toBody;
         };
         struct Walker { PhysicsWorld::Character character; CharacterShape shape; DirectX::XMFLOAT3 feet; };

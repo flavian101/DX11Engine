@@ -3,6 +3,7 @@
 #include "assets/AssetNames.h"
 #include "editor/AssetPicker.h"
 #include "editor/EditorTheme.h"
+#include "editor/inspector/CliffsInspector.h"
 #include "editor/PlatformDialogs.h"
 #include "editor/PropertyGrid.h"
 #include "editor/SceneEditing.h"
@@ -10,7 +11,10 @@
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/ImageLoader.h"
 #include "scene/terrain/Heightfield.h"
+#include "core/LoadProgress.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/TerrainBiomes.h"
+#include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainLayers.h"
 #include "scene/TransformSystem.h"
 
@@ -654,6 +658,59 @@ namespace DXEngine
         return changedScene;
     }
 
+    // The rock on the steep ground (CliffsComponent), and how to get some.
+    bool LandscapeMode::CliffsSection(EditorContext& ctx, Entity selected)
+    {
+        if (!PropertyGrid::Section("Cliffs")) return false;
+        if (selected.Has<CliffsComponent>())
+        {
+            const bool changed = DrawCliffs(ctx, selected);
+            if (!ImGui::Button("Take the rock away", ImVec2(-FLT_MIN, 0))) return changed;
+            selected.Remove<CliffsComponent>();
+            ctx.MarkEdited();
+            return true;
+        }
+        const bool add = ImGui::Button("Rock on steep ground", ImVec2(-FLT_MIN, 0));
+        PropertyGrid::Note("Every slope that is steep enough becomes a rock face with ledges, blocks and cracks, joined to the ground all round. It grows and goes as you sculpt.");
+        if (!add) return false;
+        selected.Add<CliffsComponent>();
+        ctx.MarkEdited();
+        return true;
+    }
+
+    // What makes ground look less made: the shader's own variation, and weathering the shape of all of it.
+    bool LandscapeMode::NaturalSection(EditorContext& ctx, Entity selected)
+    {
+        if (!PropertyGrid::Section("Natural look")) return false;
+        bool changed = false;
+        if (PropertyGrid::Begin("natural"))
+        {
+            if (PropertyGrid::Slider("Variation", selected.Get<TerrainComponent>().variation, 0.0f, 1.0f, "%.2f",
+                                     "The ground's textures no longer repeat in rows, and there is lighter and darker, warmer and cooler country.\n0 = the textures as they are."))
+            {
+                ctx.MarkEdited();
+                changed = true;
+            }
+            PropertyGrid::Slider("Ridges", m_Weather.ridges, 0.0f, 1.0f, "%.2f", "Slopes are broken into rocky ridges and hollows. Level ground hardly changes.");
+            PropertyGrid::Float("Ridge size", m_Weather.size, 0.5f, 2.0f, 500.0f, "%.0f m", "How far apart they are.");
+            PropertyGrid::Slider("Rain", m_Weather.rain, 0.0f, 1.0f, "%.2f", "Water cuts gullies, and leaves what it loosened at the foot of the slopes.");
+            PropertyGrid::End();
+        }
+        if (ImGui::Button("Weather the whole terrain", ImVec2(-FLT_MIN, 0)) && ctx.scene)
+        {
+            m_Tool.End(ctx);
+            const LoadProgress::Scope working("weathering the terrain");
+            if (TerrainEditing::Weather(*ctx.scene, selected, m_Weather, ctx.device))
+            {
+                ++m_Weather.seed;                                    // (pressed again, the rain falls elsewhere)
+                ctx.MarkEdited();
+                changed = true;
+            }
+        }
+        PropertyGrid::Note("Shapes all of the ground at once; press it again for older land. Edges joined to another terrain stay as they are. Ctrl+Z takes it back.");
+        return changed;
+    }
+
     // ---------------------------------------------------------------- the tabs
     bool LandscapeMode::ManageTab(EditorContext& ctx, Entity selected)
     {
@@ -677,6 +734,10 @@ namespace DXEngine
             PropertyGrid::End();
         }
         PropertyGrid::Note("Sculpted ground is saved next to the scene's project in 'terrains/' when you save the scene. The gizmo moves the terrain in this tab.");
+        ImGui::Spacing();
+        changedScene |= CliffsSection(ctx, selected);
+        ImGui::Spacing();
+        changedScene |= NaturalSection(ctx, selected);
         ImGui::Spacing();
         changedScene |= NeighboursSection(ctx, selected);       // (adding one can move the components read above)
         ImGui::Spacing();

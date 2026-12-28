@@ -40,6 +40,7 @@ namespace DXEngine {
         // The GPU terrain's patch (VertexLayout::IsTerrainPatch): drawn with TerrainPatch.vs.hlsl, which makes the normal, tangent and texture
         // coordinate from the height image, so the pixel shader gets them as if the mesh had them (HasNormals | HasTangents | HasTexCoords).
         constexpr uint32_t TerrainPatch = 1 << 10;
+        constexpr uint32_t TerrainCliff = 1 << 27;     // the rock of its cliffs (VertexLayout::IsTerrainCliff): TerrainCliff.vs.hlsl, with TerrainPatch
 
         // Asked for by the PASS, not by the material (GetShaderForMaterial's 'passFeatures')
         constexpr uint32_t AmbientTarget = 1 << 11;    // a second render target is bound, for the light from all around (SceneOutput::ambient)

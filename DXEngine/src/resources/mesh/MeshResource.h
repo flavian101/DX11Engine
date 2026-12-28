@@ -91,7 +91,10 @@ namespace DXEngine
 		uint32_t levels = 4;                  // coarser levels made at most (level 0, the mesh itself, is not counted)
 		float    reduction = 0.5f;            // each level aims at this share of the triangles of the one before
 		size_t   minTriangles = 256;          // a mesh with fewer triangles gets no levels; a level is not made below a quarter of this
+		float    normalWeight = 0.5f;         // what a changed normal counts against a moved surface (times the mesh's size): small for something large and rough, whose
+		                                      // error would be all normals, and which would then be drawn far finer than can be seen
 		float    maxError = 0.1f;             // the surface may move this much at most, relative to the mesh's size
+		const std::vector<uint8_t>* keep = nullptr;      // per vertex, 1 = it stays where it is in every level (where another mesh meets it), and no small piece goes
 	};
 
 	class MeshResource

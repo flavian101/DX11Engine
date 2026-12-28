@@ -433,6 +433,7 @@ namespace DXEngine
             Entity e = SceneFactory::CreateTerrain(scene, device, name, settings, ground);
             if (!e.IsValid()) return Entity();                       // cannot happen for noise: nothing was created
             e.Get<MeshRendererComponent>().castsShadows = false;
+            e.Get<TerrainComponent>().variation = kNewVariation;
             if (parent.IsValid()) scene.SetParent(e, parent);
             return e;
         }

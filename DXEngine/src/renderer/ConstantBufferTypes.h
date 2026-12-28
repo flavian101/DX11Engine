@@ -55,7 +55,7 @@ namespace DXEngine {
         DirectX::XMFLOAT4 tileB{ 4, 4, 4, 4 };
         float layerTexels = 0.0f;                    // pixels across a slice of the layer array
         float splats = 0.0f;                         // paint weight images bound (0, 1 or 2)
-        float padding[2] = { 0.0f, 0.0f };
+        float cliffRock = 0.0f, cliffLedge = 0.0f;   // CliffSettings: the layer of the rock and of what lies on its ledges (TerrainCliff.vs.hlsl)
 
         // biome blending (TerrainBlend): the other biomes' layers, sets 1..3 (set 0 is the terrain's own: the numbers above and the
         // material's). Read by both stages: the pixel shader draws them, the vertex shader displaces by them.

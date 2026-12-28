@@ -84,7 +84,8 @@ dx_add_test(scene/picking_tests)                # what a click selects: exact tr
 dx_add_test(scene/scene_serializer_tests)       # scene <-> text (JSON), with a fake asset bridge
 dx_add_test(scene/prefab_tests)                 # prefabs: copies, their own changes, updating the file, reverting, prefabs in prefabs, undo, missing files
 add_test(NAME prefab_tests_more_edits COMMAND prefab_tests --more-edits)       # the other half of its random edits
-set_tests_properties(prefab_tests_more_edits PROPERTIES LABELS unit TIMEOUT 120)
+set_tests_properties(prefab_tests_more_edits PROPERTIES LABELS unit)
+set_tests_properties(prefab_tests prefab_tests_more_edits PROPERTIES TIMEOUT 240)         # a minute and a half in Debug beside others
 dx_add_test(scene/material_file_tests)          # material files: one for many objects, changes, undo, overrides, a model's material, bad files, other names
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
 dx_add_test(scene/missing_assets_tests)         # files a scene names: finding and replacing them, and keeping what could not be loaded
@@ -96,6 +97,8 @@ dx_add_test(scene/terrain_sculpt_tests)         # sculpted terrain: tiled height
 dx_add_test(scene/terrain_edit_tests)           # the sculpt tools on a terrain entity: sculpted data, dirty chunks, revisions for undo, forking a duplicate
 dx_add_test(scene/terrain_splat_tests)          # texture layers: tiled paint weights, the paint brush, the .terrain file with paint, per-stroke versions
 dx_add_test(scene/terrain_hole_tests)           # cells cut out of the ground: meshes, picking, plants, undo versions, the .terrain file
+dx_add_test(scene/cliffs_tests)                 # the rock of steep ground: no edge that shows, pieces that fit, only what changed made again, solid, saved
+set_tests_properties(cliffs_tests PROPERTIES PROCESSORS 4 TIMEOUT 240)                  # (it makes its rock on every core there is)
 dx_add_test(scene/terrain_query_tests)          # the ground of the whole scene: rays and heights over every terrain, any transform, holes
 dx_add_test(scene/terrain_stitch_tests)        # terrains side by side: neighbours, closing the joins, the slope across them, sculpting over two
 dx_add_test(scene/terrain_quadtree_tests)       # the GPU terrain's level of detail (CDLOD): every cell once, neighbours one level apart, no cracks
@@ -236,6 +239,7 @@ add_test(NAME material_graph_render_tests_dissolve COMMAND material_graph_render
 set_tests_properties(material_graph_render_tests_glass material_graph_render_tests_dissolve PROPERTIES LABELS gpu TIMEOUT 120)
 dx_add_test(renderer/reflection_probe_tests GPU)        # Reflection probes: the right wall at the right place, blurred and summed as the exact sums say; no sky in a closed room; when they are taken
 dx_add_test(renderer/frame_benchmark GPU)      # not a test: where a big outdoor frame's time goes, CPU and GPU, printed (frame_benchmark [frames] [samples])
+dx_add_test(renderer/cliffs_render_tests GPU)      # the rock of steep ground in the picture: all over the wall, uneven, the ground beside it as it was
 dx_add_test(renderer/scene_benchmark GPU)      # not a test: what the frames of a real project's scene cost, standing, turning and walking; writes the pictures
 dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an undo step, Shift+D on a rock, hover over a big model, timed (edit_benchmark [samples] [rocks] [segments])
 dx_add_test(assets/skeleton_import_tests)      # the skeleton of an imported model: the bones of all its meshes, the joints between them

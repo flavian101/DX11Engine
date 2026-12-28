@@ -63,7 +63,7 @@ namespace DXEngine
         // holes) is behind nearly everything: last of its kind.
         // What neither hides nor is hidden like a solid thing (a marker drawn over everything) comes last, as before.
         const auto hides = [](const DrawItem& i) { return i.material && HidesWhatIsBehind(i.material->GetRenderState()); };
-        const auto depth = [](const DrawItem* i) { return i->terrainPatch ? std::numeric_limits<float>::max() : i->distanceToCamera; };
+        const auto depth = [](const DrawItem* i) { return i->terrainPatch && i->distanceToCamera <= 0.0f ? std::numeric_limits<float>::max() : i->distanceToCamera; };         // (its cliffs have a distance)
         m_Order.clear();
         for (const DrawItem& item : ctx.batches.opaque)
             if (!item.depthPrepassed && hides(item)) m_Order.push_back(&item);

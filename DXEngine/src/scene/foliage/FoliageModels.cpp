@@ -1,4 +1,5 @@
 #include "dxpch.h"
+#include "scene/rock/LooseStones.h"
 #include "assets/AssetNames.h"
 #include "scene/foliage/FoliageModels.h"
 #include "assets/model/ModelAsset.h"
@@ -86,7 +87,7 @@ namespace DXEngine
             return v - std::floor(v);
         }
 
-        // A ball of triangles (an icosahedron, each face split 'splits' times), every corner pushed in or out: a stone, a clump of leaves.
+        // A ball of triangles (an icosahedron, each face split 'splits' times), every corner pushed in or out: a clump of leaves.
         void Lump(Builder& out, XMFLOAT3 centre, XMFLOAT3 radii, int splits, float roughness, float seed)
         {
             const float g = 1.6180340f;
@@ -243,9 +244,13 @@ namespace DXEngine
             model->radius = std::max(model->radius, triangles.Radius());
         };
 
-        Builder rock;
-        Lump(rock, { 0.0f, 0.25f, 0.0f }, { 0.75f, 0.5f, 0.6f }, 1, 0.28f, 5.0f);
-        add("rock", rock, Colour("Foliage rock", 0.22f, 0.21f, 0.19f, 0.95f));
+        // (the rock is made by what makes every rock)
+        if (const std::shared_ptr<const FoliageModel> rock = LooseStones::Boulder(device))
+        {
+            made["rock"] = std::make_shared<FoliageModel>(*rock);
+            made["rock"]->height = FoliageTypes::UsualHeight("rock");
+            made["rock"]->parts[0].mesh->SetSourceName(AssetNames::ShapeName("rock", 0));
+        }
 
         Builder trunk, needles;
         Cone(trunk, -0.2f, 1.6f, 0.2f, 0.12f, 6, 0.0f);

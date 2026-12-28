@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ScatterGenerator.h"
 #include "core/JobSystem.h"
+#include "scene/terrain/CliffMesher.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/water/WaterSheets.h"
@@ -354,9 +355,13 @@ namespace DXEngine
             {
                 const float x = XMVectorGetX(at) / s.surface.stretch._11, z = XMVectorGetZ(at) / s.surface.stretch._33;
                 if (ground->HoleAt(x, z)) return false;
-                at = XMVectorSetY(at, ground->HeightAt(x, z) * s.surface.stretch._22);
-                float nx, ny, nz;
-                ground->NormalAt(x, z, nx, ny, nz);
+                float height = 0.0f, nx, ny, nz;
+                XMFLOAT3 facing;
+                const CliffSkin::Above above = s.surface.cliffs ? s.surface.cliffs->At(x, z, height, facing) : CliffSkin::Above::Ground;
+                if (above == CliffSkin::Above::Broken) return false;           // (on an edge of the rock, or a face of it)
+                if (above == CliffSkin::Above::Rock) { nx = facing.x; ny = facing.y; nz = facing.z; }
+                else { height = ground->HeightAt(x, z); ground->NormalAt(x, z, nx, ny, nz); }
+                at = XMVectorSetY(at, height * s.surface.stretch._22);
                 normal = XMVector3Normalize(XMVectorSet(nx / s.surface.stretch._11, ny / s.surface.stretch._22, nz / s.surface.stretch._33, 0.0f));
                 place.onTerrain = true;
                 place.paint = f.paint;
@@ -563,6 +568,15 @@ namespace DXEngine
             range(tile[0], stretchX, b.Width() * 0.5f, b.Columns(), c0, c1);
             range(tile[2], stretchZ, b.Depth() * 0.5f, b.Rows(), r0, r1);
             if (was.ground != now.ground && !b.SameIn(a, c0, r0, c1, r1)) return false;
+            if (was.cliffs != now.cliffs)
+            {
+                const CliffSkin& either = now.cliffs ? *now.cliffs : *was.cliffs;
+                if (was.cliffs && now.cliffs && was.cliffs->From().TileSize() != now.cliffs->From().TileSize()) return false;
+                const auto piece = [&](uint32_t sample) { return static_cast<uint32_t>(static_cast<float>(sample) * b.Spacing() / either.From().TileSize()); };
+                for (uint32_t z = piece(r0); z <= piece(r1); ++z)
+                    for (uint32_t x = piece(c0); x <= piece(c1); ++x)
+                        if ((was.cliffs ? was.cliffs->TileAt(x, z) : nullptr) != (now.cliffs ? now.cliffs->TileAt(x, z) : nullptr)) return false;
+            }
             if (!paint || was.paint == now.paint) return true;
             for (uint32_t r = r0 / Splatmap::kTile; r <= r1 / Splatmap::kTile; ++r)
                 for (uint32_t c = c0 / Splatmap::kTile; c <= c1 / Splatmap::kTile; ++c)

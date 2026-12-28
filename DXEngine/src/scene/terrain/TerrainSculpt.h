@@ -48,8 +48,23 @@ namespace DXEngine
         SampleRect Grown(uint32_t n, uint32_t columns, uint32_t rows) const;
     };
 
+    // What rain, frost and time do to a whole ground at once (TerrainSculpt::Weather).
+    struct TerrainWeather
+    {
+        float ridges  = 0.4f;       // 0..1: slopes are broken into rocky ridges and hollows; level ground hardly
+        float size    = 25.0f;      // metres: how far apart the ridges are
+        float rain    = 0.5f;       // 0..1: water cuts gullies and leaves what it loosened at the foot of the slopes
+        uint32_t seed = 1;          // where the drops fall
+
+        void Clamp();
+    };
+
     namespace TerrainSculpt
     {
+        // Weathers all of the ground. The outermost samples stay as they are (a neighbouring terrain is joined there), and so does ground
+        // that is as good as level. The same settings on the same ground give the same result.
+        SampleRect Weather(Heightfield& ground, const TerrainWeather& how, float originX = 0.0f, float originZ = 0.0f);
+
         // How strongly the brush acts at 'distance' from its centre: 1 inside 'hardness * radius', then a smooth fall to 0 at the radius.
         float Weight(float distance, float radius, float hardness);
 

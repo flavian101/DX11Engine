@@ -183,7 +183,7 @@ namespace DXEngine
 
 	std::shared_ptr<ShaderProgram> ShaderCache::GetMotionShader(const VertexLayout& layout, const Material* cutout)
 	{
-		if (layout.IsTerrainPatch()) return nullptr;            // the ground does not move
+		if (layout.IsTerrainPatch() || layout.IsTerrainCliff()) return nullptr;            // the ground does not move
 		if (cutout && cutout->GraphMakesHoles())
 			if (auto program = GraphCaster(layout, *cutout, true)) return program;
 		return ShadowCasterProgram(kFirstMotionProgram + ShadowCasterVariant(layout.HasAttribute(RHI::VertexAttributeType::BlendWeights), cutout != nullptr,
@@ -594,6 +594,8 @@ namespace DXEngine
 		if (has(RHI::VertexAttributeType::TexCoord1))    features |= ShaderFeature::HasSecondTexCoords;
 		if (has(RHI::VertexAttributeType::Custom) && layout.IsTerrainPatch())
 			features |= ShaderFeature::TerrainPatch | ShaderFeature::HasNormals | ShaderFeature::HasTangents | ShaderFeature::HasTexCoords;
+		if (has(RHI::VertexAttributeType::Custom) && layout.IsTerrainCliff())
+			features |= ShaderFeature::TerrainPatch | ShaderFeature::TerrainCliff | ShaderFeature::HasNormals | ShaderFeature::HasTangents | ShaderFeature::HasTexCoords;
 		return features;
 	}
 
@@ -642,6 +644,8 @@ namespace DXEngine
 			defines << "#define HAS_SKINNING_ATTRIBUTES 1\n";
 		if (features & ShaderFeature::TerrainPatch)
 			defines << "#define TERRAIN_PATCH 1\n";
+		if (features & ShaderFeature::TerrainCliff)
+			defines << "#define TERRAIN_CLIFF 1\n";
 
 		// Rendering features
 		if (features & ShaderFeature::Shadows)
@@ -943,6 +947,7 @@ namespace DXEngine
 	std::pair<std::string, std::string> ShaderCache::GetShaderPaths(const ShaderVariantKey& key) {
 		auto paths = GetShaderPaths(key.model);
 		if (key.featureFlags & ShaderFeature::TerrainPatch) paths.first = m_Config.shaderDirectory + "TerrainPatch.vs.hlsl";
+		if (key.featureFlags & ShaderFeature::TerrainCliff) paths.first = m_Config.shaderDirectory + "TerrainCliff.vs.hlsl";
 		if (key.featureFlags & ShaderFeature::WaterWaves) paths.first = m_Config.shaderDirectory + "WaterWaves.vs.hlsl";
 		if (key.featureFlags & ShaderFeature::Impostor) paths = { m_Config.shaderDirectory + "Impostor.vs.hlsl", m_Config.shaderDirectory + "Impostor.ps.hlsl" };
 		if (key.featureFlags & ShaderFeature::ImpostorBake) paths.second = m_Config.shaderDirectory + "ImpostorBake.ps.hlsl";

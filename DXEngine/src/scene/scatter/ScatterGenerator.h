@@ -27,6 +27,7 @@
 
 namespace DXEngine
 {
+    class CliffSkin;
     class Heightfield;
     class Splatmap;
     class WaterSheets;
@@ -40,6 +41,7 @@ namespace DXEngine
         // one of the two
         std::shared_ptr<const Heightfield> ground;
         std::shared_ptr<const Splatmap> paint;           // null: not painted, or no rule asks
+        std::shared_ptr<const CliffSkin> cliffs;         // the rock on its steep ground: things stand on its ledges, not inside it (null: none)
         using Triangles = std::vector<MeshBvh::Triangle>;
         std::shared_ptr<const Triangles> triangles;      // in the order of the index buffer
         uint64_t meshVersion = 0;                        // MeshResource::GetDataVersion of what they were read from

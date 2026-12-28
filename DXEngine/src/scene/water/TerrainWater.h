@@ -10,6 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "scene/rock/LooseStones.h"
+
 namespace DXEngine
 {
     namespace RHI { class IGraphicsDevice; }
@@ -30,11 +32,12 @@ namespace DXEngine
     {
         std::vector<DirectX::XMFLOAT3> positions, normals, tangents;    // relative to the water entity
         std::vector<DirectX::XMFLOAT2> uvs;                             // river: metres across and metres downstream (falls: see FallSheets)
-        std::vector<DirectX::XMFLOAT4> colors;                          // river: speed / 4, foam, 0 middle .. 1 bank, 0.5 + speed across / 8 (RiverSurface); stones: tint
-        // the water, then (a river) the stones, the falls, and last the river's own surface under the falls, which is not drawn
+        std::vector<DirectX::XMFLOAT4> colors;                          // river: speed / 4, foam, 0 middle .. 1 bank, 0.5 + speed across / 8 (RiverSurface)
+        // the water, then (a river) the falls, and last the river's own surface under the falls, which is not drawn
         std::vector<uint32_t> indices;
         uint32_t waterIndices = 0;                                      // how many of them are water
-        uint32_t stoneIndices = 0, fallIndices = 0;
+        uint32_t fallIndices = 0;
+        std::vector<LooseStone> stones;                                 // relative to the water entity too
         bool spills = false;                                            // a lake: cut off at its reach, it would run on further
     };
 
@@ -88,9 +91,9 @@ namespace DXEngine
 
     // Builds the mesh of every water body again when it, or the ground, changed, and keeps its materials as its WaterComponent
     // says. Call once a frame after the transforms.
-    // Which of a water mesh's indices are its surface: of a river the water it shows and the water under its falls, without its stones (unless 'stones') and
-    // curtains; of anything else all.
-    std::vector<IndexRange> SurfaceParts(const MeshResource& mesh, bool stones = false);
+    // Which of a water mesh's indices are its surface: of a river the water it shows and the water under its falls, without its curtains;
+    // of anything else all.
+    std::vector<IndexRange> SurfaceParts(const MeshResource& mesh);
 
     class WaterBodies
     {

@@ -6,6 +6,7 @@
 #include "physics/RigidBodies.h"
 #include "physics/ShapeCache.h"
 #include "scene/TransformSystem.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include <algorithm>
 #include <chrono>
@@ -53,7 +54,7 @@ namespace DXEngine
             float friction, bounce;
             std::vector<RigidBodies::Part> parts;                // of what falls
         };
-        struct Tile { std::shared_ptr<const Heightfield> ground; uint32_t x, z; XMFLOAT4X4 toBody; PhysicsShapePtr shape; };
+        struct Tile { std::shared_ptr<const Heightfield> ground; uint32_t x, z; XMFLOAT4X4 toBody; PhysicsShapePtr shape; std::shared_ptr<const CliffTile> rock; };      // of the ground, or of its cliffs
     }
 
     bool ScenePhysics::Needed(const Scene& scene)
@@ -69,6 +70,8 @@ namespace DXEngine
     {
         End();
         m_World = std::make_unique<PhysicsWorld>();
+        TransformSystem::Update(scene);
+        CliffSystem::Finish(scene);                              // (what is stood on is there from the first moment)
         Update(scene);
     }
 
@@ -295,10 +298,12 @@ namespace DXEngine
             const auto found = m_Grounds.find(id);
             ColliderShapes::Pose pose;
             const bool stands = terrain.solid && terrain.heightfield && ColliderShapes::PoseOf(t.world, pose);
+            const CliffsComponent* rock = registry.try_get<CliffsComponent>(id);
+            const std::shared_ptr<const CliffSkin> cliffs = rock ? rock->runtime.skin : nullptr;
             if (found != m_Grounds.end())
             {
                 Ground& ground = found->second;
-                const bool sameGround = stands && ground.heights == terrain.heightfield && ground.version == terrain.heightfield->Version();
+                const bool sameGround = stands && ground.heights == terrain.heightfield && ground.version == terrain.heightfield->Version() && ground.cliffs == cliffs;
                 if (sameGround && Same(ground.world, t.world)) continue;
                 if (sameGround && SameSize(ground.toBody, pose.toBody))
                 {
@@ -311,11 +316,12 @@ namespace DXEngine
             }
             if (!stands) continue;
             Ground ground;
-            ground.heights = terrain.heightfield; ground.version = terrain.heightfield->Version(); ground.world = t.world; ground.toBody = pose.toBody;
+            ground.heights = terrain.heightfield; ground.version = terrain.heightfield->Version(); ground.world = t.world; ground.toBody = pose.toBody; ground.cliffs = cliffs;
             const size_t first = tiles.size();
             for (uint32_t z = 0; z * Heightfield::kTile + 1 < terrain.heightfield->Rows(); ++z)
                 for (uint32_t x = 0; x * Heightfield::kTile + 1 < terrain.heightfield->Columns(); ++x)
                     tiles.push_back({ terrain.heightfield, x, z, pose.toBody });
+            if (cliffs) for (const std::shared_ptr<CliffTile>& piece : cliffs->Tiles()) tiles.push_back({ nullptr, 0, 0, pose.toBody, nullptr, piece });
             planned.push_back({ Planned::Kind::Ground, first, tiles.size() - first, id, pose, 0.8f, 0.0f, {} });
             m_Grounds.emplace(id, std::move(ground));
         }
@@ -325,7 +331,11 @@ namespace DXEngine
         const auto start = std::chrono::steady_clock::now();
         size_t newShapes = 0;
         const std::vector<PhysicsShapePtr> shapes = ShapeCache::Get().Make(plans, &newShapes);
-        JobSystem::Get().ParallelFor(tiles.size(), [&](size_t i) { tiles[i].shape = ColliderShapes::GroundTile(*tiles[i].ground, tiles[i].x, tiles[i].z, tiles[i].toBody); });
+        JobSystem::Get().ParallelFor(tiles.size(), [&](size_t i)
+        {
+            Tile& t = tiles[i];
+            t.shape = t.rock ? ColliderShapes::CliffPiece(*t.rock, t.toBody) : ColliderShapes::GroundTile(*t.ground, t.x, t.z, t.toBody);
+        });
         std::vector<PhysicsWorld::BodyDesc> bodies;
         bodies.reserve(planned.size());
         for (const Planned& p : planned)

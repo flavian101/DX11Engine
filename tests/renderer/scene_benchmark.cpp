@@ -34,6 +34,7 @@
 #include "scene/SceneSerializer.h"
 #include "scene/TransformSystem.h"
 #include "scene/WorldSystems.h"
+#include "scene/terrain/CliffsComponent.h"
 #include <Windows.h>
 #include <algorithm>
 #include <chrono>
@@ -181,6 +182,8 @@ int main(int argc, char** argv)
     };
     CpuProfiler::SetEnabled(true);
     const auto t0 = std::chrono::steady_clock::now();
+    frame(0.0f, 0.0f);
+    CliffSystem::Finish(scene, device);              // (a game begins with the rock there too)
     for (int i = 0; i < warmUp; ++i) frame(0.0f, 0.0f);
     for (int i = 0; warmUp == 0 && (i < 60 || std::chrono::steady_clock::now() - t0 < std::chrono::seconds(4)); ++i) frame(0.0f, 0.0f);
     // (a driver starts with a quick version of a new shader and puts a better one in its place when that is ready: wait until it stops

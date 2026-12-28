@@ -7,6 +7,7 @@
 #include "resources/mesh/MeshBvh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/rock/RockComponent.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include <meshoptimizer.h>
 #include <algorithm>
@@ -298,6 +299,25 @@ namespace DXEngine
                     triangle(topRight, bottomLeft, corner(c + 1, r + 1));
                 }
             return corners.empty() ? nullptr : PhysicsShapes::Triangles(corners);
+        }
+
+        PhysicsShapePtr CliffPiece(const CliffTile& piece, const XMFLOAT4X4& toBody)
+        {
+            constexpr float kOff = 0.06f;                    // metres the triangles may lie from the drawn ones
+            const MeshResource& mesh = *piece.resource;
+            const IndexRange range = mesh.GetIndexRange(0, 0);
+            const XMMATRIX to = XMLoadFloat4x4(&toBody);
+            const bool mirrored = XMVectorGetX(XMMatrixDeterminant(to)) < 0.0f;
+            const VertexData& vertices = *mesh.GetVertexData();
+            const IndexData& indices = *mesh.GetIndexData();
+            std::vector<XMFLOAT3> corners(range.count);
+            for (uint32_t i = 0; i < range.count; ++i)
+            {
+                const uint32_t turned = mirrored && i % 3 ? i - i % 3 + (3 - i % 3) : i;
+                const XMFLOAT3 p = vertices.GetAttribute<XMFLOAT3>(indices.GetIndex(range.start + turned), RHI::VertexAttributeType::Position);
+                XMStoreFloat3(&corners[i], XMVector3TransformCoord(XMLoadFloat3(&p), to));
+            }
+            return corners.empty() ? nullptr : PhysicsShapes::Triangles(Simplified(corners, kOff));
         }
     }
 }

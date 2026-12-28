@@ -3,6 +3,7 @@
 #include "EditorFlags.h"
 #include "Ray.h"
 #include "scene/scatter/ScatterEditing.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainRaycast.h"
 #include "resources/mesh/Mesh.h"
@@ -222,14 +223,28 @@ namespace DXEngine
                     terrain.heightfield->NormalAt(XMVectorGetX(at), XMVectorGetZ(at), nx, ny, nz);
                     bestNormal = worldNormal(XMVectorSet(nx, ny, nz, 0.0f), inverse, direction);
                 }
+                // the rock on its steep ground
+                if (const CliffsComponent* cliffs = reg.try_get<CliffsComponent>(entity); cliffs && cliffs->runtime.skin)
+                {
+                    XMFLOAT3 origin, along, normal;
+                    XMStoreFloat3(&origin, o);
+                    XMStoreFloat3(&along, d);
+                    if (cliffs->runtime.skin->Raycast(origin, along, best.distance, waitForTriangles, t, normal) && t < best.distance)
+                    {
+                        best.entity = scene.Wrap(entity);
+                        best.distance = t;
+                        best.exact = true;
+                        bestNormal = worldNormal(XMLoadFloat3(&normal), inverse, direction);
+                    }
+                }
             }
             // ---- 4. scattered things, which are no entities
             const auto passOver = [&](entt::entity e)              // a Scatter, or what its things stand on
             {
                 if (!reg.valid(e)) return true;
-                return reg.all_of<ScatterComponent>(e) ? skip(e) : EditorFlags::IsHidden(scene, scene.Wrap(e));
+                return reg.any_of<ScatterComponent, WaterComponent>(e) ? skip(e) : EditorFlags::IsHidden(scene, scene.Wrap(e));
             };
-            if (const ScatterEditing::Hit h = ScatterEditing::Raycast(scene, worldRay, best.distance, passOver, waitForTriangles))
+            if (const ScatterEditing::Hit h = ScatterEditing::Raycast(scene, worldRay, best.distance, passOver, waitForTriangles, true))
             {
                 best.entity = h.scatter;
                 best.thing = h.thing;

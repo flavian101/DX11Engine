@@ -3,6 +3,7 @@
 #include "scene/water/WaterBed.h"
 #include "scene/water/FallSheets.h"
 #include "scene/water/RiverSurface.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/GroundLand.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainEditing.h"
@@ -184,8 +185,76 @@ namespace DXEngine
             return low;
         }
 
+        // A stone somewhere: its size, turn and kind. Its middle is at 'at'.
+        LooseStone Stone(const XMFLOAT3& at, float size, std::mt19937& random)
+        {
+            const auto unit = [&] { return static_cast<float>(random() & 0xffff) / 65535.0f; };
+            LooseStone s;
+            s.at = at;
+            s.turn = unit() * XM_2PI;
+            s.half.x = size * (0.6f + 0.35f * unit());
+            s.half.y = size * (0.35f + 0.3f * unit());
+            s.half.z = size * (0.5f + 0.4f * unit());
+            s.kind = static_cast<uint32_t>(random() >> 4);
+            random.discard(13);          // (as many as a stone took when it was made on the spot: a river's stones stay where they were)
+            return s;
+        }
+
+        // How big one of a clump is: now and then a boulder.
+        float StoneSize(const StoneSettings& s, float a, float b) { return std::clamp(s.stoneSize, 0.1f, 6.0f) * (0.45f + 1.3f * a * a + (b < 0.04f ? 1.2f : 0.0f)); }
+
+        // Stones where the land comes out of the water: 'wet' are the cells the water covers.
+        std::vector<LooseStone> ShoreStones(const StoneSettings& settings, const GroundMap& map, const std::vector<uint8_t>& wet, const XMFLOAT3& at)
+        {
+            std::vector<LooseStone> out;
+            if (settings.stones <= 0.0f || wet.empty()) return out;
+            const int across = map.columns - 1, down = map.rows - 1;
+            const float level = at.y, size = std::clamp(settings.stoneSize, 0.1f, 6.0f);
+            constexpr size_t kMostStones = 6000;
+            const auto height = [&](int c, int r, float fx, float fz)
+            {
+                const float a = map.At(c, r), b = map.At(c + 1, r), d = map.At(c, r + 1), e = map.At(c + 1, r + 1);
+                return (a + (b - a) * fx) * (1.0f - fz) + (d + (e - d) * fx) * fz;
+            };
+            std::vector<std::pair<int, int>> shore;
+            for (int r = 0; r < down; ++r)
+                for (int c = 0; c < across; ++c)
+                {
+                    if (!wet[static_cast<size_t>(r) * across + c]) continue;
+                    const float h[4] = { map.At(c, r), map.At(c + 1, r), map.At(c, r + 1), map.At(c + 1, r + 1) };
+                    if (std::find(std::begin(h), std::end(h), kNone) == std::end(h) && *std::max_element(std::begin(h), std::end(h)) > level - size * 0.5f) shore.push_back({ c, r });
+                }
+            // as many a metre of shore as a river's bank has
+            float each = settings.stones * 0.9f * map.step / size;
+            each = std::min(each, static_cast<float>(kMostStones) / std::max<float>(static_cast<float>(shore.size()), 1.0f));
+            for (const auto& [c, r] : shore)
+            {
+                // (numbers of its own for every place, so that a cell more or less moves nothing elsewhere)
+                const uint32_t x = static_cast<uint32_t>(std::lround(map.x0 / map.step) + c), z = static_cast<uint32_t>(std::lround(map.z0 / map.step) + r);
+                std::mt19937 random((x * 73856093u) ^ (z * 19349663u) ^ 977u);
+                random.discard(3);
+                const auto unit = [&] { return static_cast<float>(random() & 0xffff) / 65535.0f; };
+                const int count = static_cast<int>(each + unit());
+                for (int k = 0; k < count && out.size() < kMostStones; ++k)
+                {
+                    const float scale = StoneSize(settings, unit(), unit()) * (k % 3 ? 0.45f : 1.0f);
+                    float fx = 0.0f, fz = 0.0f, y = 0.0f;
+                    bool fits = false;
+                    for (int tries = 0; tries < 4 && !fits; ++tries)
+                    {
+                        fx = unit();
+                        fz = unit();
+                        y = height(c, r, fx, fz);
+                        fits = y > level - scale * 0.8f && y < level + 0.25f + scale * 0.6f;
+                    }
+                    if (fits) out.push_back(Stone({ map.x0 + (c + fx) * map.step - at.x, y - scale * 0.08f - level, map.z0 + (r + fz) * map.step - at.z }, scale, random));
+                }
+            }
+            return out;
+        }
+
         // 'reach': for a sea, its open water round the land; for a lake, how far it may spread.
-        WaterSurface SeaOrLake(bool lake, float reach, const GroundMap& map, const XMFLOAT3& at)
+        WaterSurface SeaOrLake(bool lake, float reach, const GroundMap& map, const XMFLOAT3& at, const StoneSettings& stones)
         {
             WaterSurface out;
             const float level = at.y;
@@ -201,10 +270,13 @@ namespace DXEngine
                 std::vector<uint8_t> wet;
                 out.spills = Flood(map, at, reach, wet);
                 Sheets(out, map, wet, at);
+                out.stones = ShoreStones(stones, map, wet, at);
                 return done();
             }
             const int across = map.columns - 1, down = map.rows - 1;
-            Sheets(out, map, LowCells(map, level, open), at);
+            const std::vector<uint8_t> low = LowCells(map, level, open);
+            Sheets(out, map, low, at);
+            out.stones = ShoreStones(stones, map, low, at);
             if (open)
             {
                 const float x0 = map.x0 - at.x, z0 = map.z0 - at.z, x1 = x0 + across * map.step, z1 = z0 + down * map.step;
@@ -217,47 +289,10 @@ namespace DXEngine
         }
 
         // ---------------------------------------------------------------- rivers
-        // A rock: an icosahedron, knocked about and flattened, flat faces. Returns its half sizes.
-        XMFLOAT3 Stone(WaterSurface& out, const XMFLOAT3& at, float size, std::mt19937& random)
-        {
-            static constexpr float t = 1.6180340f;
-            static const XMFLOAT3 kCorners[12] = { { -1, t, 0 }, { 1, t, 0 }, { -1, -t, 0 }, { 1, -t, 0 }, { 0, -1, t }, { 0, 1, t },
-                                                   { 0, -1, -t }, { 0, 1, -t }, { t, 0, -1 }, { t, 0, 1 }, { -t, 0, -1 }, { -t, 0, 1 } };
-            static const uint8_t kFaces[20][3] = { {0,11,5}, {0,5,1}, {0,1,7}, {0,7,10}, {0,10,11}, {1,5,9}, {5,11,4}, {11,10,2}, {10,7,6}, {7,1,8},
-                                                   {3,9,4}, {3,4,2}, {3,2,6}, {3,6,8}, {3,8,9}, {4,9,5}, {2,4,11}, {6,2,10}, {8,6,7}, {9,8,1} };
-            const auto unit = [&] { return static_cast<float>(random() & 0xffff) / 65535.0f; };
-            const float yaw = unit() * XM_2PI, c = std::cos(yaw), s = std::sin(yaw);
-            const float sx = size * (0.6f + 0.35f * unit()), sy = size * (0.35f + 0.3f * unit()), sz = size * (0.5f + 0.4f * unit());
-            XMFLOAT3 p[12];
-            for (int i = 0; i < 12; ++i)
-            {
-                const float k = (0.75f + 0.5f * unit()) / 1.9021f;
-                const float x = kCorners[i].x * k * sx, y = kCorners[i].y * k * sy, z = kCorners[i].z * k * sz;
-                p[i] = { at.x + x * c - z * s, at.y + y, at.z + x * s + z * c };
-            }
-            const float shade = 0.7f + 0.55f * unit(), warm = 0.94f + 0.12f * unit();
-            for (const auto& f : kFaces)
-            {
-                const XMVECTOR a = XMLoadFloat3(&p[f[0]]), b = XMLoadFloat3(&p[f[1]]), d = XMLoadFloat3(&p[f[2]]);
-                XMFLOAT3 normal;
-                XMStoreFloat3(&normal, XMVector3Normalize(XMVector3Cross(b - a, d - a)));
-                for (int k = 0; k < 3; ++k)
-                {
-                    out.indices.push_back(static_cast<uint32_t>(out.positions.size()));
-                    out.positions.push_back(p[f[k]]);
-                    out.normals.push_back(normal);
-                    out.tangents.push_back({ 1.0f, 0.0f, 0.0f });
-                    out.uvs.push_back({ p[f[k]].x, p[f[k]].z });
-                    out.colors.push_back({ shade * warm, shade, shade / warm, 1.0f });
-                }
-            }
-            return { sx, sy, sz };
-        }
-
         // Clumps of them along the banks, and in the rapids out in the stream. 'stones': the ones the water meets.
-        WaterSurface Stones(const RiverComponent& river, const RiverShape& shape, const GroundFunction& ground, const XMFLOAT3& origin, std::vector<RiverStone>& stones)
+        std::vector<LooseStone> Stones(const RiverComponent& river, const RiverShape& shape, const GroundFunction& ground, const XMFLOAT3& origin, std::vector<RiverStone>& stones)
         {
-            WaterSurface out;
+            std::vector<LooseStone> out;
             const std::vector<RiverNode>& nodes = shape.nodes;
             const size_t n = nodes.size();
             if (river.stones <= 0.0f || river.stoneSize <= 0.0f) return out;
@@ -265,12 +300,11 @@ namespace DXEngine
             const auto unit = [&] { return static_cast<float>(random() & 0xffff) / 65535.0f; };
             const float size = std::clamp(river.stoneSize, 0.1f, 6.0f), every = size * 0.9f, density = std::clamp(river.stones, 0.0f, 1.0f);
             constexpr size_t kMostStones = 2500;
-            size_t count = 0;
             float next = 0.0f;
-            for (size_t i = 0; i < n && count < kMostStones; ++i)
+            for (size_t i = 0; i < n && out.size() < kMostStones; ++i)
             {
                 const RiverNode& node = nodes[i];
-                while (node.along >= next && count < kMostStones)
+                while (node.along >= next && out.size() < kMostStones)
                 {
                     next += every;
                     if (node.slope > 0.7f) continue;            // none hanging on the face of a fall
@@ -282,11 +316,11 @@ namespace DXEngine
                         if (y > node.centre.y + 2.0f) return;                        // up a cliff: not a river stone
                         if (inStream) y = node.centre.y - scale * 0.12f;             // breaking the surface
                         else y -= scale * 0.08f;
-                        const XMFLOAT3 half = Stone(out, { x - origin.x, y - origin.y, z - origin.z }, scale, random);
+                        out.push_back(Stone({ x - origin.x, y - origin.y, z - origin.z }, scale, random));
+                        const XMFLOAT3 half = out.back().half;
                         const float below = (node.centre.y - y) / half.y;              // where the water cuts it
                         if (std::fabs(below) < 0.98f)
                             stones.push_back({ node.along, lateral, 0.5f * (half.x + half.z) * std::sqrt(1.0f - below * below), y + half.y - node.centre.y });
-                        ++count;
                     };
                     // clumps along both banks
                     for (const float bank : { -1.0f, 1.0f })
@@ -312,20 +346,14 @@ namespace DXEngine
             if (nodes.size() < 2) return out;
             // the stones first: the water goes round them
             std::vector<RiverStone> stones;
-            WaterSurface rocks = Stones(river, shape, ground, origin, stones);
+            out.stones = Stones(river, shape, ground, origin, stones);
             const std::vector<Fall> falls = ShapeFalls(shape, flowSpeed);
             const std::vector<uint32_t> hidden = RiverSheet(out, shape, FlowOf(shape, stones, falls, flowSpeed, std::max(river.relief, 0.0f), river.seed), falls, origin);
             out.waterIndices = static_cast<uint32_t>(out.indices.size());
 
-            const uint32_t first = static_cast<uint32_t>(out.positions.size());
-            const auto append = [](auto& to, const auto& from) { to.insert(to.end(), from.begin(), from.end()); };
-            append(out.positions, rocks.positions); append(out.normals, rocks.normals); append(out.tangents, rocks.tangents);
-            append(out.uvs, rocks.uvs); append(out.colors, rocks.colors);
-            for (const uint32_t i : rocks.indices) out.indices.push_back(first + i);
-            out.stoneIndices = static_cast<uint32_t>(rocks.indices.size());
             for (const Fall& fall : falls) FallSheets(out, fall, origin);
-            out.fallIndices = static_cast<uint32_t>(out.indices.size()) - out.waterIndices - out.stoneIndices;
-            append(out.indices, hidden);
+            out.fallIndices = static_cast<uint32_t>(out.indices.size()) - out.waterIndices;
+            out.indices.insert(out.indices.end(), hidden.begin(), hidden.end());
             return out;
         }
 
@@ -358,11 +386,10 @@ namespace DXEngine
             const uint32_t total = static_cast<uint32_t>(surface.indices.size());
             if (surface.waterIndices < total)                                   // a river: each part with a material of its own, the last with none
             {
-                const uint32_t stones = surface.waterIndices, falls = stones + surface.stoneIndices, hidden = falls + surface.fallIndices;
+                const uint32_t falls = surface.waterIndices, hidden = falls + surface.fallIndices;
                 resource->AddSubMesh("water", 0, surface.waterIndices, 0);
-                resource->AddSubMesh("stones", stones, surface.stoneIndices, 1);
-                if (surface.fallIndices > 0) resource->AddSubMesh("falls", falls, surface.fallIndices, 2);
-                if (hidden < total) resource->AddSubMesh("under the falls", hidden, total - hidden, 3);
+                if (surface.fallIndices > 0) resource->AddSubMesh("falls", falls, surface.fallIndices, 1);
+                if (hidden < total) resource->AddSubMesh("under the falls", hidden, total - hidden, 2);
             }
             return std::make_shared<Mesh>(std::move(resource), device);
         }
@@ -392,20 +419,11 @@ namespace DXEngine
                 renderer->materials[0] = MaterialFactory::CreateWaterMaterial("Water");
             Apply(*water, *renderer->materials[0], river);
             if (!river) { renderer->materials.resize(1); return; }
-            if (renderer->materials.size() < 2 || !renderer->materials[1])
-            {
-                auto stone = MaterialFactory::CreateLitMaterial("River stones");
-                stone->SetDiffuseColor({ 0.30f, 0.27f, 0.23f, 1.0f });
-                stone->SetRoughness(0.75f);
-                stone->SetMetallic(0.0f);
-                renderer->materials.resize(std::max<size_t>(renderer->materials.size(), 2));
-                renderer->materials[1] = std::move(stone);
-            }
-            renderer->materials.resize(3);
-            if (!renderer->materials[2] || renderer->materials[2]->GetShadingModel() != ShadingModel::Waterfall)
-                renderer->materials[2] = MaterialFactory::CreateWaterfallMaterial("Waterfall");
-            renderer->materials[2]->SetSpecularColor({ water->shallowColor.x, water->shallowColor.y, water->shallowColor.z, 1.0f });
-            renderer->materials[2]->SetTextureOffset({ water->whiteWater, 0.0f });
+            renderer->materials.resize(2);
+            if (!renderer->materials[1] || renderer->materials[1]->GetShadingModel() != ShadingModel::Waterfall)
+                renderer->materials[1] = MaterialFactory::CreateWaterfallMaterial("Waterfall");
+            renderer->materials[1]->SetSpecularColor({ water->shallowColor.x, water->shallowColor.y, water->shallowColor.z, 1.0f });
+            renderer->materials[1]->SetTextureOffset({ water->whiteWater, 0.0f });
         }
 
         // ---------------------------------------------------------------- hashing
@@ -453,7 +471,7 @@ namespace DXEngine
             const SeaComponent* sea = water.TryGet<SeaComponent>();
             if (!lake && !sea) return {};
             const GroundMap own = map ? GroundMap{} : MapGround(AllLand(scene));
-            return SeaOrLake(lake != nullptr, lake ? lake->reach : sea->reach, map ? *map : own, at);
+            return SeaOrLake(lake != nullptr, lake ? lake->reach : sea->reach, map ? *map : own, at, lake ? static_cast<const StoneSettings&>(*lake) : *sea);
         }
 
         Entity NewBody(Scene& scene, const char* name, const XMFLOAT3& at, const char* look)
@@ -461,16 +479,71 @@ namespace DXEngine
             Entity e = scene.CreateEntity(name);
             e.Get<TransformComponent>().position = at;
             e.Add<WaterComponent>(TerrainWater::LookNamed(look));
-            e.Add<MeshRendererComponent>().castsShadows = true;          // only the stones cast: water is transparent
+            e.Add<MeshRendererComponent>().castsShadows = true;          // (its stones do: water is transparent)
             return e;
+        }
+
+        StoneSettings* StonesOf(Entity e)
+        {
+            if (RiverComponent* r = e.TryGet<RiverComponent>()) return r;
+            if (LakeComponent* l = e.TryGet<LakeComponent>()) return l;
+            return e.TryGet<SeaComponent>();
+        }
+
+        // The stones are of the rock of the ground they lie on (the finest one, where several lie over each other): they get its surface.
+        void TakeRelief(Scene& scene, Entity e)
+        {
+            StoneSettings* s = StonesOf(e);
+            if (!s) return;
+            s->stoneRelief = nullptr;
+            const XMFLOAT3 at = e.Get<TransformComponent>().WorldPosition();
+            float finest = std::numeric_limits<float>::max();
+            for (auto [id, terrain, t] : scene.Registry().view<TerrainComponent, TransformComponent>().each())
+            {
+                if (!terrain.heightfield || terrain.layers.empty() || terrain.heightfield->Spacing() >= finest) continue;
+                const XMFLOAT3 middle = t.WorldPosition();
+                if (std::fabs(at.x - middle.x) > terrain.heightfield->Width() * 0.5f || std::fabs(at.z - middle.z) > terrain.heightfield->Depth() * 0.5f) continue;
+                finest = terrain.heightfield->Spacing();
+                s->stoneRelief = terrain.layers[static_cast<size_t>(CliffSystem::Resolved({}, terrain).rockLayer)].normal;
+            }
+        }
+
+        // Where the stones are and whether they are seen follows the water at once.
+        void KeepUp(Entity e)
+        {
+            StoneSettings* s = StonesOf(e);
+            if (!s || !s->placed) return;
+            if (s->placed->scatter.runtime.draws[0].surface != static_cast<uint32_t>(entt::to_integral(e.Id()))) { s->placed.reset(); return; }      // (a copy of another water: its own are on their way)
+            const MeshRendererComponent& renderer = e.Get<MeshRendererComponent>();
+            ScatterComponent& placed = s->placed->scatter;
+            placed.items[0].castsShadows = renderer.castsShadows;
+            placed.runtime.draws[0].world = e.Get<TransformComponent>().world;
+            placed.runtime.draws[0].item = renderer.visible ? 0u : UINT32_MAX;       // (no such item: not drawn)
+        }
+
+        void PlaceStones(Entity e, const std::vector<LooseStone>& stones, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+        {
+            StoneSettings* s = StonesOf(e);
+            if (!s) return;
+            s->placed = LooseStones::Place(stones, *s, e, device);
+            KeepUp(e);
+        }
+
+        template<class H> void MixStones(H& h, const StoneSettings& s)
+        {
+            for (const float f : { s.stones, s.stoneSize, s.stoneColor.x, s.stoneColor.y, s.stoneColor.z, s.stoneMoss }) h.Mix(f);
+            h.Mix(static_cast<uint64_t>(s.stonesSolid ? 1 : 2));
+            h.Mix(static_cast<const void*>(s.stones > 0.0f ? s.stoneRelief.get() : nullptr));
         }
 
         void Finish(Scene& scene, Entity e, const std::shared_ptr<RHI::IGraphicsDevice>& device)
         {
             TransformSystem::Update(scene);
             ApplyLook(e);
+            TakeRelief(scene, e);
             const WaterSurface surface = SurfaceOf(scene, e, nullptr);
             e.Get<MeshRendererComponent>().mesh = MeshOf(surface, e.Has<RiverComponent>(), device);
+            PlaceStones(e, surface.stones, device);
         }
 
         // ---------------------------------------------------------------- the bed
@@ -814,6 +887,7 @@ namespace DXEngine
             std::vector<KeptLand> land;                  // what it lay on
             std::shared_ptr<Mesh> mesh;
             bool spills = false;
+            std::shared_ptr<PlacedStones> stones;
         };
         // per scene (a snapshot is loaded into the same Scene object), then per body; main thread only
         std::unordered_map<const Scene*, std::unordered_map<Uuid, KeptWater>>& KeptWaterMeshes()
@@ -847,6 +921,7 @@ namespace DXEngine
             h.Mix(static_cast<uint64_t>(lake ? 3 : 4));
             h.Mix(sea ? sea->reach : lake->reach);
             h.Mix(at.x); h.Mix(at.y); h.Mix(at.z);
+            MixStones(h, sea ? static_cast<const StoneSettings&>(*sea) : *lake);
             return h.value == 0 ? 1 : h.value;
         }
 
@@ -897,7 +972,7 @@ namespace DXEngine
             const auto made = WaterMeshesMade().find(mesh.get());
             if (made == WaterMeshesMade().end() || made->second.mesh.lock() != mesh) continue;     // not made by WaterBodies (or a stale entry)
             const LakeComponent* lake = e.TryGet<LakeComponent>();
-            kept[alive.GetUuid(e)] = { made->second.shape, made->second.land, mesh, lake && lake->spills };
+            kept[alive.GetUuid(e)] = { made->second.shape, made->second.land, mesh, lake && lake->spills, StonesOf(e)->placed };
         }
         if (kept.empty()) KeptWaterMeshes().erase(&alive);
     }
@@ -908,13 +983,12 @@ namespace DXEngine
         return it == KeptWaterMeshes().end() ? 0 : it->second.size();
     }
 
-    std::vector<IndexRange> SurfaceParts(const MeshResource& mesh, bool stones)
+    std::vector<IndexRange> SurfaceParts(const MeshResource& mesh)
     {
         const size_t count = mesh.GetSubMeshCount();
         if (count == 0) return { { 0, mesh.GetIndexData() ? static_cast<uint32_t>(mesh.GetIndexData()->GetIndexCount()) : 0u } };
         std::vector<IndexRange> parts{ mesh.GetIndexRange(0, 0) };
-        if (stones && count > 1) parts.push_back(mesh.GetIndexRange(1, 0));
-        if (count > 3) parts.push_back(mesh.GetIndexRange(3, 0));                       // (MeshOf)
+        if (count > 2) parts.push_back(mesh.GetIndexRange(2, 0));                       // (MeshOf)
         return parts;
     }
 
@@ -965,11 +1039,14 @@ namespace DXEngine
             }
 
             // the shape, when it or the ground changed
+            KeepUp(e);
+            TakeRelief(scene, e);
             Hash shape = ground;
+            MixStones(shape, *StonesOf(e));
             if (river)
             {
                 MixCourse(shape, *river, at);
-                shape.Mix(river->stones); shape.Mix(river->stoneSize); shape.Mix(river->relief); shape.Mix(at.y);
+                shape.Mix(river->relief); shape.Mix(at.y);
                 const float wanted = e.Get<WaterComponent>().flowSpeed;
                 const auto now = std::chrono::steady_clock::now();
                 const auto [it, fresh] = m_Currents.try_emplace(key);
@@ -987,7 +1064,7 @@ namespace DXEngine
                 shape.Mix(sea ? sea->reach : e.Get<LakeComponent>().reach);
                 shape.Mix(at.x); shape.Mix(at.y); shape.Mix(at.z);
             }
-            const auto withMesh = [&] { Hash h = shape; h.Mix(static_cast<const void*>(e.Get<MeshRendererComponent>().mesh.get())); return h.value; };
+            const auto withMesh = [&] { Hash h = shape; h.Mix(static_cast<const void*>(e.Get<MeshRendererComponent>().mesh.get())); h.Mix(static_cast<const void*>(StonesOf(e)->placed.get())); return h.value; };
             if (const auto it = m_Built.find(key); it != m_Built.end() && it->second == withMesh()) continue;
 
             // the mesh it had before the scene was put back from text, when it is the same body over the same ground
@@ -999,6 +1076,12 @@ namespace DXEngine
                     {
                         if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = k->second.spills;
                         e.Get<MeshRendererComponent>().mesh = k->second.mesh;
+                        if (k->second.stones)            // (the body may be another entity than before)
+                        {
+                            k->second.stones->scatter.runtime.draws[0].surface = key;
+                            StonesOf(e)->placed = k->second.stones;
+                            KeepUp(e);
+                        }
                         m_Built[key] = withMesh();
                         continue;
                     }
@@ -1008,6 +1091,7 @@ namespace DXEngine
             const WaterSurface surface = SurfaceOf(scene, e, river ? nullptr : &map);
             if (LakeComponent* body = e.TryGet<LakeComponent>()) body->spills = surface.spills;
             e.Get<MeshRendererComponent>().mesh = MeshOf(surface, river != nullptr, device);
+            PlaceStones(e, surface.stones, device);
             if (!river && e.Get<MeshRendererComponent>().mesh)
             {
                 if (!landMade) { landRecord = LandOf(scene, true); landMade = true; }

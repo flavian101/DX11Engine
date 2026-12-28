@@ -999,6 +999,25 @@ The goal is regions like those of a Souls game: a big ground you shape by hand, 
   the `.terrain` file (version 5, only when a terrain blends). Tests: `terrain_blend_tests`.
   * *Limits.* Four biomes on one terrain at most (its own and three). What is scattered does not follow the blend yet. Joined terrains on different
     grids do not blend.
+  **Cliffs** (`scene/terrain/CliffsComponent.h`; Landscape mode > *Manage* > *Cliffs*). A component on a terrain: its steep ground is rock. The rock is a
+  skin over the ground (`CliffMesher`), made in pieces on workers, only where the ground, its paint or the settings changed: blocks, layers that end in
+  ledges, cracks (`CliffShape`), standing out from the ground by up to *Stands out* metres and sinking into it at its edges. It is drawn by the terrain's own
+  shader with the terrain's own layers (`TerrainCliff.vs.hlsl`), so the ground's paint goes on into it without a line. It has levels of detail whose edges
+  fit each other, casts shadows, is clicked as the terrain, carries what is scattered (plants stand on its ledges, not in its walls), and is solid when the terrain is.
+  Nothing of it is saved but the settings. A terrain without the component is as it was. Tests: `cliffs_tests`, `cliffs_render_tests`.
+  * *Measured* (the crag of a level, 512 x 512 m, one laptop, Release): 2.4 million triangles at the finest level, all there 7 s after the scene is open (on
+    workers); the game's physics starts in about 0.6 s with it. What one stands on lies within 5 cm of what one sees.
+  * *On the graphics card* (Quadro P520, 1920 x 1080, a wall that fills the picture, quickest of 60 frames): the pass that draws the ground takes 13.0 ms with
+    cliffs, 7.9 without. A coarser *Detail* is quicker.
+  * *Limits.* No caves and no arches: it is a skin over a ground that has one height for every spot.
+  **One rock for everything** (`scene/rock/Rock.h` shapes it, `scene/rock/LooseStones.h` lays it). The stones of rivers were balls of twenty triangles
+  inside the water's mesh; now they are worn or broken rocks of eight kinds, shaped by the same code as the Rock component, and laid and drawn like scattered things (instances,
+  levels of detail, a view distance). They have the surface of the ground's rock layer, the one its cliffs are made of. Lakes and seas can have them on their shores too (*Stones* in
+  the Inspector, 0 to begin with), with a colour, moss and a switch for being solid. The built-in *rock* of a Scatter is such a rock as well. Tests: `terrain_water_tests`, `rock_tests`.
+  **Natural ground** (Landscape mode > *Manage* > *Natural look*). *Variation* (`TerrainComponent::variation`) reads each layer elsewhere in its picture every repeat or two, so
+  that it no longer comes back in rows, and makes country tens of metres across lighter, darker, warmer, cooler. New terrains made in the editor have it at 0.6, those of older scenes at 0:
+  they look as they did, and cost what they did. At 0.6 the same pass takes 2.5 ms more. Layers that move the ground by their height map are not varied. *Weather the whole terrain* (`TerrainSculpt::Weather`) breaks slopes
+  into ridges and lets rain cut gullies, all at once and as one undo step; level ground and the rim, where another terrain is joined, stay (1025 x 1025 samples: 1.3 s in Release).
   **Rocks** (started; **tested without a screen, not yet tried by hand in the editor**). A *Rock* component (`scene/rock/RockComponent.h`) makes
   a stone from settings (`scene/rock/Rock.h`): a ball of triangles pushed into shape by lumps, flat broken faces, cracks, layered ledges, a taper,
   weathering and a flat base, then sculpted, its colours baked into the mesh (the stone's colour with patches, dark cracks and hollows, worn

@@ -1,8 +1,10 @@
 #include "dxpch.h"
 #include "scene/terrain/TerrainSculpt.h"
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainParallel.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace DXEngine
@@ -13,6 +15,13 @@ namespace DXEngine
         strength = std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.0f) : 0.5f;
         hardness = std::isfinite(hardness) ? std::clamp(hardness, 0.0f, 1.0f) : 0.3f;
         detail   = std::isfinite(detail)   ? std::clamp(detail, 1.0f, 500.0f) : 12.0f;
+    }
+
+    void TerrainWeather::Clamp()
+    {
+        ridges = std::isfinite(ridges) ? std::clamp(ridges, 0.0f, 1.0f) : 0.4f;
+        size   = std::isfinite(size)   ? std::clamp(size, 2.0f, 500.0f) : 25.0f;
+        rain   = std::isfinite(rain)   ? std::clamp(rain, 0.0f, 1.0f) : 0.5f;
     }
 
     void SampleRect::Include(const SampleRect& o)
@@ -198,6 +207,120 @@ namespace DXEngine
 
     namespace TerrainSculpt
     {
+        SampleRect Weather(Heightfield& ground, const TerrainWeather& settings, float originX, float originZ)
+        {
+            TerrainWeather how = settings;
+            how.Clamp();
+            const int columns = static_cast<int>(ground.Columns()), rows = static_cast<int>(ground.Rows());
+            if (columns < 8 || rows < 8 || (how.ridges <= 0.0f && how.rain <= 0.0f)) return {};
+            const float spacing = ground.Spacing();
+            const size_t count = static_cast<size_t>(columns) * rows;
+            std::vector<float> before(count), heights(count), weight(count);
+            ground.CopyRect(0, 0, columns, rows, before.data());
+
+            // how much each sample may change: nothing at the rim, little where it is level
+            const float rim = std::min(16.0f, static_cast<float>(std::min(columns, rows)) * 0.125f);
+            const auto smooth = [](float t) { t = std::clamp(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+            std::vector<int> all(rows);
+            for (int r = 0; r < rows; ++r) all[r] = r;
+            ForEachPart(all.begin(), all.end(), [&](int r)
+            {
+                for (int c = 0; c < columns; ++c)
+                {
+                    const size_t i = static_cast<size_t>(r) * columns + c;
+                    const int left = std::max(c - 2, 0), right = std::min(c + 2, columns - 1), up = std::max(r - 2, 0), down = std::min(r + 2, rows - 1);
+                    const float dx = (before[i - c + right] - before[i - c + left]) / ((right - left) * spacing);
+                    const float dz = (before[static_cast<size_t>(down) * columns + c] - before[static_cast<size_t>(up) * columns + c]) / ((down - up) * spacing);
+                    const float slope = std::sqrt(dx * dx + dz * dz);                 // 1 = 45 degrees
+                    const float edge = static_cast<float>(std::min({ c, r, columns - 1 - c, rows - 1 - r }));
+                    // (a wall is left alone: on a grid of heights it is a sample or two wide, and whatever is laid on one of them stands there as a spike)
+                    weight[i] = smooth((edge - 1.0f) / rim) * (1.0f - smooth((slope - 1.2f) / 1.0f));
+                    const float broken = weight[i] * smooth((slope - 0.06f) / 0.5f);
+                    heights[i] = (before[i] + how.ridges * 0.16f * how.size * broken * Ridges(originX + ground.SampleX(c), originZ + ground.SampleZ(r), how.size)) / spacing;
+                    // (rain finds level ground by itself: it only stops there. What was not there before is not to be dug out of it either)
+                    weight[i] *= 0.15f + 0.85f * smooth((slope - 0.02f) / 0.15f);
+                }
+            });
+
+            // Drops, square by square. One runs 30 samples at most and changes 3 round it, so squares two apart never touch the same sample: every
+            // other square of every other row at once, four times, and the result does not depend on how many threads there are.
+            if (how.rain > 0.0f)
+            {
+                constexpr int kSquare = 72;
+                std::vector<std::pair<int, int>> squares;
+                for (int round = 0; round < 4; ++round)
+                {
+                    squares.clear();
+                    for (int r = round / 2; r * kSquare < rows; r += 2)
+                        for (int c = round % 2; c * kSquare < columns; c += 2) squares.push_back({ c, r });
+                    ForEachPart(squares.begin(), squares.end(), [&](const std::pair<int, int>& s)
+                    {
+                        const float x0 = static_cast<float>(s.first * kSquare), z0 = static_cast<float>(s.second * kSquare);
+                        const float wide = std::min<float>(kSquare, columns - 1 - x0), deep = std::min<float>(kSquare, rows - 1 - z0);
+                        if (wide <= 0.0f || deep <= 0.0f) return;
+                        Rain rain(heights, weight, columns, rows, how.seed * 7919u + static_cast<uint32_t>(s.second) * 4099u + static_cast<uint32_t>(s.first) + 1u);
+                        for (int k = 0; k < 8; ++k) rain.Random();
+                        const int drops = static_cast<int>(how.rain * 0.7f * wide * deep);
+                        for (int i = 0; i < drops; ++i)
+                        {
+                            const float x = x0 + rain.Random() * wide, z = z0 + rain.Random() * deep;
+                            rain.Drop(x, z);
+                        }
+                    });
+                }
+            }
+
+            // no single sample is raised more than all those round it, nor dug deeper: earth would not hold like that. (What was laid on, not the
+            // heights: at the foot of a wall there is always something higher beside it.) Then it is softened over a sample each way, twice: drops leave
+            // a grain as fine as the grid, and earth is smooth at that size.
+            std::vector<float> laid(count);
+            for (int round = 0; round < 3; ++round)
+            {
+                ForEachPart(all.begin(), all.end(), [&](int r)
+                {
+                    for (int c = 0; c < columns; ++c)
+                    {
+                        const size_t i = static_cast<size_t>(r) * columns + c;
+                        laid[i] = heights[i] - before[i] / spacing;
+                    }
+                });
+                ForEachPart(all.begin(), all.end(), [&](int r)
+                {
+                    if (r == 0 || r == rows - 1) return;
+                    for (int c = 1; c < columns - 1; ++c)
+                    {
+                        const size_t i = static_cast<size_t>(r) * columns + c;
+                        if (weight[i] <= 0.0f) continue;
+                        float low = std::numeric_limits<float>::max(), high = -low, soft = 0.0f;
+                        for (int z = -1; z <= 1; ++z)
+                            for (int x = -1; x <= 1; ++x)
+                            {
+                                const float d = laid[i + static_cast<ptrdiff_t>(z) * columns + x];
+                                soft += d * (x ? 0.25f : 0.5f) * (z ? 0.25f : 0.5f);
+                                if (!x && !z) continue;
+                                low = std::min(low, d);
+                                high = std::max(high, d);
+                            }
+                        heights[i] = before[i] / spacing + (round == 0 ? std::clamp(laid[i], low, high) : soft);
+                    }
+                });
+            }
+
+            SampleRect changed;
+            std::vector<float> result(count);
+            for (int r = 0; r < rows; ++r)
+                for (int c = 0; c < columns; ++c)
+                {
+                    const size_t i = static_cast<size_t>(r) * columns + c;
+                    const float h = heights[i] * spacing;
+                    const bool same = std::fabs(h - before[i]) < 1e-4f;
+                    result[i] = same ? before[i] : h;                               // (an untouched sample keeps its exact height)
+                    if (!same) changed.Include({ static_cast<uint32_t>(c), static_cast<uint32_t>(r), static_cast<uint32_t>(c), static_cast<uint32_t>(r) });
+                }
+            if (!changed.empty()) ground.WriteRect(0, 0, columns, rows, result.data());
+            return changed;
+        }
+
         float Weight(float distance, float radius, float hardness)
         {
             if (!(distance < radius) || radius <= 0.0f) return 0.0f;

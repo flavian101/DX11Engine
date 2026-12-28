@@ -126,6 +126,9 @@ namespace DXEngine
         // 'base' with the sculpt on it (moved to the base's detail first), and its normals.
         std::shared_ptr<RockSurface> Sculpted(const RockSurface& base, const RockSculpt& sculpt);
 
+        // The same rock with fewer corners: the first ones of its ball, with the normals the finer one has there. 'detail' 0 .. the surface's own.
+        std::shared_ptr<RockSurface> Coarser(const RockSurface& surface, uint32_t detail);
+
         // The sculpt for another detail: points that are new take the mean of the two they were split from; points that go are dropped.
         RockSculpt Resampled(const RockSculpt& sculpt, uint32_t detail);
 

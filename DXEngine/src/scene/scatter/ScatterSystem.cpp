@@ -10,6 +10,7 @@
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
 #include "scene/foliage/FoliageModels.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/Splatmap.h"
 #include "scene/water/WaterSheets.h"
@@ -410,6 +411,8 @@ namespace DXEngine
                         && was->ground->Rows() == ground.Rows() && was->ground->Apron() == ground.Apron())
                         now.ground = was->ground;
                     else { now.ground = std::make_shared<const Heightfield>(ground); changed = true; }          // (shares its tiles)
+                    if (const CliffsComponent* cliffs = e.TryGet<CliffsComponent>()) now.cliffs = cliffs->runtime.skin;
+                    changed |= was && was->cliffs != now.cliffs;
                     if (paint)
                     {
                         const Splatmap* splat = t->splat.get();

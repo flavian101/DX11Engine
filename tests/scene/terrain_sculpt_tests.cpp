@@ -4,6 +4,8 @@
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainRaycast.h"
 #include "scene/terrain/TerrainSculpt.h"
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -38,6 +40,77 @@ static void TestTilesAreSharedUntilWritten()
     Heightfield d = b;
     for (uint32_t r = 0; r < 200; r += 7) for (uint32_t col = 0; col < 200; col += 7) (void)c.At(col, r);
     CHECK(d.SharesTileWith(b, 5, 5));
+}
+
+// The whole ground at once: slopes change, level ground and the rim (where another terrain is joined) do not, the same every time.
+static void TestWeatherAWholeGround()
+{
+    const auto hill = []
+    {
+        Heightfield h(257, 257, 2.0f);
+        for (uint32_t r = 0; r < 257; ++r)
+            for (uint32_t c = 0; c < 257; ++c) h.At(c, r) = 60.0f * std::exp(-(std::pow((c - 128.0f) / 40.0f, 2.0f) + std::pow((r - 128.0f) / 40.0f, 2.0f)));
+        return h;
+    };
+    const Heightfield before = hill();
+    Heightfield a = hill(), b = hill();
+    TerrainWeather how;
+    const SampleRect rect = TerrainSculpt::Weather(a, how);
+    TerrainSculpt::Weather(b, how);
+    CHECK(!rect.empty());
+    const Heightfield& after = a;
+    float most = 0.0f, level = 0.0f, rim = 0.0f, lost = 0.0f;
+    bool same = true, finite = true;
+    for (uint32_t r = 0; r < 257; ++r)
+        for (uint32_t c = 0; c < 257; ++c)
+        {
+            const float change = after.At(c, r) - before.At(c, r), away = std::hypot(c - 128.0f, r - 128.0f);
+            finite &= std::isfinite(change);
+            same &= after.At(c, r) == static_cast<const Heightfield&>(b).At(c, r);
+            most = std::max(most, std::fabs(change));
+            if (away > 118.0f) level = std::max(level, std::fabs(change));
+            if (c == 0 || r == 0 || c == 256 || r == 256) rim = std::max(rim, std::fabs(change));
+            lost += change;
+        }
+    std::printf("  weathered: at most %.2f m, on level ground %.3f m, on average %.3f m\n", most, level, lost / (257.0f * 257.0f));
+    CHECK(finite && same && most > 1.0f && most < 15.0f && level < 0.1f && rim == 0.0f);
+    CHECK(std::fabs(lost / (257.0f * 257.0f)) < 0.5f);                      // moved, not taken
+
+    how.seed = 2;
+    Heightfield c = hill();
+    TerrainSculpt::Weather(c, how);
+    CHECK(static_cast<const Heightfield&>(c).At(150, 128) != after.At(150, 128));
+    how.ridges = how.rain = 0.0f;
+    CHECK(TerrainSculpt::Weather(c, how).empty());
+    Heightfield flat(65, 65, 1.0f);
+    CHECK(TerrainSculpt::Weather(flat, TerrainWeather()).empty());          // nothing for the rain to run down
+
+    // a wall of 40 m over 4: rain runs down it, but leaves no spikes on it or at its foot
+    Heightfield wall(257, 257, 0.5f);
+    const auto wallAt = [](float z) { return 10.0f * std::clamp(z, 0.0f, 4.0f) + 0.4f * std::max(z - 4.0f, 0.0f); };
+    for (uint32_t r = 0; r < 257; ++r)
+        for (uint32_t col = 0; col < 257; ++col) wall.At(col, r) = wallAt(wall.SampleZ(r));
+    how = TerrainWeather();
+    how.ridges = how.rain = 1.0f;
+    CHECK(!TerrainSculpt::Weather(wall, how).empty());
+    const Heightfield& rained = wall;
+    float spike = 0.0f, face = 0.0f;
+    for (uint32_t r = 1; r < 256; ++r)
+        for (uint32_t col = 1; col < 256; ++col)
+        {
+            const float beside = std::max(rained.At(col - 1, r), rained.At(col + 1, r));             // (along the wall, where all was level)
+            spike = std::max(spike, rained.At(col, r) - beside);
+            if (const float z = wall.SampleZ(r); z > 1.2f && z < 2.8f) face = std::max(face, std::fabs(rained.At(col, r) - wallAt(z)));
+        }
+    std::printf("  a wall: a sample stands out by %.2f m at most, its face changed by %.3f m\n", spike, face);
+    CHECK(spike < 0.6f && face < 0.01f);
+
+    Heightfield big(1025, 1025, 2.0f);
+    for (uint32_t r = 0; r < 1025; ++r)
+        for (uint32_t col = 0; col < 1025; ++col) big.At(col, r) = 40.0f * std::sin(col * 0.02f) * std::cos(r * 0.017f);
+    const auto start = std::chrono::steady_clock::now();
+    TerrainSculpt::Weather(big, TerrainWeather());
+    std::printf("  2 km of it: %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
 static void TestFreshGroundIsOneSharedTile()
@@ -494,6 +567,7 @@ int main()
     TestErodeCutsGulliesIntoAHill();
     TestStrokeIsFrameRateIndependent();
     TestStrokeIsDeterministicAndStandingStillStamps();
+    TestWeatherAWholeGround();
     TestBrushClamp();
     TestSampleRect();
     TestRaycastFindsTheGround();

@@ -18,9 +18,9 @@ large = more (estimates). "How it was done" is the way round it in the scene. **
 | A path that sets walls beside it (it shapes and paints the ground now) | 4 | with the rows |
 | A plan picture shown on the ground to build after | 3 | small |
 | **Rock and ground** | | |
-| Cliff pieces placed against steep ground, leaning with it | 4 | medium |
+| Rock on steep ground | *done* | |
 | Models and ground that run into each other without an edge | 3 | medium |
-| Finer ground only where it is needed | 3 | large |
+| Finer ground only where it is needed (cliffs have it now) | 2 | large |
 | Decals: moss, cracks, ivy, wet streaks | 3 | medium |
 | Distant land as a thing of its own | 2 | medium |
 | **Plants** | | |
@@ -79,23 +79,29 @@ large = more (estimates). "How it was done" is the way round it in the scene. **
 
 ## Rock and ground
 
-### Cliff pieces against steep ground (importance 4, medium)
+### Rock on steep ground (done)
 
-- **What is there:** Scatter stands things on steep ground by a slope rule, turned at random, and can tilt them square to the surface. That suits a boulder. A cliff face, which is
-  modelled standing up, has to be turned downhill and leant back until it lies in the wall, and it cannot do that.
-- **How it was done:** The script chose about 400 places, turned each rock face downhill, leant it by the difference between its own slope and the ground's, and left out places
-  where the ground ends above or beside it. Before the leaning was right, the pieces stuck out like shelves.
-- **Proposal:** Two settings on a Scatter's item: "turn its front downhill", and "lie against the slope", with the piece's own slope measured at import.
+- **What was missing:** A cliff was the ground's own grid, pulled steep, or models leant against it. For this level a script chose about 400 places for rock faces, and wherever one met
+  the ground there was a hard line.
+- **What there is now:** A terrain can have *Cliffs* (Landscape mode, tab *Manage*, *Rock on steep ground*). Ground steeper than an angle becomes a rock face of its own: blocks, layers
+  that end in ledges, cracks. It sinks into the ground at its edges, is drawn with the terrain's own layers, so there is no line where they meet, follows the ground as that is sculpted,
+  and is solid wherever the terrain is. Five kinds of rock to start from. Plants stand on its ledges and not in its walls.
+- **What it costs:** The crag of this level (512 m) becomes 2.4 million triangles up close and fewer from afar. They are made in the background in about 7 seconds when the scene is opened, and
+  the game starts about 0.6 seconds later for making them solid. A wall that fills the picture takes about 5 ms more to draw on a small laptop card (Quadro P520, 1920 x 1080). *Detail*
+  in its settings trades fineness for all of that.
+- **What it is not:** The rock stands out from the ground by up to a few metres, and can lean over by that much. A cave or an arch is still a model.
+- **What is left:** The 400 models of this level could go. Its rock faces were not touched.
 
 ### Models and ground run into each other (importance 3, medium)
 
-- **What one sees:** A hard line where a rock face or a wall meets the ground.
+- **What one sees:** A hard line where a wall or a model of a rock meets the ground. (The rock of *Cliffs* has none.)
 - **Proposal:** A switch on a material: near the terrain, take the terrain's colour and normal, over a given distance. The terrain's height picture is on the GPU already.
 
-### Finer ground only where it is needed (importance 3, large)
+### Finer ground only where it is needed (importance 2, large)
 
 - **What is there:** At most 1025 x 1025 samples for one terrain, all equally far apart. 0.5 m between them makes 512 x 512 m.
-- **What one sees:** On a cliff of 75 degrees one step of the grid is nearly 2 m of height, so the rock is coarse. This, more than anything, is why models lean against it.
+- **What one sees:** On a cliff of 75 degrees one step of the grid is nearly 2 m of height, so the ground is coarse there. *Cliffs* put finer rock over it,
+  which was the worst of it.
 - **Today:** Several terrains side by side, a finer one in the middle. They can be joined.
 
 ### Decals (importance 3, medium)
@@ -181,7 +187,7 @@ What every game can use comes first; what belongs to this kind of game comes aft
 1. **Simple building shapes.** Then you can make levels yourself, without a script and without a kit.
 2. *Done:* **the path, and ground shaped by it**: terraces, roads, keep-out areas for plants, and things that follow it.
 3. **Rows of pieces**, along a line or a path.
-4. **Cliff pieces that lie against the slope**, and models that run into the ground without an edge.
+4. *Done:* **rock on steep ground**. Left of it: models that run into the ground without an edge.
 5. **Decals, wind, light shafts.**
 
 **The game's side** (still as components, but only wanted by some games)

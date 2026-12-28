@@ -599,6 +599,7 @@ static void TestShaderFilesMatchTheTable()
                                          "ExposureMeter.ps.hlsl", "ExposureAdapt.ps.hlsl",             // ExposurePass
                                          "ProbeBlur.ps.hlsl", "ProbeLight.ps.hlsl",                    // ReflectionProbeSystem
                                          "TerrainPatch.vs.hlsl",        // the GPU terrain's patch, under any shading model (ShaderFeature::TerrainPatch)
+                                         "TerrainCliff.vs.hlsl",        // the rock of a terrain's steep ground (ShaderFeature::TerrainCliff)
                                          "WaterWaves.vs.hlsl",          // water with waves that have a height (ShaderFeature::WaterWaves)
                                          "Impostor.vs.hlsl", "Impostor.ps.hlsl", "ImpostorBake.ps.hlsl", "ImpostorPack.ps.hlsl", "ImpostorPackSurface.ps.hlsl",   // ImpostorSystem
                                          "Particle.vs.hlsl", "Particle.ps.hlsl",                         // ParticlePass

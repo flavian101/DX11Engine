@@ -97,6 +97,9 @@ namespace DXEngine
         // height are scaled to, so that their bands lie at the same level on both sides of a join.
         void HeightRange(Scene& scene, Entity terrain, float& lowest, float& highest);
 
+        // Weathers the whole ground (TerrainSculpt::Weather), as one undo step. False when nothing changed.
+        bool Weather(Scene& scene, Entity terrain, const TerrainWeather& how, const std::shared_ptr<RHI::IGraphicsDevice>& device);
+
         // ---- biome blending (TerrainBlend.h: other biomes' layers as sets, the biome mix that says where each fills the layer roles)
 
         // How far a blend across a join reaches into each terrain, unless the caller says otherwise, in metres.

@@ -10,7 +10,13 @@
 #include "scene/SceneSnapshot.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainQuery.h"
+#include "scene/scatter/ScatterEditing.h"
+#include "scene/scatter/ScatterGenerator.h"
 #include "scene/water/TerrainWater.h"
+#include "physics/PhysicsWorld.h"
+#include "physics/ScatterPhysics.h"
+#include "scene/Ray.h"
+#include <algorithm>
 #include "scene/TransformSystem.h"
 #include <cmath>
 #include <cstdio>
@@ -40,6 +46,64 @@ static Entity MakeGround(Scene& scene, const std::function<float(float, float)>&
 static float TwoHollows(float x, float z)
 {
     return std::hypot(x + 30.0f, z) < 12.0f || std::hypot(x - 30.0f, z) < 12.0f ? -2.0f : 5.0f;
+}
+
+// A lake and a sea have stones on their shores when they are asked for: at the water's edge, the same every time, solid when they are to be, saved.
+static void TestStonesOnAShore()
+{
+    Scene scene;
+    MakeGround(scene, [](float x, float z) { return std::hypot(x, z) * 0.1f - 3.0f; });              // a bowl: at 0 the shore is a ring 30 m out
+    Entity lake = TerrainWater::CreateLake(scene, 0.0f, 0.0f, 0.0f, nullptr);
+    CHECK(TerrainWater::Build(scene, lake).stones.empty() && !lake.Get<LakeComponent>().placed);
+    lake.Get<LakeComponent>().stones = 0.6f;
+    lake.Get<LakeComponent>().stoneSize = 0.5f;
+    WaterBodies bodies;
+    TransformSystem::Update(scene);
+    CHECK(bodies.Update(scene, nullptr) && !bodies.Update(scene, nullptr));
+    const std::vector<LooseStone> stones = TerrainWater::Build(scene, lake).stones, again = TerrainWater::Build(scene, lake).stones;
+    CHECK(stones.size() > 60 && stones.size() == again.size());
+    std::printf("  %zu stones on 190 m of shore\n", stones.size());
+    size_t quarter[4] = {};
+    for (size_t i = 0; i < stones.size(); ++i)
+    {
+        const float out = std::hypot(stones[i].at.x, stones[i].at.z);
+        CHECK(out > 18.0f && out < 46.0f && std::fabs(stones[i].at.y - (out * 0.1f - 3.0f)) < 0.35f);      // at the edge, and on the ground
+        CHECK(again[i].at.x == stones[i].at.x && again[i].half.y == stones[i].half.y);
+        ++quarter[(stones[i].at.x > 0.0f ? 1 : 0) + (stones[i].at.z > 0.0f ? 2 : 0)];
+    }
+    for (const size_t n : quarter) CHECK(n > stones.size() / 8);                                     // all round
+    CHECK(lake.Get<LakeComponent>().placed && lake.Get<LakeComponent>().placed->scatter.Count() == stones.size());
+
+    // nobody runs into them, unless that is asked for
+    PhysicsWorld world;
+    ScatterPhysics solids;
+    solids.Update(scene, world, { { 30.0f, 0.0f, 0.0f } });
+    CHECK(solids.Count() == 0);
+    lake.Get<LakeComponent>().stonesSolid = true;
+    CHECK(bodies.Update(scene, nullptr));
+    solids.Update(scene, world, { { 30.0f, 0.0f, 0.0f } });
+    CHECK(solids.Count() > 5 && solids.Count() <= stones.size());
+
+    // a copy has its own, and the first one's stay
+    Entity copy = scene.CreateEntity("copy");
+    copy.Get<TransformComponent>().position.y = -1.0f;
+    copy.Add<WaterComponent>();
+    copy.Add<MeshRendererComponent>();
+    copy.Add<LakeComponent>(lake.Get<LakeComponent>());
+    TransformSystem::Update(scene);
+    CHECK(bodies.Update(scene, nullptr));
+    CHECK(copy.Get<LakeComponent>().placed && copy.Get<LakeComponent>().placed != lake.Get<LakeComponent>().placed);
+    CHECK(lake.Get<LakeComponent>().placed->scatter.runtime.draws[0].world._42 == 0.0f && copy.Get<LakeComponent>().placed->scatter.runtime.draws[0].world._42 == -1.0f);
+
+    // what is not to be seen is not drawn, nor are its stones
+    lake.Get<MeshRendererComponent>().visible = false;
+    bodies.Update(scene, nullptr);
+    CHECK(lake.Get<LakeComponent>().placed->scatter.runtime.draws[0].item >= 1);
+
+    // the open sea
+    Entity sea = TerrainWater::CreateSea(scene, -1.0f, 300.0f, nullptr);
+    sea.Get<SeaComponent>().stones = 1.0f;
+    CHECK(!TerrainWater::Build(scene, sea).stones.empty());
 }
 
 struct Extent { float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f; bool empty() const { return x1 < x0; } };
@@ -172,7 +236,23 @@ static void TestARiverRunsDownAndFalls()
     CHECK(TerrainQuery::HeightAt(scene, -40.0f, 55.0f, farAway) && farAway == 20.0f);              // and the rest is as it was
 
     const WaterSurface surface = TerrainWater::Build(scene, river);
-    CHECK(surface.waterIndices > 0 && surface.indices.size() > surface.waterIndices);              // with stones
+    CHECK(surface.waterIndices > 0 && surface.indices.size() > surface.waterIndices);              // with the fall
+    CHECK(surface.stones.size() > 100);
+    {
+        // they are placed as scattered things are, by tile
+        const std::shared_ptr<PlacedStones> placed = river.Get<RiverComponent>().placed;
+        CHECK(placed && placed->scatter.runtime.placed && placed->scatter.runtime.placed->count == surface.stones.size());
+        size_t seen = 0;
+        EachScatter(scene.Registry(), [&](entt::entity id, const ScatterComponent& s) { if (id == river.Id()) seen += s.runtime.placed->count; });
+        CHECK(seen == surface.stones.size());
+        // a click on one is a click on the river, and its normal points out of it
+        const LooseStone& one = *std::max_element(surface.stones.begin(), surface.stones.end(), [](const LooseStone& a, const LooseStone& b) { return a.half.y < b.half.y; });
+        const DirectX::XMFLOAT3 at = river.Get<TransformComponent>().WorldPosition();
+        const Ray down(DirectX::XMVectorSet(at.x + one.at.x, at.y + one.at.y + 50.0f, at.z + one.at.z, 1), DirectX::XMVectorSet(0, -1, 0, 0));
+        const ScatterEditing::Hit hit = ScatterEditing::Raycast(scene, down, FLT_MAX, {}, true, true);
+        CHECK(hit && hit.scatter == river && !hit.thing && hit.normal.y > 0.3f && std::fabs(hit.distance - (50.0f - one.half.y)) < one.half.y);
+        CHECK(!ScatterEditing::Raycast(scene, down, FLT_MAX, {}, true));                           // (the scatter tools do not take it for one of theirs)
+    }
     CHECK(surface.colors.size() == surface.positions.size());
 
     // moved, its old bed is put back and a new one dug
@@ -353,10 +433,15 @@ static void TestWaterIsSavedAndBuiltAgain()
     Entity sea = TerrainWater::CreateSea(scene, -1.0f, 250.0f, nullptr);
     sea.Get<WaterComponent>() = TerrainWater::LookNamed("Tropical sea");
     sea.Get<WaterComponent>().clarity = 9.5f;
+    sea.Get<SeaComponent>().stones = 0.25f;
+    sea.Get<SeaComponent>().stoneSize = 1.5f;
+    sea.Get<SeaComponent>().stoneMoss = 0.5f;
+    sea.Get<SeaComponent>().stonesSolid = true;
     TerrainWater::CreateLake(scene, 30.0f, 0.0f, 0.5f, nullptr);
     Entity river = TerrainWater::CreateRiver(scene, { { -10, 0, -40 }, { 10, 0, 40 } }, nullptr);
     river.Get<RiverComponent>().width = 6.0f;
     river.Get<RiverComponent>().stones = 0.7f;
+    river.Get<RiverComponent>().stoneColor = { 0.5f, 0.25f, 0.125f };
     TerrainWater::DigChanged(scene, nullptr);
 
     SceneSnapshot saved;
@@ -382,15 +467,15 @@ static void TestWaterIsSavedAndBuiltAgain()
         Entity e = scene.Wrap(id);
         CHECK(renderer.mesh != nullptr && !renderer.materials.empty() && renderer.materials[0]);
         CHECK(renderer.materials[0]->GetShadingModel() == ShadingModel::Water);
-        if (const SeaComponent* s = e.TryGet<SeaComponent>()) { ++seas; CHECK(s->reach == 250.0f && water.clarity == 9.5f); }
-        if (e.Has<LakeComponent>()) ++lakes;
+        if (const SeaComponent* s = e.TryGet<SeaComponent>()) { ++seas; CHECK(s->reach == 250.0f && water.clarity == 9.5f && s->stones == 0.25f && s->stoneSize == 1.5f && s->stoneMoss == 0.5f && s->stonesSolid); }
+        if (const LakeComponent* l = e.TryGet<LakeComponent>()) { ++lakes; CHECK(l->stones == 0.0f && !l->placed); }
         if (const RiverComponent* r = e.TryGet<RiverComponent>())
         {
             ++rivers;
             again = e;
-            CHECK(r->width == 6.0f && r->stones == 0.7f && r->points.size() == 2 && r->bed && !r->bed->terrains.empty());
-            CHECK(renderer.materials.size() == 3 && renderer.materials[1]);                  // water, stones and falls
-            CHECK(renderer.materials[2] && renderer.materials[2]->GetShadingModel() == ShadingModel::Waterfall);
+            CHECK(r->width == 6.0f && r->stones == 0.7f && r->stoneColor.y == 0.25f && !r->stonesSolid && r->placed && r->points.size() == 2 && r->bed && !r->bed->terrains.empty());
+            CHECK(renderer.materials.size() == 2 && renderer.materials[1]);                  // water and falls
+            CHECK(renderer.materials[1] && renderer.materials[1]->GetShadingModel() == ShadingModel::Waterfall);
             CHECK(renderer.materials[0]->GetProperties().metallic > 0.0f);                   // it runs
         }
     }
@@ -419,10 +504,14 @@ static void TestUndoTakesBackTheWaterMade()
         TerrainEditing::Publish(scene, land, all, nullptr);
     }
     Entity lake = TerrainWater::CreateLake(scene, 30.0f, 0.0f, 0.5f, nullptr);
+    lake.Get<LakeComponent>().stones = 1.0f;
+    lake.Get<LakeComponent>().stoneSize = 2.0f;
     const Uuid id = scene.GetUuid(lake);
     TransformSystem::Update(scene);
     WaterBodies bodies;
     bodies.Update(scene, nullptr);
+    const std::shared_ptr<PlacedStones> strewn = lake.Get<LakeComponent>().placed;
+    CHECK(strewn != nullptr);
     const std::shared_ptr<Mesh> made = lake.Get<MeshRendererComponent>().mesh;
     CHECK(made != nullptr);
 
@@ -432,7 +521,7 @@ static void TestUndoTakesBackTheWaterMade()
     CHECK(TerrainWater::KeptCount(scene) == 1);
     CHECK(!bodies.Update(scene, nullptr));                            // nothing made
     CHECK(TerrainWater::KeptCount(scene) == 0);
-    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh == made);
+    CHECK(scene.FindByUuid(id).Get<MeshRendererComponent>().mesh == made && scene.FindByUuid(id).Get<LakeComponent>().placed == strewn);
     CHECK(!bodies.Update(scene, nullptr));
 
     // put back, then the ground under it changed before the next update: made again
@@ -464,6 +553,8 @@ int main()
     TestALakeStaysWithinItsReach();
     std::printf("TestTerrainFarBelowDoesNotMatter\n");
     TestTerrainFarBelowDoesNotMatter();
+    std::printf("TestStonesOnAShore\n");
+    TestStonesOnAShore();
     std::printf("TestARiverWaitsForItsGround\n");
     TestARiverWaitsForItsGround();
     std::printf("TestARiverRunsDownAndFalls\n");

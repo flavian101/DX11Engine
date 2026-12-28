@@ -7,6 +7,7 @@
 #include "scene/Components.h"
 #include "scene/terrain/TerrainLayerArrays.h"
 #include "scene/terrain/TerrainLayers.h"
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -134,6 +135,17 @@ static void TestBindWithoutAGpu()
     CHECK(!material.GetTexture(TextureSlot::TerrainLayerColor) && !material.GetTexture(TextureSlot::TerrainLayerSurface));
     CHECK(material.GetProperties().terrainLayers.x == 0.8f && material.GetProperties().terrainLayers.w == 0.0f);
     CHECK(terrain.layerArraysKey == TerrainLayerArrays::KeyOf(terrain.layers, TerrainLayerArrays::kDefaultSize));    // not tried every frame
+
+    // natural variation travels as the fraction beside the bits of the layers with maps of their own, and never becomes one of them
+    terrain.variation = 0.6f;
+    TerrainLayerArrays::Bind(terrain, material, nullptr);
+    CHECK(std::fabs(material.GetProperties().terrainLayers.w - 0.3f) < 1e-5f);
+    terrain.variation = 1.0f;
+    TerrainLayerArrays::Bind(terrain, material, nullptr);
+    CHECK(material.GetProperties().terrainLayers.w < 0.5f);
+    terrain.variation = 0.0f;
+    TerrainLayerArrays::Bind(terrain, material, nullptr);
+    CHECK(material.GetProperties().terrainLayers.w == 0.0f);
 
     // the layer's roughness reaches the material (SyncMaterial), the old per-layer image slots stay empty
     terrain.layers[0].roughness = 0.4f;

@@ -432,6 +432,17 @@ namespace DXEngine::TerrainEditing
             ApplyRules(scene, entity, device, true);
     }
 
+    bool Weather(Scene& scene, Entity terrain, const TerrainWeather& how, const std::shared_ptr<RHI::IGraphicsDevice>& device)
+    {
+        if (!terrain.IsValid() || !terrain.Has<TerrainComponent>() || !MakeSculptable(scene, terrain)) return false;
+        TransformSystem::Update(scene);
+        const DirectX::XMFLOAT3 at = terrain.Get<TransformComponent>().WorldPosition();
+        const SampleRect changed = TerrainSculpt::Weather(*terrain.Get<TerrainComponent>().heightfield, how, at.x, at.z);
+        if (changed.empty()) return false;
+        Publish(scene, terrain, changed, device);
+        return true;
+    }
+
     bool ApplyBiome(Scene& scene, Entity entity, const TerrainBiome& biome, bool replaceHandPaint,
                     const std::shared_ptr<RHI::IGraphicsDevice>& device, const TextureLoader& load)
     {

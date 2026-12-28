@@ -5,6 +5,7 @@
 #include "physics/ColliderShapes.h"
 #include "physics/ScatterSolids.h"
 #include "scene/Components.h"
+#include "scene/rock/LooseStones.h"
 #include "scene/scatter/ScatterComponent.h"
 
 #include "imgui.h"
@@ -66,14 +67,14 @@ namespace DXEngine
             const NameComponent* name = e.TryGet<NameComponent>();
             put(name ? name->name : "?", e, ColliderShapes::PlanFor(scene, e, collider, pose), false);
         }
-        for (auto [id, scatter] : registry.view<ScatterComponent>().each())
+        EachScatter(registry, [&](entt::entity id, const ScatterComponent& scatter)
         {
             const NameComponent* name = registry.try_get<NameComponent>(id);
             for (const ScatterItem& item : scatter.items)
                 for (size_t v = 0; v < item.variants.size(); ++v)
                     if (const ScatterSolids::Shape shape = ScatterSolids::ShapeOf(item, v, scatter.runtime.shapes.get()); shape.solid == ScatterItem::Solid::Hull || shape.solid == ScatterItem::Solid::Exact)
                         put((name ? name->name : std::string("Scatter")) + ": " + item.name, scene.Wrap(id), shape.plan, true);
-        }
+        });
 
         const auto cost = [](const Row& r) { return r.known ? r.known->cost : PhysicsShapes::Cost{}; };
         std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b)

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "ScatterEditing.h"
 #include "ScatterGenerator.h"
+#include "scene/rock/LooseStones.h"
 #include "ScatterSystem.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -210,15 +211,17 @@ namespace DXEngine::ScatterEditing
         return d;
     }
 
-    Hit Raycast(Scene& scene, const Ray& ray, float within, const std::function<bool(entt::entity)>& skip, bool wait)
+    Hit Raycast(Scene& scene, const Ray& ray, float within, const std::function<bool(entt::entity)>& skip, bool wait, bool stones)
     {
         Hit best;
         best.distance = within;
+        bool stone = false;                                  // the nearest so far is one
         const XMVECTOR origin = XMVectorSetW(ray.Origin, 1.0f), direction = XMVector3Normalize(ray.Direction);
         std::vector<uint8_t> sides;
-        for (auto [id, s] : scene.Registry().view<ScatterComponent>().each())
+        EachScatter(scene.Registry(), [&](entt::entity id, const ScatterComponent& s)
         {
-            if (skip && skip(id)) continue;
+            const bool own = scene.Registry().all_of<ScatterComponent>(id) && scene.Registry().try_get<ScatterComponent>(id) == &s;
+            if ((!own && !stones) || (skip && skip(id))) return;
             for (const ScatterComponent::Runtime::Draw& draw : s.runtime.draws)
             {
                 if (draw.item >= s.items.size() || (skip && skip(static_cast<entt::entity>(draw.surface)))) continue;
@@ -271,7 +274,8 @@ namespace DXEngine::ScatterEditing
                                     if (!tree->Raycast(XMVector3Transform(from, inverse), XMVector3TransformNormal(along, inverse), best.distance, sides.data(), sides.size(), h)) continue;
                                     best.distance = h.t;
                                     best.scatter = scene.Wrap(id);
-                                    best.thing = { draw.patch->surface, draw.patch->item, tile->ids[v][i], 0 };
+                                    best.thing = own ? ScatterThing{ draw.patch->surface, draw.patch->item, tile->ids[v][i], 0 } : ScatterThing{};
+                                    stone = !own;
                                     if (byHand)
                                     {
                                         const uint32_t number = static_cast<uint32_t>(tile->ids[v][i]);
@@ -293,8 +297,8 @@ namespace DXEngine::ScatterEditing
                 look(draw.patch->planted, false);
                 look(draw.patch->byHand, true);
             }
-        }
-        if (!best.thing) best = {};                          // (nothing, or what was undone a moment ago and is still drawn)
+        });
+        if (!best.thing && !stone) best = {};                          // (nothing, or what was undone a moment ago and is still drawn)
         return best;
     }
 

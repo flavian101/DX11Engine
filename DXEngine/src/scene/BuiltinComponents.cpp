@@ -34,6 +34,7 @@
 #include "scene/foliage/FoliageModels.h"
 #include "scene/rock/RockJson.h"
 #include "scene/rock/RockAsset.h"
+#include "scene/terrain/CliffsComponent.h"
 #include "scene/scatter/ScatterJson.h"
 #include "scene/terrain/TerrainRules.h"
 #include "scene/water/TerrainWater.h"
@@ -73,6 +74,14 @@ namespace DXEngine
 
         const NumberField<WaterRipplesComponent> kWaterRipplesFields[] = {
             { "strength", &WaterRipplesComponent::strength, 0.0f, 4.0f }, { "fade", &WaterRipplesComponent::fade, 0.5f, 20.0f }, { "rain", &WaterRipplesComponent::rain, 0.0f, 10.0f } };
+
+        const NumberField<CliffSettings> kCliffFields[] = {
+            { "steep", &CliffSettings::steep, 15.0f, 85.0f }, { "soft", &CliffSettings::soft, 1.0f, 40.0f }, { "reach", &CliffSettings::reach, 0.0f, 20.0f },
+            { "depth", &CliffSettings::depth, 0.1f, 12.0f }, { "blockWidth", &CliffSettings::blockWidth, 0.5f, 60.0f }, { "blockHeight", &CliffSettings::blockHeight, 0.5f, 200.0f },
+            { "blocks", &CliffSettings::blocks, 0.0f, 1.0f }, { "strata", &CliffSettings::strata, 0.0f, 1.0f }, { "strataHeight", &CliffSettings::strataHeight, 0.4f, 40.0f },
+            { "strataTilt", &CliffSettings::strataTilt, -60.0f, 60.0f }, { "cracks", &CliffSettings::cracks, 0.0f, 1.0f }, { "roughness", &CliffSettings::roughness, 0.0f, 1.0f },
+            { "detail", &CliffSettings::detail, 0.2f, 4.0f }, { "cover", &CliffSettings::cover, 0.0f, 1.0f }, { "variation", &CliffSettings::variation, 0.0f, 1.0f },
+            { "cavity", &CliffSettings::cavity, 0.0f, 1.0f } };
 
         const EnumName<ProbeUpdate> kProbeUpdates[] = { { ProbeUpdate::WhenChanged, "whenChanged" }, { ProbeUpdate::Always, "always" } };
 
@@ -120,6 +129,34 @@ namespace DXEngine
             { "followAfter", &SpringArmComponent::followAfter, 0.0f, 3600.0f } };
 
         // ---------------------------------------------------------------- river
+        // the stones at the water: a shore without any is written as it always was
+        void SaveStoneLook(Value& o, const StoneSettings& s)
+        {
+            const StoneSettings d;
+            if (s.stoneColor.x != d.stoneColor.x || s.stoneColor.y != d.stoneColor.y || s.stoneColor.z != d.stoneColor.z) o.Set("stoneColor", Floats(&s.stoneColor.x, 3));
+            if (s.stoneMoss != d.stoneMoss) o.Set("stoneMoss", s.stoneMoss);
+            if (s.stonesSolid) o.Set("stonesSolid", true);
+        }
+        void SaveStones(Value& o, const StoneSettings& s)
+        {
+            if (s.stones > 0.0f) o.Set("stones", s.stones);
+            if (s.stoneSize != StoneSettings().stoneSize) o.Set("stoneSize", s.stoneSize);
+            SaveStoneLook(o, s);
+        }
+        void LoadStoneLook(const Value& j, StoneSettings& s)
+        {
+            ReadFloats(j["stoneColor"], &s.stoneColor.x, 3);
+            for (float* c : { &s.stoneColor.x, &s.stoneColor.y, &s.stoneColor.z }) *c = std::clamp(*c, 0.0f, 1.0f);
+            s.stoneMoss = std::clamp(j["stoneMoss"].AsFloat(s.stoneMoss), 0.0f, 1.0f);
+            s.stonesSolid = j["stonesSolid"].AsBool();
+        }
+        void LoadStones(const Value& j, StoneSettings& s)
+        {
+            s.stones = std::clamp(j["stones"].AsFloat(s.stones), 0.0f, 1.0f);
+            s.stoneSize = std::clamp(j["stoneSize"].AsFloat(s.stoneSize), 0.1f, 6.0f);
+            LoadStoneLook(j, s);
+        }
+
         Value RiverToJson(const RiverComponent& r)
         {
             Value o = Value::MakeObject();
@@ -128,6 +165,7 @@ namespace DXEngine
             o.Set("points", std::move(points));
             for (const auto& field : kRiverFields) o.Set(field.key, r.*field.field);
             o.Set("carve", r.carve).Set("seed", static_cast<double>(r.seed));
+            SaveStoneLook(o, r);
             if (r.bed && !r.bed->terrains.empty())
             {
                 Value bed = Value::MakeObject();
@@ -153,6 +191,7 @@ namespace DXEngine
                 r.points.push_back({ number(points.At(i), 0.0f, -1e6f, 1e6f), number(points.At(i + 1), 0.0f, -1e6f, 1e6f), number(points.At(i + 2), 1.0f, 0.1f, 10.0f) });
             for (const auto& field : kRiverFields) r.*field.field = number(j[field.key], r.*field.field, field.lowest, field.highest);
             r.carve = j["carve"].AsBool(true);
+            LoadStoneLook(j, r);
             r.seed = static_cast<uint32_t>(std::clamp(j["seed"].AsNumber(1.0), 0.0, 4294967295.0));
             if (const Value& b = j["bed"]; b.IsObject())
             {
@@ -873,6 +912,32 @@ namespace DXEngine
             e.Add<WaterRipplesComponent>(std::move(r));
         }
 
+        void SaveCliffs(ComponentSaveContext&, Entity e, Value& o)
+        {
+            const CliffSettings& c = e.Get<CliffsComponent>().settings;
+            Value cj = Value::MakeObject();
+            for (const auto& field : kCliffFields) cj.Set(field.key, c.*field.field);
+            cj.Set("seed", static_cast<double>(c.seed));
+            if (c.onlyPainted) cj.Set("onlyPainted", true);
+            if (c.rockLayer >= 0) cj.Set("rockLayer", static_cast<double>(c.rockLayer));
+            if (c.ledgeLayer >= 0) cj.Set("ledgeLayer", static_cast<double>(c.ledgeLayer));
+            o.Set("cliffs", std::move(cj));
+        }
+
+        void LoadCliffs(ComponentLoadContext& ctx, Entity e, const Value& j)
+        {
+            if (!j["cliffs"].IsObject()) return;
+            const Value& cj = j["cliffs"];
+            CliffsComponent c;
+            for (const auto& field : kCliffFields) ReadClamped(ctx, cj, "cliffs", field.key, c.settings.*field.field, field.lowest, field.highest);
+            if (cj.Has("seed")) c.settings.seed = static_cast<uint32_t>(std::clamp(cj["seed"].AsNumber(1.0), 0.0, 4294967295.0));
+            c.settings.onlyPainted = cj["onlyPainted"].AsBool(false);
+            if (cj.Has("rockLayer")) c.settings.rockLayer = static_cast<int>(std::clamp(cj["rockLayer"].AsNumber(-1.0), -1.0, 7.0));
+            if (cj.Has("ledgeLayer")) c.settings.ledgeLayer = static_cast<int>(std::clamp(cj["ledgeLayer"].AsNumber(-1.0), -1.0, 7.0));
+            c.settings.Sanitize();
+            e.Add<CliffsComponent>(std::move(c));
+        }
+
         const NumberField<WaveSettings> kWaveFields[] = {
             { "height", &WaveSettings::height, 0.0f, 100.0f }, { "length", &WaveSettings::length, 0.5f, 1000.0f }, { "direction", &WaveSettings::direction, -360.0f, 360.0f },
             { "spread", &WaveSettings::spread, 0.0f, 1.0f }, { "choppiness", &WaveSettings::choppiness, 0.0f, 1.0f } };
@@ -984,6 +1049,7 @@ namespace DXEngine
             if (!terrain.layers.empty()) t.Set("layers", TerrainLayersToJson(terrain.layers, ctx));
             if (terrain.paintFromRules) t.Set("paintFromRules", true);
             if (terrain.heightBlend != TerrainComponent{}.heightBlend) t.Set("heightBlend", terrain.heightBlend);
+            if (terrain.variation > 0.0f) t.Set("variation", terrain.variation);
             if (!terrain.solid) t.Set("solid", false);
             if (!terrain.biome.empty()) t.Set("biome", terrain.biome);
             if (!terrain.blends.empty())
@@ -1009,6 +1075,7 @@ namespace DXEngine
             if (j["terrain"]["layers"].IsArray()) t.layers = TerrainLayersFromJson(j["terrain"]["layers"], ctx);
             t.paintFromRules = j["terrain"]["paintFromRules"].AsBool();
             t.heightBlend = std::clamp(j["terrain"]["heightBlend"].AsFloat(t.heightBlend), 0.0f, 1.0f);
+            t.variation = std::clamp(j["terrain"]["variation"].AsFloat(), 0.0f, 1.0f);
             if (j["terrain"].Has("solid")) t.solid = j["terrain"]["solid"].AsBool();
             t.biome = j["terrain"]["biome"].AsString();
             if (j["terrain"]["blends"].IsArray())
@@ -1153,12 +1220,13 @@ namespace DXEngine
         {
             Value l = Value::MakeObject();
             l.Set("reach", e.Get<LakeComponent>().reach);
+            SaveStones(l, e.Get<LakeComponent>());
             o.Set("lake", std::move(l));
         }
 
         void LoadLake(ComponentLoadContext&, Entity e, const Value& j)
         {
-            if (j["lake"].IsObject()) e.Add<LakeComponent>(LakeComponent{ std::clamp(j["lake"]["reach"].AsFloat(LakeComponent{}.reach), 0.0f, 100000.0f) });
+            if (j["lake"].IsObject()) LoadStones(j["lake"], e.Add<LakeComponent>(LakeComponent{ std::clamp(j["lake"]["reach"].AsFloat(LakeComponent{}.reach), 0.0f, 100000.0f) }));
             else if (j["lake"].AsBool()) e.Add<LakeComponent>(LakeComponent{ 0.0f });     // "lake": true, before it had a reach: no limit
         }
 
@@ -1166,12 +1234,13 @@ namespace DXEngine
         {
             Value s = Value::MakeObject();
             s.Set("reach", e.Get<SeaComponent>().reach);
+            SaveStones(s, e.Get<SeaComponent>());
             o.Set("sea", std::move(s));
         }
 
         void LoadSea(ComponentLoadContext&, Entity e, const Value& j)
         {
-            if (j["sea"].IsObject()) e.Add<SeaComponent>(SeaComponent{ std::clamp(j["sea"]["reach"].AsFloat(), 0.0f, 100000.0f) });
+            if (j["sea"].IsObject()) LoadStones(j["sea"], e.Add<SeaComponent>(SeaComponent{ std::clamp(j["sea"]["reach"].AsFloat(), 0.0f, 100000.0f) }));
         }
 
         // ---- rock: its settings and sculpting; its mesh is built from them (RockSystem), its materials are the mesh renderer's
@@ -1429,6 +1498,9 @@ namespace DXEngine
 
         t = &registry.Register<TerrainComponent>("Terrain", "terrain");
         t->save = SaveTerrain; t->load = LoadTerrain; t->afterLoad = AfterLoadTerrain;
+
+        t = &registry.Register<CliffsComponent>("Cliffs", "cliffs");
+        t->save = SaveCliffs; t->load = LoadCliffs; t->share = ShareKeepingRuntime<CliffsComponent>;
 
         t = &registry.Register<WaterComponent>("Water", "water");
         t->save = SaveWater; t->load = LoadWater;

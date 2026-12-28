@@ -193,7 +193,7 @@ cbuffer TerrainPatchBuffer : register(b11)
     float4 PatchTileB;
     float  PatchLayerTexels;   // pixels across a slice
     float  PatchSplats;        // paint weight images bound: 0, 1 or 2
-    float2 PatchPadding;
+    float2 PatchCliffLayers;   // TerrainCliff: the layer the rock is drawn with, and the one that lies on its ledges
     // biome blending (TerrainBlend): the other biomes' layers, sets 1..3 (set 0 is the terrain's own)
     float4 PatchBlend;         // x blend sets (0..3), y 1 = terrainMix is bound, z 1 = a set displaces
     float4 PatchSetInfo[3];    // per set: x colour images, y surface images, z height maps (bit i = its layer i), w its first slice
@@ -255,7 +255,7 @@ cbuffer MaterialBufferData : register(b2)
     float4 terrainColor[8];
 
     // The Terrain shading model: x height blending (0..1), y the layers with a colour image, z those with surface images (bit i = layer i),
-    // w the slices in the layer arrays. Mirrors MaterialProperties::terrainLayers.
+    // w the slices in the layer arrays, and as its fraction half the natural variation (0..1). Mirrors MaterialProperties::terrainLayers.
     float4 terrainLayers;
 
     // ========== LAYERS OF THE SURFACE (MaterialProperties::specularLevel...) ==========
@@ -420,6 +420,27 @@ struct StandardVertexInput
 #endif
 };
 
+// Smooth noise, 0..1, a hill or a hollow for every whole number. Quick: no whole numbers multiplied (dear on older cards), all four corners at once (after Dave Hoskins, "hash without sine").
+float QuickNoise(float2 q)
+{
+    const float2 i = floor(q);
+    float2 t = q - i;
+    t = t * t * (3.0 - 2.0 * t);
+    float4 a = frac((i.x + float4(0.0, 1.0, 0.0, 1.0)) * 0.1031), b = frac((i.y + float4(0.0, 0.0, 1.0, 1.0)) * 0.1031);
+    const float4 d = a * (b + 33.33) + b * (a + 33.33) + a * (a + 33.33);
+    a += d;
+    b += d;
+    const float4 v = frac((a + b) * a);
+    return lerp(lerp(v.x, v.y, t.x), lerp(v.z, v.w, t.x), t.y);
+}
+
+// The two noises a terrain's natural variation is made of (Terrain.ps.hlsl), at a place in the world: hills 17 m and 71 m across.
+float2 CountryAt(float3 worldPos)
+{
+    const float2 place = float2(worldPos.x + worldPos.y * 0.5, worldPos.z - worldPos.y * 0.8);          // (no wall is a line there, whichever way it faces)
+    return float2(QuickNoise(place / 17.0 + 5.0), QuickNoise(place / 71.0 + 31.0));
+}
+
 struct StandardVertexOutput
 {
     float4 position : SV_POSITION;
@@ -449,6 +470,10 @@ struct StandardVertexOutput
 #endif
 #if TERRAIN_PATCH
     float2 terrainCell : TERRAINCELL;   // the GPU terrain: where this is on the ground grid, in samples (its cell is floor of it)
+    float2 country : TERRAINCOUNTRY;    // CountryAt
+#endif
+#if TERRAIN_CLIFF
+    float4 cliff : TERRAINCLIFF;        // the rock of its cliffs (TerrainCliff.vs.hlsl): how much rock, how open, how light, how much of the ledges' layer
 #endif
 };
 
