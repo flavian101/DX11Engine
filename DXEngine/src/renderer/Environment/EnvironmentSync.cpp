@@ -108,14 +108,14 @@ namespace DXEngine
                 {
                     auto job = std::make_shared<Job>();
                     job->files = LooksOf(sky);
-                    job->built = Environment::BuildSky(sky);
+                    job->built = sky.sky == SceneEnvironment::Sky::Procedural ? Environment::BuildSky(sky, 256) : Environment::BuildSky(sky);
                     EnvironmentQuality quality;
                     if (sky.sky == SceneEnvironment::Sky::Procedural)        // smooth gradients: a small prefilter is enough, and quick
                     {
                         quality.specularSize = 128;
                         quality.sampleCount = 64;
                     }
-                    if (canBake && job->built.ok()) job->prepared = EnvironmentMap::Prepare(job->built.cube, quality);
+                    if (canBake && job->built.ok()) job->prepared = EnvironmentMap::Prepare(job->built.cube, quality, job->built.painted ? &*job->built.painted : nullptr);
                     return job;
                 };
                 if (first)                  // start-up: the first picture has its sky

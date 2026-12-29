@@ -4,6 +4,7 @@
 #include "scene/SceneEnvironment.h"
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace DXEngine
@@ -59,6 +60,7 @@ namespace DXEngine
             // What the sky does to a WHITE surface facing up (luminance of the diffuse light, see kSunReferenceIntensity for the scale). The
             // number to balance a sky against a sun by: any HDR image has its own scale, and this is the only way to see it.
             float skyLightUp = 0.0f;
+            std::optional<EnvBake::ProceduralSky> painted;    // procedural: what the cube was made from (EnvironmentMap::Prepare)
             bool ok() const { return error.empty() && !cube.Empty(); }
         };
         // None: an empty result without an error. Procedural: the sky. Image: the file is decoded and turned into a cube

@@ -25,8 +25,14 @@ namespace DXEngine
         const std::shared_ptr<EnvironmentMap>& GetMap() const { return m_Map; }
 
     private:
+        RHI::ITexture* SkyNoise(RenderServices& services);
+
         std::shared_ptr<EnvironmentMap> m_Map;
         std::shared_ptr<RHI::ITexture>  m_BrdfLut;
+        std::shared_ptr<RHI::ITexture>  m_SkyNoise;     // EnvBake::SkyNoiseMap, made when the first sky with clouds is shown
+        bool m_SkyNoiseTried = false;
         std::shared_ptr<RHI::IBuffer>   m_Constants;
+        float m_CloudsX = 0.0f, m_CloudsZ = 0.0f;       // how far the clouds have drifted, metres: added up, so another speed never makes them jump
+        float m_CloudTime = 0.0f;
     };
 }

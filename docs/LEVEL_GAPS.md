@@ -36,7 +36,7 @@ large = more (estimates). "How it was done" is the way round it in the scene. **
 | Lifts | 1 | small |
 | **Picture** | | |
 | Shafts of light, fog in one place | 3 | medium |
-| Clouds | 3 | medium |
+| Clouds | 3 | done |
 | Mist that lies in a valley | 2 | small |
 
 ## Building
@@ -154,7 +154,7 @@ Ivy over walls is in every picture of such a ruin. There is no tool for it; sing
 
 See ENGINE_GAPS.md. The height fog does most of the work here and does it well. What is missing is light that falls through the chapel's windows.
 
-### Clouds (importance 3, medium)
+### Clouds (importance 3, done: Environment > Clouds)
 
 - **What is there:** A clear sky by the time of day, or a sky picture.
 - **What one sees:** The picture has a heavy sky. The scene's evening is clear.

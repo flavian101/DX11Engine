@@ -111,9 +111,40 @@ namespace DXEngine::EnvBake
         Vec3  moonDirection { 0.0f, -1.0f, 0.0f };
         float moonRadiance  = 0.0f;
         float moonRadius    = 0.030f;
-        float starBrightness = 0.0f;
+        float starBrightness = 0.0f;                  // the stars are drawn by the shader (sky.hlsli), the Milky Way is in the dome's cube: they light nothing
+        float milkyWay       = 0.0f;
+        float moonPhase      = 0.0f;                  // radians: the way the sun shines on it, 0 = full, pi = new
+        Vec3  starFrame[3]   { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };   // the rows of the world -> the stars' frame: they turn with the hours
+
+        // the glow of the air around the sun and the moon, and how the horizon differs from the sun's side to the other (all off by default)
+        Vec3  horizonAway    { 0.62f, 0.74f, 0.90f }; // the horizon's colour opposite the sun ...
+        float horizonTurn    = 0.0f;                  // ... and how much of that is taken, 0..1
+        Vec3  glowWide;                               // along the horizon, on the sun's side
+        Vec3  glowNear;                               // close around the sun
+        Vec3  moonGlow;                               // close around the moon
+
+        // clouds (none by default). Lengths in metres; the shader draws the same ones and lets them drift
+        float cloudCover     = 0.0f;                  // 0..1
+        float cloudThickness = 1.0f;
+        float cloudSize      = 1.0f;
+        float cloudWisps     = 0.0f;                  // the high, thin ones, 0..1
+        Vec3  cloudFrom      { 0.0f, 1.0f, 0.0f };    // towards what lights them (unit)
+        Vec3  cloudLight;                             // that light on a cloud
+        Vec3  cloudShade;                             // the light on it from all around
     };
-    CubeImage MakeProceduralSky(const ProceduralSky& sky, int cubeSize);
+    const Vec3 kMoonColor{ 0.86f, 0.90f, 1.0f };
+    // 'everything' false: only the smooth colours (and the Milky Way), for the sky dome, whose shader draws the sun, the moon and the clouds over them.
+    CubeImage MakeProceduralSky(const ProceduralSky& sky, int cubeSize, bool everything = true);
+
+    // The clouds towards 'dir' (unit) as the shader draws them (sky.hlsli's SkyClouds: change both). 'light' is already times how much they
+    // cover, 'cover' how much of what is behind they hide. 'pixel': the angle a texel covers.
+    // The noise they are made of: size x size {coarse shape, billows}, repeating, with all its mips one after the other (floats, ready for
+    // ToHalfRG and a texture). Made once, at the first call; safe from any thread.
+    struct NoiseMap { int size = 0; std::vector<size_t> mipOffset; std::vector<float> data; };
+    const NoiseMap& SkyNoiseMap();
+    void CloudEdge(float cover, float& begin, float& steepness);     // from what value of the shape on there is cloud, for a cover of 0..1
+    struct CloudSample { Vec3 light; float cover = 0.0f; };
+    CloudSample SkyClouds(const ProceduralSky& sky, const Vec3& dir, float pixel);
 
     // ------------------------------------------------------------------ diffuse: spherical harmonics
     struct SH9 { Vec3 c[9]; };

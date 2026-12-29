@@ -231,7 +231,9 @@ namespace DXEngine
                 SliderRow("Brightness", next.skyBrightness, 0.1f, 4.0f);
                 AngleRow("Sun size", next.sunSize, 0.5f, 8.0f);
                 AngleRow("Moon size", next.moonSize, 0.5f, 8.0f);
+                SliderRow("Moon phase", next.moonPhase, 0.0f, 1.0f, "%.2f", "0 = new, 0.25 = half, 0.5 = full, 1 = new again. The moon's light goes with it.");
                 SliderRow("Stars", next.starBrightness, 0.0f, 3.0f);
+                SliderRow("Milky Way", next.milkyWay, 0.0f, 3.0f);
                 PropertyGrid::End();
             }
             if (ImGui::Button("Reset appearance", ImVec2(-FLT_MIN, 0.0f)))
@@ -240,6 +242,27 @@ namespace DXEngine
                 next.zenithColor = d.zenithColor;   next.horizonColor = d.horizonColor;   next.groundColor = d.groundColor;
                 next.skyBrightness = d.skyBrightness;
                 next.sunSize = d.sunSize;           next.moonSize = d.moonSize;           next.starBrightness = d.starBrightness;
+                next.moonPhase = d.moonPhase;       next.milkyWay = d.milkyWay;
+            }
+        }
+
+        void CloudSettings(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Clouds")) return;
+            if (PropertyGrid::Begin("clouds"))
+            {
+                SliderRow("Cover", next.cloudCover, 0.0f, 1.0f, "%.2f", "0 = none, 0.35 = fair weather, 1 = a closed, heavy sky, which also dims the sun and the moon.");
+                SliderRow("Thickness", next.cloudThickness, 0.1f, 3.0f, "%.2f", "How much light they stop: more is darker underneath.");
+                SliderRow("Size", next.cloudSize, 0.3f, 4.0f);
+                SliderRow("High wisps", next.cloudWisps, 0.0f, 1.0f, "%.2f", "Thin, drawn out clouds far above the others.");
+                SliderRow("Speed", next.cloudSpeed, 0.0f, 60.0f, "%.0f m/s", "They go the way the wind blows (Wind > Direction).");
+                PropertyGrid::End();
+            }
+            if (ImGui::Button("Reset clouds", ImVec2(-FLT_MIN, 0.0f)))
+            {
+                const SceneEnvironment d;
+                next.cloudCover = d.cloudCover;   next.cloudThickness = d.cloudThickness;   next.cloudSize = d.cloudSize;
+                next.cloudWisps = d.cloudWisps;   next.cloudSpeed = d.cloudSpeed;
             }
         }
 
@@ -901,7 +924,11 @@ namespace DXEngine
                 }
                 SkyStatus(sync);
             }
-            if (next.sky == Sky::Procedural) SkyAppearance(next);
+            if (next.sky == Sky::Procedural)
+            {
+                SkyAppearance(next);
+                CloudSettings(next);
+            }
             LightingSettings(*scene, next);
             FogSettings(next);
             WindSettings(next);

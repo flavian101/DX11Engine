@@ -82,6 +82,61 @@ static void TestSkyFollowsTheSun()
     CHECK(Mean(Environment::BuildSky(a, 16).cube) > 1.3 * Mean(Environment::BuildSky(b, 16).cube));
 }
 
+// The night and the clouds: what is on when, what the moon's phase and a closed sky do to the light, and what costs a bake.
+static void TestNightAndClouds()
+{
+    SceneEnvironment day; day.sky = SceneEnvironment::Sky::Procedural; Environment::SetTimeOfDay(day, 12.0f);
+    SceneEnvironment dusk = day, night = day;
+    Environment::SetTimeOfDay(dusk, 18.2f); Environment::SetTimeOfDay(night, 0.0f);
+    CHECK(Environment::ProceduralSkyFor(day).starBrightness == 0.0f && Environment::ProceduralSkyFor(dusk).starBrightness == 0.0f);   // the last light goes first
+    CHECK(Near(Environment::ProceduralSkyFor(night).starBrightness, 1.0f));
+
+    // the stars' frame is a rotation, and turns with the hours
+    const EnvBake::ProceduralSky a = Environment::ProceduralSkyFor(night), b = Environment::ProceduralSkyFor(dusk);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) CHECK(Near(EnvBake::Dot(a.starFrame[i], a.starFrame[j]), i == j ? 1.0f : 0.0f));
+    CHECK(EnvBake::Dot(a.starFrame[0], b.starFrame[0]) < 0.9f && Near(EnvBake::Dot(a.starFrame[2], b.starFrame[2]), 1.0f));
+    // ... as the moon does: it stays where it is among them
+    const auto place = [](const EnvBake::ProceduralSky& s) { return EnvBake::Vec3(EnvBake::Dot(s.starFrame[0], s.moonDirection), EnvBake::Dot(s.starFrame[1], s.moonDirection), EnvBake::Dot(s.starFrame[2], s.moonDirection)); };
+    const EnvBake::Vec3 apart = place(a) - place(b);
+    CHECK(EnvBake::Dot(apart, apart) < 1e-5f);
+
+    // a new moon gives no light, half a moon half of it; a closed sky takes most of the sun's, a fair one none
+    const float full = Environment::CelestialFor(night).moon.intensity;
+    SceneEnvironment half = night, dark = night, grey = day, open = day;
+    half.moonPhase = 0.25f; dark.moonPhase = 0.0f; grey.cloudCover = 1.0f; open.cloudCover = 0.0f;
+    CHECK(Near(full, night.moonStrength) && Near(Environment::CelestialFor(half).moon.intensity, 0.5f * full) && Near(Environment::CelestialFor(dark).moon.intensity, 0.0f));
+    CHECK(Near(Environment::CelestialFor(day).sun.intensity, Environment::CelestialFor(open).sun.intensity));
+    CHECK(Environment::CelestialFor(grey).sun.intensity < 0.3f * Environment::CelestialFor(day).sun.intensity);
+
+    // clouds hide the more the more there are, and nothing below the horizon
+    float previous = -1.0f;
+    for (const float cover : { 0.0f, 0.35f, 0.7f, 1.0f })
+    {
+        SceneEnvironment e = day; e.cloudCover = cover; e.cloudWisps = 0.0f;
+        const EnvBake::ProceduralSky sky = Environment::ProceduralSkyFor(e);
+        float hidden = 0.0f;
+        for (int i = 0; i < 400; ++i)
+        {
+            const EnvBake::Vec3 h = EnvBake::Hammersley(i, 400);
+            const float y = 0.3f + 0.7f * h.x, r = std::sqrt(1.0f - y * y);
+            hidden += EnvBake::SkyClouds(sky, { r * std::cos(6.2832f * h.y), y, r * std::sin(6.2832f * h.y) }, 0.005f).cover / 400.0f;
+        }
+        CHECK(hidden > previous && (cover > 0.0f || hidden == 0.0f) && (cover < 1.0f || hidden > 0.8f));
+        previous = hidden;
+        CHECK(EnvBake::SkyClouds(sky, { 0.8f, -0.6f, 0.0f }, 0.005f).cover == 0.0f);
+    }
+
+    // the sun sets: below the horizon there is ground, not its disc
+    SceneEnvironment setting = day; setting.sunElevation = -0.02f;
+    const EnvBake::ProceduralSky sky = Environment::ProceduralSkyFor(setting);
+    const EnvBake::Vec3 below = EnvBake::SampleCube(EnvBake::MakeProceduralSky(sky, 256), sky.sunDirection, 0.0f);
+    CHECK(below.x < 0.5f * sky.sunRadiance * sky.intensity);
+
+    SceneEnvironment faster = day; faster.cloudSpeed = 30.0f;
+    CHECK(faster != day && faster.SameSky(day) && !grey.SameSky(day) && !half.SameSky(night));      // their speed costs no bake
+}
+
 static void TestBuildSky()
 {
     SceneEnvironment none;
@@ -283,6 +338,7 @@ int main()
     struct { const char* name; void (*fn)(); } tests[] = {
         { "environment sync: sun direction",                   TestSunDirection },
         { "environment sync: building the sky",                TestBuildSky },
+        { "environment sync: the night and the clouds",        TestNightAndClouds },
         { "environment sync: the sky follows the sun",         TestSkyFollowsTheSun },
         { "environment sync: the sky is balanced to the sun",  TestSkyIsBalancedAgainstTheSun },
         { "environment sync: a sky from an image file",        TestBuildSkyFromAnImage },

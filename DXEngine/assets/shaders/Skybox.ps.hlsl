@@ -1,4 +1,5 @@
 #include "common.hlsli"
+#include "sky.hlsli"
 
 struct SkyboxPixelInput
 {
@@ -17,6 +18,13 @@ float4 main(SkyboxPixelInput input) : SV_Target
     const float4 sceneSky = envSky.Sample(standardSampler, input.texCoord);
     skyColor = envMipCount > 0.5 ? sceneSky : skyColor;
 
+    // A procedural sky: the cube has its smooth colours; sun, moon, stars and clouds are drawn here, as sharp as the picture.
+    const float3 dir = normalize(input.texCoord);
+    const float pixel = length(fwidth(dir));
+    [branch]
+    if (envMipCount > 0.5 && skySun.w > 0.5)
+        skyColor.rgb = PaintSky(dir, skyColor.rgb, pixel, CameraPosition.xz, Time);
+
     // Modulate with material color (useful for tinting)
     skyColor *= diffuseColor;
     
@@ -27,7 +35,6 @@ float4 main(SkyboxPixelInput input) : SV_Target
     // (a sun) tone maps like the lit surfaces it lights. Its brightness is its own setting: the IBL strength is how much the sky
     // LIGHTS the scene, and turning that down must not turn the sky black.
     // the fog lies in front of the sky too (the cube's own position is the direction looked in)
-    const float3 dir = normalize(input.texCoord);
     float3 light = skyColor.rgb * skyIntensity;
     if (fogColor.w > 0.0)
         light = lerp(light, FogLight(dir), FogAmount(dir, FOG_SKY_DISTANCE));

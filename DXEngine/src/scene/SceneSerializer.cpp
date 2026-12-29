@@ -575,6 +575,10 @@ namespace DXEngine
             value("sunStrength", e.sunStrength, d.sunStrength);    value("moonStrength", e.moonStrength, d.moonStrength);
             value("sunSize", e.sunSize, d.sunSize);                value("moonSize", e.moonSize, d.moonSize);
             value("starBrightness", e.starBrightness, d.starBrightness);
+            value("milkyWay", e.milkyWay, d.milkyWay);             value("moonPhase", e.moonPhase, d.moonPhase);
+            value("cloudCover", e.cloudCover, d.cloudCover);       value("cloudThickness", e.cloudThickness, d.cloudThickness);
+            value("cloudSize", e.cloudSize, d.cloudSize);          value("cloudWisps", e.cloudWisps, d.cloudWisps);
+            value("cloudSpeed", e.cloudSpeed, d.cloudSpeed);
             value("skyRotation", e.skyRotation, d.skyRotation);
             color("zenithColor", e.zenithColor, d.zenithColor);    color("horizonColor", e.horizonColor, d.horizonColor);
             color("groundColor", e.groundColor, d.groundColor);    color("skyTint", e.skyTint, d.skyTint);
@@ -656,6 +660,10 @@ namespace DXEngine
             number("sunStrength", e.sunStrength, 0.0f, 100.0f);    number("moonStrength", e.moonStrength, 0.0f, 100.0f);
             number("sunSize", e.sunSize, 0.005f, 0.3f);            number("moonSize", e.moonSize, 0.005f, 0.3f);
             number("starBrightness", e.starBrightness, 0.0f, 10.0f);
+            number("milkyWay", e.milkyWay, 0.0f, 10.0f);           number("moonPhase", e.moonPhase, 0.0f, 1.0f);
+            number("cloudCover", e.cloudCover, 0.0f, 1.0f);        number("cloudThickness", e.cloudThickness, 0.0f, 5.0f);
+            number("cloudSize", e.cloudSize, 0.1f, 10.0f);         number("cloudWisps", e.cloudWisps, 0.0f, 1.0f);
+            number("cloudSpeed", e.cloudSpeed, 0.0f, 200.0f);
             number("skyRotation", e.skyRotation, -6.2832f, 6.2832f);
             number("windSpeed", e.windSpeed, 0.0f, SceneEnvironment::kWindSpeedMax);   number("windHeading", e.windHeading, -6.2832f, 6.2832f);
             auto color = [&](const char* key, DirectX::XMFLOAT3& out)

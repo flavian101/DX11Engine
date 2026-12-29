@@ -36,7 +36,8 @@ namespace DXEngine
         return Upload(device, Prepare(source, quality), name);
     }
 
-    EnvironmentMap::Prepared EnvironmentMap::Prepare(const EnvBake::CubeImage& source, const EnvironmentQuality& quality)
+    EnvironmentMap::Prepared EnvironmentMap::Prepare(const EnvBake::CubeImage& source, const EnvironmentQuality& quality,
+                                                      const EnvBake::ProceduralSky* painted)
     {
         Prepared out;
         if (source.Empty())
@@ -73,7 +74,27 @@ namespace DXEngine
         const int mipCount = EnvBake::MipCountFor(specularSize);
         out.specular = EnvBake::PrefilterGGX(*sky, specularSize, mipCount, quality.sampleCount);
         out.constants.prefilterMipCount = static_cast<float>(out.specular.mipCount);
-        out.sky = *sky;
+        if (!painted)
+        {
+            out.sky = *sky;
+            return out;
+        }
+
+        const EnvBake::ProceduralSky& p = *painted;
+        out.sky = EnvBake::MakeProceduralSky(p, p.starBrightness * p.milkyWay > 0.0f ? 256 : 128, false)      /* (the Milky Way is finer than a gradient) */;
+        const auto pack = [](const EnvBake::Vec3& v, float w) { return DirectX::XMFLOAT4(v.x, v.y, v.z, w); };
+        out.constants.skySun       = pack(EnvBake::Normalize(p.sunDirection), 1.0f);
+        out.constants.skySunLight  = pack(p.sunColor * (p.sunRadiance * p.intensity), p.sunRadius);
+        out.constants.skyMoon      = pack(EnvBake::Normalize(p.moonDirection), p.moonRadius);
+        out.constants.skyMoonLight = pack(EnvBake::kMoonColor * p.moonRadiance, p.moonPhase);
+        out.constants.skyStars[0]  = pack(p.starFrame[0], p.starBrightness);
+        out.constants.skyStars[1]  = pack(p.starFrame[1], p.milkyWay);
+        out.constants.skyStars[2]  = pack(p.starFrame[2], 0.0f);
+        out.constants.skyClouds    = { p.cloudCover, p.cloudThickness, p.cloudSize, p.cloudWisps };
+        EnvBake::CloudEdge(p.cloudCover, out.constants.skyClouds2.z, out.constants.skyClouds2.w);
+        out.constants.skyCloudFrom  = pack(p.cloudFrom, 0.0f);
+        out.constants.skyCloudLight = pack(p.cloudLight, 0.0f);
+        out.constants.skyCloudShade = pack(p.cloudShade, 0.0f);
         return out;
     }
 

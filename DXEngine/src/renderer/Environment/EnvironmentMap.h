@@ -39,7 +39,9 @@ namespace DXEngine
             EnvBake::CubeImage sky, specular;
             EnvironmentConstants constants{};
         };
-        static Prepared Prepare(const EnvBake::CubeImage& source, const EnvironmentQuality& quality = {});
+        // 'painted': 'source' was made from this (MakeProceduralSky). The sky dome then gets a small cube with only its smooth colours, and draws
+        // the sun, the moon, the stars and the clouds itself (sky.hlsli), as sharp as the picture is.
+        static Prepared Prepare(const EnvBake::CubeImage& source, const EnvironmentQuality& quality = {}, const EnvBake::ProceduralSky* painted = nullptr);
         static std::shared_ptr<EnvironmentMap> Upload(RHI::IGraphicsDevice& device, const Prepared& prepared, const std::string& name);
 
         static std::shared_ptr<EnvironmentMap> Bake(RHI::IGraphicsDevice& device, const EnvBake::CubeImage& source,

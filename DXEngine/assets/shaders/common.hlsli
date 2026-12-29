@@ -567,6 +567,17 @@ cbuffer EnvironmentData : register(b8)
     float4 fogColor;           // rgb = the fog's own colour, w = density per metre at its base height (0 = no fog)
     float4 fogShape;           // x = height falloff per metre, y = base height (world y), z = start distance, w = sun glow
     float4 fogSky;             // x = 1: the colour comes from the sky's horizon, y = the sky's intensity
+    // what sky.hlsli draws on a procedural sky
+    float4 skySun;             // xyz = towards the sun, w = 1: there is something to draw (0: envSky is the whole sky)
+    float4 skySunLight;        // rgb = its disc's light, w = its radius (radians)
+    float4 skyMoon;            // xyz = towards the moon, w = its radius
+    float4 skyMoonLight;       // rgb = its light, w = the way the sun shines on it (radians, 0 = full)
+    float4 skyStars[3];        // xyz = the rows of the world -> the stars' frame; w = [0] the stars' brightness, [1] the Milky Way's
+    float4 skyClouds;          // x = cover 0..1, y = thickness, z = size, w = the high, thin ones 0..1
+    float4 skyClouds2;         // xy = how far they have drifted (metres, world xz), zw = where in the noise they begin, and how steeply
+    float4 skyCloudFrom;       // xyz = towards what lights them (the sun or the moon)
+    float4 skyCloudLight;      // rgb = that light on them
+    float4 skyCloudShade;      // rgb = the light on them from all around
 };
 TextureCube       envSpecular : register(t37);
 Texture2D<float2> envBrdfLut  : register(t38);      // {scale, bias} for F0: x = N.V, y = perceptual roughness

@@ -151,6 +151,7 @@ namespace DXEngine
             RHI::ITexture* specular  = nullptr;
             RHI::ITexture* sky       = nullptr;
             RHI::ITexture* brdfLut   = nullptr;
+            RHI::ITexture* skyNoise  = nullptr;       // what the clouds of a procedural sky are made of; null without one
             // the Reflection probes this view sees (ReflectionProbeSystem); none, and all null, in a scene without
             uint32_t       probeCount = 0;
             uint32_t       probeMips  = 0;

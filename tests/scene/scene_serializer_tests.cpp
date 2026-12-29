@@ -573,6 +573,15 @@ static void TestEnvironmentRoundTrip()
     CHECK(loaded.GetEnvironment().sky == SceneEnvironment::Sky::Procedural && Near(loaded.GetEnvironment().sunRadiance, 120.0f));
     CHECK(SceneSerializer::Save(loaded, bridge).text == saved.text);       // saving what was loaded changes nothing
 
+    // how the night and the clouds look
+    SceneEnvironment night = SomeEnvironment();
+    night.milkyWay = 0.5f; night.moonPhase = 0.25f; night.cloudCover = 0.8f; night.cloudThickness = 1.5f; night.cloudSize = 2.0f;
+    night.cloudWisps = 0.1f; night.cloudSpeed = 20.0f;
+    scene.SetEnvironment(night);
+    Scene loadedNight;
+    CHECK(SceneSerializer::Load(SceneSerializer::Save(scene, bridge).text, loadedNight, bridge).ok);
+    CHECK(loadedNight.GetEnvironment() == night && loadedNight.GetEnvironment().cloudSpeed == 20.0f);
+
     // an image sky keeps its path and nothing of the procedural parameters
     SceneEnvironment image = SomeEnvironment();
     image.sky = SceneEnvironment::Sky::Image; image.imagePath = "textures/sky/studio.hdr";

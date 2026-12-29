@@ -125,7 +125,7 @@ namespace DXEngine
         float timeOfDay = 10.0f;                // hours, 0..24
         float sunHeading = 0.0f;                // radians: turns the sun's path around the scene
         float sunStrength = 3.14159f;           // intensity of the sun light high in the sky
-        float moonStrength = 0.15f;             // ... and of the moon light
+        float moonStrength = 0.45f;             // ... and of the moon light
         // how the procedural sky looks
         DirectX::XMFLOAT3 zenithColor{ 0.16f, 0.36f, 0.85f };
         DirectX::XMFLOAT3 horizonColor{ 0.62f, 0.74f, 0.90f };
@@ -133,6 +133,14 @@ namespace DXEngine
         float sunSize = 0.035f;                 // angular radius, radians
         float moonSize = 0.030f;
         float starBrightness = 1.0f;
+        float milkyWay = 1.0f;                  // how bright the Milky Way is among them; 0 = none
+        float moonPhase = 0.5f;                 // 0 = new, 0.25 = half, 0.5 = full, 1 = new again; the moon's light goes with it
+        // its clouds
+        float cloudCover = 0.35f;               // 0 = none .. 1 = a closed, heavy sky (which also dims the sun and the moon)
+        float cloudThickness = 1.0f;            // how much light they stop
+        float cloudSize = 1.0f;
+        float cloudWisps = 0.4f;                // 0..1: the high, thin ones
+        float cloudSpeed = 8.0f;                // m/s, along windHeading. Not part of the bake
         // picture skies (image / cube)
         float skyRotation = 0.0f;               // radians around the vertical
         DirectX::XMFLOAT3 skyTint{ 1.0f, 1.0f, 1.0f };
@@ -203,7 +211,9 @@ namespace DXEngine
             if (sky != o.sky) return false;
             if ((sky == Sky::Image || sky == Sky::Cube) && (skyRotation != o.skyRotation || !Same(skyTint, o.skyTint))) return false;
             if (sky == Sky::Procedural && (!Same(zenithColor, o.zenithColor) || !Same(horizonColor, o.horizonColor) ||
-                !Same(groundColor, o.groundColor) || sunSize != o.sunSize || moonSize != o.moonSize || starBrightness != o.starBrightness))
+                !Same(groundColor, o.groundColor) || sunSize != o.sunSize || moonSize != o.moonSize || starBrightness != o.starBrightness ||
+                milkyWay != o.milkyWay || moonPhase != o.moonPhase || cloudCover != o.cloudCover || cloudThickness != o.cloudThickness ||
+                cloudSize != o.cloudSize || cloudWisps != o.cloudWisps || sunStrength != o.sunStrength || moonStrength != o.moonStrength))
                 return false;
             switch (sky)
             {
@@ -222,7 +232,7 @@ namespace DXEngine
                    sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
-                   exposureEV == o.exposureEV && autoExposure == o.autoExposure && toneMapper == o.toneMapper && windSpeed == o.windSpeed && windHeading == o.windHeading && fog == o.fog &&
+                   exposureEV == o.exposureEV && autoExposure == o.autoExposure && toneMapper == o.toneMapper && windSpeed == o.windSpeed && cloudSpeed == o.cloudSpeed && windHeading == o.windHeading && fog == o.fog &&
                    ambientOcclusion == o.ambientOcclusion && bloom == o.bloom && grading == o.grading;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }

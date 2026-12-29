@@ -86,6 +86,7 @@ submitted completely, so they share everything that is not a target (device, cac
 | b10 | `ParticleDraw` (`ParticleDrawConstants`, 48 bytes): flipbook, flags, `ParticleBase` (the first particle of this emitter's draw in the shared array). Vertex + pixel stages | `ParticlePass` |
 | t42 | `StructuredBuffer<ParticleInstance>`: every particle of the frame, 48 bytes each, VERTEX stage only; the particle quad is built from `SV_VertexID` and `SV_InstanceID` (no vertex buffer, no input layout) | `ParticlePass` |
 | t43 | `Texture2D<float>`: a copy of the depth of everything drawn before the transparent things, read by glass and water. Bound only while the transparent list holds one; while they run, the scene's own depth for `PictureDepthPass` and for particles with soft edges | `ForwardPass`, `PictureDepthPass`, `ParticlePass` |
+| t73 | what the procedural sky's clouds are made of (`Texture2D<float2>`, RG16F, `EnvBake::SkyNoiseMap`; unbound without such a sky) | `EnvironmentSystem` makes it, `sky.hlsli` reads it |
 | t50 / t51 | the bloom: the level read (the first step reads the HDR scene here) / while upsampling, the finer level the wider glow is mixed into. The tone-mapping pass reads the finished glow at t50 | `BloomPass`, `TonemapPass` |
 | t55 / t56 | temporal anti-aliasing: the smoothed picture before / the motion of the objects that moved (`Texture2D<float2>`, uv) | `TemporalPass` |
 | t57 / t58 | ambient occlusion: the half size depth, then the occlusion / the part of the scene's light that came from all around (the opaque shaders' `SV_Target1`) | `AmbientOcclusionPass` |
@@ -197,7 +198,7 @@ assets.
   (the newest 300 are kept, undo keeps 128). Old `.terrain` files of a deleted terrain are not cleaned up (known limit).
 * **The environment** (`SceneEnvironment`, the sky and lighting recipe) is an optional `"environment"` object: `sky` (`{"type": "procedural",
   "sunElevation", "sunAzimuth", "sunRadiance", "brightness"}`, `{"type": "image", "path"}` or `{"type": "cube", "faces": [six paths]}`,
-  the last two with an optional `ldrBoost`; absent = no sky), `ambientColor`,
+  the last two with an optional `ldrBoost`; absent = no sky), `milkyWay`, `moonPhase`, `cloudCover` / `cloudThickness` / `cloudSize` / `cloudWisps` / `cloudSpeed`, `ambientColor`,
   `ambientIntensity`, `iblIntensity`, `reflectionIntensity`, `skyIntensity`, `exposureEV`, `autoExposure` and `toneMapper` (the shader's name: `ACES_FILMIC`, ...). Only what differs from the
   defaults is written, so a scene that never touched it saves exactly what it did before; a file without the key loads the defaults
   (loading replaces the whole picture); numbers are clamped on load. An image path is relative to the project root when inside it.
@@ -533,8 +534,8 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
    source has nothing above 1.0, so `EnvBake::ExpandHighlights` raises the texels near white (`ldrHighlightBoost`, default 4; not
    applied to .hdr / .exr); 8-bit files now decode with the exact sRGB curve. A real HDR is still better than any boost.
    **Procedural sky:** the colours follow the sun's height, sliders apply when released, and the first directional light can be aimed
-   at the sun (`SceneEditing::AimDirectionalLightAtSun`). Still open: a physical sky model (this is a tuned gradient), the sun
-   light's colour and intensity following the sky, sheen, and the GPU check of all of it.
+   at the sun (`SceneEditing::AimDirectionalLightAtSun`). Sun, moon, stars, Milky Way and
+   clouds are drawn by the pixel (`sky.hlsli`; `docs/LIGHTING.md`). Still open: a physical sky model (this is a tuned gradient), shadows of single clouds.
 6. *Light units*: **decided and documented here, not yet enforced anywhere.** Radiance is scene-referred and relative:
    a surface of albedo 1 lit head on by a directional light of intensity I writes I / pi, so **I = pi gives exactly 1.0 (white)
    at EV 0**; a uniform sky of radiance L lights a white surface with L (the white-furnace identity the tests check). Point

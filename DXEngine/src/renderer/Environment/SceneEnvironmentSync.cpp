@@ -18,6 +18,15 @@ namespace DXEngine
                 const float t = std::min(std::max((x - edge0) / (edge1 - edge0), 0.0f), 1.0f);
                 return t * t * (3.0f - 2.0f * t);
             }
+            constexpr float kPi = 3.14159265f, kNoonElevation = 1.0472f;         // 60 degrees
+
+            // the part of the moon's disc that is lit
+            float MoonLit(const SceneEnvironment& environment) { return 0.5f - 0.5f * std::cos(2.0f * kPi * environment.moonPhase); }
+            // what a closed sky leaves of the sun's and the moon's light: broken clouds let it through between them
+            float ThroughClouds(const SceneEnvironment& environment)
+            {
+                return 1.0f - 0.85f * SmoothStep(0.55f, 1.0f, environment.cloudCover) * std::min(environment.cloudThickness, 1.0f);
+            }
         }
 
         EnvBake::ProceduralSky ProceduralSkyFor(const SceneEnvironment& environment)
@@ -26,8 +35,8 @@ namespace DXEngine
             const float c = std::cos(environment.sunElevation);
             const float height = std::sin(environment.sunElevation);
             sky.sunDirection = EnvBake::Vec3(c * std::cos(environment.sunAzimuth), height, c * std::sin(environment.sunAzimuth));
-            // below the horizon the disc is gone (the ground is painted under it, the disc is not)
-            sky.sunRadiance = environment.sunRadiance * SmoothStep(-0.08f, 0.0f, height);
+            // it sets behind the horizon (nothing is drawn below it), dimmer the more air its light crosses
+            sky.sunRadiance = environment.sunRadiance * (0.15f + 0.85f * SmoothStep(0.0f, 0.3f, height)) * SmoothStep(-0.08f, -0.03f, height);
             const auto v3 = [](const DirectX::XMFLOAT3& c3) { return EnvBake::Vec3(c3.x, c3.y, c3.z); };
             sky.zenith  = v3(environment.zenithColor);
             sky.horizon = v3(environment.horizonColor);
@@ -48,18 +57,54 @@ namespace DXEngine
 
             // night: the glow goes, the sky turns deep blue, the moon (opposite the sun) and the stars come out
             const float night = SmoothStep(0.0f, 0.25f, -height);
-            sky.zenith  = EnvBake::Lerp(sky.zenith,  EnvBake::Vec3(0.004f, 0.007f, 0.020f), night);
-            sky.horizon = EnvBake::Lerp(sky.horizon, EnvBake::Vec3(0.012f, 0.018f, 0.040f), night);
+            sky.zenith  = EnvBake::Lerp(sky.zenith,  EnvBake::Vec3(0.009f, 0.017f, 0.044f), night);
+            sky.horizon = EnvBake::Lerp(sky.horizon, EnvBake::Vec3(0.030f, 0.046f, 0.088f), night);
             sky.ground  = sky.ground * (1.0f - 0.85f * night);
             sky.moonDirection  = sky.sunDirection * -1.0f;
-            sky.moonRadiance   = 1.2f * SmoothStep(-0.05f, 0.1f, -height);
-            sky.starBrightness = environment.starBrightness * night;
+            sky.moonRadiance   = 0.8f * SmoothStep(-0.05f, 0.1f, -height);
+            sky.moonPhase      = 2.0f * kPi * (environment.moonPhase - 0.5f);
+            sky.starBrightness = environment.starBrightness * SmoothStep(0.06f, 0.30f, -height);     // the last light has to go first
+            sky.milkyWay       = environment.milkyWay;
+            {
+                // the stars turn with the hours, around the axis the sun's path has (SetTimeOfDay)
+                const float turn = environment.timeOfDay / 24.0f * 2.0f * kPi, ct = std::cos(turn), st = std::sin(turn);
+                const float cn = std::cos(kNoonElevation), sn = std::sin(kNoonElevation), ch = std::cos(environment.sunHeading), sh = std::sin(environment.sunHeading);
+                const EnvBake::Vec3 east(ch, 0.0f, sh), high(-sh * cn, sn, ch * cn);                 // the path's plane
+                sky.starFrame[0] = east * ct + high * st;
+                sky.starFrame[1] = high * ct - east * st;
+                sky.starFrame[2] = EnvBake::Cross(sky.starFrame[0], sky.starFrame[1]);
+            }
+
+            // the air around the sun: a narrow glow by day; at dusk it runs along the horizon on the sun's side, while the other side is already
+            // in the earth's shadow. It outlives the sun by about an hour.
+            const float dusk = warm * SmoothStep(-0.32f, -0.02f, height);
+            sky.horizonAway = EnvBake::Lerp(EnvBake::Vec3(0.20f, 0.17f, 0.27f), v3(environment.horizonColor), day);
+            sky.horizonAway = EnvBake::Lerp(sky.horizonAway, sky.horizon, night);
+            sky.horizonTurn = 1.0f;
+            sky.glowWide = EnvBake::Vec3(1.25f, 0.42f, 0.10f) * dusk;
+            sky.glowNear = (EnvBake::Vec3(0.55f, 0.52f, 0.46f) * day + EnvBake::Vec3(1.5f, 0.75f, 0.25f) * dusk) * SmoothStep(-0.15f, 0.05f, height);
+            sky.moonGlow = EnvBake::Vec3(0.10f, 0.13f, 0.20f) * (MoonLit(environment) * SmoothStep(0.0f, 0.2f, -height));
+
+            // the clouds: lit by the sun (they still see it when the ground does not), then by the moon
+            const float closed = SmoothStep(0.55f, 1.0f, environment.cloudCover);
+            sky.cloudCover = environment.cloudCover;
+            sky.cloudThickness = environment.cloudThickness;
+            sky.cloudSize = environment.cloudSize;
+            sky.cloudWisps = environment.cloudWisps;
+            const float sunOnClouds = environment.sunStrength / kPi * SmoothStep(-0.14f, 0.12f, height);
+            const float moonOnClouds = environment.moonStrength / kPi * SmoothStep(0.0f, 0.25f, -height) * MoonLit(environment);
+            const bool bySun = sunOnClouds >= moonOnClouds;
+            sky.cloudFrom = bySun ? sky.sunDirection : sky.moonDirection;
+            sky.cloudLight = (bySun ? sky.sunColor * sunOnClouds : EnvBake::Vec3(0.55f, 0.65f, 1.0f) * (0.7f * moonOnClouds)) * (environment.skyBrightness * (1.0f - 0.6f * closed));
+            sky.cloudShade = EnvBake::Lerp(EnvBake::Lerp(sky.horizon, sky.horizonAway, 0.6f), sky.zenith, 0.35f) * (0.9f * sky.intensity);
+            // under a closed sky nothing blue is left to light them
+            const float grey = 0.2126f * sky.cloudShade.x + 0.7152f * sky.cloudShade.y + 0.0722f * sky.cloudShade.z;
+            sky.cloudShade = EnvBake::Lerp(sky.cloudShade, EnvBake::Vec3(0.94f, 1.0f, 1.09f) * (0.75f * grey), 0.85f * closed);
             return sky;
         }
 
         void SetTimeOfDay(SceneEnvironment& environment, float hours)
         {
-            constexpr float kPi = 3.14159265f, kNoonElevation = 1.0472f;         // 60 degrees
             environment.dayNight  = true;
             environment.timeOfDay = std::min(std::max(hours, 0.0f), 24.0f);
             const float a = (environment.timeOfDay - 6.0f) / 24.0f * 2.0f * kPi;
@@ -75,8 +120,9 @@ namespace DXEngine
             const DirectX::XMFLOAT3 sun(c * std::cos(environment.sunAzimuth), height, c * std::sin(environment.sunAzimuth));
             const float warm = 1.0f - SmoothStep(0.0f, 0.5f, height);
             Celestial out;
-            out.sun  = { sun, { 1.0f, 0.96f - 0.46f * warm, 0.90f - 0.68f * warm }, environment.sunStrength * SmoothStep(0.0f, 0.25f, height) };
-            out.moon = { { -sun.x, -sun.y, -sun.z }, { 0.55f, 0.65f, 1.0f }, environment.moonStrength * SmoothStep(0.0f, 0.25f, -height) };
+            out.sun  = { sun, { 1.0f, 0.96f - 0.46f * warm, 0.90f - 0.68f * warm }, environment.sunStrength * SmoothStep(0.0f, 0.25f, height) * ThroughClouds(environment) };
+            out.moon = { { -sun.x, -sun.y, -sun.z }, { 0.55f, 0.65f, 1.0f },
+                         environment.moonStrength * SmoothStep(0.0f, 0.25f, -height) * MoonLit(environment) * ThroughClouds(environment) };
             return out;
         }
 
@@ -153,7 +199,8 @@ namespace DXEngine
             case SceneEnvironment::Sky::None:
                 break;
             case SceneEnvironment::Sky::Procedural:
-                built.cube = EnvBake::MakeProceduralSky(ProceduralSkyFor(environment), cubeSize);
+                built.painted = ProceduralSkyFor(environment);
+                built.cube = EnvBake::MakeProceduralSky(*built.painted, cubeSize);
                 built.name = "Procedural sky";
                 break;
             case SceneEnvironment::Sky::Image:
@@ -251,6 +298,7 @@ namespace DXEngine
             into.exposureEV       = environment.exposureEV;
             into.autoExposure     = environment.autoExposure;
             into.fog              = environment.fog;
+            into.cloudDrift       = { environment.cloudSpeed * std::sin(environment.windHeading), environment.cloudSpeed * std::cos(environment.windHeading) };
             into.ambientOcclusion = environment.ambientOcclusion;
             into.bloom            = environment.bloom;
             into.grading          = environment.grading;

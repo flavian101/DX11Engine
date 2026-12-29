@@ -223,6 +223,7 @@ dx_add_test(renderer/anti_aliasing_tests GPU)          # the edges against a pic
 dx_add_test(renderer/ambient_occlusion_tests GPU)      # how much of the sky a floor sees before a wall, against the exact answer; what must not be darkened
 dx_add_test(renderer/depth_mesh_render_tests GPU)       # shadows drawn from the meshes' shapes alone are the same, bit for bit; cut-outs too
 dx_add_test(renderer/shading_tests GPU)                 # highlights against the formula, reflectance, clear coat, light through leaves, shadows that soften with distance
+dx_add_test(renderer/sky_tests GPU)                     # the procedural sky as it is drawn against the cube that lights the scene; stars, drifting clouds
 dx_add_test(renderer/exposure_tests GPU)                # automatic exposure: the same picture in any light, over time, at a cut; off is off
 dx_add_test(renderer/transparency_tests GPU)            # leaves before leaves, in any order; soft edges and glass still see-through; the debug layer has nothing to say
 dx_add_test(renderer/glass_tests GPU)                   # glass and water: what shows through, bent, blurred, coloured; the order; the depth afterwards

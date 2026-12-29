@@ -281,6 +281,7 @@ namespace DXEngine
         SceneAutoExposure autoExposure;      // finds the rest by itself (ExposurePass); off by default
         float gamma            = 2.2f;
         SceneFog fog;                        // distance / height fog; off by default
+        DirectX::XMFLOAT2 cloudDrift{ 0.0f, 0.0f };   // the way the procedural sky's clouds go, m/s (world xz)
         SceneAmbientOcclusion ambientOcclusion; // things that touch darken each other (AmbientOcclusionPass)
         SceneBloom bloom;                    // the glow around bright light (BloomPass + TonemapPass)
         SceneColorGrading grading;           // white balance, contrast, saturation, vignette, grain (TonemapPass)
