@@ -102,6 +102,7 @@ saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gon
   them, and the asset fields show them first. The browser opens the way you left it (`.editor/content_browser.json`).
   **From outside:** **Import** takes several files at once, and files or whole folders can be dragged in from the Explorer: onto the viewport they also
   come into the scene. Parts of one building or level go where they belong in it, other models side by side (or say which in the menu).
+  **From Blender to a level,** step by step: `docs/BLENDER_TO_ENGINE.md`.
 * The **Hierarchy**: the arrow keys walk through it, **F** goes to what is selected, **Ctrl+G** puts it into a folder, `t:light` (or `t:collision` ...) in the
   search box shows one kind, and each thing found says where it is.
 * A **prefab** is something built once and placed many times. Right click an object in the Hierarchy > **Make prefab...**, then double click

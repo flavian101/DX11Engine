@@ -1,5 +1,6 @@
 #pragma once
 #include "scene/Scene.h"
+#include <string>
 #include <vector>
 
 namespace DXEngine
@@ -14,6 +15,19 @@ namespace DXEngine
     // stand on their own origin: they were left where they are in the whole. 'boxes': what each takes up when it is put at the origin.
     struct PlacedBox { DirectX::XMFLOAT3 min{}, max{}; };
     bool ArePartsOfOneThing(const std::vector<PlacedBox>& boxes);
+
+    // One model that has just been made. A piece of something larger has its place in it: the lights and fires of a building in a file of their own, a part
+    // that does not stand on its own origin, a whole building or level. Ahead of the camera it would never fit the rest again. It goes to where the model
+    // it belongs to is ("temple_fx" to "temple_LOD0"; also when that was moved or turned), or to 0, 0, 0, which is where all of them fit.
+    struct PlacedInWhole
+    {
+        bool piece = false;             // false: a thing like any other (a chair, a tree), nothing was changed
+        Entity with;                    // the model it was put to; invalid = 0, 0, 0
+    };
+    // 'notYet': what comes in with it and has no place of its own yet.
+    PlacedInWhole PutInItsWhole(Scene& scene, Entity root, const std::vector<Entity>& notYet = {});
+    // Whether two files are of one thing by their names: all but the last word is the same ("temple_v5_fx", "temple_v5_LOD0"), or one has a word more.
+    bool AreNamedAlike(const std::string& a, const std::string& b);
 
     class RowPlacement
     {

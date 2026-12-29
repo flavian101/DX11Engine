@@ -108,8 +108,9 @@ namespace DXEngine
         // Files from anywhere (dragged here from the Explorer, say), folders with all the models in them. Models are imported, and with 'addToScene' come
         // into the scene, several of them together (as AddAllToScene); pictures, sounds and the like are copied into the project.
         void ImportFiles(const std::vector<std::string>& paths, bool addToScene);
-        // Where several models that come in together stand. AsTheyFit: parts of one thing (ArePartsOfOneThing) at their own places, others side by side.
-        enum class Placing { AsTheyFit, SideBySide, OwnPlaces };
+        // Where models stand. AsTheyFit: a piece of something larger goes to the rest of it (PutInItsWhole), parts of one thing (ArePartsOfOneThing) to their
+        // own places; others ahead of the camera, side by side.
+        enum class Placing { AsTheyFit, SideBySide, OwnPlaces, Ahead };
         // Models and prefabs (full paths; anything else is left out) come into the scene together: once all the models are there, the
         // models as one undo step and the prefabs as another, which stand side by side. One model stands ahead of the camera, or at its own place.
         void AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths, Placing how = Placing::AsTheyFit);
@@ -202,7 +203,7 @@ namespace DXEngine
         {
             std::string path, key;                       // key: the normalised path
             bool addToScene = false, reload = false, previewOnly = false;
-            bool ownPlace = false;                       // where its file has it (0, 0, 0), not ahead of the camera
+            Placing how = Placing::AsTheyFit;
             EditorContext::ModelReady then;
             std::function<bool()> wanted;                // empty: yes
             bool asked = false;                          // the importer knows of it

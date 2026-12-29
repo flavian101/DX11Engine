@@ -1652,6 +1652,9 @@ cameras, J hierarchy and Inspector. One commit per phase.
   (`Window::AcceptFiles`, `FilesDroppedEvent`): over the viewport they also come into the scene. Models that come in together are looked at when all of them
   are there (`ArePartsOfOneThing`): parts of a building or a level, which do not stand on their own origins, go where their files have them, others side by
   side. "Add at their own places" and "Add side by side" say it outright, "Add at its own place" does it for one.
+* *One at a time, too* (added later; `PutInItsWhole`): a model that is a piece of something larger (50 m or more, off its own origin, or only lights and
+  effects) goes to 0, 0, 0, or to where the model it is named like is (`temple_fx` to `temple_LOD0`), not ahead of the camera. "Add where I am looking"
+  is the other way. Hierarchy > "Put where 'X' is" brings things together that were added at different places. The way from Blender: `BLENDER_TO_ENGINE.md`.
 * *Hierarchy* (added later): arrow keys, Ctrl+G puts the selection into a folder, a search result says where it is and the tree opens there when the search
   is cleared, F (or the menu) goes to it, also for a folder or a model's root. How many there are is said at the bottom.
 

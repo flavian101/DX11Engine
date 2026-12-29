@@ -782,6 +782,49 @@ static void PartsOfOneThing()
     TransformSystem::Update(b.scene);
     CHECK(last().size() == 1 && ComputeSubtreeBox(last()[0], lo, hi) && lo.x == 29.0f);
 
+    // one at a time, wherever the camera looks: a building at its own place, and its lights (nothing to be seen in the file) with it, also when it was moved
+    CHECK(AreNamedAlike("temple_v5_fx", "Temple_v5_LOD0") && AreNamedAlike("temple", "temple_fx") && !AreNamedAlike("temple_v5_fx", "house_v5_fx") && !AreNamedAlike("oak", "oak") &&
+          !AreNamedAlike("temple_v4_a_b", "temple_v5_c_d") && !AreNamedAlike("a_1", "a_2"));
+    const auto lights = [&](const std::string& name)
+    {
+        auto asset = std::make_shared<ModelAsset>();
+        ModelNode base, lamp;
+        base.name = "root"; lamp.name = "lamp"; lamp.parent = 0; lamp.position = { 3, 4, 5 };
+        asset->nodes = { base, lamp };
+        ModelLight light; light.node = 1; asset->lights = { light };
+        b.File(b.root + "/assets/house/" + name + ".fbx");
+        b.disk->models["assets/house/" + name + ".fbx"] = asset;
+        return b.root + "/assets/house/" + name + ".fbx";
+    };
+    const std::string castle = part("castle_v5_LOD0", 40.0f), glow = lights("castle_v5_fx"), chair = part("chair", 0.0f), alone = lights("street_lamps");
+    b.panel.Rescan();
+    const auto at = [&](const char* name) { Entity e = b.Named(name); CHECK(e.IsValid()); return e.Get<TransformComponent>().position; };
+    const auto put = [&](const std::string& file) { b.panel.RequestImport(file, true); b.Step(6); };
+    const auto camera = std::make_shared<EditorCamera>();                    // (without one everything goes to 0, 0, 0)
+    b.ctx.camera = camera;
+    camera->SetPose({ 200.0f, 30.0f, 100.0f }, {});
+    put(chair);
+    CHECK(at("chair").x > 100.0f);                                           // a thing like any other: ahead of the camera
+    put(castle);
+    CHECK(at("castle_v5_LOD0").x == 0.0f && at("castle_v5_LOD0").y == 0.0f && at("castle_v5_LOD0").z == 0.0f);
+    b.Named("castle_v5_LOD0").Get<TransformComponent>().position = { 7, 8, 9 };
+    camera->SetPose({ -300.0f, 30.0f, 100.0f }, {});
+    put(glow);
+    CHECK(at("castle_v5_fx").x == 7.0f && at("castle_v5_fx").y == 8.0f && at("castle_v5_fx").z == 9.0f && b.ctx.notice.find("castle_v5_LOD0") != std::string::npos);
+    put(alone);
+    CHECK(at("street_lamps").x == 0.0f && at("street_lamps").z == 0.0f);
+    b.panel.AddAllToScene(b.ctx, { castle }, AssetsPanel::Placing::Ahead);
+    b.Step(6);
+    CHECK(b.ctx.selection.Count() == 1 && b.ctx.selection.Get().Get<TransformComponent>().position.x < -100.0f);
+    b.scene.DestroyEntity(b.ctx.selection.Get());
+    b.scene.DestroyEntity(b.Named("castle_v5_LOD0"));
+    b.scene.DestroyEntity(b.Named("castle_v5_fx"));
+    b.ctx.selection.Set(Entity());
+    b.panel.AddAllToScene(b.ctx, { glow, castle });                          // both at once
+    b.Step(6);
+    CHECK(at("castle_v5_fx").x == 0.0f && at("castle_v5_LOD0").x == 0.0f && b.ctx.selection.Count() == 2);
+    b.ctx.camera = nullptr;
+
     // from outside: chosen together in the dialog, copied, and in the scene side by side
     const size_t before = b.Entities();
     b.panel.OpenFolder("props");

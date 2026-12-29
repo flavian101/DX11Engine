@@ -724,7 +724,7 @@ namespace DXEngine
         }
         if (models.size() + prefabs.size() == 1)
         {
-            if (!models.empty()) { RequestImport(models.front(), true); m_Requests.back().ownPlace = how == Placing::OwnPlaces; return; }
+            if (!models.empty()) { RequestImport(models.front(), true); m_Requests.back().how = how; return; }
             ctx.prefabs.Place(AssetNames::ToStoredPath(prefabs.front(), ctx.projectRoot));
             NoteUsed(prefabs.front());
             return;
@@ -932,13 +932,25 @@ namespace DXEngine
         return ids;
     }
 
+    // What went to 0, 0, 0 may be anywhere: look at it, unless the camera is in the middle of it already (a level with its ground is a kilometre across).
+    static void LookAtPlaced(EditorContext& ctx, const std::vector<Entity>& placed)
+    {
+        if (!ctx.camera || !ctx.scene || placed.empty()) return;
+        TransformSystem::Update(*ctx.scene);
+        const DirectX::XMFLOAT3 eye = ctx.camera->GetCamera()->GetPositionFloat3();
+        for (const Entity& e : placed)
+            if (DirectX::XMFLOAT3 min, max; ComputeSubtreeBox(e, min, max) && eye.x > min.x && eye.x < max.x && eye.y > min.y && eye.y < max.y && eye.z > min.z && eye.z < max.z) return;
+        const EntityBounds bounds = ComputeFramingBounds(placed);
+        ctx.camera->Frame(bounds.center, bounds.radius);
+    }
+
     // Puts an imported model into the scene where it was asked for.
     void AssetsPanel::AddToScene(EditorContext& ctx, const Request& request, bool select)
     {
         const ImportedModel* model = ctx.models.Find(request.path);
         if (!model || !ctx.scene) return;
 
-        Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, request.ownPlace ? DirectX::XMFLOAT3{} : request.at);
+        Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, request.how == Placing::OwnPlaces ? DirectX::XMFLOAT3{} : request.at);
         ctx.MarkEdited();
         if (request.together && root.IsValid()) request.together->placed.push_back(ctx.scene->GetUuid(root));
         if (!root.IsValid())
@@ -953,7 +965,13 @@ namespace DXEngine
         ColliderTools::Placed(ctx, root);
         m_Log.Info("Added " + name + " to the scene");
         NoteUsed(request.path);
-        if (request.together) return;                            // (UseTogether selects them all)
+        if (request.together) return;                            // (UseTogether places and selects them all)
+        const PlacedInWhole whole = request.how == Placing::AsTheyFit ? PutInItsWhole(*ctx.scene, root) : PlacedInWhole{};
+        const bool origin = request.how == Placing::OwnPlaces || (whole.piece && !whole.with.IsValid());
+        if (origin && select) LookAtPlaced(ctx, { root });
+        if (Entity with = whole.with; with.IsValid()) ctx.notice = name + " is where " + with.Get<NameComponent>().name + " is: they belong together";
+        else if (origin) ctx.notice = name + " is at 0, 0, 0, where its file has it";
+        if (!select && !ctx.notice.empty() && whole.piece) return;
         if (!select) { ctx.notice = "Added " + name + " to the scene"; return; }
         ctx.selection.Set(root);
         ctx.revealSelection = true;
@@ -1341,26 +1359,36 @@ namespace DXEngine
 
         // where they go: known now that all of them are there to be looked at
         bool own = together->how == Placing::OwnPlaces;
-        if (together->how == Placing::AsTheyFit && placed.size() > 1)
+        std::vector<Entity> row = placed, unseen;                // (unseen: only lights and effects)
+        if (together->how == Placing::AsTheyFit && !placed.empty())
         {
+            row.clear();
             TransformSystem::Update(*ctx.scene);
             std::vector<PlacedBox> boxes;
             for (Entity e : placed)
             {
                 PlacedBox b;
-                if (!ComputeSubtreeBox(e, b.min, b.max)) continue;
+                if (!ComputeSubtreeBox(e, b.min, b.max)) { unseen.push_back(e); continue; }
+                row.push_back(e);
                 const DirectX::XMFLOAT3 at = e.Get<TransformComponent>().position;
                 b.min = { b.min.x - at.x, b.min.y - at.y, b.min.z - at.z };
                 b.max = { b.max.x - at.x, b.max.y - at.y, b.max.z - at.z };
                 boxes.push_back(b);
             }
             own = ArePartsOfOneThing(boxes);
+            if (row.size() == 1 && PutInItsWhole(*ctx.scene, row.front(), unseen).piece) { row.clear(); own = true; }
         }
-        for (Entity e : placed)
+        for (Entity e : row)
         {
             if (!own) { together->Row(ctx).Put(*ctx.scene, e); continue; }
             e.Get<TransformComponent>().position = {};
             e.Get<TransformComponent>().MarkDirty();
+        }
+        while (!unseen.empty())
+        {
+            const Entity e = unseen.front();
+            unseen.erase(unseen.begin());
+            if (PutInItsWhole(*ctx.scene, e, unseen).piece && row.empty()) own = true;
         }
         const size_t n = placed.size();
         if (own && n) ctx.notice = std::to_string(n) + (n == 1 ? " model" : " models") + " added, each where its file has it: they are parts of one thing";
@@ -1369,12 +1397,7 @@ namespace DXEngine
         {
             ctx.selection.SetMany(placed);
             ctx.revealSelection = true;
-            if (own && ctx.camera)                               // they may be anywhere: look at them
-            {
-                TransformSystem::Update(*ctx.scene);
-                const EntityBounds bounds = ComputeFramingBounds(placed);
-                ctx.camera->Frame(bounds.center, bounds.radius);
-            }
+            if (own) LookAtPlaced(ctx, placed);
         }
         PlacePrefabs(ctx, together, select);
         return true;
@@ -2256,6 +2279,7 @@ namespace DXEngine
             if (ImGui::MenuItem("Add to scene")) RequestImport(full, true);
             if (ImGui::MenuItem("Add at its own place (0, 0, 0)")) AddAllToScene(ctx, { full }, Placing::OwnPlaces);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where its file has it, not ahead of the camera: for a part of a building or a level");
+            if (ImGui::MenuItem("Add where I am looking")) AddAllToScene(ctx, { full }, Placing::Ahead);
             ImGui::Separator();
             if (imported)
             {
@@ -2518,6 +2542,7 @@ namespace DXEngine
             ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
             if (ImGui::Button("Add to scene", wide)) RequestImport(full, true);
             ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("A building, a part of one, or its lights: where they fit together (0, 0, 0, or where the rest of it is).\nAnything else: ahead of the camera");
             if (ImGui::Button("Add at its own place", ImVec2(-1.0f, 0.0f))) AddAllToScene(ctx, { full }, Placing::OwnPlaces);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where its file has it (0, 0, 0), not ahead of the camera: for a part of a building or a level");
             ImGui::BeginDisabled(pending);

@@ -550,6 +550,24 @@ namespace DXEngine
         if (ImGui::MenuItem("Expand all", nullptr, false, row.hasChildren))   m_Model.SetSubtreeExpanded(scene, e, true);
         if (ImGui::MenuItem("Collapse all", nullptr, false, row.hasChildren)) m_Model.SetSubtreeExpanded(scene, e, false);
         if (ImGui::MenuItem("Put into a folder", "Ctrl+G")) m_PendingGroup = true;
+        if (chosen.size() > 1)                                   // files that belong together, added at different places
+        {
+            const bool beside = std::all_of(chosen.begin(), chosen.end(), [&](const Entity& c) { return scene.GetParent(c) == scene.GetParent(e); });
+            if (ImGui::MenuItem(("Put where '" + e.Get<NameComponent>().name + "' is").c_str(), nullptr, false, beside))
+            {
+                const TransformComponent to = e.Get<TransformComponent>();
+                for (Entity c : chosen)
+                {
+                    TransformComponent& t = c.Get<TransformComponent>();
+                    t.position = to.position;
+                    t.rotation = to.rotation;
+                    t.scale = to.scale;
+                    t.MarkDirty();
+                }
+                ctx.MarkEdited();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Position, rotation and size of this one for all that are selected: the parts of one\nbuilding, or a building and its lights, fit together again");
+        }
         ImGui::Separator();
 
         const bool hiddenHere = EditorFlags::HiddenHere(e), lockedHere = EditorFlags::LockedHere(e);
