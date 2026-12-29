@@ -462,6 +462,15 @@ namespace DXEngine {
 		m_Dirty = true;
 	}
 	
+	void Material::SetFlipbook(int columns, int rows, int frames, float framesPerSecond)
+	{
+		columns = std::clamp(columns, 1, 256);
+		rows = std::clamp(rows, 1, 256);
+		const float fps = std::isfinite(framesPerSecond) ? std::clamp(framesPerSecond, 0.0f, 240.0f) : 0.0f;
+		m_Properties.flipbook = { static_cast<float>(columns), static_cast<float>(rows), static_cast<float>(std::clamp(frames, 1, columns * rows)), fps };
+		m_Dirty = true;
+	}
+
 	std::shared_ptr<Material> MaterialFactory::CreateUnlitMaterial(const std::string& name)
 	{
 		auto mat = std::make_shared<Material>(name, ShadingModel::Unlit);

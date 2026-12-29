@@ -146,6 +146,8 @@ namespace DXEngine {
 		void SetTerrainLayers(const DirectX::XMFLOAT4& info);
 		void SetTextureScale(const DirectX::XMFLOAT2& scale);
 		void SetTextureOffset(const DirectX::XMFLOAT2& offset);
+		// Its pictures are a sheet of frames that play (MaterialProperties::flipbook). 0 frames a second: they are not.
+		void SetFlipbook(int columns, int rows, int frames, float framesPerSecond);
 
 		float GetMetallic() const { return m_Properties.metallic; }
 		float GetRoughness() const { return m_Properties.roughness; }

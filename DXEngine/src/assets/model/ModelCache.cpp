@@ -5,6 +5,7 @@
 #include "core/JobSystem.h"
 #include "core/Log.h"
 #include "resources/mesh/MeshResource.h"
+#include "scene/ParticleSerialization.h"
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -388,6 +389,9 @@ namespace DXEngine
                     node.rotation = in.Pod<DirectX::XMFLOAT4>();
                     node.scale = in.Pod<DirectX::XMFLOAT3>();
                     node.meshes = in.Array<uint32_t>();
+                    node.solid = static_cast<ModelSolid>(in.Pod<uint32_t>());
+                    node.seen = in.Pod<uint32_t>() != 0;
+                    if (node.solid > ModelSolid::Wrap) in.ok = false;
                     for (uint32_t mesh : node.meshes)
                         if (mesh >= out.meshes.size()) in.ok = false;
                     if (node.parent >= static_cast<int>(i)) in.ok = false;
@@ -406,6 +410,22 @@ namespace DXEngine
                     light.position = in.Pod<DirectX::XMFLOAT3>(); light.direction = in.Pod<DirectX::XMFLOAT3>();
                     if (light.node >= out.nodes.size() || light.kind > ModelLight::Kind::Spot) in.ok = false;
                     out.lights.push_back(std::move(light));
+                }
+                for (size_t i = 0, n = in.Count(28); i < n && in.ok; ++i)
+                {
+                    ModelEffect effect;
+                    effect.name = in.Text();
+                    effect.node = in.Pod<uint32_t>();
+                    ParticleEmitterComponent emitter;
+                    std::vector<std::string> problems;
+                    const Json::ParseResult settings = Json::Parse(in.Text());
+                    if (settings.ok) ParticleSerialization::FromJson(settings.value, emitter, problems, effect.name);
+                    effect.settings = std::move(emitter.settings);
+                    const std::string picture = in.Text();
+                    if (elsewhere(picture)) return false;
+                    effect.settings.render.texture = Lengthen(picture, folder);
+                    if (effect.node >= out.nodes.size() || !settings.ok || !problems.empty()) in.ok = false;
+                    out.effects.push_back(std::move(effect));
                 }
                 if (in.Pod<uint8_t>() != 0)
                 {
@@ -555,6 +575,7 @@ namespace DXEngine
                 w.Pod(static_cast<int32_t>(node.parent));
                 w.Pod(node.position); w.Pod(node.rotation); w.Pod(node.scale);
                 w.Array(node.meshes);
+                w.Pod(static_cast<uint32_t>(node.solid)); w.Pod(static_cast<uint32_t>(node.seen ? 1 : 0));
             }
             w.Count(cooked.lights.size());
             for (const ModelLight& light : cooked.lights)
@@ -565,6 +586,17 @@ namespace DXEngine
                 w.Pod(light.innerConeDegrees); w.Pod(light.outerConeDegrees);
                 w.Pod(static_cast<uint32_t>(light.inverseSquare ? 1 : 0));
                 w.Pod(light.position); w.Pod(light.direction);
+            }
+            w.Count(cooked.effects.size());
+            for (const ModelEffect& effect : cooked.effects)
+            {
+                ParticleEmitterComponent emitter;
+                emitter.settings = effect.settings;
+                emitter.settings.render.texture.clear();
+                w.Text(effect.name);
+                w.Pod(effect.node);
+                w.Text(ParticleSerialization::ToJson(emitter).Dump(0));
+                w.Text(Shorten(effect.settings.render.texture, folder));
             }
             w.Pod(static_cast<uint8_t>(cooked.skeleton ? 1 : 0));
             if (cooked.skeleton)

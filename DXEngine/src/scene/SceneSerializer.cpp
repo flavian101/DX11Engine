@@ -225,7 +225,7 @@ namespace DXEngine
                 o.Set("dataChannels", Floats(&p.dataChannels.x, 4));
                 const MaterialProperties usually;                          // the surface's layers: only what somebody set
                 for (const char* key : { "specularLevel", "clearCoat", "clearCoatRoughness", "lightThrough", "throughColor",
-                                         "transmission", "refraction", "thickness", "absorbDistance", "absorbColor", "packedChannels" })
+                                         "transmission", "refraction", "thickness", "absorbDistance", "absorbColor", "packedChannels", "flipbook" })
                     for (const MaterialFieldInfo& field : MaterialFields::All())
                     {
                         if (std::strcmp(field.name, key) != 0 || !MaterialFields::Differs(field, usually, p)) continue;
@@ -405,6 +405,7 @@ namespace DXEngine
                 num("transmission", p.transmission); num("refraction", p.refraction); num("thickness", p.thickness);
                 num("absorbDistance", p.absorbDistance); vec("absorbColor", &p.absorbColor.x, 4);
                 parts("packedChannels", &p.packedChannels.x);
+                vec("flipbook", &p.flipbook.x, 4);
                 vec("terrainTileA", &p.terrainTileA.x, 4); vec("terrainTileB", &p.terrainTileB.x, 4);
                 for (uint32_t i = 0; i < kTerrainLayers; ++i)
                 {
@@ -448,6 +449,7 @@ namespace DXEngine
                     else if (parent && !all && j["textures"][image].IsString()) m->SetSmoothness(slot, false);
                 if (want("textureScale"))  m->SetTextureScale(p.textureScale);
                 if (want("textureOffset")) m->SetTextureOffset(p.textureOffset);
+                if (want("flipbook")) m->SetFlipbook(static_cast<int>(p.flipbook.x), static_cast<int>(p.flipbook.y), static_cast<int>(p.flipbook.z), p.flipbook.w);
                 if (want("detailScale"))   m->SetDetailTextureScale(p.detailScale);
                 if (want("detailOffset"))  m->SetDetailTextureOffset(p.detailOffset);
                 if (want("terrainTileA") || want("terrainTileB"))

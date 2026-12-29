@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "HierarchyModel.h"
+#include "physics/ColliderComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "ui/ScreenComponents.h"
@@ -24,8 +25,33 @@ namespace DXEngine
     // ---------------------------------------------------------------- the search box
     const std::vector<const char*>& HierarchyTypes()
     {
-        static const std::vector<const char*> types = { "mesh", "light", "camera", "terrain", "water", "particles", "animator", "player", "trigger", "door", "path", "probe", "screen", "sound", "empty", "sky" };
+        static const std::vector<const char*> types = { "mesh", "collision", "light", "camera", "terrain", "water", "particles", "animator", "player", "trigger", "door", "path", "probe", "screen", "sound", "empty", "sky" };
         return types;
+    }
+
+    bool IsCollisionShape(Entity e)
+    {
+        const MeshRendererComponent* mesh = e.TryGet<MeshRendererComponent>();
+        if (mesh && mesh->visible) return false;
+        if (mesh && e.Has<ColliderComponent>()) return true;
+        Scene* scene = e.GetScene();
+        if (!scene) return false;
+        if (mesh) { const Entity above = scene->GetParent(e); return above.IsValid() && above.Has<ColliderComponent>(); }
+        if (!e.Has<ColliderComponent>()) return false;
+        const Entity part = scene->FirstChild(e);                // in pieces: they are below it
+        const MeshRendererComponent* first = part.IsValid() ? part.TryGet<MeshRendererComponent>() : nullptr;
+        return first && !first->visible;
+    }
+
+    std::string PathAbove(Scene& scene, Entity e)
+    {
+        std::string path;
+        for (Entity p = scene.GetParent(e); p.IsValid(); p = scene.GetParent(p))
+        {
+            const NameComponent* name = p.TryGet<NameComponent>();
+            path = (name ? name->name : std::string("?")) + (path.empty() ? "" : " / ") + path;
+        }
+        return path;
     }
 
     bool IsOfType(Entity e, const std::string& type)
@@ -46,12 +72,13 @@ namespace DXEngine
         if (type == "probe" || type == "probes")       return e.Has<ReflectionProbeComponent>();
         if (type == "sky")                             return e.Has<SkyboxComponent>();
         if (type == "mesh" || type == "meshes" || type == "model")
-            return e.Has<MeshRendererComponent>() && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>();
+            return e.Has<MeshRendererComponent>() && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>() && !IsCollisionShape(e);
+        if (type == "collision" || type == "collider" || type == "solid") return IsCollisionShape(e);
         if (type == "empty")
             return !e.Has<MeshRendererComponent>() && !e.Has<LightComponent>() && !e.Has<CameraComponent>() && !e.Has<ParticleEmitterComponent>()
                 && !e.Has<TerrainComponent>() && !water && !e.Has<SkyboxComponent>() && !e.Has<TriggerComponent>() && !e.Has<SceneDoorComponent>()
                 && !e.Has<ReflectionProbeComponent>() && !e.Has<ScreenRectComponent>()
-                && !e.Has<SoundComponent>() && !e.Has<SoundSpaceComponent>() && !e.Has<PathComponent>();
+                && !e.Has<SoundComponent>() && !e.Has<SoundSpaceComponent>() && !e.Has<PathComponent>() && !IsCollisionShape(e);
         return false;
     }
 

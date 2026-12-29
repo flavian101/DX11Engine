@@ -143,6 +143,10 @@ namespace DXEngine
             summary += ", " + std::to_string(asset->clips.size()) + " animations";
         if (!asset->lights.empty())
             summary += ", " + std::to_string(asset->lights.size()) + (asset->lights.size() == 1 ? " light" : " lights");
+        if (!asset->effects.empty())
+            summary += ", " + std::to_string(asset->effects.size()) + (asset->effects.size() == 1 ? " effect" : " effects");
+        if (const size_t solid = asset->GetSolidCount())
+            summary += ", " + std::to_string(solid) + (solid == 1 ? " collision shape" : " collision shapes");
         DirectX::XMFLOAT3 lo, hi;                              // the size: a model at the wrong scale shows at once
         if (asset->ComputeBounds(lo, hi))
             summary += ", " + FormatSize(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z);

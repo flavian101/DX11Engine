@@ -5,6 +5,9 @@
 #include "editor/EntityBounds.h"
 #include "editor/PathSelection.h"
 #include "editor/PrefabTools.h"
+#include "assets/model/ModelAsset.h"
+#include "resources/mesh/Mesh.h"
+#include "resources/mesh/MeshResource.h"
 
 using Names = std::vector<std::string>;
 using View = AssetsPanel::View;
@@ -741,13 +744,71 @@ static void Many(int count)
     time("a frame while they are read", 10, [&] { b.Step(); });
 }
 
+// The parts of a building: each at its own place. Several files from outside at once, and a folder of them.
+static void PartsOfOneThing()
+{
+    const PlacedBox middle{ { -5, 0, -5 }, { 5, 4, 5 } }, beside{ { 6, 0, -5 }, { 16, 4, 5 } }, corner{ { 0, 0, 0 }, { 2, 2, 2 } };
+    CHECK(ArePartsOfOneThing({ middle, beside }) && !ArePartsOfOneThing({ middle, middle }) && !ArePartsOfOneThing({ beside }) && !ArePartsOfOneThing({ corner, corner, corner }));
+
+    Browser b;
+    const auto part = [&](const std::string& name, float x)
+    {
+        auto asset = std::make_shared<ModelAsset>();
+        asset->name = name;
+        ModelNode base;
+        base.name = "root";
+        asset->nodes.push_back(base);
+        ModelNode child;
+        child.name = "part"; child.parent = 0; child.position = { x, 0, 0 }; child.meshes = { 0 };
+        asset->nodes.push_back(child);
+        asset->AddMesh("part", std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 2.0f)), nullptr));
+        b.File(b.root + "/assets/house/" + name + ".fbx");
+        b.disk->models["assets/house/" + name + ".fbx"] = asset;
+        return b.root + "/assets/house/" + name + ".fbx";
+    };
+    const std::vector<std::string> house{ part("hall", 0.0f), part("tower", 30.0f) };
+    b.panel.Rescan();
+    b.panel.AddAllToScene(b.ctx, house);
+    b.Step(6);
+    CHECK(b.Along("hall") == std::make_pair(-1.0f, 1.0f) && b.Along("tower") == std::make_pair(29.0f, 31.0f) && b.ctx.selection.Count() == 2);
+    const auto last = [&] { return b.ctx.selection.All(); };
+    b.panel.AddAllToScene(b.ctx, house, AssetsPanel::Placing::SideBySide);
+    b.Step(6);
+    TransformSystem::Update(b.scene);
+    DirectX::XMFLOAT3 lo, hi, lo2, hi2;
+    CHECK(last().size() == 2 && ComputeSubtreeBox(last()[0], lo, hi) && ComputeSubtreeBox(last()[1], lo2, hi2) && lo2.x > hi.x && lo2.x < hi.x + 2.0f);
+    b.panel.AddAllToScene(b.ctx, { house[1] }, AssetsPanel::Placing::OwnPlaces);
+    b.Step(6);
+    TransformSystem::Update(b.scene);
+    CHECK(last().size() == 1 && ComputeSubtreeBox(last()[0], lo, hi) && lo.x == 29.0f);
+
+    // from outside: chosen together in the dialog, copied, and in the scene side by side
+    const size_t before = b.Entities();
+    b.panel.OpenFolder("props");
+    b.panel.SetFilePicker([&] { return Names{ b.away + "/trees/oak/oak.glb", b.away + "/trees/pine/pine.glb" }; });
+    b.panel.PickAndImport();
+    CHECK(b.panel.WaitingForScene() == 2);
+    b.Step(8);
+    CHECK(fs::exists(P(b.root + "/assets/props/oak.glb")) && fs::exists(P(b.root + "/assets/props/pine.glb")) && b.Entities() > before && last().size() == 2);
+    const auto oak = b.Along("oak"), pine = b.Along("pine");
+    CHECK(pine.first > oak.second);
+
+    // dragged in from the Explorer: a folder is all the models in it; a picture is copied. Not onto the viewport: imported only
+    const size_t then = b.Entities();
+    b.File(b.away + "/bark.png");
+    b.panel.OpenFolder("");
+    b.panel.ImportFiles({ b.away + "/trees", b.away + "/bark.png" }, false);
+    b.Step(8);
+    CHECK(!b.panel.IsBusy() && b.Entities() == then && fs::exists(P(b.root + "/assets/models/oak.glb")) && fs::exists(P(b.root + "/assets/models/pine.glb")) && fs::exists(P(b.root + "/assets/textures/bark.png")));
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     if (argc > 2 && std::strcmp(argv[1], "--many") == 0) { Many(std::atoi(argv[2])); return g_failed ? 1 : 0; }
     struct { const char* name; void (*run)(); } tests[] = { { "choosing", Selection }, { "what is remembered", Remembered }, { "the mouse on the tiles", Mouse }, { "dragged together", DraggedTogether },
-        { "moved and deleted together", MovedAndDeleted }, { "favourites", Favourites }, { "left as it was", LeftAsItWas }, { "used last", Recent }, { "side by side", SideBySide } };
+        { "moved and deleted together", MovedAndDeleted }, { "favourites", Favourites }, { "left as it was", LeftAsItWas }, { "used last", Recent }, { "side by side", SideBySide }, { "parts of one thing", PartsOfOneThing } };
     for (const auto& t : tests)
     {
         const int before = g_failed;

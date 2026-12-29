@@ -245,6 +245,7 @@ dx_add_test(renderer/edit_benchmark EDITOR GPU)  # not a test: undo, Stop, an un
 dx_add_test(assets/skeleton_import_tests)      # the skeleton of an imported model: the bones of all its meshes, the joints between them
 dx_add_test(assets/model_parts_tests)          # lights, a file's own levels of detail, and what a glTF can not be read for or loses: the numbers, no file, no GPU
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
+dx_add_test(assets/model_report GPU)           # not a test: what the engine makes of model files, and a scene with them in it (model_report <project> <model> ... --scene <file>)
 
 # 'dx_tests' builds every test:  cmake --build build --target dx_tests
 get_property(DXENGINE_ALL_TESTS GLOBAL PROPERTY DXENGINE_ALL_TESTS)

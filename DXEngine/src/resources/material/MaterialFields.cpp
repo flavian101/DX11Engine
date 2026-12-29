@@ -50,6 +50,7 @@ namespace DXEngine
                 DX_FIELD("absorbDistance",     absorbDistance,     1),
                 DX_FIELD("absorbColor",        absorbColor,        4),
                 DX_FIELD("packedChannels",     packedChannels,     4),
+                DX_FIELD("flipbook",           flipbook,           4),
             };
 #undef DX_FIELD
 

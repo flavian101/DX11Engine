@@ -42,10 +42,16 @@ namespace DXEngine {
         if (!asset)
             return;
 
+        std::shared_ptr<Material> unseen;            // one for all collision shapes: for somebody who wants to see one
         for (size_t i = 0; i < asset->meshes.size(); i++) {
             auto& mesh = asset->meshes[i].mesh;
             if (!mesh || !mesh->IsValid())
                 continue;
+            if (!asset->meshes[i].seen) {
+                if (!unseen) asset->materials.push_back(unseen = MaterialFactory::CreateLitMaterial("Collision"));
+                for (size_t j = 0; j < std::max(size_t(1), mesh->GetSubmeshCount()); j++) mesh->SetMaterial(j, unseen);
+                continue;
+            }
 
             // a submesh without a material gets a plain lit one (and is listed with the asset's materials)
             const size_t submeshCount = std::max(size_t(1), mesh->GetSubmeshCount());
@@ -89,7 +95,7 @@ namespace DXEngine {
         uint32_t fromFile = 0;                                          // these have levels an artist made
         for (const ModelMesh& entry : asset->meshes)
             if (entry.mesh && entry.mesh->IsValid() && entry.mesh->GetResource()->GetLodCount() > 1) ++fromFile;
-            else if (entry.mesh && entry.mesh->IsValid() && std::find(meshes.begin(), meshes.end(), entry.mesh.get()) == meshes.end())
+            else if (entry.seen && entry.mesh && entry.mesh->IsValid() && std::find(meshes.begin(), meshes.end(), entry.mesh.get()) == meshes.end())
                 meshes.push_back(entry.mesh.get());
         std::atomic<uint32_t> made{ 0 };
         const std::atomic<bool>* stop = LoadProgress::StopFlag();      // (of this thread: the workers have none)

@@ -30,6 +30,15 @@ namespace DXEngine
             if (through["diffuseTransmissionColorFactor"].Size() == 3)
                 for (size_t k = 0; k < 3; ++k) n.throughColor[k] = std::clamp(through["diffuseTransmissionColorFactor"].At(k).AsFloat(1.0f), 0.0f, 1.0f);
 
+            const Json::Value& sheet = m["extras"]["flipbook"];
+            if (sheet.IsObject())
+            {
+                n.columns = std::clamp(sheet["columns"].AsInt(1), 1, 256);
+                n.rows = std::clamp(sheet["rows"].AsInt(1), 1, 256);
+                n.frames = std::clamp(sheet["frames"].AsInt(n.columns * n.rows), 1, n.columns * n.rows);
+                n.fps = std::clamp(sheet["fps"].AsFloat(12.0f), 0.0f, 240.0f);
+            }
+
             // ---- where the pictures lie: the engine has one place for all of them, and one set of texture coordinates
             const Json::Value& pbr = m["pbrMetallicRoughness"];
             const struct { const char* name; const Json::Value& picture; } pictures[] = {
@@ -75,6 +84,47 @@ namespace DXEngine
         return notes;
     }
 
+    std::vector<GltfLightNotes> ParseGltfLights(const std::string& json)
+    {
+        std::vector<GltfLightNotes> lights;
+        if (json.find("\"KHR_lights_punctual\"") == std::string::npos) return lights;
+        const Json::ParseResult parsed = Json::Parse(json);
+        if (!parsed.ok) return lights;
+        const Json::Value& list = parsed.value["extensions"]["KHR_lights_punctual"]["lights"];
+        for (size_t i = 0; i < list.Size(); ++i)
+        {
+            const Json::Value &from = list.At(i), &spot = from["spot"];
+            GltfLightNotes light;
+            light.type = from["type"].AsString();
+            if (from["color"].Size() == 3) for (size_t k = 0; k < 3; ++k) light.color[k] = from["color"].At(k).AsFloat(1.0f);
+            light.intensity = from["intensity"].AsFloat(1.0f);
+            light.range = from["range"].AsFloat(0.0f);
+            light.innerAngle = spot["innerConeAngle"].AsFloat(light.innerAngle);
+            light.outerAngle = spot["outerConeAngle"].AsFloat(light.outerAngle);
+            lights.push_back(std::move(light));
+        }
+        return lights;
+    }
+
+    std::vector<GltfEffectNotes> ParseGltfEffects(const std::string& json, std::vector<std::string>* problems)
+    {
+        std::vector<GltfEffectNotes> effects;
+        if (json.find("\"particles\"") == std::string::npos) return effects;      // (nearly every file)
+        const Json::ParseResult parsed = Json::Parse(json);
+        if (!parsed.ok) return effects;
+        const Json::Value& nodes = parsed.value["nodes"];
+        for (size_t i = 0; i < nodes.Size(); ++i)
+        {
+            const Json::Value& particles = nodes.At(i)["extras"]["particles"];
+            const std::string name = nodes.At(i)["name"].AsString();
+            if (particles.IsObject()) { effects.push_back({ name, particles.Dump(0) }); continue; }
+            if (!particles.IsString()) continue;
+            if (const Json::ParseResult text = Json::Parse(particles.AsString()); text.ok && text.value.IsObject()) effects.push_back({ name, particles.AsString() });
+            else if (problems) problems->push_back("The particles of '" + name + "' can not be read: they are left out");
+        }
+        return effects;
+    }
+
     bool ParseGltfFiles(const std::string& json, std::vector<std::string>& uris)
     {
         const Json::ParseResult parsed = Json::Parse(json);
@@ -86,6 +136,9 @@ namespace DXEngine
             if (things.IsObject()) for (const std::string& key : things.Keys()) note(things[key]);
             else for (size_t i = 0; i < things.Size(); ++i) note(things.At(i));
         }
+        for (const GltfEffectNotes& effect : ParseGltfEffects(json))
+            if (const std::string picture = Json::Parse(effect.particles).value["render"]["texture"].AsString(); !picture.empty() && std::find(uris.begin(), uris.end(), picture) == uris.end())
+                uris.push_back(picture);
         return true;
     }
 

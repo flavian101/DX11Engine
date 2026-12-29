@@ -23,6 +23,7 @@ public:
 		PushOverlay(m_ImGui);
 		m_Layer = new EditorLayer();
 		PushLayer(m_Layer);
+		GetWindow().AcceptFiles();                   // files dragged here from the Explorer are imported (Editor::OnEvent)
 	}
 
 protected:

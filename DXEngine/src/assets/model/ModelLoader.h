@@ -83,6 +83,7 @@ namespace DXEngine
         // Before assimp merges and tidies up: takes the lights out, and notes which nodes have to stay. Returns the flags to go on with.
         unsigned int PrepareScene(ImportContext& ctx, aiScene* scene);
         void AddLights(ImportContext& ctx, const aiNode* node, uint32_t index);
+        void AddEffects(ImportContext& ctx, const aiNode* node, uint32_t index);
         std::shared_ptr<MeshResource> BuildMesh(ImportContext& ctx, const aiMesh* source);
         // The coarser objects beside 'base' become levels of its meshes (LodImport.h).
         void PlanLods(ImportContext& ctx, const aiNode* base, const std::vector<const aiNode*>& levels);

@@ -34,6 +34,7 @@ namespace DXEngine {
 		// stays: what costs less is drawing the scene smaller (AntiAliasingSettings::renderScale).
 		void SetFullScreen(bool on);
 		bool IsFullScreen() const { return m_FullScreen; }
+		void AcceptFiles();         // from here on files dragged here from the Explorer arrive as a FilesDroppedEvent
 		void SetTitle(const std::wstring& title) { SetWindowTextW(hwnd, title.c_str()); }
 		void CaptureCursor();
 		void ReleaseCursor();

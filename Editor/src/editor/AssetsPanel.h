@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -75,7 +76,7 @@ namespace DXEngine
     class AssetsPanel : public IAssetSource
     {
     public:
-        using FilePicker = std::function<std::string()>;
+        using FilePicker = std::function<std::vector<std::string>()>;
         // Opens a scene file the way File > Open does (asking about unsaved changes). Set by the editor.
         using SceneOpener = std::function<void(EditorContext&, const std::string& path)>;
 
@@ -102,11 +103,16 @@ namespace DXEngine
         // ---- requests (carried out by Update, in a later frame)
         // previewOnly: import to draw the model's picture, then unload it again unless it was imported before.
         void RequestImport(const std::string& path, bool addToScene, bool reload = false, bool previewOnly = false);
-        void PickAndImport();                                    // asks the picker; a chosen file is copied into the project, imported and added to the scene
-        void ImportFile(const std::string& path);                // ... this one
-        // Models and prefabs (full paths; anything else is left out) come into the scene together: once all the models are there, side by side, the
-        // models as one undo step and the prefabs as another.
-        void AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths);
+        void PickAndImport();                                    // asks the picker; the chosen files are copied into the project, imported and added to the scene
+        void ImportFile(const std::string& path) { ImportFiles({ path }, true); }
+        // Files from anywhere (dragged here from the Explorer, say), folders with all the models in them. Models are imported, and with 'addToScene' come
+        // into the scene, several of them together (as AddAllToScene); pictures, sounds and the like are copied into the project.
+        void ImportFiles(const std::vector<std::string>& paths, bool addToScene);
+        // Where several models that come in together stand. AsTheyFit: parts of one thing (ArePartsOfOneThing) at their own places, others side by side.
+        enum class Placing { AsTheyFit, SideBySide, OwnPlaces };
+        // Models and prefabs (full paths; anything else is left out) come into the scene together: once all the models are there, the
+        // models as one undo step and the prefabs as another, which stand side by side. One model stands ahead of the camera, or at its own place.
+        void AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths, Placing how = Placing::AsTheyFit);
         // 'then' gets the model once it is there (EditorContext::whenLoaded).
         void WhenLoaded(const std::string& path, EditorContext::ModelReady then, std::function<bool()> wanted = {});
         bool IsBusy() const { return !m_Requests.empty(); }
@@ -185,8 +191,10 @@ namespace DXEngine
         // Things that come into the scene together: the models once they are all there, then the prefabs.
         struct Together
         {
-            explicit Together(const EditorContext& ctx) : row(ctx) {}
-            RowPlacement row;
+            Placing how = Placing::AsTheyFit;
+            std::optional<RowPlacement> row;             // made when it is first seen by a frame: it is about where the camera looks then
+            std::vector<Uuid> placed;                    // the models, once they are in the scene
+            RowPlacement& Row(const EditorContext& ctx) { if (!row) row.emplace(ctx); return *row; }
             std::vector<std::string> prefabs;            // as the project stores paths
         };
         // Something to do with a model once it is there.
@@ -194,6 +202,7 @@ namespace DXEngine
         {
             std::string path, key;                       // key: the normalised path
             bool addToScene = false, reload = false, previewOnly = false;
+            bool ownPlace = false;                       // where its file has it (0, 0, 0), not ahead of the camera
             EditorContext::ModelReady then;
             std::function<bool()> wanted;                // empty: yes
             bool asked = false;                          // the importer knows of it
@@ -249,7 +258,8 @@ namespace DXEngine
         bool IsPreviewing() const;
         void AddToScene(EditorContext& ctx, const Request& request, bool select);
         void SetSky(EditorContext& ctx, const Assets::AssetEntry& entry);
-        void ImportImageFile();
+        void ImportImageFiles();
+        void BringPicture(const std::string& source);
         bool RenderModelThumbnail(const std::string& path, const std::shared_ptr<ModelAsset>& asset);
         void RenderOneMissingModelThumbnail(EditorContext& ctx);
         bool RenderOneMaterial(EditorContext& ctx);

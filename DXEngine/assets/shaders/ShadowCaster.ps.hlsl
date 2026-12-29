@@ -57,14 +57,15 @@ void main(ShadowPSInput input)
 #elif SHADOW_ALPHA_TEST || !MOTION_VECTORS
     float a = diffuseColor.a * alpha;
 #if HAS_TEXCOORDS_ATTRIBUTE
-    a *= SampleDiffuseTexture(input.texCoord).a;      // 1 when the material has no diffuse picture
-    a *= SampleOpacityMap(input.texCoord);             // 1 when it has no opacity map
+    const float2 uv = FlipbookCoord(input.texCoord);
+    a *= SampleDiffuseTexture(uv).a;                   // 1 when the material has no diffuse picture
+    a *= SampleOpacityMap(uv);                         // 1 when it has no opacity map
 #endif
 #if SHADOW_GRAPH
     GraphInput g;
 #if HAS_TEXCOORDS_ATTRIBUTE
-    g.uv = input.texCoord;
-    g.baseColor = diffuseColor.rgb * SampleDiffuseTexture(input.texCoord).rgb;
+    g.uv = uv;
+    g.baseColor = diffuseColor.rgb * SampleDiffuseTexture(uv).rgb;
 #else
     g.uv = float2(0.0, 0.0);
     g.baseColor = diffuseColor.rgb;

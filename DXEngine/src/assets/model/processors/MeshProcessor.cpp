@@ -16,6 +16,15 @@ namespace DXEngine
 			return material && material->Get(AI_MATKEY_GLTF_ALPHAMODE, mode) == AI_SUCCESS;
 		}
 
+		// Colours of three numbers have no alpha, which means 1; assimp leaves it at 0, and what is blended would be gone. A mesh that means to be
+		// invisible all over is nobody's.
+		bool HasAlpha(const aiMesh* mesh)
+		{
+			for (unsigned int i = 0; i < mesh->mNumVertices; ++i)
+				if (mesh->mColors[0][i].a > 0.0f) return true;
+			return false;
+		}
+
 		// See VertexColorUse. White ones change nothing: they would only make the vertices larger.
 		bool WantsColors(const aiMesh* mesh, const aiMaterial* material, VertexColorUse use)
 		{
@@ -23,10 +32,11 @@ namespace DXEngine
 			const bool gltf = IsGltf(material);
 			if (use == VertexColorUse::Auto && !gltf && material &&
 				(material->GetTextureCount(aiTextureType_DIFFUSE) > 0 || material->GetTextureCount(aiTextureType_BASE_COLOR) > 0)) return false;
+			const bool alpha = gltf && HasAlpha(mesh);
 			for (unsigned int i = 0; i < mesh->mNumVertices; ++i)
 			{
 				const aiColor4D& c = mesh->mColors[0][i];
-				if (c.r < 0.999f || c.g < 0.999f || c.b < 0.999f || (gltf && c.a < 0.999f)) return true;
+				if (c.r < 0.999f || c.g < 0.999f || c.b < 0.999f || (alpha && c.a < 0.999f)) return true;
 			}
 			return false;
 		}
@@ -72,11 +82,11 @@ namespace DXEngine
 		if (colors)
 		{
 			// glTF's are linear and may be see-through; the others are written as one sees them, and their alpha is seldom meant
-			const bool gltf = IsGltf(material);
+			const bool gltf = IsGltf(material), alpha = gltf && HasAlpha(aiMesh);
 			for (unsigned int i = 0; i < aiMesh->mNumVertices; ++i)
 			{
 				const aiColor4D& c = aiMesh->mColors[0][i];
-				const DirectX::XMFLOAT4 color = gltf ? DirectX::XMFLOAT4(c.r, c.g, c.b, c.a) : DirectX::XMFLOAT4(ToLinear(c.r), ToLinear(c.g), ToLinear(c.b), 1.0f);
+				const DirectX::XMFLOAT4 color = gltf ? DirectX::XMFLOAT4(c.r, c.g, c.b, alpha ? c.a : 1.0f) : DirectX::XMFLOAT4(ToLinear(c.r), ToLinear(c.g), ToLinear(c.b), 1.0f);
 				vertexData->SetAttribute(i, RHI::VertexAttributeType::Color0, color);
 			}
 		}

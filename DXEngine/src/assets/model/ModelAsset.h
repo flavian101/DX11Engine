@@ -7,6 +7,7 @@
 // from then on the scene owns the instance and the asset only supplies the shared data (meshes, materials, skeleton,
 // clips). This replaces the Model class, which was both the import result and a thing with a position and an animation.
 // ============================================================================
+#include "particles/ParticleSim.h"
 #include "scene/animation/AnimationClip.h"
 #include <DirectXMath.h>
 #include <cstdint>
@@ -19,6 +20,9 @@ namespace DXEngine
     class Mesh;
     class Material;
 
+    // Is a node of the file there to be bumped into (processors/CollisionImport.h)? Each instance gets a Collider from it.
+    enum class ModelSolid : uint32_t { No, Exact, Wrap };           // its triangles as they are; one tight wrap round them
+
     struct ModelNode
     {
         std::string name;
@@ -27,6 +31,8 @@ namespace DXEngine
         DirectX::XMFLOAT4 rotation = { 0.0f, 0.0f, 0.0f, 1.0f };  // quaternion
         DirectX::XMFLOAT3 scale    = { 1.0f, 1.0f, 1.0f };
         std::vector<uint32_t> meshes;                  // indices into ModelAsset::meshes
+        ModelSolid  solid = ModelSolid::No;
+        bool        seen = true;                       // false: its meshes are only there to be bumped into
     };
 
     struct ModelMesh
@@ -34,6 +40,7 @@ namespace DXEngine
         std::string           name;
         std::shared_ptr<Mesh> mesh;
         bool                  skinned = false;         // the vertices carry bone indices and weights
+        bool                  seen = true;             // false: a collision shape (ModelNode::seen), not part of the picture
     };
 
     // A lamp or a sun of the file, on one of its nodes (processors/LightImport.h). Each instance gets a Light of its own from it.
@@ -52,6 +59,14 @@ namespace DXEngine
         DirectX::XMFLOAT3 direction{ 0.0f, 0.0f, 1.0f };        // the way it shines, on its node, of length 1
     };
 
+    // Something that burns, smokes or falls, on one of its nodes (GltfNotes.h). Each instance gets a Particle emitter from it.
+    struct ModelEffect
+    {
+        std::string name;
+        uint32_t    node = 0;
+        Particles::EmitterSettings settings;                    // its picture: the file, where it lies on this disk
+    };
+
     class ModelAsset
     {
     public:
@@ -61,6 +76,7 @@ namespace DXEngine
         std::vector<ModelNode> nodes;                  // nodes[0] is the root; a parent always comes before its children
         std::vector<ModelMesh> meshes;
         std::vector<ModelLight> lights;
+        std::vector<ModelEffect> effects;
         std::vector<std::shared_ptr<Material>>      materials;   // every material the meshes use, each once
         std::shared_ptr<Skeleton>                   skeleton;    // null when nothing in the file is skinned
         std::vector<std::shared_ptr<AnimationClip>> clips;
@@ -96,17 +112,18 @@ namespace DXEngine
         void TurnZUpToYUp();
 
         // The box around every mesh at its node, in the model's space (the root node's scale and turn included): what one instance
-        // placed with an identity transform covers, in metres. False when there is nothing to measure.
+        // placed with an identity transform covers, in metres. False when there is nothing to measure. Collision shapes count only when there is nothing else.
         bool ComputeBounds(DirectX::XMFLOAT3& min, DirectX::XMFLOAT3& max) const;
 
         // ---- queries
         bool   IsSkinned() const { return skeleton && skeleton->GetBoneCount() > 0; }
         size_t GetTotalVertexCount() const;
-        size_t GetTotalTriangleCount() const;
+        size_t GetTotalTriangleCount() const;          // (what is seen)
+        size_t GetSolidCount() const;                  // nodes that are bumped into
         size_t GetMemoryUsage() const;
 
         // Everything wrong with the structure, one line each (empty = fine): a node whose parent does not come first, a
-        // mesh index that does not exist, a null mesh, skinned meshes without a skeleton, a clip that is null, a light on no node.
+        // mesh index that does not exist, a null mesh, skinned meshes without a skeleton, a clip that is null, a light or an effect on no node.
         std::vector<std::string> Validate() const;
     };
 

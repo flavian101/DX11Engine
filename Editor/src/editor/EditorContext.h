@@ -134,6 +134,7 @@ namespace DXEngine
         // Something selected an entity from outside the hierarchy (a click in the viewport): the hierarchy opens the
         // chain above it and scrolls to it, then clears this.
         bool revealSelection = false;
+        bool frameSelection = false;             // the viewport's camera goes to what is selected (as F does), once
 
         // Models and prefabs were dropped onto the viewport from the Content Browser (their paths). The browser imports the models and adds all of
         // it to the scene on its next Update, then clears this.

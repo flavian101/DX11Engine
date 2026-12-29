@@ -32,16 +32,6 @@ namespace DXEngine
             constexpr float kBackIntensity = 1.8f;
         }
 
-        void CollectSubtree(Scene& scene, Entity root, std::vector<Entity>& out)
-        {
-            out.push_back(root);
-            for (Entity child = scene.FirstChild(root); child.IsValid();)
-            {
-                const Entity next = scene.NextSibling(child);       // before the recursion: it does not change the list, but this is the rule
-                CollectSubtree(scene, child, out);
-                child = next;
-            }
-        }
     }
 
     ModelThumbnailRenderer::ModelThumbnailRenderer() = default;
@@ -108,17 +98,17 @@ namespace DXEngine
         AnimationSystem::Update(m_Scene, 0.0f);          // a skinned model gets its bone matrices (the first frame of its first clip)
         TransformSystem::Update(m_Scene);
 
-        std::vector<Entity> parts;
-        CollectSubtree(m_Scene, root, parts);
-        const EntityBounds bounds = ComputeSelectionBounds(parts);
+        XMFLOAT3 lo, hi;
+        if (!ComputeSubtreeBox(root, lo, hi)) return false;      // nothing to be seen: lights, effects
+        const XMFLOAT3 center{ (lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f };
 
         // The camera: the bounding sphere (center, radius) fills the picture. Aim first, then back off along the view direction.
-        const float radius = std::max(bounds.radius, 1e-4f);
+        const float radius = std::max(0.5f * std::sqrt((hi.x - lo.x) * (hi.x - lo.x) + (hi.y - lo.y) * (hi.y - lo.y) + (hi.z - lo.z) * (hi.z - lo.z)), 1e-4f);
         const float distance = radius / std::sin(Look::kFieldOfView * 0.5f) * Look::kFraming;
         m_Camera->SetProjectionParams(Look::kFieldOfView, 1.0f, std::max(distance - radius * 1.5f, radius * 0.02f), distance + radius * 3.0f);
         m_Camera->SetRotation({ Look::kPitch, Look::kYaw, 0.0f });
         const XMFLOAT3 forward = m_Camera->GetForwardVector();
-        m_Camera->SetPosition({ bounds.center.x - forward.x * distance, bounds.center.y - forward.y * distance, bounds.center.z - forward.z * distance });
+        m_Camera->SetPosition({ center.x - forward.x * distance, center.y - forward.y * distance, center.z - forward.z * distance });
 
         m_View->SetSize(size, size);
         m_View->SetClearColor(Look::kBackground[0], Look::kBackground[1], Look::kBackground[2], Look::kBackground[3]);

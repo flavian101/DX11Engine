@@ -93,6 +93,8 @@ namespace DXEngine
         base.vertexColors = vertexColors;
         base.loadLights = lights;
         base.lightStrength = lightStrength;
+        base.loadEffects = effects;
+        base.collisionByName = collision;
         return base;
     }
 
@@ -111,6 +113,8 @@ namespace DXEngine
         out << "vertex_colors=" << ToString(vertexColors) << "\n";
         out << "lights=" << (lights ? 1 : 0) << "\n";
         out << "light_strength=" << lightStrength << "\n";
+        out << "effects=" << (effects ? 1 : 0) << "\n";
+        out << "collision=" << (collision ? 1 : 0) << "\n";
         return out.str();
     }
 
@@ -173,9 +177,9 @@ namespace DXEngine
                 if (ParseFloat(value, v) && v >= 0.1f && v <= 0.9f) s.lodReduction = v;
                 else problem("line " + std::to_string(number) + ": lod_reduction must be a number from 0.1 to 0.9, not '" + value + "'");
             }
-            else if (key == "file_lods" || key == "keep_parts" || key == "lights")
+            else if (key == "file_lods" || key == "keep_parts" || key == "lights" || key == "effects" || key == "collision")
             {
-                bool& target = key == "file_lods" ? s.fileLods : key == "keep_parts" ? s.keepParts : s.lights;
+                bool& target = key == "file_lods" ? s.fileLods : key == "keep_parts" ? s.keepParts : key == "lights" ? s.lights : key == "effects" ? s.effects : s.collision;
                 if (value == "0" || value == "1") target = value == "1";
                 else problem("line " + std::to_string(number) + ": " + key + " must be 0 or 1, not '" + value + "'");
             }

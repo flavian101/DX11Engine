@@ -401,6 +401,18 @@ namespace DXEngine::MaterialEditor
                 float ou = p.textureOffset.x, ov = p.textureOffset.y;
                 const bool offsetChanged = PropertyGrid::Float("Offset U", ou, 0.01f, -1000.0f, 1000.0f) | PropertyGrid::Float("Offset V", ov, 0.01f, -1000.0f, 1000.0f);
                 if (offsetChanged) edit().SetTextureOffset({ ou, ov });
+
+                float fps = p.flipbook.w;
+                int columns = static_cast<int>(p.flipbook.x), rows = static_cast<int>(p.flipbook.y), frames = static_cast<int>(p.flipbook.z);
+                bool sheet = PropertyGrid::Float("Frames a second", fps, 0.1f, 0.0f, 240.0f, "%.1f",
+                                                 "Its pictures are a sheet of frames that play: flames, running water. The surface lies on one frame of the sheet and begins with it. 0 = a picture like any other.");
+                if (fps > 0.0f)
+                {
+                    sheet |= PropertyGrid::Int("Columns", columns, 1, 256);
+                    sheet |= PropertyGrid::Int("Rows", rows, 1, 256);
+                    sheet |= PropertyGrid::Int("Frames", frames, 1, 65536);
+                }
+                if (sheet) edit().SetFlipbook(columns, rows, frames, fps);
                 PropertyGrid::End();
             }
             ImGui::TreePop();

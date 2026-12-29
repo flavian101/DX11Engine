@@ -67,7 +67,41 @@ namespace DXEngine::PlatformDialogs
         };
     }
 
-    std::string OpenModelFile()
+    namespace
+    {
+        // The dialog, for one file or for several. What it writes for several: the folder, then each name, with a NUL after each and one more at the end.
+        std::vector<std::string> AskForFiles(const std::wstring& filter, const wchar_t* title, bool several)
+        {
+            std::vector<wchar_t> file(several ? 1u << 20 : 32768u, L'\0');
+            OPENFILENAMEW ofn = {};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = GetActiveWindow();
+            ofn.lpstrFilter = filter.c_str();
+            ofn.lpstrFile = file.data();
+            ofn.nMaxFile = static_cast<DWORD>(file.size());
+            ofn.lpstrTitle = title;
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | (several ? OFN_ALLOWMULTISELECT | OFN_EXPLORER : 0u);
+            if (!GetOpenFileNameW(&ofn)) return {};
+            const std::wstring first = file.data();
+            const wchar_t* at = file.data() + first.size() + 1;
+            if (!several || !*at) return { Narrow(first) };
+            std::vector<std::string> all;
+            for (; *at; at += wcslen(at) + 1) all.push_back(Narrow(first + (first.back() == L'\\' ? L"" : L"\\") + at));
+            return all;
+        }
+
+        std::string First(std::vector<std::string> files) { return files.empty() ? std::string() : std::move(files.front()); }
+    }
+
+    static std::vector<std::string> AskForModels(bool several);
+    static std::vector<std::string> AskForImages(bool several);
+
+    std::string OpenModelFile() { return First(AskForModels(false)); }
+    std::vector<std::string> OpenModelFiles() { return AskForModels(true); }
+    std::string OpenImageFile() { return First(AskForImages(false)); }
+    std::vector<std::string> OpenImageFiles() { return AskForImages(true); }
+
+    static std::vector<std::string> AskForModels(bool several)
     {
         // "Model files\0*.fbx;*.obj;...\0All files\0*.*\0\0"
         std::wstring patterns;
@@ -85,18 +119,7 @@ namespace DXEngine::PlatformDialogs
         filter += L"*.*";
         filter.push_back(L'\0');
 
-        std::vector<wchar_t> file(32768, L'\0');
-        OPENFILENAMEW ofn = {};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = GetActiveWindow();
-        ofn.lpstrFilter = filter.c_str();
-        ofn.lpstrFile = file.data();
-        ofn.nMaxFile = static_cast<DWORD>(file.size());
-        ofn.lpstrTitle = L"Import model";
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        if (!GetOpenFileNameW(&ofn))
-            return {};
-        return Narrow(file.data());
+        return AskForFiles(filter, several ? L"Import models (Ctrl or Shift + click for several)" : L"Import model", several);
     }
 
     namespace
@@ -272,7 +295,7 @@ namespace DXEngine::PlatformDialogs
         return Narrow(file.data());
     }
 
-    std::string OpenImageFile()
+    static std::vector<std::string> AskForImages(bool several)
     {
         std::wstring filter = L"Image files";
         filter.push_back(L'\0');
@@ -283,18 +306,7 @@ namespace DXEngine::PlatformDialogs
         filter += L"*.*";
         filter.push_back(L'\0');
 
-        std::vector<wchar_t> file(32768, L'\0');
-        OPENFILENAMEW ofn = {};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = GetActiveWindow();
-        ofn.lpstrFilter = filter.c_str();
-        ofn.lpstrFile = file.data();
-        ofn.nMaxFile = static_cast<DWORD>(file.size());
-        ofn.lpstrTitle = L"Choose texture";
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-        if (!GetOpenFileNameW(&ofn))
-            return {};
-        return Narrow(file.data());
+        return AskForFiles(filter, several ? L"Import pictures (Ctrl or Shift + click for several)" : L"Choose texture", several);
     }
 
     std::string OpenAnyFile(const std::string& title)

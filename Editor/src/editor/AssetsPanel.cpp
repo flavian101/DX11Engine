@@ -17,6 +17,7 @@
 #include "resources/material/graph/MaterialGraphAsset.h"
 #include "MaterialGraphPanel.h"
 #include "serialization/Json.h"
+#include "EntityBounds.h"
 #include "PathPayload.h"
 #include "PlatformDialogs.h"
 #include "PropertyGrid.h"
@@ -32,6 +33,7 @@
 #include "resources/texture/TextureNaming.h"
 #include "scene/Components.h"
 #include "scene/SceneFactory.h"
+#include "scene/TransformSystem.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 
 #include "imgui.h"
@@ -119,7 +121,7 @@ namespace DXEngine
     // ============================================================================ set up
     AssetsPanel::AssetsPanel()
     {
-        m_Picker = [] { return PlatformDialogs::OpenModelFile(); };
+        m_Picker = [] { return PlatformDialogs::OpenModelFiles(); };
 
         // finished thumbnails live in <working folder>/.cache/thumbnails (the scan skips folders that start with a dot)
         std::error_code ec;
@@ -255,7 +257,7 @@ namespace DXEngine
 
     void AssetsPanel::SetFilePicker(FilePicker picker)
     {
-        m_Picker = picker ? std::move(picker) : FilePicker([] { return PlatformDialogs::OpenModelFile(); });
+        m_Picker = picker ? std::move(picker) : FilePicker([] { return PlatformDialogs::OpenModelFiles(); });
     }
 
     std::string AssetsPanel::FullPath(const std::string& relative) const
@@ -650,22 +652,53 @@ namespace DXEngine
 
     void AssetsPanel::PickAndImport()
     {
-        ImportFile(m_Picker ? m_Picker() : std::string());
+        if (m_Picker) ImportFiles(m_Picker(), true);
     }
 
-    void AssetsPanel::ImportFile(const std::string& path)
+    void AssetsPanel::ImportFiles(const std::vector<std::string>& paths, bool addToScene)
     {
-        if (path.empty()) return;
-        RequestImport(path, true);
-        if (IsOwn(path)) return;
-        Request& r = m_Requests.back();
-        r.bringTo = FolderFor(path);
-        r.bringFrom = ImportsGoTo();
-        r.folderThen = m_Current;
-        r.selectedThen = m_Selection.All();
+        std::vector<std::string> models;
+        const auto add = [&](const std::string& path) { if (std::find(models.begin(), models.end(), path) == models.end()) models.push_back(path); };
+        size_t unknown = 0;
+        for (const std::string& path : paths)
+        {
+            if (path.empty()) continue;
+            std::error_code ec;
+            if (fs::is_directory(ToPath(path), ec))
+            {
+                const size_t before = models.size();
+                for (fs::recursive_directory_iterator it(ToPath(path), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && models.size() < 1000; it.increment(ec))
+                {
+                    const std::string file = Utf8(it->path());
+                    if (it->is_regular_file(ec) && Assets::ClassifyFile(file.substr(file.find_last_of("/\\") + 1)) == AssetKind::Model) add(file);
+                }
+                if (models.size() == before) { m_Status = "There are no models in " + path; m_Log.Warning(m_Status); }
+                continue;
+            }
+            const AssetKind kind = Assets::ClassifyFile(path.substr(path.find_last_of("/\\") + 1));
+            if (kind == AssetKind::Texture || kind == AssetKind::Skybox || kind == AssetKind::Sound || kind == AssetKind::Font) BringPicture(path);
+            else if (kind == AssetKind::Other && paths.size() > 1) ++unknown;       // (a .bin or .mtl that was chosen with its model: it comes with it)
+            else add(path);                                      // (one that is no model says so when it is read)
+        }
+        if (unknown && models.empty()) { m_Status = "Nothing there that can be imported"; m_Log.Warning(m_Status); }
+
+        const std::shared_ptr<Together> together = addToScene && models.size() > 1 ? std::make_shared<Together>() : nullptr;
+        const std::string from = ImportsGoTo();
+        for (const std::string& path : models)
+        {
+            RequestImport(path, addToScene);
+            Request& r = m_Requests.back();
+            r.together = together;
+            if (IsOwn(path)) continue;
+            r.bringTo = FolderFor(path);
+            r.bringFrom = from;
+            r.folderThen = m_Current;
+            r.selectedThen = m_Selection.All();
+        }
+        if (models.size() > 1) m_Log.Info("Importing " + std::to_string(models.size()) + " models");
     }
 
-    void AssetsPanel::AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths)
+    void AssetsPanel::AddAllToScene(EditorContext& ctx, const std::vector<std::string>& paths, Placing how)
     {
         std::vector<std::string> models, prefabs;
         size_t sounds = 0;
@@ -691,7 +724,7 @@ namespace DXEngine
         }
         if (models.size() + prefabs.size() == 1)
         {
-            if (!models.empty()) { RequestImport(models.front(), true); return; }
+            if (!models.empty()) { RequestImport(models.front(), true); m_Requests.back().ownPlace = how == Placing::OwnPlaces; return; }
             ctx.prefabs.Place(AssetNames::ToStoredPath(prefabs.front(), ctx.projectRoot));
             NoteUsed(prefabs.front());
             return;
@@ -707,7 +740,7 @@ namespace DXEngine
         std::map<std::shared_ptr<Together>, Waiting> waiting;
         for (const Request& r : m_Requests)
         {
-            if (!r.together || keys.empty()) continue;
+            if (!r.together || keys.empty() || r.together->how != how) continue;
             Waiting& w = waiting[r.together];
             w.keys.insert(r.key);
             w.here = w.here && (!r.waited || std::memcmp(&r.at, &at, sizeof(at)) == 0);
@@ -729,7 +762,9 @@ namespace DXEngine
             return;
         }
 
-        const auto together = std::make_shared<Together>(ctx);
+        const auto together = std::make_shared<Together>();
+        together->Row(ctx);
+        together->how = how;
         together->prefabs = std::move(prefabs);
         if (models.empty()) { PlacePrefabs(ctx, together, true); return; }
         for (const std::string& path : models)
@@ -743,7 +778,7 @@ namespace DXEngine
     {
         for (const std::string& file : together->prefabs)
         {
-            ctx.prefabs.Place(file, {}, std::shared_ptr<RowPlacement>(together, &together->row), select);
+            ctx.prefabs.Place(file, {}, std::shared_ptr<RowPlacement>(together, &together->Row(ctx)), select);
             NoteUsed(AssetNames::FromStoredPath(file, ctx.projectRoot));
         }
     }
@@ -770,9 +805,14 @@ namespace DXEngine
         return relative;
     }
 
-    void AssetsPanel::ImportImageFile()
+    void AssetsPanel::ImportImageFiles()
     {
-        const std::string source = PlatformDialogs::OpenImageFile();
+        for (const std::string& source : PlatformDialogs::OpenImageFiles()) BringPicture(source);
+    }
+
+    // Any file that is only copied. The browser shows it.
+    void AssetsPanel::BringPicture(const std::string& source)
+    {
         if (source.empty()) return;
         const std::string askedIn = ImportsGoTo(), relative = RelativeOf(CopyIntoProject(source, FolderFor(source)));
         if (relative.empty()) return;
@@ -898,9 +938,9 @@ namespace DXEngine
         const ImportedModel* model = ctx.models.Find(request.path);
         if (!model || !ctx.scene) return;
 
-        Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, request.at);
+        Entity root = SceneEditing::InstantiateModel(*ctx.scene, model->asset, model->name, request.ownPlace ? DirectX::XMFLOAT3{} : request.at);
         ctx.MarkEdited();
-        if (request.together) request.together->row.Put(*ctx.scene, root);
+        if (request.together && root.IsValid()) request.together->placed.push_back(ctx.scene->GetUuid(root));
         if (!root.IsValid())
         {
             m_Status = "Could not add " + model->name + ": the model is empty";
@@ -1131,6 +1171,7 @@ namespace DXEngine
             Request& r = m_Requests[i];
             if (r.noted) continue;
             r.noted = true;
+            if (r.together) r.together->Row(ctx);
             r.selection = selected;
             r.thing = ctx.hand.Thing();
             r.state = ctx.sceneState;
@@ -1295,14 +1336,46 @@ namespace DXEngine
         const bool select = mine.front().Undisturbed(ctx, selected) && ctx.Modes().Active() == EditorModeId::Select;
         for (Request& other : m_Requests) if (other.Undisturbed(ctx, selected)) other.noted = false;       // (as in UseOne)
         for (const Request& r : mine) AddToScene(ctx, r, false);
-        if (select && ctx.scene)
+        std::vector<Entity> placed;
+        if (ctx.scene) for (const Uuid id : together->placed) if (const Entity e = ctx.scene->FindByUuid(id); e.IsValid()) placed.push_back(e);
+
+        // where they go: known now that all of them are there to be looked at
+        bool own = together->how == Placing::OwnPlaces;
+        if (together->how == Placing::AsTheyFit && placed.size() > 1)
         {
-            std::vector<Entity> placed;
-            for (const Uuid id : together->row.All()) if (const Entity e = ctx.scene->FindByUuid(id); e.IsValid()) placed.push_back(e);
+            TransformSystem::Update(*ctx.scene);
+            std::vector<PlacedBox> boxes;
+            for (Entity e : placed)
+            {
+                PlacedBox b;
+                if (!ComputeSubtreeBox(e, b.min, b.max)) continue;
+                const DirectX::XMFLOAT3 at = e.Get<TransformComponent>().position;
+                b.min = { b.min.x - at.x, b.min.y - at.y, b.min.z - at.z };
+                b.max = { b.max.x - at.x, b.max.y - at.y, b.max.z - at.z };
+                boxes.push_back(b);
+            }
+            own = ArePartsOfOneThing(boxes);
+        }
+        for (Entity e : placed)
+        {
+            if (!own) { together->Row(ctx).Put(*ctx.scene, e); continue; }
+            e.Get<TransformComponent>().position = {};
+            e.Get<TransformComponent>().MarkDirty();
+        }
+        const size_t n = placed.size();
+        if (own && n) ctx.notice = std::to_string(n) + (n == 1 ? " model" : " models") + " added, each where its file has it: they are parts of one thing";
+        else if (!select && n) ctx.notice = "Added " + std::to_string(n) + (n == 1 ? " model" : " models") + " to the scene";
+        if (select && n)
+        {
             ctx.selection.SetMany(placed);
             ctx.revealSelection = true;
+            if (own && ctx.camera)                               // they may be anywhere: look at them
+            {
+                TransformSystem::Update(*ctx.scene);
+                const EntityBounds bounds = ComputeFramingBounds(placed);
+                ctx.camera->Frame(bounds.center, bounds.radius);
+            }
         }
-        else if (const size_t n = together->row.All().size()) ctx.notice = "Added " + std::to_string(n) + (n == 1 ? " model" : " models") + " to the scene";
         PlacePrefabs(ctx, together, select);
         return true;
     }
@@ -1525,9 +1598,10 @@ namespace DXEngine
         if (IconTextButton("import", Icon::Download, "Import", true)) ImGui::OpenPopup("##importMenu");
         if (ImGui::BeginPopup("##importMenu"))
         {
-            if (ImGui::MenuItem("Model file...")) PickAndImport();
-            if (ImGui::MenuItem("Texture or image file...")) ImportImageFile();
-            ImGui::TextColored(c.textDim, "Copied into the folder you are in, with everything the file needs.");
+            if (ImGui::MenuItem("Models...")) PickAndImport();
+            if (ImGui::MenuItem("Textures or images...")) ImportImageFiles();
+            ImGui::TextColored(c.textDim, "Several at once: Ctrl or Shift + click in the dialog, or drag files and folders here from the Explorer.");
+            ImGui::TextColored(c.textDim, "Copied into the folder you are in, with everything the files need.");
             ImGui::EndPopup();
         }
         ImGui::SameLine();
@@ -1956,8 +2030,10 @@ namespace DXEngine
         // right click: the import menu
         if (ImGui::BeginPopupContextWindow("##contentMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
         {
-            if (ImGui::MenuItem("Import model...")) PickAndImport();
-            if (ImGui::MenuItem("Import texture or image...")) ImportImageFile();
+            if (ImGui::MenuItem("Import models...")) PickAndImport();
+            if (ImGui::MenuItem("Import textures or images...")) ImportImageFiles();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Select all", "Ctrl+A", false, !m_Items.empty())) SelectAll();
             ImGui::Separator();
             if (m_View == View::Folders && ImGui::MenuItem("New material")) ShowMade(ctx, MaterialTools::MakeNew(ctx, StoredFolder(ctx, m_Current)));
             if (m_View == View::Folders) ctx.files.DrawFolderItems(ctx, StoredFolder(ctx, m_Current));
@@ -2178,6 +2254,8 @@ namespace DXEngine
             const ImportedModel* imported = ctx.models.Find(full);
             const bool idle = !IsPending(full);
             if (ImGui::MenuItem("Add to scene")) RequestImport(full, true);
+            if (ImGui::MenuItem("Add at its own place (0, 0, 0)")) AddAllToScene(ctx, { full }, Placing::OwnPlaces);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where its file has it, not ahead of the camera: for a part of a building or a level");
             ImGui::Separator();
             if (imported)
             {
@@ -2410,8 +2488,13 @@ namespace DXEngine
             if (model)
             {
                 const ModelAsset& a = *model->asset;
-                Field("Contents", std::to_string(a.meshes.size()) + " meshes, " + std::to_string(a.GetTotalTriangleCount()) + " triangles\n" +
-                                  std::to_string(a.materials.size()) + " materials, " + std::to_string(a.nodes.size()) + " nodes");
+                std::string contents = std::to_string(a.meshes.size()) + " meshes, " + std::to_string(a.GetTotalTriangleCount()) + " triangles\n" +
+                                       std::to_string(a.materials.size()) + " materials, " + std::to_string(a.nodes.size()) + " nodes";
+                const auto also = [&](size_t n, const char* one, const char* many) { if (n) contents += "\n" + std::to_string(n) + " " + (n == 1 ? one : many); };
+                also(a.lights.size(), "light", "lights");
+                also(a.effects.size(), "particle effect", "particle effects");
+                also(a.GetSolidCount(), "collision shape (solid, not seen)", "collision shapes (solid, not seen)");
+                Field("Contents", contents);
                 if (a.IsSkinned())
                     Field("Animation", std::to_string(a.skeleton->GetBoneCount()) + " bones, " + std::to_string(a.clips.size()) + " clips");
                 char info[96];
@@ -2435,6 +2518,8 @@ namespace DXEngine
             ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
             if (ImGui::Button("Add to scene", wide)) RequestImport(full, true);
             ImGui::PopStyleColor();
+            if (ImGui::Button("Add at its own place", ImVec2(-1.0f, 0.0f))) AddAllToScene(ctx, { full }, Placing::OwnPlaces);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Where its file has it (0, 0, 0), not ahead of the camera: for a part of a building or a level");
             ImGui::BeginDisabled(pending);
             if (model)
             {
@@ -2532,6 +2617,11 @@ namespace DXEngine
         {
             ImGui::SameLine();
             ImGui::TextColored(c.textDim, " |  %s selected", selected->name.c_str());
+        }
+        if (m_Selection.Count() < 2 && assets + folders > 1 && m_PreviewTotal == 0 && m_Thumbs.Loading() == 0 && ImGui::GetWindowWidth() > 1000.0f * scale)
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(c.textDim.x, c.textDim.y, c.textDim.z, 0.6f), "   Ctrl / Shift + click or draw a box for several");
         }
         if (m_PreviewTotal > 0)
         {

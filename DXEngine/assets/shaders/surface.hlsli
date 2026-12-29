@@ -88,6 +88,7 @@ Surface EvaluateSurface(StandardVertexOutput input, float3 V)
 #if ENABLE_PARALLAX_MAPPING && HAS_HEIGHT_MAP && HAS_TANGENT_ATTRIBUTE
     uv = ParallaxOcclusionMapping(uv, V, input.normal, input.tangent);
 #endif
+    uv = FlipbookCoord(uv);
 #endif
     s.uv = uv;
 

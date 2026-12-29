@@ -148,6 +148,15 @@ namespace DXEngine
             return changed;
         }
 
+        bool Int(const char* label, int& value, int min, int max, const char* tooltip)
+        {
+            Label(label, tooltip);
+            ImGui::PushID(label);
+            const bool changed = ImGui::DragInt("##v", &value, 0.2f, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::PopID();
+            return changed;
+        }
+
         bool Slider(const char* label, float& value, float min, float max, const char* format, const char* tooltip)
         {
             Label(label, tooltip);

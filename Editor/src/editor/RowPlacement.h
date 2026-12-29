@@ -10,6 +10,11 @@ namespace DXEngine
     // RowPlacement: things that come into the scene together stand beside each other, not inside one another. The first stays where it is, each
     // one after it goes to the right of the one before (as the camera sees it, along the nearest world axis), with a little room between them.
     // ==================================================================
+    // Whether models are parts of one thing, each where it belongs in it: a building in pieces, a level in areas. Then most of them, or a good part, do not
+    // stand on their own origin: they were left where they are in the whole. 'boxes': what each takes up when it is put at the origin.
+    struct PlacedBox { DirectX::XMFLOAT3 min{}, max{}; };
+    bool ArePartsOfOneThing(const std::vector<PlacedBox>& boxes);
+
     class RowPlacement
     {
     public:

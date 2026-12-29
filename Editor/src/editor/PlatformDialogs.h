@@ -7,10 +7,13 @@ namespace DXEngine::PlatformDialogs
     // empty string when the user cancelled. Blocks until the dialog closes. The current directory is left as it was
     // (the editor finds its assets relative to it).
     std::string OpenModelFile();
+    // ... several at once (Ctrl or Shift + click, Ctrl + A in the dialog). Empty when cancelled.
+    std::vector<std::string> OpenModelFiles();
 
     // The system "Open file" dialog for an image (a material texture). Same contract as OpenModelFile: the chosen path
     // (UTF-8) or an empty string when cancelled; the current directory is left as it was.
     std::string OpenImageFile();
+    std::vector<std::string> OpenImageFiles();
 
     // The system "Open file" dialog for an HDR environment image (*.hdr, *.exr, or an ordinary image): an equirectangular sky.
     // Same contract as OpenImageFile: the chosen path (UTF-8) or an empty string when cancelled; the current directory is left as it was.

@@ -10,6 +10,7 @@
 #include "assets/model/ModelLoaderAdapter.h"
 #include "assets/model/processors/AnimationProcessor.h"
 #include "assets/model/processors/TextureLoader.h"
+#include "physics/ColliderComponent.h"
 #include "core/JobSystem.h"
 #include "core/LoadProgress.h"
 #include "renderer/Renderer.h"
@@ -461,8 +462,14 @@ static std::string WriteStreet(const std::filesystem::path& folder)
         }
         std::vector<uint32_t> index(mesh->GetIndexData()->GetIndexCount());
         for (size_t i = 0; i < index.size(); ++i) index[i] = mesh->GetIndexData()->GetIndex(i);
+        if (material == 2)
+        {
+            for (XMFLOAT3& d : normal) d = { -d.x, -d.y, -d.z };
+            for (size_t i = 0; i + 2 < index.size(); i += 3) std::swap(index[i + 1], index[i + 2]);
+        }
         const int a = accessor(p.data(), n * 12, 5126, n, "VEC3", ",\"min\":[-1,-1,-1],\"max\":[1,1,1]", 34962), b = accessor(normal.data(), n * 12, 5126, n, "VEC3", "", 34962);
-        const int c = painted ? accessor(color.data(), n * 16, 5126, n, "VEC4", "", 34962) : -1;
+        const std::vector<XMFLOAT3> plain(n, XMFLOAT3(0.25f, 0.5f, 1.0f));            // (the dome's have no alpha)
+        const int c = !painted ? -1 : material == 2 ? accessor(plain.data(), n * 12, 5126, n, "VEC3", "", 34962) : accessor(color.data(), n * 16, 5126, n, "VEC4", "", 34962);
         const int d = accessor(index.data(), index.size() * 4, 5125, index.size(), "SCALAR", "", 34963);
         meshes += (meshes.empty() ? "" : ",") + std::string("{\"primitives\":[{\"attributes\":{\"POSITION\":") + std::to_string(a) + ",\"NORMAL\":" + std::to_string(b) +
                   (painted ? ",\"COLOR_0\":" + std::to_string(c) : std::string()) + "},\"indices\":" + std::to_string(d) + ",\"material\":" + std::to_string(material) + "}]}";
@@ -470,11 +477,14 @@ static std::string WriteStreet(const std::filesystem::path& folder)
     };
     const std::string fine = ball(32, 0, true), middle = ball(16, 0, true), coarse = ball(8, 0, true), brick = ball(12, 1, false), brick2 = ball(12, 1, false),
                       fine2 = ball(32, 0, false), other = ball(8, 1, false);
+    // a dome, seen from below: what a guess about its normals takes for an object that is inside out
+    const std::string dome = ball(12, 2, true), shape = ball(6, 0, false);
     const std::string down = "\"rotation\":[-0.70710678,0,0,0.70710678],";              // glTF lights shine along -Z: this one down
     std::ofstream(folder / "street.bin", std::ios::binary) << bin;
+    std::ofstream(folder / "fire.bin", std::ios::binary) << "a picture";
     std::ofstream(folder / "street.gltf", std::ios::binary) <<
         "{\"asset\":{\"version\":\"2.0\"},\"extensionsUsed\":[\"KHR_lights_punctual\"],\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":["
-        "{\"name\":\"street\",\"children\":[1,2,3,4,5,6,7,8,9,10,11,12]},"
+        "{\"name\":\"street\",\"children\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]},"
         "{\"name\":\"lantern\"," + down + "\"translation\":[1,3,2],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},"
         "{\"name\":\"lantern\"," + down + "\"translation\":[5,3,2],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},"
         "{\"name\":\"sun\",\"extensions\":{\"KHR_lights_punctual\":{\"light\":1}}},"
@@ -482,11 +492,14 @@ static std::string WriteStreet(const std::filesystem::path& folder)
         "{\"name\":\"Rock_LOD0\",\"mesh\":" + fine + ",\"translation\":[0,0,4]},{\"name\":\"Rock_LOD1\",\"mesh\":" + middle + ",\"translation\":[0,0,4]},"
         "{\"name\":\"Rock_LOD2\",\"mesh\":" + coarse + ",\"translation\":[9,0,4]},"
         "{\"name\":\"brick\",\"mesh\":" + brick + "},{\"name\":\"brick2\",\"mesh\":" + brick2 + ",\"translation\":[2,0,0]},"
-        "{\"name\":\"Odd_LOD0\",\"mesh\":" + fine2 + "},{\"name\":\"Odd_LOD1\",\"mesh\":" + other + "}],"
+        "{\"name\":\"Odd_LOD0\",\"mesh\":" + fine2 + "},{\"name\":\"Odd_LOD1\",\"mesh\":" + other + "},"
+        "{\"name\":\"dome\",\"mesh\":" + dome + "},{\"name\":\"COL_wall\",\"mesh\":" + shape + ",\"translation\":[0,0,7]},"
+        "{\"name\":\"fire\",\"translation\":[0,1,3],\"extras\":{\"particles\":{\"spawnRate\":5,\"render\":{\"texture\":\"fire.bin\",\"blend\":\"additive\"}}}}],"
         "\"cameras\":[{\"type\":\"perspective\",\"perspective\":{\"yfov\":1,\"znear\":0.1}}],"
         "\"extensions\":{\"KHR_lights_punctual\":{\"lights\":[{\"type\":\"spot\",\"intensity\":68300,\"color\":[1,0.5,0],\"range\":12,\"spot\":{\"innerConeAngle\":0.2,\"outerConeAngle\":0.5}},"
         "{\"type\":\"directional\",\"intensity\":1366},{\"type\":\"point\"}]}},"
-        "\"materials\":[{\"name\":\"stone\",\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"name\":\"brick\",\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"baseColorFactor\":[1,0,0,1]}}],"
+        "\"materials\":[{\"name\":\"stone\",\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"name\":\"brick\",\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"baseColorFactor\":[1,0,0,1]}},"
+        "{\"name\":\"plaster\",\"doubleSided\":true,\"extras\":{\"flipbook\":{\"columns\":2,\"rows\":2,\"fps\":8}},\"pbrMetallicRoughness\":{\"metallicFactor\":0}}],"
         "\"meshes\":[" + meshes + "],\"accessors\":[" + accessors + "],\"bufferViews\":[" + views + "],\"buffers\":[{\"uri\":\"street.bin\",\"byteLength\":" + std::to_string(bin.size()) + "}]}";
     return (folder / "street.gltf").generic_string();
 }
@@ -495,6 +508,50 @@ static const ModelNode* NodeOf(const ModelAsset& asset, const char* name)
 {
     for (const ModelNode& n : asset.nodes) if (n.name == name) return &n;
     return nullptr;
+}
+
+// A file with nothing to be seen in it: only a lamp and a fire. And one with nothing at all.
+static void CheckLightsOnly(const std::shared_ptr<RHI::IGraphicsDevice>& device)
+{
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "dxengine_model_loader_tests_lights";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root);
+    std::ofstream(root / "lights.gltf", std::ios::binary) <<
+        R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_lights_punctual"],"scene":0,"scenes":[{"nodes":[0,1,2]}],"nodes":[
+        {"name":"lamp","translation":[1,3,2],"extensions":{"KHR_lights_punctual":{"light":2}}},{"name":"fire","translation":[0,1,4],"extras":{"particles":{"spawnRate":5}}},
+        {"name":"beam","translation":[7,0,0],"extensions":{"KHR_lights_punctual":{"light":1}}}],
+        "extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","intensity":9},{"type":"spot","intensity":683,"spot":{"outerConeAngle":0.5}},{"type":"point","intensity":68300,"range":12}]}}})";
+    std::ofstream(root / "nothing.gltf", std::ios::binary) << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"empty"}]})";
+    ModelCache::SetDirectory((root / "models").generic_string());
+    for (const bool kept : { false, true })
+    {
+        ModelLoader loader(device);
+        const auto asset = loader.LoadModel((root / "lights.gltf").generic_string());
+        CHECK(asset != nullptr);
+        if (!asset) { std::printf("  lights: %s\n", loader.GetLastError().c_str()); break; }
+        ModelCache::WaitForWrites();
+        CHECK(asset->loadTimes.cooked == kept && asset->Validate().empty() && asset->meshes.empty() && asset->lights.size() == 2 && asset->effects.size() == 1);
+        Scene scene;
+        SceneFactory::Instantiate(scene, asset, "Lights");
+        TransformSystem::Update(scene);
+        int lamps = 0, fires = 0;
+        for (auto [id, t, light] : scene.Registry().view<TransformComponent, LightComponent>().each())
+        {
+            ++lamps;                                                // (each with its own number: the first of the three is on nothing)
+            if (t.WorldPosition().x > 5.0f) { CHECK(light.type == LightType::Spot && std::fabs(light.outerConeDegrees - 28.648f) < 1e-2f); continue; }
+            CHECK(light.type == LightType::Point);
+            CHECK(std::fabs(t.WorldPosition().z + 2.0f) < 1e-3f && std::fabs(t.WorldPosition().y - 3.0f) < 1e-3f && light.range == 12.0f);      // (turned round like any other)
+        }
+        for (auto [id, t, emitter] : scene.Registry().view<TransformComponent, ParticleEmitterComponent>().each()) { ++fires; CHECK(std::fabs(t.WorldPosition().z + 4.0f) < 1e-3f && emitter.settings.spawnRate == 5.0f); }
+        CHECK(lamps == 2 && fires == 1);
+    }
+    ModelLoader loader(device);
+    CHECK(!loader.LoadModel((root / "nothing.gltf").generic_string()) && loader.GetLastError() == "there are no meshes, lights or effects in the file");
+    ModelLoadOptions dark;
+    dark.loadLights = dark.loadEffects = false;
+    CHECK(!loader.LoadModel((root / "lights.gltf").generic_string(), dark) && loader.GetLastError().find("import settings") != std::string::npos);
+    std::filesystem::remove_all(root, ec);
 }
 
 static void CheckStreet(const std::shared_ptr<RHI::IGraphicsDevice>& device)
@@ -547,6 +604,40 @@ static void CheckStreet(const std::shared_ptr<RHI::IGraphicsDevice>& device)
             CHECK(r.GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::Color0) &&
                   std::fabs(r.GetVertexData()->GetAttribute<XMFLOAT4>(0, RHI::VertexAttributeType::Color0).y - 0.5f) < 1e-3f);
         }
+        // ---- what is only there to be bumped into, the fire, and the dome that is seen from inside
+        const ModelNode *wall = NodeOf(*asset, "COL_wall");
+        CHECK(wall && wall->solid == ModelSolid::Exact && !wall->seen && wall->meshes.size() == 1 && !asset->meshes[wall->meshes[0]].seen && asset->GetSolidCount() == 1);
+        CHECK(asset->effects.size() == 1 && asset->nodes[asset->effects[0].node].name == "fire" && asset->effects[0].settings.spawnRate == 5.0f &&
+              asset->effects[0].settings.render.blend == Particles::ParticleBlend::Additive && asset->effects[0].settings.render.texture.find("fire.bin") != std::string::npos);
+        size_t solids = 0, fires = 0;
+        for (auto [id, t, collider] : scene.Registry().view<TransformComponent, ColliderComponent>().each()) { ++solids; CHECK(std::fabs(t.WorldPosition().z + 7.0f) < 1e-3f); }
+        for (auto [id, t, emitter] : scene.Registry().view<TransformComponent, ParticleEmitterComponent>().each()) { ++fires; CHECK(std::fabs(t.WorldPosition().z + 3.0f) < 1e-3f); }
+        CHECK(solids == 1 && fires == 1);
+        const std::shared_ptr<Mesh> inner = [&]() -> std::shared_ptr<Mesh>
+        {
+            for (const ModelMesh& m : asset->meshes) if (m.seen && m.mesh->GetMaterial(0) && m.mesh->GetMaterial(0)->GetName() == "plaster") return m.mesh;
+            return nullptr;
+        }();
+        CHECK(inner != nullptr);
+        if (inner)
+        {
+            const VertexData& v = *inner->GetResource()->GetVertexData();
+            size_t inward = 0;
+            for (size_t i = 0; i < v.GetVertexCount(); ++i)
+            {
+                const XMFLOAT3 p = v.GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Position), d = v.GetAttribute<XMFLOAT3>(i, RHI::VertexAttributeType::Normal);
+                inward += p.x * d.x + p.y * d.y + p.z * d.z < 0.0f;
+            }
+            CHECK(inward == v.GetVertexCount());
+            CHECK(v.GetLayout().HasAttribute(RHI::VertexAttributeType::Color0));
+            if (v.GetLayout().HasAttribute(RHI::VertexAttributeType::Color0))
+            {
+                const XMFLOAT4 paint = v.GetAttribute<XMFLOAT4>(0, RHI::VertexAttributeType::Color0);
+                CHECK(std::fabs(paint.x - 0.25f) < 1e-3f && paint.w == 1.0f);          // no alpha in the file: 1
+            }
+            const Material& plaster = *inner->GetMaterial(0);
+            CHECK(plaster.GetRenderState().cull == RHI::CullMode::None && plaster.GetProperties().flipbook.x == 2.0f && plaster.GetProperties().flipbook.z == 4.0f && plaster.GetProperties().flipbook.w == 8.0f);
+        }
         // ---- a level of another material: left out, and said; the engine makes its own
         const ModelNode* odd = NodeOf(*asset, "Odd_LOD0");
         CHECK(odd && odd->meshes.size() == 1 && asset->meshes[odd->meshes[0]].mesh->GetResource()->GetLodCount() > 1);
@@ -559,13 +650,13 @@ static void CheckStreet(const std::shared_ptr<RHI::IGraphicsDevice>& device)
     ModelLoadOptions apart;
     apart.keepParts = true; apart.fileLods = false; apart.loadLights = false; apart.vertexColors = VertexColorUse::Off;
     const auto parts = loader.LoadModel(street, apart), merged = loader.LoadModel(street);
-    CHECK(parts && merged && parts->meshes.size() == 7 && NodeOf(*parts, "brick") && NodeOf(*parts, "brick2") && NodeOf(*parts, "Rock_LOD2") && parts->lights.empty());
-    CHECK(merged && merged->meshes.size() == 3);                  // two rocks, and the bricks as one
+    CHECK(parts && merged && parts->meshes.size() == 9 && NodeOf(*parts, "brick") && NodeOf(*parts, "brick2") && NodeOf(*parts, "Rock_LOD2") && parts->lights.empty());
+    CHECK(merged && merged->meshes.size() == 5);                  // two rocks, the bricks as one, the dome, the shape
     if (parts) for (const ModelMesh& m : parts->meshes) CHECK(!m.mesh->GetResource()->GetVertexData()->GetLayout().HasAttribute(RHI::VertexAttributeType::Color0));
     ModelLoadOptions fullOnly;
     fullOnly.lodLevels = 0;
     const auto full = loader.LoadModel(street, fullOnly);
-    CHECK(full && full->meshes.size() == 3);
+    CHECK(full && full->meshes.size() == 5);
     if (full) for (const ModelMesh& m : full->meshes) CHECK(m.mesh->GetResource()->GetLodCount() == 1);
 
     // ---- packed so that it would come in as nonsense: refused, with what to do about it
@@ -681,6 +772,7 @@ int main(int argc, char** argv)
 
     CheckBesideTheRenderer(device);
     CheckStreet(device);
+    CheckLightsOnly(device);
 
     ModelLoader loader(device);
     std::printf("models in %s/assets/models:\n", DX_SAMPLES_DIR);

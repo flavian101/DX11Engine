@@ -20,7 +20,7 @@ namespace DXEngine
         bool flipUVs = false;
         bool joinIdenticalVertices = true;
         bool removeRedundantMaterials = true;
-        bool fixInfacingNormals = true;
+        bool fixInfacingNormals = true;        // a guess, for files whose surfaces are inside out. Never for a glTF: it says which side is which
         bool limitBoneWeights = true;          // to 4 per vertex: what the skinning shader reads
         bool optimizeMeshes = true;            // assimp merges small meshes, meshoptimizer reorders for the GPU cache
         bool keepParts = false;                // ... but nothing is merged: every object of the file stays one of its own
@@ -31,6 +31,8 @@ namespace DXEngine
         bool loadTextures = true;
         bool loadLights = true;
         float lightStrength = 1.0f;            // times what the file says (LightImport.h)
+        bool loadEffects = true;               // its fires and smoke (GltfNotes.h)
+        bool collisionByName = true;           // "UCX_Wall", "Wall-colonly"... are to be bumped into and not to be seen (CollisionImport.h)
         VertexColorUse vertexColors = VertexColorUse::Auto;
 
         // ---- scale, orientation, textures
@@ -49,7 +51,7 @@ namespace DXEngine
             std::string key;
             for (bool flag : { makeLeftHanded, triangulate, generateNormals, generateTangents, flipUVs, joinIdenticalVertices,
                                removeRedundantMaterials, fixInfacingNormals, limitBoneWeights, optimizeMeshes, loadAnimations,
-                               loadMaterials, loadTextures, useFileUnit, zUp, keepParts, loadLights, fileLods })
+                               loadMaterials, loadTextures, useFileUnit, zUp, keepParts, loadLights, fileLods, loadEffects, collisionByName })
                 key += flag ? '1' : '0';
             key += "|" + std::to_string(globalScale) + "|" + std::to_string(maxTextureSize) + "|" + std::to_string(lodLevels) + "|" + std::to_string(lodReduction) +
                    "|" + std::to_string(lightStrength) + "|" + std::to_string(static_cast<int>(vertexColors));

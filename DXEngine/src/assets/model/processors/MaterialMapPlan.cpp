@@ -180,7 +180,8 @@ namespace DXEngine
     RenderState ImportedRenderState(const std::string& alphaMode, float opacity, bool twoSided, RHI::TextureAlpha picture)
     {
         const bool blend = alphaMode == "BLEND" && opacity >= kSolidAlpha;         // (only its picture can make it see-through)
-        if (blend && picture == RHI::TextureAlpha::Opaque) return RenderState{};
+        const auto sides = [&](RenderState state) { if (twoSided && !alphaMode.empty()) state.cull = RHI::CullMode::None; return state; };
+        if (blend && picture == RHI::TextureAlpha::Opaque) return sides(RenderState{});
         if (alphaMode == "MASK" || (blend && picture == RHI::TextureAlpha::Cutout))
         {
             RenderState state = RenderState::Cutout();
@@ -188,7 +189,7 @@ namespace DXEngine
             return state;
         }
         if (alphaMode == "BLEND" || (alphaMode != "OPAQUE" && opacity < 1.0f))
-            return RenderState::Blended();
-        return RenderState{};
+            return sides(RenderState::Blended());
+        return sides(RenderState{});
     }
 }

@@ -109,6 +109,7 @@ int main(int argc, char** argv)
     RHI::ShaderBytecodeCache::SetDirectory((EngineRoot::Get() / ".cache" / "shaders").string());
     ModelCache::SetDirectory((folder / ".cache" / "models").string());
     TextureCache::SetDirectory((folder / ".cache" / "textures").string());
+    std::filesystem::current_path(folder);                       // (as a program that has the project open: particles name their pictures from there)
     Scene scene;
     ModelLibrary models;
     ModelImporter importer;

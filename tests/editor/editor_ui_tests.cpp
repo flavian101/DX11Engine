@@ -1763,6 +1763,57 @@ static void TestHierarchyRename()
     CHECK(!r.alpha.Get<NameComponent>().name.empty());
 }
 
+// The arrow keys, a search and where it leads, and Ctrl+G.
+static void TestHierarchyKeysAndFolders()
+{
+    HierarchyRig r;
+    const float yA = r.RowY(r.alpha);
+    r.Click(HierarchyRig::kX + 120.0f, yA);
+    r.Key(ImGuiKey_DownArrow);
+    CHECK(r.ctx.selection.Is(r.beta) && r.ctx.selection.Count() == 1);
+    r.Key(ImGuiKey_DownArrow);
+    r.Key(ImGuiKey_RightArrow);                                           // opens it ...
+    CHECK(r.ctx.selection.Is(r.gamma) && r.panel.Model().IsExpanded(r.gamma));
+    r.Key(ImGuiKey_RightArrow);                                           // ... and goes into it
+    CHECK(r.ctx.selection.Is(r.delta));
+    r.Key(ImGuiKey_DownArrow);                                            // the last one
+    CHECK(r.ctx.selection.Is(r.delta));
+    r.Key(ImGuiKey_LeftArrow);
+    CHECK(r.ctx.selection.Is(r.gamma) && r.panel.Model().IsExpanded(r.gamma));
+    r.Key(ImGuiKey_LeftArrow);
+    CHECK(r.ctx.selection.Is(r.gamma) && !r.panel.Model().IsExpanded(r.gamma));
+    r.IO().AddKeyEvent(ImGuiMod_Shift, true);
+    r.Key(ImGuiKey_UpArrow);
+    r.IO().AddKeyEvent(ImGuiMod_Shift, false);
+    r.Draw();
+    CHECK(r.ctx.selection.Count() == 2 && r.ctx.selection.Is(r.beta) && r.ctx.selection.Is(r.gamma));
+
+    // found, chosen, the search emptied: the tree is open where it is
+    r.Click(HierarchyRig::kX + 60.0f, HierarchyRig::kY + 40.0f);
+    r.Type("delt");
+    r.RowY(r.delta);
+    CHECK(r.ctx.selection.Is(r.delta) && !r.panel.Model().IsExpanded(r.gamma));
+    r.Click(HierarchyRig::kX + 60.0f, HierarchyRig::kY + 40.0f);
+    for (int i = 0; i < 4; ++i) { r.Key(ImGuiKey_End); r.Key(ImGuiKey_Backspace); }
+    r.Draw();
+    CHECK(r.ctx.selection.Is(r.delta) && r.panel.Model().IsExpanded(r.gamma));
+
+    // Alpha and Beta into a folder, which gets its name at once
+    r.ctx.selection.SetMany({ r.alpha, r.beta });
+    r.Click(HierarchyRig::kX + 120.0f, HierarchyRig::kY + HierarchyRig::kH - 30.0f);
+    r.ctx.selection.SetMany({ r.alpha, r.beta });
+    r.ctx.editsPending = false;
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    r.Key(ImGuiKey_G);
+    r.IO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    r.Draw(); r.Draw();
+    r.Type("Things");
+    r.Key(ImGuiKey_Enter);
+    Entity folder = r.scene.GetParent(r.alpha);
+    CHECK(folder.IsValid() && r.scene.GetParent(r.beta) == folder && folder.Get<NameComponent>().name == "Things" && r.ctx.editsPending);
+    CHECK(r.scene.FirstRoot() == folder && r.scene.NextRoot(folder) == r.gamma && r.ctx.selection.Is(folder));
+}
+
 static void TestHierarchyDeleteDuplicate()
 {
     HierarchyRig r;
@@ -2223,7 +2274,7 @@ static void TestAssetsPanel()
 
     // the "Import file..." picker: a chosen file is imported, a cancelled dialog does nothing
     std::string chosen;
-    panel.SetFilePicker([&] { return chosen; });
+    panel.SetFilePicker([&] { return std::vector<std::string>{ chosen }; });
     panel.PickAndImport();
     CHECK(!panel.IsBusy());
     chosen = (root / "tree.fbx").string();
@@ -5597,6 +5648,7 @@ int main(int argc, char** argv)
         { "hierarchy: row order, selection, expand",        TestHierarchyRowsOrderAndSelection },
         { "hierarchy: the eye hides in the editor, the lock", TestHierarchyEyeTogglesVisibility },
         { "hierarchy: rename (double click, F2, Esc)",      TestHierarchyRename },
+        { "hierarchy: arrow keys, search, Ctrl+G",          TestHierarchyKeysAndFolders },
         { "hierarchy: Ctrl+D and Delete",                   TestHierarchyDeleteDuplicate },
         { "hierarchy: drag to reparent, keeps position",    TestHierarchyDragToReparent },
         { "hierarchy: before / after drops, filters, flags", TestHierarchyReorder },

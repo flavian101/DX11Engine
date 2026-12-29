@@ -88,6 +88,7 @@ namespace DXEngine
         std::vector<XMMATRIX> world(nodes.size());
         XMVECTOR lo = XMVectorReplicate(FLT_MAX), hi = XMVectorReplicate(-FLT_MAX);
         bool any = false;
+        const bool someSeen = std::any_of(meshes.begin(), meshes.end(), [](const ModelMesh& m) { return m.seen; });
         for (size_t i = 0; i < nodes.size(); ++i)
         {
             const ModelNode& n = nodes[i];
@@ -95,7 +96,7 @@ namespace DXEngine
             world[i] = (n.parent >= 0 && static_cast<size_t>(n.parent) < i) ? local * world[n.parent] : local;   // parents come first
             for (uint32_t m : n.meshes)
             {
-                if (m >= meshes.size() || !meshes[m].mesh) continue;
+                if (m >= meshes.size() || !meshes[m].mesh || (someSeen && !meshes[m].seen)) continue;
                 const BoundingBox& box = meshes[m].mesh->GetBoundingBox();
                 if (box.min.x > box.max.x) continue;                                // an empty mesh
                 for (int corner = 0; corner < 8; ++corner)
@@ -128,9 +129,14 @@ namespace DXEngine
     {
         size_t total = 0;
         for (const ModelMesh& m : meshes)
-            if (m.mesh && m.mesh->GetResource() && m.mesh->GetResource()->GetIndexData())
+            if (m.seen && m.mesh && m.mesh->GetResource() && m.mesh->GetResource()->GetIndexData())
                 total += m.mesh->GetResource()->GetLodTriangleCount(0);
         return total;
+    }
+
+    size_t ModelAsset::GetSolidCount() const
+    {
+        return static_cast<size_t>(std::count_if(nodes.begin(), nodes.end(), [](const ModelNode& n) { return n.solid != ModelSolid::No; }));
     }
 
     size_t ModelAsset::GetMemoryUsage() const
@@ -171,6 +177,10 @@ namespace DXEngine
         for (const ModelLight& light : lights)
             if (light.node >= nodes.size())
                 problems.push_back("The light '" + light.name + "' is on node " + std::to_string(light.node) + " which does not exist");
+
+        for (const ModelEffect& effect : effects)
+            if (effect.node >= nodes.size())
+                problems.push_back("The effect '" + effect.name + "' is on node " + std::to_string(effect.node) + " which does not exist");
 
         for (size_t i = 0; i < clips.size(); ++i)
             if (!clips[i])

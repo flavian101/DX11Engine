@@ -2,6 +2,9 @@
 
 #include "Event.h"
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace DXEngine {
 
@@ -39,6 +42,24 @@ namespace DXEngine {
 		}
 		EVENT_CLASS_TYPE(WindowClose)
 			EVENT_CLASS_CATEGORY(EventCategoryApplication)
+	};
+
+	// Files and folders from the Explorer were let go over the window (Window::AcceptFiles). Paths are UTF-8; where: in the client area's pixels.
+	class  FilesDroppedEvent : public Event
+	{
+	public:
+		FilesDroppedEvent(std::vector<std::string> paths, int x, int y) : m_Paths(std::move(paths)), m_X(x), m_Y(y) {}
+		const std::vector<std::string>& GetPaths() const { return m_Paths; }
+		int GetX() const { return m_X; }
+		int GetY() const { return m_Y; }
+		std::string ToString() const override { return "FilesDroppedEvent: " + std::to_string(m_Paths.size()); }
+
+		EVENT_CLASS_TYPE(FilesDropped)
+			EVENT_CLASS_CATEGORY(EventCategoryApplication)
+
+	private:
+		std::vector<std::string> m_Paths;
+		int m_X = 0, m_Y = 0;
 	};
 
 	class  WindowFocusEvent : public Event

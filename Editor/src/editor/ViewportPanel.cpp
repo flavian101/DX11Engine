@@ -122,6 +122,7 @@ namespace DXEngine
             return;
         }
 
+        if (std::exchange(ctx.frameSelection, false)) FrameSelection(ctx);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         const bool visible = ImGui::Begin("Viewport", open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PopStyleVar();
@@ -763,7 +764,7 @@ namespace DXEngine
         float radius;
         if (ctx.hand.Bounds(ctx, centre, radius)) { ctx.camera->Frame(centre, radius, glideSeconds); return; }
         // all of it, not just the primary; the camera keeps the way it looks and glides back until it fits (EditorCamera::Frame)
-        const EntityBounds b = ComputeSelectionBounds(ctx.selection.All());
+        const EntityBounds b = ComputeFramingBounds(ctx.selection.All());
         ctx.camera->Frame(b.center, b.radius, glideSeconds);
     }
 
@@ -802,7 +803,7 @@ namespace DXEngine
         DirectX::XMFLOAT3 point;
         float radius;
         if (ctx.hand.Bounds(ctx, point, radius)) return point;
-        if (ctx.selection.Has()) return ComputeSelectionBounds(ctx.selection.All()).center;
+        if (ctx.selection.Has()) return ComputeFramingBounds(ctx.selection.All()).center;
         if (PointUnderCursor(ctx, ImGui::GetIO().MousePos, point)) return point;
         return ctx.camera ? ctx.camera->GetPivot() : DirectX::XMFLOAT3{ 0.0f, 0.0f, 0.0f };
     }

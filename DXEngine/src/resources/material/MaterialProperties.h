@@ -77,12 +77,16 @@ namespace DXEngine
 		// 4 = the image does not have it). w: which images hold SMOOTHNESS, 1 - roughness: 1 the roughness map, 2 the packed one, 3 both.
 		// Default: ORM.
 		DirectX::XMFLOAT4 packedChannels = { 0.0f, 1.0f, 2.0f, 0.0f };
+
+		// Its pictures are a sheet of frames that play, read row by row from the top left: columns, rows, frames, frames a second (0 = a picture
+		// like any other). A surface lies on ONE frame of the sheet; it begins with that one, so things on different frames are not in step.
+		DirectX::XMFLOAT4 flipbook = { 1.0f, 1.0f, 1.0f, 0.0f };
 	};
 
 	// This struct IS the constant buffer b2: the bytes are uploaded as they are and read by `cbuffer MaterialBufferData` in
 	// common.hlsli, field by field in this order. Nothing checks that automatically, so the layout is pinned here: an added,
 	// removed or reordered field fails the build instead of corrupting every material on screen.
-	static_assert(sizeof(MaterialProperties) == 384, "MaterialProperties must stay 384 bytes (24 x float4) to match cbuffer MaterialBufferData");
+	static_assert(sizeof(MaterialProperties) == 400, "MaterialProperties must stay 400 bytes (25 x float4) to match cbuffer MaterialBufferData");
 	static_assert(sizeof(MaterialProperties) % 16 == 0, "a constant buffer is a multiple of 16 bytes");
 	static_assert(offsetof(MaterialProperties, specularColor)    == 16, "MaterialProperties layout changed (specularColor)");
 	static_assert(offsetof(MaterialProperties, emissiveColor)    == 32, "MaterialProperties layout changed (emissiveColor)");
@@ -108,4 +112,5 @@ namespace DXEngine
 	static_assert(offsetof(MaterialProperties, transmission)     == 336, "MaterialProperties layout changed (transmission)");
 	static_assert(offsetof(MaterialProperties, absorbColor)      == 352, "MaterialProperties layout changed (absorbColor)");
 	static_assert(offsetof(MaterialProperties, packedChannels)   == 368, "MaterialProperties layout changed (packedChannels)");
+	static_assert(offsetof(MaterialProperties, flipbook)         == 384, "MaterialProperties layout changed (flipbook)");
 }

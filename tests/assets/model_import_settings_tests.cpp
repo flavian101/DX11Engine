@@ -64,6 +64,10 @@ static void TestDefaultsAndLoadOptions()
     CHECK(a.Key() != b.Key());
     b = a; b.lightStrength = 2.0f;
     CHECK(a.Key() != b.Key());
+    b = a; b.loadEffects = false;
+    CHECK(a.Key() != b.Key());
+    b = a; b.collisionByName = false;
+    CHECK(a.Key() != b.Key());
 
     // levels of detail reach the loader
     ModelImportSettings lod;
@@ -76,7 +80,7 @@ static void TestDefaultsAndLoadOptions()
 
 static void CheckOptions(const ModelLoadOptions& o)
 {
-    CHECK(!o.fileLods && o.keepParts && o.vertexColors == VertexColorUse::On && !o.loadLights && o.lightStrength == 0.25f);
+    CHECK(!o.fileLods && o.keepParts && o.vertexColors == VertexColorUse::On && !o.loadLights && o.lightStrength == 0.25f && !o.loadEffects && !o.collisionByName);
 }
 
 static void TestTextRoundTripAndBadLines()
@@ -93,6 +97,8 @@ static void TestTextRoundTripAndBadLines()
     s.vertexColors = VertexColorUse::On;
     s.lights = false;
     s.lightStrength = 0.25f;
+    s.effects = false;
+    s.collision = false;
     CheckOptions(s.ToLoadOptions());
     std::vector<std::string> problems;
     CHECK(ModelImportSettings::Parse(s.Format(), &problems) == s && problems.empty());

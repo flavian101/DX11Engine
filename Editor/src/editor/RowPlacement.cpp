@@ -8,6 +8,14 @@
 
 namespace DXEngine
 {
+    bool ArePartsOfOneThing(const std::vector<PlacedBox>& boxes)
+    {
+        if (boxes.size() < 2) return false;
+        const auto away = [](float lo, float hi) { const float room = 0.1f * (hi - lo) + 0.01f; return lo - room > 0.0f || hi + room < 0.0f; };
+        const size_t off = static_cast<size_t>(std::count_if(boxes.begin(), boxes.end(), [&](const PlacedBox& b) { return away(b.min.x, b.max.x) || away(b.min.y, b.max.y) || away(b.min.z, b.max.z); }));
+        return off * 3 >= boxes.size();
+    }
+
     RowPlacement::RowPlacement(const EditorContext& ctx)
     {
         if (!ctx.camera) return;

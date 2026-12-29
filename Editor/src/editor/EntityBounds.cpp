@@ -57,6 +57,8 @@ namespace DXEngine
         return out;
     }
 
+    static EntityBounds Around(const std::vector<DirectX::XMFLOAT3>& points);
+
     EntityBounds ComputeSelectionBounds(const std::vector<Entity>& entities)
     {
         using namespace DirectX;
@@ -68,7 +70,12 @@ namespace DXEngine
             if (b.hasBox) points.insert(points.end(), b.corners, b.corners + 8);
             else          points.push_back(b.center);
         }
+        return Around(points);
+    }
 
+    static EntityBounds Around(const std::vector<DirectX::XMFLOAT3>& points)
+    {
+        using namespace DirectX;
         EntityBounds out;
         if (points.empty()) return out;
         XMFLOAT3 lo = points[0], hi = points[0];
@@ -98,6 +105,7 @@ namespace DXEngine
             Entity e = scene.Wrap(id);
             if (e.Has<SkyboxComponent>()) continue;
             if (EditorFlags::IsHidden(scene, e) || EditorFlags::IsLocked(scene, e)) continue;   // not drawn, or not to be picked
+            if (const MeshRendererComponent* mesh = e.TryGet<MeshRendererComponent>(); mesh && mesh->mesh && !mesh->visible) continue;      // (a collision shape)
             const EntityBounds b = ComputeEntityBounds(e);
             DirectX::XMFLOAT2 s;
             if (!ViewportMath::ProjectToViewport(b.center, view, projection, width, height, s)) continue;    // behind the camera
@@ -113,22 +121,57 @@ namespace DXEngine
     {
         if (!entity.IsValid() || !entity.GetScene()) return false;
         Scene& scene = *entity.GetScene();
-        bool any = false;
+        struct Box
+        {
+            bool any = false;
+            DirectX::XMFLOAT3 min{}, max{};
+            void Add(const DirectX::XMFLOAT3& p)
+            {
+                if (!any) { min = max = p; any = true; return; }
+                min = { std::min(min.x, p.x), std::min(min.y, p.y), std::min(min.z, p.z) };
+                max = { std::max(max.x, p.x), std::max(max.y, p.y), std::max(max.z, p.z) };
+            }
+        } seen, unseen;
         std::vector<Entity> pending{ entity };
         while (!pending.empty())
         {
             const Entity e = pending.back();
             pending.pop_back();
             const EntityBounds b = ComputeEntityBounds(e);
+            const MeshRendererComponent* mesh = e.TryGet<MeshRendererComponent>();
             if (b.hasBox)
-                for (const DirectX::XMFLOAT3& p : b.corners)
-                {
-                    if (!any) { min = max = p; any = true; continue; }
-                    min = { std::min(min.x, p.x), std::min(min.y, p.y), std::min(min.z, p.z) };
-                    max = { std::max(max.x, p.x), std::max(max.y, p.y), std::max(max.z, p.z) };
-                }
+                for (const DirectX::XMFLOAT3& p : b.corners) (e == entity || !mesh || !mesh->mesh || mesh->visible ? seen : unseen).Add(p);
             for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) pending.push_back(c);
         }
-        return any;
+        const Box& box = seen.any ? seen : unseen;
+        if (box.any) { min = box.min; max = box.max; }
+        return box.any;
+    }
+
+    EntityBounds ComputeFramingBounds(const std::vector<Entity>& entities)
+    {
+        std::vector<DirectX::XMFLOAT3> points;
+        for (const Entity& e : entities)
+        {
+            if (!e.IsValid() || !e.Has<TransformComponent>()) continue;
+            const EntityBounds own = ComputeEntityBounds(e);
+            DirectX::XMFLOAT3 min, max;
+            if (own.hasBox) points.insert(points.end(), own.corners, own.corners + 8);
+            else if (ComputeSubtreeBox(e, min, max))
+                for (int i = 0; i < 8; ++i) points.push_back({ (i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z });
+            else if (Scene* scene = e.GetScene(); scene && scene->FirstChild(e))      // lamps, fires: where they are
+            {
+                std::vector<Entity> pending{ e };
+                while (!pending.empty())
+                {
+                    Entity at = pending.back();
+                    pending.pop_back();
+                    if (!scene->FirstChild(at)) points.push_back(at.Get<TransformComponent>().WorldPosition());
+                    for (Entity c = scene->FirstChild(at); c; c = scene->NextSibling(c)) pending.push_back(c);
+                }
+            }
+            else points.push_back(own.center);
+        }
+        return Around(points);
     }
 }

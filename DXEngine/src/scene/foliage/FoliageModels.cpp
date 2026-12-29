@@ -186,7 +186,7 @@ namespace DXEngine
         for (size_t i = 0; i < asset.nodes.size(); ++i)
             for (const uint32_t index : asset.nodes[i].meshes)
             {
-                if (index >= asset.meshes.size() || asset.meshes[index].skinned || !asset.meshes[index].mesh) continue;
+                if (index >= asset.meshes.size() || asset.meshes[index].skinned || !asset.meshes[index].mesh || !asset.meshes[index].seen) continue;
                 const std::shared_ptr<Mesh>& mesh = asset.meshes[index].mesh;
                 const size_t before = model->parts.size();
                 for (size_t sub = 0; sub < mesh->GetDrawnSubmeshCount(); ++sub)

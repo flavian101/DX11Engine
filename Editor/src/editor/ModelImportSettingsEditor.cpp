@@ -150,7 +150,7 @@ namespace DXEngine
 
         ImGui::Checkbox("Lights", &m_Edit.lights);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("The file's lamps come along with copies placed from now on. They cast no shadows until you say so.");
+            ImGui::SetTooltip("The file's lamps come along with copies placed from now on. The strongest sun casts shadows, lamps do not until you say so.");
         ImGui::BeginDisabled(!m_Edit.lights);
         Label("Light strength");
         ImGui::SetNextItemWidth(width);
@@ -159,6 +159,13 @@ namespace DXEngine
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Every program counts light in its own way: when the lamps come in too bright or too dark, all of them at once.");
         ImGui::EndDisabled();
+        ImGui::Checkbox("Fire and smoke", &m_Edit.effects);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The file's particle emitters come along with copies placed from now on. A glTF has them as \"particles\" in the extras of an object.");
+        ImGui::Checkbox("Collision shapes by name", &m_Edit.collision);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Objects called COL_..., UCX_... or ...-colonly are solid and not seen; ...-col is solid and seen.\n"
+                              "Off: they are objects like any other.");
 
         for (const std::string& p : m_Problems)
         {

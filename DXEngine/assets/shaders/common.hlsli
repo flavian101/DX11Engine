@@ -275,6 +275,9 @@ cbuffer MaterialBufferData : register(b2)
     // The packed data map: which channel has x the occlusion, y the roughness, z the metallic (4: it does not have it).
     // w: which images hold smoothness (1 - roughness): 1 the roughness map, 2 the packed one, 3 both.
     float4 packedChannels;
+
+    // Its pictures are a sheet of frames that play: x columns, y rows, z frames, w frames a second (0: they are not).
+    float4 sheetFrames;
 #if HAS_MATERIAL_GRAPH
     // The numbers and colours of the material's graph (materialgraph.hlsli): four per node, at a place its id says (MaterialGraph::ValueAt).
     float4 graphValues[GRAPH_VALUES];
@@ -599,6 +602,19 @@ float4 TerrainShares(float2 samplePos)
 float3 GetScaledTexCoord(float2 uv)
 {
     return float3(uv * textureScale * textureOffset, 0.0);
+}
+
+// A sheet of frames that plays (MaterialProperties::flipbook; called otherwise here, the particles have a flipbook of their own): the texture coordinate moved from the frame the surface lies on to the one it shows now.
+float2 FlipbookCoord(float2 uv)
+{
+    if (sheetFrames.w <= 0.0 || textureScale.x == 0.0 || textureScale.y == 0.0)
+        return uv;
+    const float2 grid = max(sheetFrames.xy, 1.0);
+    const float2 own = floor(frac(uv * textureScale + textureOffset) * grid);
+    const float count = own.y * grid.x + own.x + floor(Time * sheetFrames.w);
+    const float shown = count - sheetFrames.z * floor((count + 0.5) / sheetFrames.z);        // (fmod may take a whole number for the one before)
+    const float row = floor((shown + 0.5) / grid.x);
+    return uv + (float2(shown - row * grid.x, row) - own) / (grid * textureScale);
 }
 
 float4 SampleDiffuseTexture(float2 uv)

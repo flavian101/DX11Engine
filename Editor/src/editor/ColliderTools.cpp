@@ -226,6 +226,14 @@ namespace DXEngine
     void ColliderTools::Placed(EditorContext& ctx, Entity object)
     {
         if (!ctx.solidWhenPlaced || !ctx.scene || !object.IsValid()) return;
+        std::vector<Entity> pending{ object };                    // a model that brings its own collision needs no other
+        while (!pending.empty())
+        {
+            const Entity e = pending.back();
+            pending.pop_back();
+            if (e.Has<ColliderComponent>()) return;
+            for (const Entity& child : ChildrenOf(*ctx.scene, e)) pending.push_back(child);
+        }
         Add(*ctx.scene, { object }, FromBridge(ctx));
         if (ScatterComponent* scatter = object.TryGet<ScatterComponent>())
             for (ScatterItem& item : scatter->items) Placed(ctx, item);

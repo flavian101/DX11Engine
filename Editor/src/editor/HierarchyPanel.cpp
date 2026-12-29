@@ -30,6 +30,7 @@ namespace DXEngine
             if (e.Has<ParticleEmitterComponent>()) return { Icon::Particles, p.kindParticles };
             if (e.Has<CameraComponent>())       return { Icon::Camera, p.kindSky };
             if (e.Has<SkyboxComponent>())       return { Icon::Sky, p.kindSky };
+            if (IsCollisionShape(e))            return { Icon::Wireframe, p.kindTrigger };      // (solid, not drawn)
             if (e.Has<MeshRendererComponent>()) return { Icon::Mesh, p.kindMesh };
             if (e.Has<ScatterComponent>())      return { Icon::Grid, p.kindTexture };
             if (e.Has<ReflectionProbeComponent>()) return { Icon::Probe, p.kindProbe };
@@ -39,7 +40,17 @@ namespace DXEngine
             if (e.Has<SceneDoorComponent>())    return { Icon::Door, p.kindTrigger };
             if (e.Has<TriggerComponent>())      return { Icon::Trigger, p.kindTrigger };
             if (e.Has<PathComponent>())         return { Icon::Path, p.kindPath };
-            return { Icon::Entity, p.kindEmpty };
+            // nothing itself: an object in parts looks like an object, anything else with things in it like a folder
+            Scene* scene = e.GetScene();
+            const Entity first = scene ? scene->FirstChild(e) : Entity();
+            if (!first.IsValid() || e.Has<CharacterControllerComponent>()) return { Icon::Entity, p.kindEmpty };
+            int parts = 0;
+            for (Entity c = first; c.IsValid() && parts >= 0; c = scene->NextSibling(c))
+            {
+                const MeshRendererComponent* mesh = c.TryGet<MeshRendererComponent>();
+                parts = mesh && mesh->visible && !scene->FirstChild(c).IsValid() && parts < 12 ? parts + 1 : -1;
+            }
+            return parts > 0 ? EditorIcons::Kind{ Icon::Mesh, p.kindMesh } : EditorIcons::Kind{ Icon::Folder, p.kindFolder };
         }
 
         // What a drag of 'dragged' carries: the whole selection when that row is part of it, otherwise only the row.
@@ -133,7 +144,7 @@ namespace DXEngine
         const float button = ImGui::GetFrameHeight();
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
         {
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (button + spacing) * 2.0f);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (button + spacing) * 3.0f);
             ImGui::SetNextItemAllowOverlap();                // the clear button sits inside the field and must get the click
             ImGui::InputTextWithHint("##filter", "Search...  (t:light)", m_Filter, sizeof(m_Filter));
             const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
@@ -150,6 +161,9 @@ namespace DXEngine
                                   ImGui::ColorConvertFloat4ToU32(pal.textDim));
                 ImGui::SameLine();
             }
+            if (EditorIcons::Button("##collapse", Icon::List, false, "Close every folder", button))
+                m_Model.SetSubtreeExpanded(scene, Entity(), false);
+            ImGui::SameLine();
             const bool typed = !HierarchyFilter::Parse(m_Filter).types.empty();
             if (EditorIcons::Button("##types", Icon::Filter, typed, "Show one kind: meshes, lights, cameras, ...", button))
                 ImGui::OpenPopup("##typemenu");
@@ -180,10 +194,20 @@ namespace DXEngine
                 m_ScrollToSelection = true;
             }
         }
+        // the search is over: the tree opens where the one that was found is
+        const bool filtering = m_Filter[0] != '\0';
+        if (m_WasFiltering && !filtering && ctx.selection.Has())
+        {
+            m_Model.RevealEntity(scene, ctx.selection.Get());
+            m_ScrollToSelection = true;
+        }
+        m_WasFiltering = filtering;
         m_Model.Rebuild(scene, m_Filter);
+        HandleArrows(ctx);
 
         // ---- the rows ----
-        ImGui::BeginChild("##rows", ImVec2(0, 0), ImGuiChildFlags_None);
+        const float footer = ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+        ImGui::BeginChild("##rows", ImVec2(0, -footer), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav);       // (the arrows are HandleArrows')
 
         const std::vector<HierarchyRow>& rows = m_Model.Rows();
         const float rowHeight = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
@@ -200,9 +224,11 @@ namespace DXEngine
         {
             m_ScrollToSelection = false;
             for (size_t i = 0; i < rows.size(); ++i)
-                if (ctx.selection.Is(rows[i].entity))
+                if (ctx.selection.IsPrimary(rows[i].entity))
                 {
-                    ImGui::SetScrollY(std::max(0.0f, static_cast<float>(i) * rowHeight - ImGui::GetWindowHeight() * 0.5f));
+                    const float y = static_cast<float>(i) * rowHeight, height = ImGui::GetWindowHeight();
+                    if (y < ImGui::GetScrollY() || y + rowHeight > ImGui::GetScrollY() + height)       // (one that can be seen stays where it is)
+                        ImGui::SetScrollY(std::max(0.0f, y - height * 0.5f));
                     break;
                 }
         }
@@ -239,6 +265,7 @@ namespace DXEngine
         }
 
         ImGui::EndChild();
+        DrawFooter(ctx);
 
         // ---- keyboard, while this window has focus and no text field is being edited ----
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && ctx.selection.Has())
@@ -253,6 +280,8 @@ namespace DXEngine
                 for (Entity e : ctx.selection.All()) EditorFlags::SetHidden(e, hide);
                 ctx.MarkEdited();
             }
+            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G, false))
+                m_PendingGroup = true;
             if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && SceneEditing::CanDuplicateAny(scene, ctx.selection.All()))
                 m_PendingDuplicate = true;
             if (ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)
@@ -370,6 +399,16 @@ namespace DXEngine
                     dl->AddCircle(ImVec2(after + r * 2.6f, cy), r, c, 12, 1.5f);
                 }
                 after += r * 4.0f + ImGui::GetStyle().ItemSpacing.x;
+            }
+            if (m_Model.IsFiltering())                                      // a flat list: where it is
+            {
+                const std::string above = PathAbove(scene, e);
+                if (!above.empty() && after < textMax.x)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(pal.textDim.x, pal.textDim.y, pal.textDim.z, 0.75f));
+                    ImGui::RenderTextEllipsis(dl, ImVec2(after, mainPos.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), textMax, textMax.x, above.c_str(), nullptr, nullptr);
+                    ImGui::PopStyleColor();
+                }
             }
             if (row.hasChildren && !row.expanded && !m_Model.IsFiltering())
             {
@@ -507,8 +546,10 @@ namespace DXEngine
                 for (const Entity& c : chosen) m_Model.SetSubtreeExpanded(scene, c, true);
             }
         }
+        if (ImGui::MenuItem("Go to it in the viewport", "F")) ctx.frameSelection = true;
         if (ImGui::MenuItem("Expand all", nullptr, false, row.hasChildren))   m_Model.SetSubtreeExpanded(scene, e, true);
         if (ImGui::MenuItem("Collapse all", nullptr, false, row.hasChildren)) m_Model.SetSubtreeExpanded(scene, e, false);
+        if (ImGui::MenuItem("Put into a folder", "Ctrl+G")) m_PendingGroup = true;
         ImGui::Separator();
 
         const bool hiddenHere = EditorFlags::HiddenHere(e), lockedHere = EditorFlags::LockedHere(e);
@@ -555,6 +596,77 @@ namespace DXEngine
         ImGui::Separator();
         if (ImGui::MenuItem(chosen.size() > 1 ? "Delete selected" : "Delete", "Del"))
             m_PendingDelete = true;
+    }
+
+    // Up and down go through the rows as they are listed; right opens a row and then goes into it, left closes it and then goes to what it is under.
+    void HierarchyPanel::HandleArrows(EditorContext& ctx)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || m_RenameEntity.IsValid()) return;
+        if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
+        const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow), down = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+        const bool left = ImGui::IsKeyPressed(ImGuiKey_LeftArrow), right = ImGui::IsKeyPressed(ImGuiKey_RightArrow);
+        const std::vector<HierarchyRow>& rows = m_Model.Rows();
+        if (!(up || down || left || right) || rows.empty()) return;
+
+        const auto at = std::find_if(rows.begin(), rows.end(), [&](const HierarchyRow& r) { return r.entity == ctx.selection.Get(); });
+        const auto go = [&](Entity e)
+        {
+            ctx.hand.Clear();
+            if (io.KeyShift && (up || down)) ctx.selection.Add(e);
+            else { ctx.selection.Set(e); m_Anchor = e; }
+            m_ScrollToSelection = true;
+        };
+        if (at == rows.end()) { go(rows.front().entity); return; }
+        const Entity e = at->entity;
+        if (up && at != rows.begin()) go(std::prev(at)->entity);
+        else if (down && std::next(at) != rows.end()) go(std::next(at)->entity);
+        else if (right && at->hasChildren)
+        {
+            if (at->expanded) go(std::next(at)->entity);
+            else { m_Model.SetExpanded(e, true); m_Model.Rebuild(*ctx.scene, m_Filter); }
+        }
+        else if (left && at->expanded) { m_Model.SetExpanded(e, false); m_Model.Rebuild(*ctx.scene, m_Filter); }
+        else if (const Entity above = left && !m_Model.IsFiltering() ? ctx.scene->GetParent(e) : Entity(); above.IsValid()) go(above);
+    }
+
+    // How many there are, or were found, and how many are selected.
+    void HierarchyPanel::DrawFooter(EditorContext& ctx)
+    {
+        std::string text = m_Model.IsFiltering() ? std::to_string(m_Model.Rows().size()) + " found of " + std::to_string(ctx.scene->EntityCount())
+                                                 : std::to_string(ctx.scene->EntityCount()) + " objects";
+        if (const size_t n = ctx.selection.Count()) text += ",  " + std::to_string(n) + " selected";
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::Colors().textDim);
+        ImGui::TextUnformatted(text.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    // What is selected goes into a new folder, which stands where the first of them stood. Nothing moves in the world.
+    void HierarchyPanel::Group(EditorContext& ctx)
+    {
+        Scene& scene = *ctx.scene;
+        std::vector<Entity> chosen;
+        for (const Entity& e : ctx.selection.All())
+        {
+            bool below = false;                                             // it comes along with what it is under
+            for (Entity p = scene.GetParent(e); p.IsValid() && !below; p = scene.GetParent(p)) below = ctx.selection.Is(p);
+            if (!below) chosen.push_back(e);
+        }
+        if (chosen.empty()) return;
+        Entity parent = scene.GetParent(chosen.front());
+        for (const Entity& e : chosen) if (!(scene.GetParent(e) == parent)) parent = Entity();       // from different places: at the top
+        std::string why;
+        for (Entity e : chosen)
+            if (!Prefabs::CanMove(scene, e, parent, &why)) { ctx.notice = "'" + e.Get<NameComponent>().name + "' stays where it is: " + why; return; }
+        Entity folder = SceneEditing::CreateEmpty(scene, "Folder", parent);
+        if (scene.GetParent(chosen.front()) == parent) scene.MoveSibling(folder, chosen.front());
+        SceneEditing::MoveEntities(scene, chosen, folder, Entity());
+        ctx.MarkEdited();
+        m_Model.SetExpanded(folder, true);
+        ctx.selection.Set(folder);
+        m_Anchor = folder;
+        ctx.revealSelection = true;
+        BeginRename(folder);
     }
 
     void HierarchyPanel::DrawFilterMenu()
@@ -617,6 +729,7 @@ namespace DXEngine
                 if (m_PendingMoveParent.IsValid()) m_Model.SetExpanded(m_PendingMoveParent, true);       // show where it went
             }
         }
+        if (std::exchange(m_PendingGroup, false)) Group(ctx);
         if (m_PendingUnlink)
             SceneEditing::UnlinkEntities(scene, ctx.selection.All());
         if (m_PendingDuplicate || m_PendingDuplicateLinked)

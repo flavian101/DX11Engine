@@ -1155,8 +1155,8 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     selected model (`ModelImportSettingsEditor`, a component of its own) with *Apply and reimport*; `.import` files are not listed as assets.
     The LOD and compression settings arrive with phases D and C.
   * *More of what is in the file* (added later):
-    - Lights (`ModelLight`, `LightImport`): point, spot and sun; an area light becomes a wide spot. Copies get them as Light components that
-      cast no shadow. A glTF light in candela or lux is divided by 683 (what Blender multiplies by), an FBX one in watts by 4 pi. Which of
+    - Lights (`ModelLight`, `LightImport`): point, spot and sun; an area light becomes a wide spot. Copies get them as Light components. The
+      strongest sun of a file casts shadows (without them it shines into every room), lamps do not. A glTF light in candela or lux is divided by 683 (what Blender multiplies by), an FBX one in watts by 4 pi. Which of
       these a file means is judged from how bright it is, so there is a strength beside it (`lights`, `light_strength`).
     - Vertex colours (`vertex_colors`): multiply the base colour. Automatic takes a glTF's always, another format's only where the material has
       no colour picture, because they are often masks there.
@@ -1164,6 +1164,23 @@ scene, a camera component, and a game that plays editor scenes. One commit per p
     - Materials: the roughness of OBJ, DAE and 3DS comes from their shininess; a glTF's light through leaves (diffuse transmission) and
       its picture tiling, whichever picture carries it. What a file has and the engine does not use (sheen, a second set of texture
       coordinates, shape keys...) is said in the import log. A glTF packed with Draco, meshopt or quantized numbers is refused with what to do.
+    - *Collision by name* (`collision`; `CollisionImport`): objects called `UCX_`, `UBX_`, `USP_`, `UCP_` (wrapped) or `COL_` (triangle by triangle),
+      and Godot's `-colonly` / `-convcolonly`, are not drawn and become Colliders; `-col` / `-convcol` are drawn and solid. They need no material, take
+      no memory on the card, and do not count for the model's size.
+    - *Fire, smoke, sparks* (`effects`; `ModelEffect`): an object of a glTF with `particles` in its extras (Blender: a custom property) becomes a
+      Particle emitter. The words are those of a scene file; the picture's path is relative to the model, and is copied into the project with it.
+    - *A picture that plays* (`MaterialProperties::flipbook`): a material that shows a sheet of frames one after the other, `flipbook` with columns, rows,
+      frames and fps in a glTF material's extras, or in the Material editor under UV. Each surface starts from the frame its own coordinates lie in.
+    - *Double-sided* holds for every material of a glTF (before: only for cut-outs), so window glass and banners are there from behind.
+    - *Normals that seem to point inwards are no longer turned in a glTF.* Assimp's guess took every vault, dome and room for an object that is inside
+      out, and they could be looked through. Other formats keep it (`fixInfacingNormals`).
+    - Vertex colours without an alpha count as solid (assimp gives 0: blended parts with them were invisible).
+    - *A file without meshes* is read when it has lights or effects in it (a level's lamps in a file of their own). With nothing at all it says so.
+    - *The tree of a copy* (`SceneFactory::Instantiate`): an object's parts are called by their materials, not "Bed_L1-0"; what assimp merged is "Merged
+      parts"; more than three lights, effects or collision shapes directly under the root go into folders "Lights", "Effects" and "Collision".
+    - *Collision shapes are not in the way*: not in a model's picture, its size, a box select or what F frames. The Hierarchy has a mark for them and
+      `t:collision`; View > Collision draws them. (`ThumbnailFileName` counts how pictures are drawn: older ones are made again.)
+    - `model_report` (tests/assets) says what comes out of a set of files and can put them into a scene.
     - Not read: cameras, shape keys, animation of nodes without a skeleton.
     - Every model is imported once more for it. File levels and kept parts change which mesh has which number, and placed copies know
       their meshes by number: the settings say so.
@@ -1630,6 +1647,13 @@ cameras, J hierarchy and Inspector. One commit per phase.
     texture seams that a shadow does not need); ambient occlusion (2.3 ms) and tone mapping (1.3 ms).
 
 ### Content Browser (its own series, C1 to C4)
+
+* *Several at once from outside* (added later): Import takes any number of files, and files and folders can be dragged in from the Explorer
+  (`Window::AcceptFiles`, `FilesDroppedEvent`): over the viewport they also come into the scene. Models that come in together are looked at when all of them
+  are there (`ArePartsOfOneThing`): parts of a building or a level, which do not stand on their own origins, go where their files have them, others side by
+  side. "Add at their own places" and "Add side by side" say it outright, "Add at its own place" does it for one.
+* *Hierarchy* (added later): arrow keys, Ctrl+G puts the selection into a folder, a search result says where it is and the tree opens there when the search
+  is cleared, F (or the menu) goes to it, also for a folder or a model's root. How many there are is said at the bottom.
 
 * C1 (done, tested natively): **nothing hidden, nothing lost.** *Used by this scene* in the Content Browser lists every file the open scene uses,
   wherever it lies, also what only its prefabs name: what is missing first and in red, what is outside the project's folder marked so, with

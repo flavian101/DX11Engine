@@ -2,15 +2,21 @@
 // lights on an instance, and what a glTF says that is not read. No file, no GPU. Real files: model_loader_tests.
 #include "assets/model/GltfNotes.h"
 #include "assets/model/ModelAsset.h"
+#include "assets/model/processors/CollisionImport.h"
 #include "assets/model/processors/LightImport.h"
 #include "assets/model/processors/LodImport.h"
 #include "assets/model/processors/MaterialMapPlan.h"
+#include "physics/ColliderComponent.h"
+#include "resources/material/Material.h"
+#include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 using namespace DXEngine;
 using namespace DirectX;
@@ -93,6 +99,127 @@ static void TestLightsInAScene()
     CHECK(asset->Validate().size() == 1);
 }
 
+static void TestSolidNames()
+{
+    const auto is = [](const char* name, ModelSolid solid, bool seen) { const SolidName s = ParseSolidName(name); return s.solid == solid && s.seen == seen; };
+    CHECK(is("COL_Wall", ModelSolid::Exact, false) && is("UCX_Wall_01", ModelSolid::Wrap, false) && is("UBX_Box", ModelSolid::Wrap, false));
+    CHECK(is("Wall-colonly", ModelSolid::Exact, false) && is("Wall-convcolonly", ModelSolid::Wrap, false) && is("Wall-col", ModelSolid::Exact, true) && is("Wall-convcol", ModelSolid::Wrap, true));
+    CHECK(is("Wall-col.001", ModelSolid::Exact, true) && is("COL_Wall.012", ModelSolid::Exact, false));
+    CHECK(is("Wall", ModelSolid::No, true) && is("Column", ModelSolid::No, true) && is("Protocol", ModelSolid::No, true) && is("-col", ModelSolid::No, true) && is("", ModelSolid::No, true));
+}
+
+// What a copy of a model gets that is not a picture: Colliders and Particle emitters.
+static void TestSolidsAndEffectsInAScene()
+{
+    const auto cube = [] { return std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 2.0f)), nullptr); };
+    auto asset = std::make_shared<ModelAsset>();
+    ModelNode root, wall, shape, wrap, fire;
+    root.name = "root";
+    wall.name = "Wall"; wall.parent = 0; wall.meshes = { 0 };
+    shape.name = "COL_Wall"; shape.parent = 0; shape.meshes = { 1 }; shape.solid = ModelSolid::Exact; shape.seen = false; shape.position = { 50, 0, 0 };
+    wrap.name = "Rock-convcol"; wrap.parent = 0; wrap.meshes = { 0 }; wrap.solid = ModelSolid::Wrap;
+    fire.name = "fire"; fire.parent = 0; fire.position = { 0, 3, 0 };
+    asset->nodes = { root, wall, shape, wrap, fire };
+    asset->AddMesh("wall", cube());
+    asset->AddMesh("shape", cube());
+    asset->meshes[1].seen = false;
+    ModelEffect flame;
+    flame.name = "flame"; flame.node = 4; flame.settings.spawnRate = 7.0f;
+    asset->effects = { flame, flame };                             // two on one object: the second on one below it
+    asset->effects.push_back(flame); asset->effects[2].node = 1;    // on one that is drawn: below it as well
+    CHECK(asset->Validate().empty() && asset->GetSolidCount() == 2 && asset->GetTotalTriangleCount() == 12);
+    XMFLOAT3 lo, hi;
+    CHECK(asset->ComputeBounds(lo, hi) && hi.x < 2.0f);             // the shape does not count
+
+    Scene scene;
+    SceneFactory::Instantiate(scene, asset, "House");
+    size_t solids = 0, emitters = 0, below = 0;
+    for (auto [id, name, collider, renderer] : scene.Registry().view<NameComponent, ColliderComponent, MeshRendererComponent>().each())
+    {
+        ++solids;
+        if (name.name == "COL_Wall") CHECK(collider.shape == ColliderShape::Triangles && collider.tolerance == 0.0f && !renderer.visible && !renderer.castsShadows && renderer.mesh == asset->meshes[1].mesh);
+        else                         CHECK(name.name == "Rock-convcol" && collider.shape == ColliderShape::Hull && renderer.visible && renderer.castsShadows);
+    }
+    for (auto [id, name, emitter] : scene.Registry().view<NameComponent, ParticleEmitterComponent>().each()) { ++emitters; below += name.name == "flame"; CHECK(emitter.settings.spawnRate == 7.0f); }
+    CHECK(solids == 2 && emitters == 3 && below == 2);
+    asset->effects[0].node = 9;
+    CHECK(asset->Validate().size() == 1);
+}
+
+// The tree of a copy: parts by their materials, and many lamps, fires and collision shapes in folders.
+static void TestNamesAndFolders()
+{
+    const auto cube = [](const char* material)
+    {
+        auto mesh = std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 2.0f)), nullptr);
+        if (material) mesh->SetMaterial(std::make_shared<Material>(material));
+        return mesh;
+    };
+    const auto build = [&](int each, bool apart = false)
+    {
+        auto asset = std::make_shared<ModelAsset>();
+        ModelNode root, bed, merged;
+        root.name = "root";
+        bed.name = "Bed"; bed.parent = 0; bed.meshes = { 0, 1 };
+        merged.name = "$MergedNode_0"; merged.parent = 0; merged.meshes = { 1, 2, 3 };
+        asset->nodes = { root, bed, merged };
+        ModelNode kept;                                             // (assimp's, for what it must not merge)
+        kept.name = "ROOT"; kept.parent = 0;
+        const int under = apart ? 3 : 0;
+        if (apart) asset->nodes.push_back(kept);
+        asset->AddMesh("Bed-0", cube("Oak"));
+        asset->AddMesh("Bed-1.Chair-0", cube("Linen"));
+        asset->AddMesh(std::string(200, 'x'), cube("Iron"));
+        asset->AddMesh("again", cube("Iron"));
+        asset->AddMesh("shape", cube(nullptr));
+        asset->meshes[4].seen = false;
+        for (int i = 0; i < each; ++i)
+        {
+            ModelNode lamp, shape, fire;
+            lamp.name = "lamp"; lamp.parent = under; lamp.position = { 0, 1.0f, 0 };
+            shape.name = "COL_x"; shape.parent = under; shape.meshes = { 4 }; shape.solid = ModelSolid::Exact; shape.seen = false; shape.position = { 5, 0, 0 };
+            fire.name = "fire"; fire.parent = under;
+            const uint32_t at = static_cast<uint32_t>(asset->nodes.size());
+            asset->nodes.push_back(lamp); asset->nodes.push_back(shape); asset->nodes.push_back(fire);
+            ModelLight light; light.node = at; asset->lights.push_back(light);
+            ModelEffect effect; effect.node = at + 2; asset->effects.push_back(effect);
+        }
+        return asset;
+    };
+    const auto children = [](Scene& scene, Entity e) { std::vector<std::string> names; for (Entity c = scene.FirstChild(e); c; c = scene.NextSibling(c)) names.push_back(c.Get<NameComponent>().name); return names; };
+    using Names = std::vector<std::string>;
+    for (const bool apart : { false, true })
+    {
+        Scene scene;
+        const Entity root = SceneFactory::Instantiate(scene, build(5, apart), "House");
+        CHECK((children(scene, root) == Names{ "Bed", "Merged parts", "Lights", "Effects", "Collision" }));
+        const Entity bed = scene.FirstChild(root), merged = scene.NextSibling(bed), lights = scene.NextSibling(merged), solid = scene.NextSibling(scene.NextSibling(lights));
+        CHECK((children(scene, bed) == Names{ "Oak", "Linen" }));
+        const Names parts = children(scene, merged);                // two of one material: their own names, not without end
+        CHECK(parts.size() == 3 && parts[0] == "Linen" && parts[1].size() == 64 && parts[2] == "again");
+        CHECK(children(scene, lights) == Names(5, "lamp") && children(scene, solid) == Names(5, "COL_x"));
+        TransformSystem::Update(scene);
+        CHECK(Near(scene.FirstChild(solid).Get<TransformComponent>().WorldPosition().x, 5.0f));
+    }
+    {
+        Scene scene;                                                // a few: where they are
+        const Entity root = SceneFactory::Instantiate(scene, build(1), "House");
+        CHECK((children(scene, root) == Names{ "Bed", "Merged parts", "lamp", "COL_x", "fire" }));
+    }
+}
+
+static void TestSuns()
+{
+    auto asset = std::make_shared<ModelAsset>();
+    ModelNode root;
+    root.name = "root";
+    asset->nodes = { root };
+    for (const float strength : { 1.0f, 3.0f, 2.0f }) { ModelLight l; l.kind = ModelLight::Kind::Directional; l.intensity = strength; asset->lights.push_back(l); }
+    Scene scene;
+    SceneFactory::Instantiate(scene, asset, "Suns");
+    for (auto [id, light] : scene.Registry().view<LightComponent>().each()) CHECK(light.castsShadows == (light.intensity == 3.0f));
+}
+
 static void TestLodNames()
 {
     const auto is = [](const char* name, const char* base, int level) { std::string b; int l = -1; return ParseLodName(name, b, l) && b == base && l == level; };
@@ -172,6 +299,19 @@ static void TestGltf()
     CHECK(notes[2].tile[0] == 1.0f && notes[2].left.size() == 1 && notes[2].left[0].find("normal") != std::string::npos);
     CHECK(notes[3].left.size() == 2 && notes[4].left.empty());
 
+    // a sheet of frames, and what burns: as an object, as a text (Blender's custom property), as nonsense
+    const auto sheets = ParseGltfNotes(R"({"materials":[{"name":"flame","extras":{"flipbook":{"columns":4,"rows":4,"frames":99,"fps":12}}},{"name":"wall"}]})");
+    CHECK(sheets.size() == 2 && sheets[0].columns == 4 && sheets[0].frames == 16 && sheets[0].fps == 12.0f && sheets[1].fps == 0.0f);
+    const std::string burning = R"J({"asset":{"version":"2.0"},"images":[{"uri":"wood.png"}],"nodes":[{"name":"log"},{"name":"fire","extras":{"particles":{"spawnRate":5,"render":{"texture":"fx/fire.png"}}}},
+        {"name":"smoke","extras":{"particles":"{\"spawnRate\":2,\"render\":{\"texture\":\"fx/fire.png\"}}"}},{"name":"odd","extras":{"particles":"many"}}]})J";
+    const auto lamps = ParseGltfLights(R"({"extensions":{"KHR_lights_punctual":{"lights":[{"type":"point","color":[1,0.5,0],"intensity":3,"range":4},{"type":"spot","spot":{"innerConeAngle":0.1}}]}}})");
+    CHECK(lamps.size() == 2 && lamps[0].type == "point" && lamps[0].color[1] == 0.5f && lamps[0].intensity == 3.0f && lamps[0].range == 4.0f && lamps[1].range == 0.0f && lamps[1].innerAngle == 0.1f &&
+          std::fabs(lamps[1].outerAngle - 0.7853982f) < 1e-6f && ParseGltfLights("{}").empty());
+    std::vector<std::string> problems, uris;
+    const auto effects = ParseGltfEffects(burning, &problems);
+    CHECK(effects.size() == 2 && effects[0].node == "fire" && effects[1].node == "smoke" && problems.size() == 1 && problems[0].find("odd") != std::string::npos);
+    CHECK(ParseGltfFiles(burning, uris) && uris == (std::vector<std::string>{ "wood.png", "fx/fire.png" }));
+
     CHECK(Near(RoughnessFromShininess(0.0f), 1.0f) && RoughnessFromShininess(10.0f) > RoughnessFromShininess(100.0f) && RoughnessFromShininess(1.0e9f) == 0.05f);
 }
 
@@ -179,6 +319,10 @@ int main()
 {
     TestLights();
     TestLightsInAScene();
+    TestSuns();
+    TestSolidNames();
+    TestSolidsAndEffectsInAScene();
+    TestNamesAndFolders();
     TestLodNames();
     TestLodLevels();
     TestGltf();

@@ -302,6 +302,7 @@ namespace DXEngine
 				mat.SetTextureScale({ notes->tile[0], notes->tile[1] });
 				mat.SetTextureOffset({ notes->offset[0], notes->offset[1] });
 			}
+			if (notes && notes->fps > 0.0f) mat.SetFlipbook(notes->columns, notes->rows, notes->frames, notes->fps);
 		}
 
 		const RenderState& state = mat.GetRenderState();

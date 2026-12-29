@@ -86,9 +86,9 @@ namespace DXEngine
     //   twoSided   the file's double-sided flag
     // MASK is a cut-out (RenderState::Cutout, solid with holes): the artist chose a hard edge, so a baseColor alpha below 1 must NOT
     // turn it into a blended material. BLEND is blended even when the factor is 1 (the alpha comes from the texture). Without an
-    // alphaMode the old rule holds: blended when the opacity is below 1. A cut-out honours the file's double-sided flag, because
-    // a leaf card is nearly always drawn from both sides; solid and blended materials keep the engine's default (cull back), which is
-    // what the importer always did.
+    // alphaMode the old rule holds: blended when the opacity is below 1. The double-sided flag of a glTF holds for all its materials: it is
+    // part of the format, and what is one sheet there (a window's glass, a banner) is gone from behind without it. In other formats it is
+    // often set by nobody: there only a cut-out honours it, because a leaf card is nearly always drawn from both sides.
     // 'picture' is what the alpha of its colour picture says (Opaque also when it has none), and corrects a BLEND: exporters write it for
     // everything that has an alpha channel, leaves above all, whose picture is a cut-out. Blended, the leaves at the back of a tree show
     // through the ones in front. So a solid material with a cut-out picture is a cut-out, and one with nothing see-through is solid.

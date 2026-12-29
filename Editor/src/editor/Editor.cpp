@@ -924,6 +924,15 @@ namespace DXEngine
 
     bool Editor::OnEvent(Event& e)
     {
+        if (e.GetEventType() == EventType::FilesDropped)                // from the Explorer: over the viewport they also come into the scene
+        {
+            const FilesDroppedEvent& drop = static_cast<const FilesDroppedEvent&>(e);
+            const auto over = m_Viewport.ImageRect();
+            const float x = static_cast<float>(drop.GetX()), y = static_cast<float>(drop.GetY());
+            if (IsPlaying()) m_Ctx.notice = "Stop the game first: files are imported while editing";
+            else m_Assets.ImportFiles(drop.GetPaths(), x >= over.x && y >= over.y && x < over.x + over.width && y < over.y + over.height);
+            return true;
+        }
         if (IsPlaying()) m_Screen.OnEvent(e);                           // the keys and clicks of the game's menus and buttons (it only reads)
         if (!m_Ctx.camera || !m_Ctx.navigation.Active()) return false;
         if (e.GetEventType() == EventType::MouseMoved)

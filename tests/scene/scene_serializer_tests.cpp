@@ -260,7 +260,7 @@ static void TestComponents()
     shared->SetDiffuseColor({ 0.25f, 0.5f, 0.75f, 0.9f });
     shared->SetMetallic(0.8f); shared->SetRoughness(0.3f); shared->SetEmissiveIntensity(7.0f); shared->SetNormalScale(1.5f);
     shared->SetSpecularLevel(0.25f); shared->SetClearCoat(0.5f, 0.125f); shared->SetLightThrough(0.75f, { 1.0f, 0.5f, 0.25f });
-    shared->SetTransmission(0.5f); shared->SetRefraction(1.25f, 0.125f); shared->SetAbsorption(2.0f, { 0.25f, 0.5f, 1.0f });
+    shared->SetTransmission(0.5f); shared->SetRefraction(1.25f, 0.125f); shared->SetAbsorption(2.0f, { 0.25f, 0.5f, 1.0f }); shared->SetFlipbook(8, 4, 30, 24.0f);
     shared->SetTextureScale({ 4.0f, 2.0f }); shared->SetTextureOffset({ 0.25f, 0.5f });
     shared->SetDataChannel(TextureSlot::Roughness, 1); shared->SetDataChannel(TextureSlot::Metallic, 2); shared->SetNormalFlipY(true);
     RenderState state = RenderState::Blended(); state.cull = RHI::CullMode::None; state.queue = RenderQueue::Transparent;
@@ -314,6 +314,7 @@ static void TestComponents()
     CHECK(p.metallic == 0.8f && p.roughness == 0.3f && p.emissiveIntensity == 7.0f && p.normalScale == 1.5f);
     CHECK(p.specularLevel == 0.25f && p.clearCoat == 0.5f && p.clearCoatRoughness == 0.125f && p.lightThrough == 0.75f && p.throughColor.y == 0.5f);
     CHECK(p.transmission == 0.5f && p.refraction == 1.25f && p.thickness == 0.125f && p.absorbDistance == 2.0f && p.absorbColor.x == 0.25f);
+    CHECK(p.flipbook.x == 8.0f && p.flipbook.y == 4.0f && p.flipbook.z == 30.0f && p.flipbook.w == 24.0f);
     CHECK(p.textureScale.x == 4.0f && p.textureScale.y == 2.0f && p.textureOffset.x == 0.25f && p.textureOffset.y == 0.5f);
     CHECK(m.GetDataChannel(TextureSlot::Roughness) == 1 && m.GetDataChannel(TextureSlot::Metallic) == 2 && p.dataChannels.w == 1.0f);
     CHECK(m.GetRenderState() == shared->GetRenderState());

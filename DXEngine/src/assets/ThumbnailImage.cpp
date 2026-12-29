@@ -125,7 +125,8 @@ namespace DXEngine::Assets
             for (size_t i = 0; i < bytes; ++i) { hash ^= p[i]; hash *= 1099511628211ull; }
         };
         mix(normalizedPath.data(), normalizedPath.size());
-        const uint8_t separator = 0x1F;
+        const uint8_t separator = 0x1F, drawnAs = 2;             // counted up when pictures are drawn another way: the old ones are not used any more
+        mix(&drawnAs, 1);                                        // (2: a model without its collision shapes, as large as what is seen of it)
         mix(&separator, 1);
         mix(&sizeBytes, sizeof(sizeBytes));
         mix(&separator, 1);

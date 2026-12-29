@@ -38,6 +38,8 @@ namespace DXEngine
         VertexColorUse vertexColors = VertexColorUse::Auto;
         bool     lights = true;                // the file's lamps come along
         float    lightStrength = 1.0f;         // times what the file says
+        bool     effects = true;               // its fires and smoke come along
+        bool     collision = true;             // objects with a collision name are solid and not seen; false: objects like any other
 
         bool operator==(const ModelImportSettings&) const = default;
         bool IsDefault() const { return *this == ModelImportSettings{}; }

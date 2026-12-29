@@ -1220,7 +1220,10 @@ static void TestImportedRenderState()
     // no alphaMode (every format but glTF): the old rule, blended below 1
     CHECK(ImportedRenderState("", 1.0f, false) == solid);
     CHECK(ImportedRenderState("", 0.5f, false) == RenderState::Blended());
-    CHECK(ImportedRenderState("", 1.0f, true) == solid);             // double-sided alone changes nothing for a solid material
+    CHECK(ImportedRenderState("", 1.0f, true) == solid);             // double-sided alone changes nothing for a solid material that is no glTF's
+    RenderState both = solid, glass = RenderState::Blended();
+    both.cull = glass.cull = RHI::CullMode::None;
+    CHECK(ImportedRenderState("OPAQUE", 1.0f, true) == both && ImportedRenderState("BLEND", 1.0f, true) == glass);
 
     // glTF MASK: a cut-out, even when the base colour factor has alpha below 1 (that would otherwise make it BLENDED)
     const RenderState masked = ImportedRenderState("MASK", 1.0f, true);
@@ -1237,13 +1240,13 @@ static void TestImportedRenderState()
     using RHI::TextureAlpha;
     const RenderState leaves = ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Cutout);
     CHECK(leaves.alphaTest && !IsBlended(leaves) && leaves.cull == RHI::CullMode::None);
-    CHECK(ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Opaque) == solid);
-    CHECK(ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Soft) == RenderState::Blended());
+    CHECK(ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Opaque) == both);
+    CHECK(ImportedRenderState("BLEND", 1.0f, true, TextureAlpha::Soft) == glass && ImportedRenderState("BLEND", 1.0f, false, TextureAlpha::Soft) == RenderState::Blended());
     // see-through by its own opacity: glass, whatever its picture says; and the picture of an OPAQUE one is not asked
     for (TextureAlpha a : { TextureAlpha::Unknown, TextureAlpha::Opaque, TextureAlpha::Cutout, TextureAlpha::Soft })
     {
-        CHECK(ImportedRenderState("BLEND", 0.25f, true, a) == RenderState::Blended());
-        CHECK(ImportedRenderState("OPAQUE", 1.0f, true, a) == solid && ImportedRenderState("", 1.0f, true, a) == solid);
+        CHECK(ImportedRenderState("BLEND", 0.25f, true, a) == glass);
+        CHECK(ImportedRenderState("OPAQUE", 1.0f, true, a) == both && ImportedRenderState("", 1.0f, true, a) == solid);
         CHECK(ImportedRenderState("MASK", 1.0f, true, a) == masked);
     }
 }

@@ -9,6 +9,7 @@
 #include "ModelAsset.h"
 #include "ModelCache.h"
 #include "ModelImportSettings.h"
+#include "TextureSearch.h"
 #include "RHI/GraphicsDevice.h"
 #include "resources/texture/TextureCache.h"
 #include "resources/texture/TextureSettings.h"
@@ -16,8 +17,10 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
+#include "scene/ParticleSerialization.h"
 #include "scene/animation/AnimationClip.h"
 #include "processors/AnimationProcessor.h"
+#include "processors/CollisionImport.h"
 #include "processors/LightImport.h"
 #include "processors/LodImport.h"
 #include "processors/MaterialProcessor.h"
@@ -135,10 +138,11 @@ namespace DXEngine
         };
         {
             std::lock_guard<std::mutex> lock(shared.mutex);
-            rename(shared.models, [](ModelAsset& asset, const std::string& path)
+            rename(shared.models, [&](ModelAsset& asset, const std::string& path)
             {
                 asset.sourcePath = path;
                 asset.name = std::filesystem::path(path).filename().string();
+                for (ModelEffect& effect : asset.effects) effect.settings.render.texture = renamed.Path(effect.settings.render.texture);
             });
         }
         std::lock_guard<std::mutex> lock(shared.textures->mutex);
@@ -213,12 +217,14 @@ namespace DXEngine
         std::string                                                 directory;
         const ModelLoadOptions&                                     options;
         std::vector<GltfMaterialNotes>                              notes;           // what the file says of its materials and assimp does not
+        std::vector<GltfEffectNotes>                                effects;         // ... and of its objects; one that found its node is empty
         std::shared_ptr<ModelAsset>                                 asset = std::make_shared<ModelAsset>();
         std::shared_ptr<Skeleton>                                   skeleton;
         std::unordered_map<unsigned int, std::shared_ptr<Material>> materialOf;      // assimp material -> ours (made once)
         std::map<std::vector<unsigned int>, uint32_t>               meshOf;          // assimp mesh (and those of its levels) -> asset mesh (made once)
         bool                                                        gltf = false;
         std::vector<std::unique_ptr<aiLight>>                       fileLights;
+        std::vector<GltfLightNotes>                                 gltfLights;         // (a glTF's, by their numbers)
         std::vector<SourceLight>                                    lights;
         float                                                       unit = 1.0f;     // metres in one unit of the file, where assimp did not turn it into them
         struct Level { unsigned int mesh = 0; aiMatrix4x4 toBase; };
@@ -308,13 +314,20 @@ namespace DXEngine
         // As it is first; merged, triangulated and turned round when it is known what has to stay as it is.
         ImportContext ctx(options);
         ctx.gltf = !gltf.empty();
+        if (options.loadEffects) ctx.effects = ParseGltfEffects(gltf, &ctx.asset->warnings);
+        ctx.gltfLights = ParseGltfLights(gltf);
         const aiScene* scene = m_Importer->ReadFile(filePath, 0);
-        if (scene && !(scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) && scene->mRootNode)
-            scene = m_Importer->ApplyPostProcessing(PrepareScene(ctx, const_cast<aiScene*>(scene)));
-        if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode)
+        // A file with nothing but lights or effects in it is as good as any; assimp calls it incomplete.
+        const bool meshless = scene && scene->mRootNode && scene->mNumMeshes == 0;
+        if (scene && scene->mRootNode && (meshless || !(scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)))
+        {
+            const unsigned int flags = PrepareScene(ctx, const_cast<aiScene*>(scene));
+            scene = m_Importer->ApplyPostProcessing(meshless ? flags & (aiProcess_MakeLeftHanded | aiProcess_GlobalScale) : flags);
+        }
+        if (!scene || !scene->mRootNode || (!meshless && (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)))
         {
             m_LastError = m_Importer->GetErrorString();
-            if (m_LastError.empty()) m_LastError = scene ? "there are no meshes in the file" : "the file could not be read";
+            if (m_LastError.empty()) m_LastError = "the file could not be read";
             return nullptr;
         }
         if (stopped()) return nullptr;
@@ -347,6 +360,12 @@ namespace DXEngine
         m_TextureLoader->ReleasePrefetched();              // the materials hold them now
         m_TextureLoader->SetCurrentScene(nullptr);
         m_Importer->FreeScene();                           // the asset holds everything it needs
+        if (meshless && asset->lights.empty() && asset->effects.empty())
+        {
+            m_LastError = ctx.fileLights.empty() && ctx.effects.empty() ? "there are no meshes, lights or effects in the file"
+                                                                        : "there are no meshes in the file, and its import settings leave out its lights and effects";
+            return nullptr;
+        }
 
         asset->sourcePath = filePath;
         asset->name = std::filesystem::path(filePath).filename().string();
@@ -369,7 +388,7 @@ namespace DXEngine
         try
         {
             for (const ModelMesh& mesh : asset->meshes)
-                if (mesh.mesh) mesh.mesh->EnsureGPUResources();
+                if (mesh.mesh && mesh.seen) mesh.mesh->EnsureGPUResources();
         }
         catch (const std::exception& e)                    // (no video memory left, say.) The first draw tries again
         {
@@ -388,6 +407,7 @@ namespace DXEngine
         CookedModel cooked;
         cooked.nodes = asset.nodes;
         cooked.lights = asset.lights;
+        cooked.effects = asset.effects;
         cooked.skeleton = asset.skeleton;
         cooked.clips = asset.clips;
         cooked.warnings = asset.warnings;
@@ -497,7 +517,10 @@ namespace DXEngine
             asset->AddMesh(m.name, std::move(mesh));
         }
         asset->nodes = std::move(cooked.nodes);
+        for (const ModelNode& node : asset->nodes)
+            if (!node.seen) for (const uint32_t m : node.meshes) asset->meshes[m].seen = false;
         asset->lights = std::move(cooked.lights);
+        asset->effects = std::move(cooked.effects);
         asset->skeleton = std::move(cooked.skeleton);
         asset->clips = std::move(cooked.clips);
         asset->warnings = std::move(cooked.warnings);
@@ -580,6 +603,10 @@ namespace DXEngine
         const uint32_t index = asset.AddNode(nodeName, parent, ToRowMajor(node->mTransformation));
 
         AddLights(ctx, node, index);
+        AddEffects(ctx, node, index);
+        const SolidName solid = ctx.options.collisionByName && node->mNumMeshes > 0 ? ParseSolidName(nodeName) : SolidName{};
+        asset.nodes[index].solid = solid.solid;
+        asset.nodes[index].seen = solid.seen;
 
         for (unsigned int i = 0; i < node->mNumMeshes; ++i)
         {
@@ -588,6 +615,7 @@ namespace DXEngine
             std::vector<unsigned int> key{ assimpIndex };
             if (planned != ctx.levelsOf.end())
                 for (const ImportContext::Level& level : planned->second) key.push_back(level.mesh);
+            if (!solid.seen) key.push_back(UINT_MAX);           // (the same one may be drawn elsewhere, with its materials)
             if (auto known = ctx.meshOf.find(key); known != ctx.meshOf.end())
             {
                 asset.AttachMesh(index, known->second);
@@ -617,7 +645,7 @@ namespace DXEngine
             }
 
             auto mesh = std::make_shared<Mesh>(resource, m_Device);
-            if (ctx.options.loadMaterials)                  // one Material per assimp material: meshes that use it share it
+            if (ctx.options.loadMaterials && solid.seen)    // one Material per assimp material: meshes that use it share it
                 if (std::shared_ptr<Material> material = MaterialFor(ctx, source->mMaterialIndex))
                     mesh->SetMaterial(material);
 
@@ -626,6 +654,7 @@ namespace DXEngine
                 meshName = "Mesh_" + std::to_string(asset.meshes.size());
 
             const uint32_t meshIndex = asset.AddMesh(meshName, std::move(mesh));
+            asset.meshes[meshIndex].seen = solid.seen;
             ctx.meshOf[key] = meshIndex;
             asset.AttachMesh(index, meshIndex);
         }
@@ -724,11 +753,17 @@ namespace DXEngine
         unsigned int flags = ProcessingFlags(ctx.options);
         if (ctx.options.useFileUnit) ctx.unit = m_Importer->GetPropertyFloat(AI_CONFIG_APP_SCALE_KEY, 1.0f);
 
+        // It has normals, and says which way its triangles go round. The guess took a vault that is seen from below, or a room, for an object that
+        // is inside out, and turned it round: nothing was there to be seen from where people are.
+        if (ctx.gltf) flags &= ~aiProcess_FixInfacingNormals;
+
         // Nodes that mean something without a mesh, or by their name, stay when the others are merged.
         std::set<std::string> keep;
+        for (const GltfEffectNotes& effect : ctx.effects) keep.insert(effect.node);
         const std::function<void(const aiNode*)> look = [&](const aiNode* node)
         {
             if (GltfLightOn(node) >= 0) keep.insert(node->mName.C_Str());
+            if (ctx.options.collisionByName && node->mNumMeshes > 0 && ParseSolidName(node->mName.C_Str()).solid != ModelSolid::No) keep.insert(node->mName.C_Str());
             if (ctx.options.fileLods)
                 for (const auto& group : LodGroups(node))
                     for (const aiNode* level : group) keep.insert(level->mName.C_Str());
@@ -768,10 +803,28 @@ namespace DXEngine
     void ModelLoader::AddLights(ImportContext& ctx, const aiNode* node, uint32_t index)
     {
         if (!ctx.options.loadLights) return;
-        const int numbered = ctx.gltf ? GltfLightOn(node) : -1;
+        const float metres = ctx.unit * ctx.options.globalScale;
+        if (const int numbered = ctx.gltf ? GltfLightOn(node) : -1; numbered >= 0 && static_cast<size_t>(numbered) < ctx.gltfLights.size())
+        {
+            const GltfLightNotes& from = ctx.gltfLights[numbered];
+            SourceLight light;
+            light.name = node->mName.C_Str();
+            light.node = index;
+            light.kind = from.type == "directional" ? SourceLight::Kind::Directional : from.type == "spot" ? SourceLight::Kind::Spot : SourceLight::Kind::Point;
+            light.color = { from.color[0] * from.intensity, from.color[1] * from.intensity, from.color[2] * from.intensity };
+            light.direction = { 0.0f, 0.0f, ctx.options.makeLeftHanded ? 1.0f : -1.0f };     // (they shine along the file's -Z)
+            light.range = from.range * metres;
+            light.constant = light.linear = 0.0f;
+            light.quadratic = 1.0f / (metres * metres);
+            light.innerAngle = from.innerAngle;
+            light.outerAngle = from.outerAngle;
+            ctx.lights.push_back(std::move(light));
+        }
+        if (ctx.gltf) return;
+
         for (size_t i = 0; i < ctx.fileLights.size(); ++i)
         {
-            if (!ctx.fileLights[i] || (ctx.gltf ? static_cast<int>(i) != numbered : !(ctx.fileLights[i]->mName == node->mName))) continue;
+            if (!ctx.fileLights[i] || !(ctx.fileLights[i]->mName == node->mName)) continue;
             const aiLight& from = *ctx.fileLights[i];
             SourceLight light;
             light.name = node->mName.C_Str();
@@ -795,17 +848,39 @@ namespace DXEngine
             light.position = { from.mPosition.x * ctx.unit, from.mPosition.y * ctx.unit, from.mPosition.z * ctx.unit * mirror };
             light.direction = { from.mDirection.x, from.mDirection.y, from.mDirection.z * mirror };
 
-            const float metres = ctx.unit * ctx.options.globalScale;
-            float range = 0.0f;
-            if (ctx.gltf && node->mMetaData && node->mMetaData->Get("PBR_LightRange", range)) light.range = range * metres;
             light.constant = from.mAttenuationConstant;
             light.linear = from.mAttenuationLinear / metres;
             light.quadratic = from.mAttenuationQuadratic / (metres * metres);
-            const float half = ctx.gltf ? 1.0f : 0.5f;                                      // glTF: from the middle to the edge; the others: across
-            light.innerAngle = from.mAngleInnerCone * half;
-            light.outerAngle = from.mAngleOuterCone * half;
+            light.innerAngle = from.mAngleInnerCone * 0.5f;                                 // (theirs go from edge to edge)
+            light.outerAngle = from.mAngleOuterCone * 0.5f;
             ctx.lights.push_back(std::move(light));
-            if (!ctx.gltf) ctx.fileLights[i].reset();                                       // (a second node of that name has none)
+            ctx.fileLights[i].reset();                                                      // (a second node of that name has none)
+        }
+    }
+
+    void ModelLoader::AddEffects(ImportContext& ctx, const aiNode* node, uint32_t index)
+    {
+        for (GltfEffectNotes& from : ctx.effects)
+        {
+            if (from.particles.empty() || from.node != node->mName.C_Str()) continue;
+            ParticleEmitterComponent emitter;
+            ParticleSerialization::FromJson(Json::Parse(from.particles).value, emitter, ctx.asset->warnings, "'" + from.node + "'");
+            from.particles.clear();                                                         // (a second node of that name has its own)
+
+            std::string& picture = emitter.settings.render.texture;
+            if (!picture.empty())
+            {
+                const std::filesystem::path file = TextureSearch::Resolve(picture, ctx.directory);
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(file, ec))
+                {
+                    ctx.asset->warnings.push_back("The picture '" + picture + "' of the particles of '" + from.node + "' could not be found: they are drawn as soft dots");
+                    picture.clear();
+                }
+                else picture = file.generic_string();
+            }
+            ctx.asset->effects.push_back({ from.node, index, emitter.settings });
+            return;
         }
     }
 

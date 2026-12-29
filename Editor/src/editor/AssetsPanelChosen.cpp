@@ -208,8 +208,15 @@ namespace DXEngine
         {
             ImGui::BeginDisabled(!ctx.scene);
             if (action(chosen.addable.size() == chosen.files.size() + chosen.folders.size() ? "Add to scene" : "Add " + std::to_string(chosen.addable.size()) + " to scene", true)) AddAllToScene(ctx, chosen.addable);
+            if (chosen.addable.size() > 1)
+            {
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("All at once, when the last model is loaded: parts of one thing each at their own place,\nothers side by side ahead of the camera");
+                if (action("Add at their own places")) AddAllToScene(ctx, chosen.addable, Placing::OwnPlaces);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each where its file has it (0, 0, 0): the parts of a building or a level fit together");
+                if (action("Add side by side")) AddAllToScene(ctx, chosen.addable, Placing::SideBySide);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a row ahead of the camera");
+            }
             ImGui::EndDisabled();
-            if (chosen.addable.size() > 1 && ImGui::IsItemHovered()) ImGui::SetTooltip("Side by side, ahead of the camera. All at once, when the last model is loaded");
         }
         if (!chosen.models.empty())
         {

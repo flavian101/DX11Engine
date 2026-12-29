@@ -19,7 +19,7 @@ namespace DXEngine
     };
 
     // The search box: words to find in the name, and "t:type" words that keep only entities of a kind, e.g. "t:light sun".
-    // Types: light, camera, mesh, terrain, water, particles, animator, player, empty, sky (unknown types match nothing).
+    // Types: light, camera, mesh, collision, terrain, water, particles, animator, player, empty, sky (unknown types match nothing).
     struct HierarchyFilter
     {
         std::string name;                   // the words that are not types, joined by single spaces
@@ -29,6 +29,11 @@ namespace DXEngine
         bool Empty() const { return name.empty() && types.empty(); }
         bool Matches(Entity e) const;
     };
+
+    // Something that is only there to be bumped into: it, or the thing it is a part of, has a Collider, and its mesh is not drawn.
+    bool IsCollisionShape(Entity e);
+    // "Cells / Lights": what 'e' is under, from the top; "" at the top level.
+    std::string PathAbove(Scene& scene, Entity e);
 
     // Whether 'e' is of a kind the filter's "t:" words name (see HierarchyFilter).
     bool IsOfType(Entity e, const std::string& type);

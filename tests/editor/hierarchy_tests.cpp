@@ -2,9 +2,12 @@
 // drop (SceneEditing::MoveEntities), Duplicate (next to its original, every component copied), the editor's marks (lock, hidden
 // in the editor: inherited, saved, skipped by picking and by an editor view's extraction), and the Inspector's Reset / Copy /
 // Paste values.
+#include "editor/EntityBounds.h"
+#include "editor/HierarchyModel.h"
 #include "editor/SceneEditing.h"
 #include "editor/TransformEditing.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "physics/ColliderComponent.h"
 #include "renderer/Systems/LightPacking.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
@@ -322,6 +325,42 @@ static void TestMultiObjectTransform()
     CHECK(!TransformEditing::CopyChangedAxes(AxesEdit{ { 5, 2, 3 }, { 5, 2, 3 }, e0, e0, { 1, 1, 1 }, { 1, 1, 1 } }, others, 1));
 }
 
+// What is only there to be bumped into, where things are, and what a view goes to.
+static void TestCollisionShapes()
+{
+    Scene scene;
+    const auto cube = [] { return std::make_shared<Mesh>(std::shared_ptr<MeshResource>(MeshResource::CreateCube("cube", 2.0f)), nullptr); };
+    const auto at = [&](const char* name, Entity parent, float x, bool seen, bool solid)
+    {
+        Entity e = scene.CreateEntity(name, parent);
+        e.Get<TransformComponent>().position = { x, 0, 0 };
+        auto& r = e.Add<MeshRendererComponent>();
+        r.mesh = cube();
+        r.visible = seen;
+        if (solid) e.Add<ColliderComponent>();
+        return e;
+    };
+    const Entity house = scene.CreateEntity("House"), folder = scene.CreateEntity("Collision", house);
+    const Entity wall = at("Wall", house, 10.0f, true, true), shape = at("COL_Wall", folder, 100.0f, false, true);
+    Entity parts = scene.CreateEntity("COL_Parts", folder);
+    parts.Add<ColliderComponent>();
+    const Entity part = at("part", parts, 200.0f, false, false), off = at("Switched off", house, 50.0f, false, false);
+    CHECK(IsCollisionShape(shape) && IsCollisionShape(parts) && IsCollisionShape(part) && !IsCollisionShape(wall) && !IsCollisionShape(off) && !IsCollisionShape(house));
+    CHECK(IsOfType(shape, "collision") && !IsOfType(shape, "mesh") && IsOfType(wall, "mesh") && !IsOfType(parts, "empty") && IsOfType(folder, "empty"));
+    CHECK(PathAbove(scene, shape) == "House / Collision" && PathAbove(scene, house).empty());
+
+    TransformSystem::Update(scene);
+    DirectX::XMFLOAT3 lo, hi;
+    CHECK(ComputeSubtreeBox(house, lo, hi) && Near(lo.x, 9.0f) && Near(hi.x, 11.0f));            // what is seen of it
+    CHECK(ComputeSubtreeBox(shape, lo, hi) && Near(lo.x, 99.0f) && ComputeSubtreeBox(folder, lo, hi) && Near(hi.x, 201.0f));      // asked about itself
+    const EntityBounds view = ComputeFramingBounds({ house });
+    CHECK(Near(view.center.x, 10.0f) && view.radius < 2.0f);
+    const Entity lamps = scene.CreateEntity("Lights");
+    for (const float x : { 4.0f, 8.0f }) { Entity l = scene.CreateEntity("lamp", lamps); l.Add<LightComponent>(); l.Get<TransformComponent>().position = { x, 0, 0 }; }
+    TransformSystem::Update(scene);
+    CHECK(Near(ComputeFramingBounds({ lamps }).center.x, 6.0f) && Near(ComputeFramingBounds({ lamps }).radius, 2.0f));
+}
+
 int main()
 {
     struct Test { const char* name; void (*fn)(); };
@@ -335,6 +374,7 @@ int main()
         { "picking skips hidden, a click skips locked",        TestPickingSkipsHiddenAndLocked },
         { "an editor view leaves hidden meshes, lights out",   TestEditorViewLeavesHiddenOut },
         { "inspector: copy, paste, reset values",              TestInspectorCopyPasteReset },
+        { "collision shapes: known, not in the way",            TestCollisionShapes },
         { "inspector: several selected, the edited axis to all", TestMultiObjectTransform },
     };
     for (const Test& t : tests)

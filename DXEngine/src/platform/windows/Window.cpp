@@ -4,7 +4,12 @@
 #include "WindowsInput.h"
 #include "events/ApplicationEvent.h"
 #include <windowsx.h>
+#include <shellapi.h>
 #include "events/MouseEvent.h"
+
+#ifdef _MSC_VER
+#pragma comment(lib, "shell32.lib")     // DragQueryFileW
+#endif
 
 namespace DXEngine {
 
@@ -297,6 +302,26 @@ namespace DXEngine {
 			// modifier here (the editor camera's Alt + drag): keep it one. Alt+F4 and the title bar's menu still work.
 			if ((wParam & 0xFFF0) == SC_KEYMENU && lParam == 0) return 0;
 			break;
+		case WM_DROPFILES:
+		{
+			const HDROP drop = reinterpret_cast<HDROP>(wParam);
+			std::vector<std::string> paths;
+			for (UINT i = 0, n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0); i < n; ++i)
+			{
+				std::wstring wide(DragQueryFileW(drop, i, nullptr, 0) + 1, L'\0');
+				wide.resize(DragQueryFileW(drop, i, wide.data(), static_cast<UINT>(wide.size())));
+				std::string path(static_cast<size_t>(WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr)), '\0');
+				WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), path.data(), static_cast<int>(path.size()), nullptr, nullptr);
+				if (!path.empty()) paths.push_back(std::move(path));
+			}
+			POINT at{};
+			DragQueryPoint(drop, &at);
+			DragFinish(drop);
+			SetForegroundWindow(hWnd);
+			FilesDroppedEvent e(std::move(paths), at.x, at.y);
+			if (m_EventCallback) m_EventCallback(e);
+			return 0;
+		}
 		case WM_CLOSE:                       // the X, Alt+F4, RequestClose: the app may say not yet
 		{
 			WindowCloseEvent e;
@@ -338,6 +363,10 @@ namespace DXEngine {
 	void Window::QuitWindow()
 	{
 		DestroyWindow(hwnd);
+	}
+	void Window::AcceptFiles()
+	{
+		DragAcceptFiles(hwnd, TRUE);
 	}
 	void Window::RequestClose()
 	{
