@@ -10,6 +10,9 @@
 //     t.save = [](ComponentSaveContext& ctx, Entity e, Json::Value& out) { ... out.Set("myThing", ...); };
 //     t.load = [](ComponentLoadContext& ctx, Entity e, const Json::Value& in) { if (in["myThing"].IsObject()) ... };
 //
+// A component of plain settings needs none of that: Describe<MyComponent>(types, "My thing", "myThing") and a line for each setting
+// (scene/ComponentFields.h) make its save, load and share.
+//
 // The order types are registered in is the order they are saved, loaded and copied in. It matters where one component reads
 // another while it is loaded (a mesh renderer that draws the terrain loaded before it): register the one that is read first.
 // The engine's own are registered by RegisterBuiltinComponents (scene/BuiltinComponents.cpp), which is the list to read.
@@ -20,6 +23,7 @@
 #include <entt/entt.hpp>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,6 +34,7 @@ namespace DXEngine
     namespace Json { class Value; }
     struct ComponentSaveContext;      // scene/ComponentSerialization.h
     struct ComponentLoadContext;
+    struct ComponentDescription;      // scene/ComponentFields.h
 
     namespace ComponentFlag
     {
@@ -77,6 +82,9 @@ namespace DXEngine
         std::function<void(ComponentLoadContext& ctx, Entity entity, const Json::Value& in)> load;
         // After every type's 'load' ran for the entity: for what depends on components registered later. Usually null.
         std::function<void(ComponentLoadContext& ctx, Entity entity, const Json::Value& in)> afterLoad;
+
+        // Its settings, one by one (Describe). Null: it has functions of its own for everything.
+        std::shared_ptr<const ComponentDescription> description;
 
         bool Is(uint32_t flag) const { return (flags & flag) != 0; }
     };

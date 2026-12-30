@@ -11,6 +11,7 @@
 #include "physics/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ComponentFields.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
 #include "scene/ReflectionProbeComponent.h"
@@ -25,6 +26,7 @@
 #include "scene/water/WaterWavesComponent.h"
 #include "serialization/Json.h"
 #include "ui/ScreenComponents.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -358,6 +360,138 @@ static void TestCopiesAreAsTheyWere(const std::vector<Kind>& kinds)
     CHECK(!copied.FindByName("character").Get<CharacterControllerComponent>().runtime.grounded);
 }
 
+// ------------------------------------------------------------------------------------------------ descriptions
+enum class GateKind : uint8_t { Wood, Iron, Fog };
+struct GateLook { float shine = 0.25f; uint32_t seed = 1; };
+struct GateRuntime
+{
+    bool open = false;
+    GateRuntime() = default;
+    GateRuntime(const GateRuntime&) {}
+    GateRuntime& operator=(const GateRuntime&) { open = false; return *this; }
+};
+struct GateComponent
+{
+    float width = 3.0f;
+    int   most = -4;
+    bool  locked = true;
+    GateKind kind = GateKind::Iron;
+    uint8_t side = 1;
+    DirectX::XMFLOAT2 at{ 0.0f, 1.0f };
+    DirectX::XMFLOAT3 tint{ 0.5f, 0.5f, 0.5f };
+    std::string says = "Halt", picture;
+    Uuid  opensWith;
+    float thickness = 0.5f;
+    GateLook look;
+    std::vector<int> keys;
+    GateRuntime runtime;
+};
+
+// A component that nobody but this test knows: its description is all there is, and it is saved, loaded, shared and duplicated.
+static void TestADescriptionIsEnough()
+{
+    ComponentRegistry& types = ComponentRegistry::Get();
+    Describe<GateComponent>(types, "Test gate", "gate")
+        .Number("width", &GateComponent::width, "Width", 0.5, 20.0)
+        .Whole("most", &GateComponent::most, "At most", -10, 10)
+        .YesNo("locked", &GateComponent::locked, "Locked")
+        .Choice("kind", &GateComponent::kind, "Kind", { { GateKind::Wood, "wood", "Of wood" }, { GateKind::Iron, "iron", "Of iron" }, { GateKind::Fog, "fog", "A fog" } }).IfChanged()
+        .Choice("side", &GateComponent::side, "Side", { { 0, "left", "Left" }, { 1, "right", "Right" } })
+        .Vector("at", &GateComponent::at, "At").Within(0.0, 100.0)
+        .Colour("tint", &GateComponent::tint, "Tint")
+        .Text("says", &GateComponent::says, "Says").IfMissing("")
+        .File("picture", &GateComponent::picture, "Picture", FieldFile::Picture)
+        .Entity("opensWith", &GateComponent::opensWith, "Opens with").OwnPerCopy()
+        .Number("thickness", &GateComponent::thickness, "Thickness").IfMissing(0.0).WrittenIf([](const GateComponent& g) { return g.locked; })
+        .Own("keys", "Keys", [](const GateComponent& g, Json::Value& out) { Json::Value a = Json::Value::MakeArray(); for (const int k : g.keys) a.Push(k); out.Set("keys", std::move(a)); },
+             [](ComponentLoadContext&, GateComponent& g, const Json::Value& in) { for (size_t i = 0; i < in["keys"].Size(); ++i) g.keys.push_back(in["keys"].At(i).AsInt()); })
+        .Inside(&GateComponent::look)
+        .Number("shine", &GateLook::shine, "Shine", 0.0, 1.0)
+        .Whole("seed", &GateLook::seed, "Seed", 0, 4294967295.0)
+        .Repair([](ComponentLoadContext& ctx, GateComponent& g) { if (g.thickness > g.width) { ctx.Warn("too thick"); g.thickness = g.width; } });
+
+    Scene scene;
+    Entity e = scene.CreateEntity("Gate");
+    GateComponent& g = e.Add<GateComponent>();
+    g.width = 7.5f; g.most = 9; g.locked = true; g.kind = GateKind::Fog; g.side = 0; g.at = { 3.0f, 4.0f }; g.tint = { 1.0f, 0.0f, 0.5f }; g.says = "Go"; g.picture = "assets/a.png";
+    g.opensWith = Id(0x99); g.thickness = 0.75f; g.look = { 0.5f, 4294967295u }; g.keys = { 4, 5 }; g.runtime.open = true;
+    const std::string text = Saved(scene);
+    Scene back;
+    CHECK(Load(text, back).warnings.empty() && Saved(back) == text);
+    const GateComponent& b = back.FindByName("Gate").Get<GateComponent>();
+    CHECK(b.width == 7.5f && b.most == 9 && b.kind == GateKind::Fog && b.side == 0 && b.at.y == 4.0f && b.tint.z == 0.5f && b.says == "Go" && b.picture == "assets/a.png");
+    CHECK(b.opensWith == Id(0x99) && b.thickness == 0.75f && b.look.shine == 0.5f && b.look.seed == 4294967295u && b.keys == std::vector<int>({ 4, 5 }) && !b.runtime.open);
+
+    // what is at its default, or not wanted, or nobody, is left out; the rest stands in the order of the description
+    e.Get<GateComponent>() = GateComponent{};
+    e.Get<GateComponent>().locked = false;
+    const Json::Value plain = Json::Parse(Saved(scene)).value["entities"].At(0)["gate"];
+    CHECK(plain.Keys() == std::vector<std::string>({ "width", "most", "locked", "side", "at", "tint", "says", "picture", "keys", "shine", "seed" }));
+
+    const auto read = [&](const std::string& gate, size_t warnings)
+    {
+        Scene s;
+        const auto loaded = Load("{ \"format\": \"dxengine.scene\", \"version\": 2, \"entities\": [ { \"id\": \"0000000000000001\", \"name\": \"Gate\", \"gate\": " + gate + " } ] }", s);
+        if (loaded.warnings.size() != warnings) { std::printf("  FAILED: %zu warnings for %s\n", loaded.warnings.size(), gate.c_str()); for (const auto& w : loaded.warnings) std::printf("    %s\n", w.c_str()); ++g_failed; }
+        for (const auto& w : loaded.warnings) CHECK(w == "too thick" || w.find("'Gate' (0000000000000001): test gate '") == 0);
+        return s.FindByName("Gate").Get<GateComponent>();
+    };
+    const GateComponent old = read("{}", 0);                                    // from before any of it: a new one's, but for what is said otherwise
+    CHECK(old.width == 3.0f && old.most == -4 && old.locked && old.kind == GateKind::Iron && old.says.empty() && old.thickness == 0.0f && old.look.seed == 1);
+    const GateComponent far = read("{ \"width\": 1000, \"most\": -99, \"at\": [ -1, 50 ], \"seed\": 1e12, \"thickness\": 400 }", 5);
+    CHECK(far.width == 20.0f && far.most == -10 && far.at.x == 0.0f && far.at.y == 50.0f && far.look.seed == 4294967295u && far.thickness == 20.0f);
+    const GateComponent odd = read("{ \"width\": \"x\", \"most\": [], \"locked\": 1, \"kind\": \"gold\", \"side\": 0, \"at\": [ 1 ], \"tint\": [ 1, 2, \"x\" ], \"says\": 5, \"opensWith\": \"me\" }", 9);
+    CHECK(odd.width == 3.0f && odd.most == -4 && odd.locked && odd.kind == GateKind::Iron && odd.side == 1 && odd.at.y == 1.0f && odd.tint.y == 0.5f && odd.says.empty() && !odd.opensWith);
+
+    // a linked copy takes everything but what is its own; one that has none yet, that too
+    Entity twin = scene.CreateEntity("Twin"), fresh = scene.CreateEntity("Fresh");
+    e.Get<GateComponent>().opensWith = Id(0x11);
+    e.Get<GateComponent>().width = 9.0f;
+    e.Get<GateComponent>().runtime.open = true;
+    twin.Add<GateComponent>().opensWith = Id(0x22);
+    const ComponentType* type = types.FindByKey("gate");
+    for (const Entity& to : { twin, fresh }) type->share(scene, e.Id(), scene, to.Id());
+    CHECK(twin.Get<GateComponent>().width == 9.0f && twin.Get<GateComponent>().opensWith == Id(0x22) && fresh.Get<GateComponent>().opensWith == Id(0x11) && !fresh.Get<GateComponent>().runtime.open);
+    Entity copy = scene.CreateEntity("Copy");
+    types.CopyComponents(scene, e.Id(), scene, copy.Id());
+    CHECK(copy.Get<GateComponent>().width == 9.0f && copy.Get<GateComponent>().opensWith == Id(0x11) && !copy.Get<GateComponent>().runtime.open);
+}
+
+// How many members a struct has
+struct Anything { template<class T> operator T() const; };
+template<class T, class... A> consteval size_t Members()
+{
+    if constexpr (requires { T{ A{}..., Anything{} }; }) return Members<T, A..., Anything>();
+    else return sizeof...(A);
+}
+static_assert(Members<GateLook>() == 2 && Members<GateComponent>() == 14);
+
+// A setting that somebody adds to one of these structs and forgets to describe would be lost by saving
+static void TestEverySettingIsDescribed()
+{
+    struct Row { const char* key; size_t members; size_t others; };                 // others: what is no setting (runtime), or described together with another
+    const Row rows[] = {
+        { "rotator", Members<RotatorComponent>(), 0 },
+        { "viewRange", Members<ViewRangeComponent>(), 0 },
+        { "mover", Members<MoverComponent>(), 1 },
+        { "gate", Members<GateComponent>() + Members<GateLook>(), 2 },
+    };
+    size_t described = 0;
+    for (const ComponentType& type : ComponentRegistry::Get().All())
+    {
+        if (!type.description) continue;
+        ++described;
+        const Row* row = std::find_if(std::begin(rows), std::end(rows), [&](const Row& r) { return type.key == r.key; });
+        if (row == std::end(rows)) { std::printf("  FAILED: '%s' is not in this list\n", type.key.c_str()); ++g_failed; continue; }
+        if (type.description->fields.size() + row->others != row->members)
+        {
+            std::printf("  FAILED: '%s' has %zu members and %zu settings (and %zu others)\n", type.key.c_str(), row->members, type.description->fields.size(), row->others);
+            ++g_failed;
+        }
+    }
+    CHECK(described == std::size(rows));
+}
+
 int main(int argc, char** argv)
 {
     g_write = argc > 1 && std::strcmp(argv[1], "--write") == 0;
@@ -365,6 +499,8 @@ int main(int argc, char** argv)
     TestTheTextsAreAsTheyWere(kinds);
     TestBadValuesBecomeWhatTheyDid(kinds);
     TestCopiesAreAsTheyWere(kinds);
+    TestADescriptionIsEnough();
+    TestEverySettingIsDescribed();
     if (g_write) std::printf("written: %s\n", FileOf("").c_str());
     std::printf(g_failed ? "%d FAILED\n" : "ok\n", g_failed);
     return g_failed ? 1 : 0;

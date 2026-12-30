@@ -5,11 +5,13 @@
 // reads another while it is loaded, the one that is read comes first: the terrain and the water before the
 // mesh renderer that draws them, the renderer before the terrain's layers are matched to its material (Terrain's afterLoad).
 //
-// A new component: add it to Components.h (or its own header), register it at the end of RegisterBuiltinComponents with its
-// save / load (and a copy of its own when a duplicate must differ from the original), and give it an Inspector editor.
+// A new component: add it to Components.h (or its own header) and describe it, a line for each setting (ComponentFields.h), at its place in
+// RegisterBuiltinComponents. One of lists, files or built things gets a save and a load of its own instead. A copy of its own when a
+// duplicate must differ from the original, and an Inspector editor.
 // ============================================================================
 #include "dxpch.h"
 #include "ComponentRegistry.h"
+#include "ComponentFields.h"
 #include "ComponentSerialization.h"
 #include "ParticleSerialization.h"
 #include "Scene.h"
@@ -510,16 +512,6 @@ namespace DXEngine
             if (had) toScene.Registry().get<ParticleEmitterComponent>(to).trigger = trigger;
         }
 
-        // which Trigger a Mover waits for is about where it is: each linked copy keeps its own
-        void ShareMover(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            const MoverComponent* own = toScene.Registry().try_get<MoverComponent>(to);
-            const bool had = own != nullptr;
-            const Uuid trigger = had ? own->trigger : Uuid();
-            ShareKeepingRuntime<MoverComponent>(fromScene, from, toScene, to);
-            if (had) toScene.Registry().get<MoverComponent>(to).trigger = trigger;
-        }
-
         void ShareSceneDoor(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             const SceneDoorComponent* own = toScene.Registry().try_get<SceneDoorComponent>(to);
@@ -754,64 +746,34 @@ namespace DXEngine
             e.Add<CharacterControllerComponent>(c);
         }
 
-        void SaveRotator(ComponentSaveContext&, Entity e, Value& o)
+        // ---------------------------------------------------------------- described: what they are made of is all there is to say (ComponentFields.h)
+        void DescribeRotator(ComponentRegistry& registry)
         {
-            const RotatorComponent& r = e.Get<RotatorComponent>();
-            Value rj = Value::MakeObject();
-            rj.Set("axis", Floats(&r.axis.x, 3)).Set("degreesPerSecond", r.degreesPerSecond).Set("localAxis", r.localAxis);
-            o.Set("rotator", std::move(rj));
+            Describe<RotatorComponent>(registry, "Rotator", "rotator")
+                .Vector("axis", &RotatorComponent::axis, "Axis").Step(0.01)
+                .Number("degreesPerSecond", &RotatorComponent::degreesPerSecond, "Speed", -36000.0, 36000.0).Step(0.5).Unit("%.1f deg/s")
+                .YesNo("localAxis", &RotatorComponent::localAxis, "Own axis").Hint("On: the axis turns with the object. Off: a world axis.");
         }
 
-        void LoadRotator(ComponentLoadContext& ctx, Entity e, const Value& j)
+        void DescribeViewRange(ComponentRegistry& registry)
         {
-            if (!j["rotator"].IsObject()) return;
-            const Value& rj = j["rotator"];
-            RotatorComponent r;
-            if (rj.Has("axis") && !ReadFloats(rj["axis"], &r.axis.x, 3)) ctx.Warn(ctx.who + ": rotator axis is not 3 numbers, kept the default");
-            ReadClamped(ctx, rj, "rotator", "degreesPerSecond", r.degreesPerSecond, -36000.0f, 36000.0f);
-            r.localAxis = rj["localAxis"].AsBool(r.localAxis);
-            e.Add<RotatorComponent>(r);
+            Describe<ViewRangeComponent>(registry, "View range", "viewRange")
+                .Number("distance", &ViewRangeComponent::distance, "Distance", 0.0, 100000.0).Step(1.0).Unit("%.0f m")
+                    .Hint("The game draws this object, and everything below it, only while the camera is this near. For a place that mountains or walls hide from further away.")
+                .Vector("centre", &ViewRangeComponent::centre, "Centre").Step(0.1);
         }
 
-        void SaveViewRange(ComponentSaveContext&, Entity e, Value& o)
+        void DescribeMover(ComponentRegistry& registry)
         {
-            const ViewRangeComponent& r = e.Get<ViewRangeComponent>();
-            Value rj = Value::MakeObject();
-            rj.Set("distance", r.distance).Set("centre", Floats(&r.centre.x, 3));
-            o.Set("viewRange", std::move(rj));
-        }
-
-        void LoadViewRange(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["viewRange"].IsObject()) return;
-            const Value& rj = j["viewRange"];
-            ViewRangeComponent r;
-            ReadClamped(ctx, rj, "view range", "distance", r.distance, 0.0f, 100000.0f);
-            if (rj.Has("centre") && !ReadFloats(rj["centre"], &r.centre.x, 3)) ctx.Warn(ctx.who + ": the view range's centre is not 3 numbers, kept the default");
-            e.Add<ViewRangeComponent>(r);
-        }
-
-        void SaveMover(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const MoverComponent& m = e.Get<MoverComponent>();
-            Value mj = Value::MakeObject();
-            mj.Set("offset", Floats(&m.offset.x, 3)).Set("duration", m.duration).Set("pingPong", m.pingPong).Set("smooth", m.smooth);
-            if (m.trigger) mj.Set("trigger", m.trigger.ToString()).Set("stay", m.stay);
-            o.Set("mover", std::move(mj));
-        }
-
-        void LoadMover(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["mover"].IsObject()) return;
-            const Value& mj = j["mover"];
-            MoverComponent m;
-            if (mj.Has("offset") && !ReadFloats(mj["offset"], &m.offset.x, 3)) ctx.Warn(ctx.who + ": mover offset is not 3 numbers, kept the default");
-            ReadClamped(ctx, mj, "mover", "duration", m.duration, 0.0f, 3600.0f);
-            m.pingPong = mj["pingPong"].AsBool(m.pingPong);
-            m.smooth = mj["smooth"].AsBool(m.smooth);
-            if (mj.Has("trigger") && !Uuid::Parse(mj["trigger"].AsString(), m.trigger)) ctx.Warn(ctx.who + ": the trigger the mover waits for is not an id, it moves by itself");
-            ReadClamped(ctx, mj, "mover", "stay", m.stay, 0.0f, 3600.0f);
-            e.Add<MoverComponent>(m);
+            Describe<MoverComponent>(registry, "Mover", "mover")
+                .Vector("offset", &MoverComponent::offset, "Offset").Step(0.05)
+                .Number("duration", &MoverComponent::duration, "Duration", 0.0, 3600.0).Step(0.05).Unit("%.2f s").Hint("Seconds for one way")
+                .YesNo("pingPong", &MoverComponent::pingPong, "Back and forth").Hint("Off: it goes once and stays at the end")
+                .YesNo("smooth", &MoverComponent::smooth, "Ease").Hint("Slows down at the ends")
+                // (which one it waits for is about where it is)
+                .Entity("trigger", &MoverComponent::trigger, "Waits for").OwnPerCopy().Hint("A Trigger: it moves while somebody is in there. Nothing: it moves all the time.")
+                .Number("stay", &MoverComponent::stay, "Stays", 0.0, 3600.0).Step(0.05).Unit("%.2f s").Hint("How long it waits at the end, once the last one has left")
+                    .WrittenIf([](const MoverComponent& m) { return !m.trigger.IsNull(); });
         }
 
         void SaveKeyframes(ComponentSaveContext&, Entity e, Value& o) { o.Set("keyframes", KeyframesJson::Write(e.Get<KeyframesComponent>())); }
@@ -1473,14 +1435,9 @@ namespace DXEngine
         t = &registry.Register<CharacterControllerComponent>("Character controller", "character");
         t->save = SaveCharacter; t->load = LoadCharacter; t->share = ShareKeepingRuntime<CharacterControllerComponent>;
 
-        t = &registry.Register<RotatorComponent>("Rotator", "rotator");
-        t->save = SaveRotator; t->load = LoadRotator;
-
-        t = &registry.Register<ViewRangeComponent>("View range", "viewRange");
-        t->save = SaveViewRange; t->load = LoadViewRange;
-
-        t = &registry.Register<MoverComponent>("Mover", "mover");
-        t->save = SaveMover; t->load = LoadMover; t->share = ShareMover;
+        DescribeRotator(registry);
+        DescribeViewRange(registry);
+        DescribeMover(registry);
 
         t = &registry.Register<ColliderComponent>("Collider", "collider");
         t->save = SaveCollider; t->load = LoadCollider;
