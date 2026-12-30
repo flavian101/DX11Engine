@@ -11,12 +11,15 @@
 #include "physics/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "game/Triggers.h"
 #include "scene/ComponentFields.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "scene/SceneSerializer.h"
+#include "scene/animation/AnimationEvents.h"
+#include "scene/animation/AnimationStates.h"
 #include "scene/animation/RootMotion.h"
 #include "scene/keyframes/KeyframesComponent.h"
 #include "scene/path/PathComponent.h"
@@ -398,6 +401,66 @@ static void TestRulesBetweenSettings()
     CHECK(linked.Get<CameraComponent>().primary);
 }
 
+// Whatever a component names that is duplicated along is the copy afterwards. It is looked for in the saved text, so a component that names somebody and
+// does not say so (ComponentType::entities) is found.
+static void NamedIn(const Json::Value& v, std::vector<std::string>& out)
+{
+    Uuid id;
+    if (v.IsString() && v.AsString().size() == 16 && Uuid::Parse(v.AsString(), id)) out.push_back(v.AsString());
+    if (v.IsArray()) for (size_t i = 0; i < v.Size(); ++i) NamedIn(v.At(i), out);
+    if (v.IsObject()) for (const std::string& key : v.Keys()) NamedIn(v[key], out);
+}
+
+static void TestWhatIsNamedIsFollowed(const std::vector<Kind>& kinds)
+{
+    Scene scene;
+    Fill(scene, kinds, true);
+    const auto add = [&](const char* name, uint64_t id) { return scene.CreateEntityWithUuid(name, Id(id)); };
+    add("particles", 0x60).Add<ParticleEmitterComponent>().trigger = Id(0x7a);
+    add("keyframes", 0x61).Add<KeyframesComponent>().trigger = Id(0x7a);
+    AnimationValue value;
+    value.name = "Near"; value.kind = AnimationValueKind::YesNo; value.source = AnimationSource::InTrigger; value.trigger = Id(0x7b);
+    AnimationStatesComponent& states = add("states", 0x62).Add<AnimationStatesComponent>();
+    states.values = { value, value };
+    states.values[1].name = "Nearer"; states.values[1].trigger = Id(0x7a);
+    AnimationEvent happens;
+    happens.clip = "Walk"; happens.name = "Step"; happens.does = AnimationEventDoes::Particles; happens.target = Id(0x7e);
+    add("events", 0x63).Add<AnimationEventsComponent>().events = { happens };
+
+    // all of them once more, together with whom they name
+    std::vector<std::pair<Entity, Entity>> pairs;
+    std::vector<Entity> originals;
+    for (const auto e : scene.Registry().view<NameComponent>()) originals.push_back(scene.Wrap(e));
+    for (Entity& e : originals)
+    {
+        Entity copy = scene.CreateEntity("copy of " + e.Get<NameComponent>().name);
+        ComponentRegistry::Get().CopyComponents(scene, e.Id(), scene, copy.Id());
+        pairs.push_back({ e, copy });
+    }
+    for (const uint64_t named : { 0x7a, 0x7b, 0x7c, 0x7d, 0x7e }) pairs.push_back({ add("named", named), scene.CreateEntityWithUuid("its copy", Id(named + 0x100)) });
+    Triggers::Copied(scene, pairs);
+
+    size_t followed = 0, kept = 0;
+    const Json::Value text = Json::Parse(Saved(scene)).value;
+    for (size_t i = 0; i < text["entities"].Size(); ++i)
+    {
+        const Json::Value& e = text["entities"].At(i);
+        const bool copy = e["name"].AsString().find("copy of ") == 0;
+        for (const std::string& key : e.Keys())
+        {
+            std::vector<std::string> ids;
+            if (e[key].IsObject()) NamedIn(e[key], ids);
+            for (const std::string& id : ids)
+            {
+                const bool its = id.substr(0, 14) == "00000000000001";
+                if (its != copy) { std::printf("  FAILED: '%s' of '%s' names %s\n", key.c_str(), e["name"].AsString().c_str(), id.c_str()); ++g_failed; }
+                ++(copy ? followed : kept);
+            }
+        }
+    }
+    CHECK(followed == 13 && kept == 13);                                        // eight in the plain ones (Follow path has two), five here
+}
+
 // ------------------------------------------------------------------------------------------------ descriptions
 enum class GateKind : uint8_t { Wood, Iron, Fog };
 struct GateLook { float shine = 0.25f; uint32_t seed = 1; };
@@ -439,7 +502,7 @@ static void TestADescriptionIsEnough()
         .Colour("tint", &GateComponent::tint, "Tint")
         .Text("says", &GateComponent::says, "Says").IfMissing("")
         .File("picture", &GateComponent::picture, "Picture", FieldFile::Picture)
-        .Entity("opensWith", &GateComponent::opensWith, "Opens with").OwnPerCopy()
+        .Entity("opensWith", &GateComponent::opensWith, "Opens with", LinkTo::Trigger).OwnPerCopy()
         .Number("thickness", &GateComponent::thickness, "Thickness").IfMissing(0.0).WrittenIf([](const GateComponent& g) { return g.locked; })
         .Own("keys", "Keys", [](const GateComponent& g, Json::Value& out) { Json::Value a = Json::Value::MakeArray(); for (const int k : g.keys) a.Push(k); out.Set("keys", std::move(a)); },
              [](ComponentLoadContext&, GateComponent& g, const Json::Value& in) { for (size_t i = 0; i < in["keys"].Size(); ++i) g.keys.push_back(in["keys"].At(i).AsInt()); })
@@ -493,6 +556,13 @@ static void TestADescriptionIsEnough()
     Entity copy = scene.CreateEntity("Copy");
     types.CopyComponents(scene, e.Id(), scene, copy.Id());
     CHECK(copy.Get<GateComponent>().width == 9.0f && copy.Get<GateComponent>().opensWith == Id(0x11) && !copy.Get<GateComponent>().runtime.open);
+
+    // whom it names is followed to the copy, and one that waits for a Trigger is known there
+    Entity key = scene.CreateEntityWithUuid("Key", Id(0x11)), keyCopy = scene.CreateEntity("Key 2");
+    Triggers::Copied(scene, { { e, copy }, { key, keyCopy } });
+    CHECK(copy.Get<GateComponent>().opensWith == scene.GetUuid(keyCopy) && e.Get<GateComponent>().opensWith == Id(0x11));
+    const auto waiting = Triggers::WaitingFor(scene, keyCopy);
+    CHECK(waiting.size() == 1 && waiting[0].who == copy && waiting[0].what->key == "gate");
 }
 
 // How many members a struct has
@@ -559,6 +629,7 @@ int main(int argc, char** argv)
     TestBadValuesBecomeWhatTheyDid(kinds);
     TestCopiesAreAsTheyWere(kinds);
     TestRulesBetweenSettings();
+    TestWhatIsNamedIsFollowed(kinds);
     TestADescriptionIsEnough();
     TestEverySettingIsDescribed();
     if (g_write) std::printf("written: %s\n", FileOf("").c_str());

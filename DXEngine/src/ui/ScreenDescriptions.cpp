@@ -36,7 +36,7 @@ namespace DXEngine
             .Number("opacity", &R::opacity, "Opacity", 0.0, 1.0).Usual(0.0, 1.0).Hint("Of it and of all that is in it")
             .Whole("order", &R::order, "Order", -10000, 10000).Step(0.1).Hint("The higher one is over the lower one")
             .YesNo("visible", &R::visible, "Visible")
-            .Entity("trigger", &R::trigger, "Waits for").OwnPerCopy().Hint("It is seen while somebody is in this Trigger. Nothing: its own; without one it is seen from the start.")
+            .Entity("trigger", &R::trigger, "Waits for", LinkTo::Trigger).OrItsOwn().OwnPerCopy().Hint("It is seen while somebody is in this Trigger. Nothing: its own; without one it is seen from the start.")
             .Number("delay", &R::delay, "After", 0.0, 3600.0).IfChanged().Step(0.02).Unit("%.2f s").Hint("Seconds later")
             .Number("fadeIn", &R::fadeIn, "Fade in", 0.0, 60.0).IfChanged().Step(0.02).Unit("%.2f s")
             .Number("fadeOut", &R::fadeOut, "Fade out", 0.0, 60.0).IfChanged().Step(0.02).Unit("%.2f s")
@@ -77,7 +77,7 @@ namespace DXEngine
                 { ButtonDoes::OpenMenu, "openMenu", "Opens a menu" }, { ButtonDoes::Quit, "quit", "Quits the game" } }).Hint("What it does")
             .File("scene", &B::scene, "Scene", FieldFile::Scene).Hint("Build Game takes it along")
             .Text("arriveAt", &B::arriveAt, "Arrives at").Hint("The name of an object there. Nothing: where that scene's character stands.")
-            .Entity("menu", &B::menu, "Menu").OwnPerCopy().Hint("The object with the Screen Menu that opens. The one this button is in closes.")
+            .Entity("menu", &B::menu, "Menu", LinkTo::Menu).OwnPerCopy().Hint("The object with the Screen Menu that opens. The one this button is in closes.")
             .Colour("idle", &B::idle, "Colour")
             .Colour("chosen", &B::chosen, "Chosen");
 

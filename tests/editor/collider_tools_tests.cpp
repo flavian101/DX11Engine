@@ -6,6 +6,11 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorPrefs.h"
 #include "editor/SceneEditing.h"
+#include "editor/TriggerNotes.h"
+#include "audio/SoundComponents.h"
+#include "scene/SceneDoorComponent.h"
+#include "scene/animation/AnimationStates.h"
+#include "scene/path/PathComponent.h"
 #include "physics/ColliderShapes.h"
 #include "physics/RigidBodies.h"
 #include "physics/PhysicsShape.h"
@@ -23,6 +28,7 @@
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/TransformSystem.h"
 #include "scene/rock/RockComponent.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -319,6 +325,41 @@ static void TestTriggers()
 }
 
 // A Reflection probe: its box shows while it is selected, and goes to the walls of the room it stands in
+// What the Inspector says under a Trigger
+static void TestTriggerNotes()
+{
+    Scene scene;
+    Entity area = scene.CreateEntity("area");
+    area.Add<TriggerComponent>();
+    const Uuid it = scene.GetUuid(area);
+    const auto says = [&](size_t notes, std::initializer_list<const char*> texts)
+    {
+        const std::vector<std::string> all = TriggerNotes(scene, area);
+        bool found = all.size() == notes;
+        for (const char* text : texts) found &= std::any_of(all.begin(), all.end(), [&](const std::string& n) { return n.find(text) != std::string::npos; });
+        if (!found) for (const std::string& n : all) std::printf("    it says: %s\n", n.c_str());
+        return found;
+    };
+    CHECK(says(1, { "Nothing waits for it yet" }));
+    scene.CreateEntity("cart").Add<PathFollowerComponent>().trigger = it;
+    CHECK(says(1, { "Somebody inside moves: cart" }));
+    scene.CreateEntity("door").Add<MoverComponent>().trigger = it;
+    CHECK(says(1, { "cart", "door" }));
+    Entity guard = scene.CreateEntity("guard");
+    guard.Add<AnimationStatesComponent>().values.resize(1);
+    guard.Get<AnimationStatesComponent>().values[0].source = AnimationSource::InTrigger;
+    guard.Get<AnimationStatesComponent>().values[0].trigger = it;
+    CHECK(says(2, { "changes the animation of: guard" }));
+    scene.CreateEntity("smoke").Add<ParticleEmitterComponent>().trigger = it;
+    area.Add<SceneDoorComponent>();
+    area.Add<SoundSpaceComponent>();
+    CHECK(says(5, { "starts: smoke", "Scene Door", "Sound Space, too" }));
+    area.Get<TriggerComponent>().characters = false;
+    CHECK(says(1, { "It is the shape of a Sound Space." }));
+    area.Remove<SoundSpaceComponent>();
+    CHECK(says(1, { "It notices nobody." }));
+}
+
 static void TestReflectionProbes()
 {
     Scene scene;
@@ -539,6 +580,7 @@ int main()
         { "a Scatter stands still",            TestAScatterStandsStill },
         { "let them fall",                     TestLetThemFall },
         { "Triggers",                          TestTriggers },
+        { "what a Trigger sets off",           TestTriggerNotes },
         { "Reflection probes",                 TestReflectionProbes },
         { "Colliders for many things at once", TestManyAtOnce },
     };

@@ -16,6 +16,8 @@
 
 namespace DXEngine
 {
+    struct ComponentType;
+
     class TriggerWatch
     {
     public:
@@ -33,8 +35,13 @@ namespace DXEngine
         // Somebody is in it. False when there is no such Trigger.
         bool Occupied(Scene& scene, Uuid trigger);
 
-        // Entities were duplicated: every original with its copy. A copied Mover (or Keyframes, Scene door, or animation value) that waited for a Trigger which was copied
-        // along waits for the copy; a copied button opens the copied menu, and a copied animation event is about the copy of what it was about.
+        // Something waits for a Trigger: whose, and which of its components
+        struct Waiting { Entity who; const ComponentType* what; };
+        // All that wait for this one, each component once, in the order of the ComponentRegistry. One on the same object counts where that is what none chosen means.
+        std::vector<Waiting> WaitingFor(Scene& scene, Entity trigger);
+
+        // Entities were duplicated: every original with its copy. Whatever a copy names (ComponentType::entities) that was copied along is the copy from now on: a Mover
+        // waits for the copied Trigger, a button opens the copied menu, and an animation event is about the copy of what it was about.
         void Copied(Scene& scene, const std::vector<std::pair<Entity, Entity>>& pairs);
     }
 }

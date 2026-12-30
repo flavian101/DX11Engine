@@ -1,16 +1,11 @@
 #include "dxpch.h"
 #include "Triggers.h"
-#include "audio/SoundComponents.h"
 #include "game/GameSystems.h"
 #include "physics/ColliderShapes.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
+#include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
-#include "scene/SceneDoorComponent.h"
-#include "scene/animation/AnimationEvents.h"
-#include "scene/animation/AnimationStates.h"
-#include "scene/keyframes/KeyframesComponent.h"
-#include "ui/ScreenComponents.h"
 #include <algorithm>
 #include <cmath>
 
@@ -148,30 +143,41 @@ namespace DXEngine
         return t && !t->runtime.inside.empty();
     }
 
+    std::vector<Triggers::Waiting> Triggers::WaitingFor(Scene& scene, Entity trigger)
+    {
+        std::vector<Waiting> all;
+        if (!trigger.IsValid()) return all;
+        const Uuid own = scene.GetUuid(trigger);
+        for (const ComponentType& type : ComponentRegistry::Get().All())
+        {
+            const auto* having = type.entities ? scene.Registry().storage(type.id) : nullptr;
+            if (!having) continue;
+            for (const entt::entity e : *having)
+            {
+                bool waits = false;
+                type.entities(scene, e, [&](const EntityLink& link)
+                {
+                    if (link.to == LinkTo::Trigger && link.inUse) waits |= link.id.IsNull() ? link.orItsOwn && e == trigger.Id() : link.id == own;
+                });
+                if (waits) all.push_back({ scene.Wrap(e), &type });
+            }
+        }
+        return all;
+    }
+
     void Triggers::Copied(Scene& scene, const std::vector<std::pair<Entity, Entity>>& pairs)
     {
-        for (const auto& [original, copy] : pairs)
+        std::unordered_map<Uuid, Uuid> copyOf;
+        for (const auto& [original, copy] : pairs) copyOf.emplace(scene.GetUuid(original), scene.GetUuid(copy));
+        for (const ComponentType& type : ComponentRegistry::Get().All())
         {
-            const auto follow = [&](Uuid& trigger)                 // (any other entity a component names, too)
-            {
-                if (trigger.IsNull()) return;
-                for (const auto& [other, its] : pairs)
-                    if (scene.GetUuid(other) == trigger) { trigger = scene.GetUuid(its); break; }
-            };
-            Entity one = copy;
-            if (MoverComponent* m = one.TryGet<MoverComponent>()) follow(m->trigger);
-            if (PathFollowerComponent* f = one.TryGet<PathFollowerComponent>()) { follow(f->trigger); follow(f->path); }
-            if (KeyframesComponent* k = one.TryGet<KeyframesComponent>()) follow(k->trigger);
-            if (SceneDoorComponent* d = one.TryGet<SceneDoorComponent>()) follow(d->trigger);
-            if (ParticleEmitterComponent* p = one.TryGet<ParticleEmitterComponent>()) follow(p->trigger);
-            if (SoundComponent* s = one.TryGet<SoundComponent>()) follow(s->trigger);
-            if (SoundSpaceComponent* s = one.TryGet<SoundSpaceComponent>()) follow(s->trigger);
-            if (ScreenRectComponent* r = one.TryGet<ScreenRectComponent>()) follow(r->trigger);
-            if (ScreenButtonComponent* b = one.TryGet<ScreenButtonComponent>()) follow(b->menu);
-            if (AnimationStatesComponent* a = one.TryGet<AnimationStatesComponent>())
-                for (AnimationValue& v : a->values) follow(v.trigger);
-            if (AnimationEventsComponent* a = one.TryGet<AnimationEventsComponent>())
-                for (AnimationEvent& happens : a->events) follow(happens.target);
+            if (!type.entities) continue;
+            for (const auto& [original, copy] : pairs)
+                if (type.has(scene, copy.Id()))
+                    type.entities(scene, copy.Id(), [&](const EntityLink& link)
+                    {
+                        if (const auto it = copyOf.find(link.id); it != copyOf.end()) link.id = it->second;
+                    });
         }
     }
 }

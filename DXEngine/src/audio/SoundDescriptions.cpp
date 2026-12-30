@@ -40,7 +40,8 @@ namespace DXEngine
             .Choice("plays", &S::plays, "Plays", { { SoundPlays::FromTheStart, "start", "From the start" }, { SoundPlays::InTrigger, "trigger", "While somebody is in a Trigger" },
                 { SoundPlays::WhenAsked, "asked", "When it is asked for" } }).Hint("Asked for: by an Animation event (a footstep), by the Screen button it is on, or by a game's code")
             .YesNo("inWorld", &S::inWorld, "From here").Hint("It is heard from where the object is: louder nearby, from its side. Off: everywhere the same (music, wind).")
-            .Entity("trigger", &S::trigger, "Waits for").OwnPerCopy().Hint("It is heard while somebody is in this Trigger. Nothing: its own.")
+            .Entity("trigger", &S::trigger, "Waits for", LinkTo::Trigger).OrItsOwn().InUseIf([](const S& s) { return s.plays == SoundPlays::InTrigger; }).OwnPerCopy()
+                .Hint("It is heard while somebody is in this Trigger. Nothing: its own.")
             .YesNo("on", &S::on, "On").IfChanged().Hint("Keyframes can turn it on and off")
             .YesNo("once", &S::once, "Only once").IfChanged().Hint("Only the first time somebody goes in")
             .YesNo("repeats", &S::repeats, "Again and again").IfChanged().Hint("Else it is played one time")
@@ -61,6 +62,6 @@ namespace DXEngine
             .Number("dull", &P::dull, "Dull", 0.0, 1.0).Usual(0.0, 1.0).Hint("How soon the high tones are gone: stone 0.2, wood and cloth 0.8")
             .Number("shutsOut", &P::shutsOut, "Shuts out", 0.0, 1.0).Usual(0.0, 1.0).Hint("How much less is heard of what is outside: the rain in a hut")
             .Number("fade", &P::fade, "Change", 0.0, 60.0).Step(0.02).Unit("%.2f s").Hint("Seconds to come in or go, when somebody walks in or out")
-            .Entity("trigger", &P::trigger, "Shape").OwnPerCopy().Hint("Its shape is the place: it counts while who listens (the camera) is in it. Nothing: its own, or the whole scene.");
+            .Entity("trigger", &P::trigger, "Shape", LinkTo::Trigger).OrItsOwn().OwnPerCopy().Hint("Its shape is the place: it counts while who listens (the camera) is in it. Nothing: its own, or the whole scene.");
     }
 }

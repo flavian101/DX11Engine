@@ -7,7 +7,7 @@
 //         .Vector("offset", &MoverComponent::offset, "Offset")
 //         .Number("duration", &MoverComponent::duration, "Duration", 0.0f, 3600.0f).Unit("%.2f s").Hint("Seconds for one way")
 //         .YesNo("pingPong", &MoverComponent::pingPong, "Back and forth")
-//         .Entity("trigger", &MoverComponent::trigger, "Waits for").OwnPerCopy();
+//         .Entity("trigger", &MoverComponent::trigger, "Waits for", LinkTo::Trigger).OwnPerCopy();
 //
 // Every line is a key in the scene file (they are written in this order), the setting and its name for people; what is behind it is about that
 // setting. The limits hold wherever it is read from a text. A setting that is missing in a file has the value a new component has.
@@ -59,6 +59,9 @@ namespace DXEngine
         std::string format, hint;                        // "%.2f s"; what to know about it (a tooltip)
         std::vector<FieldChoice> choices;
         FieldFile file = FieldFile::Any;
+        LinkTo to = LinkTo::Anything;                    // Entity: what it has to be
+        bool orItsOwn = false;                           // Entity: none means the one the component is on
+        std::function<bool(const void* component)> inUse;                                              // Entity: null: always (EntityLink::inUse)
 
         bool ownPerCopy = false;                         // linked copies: each keeps its own (which Trigger it waits for)
         bool ifChanged = false;                          // written only when it is not what a new component has
@@ -90,6 +93,9 @@ namespace DXEngine
         std::function<void(ComponentLoadContext& ctx, void* component)> repair;
 
         const ComponentField* Find(const std::string& fieldKey) const;
+
+        // The entities it names (ComponentType::entities)
+        void Links(void* component, const EntityLinkVisitor& visit) const;
 
         Json::Value ToJson(const void* component) const;
         // 'component' is a new one. Nothing is refused: what is wrong is said (ctx.Warn) and stays as a new one has it, or goes to the nearest limit.
@@ -144,7 +150,13 @@ namespace DXEngine
             Last().file = file;
             return *this;
         }
-        FieldList& Entity(const char* key, Uuid S::* member, const char* name) { return Add(key, member, name, FieldKind::Entity); }
+        FieldList& Entity(const char* key, Uuid S::* member, const char* name, LinkTo to = LinkTo::Anything)
+        {
+            Add(key, member, name, FieldKind::Entity);
+            Last().to = to;
+            m_Type->entities = [of = m_Of](Scene& scene, entt::entity e, const EntityLinkVisitor& visit) { of->Links(&scene.Registry().get<T>(e), visit); };
+            return *this;
+        }
 
         // Written and read by itself: 'save' puts it into the component's object (or leaves it out), 'load' gets that whole object.
         FieldList& Own(const char* key, const char* name, void (*save)(const T&, Json::Value&), void (*load)(ComponentLoadContext&, T&, const Json::Value&))
@@ -164,6 +176,12 @@ namespace DXEngine
         FieldList& Unit(const char* format)              { Last().format = format; return *this; }
         FieldList& Hint(const char* hint)                { Last().hint = hint; return *this; }
         FieldList& OwnPerCopy()                          { Last().ownPerCopy = true; return *this; }
+        FieldList& OrItsOwn()                            { Last().orItsOwn = true; return *this; }
+        FieldList& InUseIf(bool (*used)(const T&))
+        {
+            Last().inUse = [used](const void* c) { return used(*static_cast<const T*>(c)); };
+            return *this;
+        }
         FieldList& IfChanged()                           { Last().ifChanged = true; return *this; }
         FieldList& WrittenIf(bool (*wanted)(const T&))
         {

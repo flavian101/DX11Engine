@@ -176,6 +176,12 @@ namespace DXEngine
         return nullptr;
     }
 
+    void ComponentDescription::Links(void* component, const EntityLinkVisitor& visit) const
+    {
+        for (const ComponentField& f : fields)
+            if (f.kind == FieldKind::Entity) visit({ *static_cast<Uuid*>(f.In(component)), f.to, f.orItsOwn, !f.inUse || f.inUse(component) });
+    }
+
     Value ComponentDescription::ToJson(const void* component) const
     {
         Value o = Value::MakeObject();

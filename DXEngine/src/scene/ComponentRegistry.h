@@ -20,6 +20,7 @@
 // A game registers its own before it loads a scene (ComponentRegistry::Get() at start-up). Registering the same type or the
 // same file key twice is a programming error and throws.
 // ============================================================================
+#include "scene/Uuid.h"
 #include <entt/entt.hpp>
 #include <cstdint>
 #include <functional>
@@ -53,6 +54,17 @@ namespace DXEngine
         };
     }
 
+    // Another entity that a component names by its id: the Trigger a door waits for, the menu a button opens.
+    enum class LinkTo : uint8_t { Anything, Trigger, Path, Menu };
+    struct EntityLink
+    {
+        Uuid&  id;                     // null: none. It may be changed
+        LinkTo to = LinkTo::Anything;
+        bool   orItsOwn = false;       // none means the entity the component is on
+        bool   inUse = true;           // false: it is kept, but does nothing as the component is set now (a sound that plays from the start)
+    };
+    using EntityLinkVisitor = std::function<void(const EntityLink& link)>;
+
     struct ComponentType
     {
         std::string   name;            // for people: "Light"
@@ -82,6 +94,11 @@ namespace DXEngine
         std::function<void(ComponentLoadContext& ctx, Entity entity, const Json::Value& in)> load;
         // After every type's 'load' ran for the entity: for what depends on components registered later. Usually null.
         std::function<void(ComponentLoadContext& ctx, Entity entity, const Json::Value& in)> afterLoad;
+
+        // Hands every other entity the component names to 'visit', also where none is chosen. It is the one list of what points at what: what is
+        // duplicated along is followed to its copy with it, and a Trigger says who waits for it (game/Triggers.h). A described type has it from
+        // its Entity settings. Null: it names nobody. Called only when 'entity' has the component.
+        std::function<void(Scene& scene, entt::entity entity, const EntityLinkVisitor& visit)> entities;
 
         // Its settings, one by one (Describe). Null: it has functions of its own for everything.
         std::shared_ptr<const ComponentDescription> description;

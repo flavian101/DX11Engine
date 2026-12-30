@@ -1,15 +1,23 @@
 // Areas that notice who enters and leaves (physics/TriggerComponent, game/Triggers), and a Mover that waits for one: a door that opens when
 // somebody comes near, stays, and shuts again. No GPU, no window.
+#include "audio/SoundComponents.h"
 #include "game/GameSystems.h"
 #include "game/Triggers.h"
 #include "physics/ScenePhysics.h"
 #include "physics/TriggerComponent.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
+#include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
 #include "scene/ParticleSystem.h"
 #include "scene/Scene.h"
+#include "scene/SceneDoorComponent.h"
 #include "scene/TransformSystem.h"
+#include "scene/animation/AnimationEvents.h"
+#include "scene/animation/AnimationStates.h"
+#include "scene/keyframes/KeyframesComponent.h"
+#include "scene/path/PathComponent.h"
+#include "ui/ScreenComponents.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -322,6 +330,59 @@ static void TestParticlesThatWait()
     CHECK(linked.Get<ParticleEmitterComponent>().trigger == scene.GetUuid(other));
 }
 
+// Who waits for a Trigger, whatever it waits with (the Inspector says it)
+static void TestWhoWaits()
+{
+    Scene scene;
+    Entity area = Area(scene, { 0, 0, 0 }), other = Area(scene, { 9, 0, 0 });
+    const Uuid it = scene.GetUuid(area);
+    using Names = std::vector<std::string>;
+    const auto waiting = [&](Entity trigger)
+    {
+        Names all;
+        for (auto& w : Triggers::WaitingFor(scene, trigger)) all.push_back(w.who.Get<NameComponent>().name + "/" + w.what->key);
+        std::sort(all.begin(), all.end());
+        return all;
+    };
+    CHECK(waiting(area).empty() && waiting(Entity()).empty());
+
+    scene.CreateEntity("cart").Add<PathFollowerComponent>().trigger = it;
+    CHECK(waiting(area) == Names({ "cart/followPath" }) && waiting(other).empty());
+    Entity guard = scene.CreateEntity("guard");
+    guard.Add<AnimationStatesComponent>().values.resize(3);
+    for (AnimationValue& v : guard.Get<AnimationStatesComponent>().values) { v.source = AnimationSource::InTrigger; v.trigger = it; }
+    CHECK(waiting(area) == Names({ "cart/followPath", "guard/animationStates" }));          // (once, whatever number of its values do)
+    for (AnimationValue& v : guard.Get<AnimationStatesComponent>().values) v.source = AnimationSource::Jumped;      // the choice is kept, but it is about something else now
+    CHECK(waiting(area) == Names({ "cart/followPath" }));
+
+    // a sound only if it plays when somebody is there; none chosen is the one on the object itself
+    Entity bell = scene.CreateEntity("bell");
+    bell.Add<SoundComponent>().trigger = it;
+    CHECK(waiting(area).size() == 1);
+    bell.Get<SoundComponent>().plays = SoundPlays::InTrigger;
+    CHECK(waiting(area) == Names({ "bell/sound", "cart/followPath" }));
+    bell.Get<SoundComponent>().trigger = {};
+    CHECK(waiting(area).size() == 1 && waiting(bell) == Names({ "bell/sound" }));
+    other.Add<SceneDoorComponent>();
+    other.Add<SoundSpaceComponent>();
+    other.Add<ScreenRectComponent>();
+    other.Add<MoverComponent>();                                                            // (one that waits for none moves all the time)
+    CHECK(waiting(other) == Names({ "area/sceneDoor", "area/screenRect", "area/soundSpace" }) && waiting(area).size() == 1);
+
+    // what is named for something else does not wait: the path that is followed, the menu a button opens, whom an animation event is about
+    scene.CreateEntity("wagon").Add<PathFollowerComponent>().path = it;
+    scene.CreateEntity("button").Add<ScreenButtonComponent>().menu = it;
+    AnimationEvent happens;
+    happens.target = it;
+    scene.CreateEntity("dancer").Add<AnimationEventsComponent>().events.push_back(happens);
+    CHECK(waiting(area).size() == 1);
+
+    scene.CreateEntity("lift").Add<MoverComponent>().trigger = it;
+    scene.CreateEntity("lamp").Add<KeyframesComponent>().trigger = it;
+    scene.CreateEntity("smoke").Add<ParticleEmitterComponent>().trigger = it;
+    CHECK(waiting(area) == Names({ "cart/followPath", "lamp/keyframes", "lift/mover", "smoke/particles" }));
+}
+
 // Off a box in the running game (the physics' things), off the ground in the editor
 static void TestParticlesThatBounce()
 {
@@ -370,6 +431,7 @@ int main()
         { "through a door that opens",        TestThroughTheDoor },
         { "many areas",                       TestManyCostLittle },
         { "particles that wait",              TestParticlesThatWait },
+        { "who waits for one",                TestWhoWaits },
         { "particles that bounce",            TestParticlesThatBounce },
     };
     for (const Test& t : tests)

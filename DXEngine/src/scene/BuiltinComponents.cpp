@@ -6,7 +6,8 @@
 // mesh renderer that draws them, the renderer before the terrain's layers are matched to its material (Terrain's afterLoad).
 //
 // A new component: add it to Components.h (or its own header) and describe it, a line for each setting (ComponentFields.h), at its place in
-// RegisterBuiltinComponents. One of lists, files or built things gets a save and a load of its own instead. A copy of its own when a
+// RegisterBuiltinComponents. One of lists, files or built things gets a save and a load of its own instead, and
+// names the other entities it is about (ComponentType::entities). A copy of its own when a
 // duplicate must differ from the original, and an Inspector editor.
 // ============================================================================
 #include "dxpch.h"
@@ -632,7 +633,7 @@ namespace DXEngine
                 .YesNo("pingPong", &MoverComponent::pingPong, "Back and forth").Hint("Off: it goes once and stays at the end")
                 .YesNo("smooth", &MoverComponent::smooth, "Ease").Hint("Slows down at the ends")
                 // (which one it waits for is about where it is)
-                .Entity("trigger", &MoverComponent::trigger, "Waits for").OwnPerCopy().Hint("A Trigger: it moves while somebody is in there. Nothing: it moves all the time.")
+                .Entity("trigger", &MoverComponent::trigger, "Waits for", LinkTo::Trigger).OwnPerCopy().Hint("A Trigger: it moves while somebody is in there. Nothing: it moves all the time.")
                 .Number("stay", &MoverComponent::stay, "Stays", 0.0, 3600.0).Step(0.05).Unit("%.2f s").Hint("How long it waits at the end, once the last one has left")
                     .WrittenIf([](const MoverComponent& m) { return !m.trigger.IsNull(); });
         }
@@ -708,7 +709,7 @@ namespace DXEngine
                 .Text("arriveAt", &SceneDoorComponent::arriveAt, "Arrives at").Hint("The name of an object there. Nothing: where that scene's character stands.")
                 .Number("fade", &SceneDoorComponent::fade, "Fade", 0.0, 60.0).Step(0.01).Unit("%.2f s").Hint("Seconds to fade out, and to fade in again")
                 .Colour("colour", &SceneDoorComponent::colour, "Colour")
-                .Entity("trigger", &SceneDoorComponent::trigger, "Waits for").OwnPerCopy().Hint("The Trigger one has to go into. Nothing: its own.");
+                .Entity("trigger", &SceneDoorComponent::trigger, "Waits for", LinkTo::Trigger).OrItsOwn().OwnPerCopy().Hint("The Trigger one has to go into. Nothing: its own.");
         }
 
         void DescribeReflectionProbe(ComponentRegistry& registry)
@@ -786,7 +787,7 @@ namespace DXEngine
         {
             using F = PathFollowerComponent;
             Describe<F>(registry, "Follow path", "followPath")
-                .Entity("path", &F::path, "Path").OwnPerCopy().Hint("Choose it here, or drop it from the Hierarchy")
+                .Entity("path", &F::path, "Path", LinkTo::Path).OwnPerCopy().Hint("Choose it here, or drop it from the Hierarchy")
                 .Number("speed", &F::speed, "Speed", 0.0, 1000.0).Step(0.05).Unit("%.2f m/s")
                 .Number("start", &F::start, "Starts at", 0.0, 1.0e6).OwnPerCopy().Step(0.1).Unit("%.1f m").Hint("Metres from the beginning of the path")
                 .Number("ease", &F::ease, "Ease", 0.0, 600.0).Step(0.02).Unit("%.2f s").Hint("Seconds to get up to its speed, and to come to rest")
@@ -800,7 +801,7 @@ namespace DXEngine
                 .YesNo("onGround", &F::onGround, "On the ground").Hint("It keeps to the height of the terrain under it instead of the path's own")
                 .YesNo("turns", &F::turns, "Turns").Hint("It looks where it goes (its +Z)")
                 .YesNo("level", &F::level, "Stays level").Hint("Off: it tips up and down with the path, as a wagon on rails does")
-                .Entity("trigger", &F::trigger, "Waits for").OwnPerCopy().Hint("A Trigger: it goes while somebody is in there. Nothing: it goes all the time.");
+                .Entity("trigger", &F::trigger, "Waits for", LinkTo::Trigger).OwnPerCopy().Hint("A Trigger: it goes while somebody is in there. Nothing: it goes all the time.");
         }
 
         void SaveKeyframes(ComponentSaveContext&, Entity e, Value& o) { o.Set("keyframes", KeyframesJson::Write(e.Get<KeyframesComponent>())); }
@@ -1207,6 +1208,7 @@ namespace DXEngine
 
         t = &registry.Register<ParticleEmitterComponent>("Particle emitter", "particles");
         t->save = SaveParticles; t->load = LoadParticles; t->share = ShareParticles;
+        t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit) { visit({ s.Registry().get<ParticleEmitterComponent>(e).trigger, LinkTo::Trigger }); };
 
         DescribeCamera(registry);
         DescribeSpringArm(registry);
@@ -1283,12 +1285,16 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationStates"].IsObject()) e.Add<AnimationStatesComponent>(AnimationStatesJson::Read(ctx, j["animationStates"])); };
         t->share = ShareAnimationStates;
+        t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit)
+        { for (AnimationValue& v : s.Registry().get<AnimationStatesComponent>(e).values) visit({ v.trigger, LinkTo::Trigger, false, v.source == AnimationSource::InTrigger }); };
 
         t = &registry.Register<AnimationEventsComponent>("Animation events", "animationEvents");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("animationEvents", AnimationEventsJson::Write(e.Get<AnimationEventsComponent>())); };
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["animationEvents"].IsObject()) e.Add<AnimationEventsComponent>(AnimationEventsJson::Read(ctx, j["animationEvents"])); };
         t->share = ShareAnimationEvents;
+        t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit)
+        { for (AnimationEvent& happens : s.Registry().get<AnimationEventsComponent>(e).events) visit({ happens.target }); };
 
         t = &registry.Register<RootMotionComponent>("Root motion", "rootMotion");
         t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("rootMotion", RootMotionJson::Write(e.Get<RootMotionComponent>())); };
@@ -1308,5 +1314,6 @@ namespace DXEngine
         // the last of all: its keys are about values of the ones before
         t = &registry.Register<KeyframesComponent>("Keyframes", "keyframes");
         t->save = SaveKeyframes; t->load = LoadKeyframes; t->copy = CopyKeyframes; t->share = ShareKeyframes;
+        t->entities = [](Scene& s, entt::entity e, const EntityLinkVisitor& visit) { visit({ s.Registry().get<KeyframesComponent>(e).trigger, LinkTo::Trigger }); };
     }
 }
