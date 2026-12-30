@@ -3,7 +3,7 @@
 #include "editor/ImGuiLayer.h"
 #include "editor/SceneEditing.h"
 #include "editor/modes/EditorModes.h"
-#include "game/GameSystems.h"
+#include "game/GameCode.h"
 #include "resources/texture/TextureStreaming.h"
 
 using namespace DXEngine;
@@ -25,8 +25,9 @@ void EditorLayer::OnAttach()
 
 	m_Editor.SetScene(&m_Scene);
 	m_Editor.SetCamera(m_Camera);
-	// the engine's own gameplay (characters, rotators, movers): the same systems Game.exe runs
-	GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Editor.GameKeys(); });
+	// the engine's own gameplay (characters, rotators, movers) and the game's own code: the same systems Game.exe runs. Before a scene is read: its components are in it
+	m_Editor.SetGameCodeError(GameSystems::RegisterWithGame(m_Game, [this] { return m_Editor.GameKeys(); }, &RegisterGameCode,
+	                                                        [this](const SceneChanger::Request& to) { m_Editor.GoTo(to); }));
 	m_Editor.SetGame(&m_Game);
 
 	// The starting scene is the file last opened or saved, else the project's start scene; the scene built below is what there is before any file exists (or when

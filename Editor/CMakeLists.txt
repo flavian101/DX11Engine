@@ -39,6 +39,7 @@ add_executable(Editor
     src/EditorApp.cpp
     src/EditorLayer.cpp
     src/EditorLayer.h
+    "${CMAKE_SOURCE_DIR}/Game/src/NoGameCode.cpp"
 )
 
 target_link_libraries(Editor PRIVATE DXEngineEditor)

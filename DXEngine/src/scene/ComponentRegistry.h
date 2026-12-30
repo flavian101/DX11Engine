@@ -17,7 +17,7 @@
 // another while it is loaded (a mesh renderer that draws the terrain loaded before it): register the one that is read first.
 // The engine's own are registered by RegisterBuiltinComponents (scene/BuiltinComponents.cpp), which is the list to read.
 //
-// A game registers its own before it loads a scene (ComponentRegistry::Get() at start-up). Registering the same type or the
+// A game registers its own as the program starts, before a scene is read (game/GameCode.h). Registering the same type or the
 // same file key twice is a programming error and throws.
 // ============================================================================
 #include "scene/Uuid.h"
@@ -132,6 +132,10 @@ namespace DXEngine
             type.share  = type.copy;
             return Add(std::move(type));
         }
+
+        // Takes back what was registered after the first 'count' types: a game's own code that failed half way (game/GameCode.h). Only as the program starts,
+        // before anybody has looked at them.
+        void ForgetAfter(size_t count) { if (count < m_Types.size()) m_Types.erase(m_Types.begin() + static_cast<std::ptrdiff_t>(count), m_Types.end()); }
 
         const std::vector<ComponentType>& All() const { return m_Types; }
         size_t Count() const { return m_Types.size(); }

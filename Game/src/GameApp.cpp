@@ -5,6 +5,7 @@
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "game/CameraDirector.h"
+#include "game/GameCode.h"
 #include "game/GameLoop.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
@@ -30,7 +31,7 @@ using namespace DXEngine;
 //
 // The view is the scene's primary CameraComponent (a Player's eyes, say); a scene without one is flown through (W A S D, the mouse
 // while it is held: click). A frame is the engine's (GameLoop), the same as in the editor's Play. Gameplay is the engine's built-in
-// systems (GameSystems): characters, rotators, movers.
+// systems (GameSystems): characters, rotators, movers, and the game's own code (GameCode).
 //   click  the mouse looks       Esc  lets the mouse go; again: quit (a scene with a menu on Esc: that menu)
 //   Alt + Enter  the whole screen, and back
 // Scene doors lead from one scene to the next (SceneChanger). Texts, pictures, buttons and menus are over the picture (ScreenHost),
@@ -68,14 +69,17 @@ public:
         m_Fly->SetMoveSpeed(8.0f);
         m_View = std::make_shared<Camera>();
 
-        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Loop.Input(); });   // read once a frame: the systems and the fly camera share it
+        // (the input is read once a frame: the systems and the fly camera share it)
+        const std::string failed = GameSystems::RegisterWithGame(m_Game, [this] { return m_Loop.Input(); }, &RegisterGameCode,
+                                                                 [this](const SceneChanger::Request& to) { m_Loop.GoTo(to); });
 
         m_Host.window = &Application::Get().GetWindow();
         m_Host.renderer = &Renderer::Get();
         m_Host.sounds = &m_Sounds;
         m_Host.sky = &m_Environment;
 
-        if (!OpenGame()) Application::Get().GetWindow().RequestClose();                          // (it has said why)
+        if (!failed.empty()) Complain("The game cannot start, its own code failed: " + failed + ".");
+        if (!failed.empty() || !OpenGame()) Application::Get().GetWindow().RequestClose();       // (it has said why)
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last (anew in each scene)
     }
 

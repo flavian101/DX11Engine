@@ -80,6 +80,11 @@ namespace DXEngine
         // The game that runs between Play and Stop. The host owns it and registers its systems; null = playing without gameplay
         // (animations run, the camera flies).
         void SetGame(GameRuntime* game) { m_Game = game; }
+        // Why the game's own code is not in it (GameSystems::RegisterWithGame); "" = it is, or there is none. The editor says so now and at every Play: what a
+        // scene does without it is not what the game does.
+        void SetGameCodeError(const std::string& why);
+        // The game asked for another scene, as if through a Scene door. Only while playing.
+        void GoTo(const SceneChanger::Request& to) { if (IsPlaying()) m_Loop.GoTo(to); }
 
         // Play: the scene is saved in memory, fills the window and the game starts. False (nothing changes, the status bar says
         // why) when the scene cannot be restored afterwards (an attachment without a name a file could use) or the game cannot
@@ -220,6 +225,7 @@ namespace DXEngine
         CollisionCostWindow m_CollisionCosts;
         bool m_ShowCollisionCosts = false;
         GameRuntime*   m_Game = nullptr;            // the host's, may be null
+        std::string    m_GameCodeError;             // why the game's own code is not in it
         EditorPrefs    m_Prefs;
         EditorViews    m_Views;
         std::string    m_ViewScene;                        // the scene (stored path) the camera is in; "" = none saved yet

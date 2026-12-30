@@ -83,6 +83,8 @@ namespace DXEngine
         void ShowCover(const Host& host);
 
         const SceneChanger& Doors() const { return m_Doors; }
+        // To another scene, as if through a Scene door: a game's own code asks for it (GameCode::goTo).
+        void GoTo(const SceneChanger::Request& request) { m_Doors.GoTo(request); }
         ScreenHost& Screen() { return m_Screen; }
         const ScreenHost& Screen() const { return m_Screen; }
         WorldSystems& World() { return m_World; }

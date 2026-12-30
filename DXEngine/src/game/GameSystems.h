@@ -12,7 +12,7 @@ namespace DXEngine
 
     // ==================================================================
     // GameSystems: the gameplay that comes with the engine, as GameRuntime systems. The editor's Play and Game.exe register the same
-    // ones, so a scene behaves the same in both:
+    // ones, with the game's own among them (GameSystems::RegisterWithGame, game/GameCode.h), so a scene behaves the same in both:
     //
     //     GameRuntime game;
     //     GameSystems::RegisterBuiltIn(game, [&input] { return input.Read(); });    // GameInput, or a script in a test

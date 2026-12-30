@@ -4,6 +4,7 @@
 
 add_executable(Game
     src/GameApp.cpp
+    src/NoGameCode.cpp
 )
 
 target_link_libraries(Game PRIVATE DXEngineCore)

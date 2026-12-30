@@ -77,6 +77,9 @@ dx_add_test(game/game_loop_tests)               # one frame, the same for Game.e
 dx_add_test(audio/sound_reader_tests)           # sound files: .wav .flac .mp3 .ogg, no sounds, without a gap, short ones in memory, long ones while they are heard
 dx_add_test(audio/sound_mixer_tests)            # many sounds into one: exact numbers, pitch, left and right, no clicks, dull, echo, too loud. --time
 dx_add_test(audio/sound_scene_tests)            # sounds in a scene, without loudspeakers: where, when, menus, scene doors, echo, walls, footsteps. --time
+dx_add_test(game/game_code_tests EDITOR)        # a game's own code: tests/data/code_project built in, its components, its systems and their places, code that fails
+target_sources(game_code_tests PRIVATE data/code_project/code/GameCode.cpp data/code_project/code/Lanterns.cpp)
+target_include_directories(game_code_tests PRIVATE data/code_project/code)
 dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)

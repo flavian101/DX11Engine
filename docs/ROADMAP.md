@@ -286,7 +286,12 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
 **Checklists**
 * *Add a pass:* GPU commands -> pass, data preparation -> system. Write `Reads:` / `Writes:` in its comment. If it writes
   something others read, add one typed `FrameContext` field. `graph.AddPass<>` in `Renderer::Init` at the position it runs.
-* *Add a component:* the struct, and its description where it is registered (`scene/BuiltinComponents.cpp`, a game does it at start-up): a line for each
+* *A game's own code:* one function, `RegisterGameCode` (`game/GameCode.h`), which describes the game's components and adds its systems. The editor and `Game.exe` call
+  the same one as they start (`GameSystems::RegisterWithGame`), so Play and the game run the same systems in the same order; the stock programs have an empty one
+  (`Game/src/NoGameCode.cpp`). A system has one of two places: `BeforeMovement` (the keys are read, nothing has moved) or `AfterTriggers` (who entered is known; doors,
+  particles, sounds and animation rules come after it). When that function fails, all it registered is taken back, so a scene keeps what it has of those components:
+  the editor opens and says so, the game ends. `game_code_tests` has a project with code built in (`tests/data/code_project`).
+* *Add a component:* the struct, and its description where it is registered (`scene/BuiltinComponents.cpp`; a game's own in its `RegisterGameCode`): a line for each
   setting with its key in the scene file, its name for people and its limits (`Describe`, `scene/ComponentFields.h`). It is then saved, loaded and copied, and
   its linked copies share all but what is `OwnPerCopy`. `component_fields_tests` finds a setting that was not described, and holds every scene file text
   against `tests/data/components` (run it with `--write` after a change that is meant, and read the diff). Lists, files and built things (a terrain, an animator)

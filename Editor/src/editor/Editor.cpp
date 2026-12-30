@@ -2,6 +2,7 @@
 #include "editor/ColliderTools.h"
 #include "editor/CollisionView.h"
 #include "core/CpuProfiler.h"
+#include "core/Log.h"
 #include "Editor.h"
 #include "scene/WorldSystems.h"
 #include "assets/model/ModelLoaderAdapter.h"
@@ -607,6 +608,14 @@ namespace DXEngine
     }
 
     // ---------------------------------------------------------------- play mode
+    void Editor::SetGameCodeError(const std::string& why)
+    {
+        m_GameCodeError = why;
+        if (why.empty()) return;
+        Log::Error("Game", "the game's own code is not in use, it failed as the editor started: " + why + ". Its components are kept in the scenes as they are.");
+        Notify("The game's own code failed: " + why);
+    }
+
     bool Editor::Play()
     {
         if (IsPlaying()) return false;
@@ -642,6 +651,7 @@ namespace DXEngine
         // the viewport sets these every editor frame and is not drawn while playing: the game shows everything, outlined nothing
         Renderer::Get().GetMainView().SetHighlights({});
         Renderer::Get().GetMainView().SetHidden({});
+        if (!m_GameCodeError.empty()) LogLine("play: without the game's own code, which failed: " + m_GameCodeError, true);
         return true;
     }
 
@@ -1187,6 +1197,7 @@ namespace DXEngine
         std::string text = "Playing   -   F1 stops and puts the scene back      click: look with the mouse   Esc: let it go";
         if (const size_t waiting = m_Assets.WaitingForScene())
             text += "\n" + std::to_string(waiting) + (waiting == 1 ? " model is" : " models are") + " still loading: added when you stop";
+        if (!m_GameCodeError.empty()) text += "\nWithout the game's own code: it failed as the editor started (see the Console)";
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const float pad = 10.0f * EditorTheme::Scale();
         const ImVec2 display = ImGui::GetIO().DisplaySize;

@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "GameSystems.h"
 #include "game/AnimationSources.h"
+#include "game/GameCode.h"
 #include "game/SceneChanger.h"
 #include "game/PathsSystem.h"
 #include "game/Triggers.h"
@@ -470,10 +471,19 @@ namespace DXEngine
 
         void RegisterBuiltIn(GameRuntime& runtime, PlayerInputSource input)
         {
+            RegisterWithGame(runtime, std::move(input), nullptr);
+        }
+
+        std::string RegisterWithGame(GameRuntime& runtime, PlayerInputSource input, GameCode::Entry entry, GameCode::SceneAsker goTo)
+        {
             const auto physics = std::make_shared<ScenePhysics>();
             const auto player = std::make_shared<PlayerInput>();
             const PlayerInputSource now = [player] { return *player; };
+            GameCode own(ComponentRegistry::Get(), now, physics, std::move(goTo));
+            const std::string failed = own.Take(entry);
+
             runtime.Add(std::make_unique<InputSystem>(std::move(input), player));      // first: everybody after it sees the same keys
+            own.MoveInto(runtime, GameCode::BeforeMovement);
             runtime.Add(MakeMoverSystem());
             runtime.Add(MakeRotatorSystem());
             runtime.Add(MakePathsSystem());
@@ -483,12 +493,14 @@ namespace DXEngine
             runtime.Add(MakePhysicsSystem(physics));        // after what moves lifts and doors, before who stands on them
             runtime.Add(MakeCharacterControllerSystem(now, physics));
             runtime.Add(MakeSpringArmSystem(physics));             // after the character: the arm follows where it went this frame
-            runtime.Add(MakeTriggerSystem());                      // a game's own systems, added after these, see who entered in this frame
+            runtime.Add(MakeTriggerSystem());
+            own.MoveInto(runtime, GameCode::AfterTriggers);        // they see who entered in this frame, and what follows sees what they did
             runtime.Add(MakeSceneDoorSystem());                    // who went into one this frame: the host's SceneChanger takes them there
             runtime.Add(MakeParticlesSystem(physics));             // who is where is known: what waits for them begins
             runtime.Add(MakeSoundsSystem(physics));                // what is behind a wall (SoundHost plays them)
             runtime.Add(MakeWaterRipplesSystem());                 // where everybody went this frame, in the water
             runtime.Add(MakeAnimationSourcesSystem(now));          // last: how everybody went, which keys are pressed, and who is in a Trigger, for the animation states
+            return failed;
         }
     }
 }
