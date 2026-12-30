@@ -43,12 +43,14 @@ set(DXENGINE_RESOURCE_SCRIPT    "${CMAKE_CURRENT_SOURCE_DIR}/DXEngine/src/platfo
 
 include(DevelopmentConfig) # Debug, Development, Release; dx_dynamic_debugging()
 include(DXEngineHelpers)   # dx_stage_directory(), dx_enable_pch(), dx_embed_windows_resources(), dx_utf8_names()
+include(ProjectCode)       # dx_add_projects(): an editor and a game for each project that has code of its own
 include(ThirdParty)        # assimp, meshoptimizer, ImGui, ImGuizmo, the header-only libraries
 
 # The engine, the editor (library + application), a minimal game, the tests
 add_subdirectory(DXEngine)
 add_subdirectory(Editor)
 add_subdirectory(Game)
+dx_add_projects()
 
 if(DXENGINE_BUILD_TESTS)
     enable_testing()

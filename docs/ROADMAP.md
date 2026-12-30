@@ -291,6 +291,10 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   (`Game/src/NoGameCode.cpp`). A system has one of two places: `BeforeMovement` (the keys are read, nothing has moved) or `AfterTriggers` (who entered is known; doors,
   particles, sounds and animation rules come after it). When that function fails, all it registered is taken back, so a scene keeps what it has of those components:
   the editor opens and says so, the game ends. `game_code_tests` has a project with code built in (`tests/data/code_project`).
+  A project's code is in its folder `code/`. `cmake/ProjectCode.cmake` makes `<Name>Editor` and `<Name>Game` for each project that the build folder knows
+  (`-DDXENGINE_ADD_PROJECT=<folder>`, once), by the same two functions that make the stock programs (`dx_add_editor_program`, `dx_add_game_program`), so a change to
+  one is a change to both. `<build>/Projects/<configuration>.txt` says which project has which programs. `cmake/MakeRoom.cmake` renames a program that still runs
+  before a new one is linked. `project_code_tests` checks both files without building anything.
 * *Add a component:* the struct, and its description where it is registered (`scene/BuiltinComponents.cpp`; a game's own in its `RegisterGameCode`): a line for each
   setting with its key in the scene file, its name for people and its limits (`Describe`, `scene/ComponentFields.h`). It is then saved, loaded and copied, and
   its linked copies share all but what is `OwnPerCopy`. `component_fields_tests` finds a setting that was not described, and holds every scene file text

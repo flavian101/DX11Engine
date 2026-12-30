@@ -2,22 +2,37 @@
 # to keep that true (if the core grows a dependency on the editor, this target stops linking) and as the smallest example
 # of an application: one Application subclass, one Layer. It plays a scene made in the editor (game.json says which).
 
-add_executable(Game
-    src/GameApp.cpp
-    src/NoGameCode.cpp
-)
+# dx_add_game_program(<target> [<code>])
+#
+# The one recipe for a Game.exe: the engine's own below, and a project's, with the game's own code in it (cmake/ProjectCode.cmake). <code> is the
+# object library that has RegisterGameCode (game/GameCode.h); without it the program has the empty one.
+function(dx_add_game_program target)
+    add_executable(${target} "${CMAKE_SOURCE_DIR}/Game/src/GameApp.cpp")
+    if(ARGC GREATER 1)
+        target_link_libraries(${target} PRIVATE ${ARGV1})
+    else()
+        target_sources(${target} PRIVATE "${CMAKE_SOURCE_DIR}/Game/src/NoGameCode.cpp")
+    endif()
 
-target_link_libraries(Game PRIVATE DXEngineCore)
-dx_embed_windows_resources(Game)
-dx_utf8_names(Game)
-dx_dynamic_debugging(Game)
-dx_windows_application(Game)
+    target_link_libraries(${target} PRIVATE DXEngineCore)
+    dx_embed_windows_resources(${target})
+    dx_utf8_names(${target})
+    dx_dynamic_debugging(${target})
+    dx_windows_application(${target})
 
-# The engine finds its shaders at assets/shaders under the project root: the nearest folder above the exe (or the working
-# directory) that has assets/shaders (app/Main.h). Copy just the shaders next to the exe, which makes the exe's folder the root.
-dx_stage_directory(Game "${DXENGINE_SHADER_DIR}" assets/shaders)
-dx_stage_directory(Game "${DXENGINE_CONTENT_DIR}" assets/content)
-dx_stage_directory(Game "${DXENGINE_LICENSE_DIR}" licenses)
+    # The engine finds its shaders at assets/shaders under the project root: the nearest folder above the exe (or the working
+    # directory) that has assets/shaders (app/Main.h). Copy just the shaders next to the exe, which makes the exe's folder the root.
+    dx_stage_directory(${target} "${DXENGINE_SHADER_DIR}" assets/shaders)
+    dx_stage_directory(${target} "${DXENGINE_CONTENT_DIR}" assets/content)
+    dx_stage_directory(${target} "${DXENGINE_LICENSE_DIR}" licenses)
+
+    set_target_properties(${target} PROPERTIES
+        FOLDER "Game"
+        VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${target}>"
+    )
+endfunction()
+
+dx_add_game_program(Game)
 
 # What it plays when it is run from the build: the sample project (open samples/Forest in the editor to change it). A game that
 # File > Build Game makes has its own game.json and takes only the exe from here.
@@ -26,8 +41,3 @@ add_custom_target(Game_stage_sample ALL
     COMMENT "Staging the sample project for Game")
 add_dependencies(Game Game_stage_sample)
 set_target_properties(Game_stage_sample PROPERTIES FOLDER "Staging")
-
-set_target_properties(Game PROPERTIES
-    FOLDER "Game"
-    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:Game>"
-)

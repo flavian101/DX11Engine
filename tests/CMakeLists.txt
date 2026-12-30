@@ -78,8 +78,9 @@ dx_add_test(audio/sound_reader_tests)           # sound files: .wav .flac .mp3 .
 dx_add_test(audio/sound_mixer_tests)            # many sounds into one: exact numbers, pitch, left and right, no clicks, dull, echo, too loud. --time
 dx_add_test(audio/sound_scene_tests)            # sounds in a scene, without loudspeakers: where, when, menus, scene doors, echo, walls, footsteps. --time
 dx_add_test(game/game_code_tests EDITOR)        # a game's own code: tests/data/code_project built in, its components, its systems and their places, code that fails
-target_sources(game_code_tests PRIVATE data/code_project/code/GameCode.cpp data/code_project/code/Lanterns.cpp)
-target_include_directories(game_code_tests PRIVATE data/code_project/code)
+dx_add_project_code(test_project_code "${DXENGINE_TEST_DATA_DIR}/code_project")      # (as a project's editor and game have it)
+set_target_properties(test_project_code PROPERTIES FOLDER "Tests/game")
+target_link_libraries(game_code_tests PRIVATE test_project_code)
 dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
@@ -253,6 +254,11 @@ dx_add_test(assets/skeleton_import_tests)      # the skeleton of an imported mod
 dx_add_test(assets/model_parts_tests)          # lights, a file's own levels of detail, and what a glTF can not be read for or loses: the numbers, no file, no GPU
 dx_add_test(assets/model_loader_tests GPU)      # the importer on the REAL sample models (assimp, textures, GPU meshes), then Instantiate + Animator
 dx_add_test(assets/model_report GPU)           # not a test: what the engine makes of model files, and a scene with them in it (model_report <project> <model> ... --scene <file>)
+
+# the rules about projects with code of their own (cmake/ProjectCode.cmake, cmake/MakeRoom.cmake): a script, nothing to build
+add_test(NAME project_code_tests COMMAND ${CMAKE_COMMAND} "-DROOT=${CMAKE_SOURCE_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/project_code"
+                                         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/project_code_tests.cmake")
+set_tests_properties(project_code_tests PROPERTIES LABELS unit TIMEOUT 120)
 
 # 'dx_tests' builds every test:  cmake --build build --target dx_tests
 get_property(DXENGINE_ALL_TESTS GLOBAL PROPERTY DXENGINE_ALL_TESTS)

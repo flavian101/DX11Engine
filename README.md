@@ -67,6 +67,25 @@ there (a build copies the original, `DXEngine/assets/shaders`, over it again). A
 saved in it (`.editor/editor_prefs.ini`); before there is one, or when it is gone, with the start scene its
 `.dxproject` names; without that it builds a small demo scene.
 
+### Code of a game's own
+
+A game can have components and systems of its own, in C++. They live in its project, in a folder `code/`: any `.cpp` and `.h` files, with one function
+`RegisterGameCode` in them (`DXEngine/src/game/GameCode.h` shows one; `tests/data/code_project` is a small project that has some). The build then makes
+an editor and a game of the project's own, with that code in them. Tell the build folder about the project once:
+
+```bash
+cmake -DDXENGINE_ADD_PROJECT=D:/Games/MyGame build/vs2022
+cmake --build build/vs2022 --config Development --target MyGameEditor
+```
+
+(In a preset's `ninja` folder without `--config`.) They are called after the `.dxproject` file and lie in `build/vs2022/Projects/MyGame/Development`:
+`Editor.exe` and, for File > Build Game, `Game.exe`. Start that `Editor.exe` and open the project: **Add Component**, the Inspector, the Timeline and
+**Play** know the game's own components and systems. In Visual Studio they are the targets `MyGameEditor` and `MyGameGame`; make `MyGameEditor` the
+startup project, and F5 debugs the game's code in the editor. After a change, build again and start the new editor (the build does not mind that the old
+one still runs: it is renamed). The engine itself is built once, for all projects; a project's two programs take about 30 MB in Release and 1 GB in
+Development, nearly all of it debug information. To forget a project, take its folder out of `DXENGINE_PROJECTS` (`cmake -DDXENGINE_PROJECTS= build/vs2022`
+forgets them all).
+
 ## Using the editor
 
 * Hold the **middle mouse button** over the viewport to look around, **W A S D** to fly, the mouse wheel changes the speed.
@@ -164,7 +183,7 @@ Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_a
 | `Game` | the player: runs a scene made in the editor (`game.json` says which), no UI, links `DXEngineCore` only (CMake only) |
 | `samples/Forest` | a small project to open in the editor (hills, pines, a sky, a player); `Game.exe` plays it when it is run from the build |
 | `tests` | tests, in folders that mirror the source tree (`tests/scene`, `tests/renderer`, ...) |
-| `cmake` | CMake modules: third-party libraries and helper functions |
+| `cmake` | CMake modules: third-party libraries, helper functions, the programs of projects with code (`ProjectCode.cmake`) |
 
 ## Contributing
 

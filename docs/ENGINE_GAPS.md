@@ -281,9 +281,9 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 ### Scripts / a game's own code in the editor (importance 3, large)
 
-- **What is there:** No script language. A game's code is C++: one function, RegisterGameCode (sc/game/GameCode.h), which the editor and Game.exe both call as they start, so its components and systems are in both. The programs that come with the engine have an empty one.
-- **Still missing:** Programs of a project's own, built from a folder code/ in it, and a button in the editor that builds them and starts the editor again.
-- **Today:** Link another RegisterGameCode into both programs by hand (Editor/CMakeLists.txt, Game/CMakeLists.txt), or the no-code pieces above.
+- **What is there:** No script language. A game's code is C++: one function, RegisterGameCode (sc/game/GameCode.h), which the editor and Game.exe both call as they start, so its components and systems are in both. The programs that come with the engine have an empty one. A project with a folder code/ gets an editor and a game of its own from the build (cmake/ProjectCode.cmake; README, "Code of a game's own").
+- **Still missing:** The editor does not know about them yet: opening a project does not go to its own editor, and a button that builds the code and starts the editor again is not there.
+- **Today:** Build with CMake or Visual Studio and start the project's Editor.exe, or the no-code pieces above.
 - **Others:** Unreal: Blueprints/C++ modules. Unity: C#, Visual Scripting. Godot: GDScript, C#.
 - **Proposal:** First 'When' + facts, which cover small stories. Then the code linked into an editor and a game of the project's own, which start again after a build. Decided against a game DLL: the engine is a static library with shared objects of its own, so a DLL would need its own way to some 20,000 functions, and the scene would be closed and opened again at each reload all the same. A DLL could still call the same entry later. Lua on entities (ScriptComponent with onStart/onUpdate/onEnter) stays possible beside it.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprints-visual-scripting-in-unreal-engine, https://docs.unity3d.com/Packages/com.unity.visualscripting@1.9/manual/index.html, https://docs.godotengine.org/en/stable/tutorials/scripting/index.html
