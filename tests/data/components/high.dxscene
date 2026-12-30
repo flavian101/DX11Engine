@@ -13,8 +13,8 @@
       "light": {
         "type": "spot",
         "color": [1e+09, 1e+09, 1e+09],
-        "intensity": 1e+09,
-        "range": 1e+09,
+        "intensity": 1e+05,
+        "range": 1e+05,
         "innerCone": 1e+09,
         "outerCone": 1e+09,
         "castsShadows": true,

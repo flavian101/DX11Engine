@@ -290,7 +290,7 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   setting with its key in the scene file, its name for people and its limits (`Describe`, `scene/ComponentFields.h`). It is then saved, loaded and copied, and
   its linked copies share all but what is `OwnPerCopy`. `component_fields_tests` finds a setting that was not described, and holds every scene file text
   against `tests/data/components` (run it with `--write` after a change that is meant, and read the diff). Lists, files and built things (a terrain, an animator)
-  have a save and a load of their own. Described so far: Rotator, View range, Mover; the other plain ones follow.
+  have a save and a load of their own. Described are the 24 that are plain settings, from the light to the screen menu.
 * *Add a material texture slot:* one enumerator before `TextureSlot::Count` (its value is its register) and one row in
   `MaterialSlots.cpp`; use the variable and define in `surface.hlsli`. Everything else follows. `material_tests` checks the table.
 * *Add a node for material graphs:* one row in `MaterialGraphNodes.cpp` (pins, one HLSL expression, a tooltip); what is longer than an expression is a function in

@@ -1,0 +1,18 @@
+light.type: 1=point 2=spot 0=directional
+light.falloff: 0=smooth 1=inverseSquare
+camera.projection: 0=perspective 1=orthographic
+character.driver: 0=player 1=nobody
+character.facing: 0=camera 1=movement 2=steered
+collider.shape: 0=automatic 1=box 2=sphere 3=capsule 4=hull 5=pieces 6=triangles
+collider.axis: 0=x 1=y 2=z
+trigger.shape: 1=box 2=sphere 3=capsule
+reflectionProbe.update: 0=whenChanged 1=always
+waterRipples.detail: 0=fine 1=normal 2=coarse
+followPath.atEnd: 0=stop 1=back 2=again
+sound.group: 0=effects 1=ambience 2=voices 3=music 4=menus
+sound.plays: 0=start 1=trigger 2=asked
+screenText.align: 0=left 1=centre 2=right
+screenText.place: 0=top 1=middle 2=bottom
+screenImage.fit: 0=stretch 1=whole 2=cover
+screenImage.from: 0=left 1=right 2=bottom 3=top
+screenButton.does: 0=nothing 1=goToScene 2=closeMenu 3=openMenu 4=quit

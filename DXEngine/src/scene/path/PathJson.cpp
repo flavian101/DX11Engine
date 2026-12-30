@@ -13,15 +13,9 @@ namespace DXEngine
 
     namespace
     {
-        const EnumName<PathEnd> kEnds[] = { { PathEnd::Again, "again" }, { PathEnd::Back, "back" }, { PathEnd::Stop, "stop" } };
         const EnumName<GroundSide> kSides[] = { { GroundSide::Soft, "soft" }, { GroundSide::Straight, "straight" }, { GroundSide::Ledges, "ledges" } };
         const EnumName<GroundMove> kMoves[] = { { GroundMove::Both, "both" }, { GroundMove::OnlyUp, "up" }, { GroundMove::OnlyDown, "down" } };
 
-        const NumberField<PathFollowerComponent> kFollowerFields[] = {
-            { "speed", &PathFollowerComponent::speed, 0.0f, 1000.0f }, { "start", &PathFollowerComponent::start, 0.0f, 1.0e6f },
-            { "ease", &PathFollowerComponent::ease, 0.0f, 600.0f }, { "side", &PathFollowerComponent::side, -1000.0f, 1000.0f },
-            { "up", &PathFollowerComponent::up, -1000.0f, 1000.0f }, { "turnSpeed", &PathFollowerComponent::turnSpeed, 0.0f, 36000.0f },
-            { "yaw", &PathFollowerComponent::yaw, -360.0f, 360.0f }, { "stay", &PathFollowerComponent::stay, 0.0f, 3600.0f } };
         const NumberField<GroundShapeComponent> kShapeFields[] = {
             { "height", &GroundShapeComponent::height, -1000.0f, 1000.0f }, { "sideWidth", &GroundShapeComponent::sideWidth, 0.0f, 1000.0f },
             { "ragged", &GroundShapeComponent::ragged, 0.0f, 1.0f }, { "raggedSize", &GroundShapeComponent::raggedSize, 0.1f, 1000.0f } };
@@ -31,10 +25,6 @@ namespace DXEngine
             { "raggedSize", &GroundPaintComponent::raggedSize, 0.1f, 1000.0f } };
 
         uint32_t Seed(const Value& j) { return static_cast<uint32_t>(std::clamp(j.AsNumber(1.0), 0.0, 4294967295.0)); }
-        void ReadId(ComponentLoadContext& ctx, const Value& j, const char* key, const char* what, Uuid& id)
-        {
-            if (j.Has(key) && !Uuid::Parse(j[key].AsString(), id)) ctx.Warn(ctx.who + ": " + what + " is not an id, left out");
-        }
         std::string Bytes(const std::vector<uint8_t>& v) { return ToBase64(v.data(), v.size()); }
     }
 
@@ -76,31 +66,6 @@ namespace DXEngine
             if (at >= 0.0 && at < static_cast<double>(path.points.size())) path.points[static_cast<size_t>(at)].corner = true;
         }
         return path;
-    }
-
-    // ---------------------------------------------------------------- what goes along it
-    Value PathJson::ToJson(const PathFollowerComponent& f)
-    {
-        Value o = Value::MakeObject();
-        if (f.path) o.Set("path", f.path.ToString());
-        for (const auto& field : kFollowerFields) o.Set(field.key, f.*field.field);
-        o.Set("backwards", f.backwards).Set("atEnd", NameOf(kEnds, f.atEnd)).Set("onGround", f.onGround).Set("turns", f.turns).Set("level", f.level);
-        if (f.trigger) o.Set("trigger", f.trigger.ToString());
-        return o;
-    }
-
-    PathFollowerComponent PathJson::FollowerFromJson(ComponentLoadContext& ctx, const Value& j)
-    {
-        PathFollowerComponent f;
-        ReadId(ctx, j, "path", "the path it follows", f.path);
-        ReadId(ctx, j, "trigger", "the trigger it waits for", f.trigger);
-        for (const auto& field : kFollowerFields) ReadClamped(ctx, j, "follow path", field.key, f.*field.field, field.lowest, field.highest);
-        if (j.Has("atEnd") && !ParseEnum(kEnds, j["atEnd"].AsString(), f.atEnd)) ctx.Warn(ctx.who + ": unknown 'atEnd' of what follows a path, kept the default");
-        f.backwards = j["backwards"].AsBool(f.backwards);
-        f.onGround = j["onGround"].AsBool(f.onGround);
-        f.turns = j["turns"].AsBool(f.turns);
-        f.level = j["level"].AsBool(f.level);
-        return f;
     }
 
     // ---------------------------------------------------------------- the shape of the ground

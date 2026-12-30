@@ -2,6 +2,7 @@
 // another scene, places with an echo, walls, footsteps of an animation, buttons, keyframes, files, copies. Nothing comes out of the loudspeakers. "--time": the cost.
 #include "SoundTestFiles.h"
 #include "audio/SoundJson.h"
+#include "scene/ComponentFields.h"
 #include "camera/Camera.h"
 #include "game/AnimationEventsSystem.h"
 #include "scene/GameRuntime.h"
@@ -463,11 +464,12 @@ static void Kept()
     std::vector<std::string> warnings;
     NoAssets bridge;
     ComponentLoadContext ctx(bridge, warnings);
-    const Json::ParseResult text = Json::Parse(SoundJson::Write(s).Dump());
-    const SoundComponent b = SoundJson::ReadSound(ctx, text.value);
+    const ComponentDescription& sound = *ComponentRegistry::Get().Find<SoundComponent>()->description;
+    SoundComponent b, odd;
+    sound.FromJson(ctx, Json::Parse(sound.ToJson(&s).Dump()).value, &b);
     CHECK(b.files == s.files && !b.on && b.volume == s.volume && b.pitch == s.pitch && b.volumeVaries == s.volumeVaries && b.pitchVaries == s.pitchVaries && b.group == s.group && b.plays == s.plays && b.trigger == s.trigger);
     CHECK(b.once && b.repeats && b.walls && b.pauseLeast == 1 && b.pauseMost == 4 && b.fadeIn == 0.5f && b.fadeOut == 2 && !b.inWorld && b.nearest == 3 && b.farthest == 44 && b.doppler == 0.5f && warnings.empty());
-    const SoundComponent odd = SoundJson::ReadSound(ctx, Json::Parse("{\"files\":[\"\",3],\"volume\":99,\"plays\":\"never\",\"trigger\":\"x\",\"pauseLeast\":5}").value);
+    sound.FromJson(ctx, Json::Parse("{\"files\":[\"\",3],\"volume\":99,\"plays\":\"never\",\"trigger\":\"x\",\"pauseLeast\":5}").value, &odd);
     CHECK(odd.files.empty() && odd.volume == SoundComponent::kLoudest && odd.plays == SoundPlays::FromTheStart && !odd.trigger && odd.pauseMost == 5 && warnings.size() >= 5);
     SoundMix mix;
     CHECK(SoundJson::ReadMix(SoundJson::Write(mix)) == mix && !SoundJson::Write(mix).Has("all") && !SoundJson::Write(mix).Has("music"));

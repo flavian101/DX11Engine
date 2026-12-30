@@ -457,7 +457,7 @@ static void TestLoadRepairsWhatItCan()
     CHECK(HasWarning(r.warnings, "is not an object") && HasWarning(r.warnings, "repeats the id") && HasWarning(r.warnings, "no valid id"));
     CHECK(HasWarning(r.warnings, "position is not 3 numbers") && HasWarning(r.warnings, "scale is not 3 numbers") && HasWarning(r.warnings, "zero quaternion"));
     CHECK(HasWarning(r.warnings, "not in the file") && HasWarning(r.warnings, "cycle"));
-    CHECK(HasWarning(r.warnings, "unknown light type") && HasWarning(r.warnings, "light color") && HasWarning(r.warnings, "light 'intensity'"));
+    CHECK(HasWarning(r.warnings, "light 'type' cannot be 'laser'") && HasWarning(r.warnings, "light 'color'") && HasWarning(r.warnings, "light 'intensity'"));
     CHECK(HasWarning(r.warnings, "material #7"));
     CHECK(HasWarning(r.missing, "broken/mesh") && HasWarning(r.missing, "'nope'") && HasWarning(r.missing, "missing.fbx"));       // (kept, not dropped)
 

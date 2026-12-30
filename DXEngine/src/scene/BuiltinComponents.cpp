@@ -27,7 +27,7 @@
 #include "input/InputActionsJson.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/SceneDoorComponent.h"
-#include "audio/SoundJson.h"
+#include "audio/SoundDescriptions.h"
 #include "scene/animation/AnimationEventsJson.h"
 #include "scene/animation/AnimationStatesJson.h"
 #include "scene/path/PathJson.h"
@@ -43,7 +43,7 @@
 #include "scene/water/TerrainWater.h"
 #include "scene/water/WaterRipplesComponent.h"
 #include "scene/water/WaterWavesComponent.h"
-#include "ui/ScreenJson.h"
+#include "ui/ScreenDescriptions.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -56,41 +56,8 @@ namespace DXEngine
 
     namespace
     {
-        // ---------------------------------------------------------------- names and ranges, each written once
-        const EnumName<LightType> kLightTypes[] = { { LightType::Directional, "directional" }, { LightType::Point, "point" }, { LightType::Spot, "spot" } };
-        const EnumName<LightFalloff> kLightFalloffs[] = { { LightFalloff::Smooth, "smooth" }, { LightFalloff::InverseSquare, "inverseSquare" } };
         const EnumName<TerrainSettings::Source> kTerrainSources[] = { { TerrainSettings::Source::Noise, "noise" }, { TerrainSettings::Source::Heightmap, "heightmap" }, { TerrainSettings::Source::Data, "data" } };
         const EnumName<PlaybackMode> kModes[] = { { PlaybackMode::Once, "once" }, { PlaybackMode::Loop, "loop" }, { PlaybackMode::PingPong, "pingpong" } };
-        const EnumName<CameraProjection> kCameraProjections[] = { { CameraProjection::Perspective, "perspective" }, { CameraProjection::Orthographic, "orthographic" } };
-
-        const EnumName<ColliderShape> kColliderShapes[] = { { ColliderShape::Automatic, "automatic" }, { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" },
-            { ColliderShape::Capsule, "capsule" }, { ColliderShape::Hull, "hull" }, { ColliderShape::Pieces, "pieces" }, { ColliderShape::Triangles, "triangles" } };
-
-        const EnumName<ColliderShape> kTriggerShapes[] = { { ColliderShape::Box, "box" }, { ColliderShape::Sphere, "sphere" }, { ColliderShape::Capsule, "capsule" } };
-
-        const NumberField<ColliderComponent> kColliderFields[] = {
-            { "radius", &ColliderComponent::radius, 0.0f, 10000.0f }, { "height", &ColliderComponent::height, 0.0f, 10000.0f },
-            { "friction", &ColliderComponent::friction, 0.0f, 10.0f }, { "bounce", &ColliderComponent::bounce, 0.0f, 1.0f },
-            { "tolerance", &ColliderComponent::tolerance, 0.0f, 1.0f } };
-
-        const EnumName<RippleDetail> kRippleDetails[] = { { RippleDetail::Fine, "fine" }, { RippleDetail::Normal, "normal" }, { RippleDetail::Coarse, "coarse" } };
-
-        const NumberField<WaterRipplesComponent> kWaterRipplesFields[] = {
-            { "strength", &WaterRipplesComponent::strength, 0.0f, 4.0f }, { "fade", &WaterRipplesComponent::fade, 0.5f, 20.0f }, { "rain", &WaterRipplesComponent::rain, 0.0f, 10.0f } };
-
-        const NumberField<CliffSettings> kCliffFields[] = {
-            { "steep", &CliffSettings::steep, 15.0f, 85.0f }, { "soft", &CliffSettings::soft, 1.0f, 40.0f }, { "reach", &CliffSettings::reach, 0.0f, 20.0f },
-            { "depth", &CliffSettings::depth, 0.1f, 12.0f }, { "blockWidth", &CliffSettings::blockWidth, 0.5f, 60.0f }, { "blockHeight", &CliffSettings::blockHeight, 0.5f, 200.0f },
-            { "blocks", &CliffSettings::blocks, 0.0f, 1.0f }, { "strata", &CliffSettings::strata, 0.0f, 1.0f }, { "strataHeight", &CliffSettings::strataHeight, 0.4f, 40.0f },
-            { "strataTilt", &CliffSettings::strataTilt, -60.0f, 60.0f }, { "cracks", &CliffSettings::cracks, 0.0f, 1.0f }, { "roughness", &CliffSettings::roughness, 0.0f, 1.0f },
-            { "detail", &CliffSettings::detail, 0.2f, 4.0f }, { "cover", &CliffSettings::cover, 0.0f, 1.0f }, { "variation", &CliffSettings::variation, 0.0f, 1.0f },
-            { "cavity", &CliffSettings::cavity, 0.0f, 1.0f } };
-
-        const EnumName<ProbeUpdate> kProbeUpdates[] = { { ProbeUpdate::WhenChanged, "whenChanged" }, { ProbeUpdate::Always, "always" } };
-
-        const NumberField<RigidBodyComponent> kRigidBodyFields[] = {
-            { "mass", &RigidBodyComponent::mass, 0.0f, 10000000.0f }, { "gravity", &RigidBodyComponent::gravity, -100.0f, 100.0f },
-            { "damping", &RigidBodyComponent::damping, 0.0f, 100.0f }, { "turnDamping", &RigidBodyComponent::turnDamping, 0.0f, 100.0f } };
 
         const NumberField<WaterComponent> kWaterFields[] = {
             { "clarity", &WaterComponent::clarity, 0.05f, 200.0f }, { "opacity", &WaterComponent::opacity, 0.0f, 1.0f },
@@ -107,30 +74,6 @@ namespace DXEngine
             { "bankWidth", &RiverComponent::bankWidth, 0.0f, 6.0f }, { "stones", &RiverComponent::stones, 0.0f, 1.0f },
             { "stoneSize", &RiverComponent::stoneSize, 0.1f, 6.0f },
             { "relief", &RiverComponent::relief, 0.0f, 2.0f } };
-
-        const NumberField<CharacterControllerComponent> kCharacterFields[] = {
-            { "walkSpeed", &CharacterControllerComponent::walkSpeed, 0.0f, 100.0f }, { "runSpeed", &CharacterControllerComponent::runSpeed, 0.0f, 200.0f },
-            { "jumpSpeed", &CharacterControllerComponent::jumpSpeed, 0.0f, 100.0f }, { "gravity", &CharacterControllerComponent::gravity, 0.0f, 200.0f },
-            { "lookSensitivity", &CharacterControllerComponent::lookSensitivity, 0.0f, 5.0f },
-            { "maxPitch", &CharacterControllerComponent::maxPitch, 0.0f, 89.9f },
-            { "radius", &CharacterControllerComponent::radius, 0.05f, 10.0f }, { "height", &CharacterControllerComponent::height, 0.1f, 50.0f },
-            { "stepHeight", &CharacterControllerComponent::stepHeight, 0.0f, 10.0f }, { "maxSlope", &CharacterControllerComponent::maxSlope, 0.0f, 89.0f },
-            { "strength", &CharacterControllerComponent::strength, 0.0f, 1000000.0f } };
-        // how it turns and gets going: only what differs from a character that does both at once is written
-        const NumberField<CharacterControllerComponent> kCharacterGoingFields[] = {
-            { "turnSpeed", &CharacterControllerComponent::turnSpeed, 0.0f, 36000.0f }, { "runTurnSpeed", &CharacterControllerComponent::runTurnSpeed, 0.0f, 36000.0f },
-            { "acceleration", &CharacterControllerComponent::acceleration, 0.0f, 10000.0f }, { "braking", &CharacterControllerComponent::braking, 0.0f, 10000.0f },
-            { "airControl", &CharacterControllerComponent::airControl, 0.0f, 1.0f }, { "jumpGrace", &CharacterControllerComponent::jumpGrace, 0.0f, 1.0f } };
-        const EnumName<CharacterFacing> kCharacterFacings[] = {
-            { CharacterFacing::Camera, "camera" }, { CharacterFacing::Movement, "movement" }, { CharacterFacing::Steered, "steered" } };
-        const EnumName<CharacterDriver> kCharacterDrivers[] = { { CharacterDriver::Player, "player" }, { CharacterDriver::Nobody, "nobody" } };
-
-        const NumberField<SpringArmComponent> kSpringArmFields[] = {
-            { "length", &SpringArmComponent::length, 0.0f, 1000.0f }, { "lagSpeed", &SpringArmComponent::lagSpeed, 0.0f, 1000.0f },
-            { "maxLag", &SpringArmComponent::maxLag, 0.0f, 1000.0f }, { "probeMargin", &SpringArmComponent::probeMargin, 0.0f, 10.0f } };
-        const NumberField<SpringArmComponent> kSpringArmLookFields[] = {              // (written when they are not 0)
-            { "nearest", &SpringArmComponent::nearest, 0.0f, 1000.0f }, { "farthest", &SpringArmComponent::farthest, 0.0f, 1000.0f },
-            { "followAfter", &SpringArmComponent::followAfter, 0.0f, 3600.0f } };
 
         // ---------------------------------------------------------------- river
         // the stones at the water: a shore without any is written as it always was
@@ -394,51 +337,6 @@ namespace DXEngine
             }
         }
 
-        // ---- light
-        void SaveLight(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const LightComponent& l = e.Get<LightComponent>();
-            Value lj = Value::MakeObject();
-            lj.Set("type", NameOf(kLightTypes, l.type)).Set("color", Floats(&l.color.x, 3)).Set("intensity", l.intensity).Set("range", l.range)
-              .Set("innerCone", l.innerConeDegrees).Set("outerCone", l.outerConeDegrees).Set("castsShadows", l.castsShadows);
-            // the look: only what differs from the defaults, so a scene saved before these existed reads the same
-            const LightComponent d;
-            if (l.useTemperature)                           lj.Set("useTemperature", true);
-            if (l.temperatureK != d.temperatureK)           lj.Set("temperature", l.temperatureK);
-            if (l.sourceRadius != d.sourceRadius)           lj.Set("sourceRadius", l.sourceRadius);
-            if (l.sourceAngleDegrees != d.sourceAngleDegrees) lj.Set("sourceAngle", l.sourceAngleDegrees);
-            if (l.specularScale != d.specularScale)         lj.Set("specular", l.specularScale);
-            if (l.shadowStrength != d.shadowStrength)       lj.Set("shadowStrength", l.shadowStrength);
-            if (l.falloff != d.falloff)                     lj.Set("falloff", NameOf(kLightFalloffs, l.falloff));
-            o.Set("light", lj);
-        }
-
-        void LoadLight(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["light"].IsObject()) return;
-            const std::string& who = ctx.who;
-            const Value& lj = j["light"];
-            LightComponent l;
-            if (lj.Has("type") && !ParseEnum(kLightTypes, lj["type"].AsString(), l.type)) ctx.Warn(who + ": unknown light type '" + lj["type"].AsString() + "', used point");
-            if (lj.Has("color") && !ReadFloats(lj["color"], &l.color.x, 3)) ctx.Warn(who + ": light color is not 3 numbers, kept the default");
-            const auto num = [&](const char* key, float& dst) { if (lj.Has(key) && !ReadFloat(lj[key], dst)) ctx.Warn(who + ": light '" + key + "' is not a number, kept the default"); };
-            num("intensity", l.intensity); num("range", l.range); num("innerCone", l.innerConeDegrees); num("outerCone", l.outerConeDegrees);
-            l.castsShadows = lj["castsShadows"].AsBool(l.castsShadows);
-            l.useTemperature = lj["useTemperature"].AsBool(l.useTemperature);
-            num("temperature", l.temperatureK); num("sourceRadius", l.sourceRadius); num("sourceAngle", l.sourceAngleDegrees);
-            num("specular", l.specularScale); num("shadowStrength", l.shadowStrength);
-            if (lj.Has("falloff") && !ParseEnum(kLightFalloffs, lj["falloff"].AsString(), l.falloff))
-                ctx.Warn(who + ": unknown light falloff '" + lj["falloff"].AsString() + "', used smooth");
-            // a hand-edited file must not be able to break the shading
-            const auto clampTo = [](float& v, float lo, float hi, float fallback) { v = (v == v) ? std::min(std::max(v, lo), hi) : fallback; };
-            clampTo(l.temperatureK, kMinTemperature, kMaxTemperature, 6500.0f);
-            clampTo(l.sourceRadius, 0.0f, 100.0f, 0.0f);
-            clampTo(l.sourceAngleDegrees, 0.0f, 45.0f, 0.53f);
-            clampTo(l.specularScale, 0.0f, 10.0f, 1.0f);
-            clampTo(l.shadowStrength, 0.0f, 1.0f, 1.0f);
-            e.Add<LightComponent>(l);
-        }
-
         // ---- particle emitter (its simulation is runtime state: a copy starts without particles, see ParticleEmitterRuntime)
         void SaveParticles(ComponentSaveContext&, Entity e, Value& o) { o.Set("particles", ParticleSerialization::ToJson(e.Get<ParticleEmitterComponent>())); }
 
@@ -448,47 +346,6 @@ namespace DXEngine
             ParticleEmitterComponent emitter;
             ParticleSerialization::FromJson(j["particles"], emitter, ctx.warnings, ctx.who);
             e.Add<ParticleEmitterComponent>(std::move(emitter));
-        }
-
-        // ---- camera
-        void SaveCamera(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const CameraComponent& c = e.Get<CameraComponent>();
-            Value cj = Value::MakeObject();
-            cj.Set("fov", c.fieldOfView).Set("near", c.nearPlane).Set("far", c.farPlane).Set("primary", c.primary);
-            const CameraComponent defaults;               // the newer settings only when they are not the default: older files stay as they were
-            if (c.priority != defaults.priority) cj.Set("priority", c.priority);
-            if (c.projection != defaults.projection) cj.Set("projection", NameOf(kCameraProjections, c.projection));
-            if (c.orthoSize != defaults.orthoSize) cj.Set("orthoSize", c.orthoSize);
-            if (c.blendSeconds != defaults.blendSeconds) cj.Set("blend", c.blendSeconds);
-            o.Set("camera", std::move(cj));
-        }
-
-        void LoadCamera(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["camera"].IsObject()) return;
-            const Value& cj = j["camera"];
-            CameraComponent c;
-            ReadClamped(ctx, cj, "camera", "fov", c.fieldOfView, 1.0f, 170.0f);
-            ReadClamped(ctx, cj, "camera", "near", c.nearPlane, 0.001f, 1000.0f);
-            ReadClamped(ctx, cj, "camera", "far", c.farPlane, 0.01f, 1.0e7f);
-            if (c.farPlane <= c.nearPlane)
-            {
-                ctx.Warn(ctx.who + ": the camera's far plane is not beyond its near plane, moved out");
-                c.farPlane = c.nearPlane * 1000.0f;
-            }
-            c.primary = cj["primary"].AsBool(c.primary);
-            if (cj.Has("priority"))
-            {
-                float p = 0.0f;
-                if (ReadFloat(cj["priority"], p)) c.priority = static_cast<int>(std::clamp(p, -1000000.0f, 1000000.0f));
-                else ctx.Warn(ctx.who + ": camera 'priority' is not a number, kept the default");
-            }
-            if (cj.Has("projection") && !ParseEnum(kCameraProjections, cj["projection"].AsString(), c.projection))
-                ctx.Warn(ctx.who + ": unknown camera projection '" + cj["projection"].AsString() + "', used perspective");
-            ReadClamped(ctx, cj, "camera", "orthoSize", c.orthoSize, 0.01f, 1.0e6f);
-            ReadClamped(ctx, cj, "camera", "blend", c.blendSeconds, 0.0f, 60.0f);
-            e.Add<CameraComponent>(c);
         }
 
         // A copied camera is not primary: two primaries would leave which one the game looks through to creation order.
@@ -510,46 +367,6 @@ namespace DXEngine
             const Uuid trigger = had ? own->trigger : Uuid();
             ShareKeepingRuntime<ParticleEmitterComponent>(fromScene, from, toScene, to);
             if (had) toScene.Registry().get<ParticleEmitterComponent>(to).trigger = trigger;
-        }
-
-        void ShareSceneDoor(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            const SceneDoorComponent* own = toScene.Registry().try_get<SceneDoorComponent>(to);
-            const bool had = own != nullptr;
-            const Uuid trigger = had ? own->trigger : Uuid();
-            ShareKeepingRuntime<SceneDoorComponent>(fromScene, from, toScene, to);
-            if (had) toScene.Registry().get<SceneDoorComponent>(to).trigger = trigger;
-        }
-
-        // which Trigger a sound or a sound space is about is each copy's own
-        template<class T>
-        void ShareSound(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            const T* own = toScene.Registry().try_get<T>(to);
-            const bool had = own != nullptr;
-            const Uuid trigger = had ? own->trigger : Uuid();
-            if constexpr (requires(T t) { t.runtime; }) ShareKeepingRuntime<T>(fromScene, from, toScene, to);
-            else toScene.Registry().emplace_or_replace<T>(to, fromScene.Registry().get<T>(from));
-            if (had) toScene.Registry().get<T>(to).trigger = trigger;
-        }
-
-        // ---- what is on the screen: which Trigger one waits for, and which menu a button opens, are each copy's own
-        void ShareScreenRect(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            const ScreenRectComponent* own = toScene.Registry().try_get<ScreenRectComponent>(to);
-            const bool had = own != nullptr;
-            const Uuid trigger = had ? own->trigger : Uuid();
-            ShareKeepingRuntime<ScreenRectComponent>(fromScene, from, toScene, to);
-            if (had) toScene.Registry().get<ScreenRectComponent>(to).trigger = trigger;
-        }
-
-        void ShareScreenButton(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            const ScreenButtonComponent* own = toScene.Registry().try_get<ScreenButtonComponent>(to);
-            const bool had = own != nullptr;
-            const Uuid menu = had ? own->menu : Uuid();
-            ShareKeepingRuntime<ScreenButtonComponent>(fromScene, from, toScene, to);
-            if (had) toScene.Registry().get<ScreenButtonComponent>(to).menu = menu;
         }
 
         // A copy of what the Timeline shows at some other moment has its own values again: those of time 0
@@ -671,29 +488,6 @@ namespace DXEngine
             toScene.Registry().emplace_or_replace<CameraComponent>(to, c);
         }
 
-        // ---- spring arm (its runtime is never saved, and a copy starts its own)
-        void SaveSpringArm(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const SpringArmComponent& a = e.Get<SpringArmComponent>();
-            Value aj = Value::MakeObject();
-            for (const auto& field : kSpringArmFields) aj.Set(field.key, a.*field.field);
-            for (const auto& field : kSpringArmLookFields) if (a.*field.field != 0.0f) aj.Set(field.key, a.*field.field);
-            aj.Set("offset", Floats(&a.offset.x, 3)).Set("collide", a.collide);
-            o.Set("springArm", std::move(aj));
-        }
-
-        void LoadSpringArm(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["springArm"].IsObject()) return;
-            const Value& aj = j["springArm"];
-            SpringArmComponent a;
-            for (const auto& field : kSpringArmFields) ReadClamped(ctx, aj, "spring arm", field.key, a.*field.field, field.lowest, field.highest);
-            for (const auto& field : kSpringArmLookFields) ReadClamped(ctx, aj, "spring arm", field.key, a.*field.field, field.lowest, field.highest);
-            if (aj.Has("offset") && !ReadFloats(aj["offset"], &a.offset.x, 3)) ctx.Warn(ctx.who + ": spring arm offset is not 3 numbers, kept the default");
-            a.collide = aj["collide"].AsBool(a.collide);
-            e.Add<SpringArmComponent>(a);
-        }
-
         void CopySpringArm(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
         {
             SpringArmComponent a = fromScene.Registry().get<SpringArmComponent>(from);
@@ -721,32 +515,99 @@ namespace DXEngine
             if (flags.locked || flags.hiddenInEditor) e.Add<EditorFlagsComponent>(flags);
         }
 
-        // ---- the built-in gameplay (their runtime state is never saved; a copy starts its own, see the runtimes' copy operators)
-        void SaveCharacter(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const CharacterControllerComponent& c = e.Get<CharacterControllerComponent>();
-            Value cj = Value::MakeObject();
-            for (const auto& field : kCharacterFields) cj.Set(field.key, c.*field.field);
-            if (c.driver != CharacterDriver::Player) cj.Set("driver", NameOf(kCharacterDrivers, c.driver));
-            if (c.facing != CharacterFacing::Camera) cj.Set("facing", NameOf(kCharacterFacings, c.facing));
-            const CharacterControllerComponent usual;
-            for (const auto& field : kCharacterGoingFields) if (c.*field.field != usual.*field.field) cj.Set(field.key, c.*field.field);
-            o.Set("character", std::move(cj));
-        }
-
-        void LoadCharacter(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["character"].IsObject()) return;
-            CharacterControllerComponent c;
-            const Value& cj = j["character"];
-            for (const auto& field : kCharacterFields) ReadClamped(ctx, cj, "character", field.key, c.*field.field, field.lowest, field.highest);
-            for (const auto& field : kCharacterGoingFields) ReadClamped(ctx, cj, "character", field.key, c.*field.field, field.lowest, field.highest);
-            if (cj.Has("facing") && !ParseEnum(kCharacterFacings, cj["facing"].AsString(), c.facing)) ctx.Warn(ctx.who + ": unknown character facing, it looks where the camera looks");
-            if (cj.Has("driver") && !ParseEnum(kCharacterDrivers, cj["driver"].AsString(), c.driver)) ctx.Warn(ctx.who + ": unknown driver of the character, it is the player's");
-            e.Add<CharacterControllerComponent>(c);
-        }
-
         // ---------------------------------------------------------------- described: what they are made of is all there is to say (ComponentFields.h)
+        void DescribeLight(ComponentRegistry& registry)
+        {
+            // (its look is written only where it differs: a scene from before it had one reads the same)
+            Describe<LightComponent>(registry, "Light", "light")
+                .Choice("type", &LightComponent::type, "Type", { { LightType::Point, "point", "Point" }, { LightType::Spot, "spot", "Spot" }, { LightType::Directional, "directional", "Directional" } })
+                .Colour("color", &LightComponent::color, "Colour")
+                .Number("intensity", &LightComponent::intensity, "Intensity", 0.0, 100000.0).Step(0.05)
+                .Number("range", &LightComponent::range, "Range", 0.01, 100000.0).Step(0.1).Unit("%.1f m")
+                .Number("innerCone", &LightComponent::innerConeDegrees, "Inner cone").Usual(0.0, 89.0).Unit("%.0f deg")
+                .Number("outerCone", &LightComponent::outerConeDegrees, "Outer cone").Usual(1.0, 89.0).Unit("%.0f deg")
+                .YesNo("castsShadows", &LightComponent::castsShadows, "Casts shadows")
+                .YesNo("useTemperature", &LightComponent::useTemperature, "Use temperature").IfChanged()
+                    .Hint("Tint the colour by the colour of a black body at a temperature, keeping the brightness.")
+                .Number("temperature", &LightComponent::temperatureK, "Temperature", kMinTemperature, kMaxTemperature).IfChanged().Usual(kMinTemperature, kMaxTemperature).Unit("%.0f K")
+                    .Hint("6500 K is white. A candle is about 1900 K, a household bulb 2700 K, daylight 5500-6500 K, an overcast sky 7000 K, blue sky 10000 K and above.")
+                .Number("sourceRadius", &LightComponent::sourceRadius, "Source radius", 0.0, 100.0).IfChanged().Step(0.005).Unit("%.3f m")
+                    .Hint("The size of the bulb. Larger makes highlights on smooth surfaces wider and softer, as a real lamp's are.")
+                .Number("sourceAngle", &LightComponent::sourceAngleDegrees, "Source angle", 0.0, 45.0).IfChanged().Step(0.02).Unit("%.2f deg")
+                    .Hint("How big the source looks in the sky. The sun and the moon: about 0.5. Larger makes highlights on smooth surfaces softer.")
+                .Number("specular", &LightComponent::specularScale, "Specular", 0.0, 10.0).IfChanged().Step(0.01)
+                    .Hint("How much the light shows in reflections and highlights. 1 = physical, 0 = it lights surfaces without any shine.")
+                .Number("shadowStrength", &LightComponent::shadowStrength, "Shadow strength", 0.0, 1.0).IfChanged().Usual(0.0, 1.0)
+                .Choice("falloff", &LightComponent::falloff, "Falloff", { { LightFalloff::Smooth, "smooth", "Smooth" }, { LightFalloff::InverseSquare, "inverseSquare", "Inverse square (physical)" } }).IfChanged();
+        }
+
+        void DescribeCamera(ComponentRegistry& registry)
+        {
+            ComponentType& type = Describe<CameraComponent>(registry, "Camera", "camera")
+                .Number("fov", &CameraComponent::fieldOfView, "Field of view", 1.0, 170.0).Usual(10.0, 150.0).Unit("%.0f deg")
+                .Number("near", &CameraComponent::nearPlane, "Near", 0.001, 1000.0).Step(0.01).Unit("%.2f m")
+                .Number("far", &CameraComponent::farPlane, "Far", 0.01, 1.0e7).Step(1.0).Unit("%.0f m")
+                .YesNo("primary", &CameraComponent::primary, "Primary").OwnPerCopy().Hint("The camera the game starts with (worth 1000 of priority). One per scene.")
+                .Whole("priority", &CameraComponent::priority, "Priority", -1000000, 1000000).IfChanged().Step(0.2)
+                    .Hint("Of the scene's cameras the game looks through the highest (primary adds 1000)")
+                .Choice("projection", &CameraComponent::projection, "Projection", { { CameraProjection::Perspective, "perspective", "Perspective" }, { CameraProjection::Orthographic, "orthographic", "Orthographic" } }).IfChanged()
+                .Number("orthoSize", &CameraComponent::orthoSize, "Size", 0.01, 1.0e6).IfChanged().Step(0.1).Unit("%.1f m").Hint("The height of the picture")
+                .Number("blend", &CameraComponent::blendSeconds, "Blend in", 0.0, 60.0).IfChanged().Step(0.01).Unit("%.2f s").Hint("When this camera takes over, the view moves here in this time (0: a cut)")
+                .Repair([](ComponentLoadContext& ctx, CameraComponent& c)
+                {
+                    if (c.farPlane > c.nearPlane) return;
+                    ctx.Warn(ctx.who + ": the camera's far plane is not beyond its near plane, moved out");
+                    c.farPlane = c.nearPlane * 1000.0f;
+                })
+                .Type();
+            type.copy = CopyCamera;
+            type.share = ShareCamera;
+        }
+
+        void DescribeSpringArm(ComponentRegistry& registry)
+        {
+            Describe<SpringArmComponent>(registry, "Spring arm", "springArm")
+                .Number("length", &SpringArmComponent::length, "Length", 0.0, 1000.0).Step(0.05).Unit("%.2f m").Hint("How far behind the arm the camera is")
+                .Number("lagSpeed", &SpringArmComponent::lagSpeed, "Lag", 0.0, 1000.0).Step(0.1).Unit("%.1f /s").Hint("How fast the camera catches up (0: it does not trail)")
+                .Number("maxLag", &SpringArmComponent::maxLag, "Most lag", 0.0, 1000.0).Step(0.05).Unit("%.2f m")
+                .Number("probeMargin", &SpringArmComponent::probeMargin, "Margin", 0.0, 10.0).Step(0.01).Unit("%.2f m").Hint("How far the camera keeps from what is solid")
+                .Number("nearest", &SpringArmComponent::nearest, "Nearest", 0.0, 1000.0).IfChanged().Step(0.05).Unit("%.2f m")
+                    .Hint("The mouse wheel changes the length of a character's arm between Nearest and Farthest (both 0: it does not)")
+                .Number("farthest", &SpringArmComponent::farthest, "Farthest", 0.0, 1000.0).IfChanged().Step(0.05).Unit("%.2f m")
+                .Number("followAfter", &SpringArmComponent::followAfter, "Follow after", 0.0, 3600.0).IfChanged().Step(0.05).Unit("%.1f s")
+                    .Hint("The camera comes behind a character that goes on, when the mouse has been still for so long (0: never)")
+                .Vector("offset", &SpringArmComponent::offset, "Offset").Step(0.02)
+                .YesNo("collide", &SpringArmComponent::collide, "Collide").Hint("Pull in where something solid is between the arm and the camera")
+                .Type().copy = CopySpringArm;
+        }
+
+        void DescribeCharacter(ComponentRegistry& registry)
+        {
+            using C = CharacterControllerComponent;
+            Describe<C>(registry, "Character controller", "character")
+                .Number("walkSpeed", &C::walkSpeed, "Walk speed", 0.0, 100.0).Step(0.05).Unit("%.1f m/s")
+                .Number("runSpeed", &C::runSpeed, "Run speed", 0.0, 200.0).Step(0.05).Unit("%.1f m/s")
+                .Number("jumpSpeed", &C::jumpSpeed, "Jump speed", 0.0, 100.0).Step(0.05).Unit("%.1f m/s").Hint("The speed it leaves the ground with")
+                .Number("gravity", &C::gravity, "Gravity", 0.0, 200.0).Step(0.1).Unit("%.1f m/s2")
+                .Number("lookSensitivity", &C::lookSensitivity, "Look sensitivity", 0.0, 5.0).Step(0.005).Unit("%.3f deg/px")
+                .Number("maxPitch", &C::maxPitch, "Look up / down", 0.0, 89.9f).Usual(0.0, 89.0).Unit("%.0f deg")
+                .Number("radius", &C::radius, "Radius", 0.05f, 10.0).Step(0.005).Unit("%.2f m").Hint("Of the body that bumps into things")
+                .Number("height", &C::height, "Height", 0.1f, 50.0).Step(0.01).Unit("%.2f m").Hint("Of the body that bumps into things, from the feet up")
+                .Number("stepHeight", &C::stepHeight, "Step height", 0.0, 10.0).Step(0.01).Unit("%.2f m").Hint("A step no higher is walked up")
+                .Number("maxSlope", &C::maxSlope, "Steepest slope", 0.0, 89.0).Usual(0.0, 89.0).Unit("%.0f deg")
+                .Number("strength", &C::strength, "Strength", 0.0, 1000000.0).Step(5.0).Unit("%.0f N").Hint("How hard it pushes what has a Rigid Body: 500 moves a crate of about 100 kg")
+                .Choice("driver", &C::driver, "Driven by", { { CharacterDriver::Player, "player", "The player" }, { CharacterDriver::Nobody, "nobody", "Nobody" } }).IfChanged()
+                .Choice("facing", &C::facing, "Looks", { { CharacterFacing::Camera, "camera", "With the camera" }, { CharacterFacing::Movement, "movement", "Where it goes" },
+                    { CharacterFacing::Steered, "steered", "Where it goes, in a bend" } }).IfChanged()
+                // how it turns and gets going: only what differs from a character that does both at once is written
+                .Number("turnSpeed", &C::turnSpeed, "Turn speed", 0.0, 36000.0).IfChanged().Step(2.0).Unit("%.0f deg/s").Hint("Walking and standing (0: at once)")
+                .Number("runTurnSpeed", &C::runTurnSpeed, "... running", 0.0, 36000.0).IfChanged().Step(2.0).Unit("%.0f deg/s").Hint("At running speed: less makes a wide bend, like a horse at a gallop")
+                .Number("acceleration", &C::acceleration, "Acceleration", 0.0, 10000.0).IfChanged().Step(0.1).Unit("%.1f m/s2").Hint("How quickly it gets going (0: at once)")
+                .Number("braking", &C::braking, "Braking", 0.0, 10000.0).IfChanged().Step(0.1).Unit("%.1f m/s2").Hint("How quickly it slows down (0: at once)")
+                .Number("airControl", &C::airControl, "Control in the air", 0.0, 1.0).IfChanged().Usual(0.0, 1.0)
+                .Number("jumpGrace", &C::jumpGrace, "Jump grace", 0.0, 1.0).IfChanged().Step(0.005).Unit("%.2f s").Hint("A jump still works so long after an edge, and when pressed so long before landing");
+        }
+
         void DescribeRotator(ComponentRegistry& registry)
         {
             Describe<RotatorComponent>(registry, "Rotator", "rotator")
@@ -776,225 +637,176 @@ namespace DXEngine
                     .WrittenIf([](const MoverComponent& m) { return !m.trigger.IsNull(); });
         }
 
+        void DescribeCollider(ComponentRegistry& registry)
+        {
+            Describe<ColliderComponent>(registry, "Collider", "collider")
+                .Choice("shape", &ColliderComponent::shape, "Shape", { { ColliderShape::Automatic, "automatic", "Automatic" }, { ColliderShape::Box, "box", "Box" }, { ColliderShape::Sphere, "sphere", "Sphere" },
+                    { ColliderShape::Capsule, "capsule", "Capsule" }, { ColliderShape::Hull, "hull", "Hull" }, { ColliderShape::Pieces, "pieces", "Pieces" }, { ColliderShape::Triangles, "triangles", "Triangles" } })
+                .Vector("offset", &ColliderComponent::offset, "Middle").Step(0.02)
+                .Vector("size", &ColliderComponent::size, "Size").Step(0.02)
+                .Number("radius", &ColliderComponent::radius, "Radius", 0.0, 10000.0).Step(0.01).Unit("%.2f m")
+                .Number("height", &ColliderComponent::height, "Height", 0.0, 10000.0).Step(0.02).Unit("%.2f m").Hint("From end to end")
+                .Number("friction", &ColliderComponent::friction, "Friction", 0.0, 10.0).Step(0.01).Hint("0 is ice")
+                .Number("bounce", &ColliderComponent::bounce, "Bounce", 0.0, 1.0).Step(0.01).Hint("0 is none, 1 is all of it")
+                // (a scene from before there was one: its triangles stay exact)
+                .Number("tolerance", &ColliderComponent::tolerance, "Within", 0.0, 1.0).IfMissing(0.0).Step(0.0002).Unit("%.3f m")
+                    .Hint("How far its triangles may lie from the drawn ones. 1 cm: nobody notices, and of a dense model few are left.\n0: exactly the drawn ones. From about 3 cm on thin things (a plank, a railing) may get holes.")
+                .Whole("pieces", &ColliderComponent::mostPieces, "At most", 1, 64).IfChanged().Step(0.1).Hint("More follow the model more closely, take longer to make when the game starts, and cost a little more")
+                .Choice("axis", &ColliderComponent::axis, "Along", { { 0, "x", "Its X" }, { 1, "y", "Its Y" }, { 2, "z", "Its Z" } }).IfChanged();
+        }
+
+        // "xz": along (or about) these it does not go
+        void SaveAxes(Value& o, const char* key, bool x, bool y, bool z)
+        {
+            std::string axes;
+            if (x) axes += 'x';
+            if (y) axes += 'y';
+            if (z) axes += 'z';
+            if (!axes.empty()) o.Set(key, axes);
+        }
+        void LoadAxes(const Value& j, const char* key, bool& x, bool& y, bool& z)
+        {
+            const std::string& axes = j[key].AsString();
+            x = axes.find('x') != std::string::npos; y = axes.find('y') != std::string::npos; z = axes.find('z') != std::string::npos;
+        }
+
+        void DescribeRigidBody(ComponentRegistry& registry)
+        {
+            using B = RigidBodyComponent;
+            Describe<B>(registry, "Rigid body", "rigidBody")
+                .Number("mass", &B::mass, "Mass", 0.0, 10000000.0).Step(0.5).Unit("%.1f kg").Hint("0: from its size, as if it were of light wood (a cubic metre has 300 kg)")
+                .Number("gravity", &B::gravity, "Gravity", -100.0, 100.0).Step(0.01).Unit("x %.2f").Hint("1: as usual, 0: it floats, below 0: it rises")
+                .Number("damping", &B::damping, "Slows down", 0.0, 100.0).Step(0.005).Hint("By itself, without touching anything, as in water")
+                .Number("turnDamping", &B::turnDamping, "Turns slower", 0.0, 100.0).Step(0.005).Hint("The same for turning: more, and round things come to rest sooner")
+                .Own("lock", "Not along", [](const B& b, Value& o) { SaveAxes(o, "lock", b.lockX, b.lockY, b.lockZ); },
+                     [](ComponentLoadContext&, B& b, const Value& j) { LoadAxes(j, "lock", b.lockX, b.lockY, b.lockZ); }).Hint("It does not move along these axes of the world")
+                .Own("lockTurn", "Not about", [](const B& b, Value& o) { SaveAxes(o, "lockTurn", b.lockTurnX, b.lockTurnY, b.lockTurnZ); },
+                     [](ComponentLoadContext&, B& b, const Value& j) { LoadAxes(j, "lockTurn", b.lockTurnX, b.lockTurnY, b.lockTurnZ); })
+                    .Hint("It does not turn about these axes of the world: X and Z, and it stays upright")
+                .YesNo("fast", &B::fast, "Fast").IfChanged().Hint("Never goes through a thin wall, however fast it is. Costs more.");
+        }
+
+        void DescribeTrigger(ComponentRegistry& registry)
+        {
+            using T = TriggerComponent;
+            // (whom it notices is said once it is another than the characters alone)
+            constexpr auto others = [](const T& t) { return !t.characters || t.things; };
+            Describe<T>(registry, "Trigger", "trigger")
+                .Choice("shape", &T::shape, "Shape", { { ColliderShape::Box, "box", "Box" }, { ColliderShape::Sphere, "sphere", "Sphere" }, { ColliderShape::Capsule, "capsule", "Capsule" } })
+                .Vector("offset", &T::offset, "Middle").Step(0.02)
+                .Vector("size", &T::size, "Size").Step(0.02)
+                .Number("radius", &T::radius, "Radius", 0.0, 10000.0).Step(0.01).Unit("%.2f m")
+                .Number("height", &T::height, "Height", 0.0, 10000.0).Step(0.02).Unit("%.2f m").Hint("From end to end")
+                .YesNo("characters", &T::characters, "Characters").WrittenIf(others).Hint("Notices who walks in and out")
+                .YesNo("things", &T::things, "Things that fall").WrittenIf(others).Hint("Notices what has a Rigid Body: a plate that a crate holds down");
+        }
+
+        void DescribeSceneDoor(ComponentRegistry& registry)
+        {
+            Describe<SceneDoorComponent>(registry, "Scene door", "sceneDoor")
+                .File("scene", &SceneDoorComponent::scene, "Leads to", FieldFile::Scene).Hint("The scene it leads to. Build Game takes it along.")
+                .Text("arriveAt", &SceneDoorComponent::arriveAt, "Arrives at").Hint("The name of an object there. Nothing: where that scene's character stands.")
+                .Number("fade", &SceneDoorComponent::fade, "Fade", 0.0, 60.0).Step(0.01).Unit("%.2f s").Hint("Seconds to fade out, and to fade in again")
+                .Colour("colour", &SceneDoorComponent::colour, "Colour")
+                .Entity("trigger", &SceneDoorComponent::trigger, "Waits for").OwnPerCopy().Hint("The Trigger one has to go into. Nothing: its own.");
+        }
+
+        void DescribeReflectionProbe(ComponentRegistry& registry)
+        {
+            using P = ReflectionProbeComponent;
+            Describe<P>(registry, "Reflection probe", "reflectionProbe")
+                .Vector("offset", &P::offset, "Middle").Step(0.02)
+                .Vector("size", &P::size, "Size").Step(0.02)
+                .Number("blend", &P::blendDistance, "Fades over", 0.0, 10000.0).Step(0.01).Unit("%.2f m")
+                    .Hint("Outside of the box, until it is the sky's turn (or another probe's). For a room: no more than its walls are thick.")
+                .Number("intensity", &P::intensity, "Intensity", 0.0, 100.0).Step(0.01)
+                .YesNo("boxProjection", &P::boxProjection, "Box is the room")
+                    .Hint("The reflections lie on the sides of the box, where the walls are. Off: as if everything were far away, for a place that is no room.")
+                .YesNo("lightsPlace", &P::lightsPlace, "Lights the place")
+                    .Hint("The light from all around comes from here too, not from the sky: a cellar is dark, and a red wall shines red on the floor.")
+                .Whole("priority", &P::priority, "Priority", -1000, 1000).Step(0.1).Hint("Where two overlap the higher one counts; with the same, the smaller box")
+                .Choice("update", &P::update, "Taken", { { ProbeUpdate::WhenChanged, "whenChanged", "When something changed" }, { ProbeUpdate::Always, "always", "Always" } });
+        }
+
+        void DescribeCliffs(ComponentRegistry& registry)
+        {
+            using S = CliffSettings;
+            Describe<CliffsComponent>(registry, "Cliffs", "cliffs").Inside(&CliffsComponent::settings)
+                .Number("steep", &S::steep, "Steeper than", 15.0, 85.0).Usual(20.0, 80.0).Unit("%.0f deg").Hint("Ground steeper than this becomes rock.")
+                .Number("soft", &S::soft, "Soft edge", 1.0, 40.0).Usual(1.0, 40.0).Unit("%.0f deg").Hint("Over how many degrees the ground turns to rock.")
+                .Number("reach", &S::reach, "Reaches past", 0.0, 20.0).Usual(0.0, 12.0).Unit("%.1f m").Hint("How far the rock goes on past the steep ground, sinking into it.")
+                .Number("depth", &S::depth, "Stands out", 0.1f, 12.0).Usual(0.1, 8.0).Unit("%.1f m").Hint("How far the rock comes out of the ground, at most.")
+                .Number("blockWidth", &S::blockWidth, "Block width", 0.5, 60.0).Step(0.05).Unit("%.1f m")
+                .Number("blockHeight", &S::blockHeight, "Block height", 0.5, 200.0).Step(0.05).Unit("%.1f m")
+                .Number("blocks", &S::blocks, "Blocks", 0.0, 1.0).Usual(0.0, 1.0).Hint("How much one block stands out further than the next.")
+                .Number("strata", &S::strata, "Layers", 0.0, 1.0).Usual(0.0, 1.0).Hint("Beds lying on each other, each ending in a ledge.")
+                .Number("strataHeight", &S::strataHeight, "Layer height", 0.4f, 40.0).Step(0.02).Unit("%.1f m")
+                .Number("strataTilt", &S::strataTilt, "Layers lean", -60.0, 60.0).Usual(0.0, 60.0).Unit("%.0f deg")
+                .Number("cracks", &S::cracks, "Cracks", 0.0, 1.0).Usual(0.0, 1.0)
+                .Number("roughness", &S::roughness, "Roughness", 0.0, 1.0).Usual(0.0, 1.0)
+                .Number("detail", &S::detail, "Detail", 0.2f, 4.0).Usual(0.3, 2.0).Unit("%.2f m").Hint("Metres between the points of the rock. Smaller is finer, and takes longer to make and more memory.")
+                .Number("cover", &S::cover, "Grown over", 0.0, 1.0).Usual(0.0, 1.0).Hint("How much of its ledges the ground layer lies on.")
+                .Number("variation", &S::variation, "Shades", 0.0, 1.0).Usual(0.0, 1.0).Hint("How much blocks and layers differ in brightness.")
+                .Number("cavity", &S::cavity, "Dark cracks", 0.0, 1.0).Usual(0.0, 1.0)
+                .Whole("seed", &S::seed, "Seed", 0, 4294967295.0)
+                .YesNo("onlyPainted", &S::onlyPainted, "Only where painted").IfChanged().Hint("Rock only where the rock layer is painted: paint another layer over a cliff and it goes.")
+                .Whole("rockLayer", &S::rockLayer, "Rock layer", -1, 7).IfChanged()
+                .Whole("ledgeLayer", &S::ledgeLayer, "On its ledges", -1, 7).IfChanged();
+        }
+
+        void DescribeWaterRipples(ComponentRegistry& registry)
+        {
+            using R = WaterRipplesComponent;
+            Describe<R>(registry, "Water ripples", "waterRipples")
+                .Number("strength", &R::strength, "Strength", 0.0, 4.0).Usual(0.0, 4.0)
+                .Number("fade", &R::fade, "Fade", 0.5, 20.0).Usual(0.5, 20.0).Unit("%.1f s")
+                .Number("rain", &R::rain, "Rain", 0.0, 10.0).Usual(0.0, 10.0).Unit("%.1f drops")
+                .Choice("detail", &R::detail, "Detail", { { RippleDetail::Fine, "fine", "Fine: 20 m around" }, { RippleDetail::Normal, "normal", "Normal: 32 m around" }, { RippleDetail::Coarse, "coarse", "Coarse: 64 m around" } });
+        }
+
+        void DescribeWaterWaves(ComponentRegistry& registry)
+        {
+            Describe<WaterWavesComponent>(registry, "Water waves", "waterWaves").Inside(&WaterWavesComponent::settings)
+                .Number("height", &WaveSettings::height, "Height", 0.0, 100.0).Step(0.01).Unit("%.2f m").Hint("From trough to crest, of the higher ones.")
+                .Number("length", &WaveSettings::length, "Length", 0.5, 1000.0).Step(0.1).Unit("%.1f m").Hint("From one crest to the next, of the longest.")
+                .Number("direction", &WaveSettings::direction, "Direction", -360.0, 360.0).Usual(0.0, 360.0).Unit("%.0f deg")
+                .Number("spread", &WaveSettings::spread, "Spread", 0.0, 1.0).Usual(0.0, 1.0)
+                .Number("choppiness", &WaveSettings::choppiness, "Choppiness", 0.0, 1.0).Usual(0.0, 1.0);
+        }
+
+        void DescribeWaterDisturber(ComponentRegistry& registry)
+        {
+            Describe<WaterDisturberComponent>(registry, "Water disturber", "waterDisturber")
+                .Number("radius", &WaterDisturberComponent::radius, "Radius", 0.01f, 100.0).Step(0.01).Unit("%.2f m")
+                .Number("strength", &WaterDisturberComponent::strength, "Strength", 0.0, 10.0).Usual(0.0, 10.0);
+        }
+
+        // (which path it follows, from where, and which Trigger it waits for is about where it is: each linked copy keeps its own)
+        void DescribeFollower(ComponentRegistry& registry)
+        {
+            using F = PathFollowerComponent;
+            Describe<F>(registry, "Follow path", "followPath")
+                .Entity("path", &F::path, "Path").OwnPerCopy().Hint("Choose it here, or drop it from the Hierarchy")
+                .Number("speed", &F::speed, "Speed", 0.0, 1000.0).Step(0.05).Unit("%.2f m/s")
+                .Number("start", &F::start, "Starts at", 0.0, 1.0e6).OwnPerCopy().Step(0.1).Unit("%.1f m").Hint("Metres from the beginning of the path")
+                .Number("ease", &F::ease, "Ease", 0.0, 600.0).Step(0.02).Unit("%.2f s").Hint("Seconds to get up to its speed, and to come to rest")
+                .Number("side", &F::side, "Beside", -1000.0, 1000.0).Step(0.02).Unit("%.2f m").Hint("To the right of the line, looking along the path (left: less than 0). So several go side by side.")
+                .Number("up", &F::up, "Above", -1000.0, 1000.0).Step(0.02).Unit("%.2f m")
+                .Number("turnSpeed", &F::turnSpeed, "Turn speed", 0.0, 36000.0).Step(1.0).Unit("%.0f deg/s")
+                .Number("yaw", &F::yaw, "Turned by", -360.0, 360.0).Step(1.0).Unit("%.0f deg").Hint("For a model that does not look along its +Z")
+                .Number("stay", &F::stay, "Stays", 0.0, 3600.0).Step(0.05).Unit("%.2f s").Hint("How long it waits, once the last one has left, before it goes back")
+                .YesNo("backwards", &F::backwards, "Backwards").Hint("From the end of the path to its beginning")
+                .Choice("atEnd", &F::atEnd, "At the end", { { PathEnd::Stop, "stop", "Stops" }, { PathEnd::Back, "back", "Goes back" }, { PathEnd::Again, "again", "Starts again" } })
+                .YesNo("onGround", &F::onGround, "On the ground").Hint("It keeps to the height of the terrain under it instead of the path's own")
+                .YesNo("turns", &F::turns, "Turns").Hint("It looks where it goes (its +Z)")
+                .YesNo("level", &F::level, "Stays level").Hint("Off: it tips up and down with the path, as a wagon on rails does")
+                .Entity("trigger", &F::trigger, "Waits for").OwnPerCopy().Hint("A Trigger: it goes while somebody is in there. Nothing: it goes all the time.");
+        }
+
         void SaveKeyframes(ComponentSaveContext&, Entity e, Value& o) { o.Set("keyframes", KeyframesJson::Write(e.Get<KeyframesComponent>())); }
         void LoadKeyframes(ComponentLoadContext& ctx, Entity e, const Value& j)
         {
             if (j["keyframes"].IsObject()) e.Add<KeyframesComponent>(KeyframesJson::Read(ctx, j["keyframes"]));
-        }
-
-        void SaveCollider(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const ColliderComponent& c = e.Get<ColliderComponent>();
-            Value cj = Value::MakeObject();
-            cj.Set("shape", NameOf(kColliderShapes, c.shape)).Set("offset", Floats(&c.offset.x, 3)).Set("size", Floats(&c.size.x, 3));
-            for (const auto& field : kColliderFields) cj.Set(field.key, c.*field.field);
-            if (c.mostPieces != 16) cj.Set("pieces", static_cast<double>(c.mostPieces));
-            if (c.axis != 1) cj.Set("axis", c.axis == 0 ? "x" : "z");
-            o.Set("collider", std::move(cj));
-        }
-
-        void LoadCollider(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["collider"].IsObject()) return;
-            const Value& cj = j["collider"];
-            ColliderComponent c;
-            c.tolerance = 0.0f;                          // (a scene from before there was one: its triangles stay exact)
-            if (cj.Has("pieces")) c.mostPieces = static_cast<uint8_t>(std::clamp(cj["pieces"].AsNumber(16.0), 1.0, 64.0));
-            if (cj.Has("shape") && !ParseEnum(kColliderShapes, cj["shape"].AsString(), c.shape)) ctx.Warn(ctx.who + ": unknown collider shape, kept automatic");
-            if (cj.Has("offset") && !ReadFloats(cj["offset"], &c.offset.x, 3)) ctx.Warn(ctx.who + ": collider offset is not 3 numbers, kept the default");
-            if (cj.Has("size") && !ReadFloats(cj["size"], &c.size.x, 3)) ctx.Warn(ctx.who + ": collider size is not 3 numbers, kept the default");
-            for (const auto& field : kColliderFields) ReadClamped(ctx, cj, "collider", field.key, c.*field.field, field.lowest, field.highest);
-            if (cj.Has("axis"))
-            {
-                const std::string axis = cj["axis"].AsString();
-                if (axis == "x" || axis == "y" || axis == "z") c.axis = static_cast<uint8_t>(axis[0] - 'x');
-                else ctx.Warn(ctx.who + ": unknown collider axis, kept y");
-            }
-            e.Add<ColliderComponent>(c);
-        }
-
-        void SaveTrigger(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const TriggerComponent& t = e.Get<TriggerComponent>();
-            Value tj = Value::MakeObject();
-            tj.Set("shape", NameOf(kTriggerShapes, t.shape)).Set("offset", Floats(&t.offset.x, 3)).Set("size", Floats(&t.size.x, 3)).Set("radius", t.radius).Set("height", t.height);
-            if (!t.characters || t.things) tj.Set("characters", t.characters).Set("things", t.things);
-            o.Set("trigger", std::move(tj));
-        }
-
-        void LoadTrigger(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["trigger"].IsObject()) return;
-            const Value& tj = j["trigger"];
-            TriggerComponent t;
-            if (tj.Has("shape") && !ParseEnum(kTriggerShapes, tj["shape"].AsString(), t.shape)) ctx.Warn(ctx.who + ": unknown trigger shape, used a box");
-            if (tj.Has("offset") && !ReadFloats(tj["offset"], &t.offset.x, 3)) ctx.Warn(ctx.who + ": trigger offset is not 3 numbers, kept the default");
-            if (tj.Has("size") && !ReadFloats(tj["size"], &t.size.x, 3)) ctx.Warn(ctx.who + ": trigger size is not 3 numbers, kept the default");
-            ReadClamped(ctx, tj, "trigger", "radius", t.radius, 0.0f, 10000.0f);
-            ReadClamped(ctx, tj, "trigger", "height", t.height, 0.0f, 10000.0f);
-            t.characters = tj["characters"].AsBool(t.characters);
-            t.things = tj["things"].AsBool(t.things);
-            e.Add<TriggerComponent>(std::move(t));
-        }
-
-        void SaveSceneDoor(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const SceneDoorComponent& d = e.Get<SceneDoorComponent>();
-            Value dj = Value::MakeObject();
-            dj.Set("scene", d.scene).Set("arriveAt", d.arriveAt).Set("fade", d.fade).Set("colour", Floats(&d.colour.x, 3));
-            if (d.trigger) dj.Set("trigger", d.trigger.ToString());
-            o.Set("sceneDoor", std::move(dj));
-        }
-
-        void LoadSceneDoor(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["sceneDoor"].IsObject()) return;
-            const Value& dj = j["sceneDoor"];
-            SceneDoorComponent d;
-            d.scene = dj["scene"].AsString();
-            d.arriveAt = dj["arriveAt"].AsString();
-            ReadClamped(ctx, dj, "scene door", "fade", d.fade, 0.0f, 60.0f);
-            if (dj.Has("colour") && !ReadFloats(dj["colour"], &d.colour.x, 3)) ctx.Warn(ctx.who + ": the scene door's colour is not 3 numbers, kept black");
-            if (dj.Has("trigger") && !Uuid::Parse(dj["trigger"].AsString(), d.trigger)) ctx.Warn(ctx.who + ": the trigger of the scene door is not an id, it uses its own");
-            e.Add<SceneDoorComponent>(std::move(d));
-        }
-
-        void SaveWaterRipples(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const WaterRipplesComponent& r = e.Get<WaterRipplesComponent>();
-            Value rj = Value::MakeObject();
-            for (const auto& field : kWaterRipplesFields) rj.Set(field.key, r.*field.field);
-            rj.Set("detail", NameOf(kRippleDetails, r.detail));
-            o.Set("waterRipples", std::move(rj));
-        }
-
-        void LoadWaterRipples(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["waterRipples"].IsObject()) return;
-            const Value& rj = j["waterRipples"];
-            WaterRipplesComponent r;
-            for (const auto& field : kWaterRipplesFields) ReadClamped(ctx, rj, "water ripples", field.key, r.*field.field, field.lowest, field.highest);
-            if (rj.Has("detail") && !ParseEnum(kRippleDetails, rj["detail"].AsString(), r.detail)) ctx.Warn(ctx.who + ": unknown detail of the water ripples, used normal");
-            e.Add<WaterRipplesComponent>(std::move(r));
-        }
-
-        void SaveCliffs(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const CliffSettings& c = e.Get<CliffsComponent>().settings;
-            Value cj = Value::MakeObject();
-            for (const auto& field : kCliffFields) cj.Set(field.key, c.*field.field);
-            cj.Set("seed", static_cast<double>(c.seed));
-            if (c.onlyPainted) cj.Set("onlyPainted", true);
-            if (c.rockLayer >= 0) cj.Set("rockLayer", static_cast<double>(c.rockLayer));
-            if (c.ledgeLayer >= 0) cj.Set("ledgeLayer", static_cast<double>(c.ledgeLayer));
-            o.Set("cliffs", std::move(cj));
-        }
-
-        void LoadCliffs(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["cliffs"].IsObject()) return;
-            const Value& cj = j["cliffs"];
-            CliffsComponent c;
-            for (const auto& field : kCliffFields) ReadClamped(ctx, cj, "cliffs", field.key, c.settings.*field.field, field.lowest, field.highest);
-            if (cj.Has("seed")) c.settings.seed = static_cast<uint32_t>(std::clamp(cj["seed"].AsNumber(1.0), 0.0, 4294967295.0));
-            c.settings.onlyPainted = cj["onlyPainted"].AsBool(false);
-            if (cj.Has("rockLayer")) c.settings.rockLayer = static_cast<int>(std::clamp(cj["rockLayer"].AsNumber(-1.0), -1.0, 7.0));
-            if (cj.Has("ledgeLayer")) c.settings.ledgeLayer = static_cast<int>(std::clamp(cj["ledgeLayer"].AsNumber(-1.0), -1.0, 7.0));
-            c.settings.Sanitize();
-            e.Add<CliffsComponent>(std::move(c));
-        }
-
-        const NumberField<WaveSettings> kWaveFields[] = {
-            { "height", &WaveSettings::height, 0.0f, 100.0f }, { "length", &WaveSettings::length, 0.5f, 1000.0f }, { "direction", &WaveSettings::direction, -360.0f, 360.0f },
-            { "spread", &WaveSettings::spread, 0.0f, 1.0f }, { "choppiness", &WaveSettings::choppiness, 0.0f, 1.0f } };
-
-        void SaveWaterWaves(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const WaveSettings& s = e.Get<WaterWavesComponent>().settings;
-            Value wj = Value::MakeObject();
-            for (const auto& field : kWaveFields) wj.Set(field.key, s.*field.field);
-            o.Set("waterWaves", std::move(wj));
-        }
-
-        void LoadWaterWaves(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["waterWaves"].IsObject()) return;
-            WaterWavesComponent w;
-            for (const auto& field : kWaveFields) ReadClamped(ctx, j["waterWaves"], "water waves", field.key, w.settings.*field.field, field.lowest, field.highest);
-            e.Add<WaterWavesComponent>(std::move(w));
-        }
-
-        void SaveWaterDisturber(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const WaterDisturberComponent& d = e.Get<WaterDisturberComponent>();
-            Value dj = Value::MakeObject();
-            dj.Set("radius", d.radius).Set("strength", d.strength);
-            o.Set("waterDisturber", std::move(dj));
-        }
-
-        void LoadWaterDisturber(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["waterDisturber"].IsObject()) return;
-            WaterDisturberComponent d;
-            ReadClamped(ctx, j["waterDisturber"], "water disturber", "radius", d.radius, 0.01f, 100.0f);
-            ReadClamped(ctx, j["waterDisturber"], "water disturber", "strength", d.strength, 0.0f, 10.0f);
-            e.Add<WaterDisturberComponent>(d);
-        }
-
-        void SaveReflectionProbe(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const ReflectionProbeComponent& p = e.Get<ReflectionProbeComponent>();
-            Value pj = Value::MakeObject();
-            pj.Set("offset", Floats(&p.offset.x, 3)).Set("size", Floats(&p.size.x, 3)).Set("blend", p.blendDistance).Set("intensity", p.intensity)
-              .Set("boxProjection", p.boxProjection).Set("lightsPlace", p.lightsPlace).Set("priority", p.priority).Set("update", NameOf(kProbeUpdates, p.update));
-            o.Set("reflectionProbe", std::move(pj));
-        }
-
-        void LoadReflectionProbe(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["reflectionProbe"].IsObject()) return;
-            const Value& pj = j["reflectionProbe"];
-            ReflectionProbeComponent p;
-            if (pj.Has("offset") && !ReadFloats(pj["offset"], &p.offset.x, 3)) ctx.Warn(ctx.who + ": reflection probe offset is not 3 numbers, kept the default");
-            if (pj.Has("size") && !ReadFloats(pj["size"], &p.size.x, 3)) ctx.Warn(ctx.who + ": reflection probe size is not 3 numbers, kept the default");
-            ReadClamped(ctx, pj, "reflection probe", "blend", p.blendDistance, 0.0f, 10000.0f);
-            ReadClamped(ctx, pj, "reflection probe", "intensity", p.intensity, 0.0f, 100.0f);
-            p.boxProjection = pj["boxProjection"].AsBool(p.boxProjection);
-            p.lightsPlace = pj["lightsPlace"].AsBool(p.lightsPlace);
-            float priority = 0.0f;
-            ReadClamped(ctx, pj, "reflection probe", "priority", priority, -1000.0f, 1000.0f);
-            p.priority = static_cast<int>(priority);
-            if (pj.Has("update") && !ParseEnum(kProbeUpdates, pj["update"].AsString(), p.update)) ctx.Warn(ctx.who + ": unknown reflection probe update, used when changed");
-            e.Add<ReflectionProbeComponent>(p);
-        }
-
-        void SaveRigidBody(ComponentSaveContext&, Entity e, Value& o)
-        {
-            const RigidBodyComponent& b = e.Get<RigidBodyComponent>();
-            Value bj = Value::MakeObject();
-            for (const auto& field : kRigidBodyFields) bj.Set(field.key, b.*field.field);
-            std::string locks;                               // "xz": does not move along these
-            for (const auto& [name, on] : { std::pair("x", b.lockX), std::pair("y", b.lockY), std::pair("z", b.lockZ) }) if (on) locks += name;
-            if (!locks.empty()) bj.Set("lock", locks);
-            locks.clear();
-            for (const auto& [name, on] : { std::pair("x", b.lockTurnX), std::pair("y", b.lockTurnY), std::pair("z", b.lockTurnZ) }) if (on) locks += name;
-            if (!locks.empty()) bj.Set("lockTurn", locks);
-            if (b.fast) bj.Set("fast", true);
-            o.Set("rigidBody", std::move(bj));
-        }
-
-        void LoadRigidBody(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (!j["rigidBody"].IsObject()) return;
-            const Value& bj = j["rigidBody"];
-            RigidBodyComponent b;
-            for (const auto& field : kRigidBodyFields) ReadClamped(ctx, bj, "rigid body", field.key, b.*field.field, field.lowest, field.highest);
-            const std::string along = bj["lock"].AsString(), about = bj["lockTurn"].AsString();
-            const auto has = [](const std::string& s, char axis) { return s.find(axis) != std::string::npos; };
-            b.lockX = has(along, 'x'); b.lockY = has(along, 'y'); b.lockZ = has(along, 'z');
-            b.lockTurnX = has(about, 'x'); b.lockTurnY = has(about, 'y'); b.lockTurnZ = has(about, 'z');
-            b.fast = bj["fast"].AsBool(b.fast);
-            e.Add<RigidBodyComponent>(std::move(b));
         }
 
         // ---- tags
@@ -1144,11 +956,6 @@ namespace DXEngine
         // ---------------------------------------------------------------- paths, and what uses them
         void SavePath(ComponentSaveContext&, Entity e, Value& o) { o.Set("path", PathJson::ToJson(e.Get<PathComponent>())); }
         void LoadPath(ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["path"].IsObject()) e.Add<PathComponent>(PathJson::PathFromJson(ctx, j["path"])); }
-        void SaveFollower(ComponentSaveContext&, Entity e, Value& o) { o.Set("followPath", PathJson::ToJson(e.Get<PathFollowerComponent>())); }
-        void LoadFollower(ComponentLoadContext& ctx, Entity e, const Value& j)
-        {
-            if (j["followPath"].IsObject()) e.Add<PathFollowerComponent>(PathJson::FollowerFromJson(ctx, j["followPath"]));
-        }
         void SaveGroundShape(ComponentSaveContext&, Entity e, Value& o) { o.Set("groundShape", PathJson::ToJson(e.Get<GroundShapeComponent>())); }
         void LoadGroundShape(ComponentLoadContext& ctx, Entity e, const Value& j)
         {
@@ -1166,20 +973,6 @@ namespace DXEngine
             copy.record.reset();
             copy.recordOf = {};
             toScene.Registry().emplace_or_replace<T>(to, std::move(copy));
-        }
-        // which path it follows and which Trigger it waits for is about where it is: each linked copy keeps its own
-        void ShareFollower(Scene& fromScene, entt::entity from, Scene& toScene, entt::entity to)
-        {
-            const PathFollowerComponent* own = toScene.Registry().try_get<PathFollowerComponent>(to);
-            const bool had = own != nullptr;
-            const Uuid path = had ? own->path : Uuid(), trigger = had ? own->trigger : Uuid();
-            const float start = had ? own->start : 0.0f;
-            ShareKeepingRuntime<PathFollowerComponent>(fromScene, from, toScene, to);
-            if (!had) return;
-            PathFollowerComponent& now = toScene.Registry().get<PathFollowerComponent>(to);
-            now.path = path;
-            now.trigger = trigger;
-            now.start = start;
         }
 
         void SaveLake(ComponentSaveContext&, Entity e, Value& o)
@@ -1410,17 +1203,13 @@ namespace DXEngine
         t = &registry.Register<TransformComponent>("Transform", "transform", Required);
         t->save = SaveTransform; t->load = LoadTransform;
 
-        t = &registry.Register<LightComponent>("Light", "light");
-        t->save = SaveLight; t->load = LoadLight;
+        DescribeLight(registry);
 
         t = &registry.Register<ParticleEmitterComponent>("Particle emitter", "particles");
         t->save = SaveParticles; t->load = LoadParticles; t->share = ShareParticles;
 
-        t = &registry.Register<CameraComponent>("Camera", "camera");
-        t->save = SaveCamera; t->load = LoadCamera; t->copy = CopyCamera; t->share = ShareCamera;
-
-        t = &registry.Register<SpringArmComponent>("Spring arm", "springArm");
-        t->save = SaveSpringArm; t->load = LoadSpringArm; t->copy = CopySpringArm; t->share = ShareKeepingRuntime<SpringArmComponent>;
+        DescribeCamera(registry);
+        DescribeSpringArm(registry);
 
         t = &registry.Register<EditorFlagsComponent>("Editor flags", "editor", EditorOnly | NotDuplicated);
         t->save = SaveEditorFlags; t->load = LoadEditorFlags;
@@ -1432,27 +1221,15 @@ namespace DXEngine
         t = &registry.Register<LinkComponent>("Link", "link", NotDuplicated);
         t->save = SaveLink; t->load = LoadLink; t->share = nullptr;
 
-        t = &registry.Register<CharacterControllerComponent>("Character controller", "character");
-        t->save = SaveCharacter; t->load = LoadCharacter; t->share = ShareKeepingRuntime<CharacterControllerComponent>;
-
+        DescribeCharacter(registry);
         DescribeRotator(registry);
         DescribeViewRange(registry);
         DescribeMover(registry);
-
-        t = &registry.Register<ColliderComponent>("Collider", "collider");
-        t->save = SaveCollider; t->load = LoadCollider;
-
-        t = &registry.Register<RigidBodyComponent>("Rigid body", "rigidBody");
-        t->save = SaveRigidBody; t->load = LoadRigidBody; t->share = ShareKeepingRuntime<RigidBodyComponent>;
-
-        t = &registry.Register<TriggerComponent>("Trigger", "trigger");
-        t->save = SaveTrigger; t->load = LoadTrigger; t->share = ShareKeepingRuntime<TriggerComponent>;
-
-        t = &registry.Register<SceneDoorComponent>("Scene door", "sceneDoor");
-        t->save = SaveSceneDoor; t->load = LoadSceneDoor; t->share = ShareSceneDoor;
-
-        t = &registry.Register<ReflectionProbeComponent>("Reflection probe", "reflectionProbe");
-        t->save = SaveReflectionProbe; t->load = LoadReflectionProbe;
+        DescribeCollider(registry);
+        DescribeRigidBody(registry);
+        DescribeTrigger(registry);
+        DescribeSceneDoor(registry);
+        DescribeReflectionProbe(registry);
 
         RegisterTag<SkyboxComponent>(registry, "Skybox", "skybox", NotDuplicated);     // there is one sky
         RegisterTag<SkinnedMeshComponent>(registry, "Skinned mesh", "skinned", None);
@@ -1460,8 +1237,7 @@ namespace DXEngine
         t = &registry.Register<TerrainComponent>("Terrain", "terrain");
         t->save = SaveTerrain; t->load = LoadTerrain; t->afterLoad = AfterLoadTerrain;
 
-        t = &registry.Register<CliffsComponent>("Cliffs", "cliffs");
-        t->save = SaveCliffs; t->load = LoadCliffs; t->share = ShareKeepingRuntime<CliffsComponent>;
+        DescribeCliffs(registry);
 
         t = &registry.Register<WaterComponent>("Water", "water");
         t->save = SaveWater; t->load = LoadWater;
@@ -1475,14 +1251,9 @@ namespace DXEngine
         t = &registry.Register<SeaComponent>("Sea", "sea");
         t->save = SaveSea; t->load = LoadSea;
 
-        t = &registry.Register<WaterRipplesComponent>("Water ripples", "waterRipples");
-        t->save = SaveWaterRipples; t->load = LoadWaterRipples; t->share = ShareKeepingRuntime<WaterRipplesComponent>;
-
-        t = &registry.Register<WaterWavesComponent>("Water waves", "waterWaves");
-        t->save = SaveWaterWaves; t->load = LoadWaterWaves; t->share = ShareKeepingRuntime<WaterWavesComponent>;
-
-        t = &registry.Register<WaterDisturberComponent>("Water disturber", "waterDisturber");
-        t->save = SaveWaterDisturber; t->load = LoadWaterDisturber;
+        DescribeWaterRipples(registry);
+        DescribeWaterWaves(registry);
+        DescribeWaterDisturber(registry);
 
         t = &registry.Register<PathComponent>("Path", "path");
         t->save = SavePath; t->load = LoadPath;
@@ -1493,8 +1264,7 @@ namespace DXEngine
         t = &registry.Register<GroundPaintComponent>("Ground paint", "groundPaint");
         t->save = SaveGroundPaint; t->load = LoadGroundPaint; t->copy = CopyWithoutRecord<GroundPaintComponent>;
 
-        t = &registry.Register<PathFollowerComponent>("Follow path", "followPath");
-        t->save = SaveFollower; t->load = LoadFollower; t->share = ShareFollower;
+        DescribeFollower(registry);
 
         t = &registry.Register<RockComponent>("Rock", "rock");
         t->save = SaveRock; t->load = LoadRock;
@@ -1531,38 +1301,9 @@ namespace DXEngine
         t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j)
         { if (j["inputActions"].IsObject()) e.Add<InputActionsComponent>(InputActionsJson::Read(ctx, j["inputActions"])); };
 
-        t = &registry.Register<SoundComponent>("Sound", "sound");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("sound", SoundJson::Write(e.Get<SoundComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["sound"].IsObject()) e.Add<SoundComponent>(SoundJson::ReadSound(ctx, j["sound"])); };
-        t->share = ShareSound<SoundComponent>;
+        DescribeSounds(registry);           // sound, sound space (audio/SoundDescriptions.cpp)
 
-        t = &registry.Register<SoundSpaceComponent>("Sound space", "soundSpace");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("soundSpace", SoundJson::Write(e.Get<SoundSpaceComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["soundSpace"].IsObject()) e.Add<SoundSpaceComponent>(SoundJson::ReadSpace(ctx, j["soundSpace"])); };
-        t->share = ShareSound<SoundSpaceComponent>;
-
-        t = &registry.Register<ScreenRectComponent>("Screen rect", "screenRect");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenRect", ScreenJson::Write(e.Get<ScreenRectComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenRect"].IsObject()) e.Add<ScreenRectComponent>(ScreenJson::ReadRect(ctx, j["screenRect"])); };
-        t->share = ShareScreenRect;
-
-        t = &registry.Register<ScreenTextComponent>("Screen text", "screenText");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenText", ScreenJson::Write(e.Get<ScreenTextComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenText"].IsObject()) e.Add<ScreenTextComponent>(ScreenJson::ReadText(ctx, j["screenText"])); };
-
-        t = &registry.Register<ScreenImageComponent>("Screen image", "screenImage");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenImage", ScreenJson::Write(e.Get<ScreenImageComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenImage"].IsObject()) e.Add<ScreenImageComponent>(ScreenJson::ReadImage(ctx, j["screenImage"])); };
-
-        t = &registry.Register<ScreenButtonComponent>("Screen button", "screenButton");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenButton", ScreenJson::Write(e.Get<ScreenButtonComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenButton"].IsObject()) e.Add<ScreenButtonComponent>(ScreenJson::ReadButton(ctx, j["screenButton"])); };
-        t->share = ShareScreenButton;
-
-        t = &registry.Register<ScreenMenuComponent>("Screen menu", "screenMenu");
-        t->save = [](ComponentSaveContext&, Entity e, Value& o) { o.Set("screenMenu", ScreenJson::Write(e.Get<ScreenMenuComponent>())); };
-        t->load = [](ComponentLoadContext& ctx, Entity e, const Value& j) { if (j["screenMenu"].IsObject()) e.Add<ScreenMenuComponent>(ScreenJson::ReadMenu(ctx, j["screenMenu"])); };
-        t->share = ShareKeepingRuntime<ScreenMenuComponent>;
+        DescribeScreen(registry);           // rect, text, image, button, menu (ui/ScreenDescriptions.cpp)
 
         // the last of all: its keys are about values of the ones before
         t = &registry.Register<KeyframesComponent>("Keyframes", "keyframes");

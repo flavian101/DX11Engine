@@ -360,6 +360,44 @@ static void TestCopiesAreAsTheyWere(const std::vector<Kind>& kinds)
     CHECK(!copied.FindByName("character").Get<CharacterControllerComponent>().runtime.grounded);
 }
 
+// Where one setting depends on another: what those files become, by the hand of the code from before the descriptions
+static void TestRulesBetweenSettings()
+{
+    Scene scene;
+    const auto loaded = Load(Read("rules_in.dxscene"), scene);
+    CHECK(loaded.warnings.size() >= 2);                                         // the camera's far plane, the menu's key
+    Same("rules.dxscene", Saved(scene));
+
+    // the names of all choices: one that is not found any more would silently be the default in every old scene
+    std::string choices;
+    for (const ComponentType& type : ComponentRegistry::Get().All())
+    {
+        if (!type.description) continue;
+        for (const ComponentField& field : type.description->fields)
+        {
+            if (field.choices.empty()) continue;
+            choices += type.key + "." + field.key + ":";
+            for (const FieldChoice& c : field.choices) choices += " " + std::to_string(c.value) + "=" + c.key;
+            choices += "\n";
+        }
+    }
+    Same("choices.txt", choices);
+
+    // one camera is the primary one: a duplicate of it is not, and a linked copy keeps what it was
+    Entity first = scene.CreateEntity("first"), twin = scene.CreateEntity("twin"), linked = scene.CreateEntity("linked"), fresh = scene.CreateEntity("fresh");
+    first.Add<CameraComponent>().primary = true;
+    linked.Add<CameraComponent>().primary = false;
+    const ComponentType* camera = ComponentRegistry::Get().Find<CameraComponent>();
+    camera->copy(scene, first.Id(), scene, twin.Id());
+    camera->share(scene, first.Id(), scene, linked.Id());
+    camera->share(scene, first.Id(), scene, fresh.Id());
+    CHECK(!twin.Get<CameraComponent>().primary && !linked.Get<CameraComponent>().primary && !fresh.Get<CameraComponent>().primary);
+    linked.Get<CameraComponent>().primary = true;
+    first.Get<CameraComponent>().primary = false;
+    camera->share(scene, first.Id(), scene, linked.Id());
+    CHECK(linked.Get<CameraComponent>().primary);
+}
+
 // ------------------------------------------------------------------------------------------------ descriptions
 enum class GateKind : uint8_t { Wood, Iron, Fog };
 struct GateLook { float shine = 0.25f; uint32_t seed = 1; };
@@ -474,6 +512,27 @@ static void TestEverySettingIsDescribed()
         { "rotator", Members<RotatorComponent>(), 0 },
         { "viewRange", Members<ViewRangeComponent>(), 0 },
         { "mover", Members<MoverComponent>(), 1 },
+        { "light", Members<LightComponent>(), 0 },
+        { "camera", Members<CameraComponent>(), 0 },
+        { "springArm", Members<SpringArmComponent>(), 1 },
+        { "character", Members<CharacterControllerComponent>(), 1 },
+        { "collider", Members<ColliderComponent>(), 0 },
+        { "rigidBody", Members<RigidBodyComponent>(), 5 },                          // ("lock" and "lockTurn" are three each)
+        { "trigger", Members<TriggerComponent>(), 1 },
+        { "sceneDoor", Members<SceneDoorComponent>(), 1 },
+        { "reflectionProbe", Members<ReflectionProbeComponent>(), 0 },
+        { "cliffs", Members<CliffsComponent>() + Members<CliffSettings>(), 2 },
+        { "waterRipples", Members<WaterRipplesComponent>(), 1 },
+        { "waterWaves", Members<WaterWavesComponent>() + Members<WaveSettings>(), 2 },
+        { "waterDisturber", Members<WaterDisturberComponent>(), 0 },
+        { "followPath", Members<PathFollowerComponent>(), 1 },
+        { "sound", Members<SoundComponent>(), 1 },
+        { "soundSpace", Members<SoundSpaceComponent>(), 0 },
+        { "screenRect", Members<ScreenRectComponent>(), 1 },
+        { "screenText", Members<ScreenTextComponent>(), 0 },
+        { "screenImage", Members<ScreenImageComponent>(), 0 },
+        { "screenButton", Members<ScreenButtonComponent>(), 1 },
+        { "screenMenu", Members<ScreenMenuComponent>(), 1 },
         { "gate", Members<GateComponent>() + Members<GateLook>(), 2 },
     };
     size_t described = 0;
@@ -499,6 +558,7 @@ int main(int argc, char** argv)
     TestTheTextsAreAsTheyWere(kinds);
     TestBadValuesBecomeWhatTheyDid(kinds);
     TestCopiesAreAsTheyWere(kinds);
+    TestRulesBetweenSettings();
     TestADescriptionIsEnough();
     TestEverySettingIsDescribed();
     if (g_write) std::printf("written: %s\n", FileOf("").c_str());
