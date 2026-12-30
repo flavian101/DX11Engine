@@ -117,7 +117,7 @@ declared twice (`renderer/ConstantBufferTypes.h`, `common.hlsli`); the C++ side 
 |---|---|---|
 | Renderer (device, ResourceCache, ShaderCache, MaterialSystem, systems, graph) | `Application` (`GetRenderer()`; `Renderer::Get()` is the primary instance) | whole run |
 | Pipelines, shared constant + structured buffers, default sampler | `ResourceCache` | whole run (a structured buffer may be replaced by a bigger one) |
-| Back buffer, depth buffer | the device | recreated on resize: re-fetch every frame, never cache |
+| Back buffer, depth buffer | the device | recreated on resize, which waits for the next frame to begin (`Application::TakeWindowSize`): re-fetch every frame, never cache |
 | A view's HDR scene target | the `RenderView` | replaced when the output's size (or the window's) changes; released by `Renderer::Shutdown` |
 | A view's output texture + its depth (only when it has a size) | the `RenderView` (the main one: the `Renderer`) | replaced when the requested size changes; released by `Renderer::Shutdown` |
 | Camera, batches, stats, pointers to the buffers above | `FrameContext` | one frame |

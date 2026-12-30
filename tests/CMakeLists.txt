@@ -164,6 +164,7 @@ dx_add_test(renderer/light_tests)               # Scene lights -> the GPU light 
 dx_add_test(renderer/cluster_tests)             # clustered light assignment: grid maths, light -> cluster, the shader's pixel -> cluster formula
 dx_add_test(renderer/environment_sync_tests)    # scene environment -> sky / lighting: sun, building a sky from a file, tone mapper names, what is copied
 dx_add_test(renderer/impostor_tests)            # things far away as pictures of themselves: the views, what can be one, which of a scatter are
+dx_add_test(app/window_size_tests GPU)            # a window that changes its size in the middle of a frame: the frame ends as it began, the next one has the new size
 dx_add_test(renderer/impostor_render_tests GPU)      # ... in rendered pictures: the picture of a thing against its mesh, from all sides; --look
 dx_add_test(renderer/instance_tests)            # GPU instancing: struct layouts, buffer growth, clipping, the C++ <-> HLSL binding contract
 dx_add_test(renderer/shadow_tests)              # cascade fitting, spot / point views, the atlas allocator, which lights get shadows

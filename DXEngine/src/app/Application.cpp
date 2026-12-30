@@ -16,7 +16,9 @@
 #include <shellapi.h>
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace DXEngine {
 
@@ -29,7 +31,7 @@ namespace DXEngine {
 	{
 		// These could be arguments from main(), like window flags or config
 		HINSTANCE hInstance = GetModuleHandle(nullptr);
-		int nCmdShow = SW_SHOW;
+		int nCmdShow = window.shown ? SW_SHOW : SW_HIDE;
 
 		s_Instance = this;
 		SoundEngine::EnableOutput(std::wstring_view(GetCommandLineW()).find(L"--no-sound") == std::wstring_view::npos);
@@ -76,8 +78,9 @@ namespace DXEngine {
 		{
 			if (what.empty() && total == 0) { overlay->Finished(); return; }
 			overlay->Report(what, done, total);
-			// Windows marks a window "Not responding" when its thread has not looked at its messages for 5 s. Looking (not taking:
-			// nothing is handled in the middle of a load) is enough.
+			// Windows marks a window "Not responding" when its thread has not looked at its messages for 5 s. Looking is enough: what was
+			// posted (keys, the mouse, closing) stays where it is. What Windows SENDS to the window is handled right here, though, in the
+			// middle of a load or of a frame that makes a shader: a new size is one of those, and waits by itself (OnWindowResize).
 			MSG msg;
 			PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
 		});
@@ -165,6 +168,7 @@ namespace DXEngine {
 		// ONE Mark() per frame; layers get plain seconds. (They used to receive the FrameTime object and every
 		// implicit conversion to float called Mark() again, so the value depended on how often it was read.)
 		const float deltaSeconds = m_Deltatime.Mark();
+		TakeWindowSize();
 		CpuProfiler::BeginFrame();      // the last frame's scopes are complete: the Statistics window shows them
 		WriteProfileIfAsked();
 
@@ -220,17 +224,22 @@ namespace DXEngine {
 		}
 	}
 
+	// Only remembered. A new size can arrive at any moment, in the middle of a frame too: when a shader has just been made (ShowLoading), or when
+	// something in the frame changes the window itself (a menu's full screen, a file dialog). The renderer would throw away the picture it is
+	// drawing into, and the frame would go on with what is no longer there.
 	bool Application::OnWindowResize(WindowResizeEvent& e)
 	{
-		if (e.GetWidth() == 0 || e.GetHeight() == 0)
-		{
-			m_Minimized = true;
-			return false;
-		}
-
-		m_Minimized = false;
-
-		m_Renderer->OnWindowResize(e.GetWidth(), e.GetHeight());
+		m_NewSize = { e.GetWidth(), e.GetHeight() };
 		return false;
+	}
+
+	// Between two frames: the last size the window was given since the frame before.
+	void Application::TakeWindowSize()
+	{
+		if (!m_NewSize) return;
+		const auto [width, height] = *m_NewSize;
+		m_NewSize.reset();
+		m_Minimized = width == 0 || height == 0;
+		if (!m_Minimized) m_Renderer->OnWindowResize(static_cast<int>(width), static_cast<int>(height));
 	}
 }

@@ -8,6 +8,9 @@
 #include <app/Layer.h>
 #include <app/LayerStack.h>
 #include "renderer/Renderer.h"
+#include <cstdint>
+#include <optional>
+#include <utility>
 
 
 
@@ -22,6 +25,7 @@ namespace DXEngine {
 			std::wstring title = L"DXEngine";
 			int width = 1270, height = 720;       // of the picture; never larger than the screen has room for
 			bool fullScreen = false;              // Window::SetFullScreen
+			bool shown = true;                    // false: no window to be seen (tests)
 		};
 		explicit Application(const WindowSettings& window = WindowSettings());
 
@@ -53,6 +57,7 @@ namespace DXEngine {
 		void OnEvent(Event& e);
 
 		bool OnWindowResize(WindowResizeEvent& e);
+		void TakeWindowSize();
 
 
 
@@ -63,6 +68,7 @@ namespace DXEngine {
 		std::unique_ptr<Window> m_Window;
 		std::unique_ptr<Renderer> m_Renderer;       // after the window (it draws into it), before the layers (they use it)
 		bool m_Minimized = false;
+		std::optional<std::pair<uint32_t, uint32_t>> m_NewSize;      // the window's, until the next frame begins (TakeWindowSize)
 		LayerStack m_LayerStack;
 
 		static Application* s_Instance;
