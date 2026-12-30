@@ -1,0 +1,371 @@
+// What a scene file says about each component whose settings are plain values, word for word: a file must not change because the code that writes it did.
+// tests/data/components has the texts:
+//     defaults, changed    every setting as it is made, and every one another
+//     empty                read from "light": {} and so on: what a setting is that an older file does not name
+//     high, low, wrong     read from numbers far too large, far too small, and from values of another type
+//     shared, copied       a linked copy's after the other one was changed, and a duplicate's
+//     warnings             how many sentences the bad values got at least
+// A new setting, or a limit that is meant to be another one, changes them: run this with --write, and look at what the commit shows.
+#include "audio/SoundComponents.h"
+#include "input/InputActions.h"
+#include "physics/ColliderComponent.h"
+#include "physics/RigidBodyComponent.h"
+#include "physics/TriggerComponent.h"
+#include "scene/ComponentRegistry.h"
+#include "scene/Components.h"
+#include "scene/ReflectionProbeComponent.h"
+#include "scene/SceneDoorComponent.h"
+#include "scene/SceneSerializer.h"
+#include "scene/animation/RootMotion.h"
+#include "scene/keyframes/KeyframesComponent.h"
+#include "scene/path/PathComponent.h"
+#include "scene/terrain/CliffsComponent.h"
+#include "scene/terrain/GroundShapeComponent.h"
+#include "scene/water/WaterRipplesComponent.h"
+#include "scene/water/WaterWavesComponent.h"
+#include "serialization/Json.h"
+#include "ui/ScreenComponents.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <sstream>
+
+#ifndef DX_TEST_DATA_DIR
+#define DX_TEST_DATA_DIR "tests/data"
+#endif
+
+using namespace DXEngine;
+
+static int g_failed = 0;
+static bool g_write = false;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAILED line %d: %s\n", __LINE__, #c); ++g_failed; } } while (0)
+
+struct NullBridge : IAssetBridge
+{
+    std::string NameMesh(const Mesh&) override { return ""; }
+    std::string NameMaterial(const Material&) override { return ""; }
+    std::string NameTexture(const RHI::ITexture&, TextureSlot) override { return ""; }
+    std::string NameModelOfSkeleton(const Skeleton&) override { return ""; }
+    std::shared_ptr<Mesh> ResolveMesh(const std::string&) override { return nullptr; }
+    std::shared_ptr<Material> ResolveMaterial(const std::string&) override { return nullptr; }
+    std::shared_ptr<RHI::ITexture> ResolveTexture(const std::string&, TextureSlot) override { return nullptr; }
+    std::shared_ptr<ModelAsset> ResolveModel(const std::string&) override { return nullptr; }
+};
+
+// ------------------------------------------------------------------------------------------------ the components
+struct Kind
+{
+    std::string key;                                  // in the file; the entity has its name
+    std::function<void(Entity)> add;
+    std::function<void(Entity)> change;               // every setting another one, none of them at a limit. Null: not one of plain values, only its defaults are looked at
+};
+
+static Uuid Id(uint64_t v) { Uuid id; char text[24]; std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(v)); Uuid::Parse(text, id); return id; }
+
+template<class T> Kind Plain(const char* key, void (*change)(T&)) { return { key, [](Entity e) { e.Add<T>(); }, [change](Entity e) { change(e.Get<T>()); } }; }
+template<class T> Kind Other(const char* key) { return { key, [](Entity e) { e.Add<T>(); }, nullptr }; }
+
+static std::vector<Kind> Kinds()
+{
+    std::vector<Kind> all;
+    all.push_back(Plain<LightComponent>("light", [](LightComponent& c)
+    {
+        c.type = LightType::Spot; c.color = { 0.9f, 0.5f, 0.25f }; c.intensity = 3.5f; c.range = 17.0f; c.innerConeDegrees = 12.0f; c.outerConeDegrees = 41.0f;
+        c.castsShadows = true; c.useTemperature = true; c.temperatureK = 3200.0f; c.sourceRadius = 0.2f; c.sourceAngleDegrees = 1.5f; c.specularScale = 0.4f;
+        c.shadowStrength = 0.7f; c.falloff = LightFalloff::InverseSquare;
+    }));
+    all.push_back(Plain<CameraComponent>("camera", [](CameraComponent& c)
+    {
+        c.fieldOfView = 42.0f; c.nearPlane = 0.25f; c.farPlane = 750.0f; c.primary = false; c.priority = -7; c.projection = CameraProjection::Orthographic;
+        c.orthoSize = 24.0f; c.blendSeconds = 1.25f;
+    }));
+    all.push_back(Plain<SpringArmComponent>("springArm", [](SpringArmComponent& c)
+    {
+        c.length = 6.5f; c.offset = { 0.1f, 0.2f, 0.3f }; c.lagSpeed = 7.0f; c.maxLag = 3.0f; c.collide = false; c.probeMargin = 0.15f; c.nearest = 1.5f; c.farthest = 9.0f;
+        c.followAfter = 2.5f; c.runtime.started = true;
+    }));
+    all.push_back(Plain<CharacterControllerComponent>("character", [](CharacterControllerComponent& c)
+    {
+        c.driver = CharacterDriver::Nobody; c.walkSpeed = 3.0f; c.runSpeed = 9.0f; c.jumpSpeed = 6.0f; c.gravity = 20.0f; c.lookSensitivity = 0.3f; c.maxPitch = 70.0f;
+        c.radius = 0.4f; c.height = 2.1f; c.stepHeight = 0.5f; c.maxSlope = 44.0f; c.strength = 900.0f; c.facing = CharacterFacing::Steered; c.turnSpeed = 300.0f;
+        c.runTurnSpeed = 120.0f; c.acceleration = 11.0f; c.braking = 13.0f; c.airControl = 0.5f; c.jumpGrace = 0.2f; c.runtime.grounded = true;
+    }));
+    all.push_back(Plain<RotatorComponent>("rotator", [](RotatorComponent& c) { c.axis = { 1.0f, 0.5f, -0.25f }; c.degreesPerSecond = -120.0f; c.localAxis = false; }));
+    all.push_back(Plain<ViewRangeComponent>("viewRange", [](ViewRangeComponent& c) { c.distance = 240.0f; c.centre = { 1.0f, 2.0f, 3.0f }; }));
+    all.push_back(Plain<MoverComponent>("mover", [](MoverComponent& c)
+    {
+        c.offset = { 1.0f, 0.0f, -4.0f }; c.duration = 3.5f; c.pingPong = false; c.smooth = false; c.trigger = Id(0x7a); c.stay = 4.0f; c.runtime.started = true;
+    }));
+    all.push_back(Plain<ColliderComponent>("collider", [](ColliderComponent& c)
+    {
+        c.shape = ColliderShape::Capsule; c.offset = { 0.1f, 0.9f, 0.0f }; c.size = { 2.0f, 3.0f, 4.0f }; c.radius = 0.75f; c.height = 3.0f; c.axis = 2; c.mostPieces = 9;
+        c.tolerance = 0.05f; c.friction = 0.8f; c.bounce = 0.3f;
+    }));
+    all.push_back(Plain<RigidBodyComponent>("rigidBody", [](RigidBodyComponent& c)
+    {
+        c.mass = 12.0f; c.gravity = 0.5f; c.damping = 0.1f; c.turnDamping = 0.2f; c.lockX = c.lockZ = true; c.lockTurnY = true; c.fast = true;
+    }));
+    all.push_back(Plain<TriggerComponent>("trigger", [](TriggerComponent& c)
+    {
+        c.shape = ColliderShape::Sphere; c.offset = { 0.5f, 0.0f, 0.5f }; c.size = { 3.0f, 4.0f, 5.0f }; c.radius = 2.5f; c.height = 6.0f; c.characters = false; c.things = true;
+    }));
+    all.push_back(Plain<SceneDoorComponent>("sceneDoor", [](SceneDoorComponent& c)
+    {
+        c.scene = "assets/scenes/crypt.dxscene"; c.arriveAt = "Stairs"; c.trigger = Id(0x7b); c.fade = 1.5f; c.colour = { 0.1f, 0.2f, 0.3f };
+    }));
+    all.push_back(Plain<ReflectionProbeComponent>("reflectionProbe", [](ReflectionProbeComponent& c)
+    {
+        c.offset = { 0.0f, 1.0f, 0.0f }; c.size = { 8.0f, 3.0f, 6.0f }; c.blendDistance = 0.6f; c.intensity = 0.8f; c.boxProjection = false; c.lightsPlace = false; c.priority = 4;
+        c.update = ProbeUpdate::Always;
+    }));
+    all.push_back(Plain<CliffsComponent>("cliffs", [](CliffsComponent& c)
+    {
+        CliffSettings& s = c.settings;
+        s.steep = 55.0f; s.soft = 9.0f; s.reach = 3.0f; s.onlyPainted = true; s.rockLayer = 2; s.ledgeLayer = 1; s.depth = 2.5f; s.blockWidth = 6.0f; s.blockHeight = 7.0f; s.blocks = 0.3f;
+        s.strata = 0.8f; s.strataHeight = 1.7f; s.strataTilt = -12.0f; s.cracks = 0.2f; s.roughness = 0.6f; s.detail = 0.9f; s.seed = 4000000000u; s.cover = 0.1f; s.variation = 0.7f; s.cavity = 0.25f;
+    }));
+    all.push_back(Plain<WaterRipplesComponent>("waterRipples", [](WaterRipplesComponent& c) { c.strength = 2.0f; c.fade = 6.0f; c.rain = 1.5f; c.detail = RippleDetail::Coarse; }));
+    all.push_back(Plain<WaterWavesComponent>("waterWaves", [](WaterWavesComponent& c)
+    {
+        c.settings.height = 1.4f; c.settings.length = 60.0f; c.settings.direction = 200.0f; c.settings.spread = 0.2f; c.settings.choppiness = 0.9f;
+    }));
+    all.push_back(Plain<WaterDisturberComponent>("waterDisturber", [](WaterDisturberComponent& c) { c.radius = 1.25f; c.strength = 2.5f; }));
+    all.push_back(Plain<PathFollowerComponent>("followPath", [](PathFollowerComponent& c)
+    {
+        c.path = Id(0x7c); c.speed = 5.0f; c.start = 12.0f; c.backwards = true; c.atEnd = PathEnd::Back; c.ease = 1.5f; c.side = -2.0f; c.up = 0.5f; c.onGround = true; c.turns = false;
+        c.level = false; c.turnSpeed = 90.0f; c.yaw = 180.0f; c.trigger = Id(0x7a); c.stay = 3.0f;
+    }));
+    all.push_back(Plain<SoundComponent>("sound", [](SoundComponent& c)
+    {
+        c.files = { "assets/sounds/a.wav", "assets/sounds/b.ogg" }; c.on = false; c.volume = 0.5f; c.pitch = 1.5f; c.volumeVaries = 0.1f; c.pitchVaries = 0.2f; c.group = SoundGroup::Voices;
+        c.plays = SoundPlays::InTrigger; c.trigger = Id(0x7a); c.once = true; c.repeats = true; c.pauseLeast = 2.0f; c.pauseMost = 5.0f; c.fadeIn = 0.5f; c.fadeOut = 0.75f; c.inWorld = false;
+        c.nearest = 3.0f; c.farthest = 45.0f; c.walls = true; c.doppler = 0.6f;
+    }));
+    all.push_back(Plain<SoundSpaceComponent>("soundSpace", [](SoundSpaceComponent& c)
+    {
+        c.trigger = Id(0x7b); c.echo = 0.9f; c.seconds = 4.0f; c.dull = 0.1f; c.shutsOut = 0.5f; c.fade = 1.5f;
+    }));
+    all.push_back(Plain<ScreenRectComponent>("screenRect", [](ScreenRectComponent& c)
+    {
+        c.anchor = { 0.0f, 1.0f }; c.pivot = { 0.25f, 0.75f }; c.offset = { 10.0f, -20.0f }; c.size = { 300.0f, 60.0f }; c.fillWidth = true; c.fillHeight = true; c.margin = 12.0f;
+        c.opacity = 0.5f; c.order = 3; c.visible = false; c.trigger = Id(0x7a); c.delay = 1.0f; c.fadeIn = 0.5f; c.fadeOut = 0.25f; c.seconds = 6.0f; c.once = true;
+    }));
+    all.push_back(Plain<ScreenTextComponent>("screenText", [](ScreenTextComponent& c)
+    {
+        c.text = "You \"died\"\nAgain"; c.font = "assets/fonts/old.ttf"; c.size = 72.0f; c.colour = { 0.8f, 0.1f, 0.2f, 0.9f }; c.align = TextAlign::Right; c.place = TextPlace::Bottom;
+        c.wrap = false; c.lineSpacing = 1.5f; c.letterSpacing = 0.1f; c.outline = 0.05f; c.outlineColour = { 0.1f, 0.2f, 0.3f }; c.shadow = 0.5f; c.lettersPerSecond = 20.0f;
+    }));
+    all.push_back(Plain<ScreenImageComponent>("screenImage", [](ScreenImageComponent& c)
+    {
+        c.picture = "assets/ui/bar.png"; c.colour = { 0.5f, 0.6f, 0.7f, 0.8f }; c.fit = ImageFit::Cover; c.border = 8.0f; c.rounding = 4.0f; c.amount = 0.3f; c.from = FillFrom::Top;
+    }));
+    all.push_back(Plain<ScreenButtonComponent>("screenButton", [](ScreenButtonComponent& c)
+    {
+        c.does = ButtonDoes::OpenMenu; c.scene = "assets/scenes/start.dxscene"; c.arriveAt = "Gate"; c.menu = Id(0x7d); c.idle = { 0.4f, 0.5f, 0.6f }; c.chosen = { 0.9f, 0.8f, 0.7f };
+    }));
+    all.push_back(Plain<ScreenMenuComponent>("screenMenu", [](ScreenMenuComponent& c) { c.key = 'M'; c.openAtStart = true; c.pause = false; }));
+
+    all.push_back(Other<EditorFlagsComponent>("editor"));
+    all.push_back(Other<WaterComponent>("water"));
+    all.push_back(Other<RiverComponent>("river"));
+    all.push_back(Other<LakeComponent>("lake"));
+    all.push_back(Other<SeaComponent>("sea"));
+    all.push_back(Other<PathComponent>("path"));
+    all.push_back(Other<GroundShapeComponent>("groundShape"));
+    all.push_back(Other<GroundPaintComponent>("groundPaint"));
+    all.push_back(Other<RootMotionComponent>("rootMotion"));
+    all.push_back(Other<InputActionsComponent>("inputActions"));
+    all.push_back(Other<KeyframesComponent>("keyframes"));
+    return all;
+}
+
+// One entity for each, with an id that is always the same
+static void Fill(Scene& scene, const std::vector<Kind>& kinds, bool changed)
+{
+    uint64_t id = 1;
+    for (const Kind& kind : kinds)
+    {
+        const Uuid own = Id(id++);
+        if (changed && !kind.change) continue;
+        Entity e = scene.CreateEntityWithUuid(kind.key, own);
+        kind.add(e);
+        if (changed) kind.change(e);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the texts
+static std::string FileOf(const std::string& name) { return std::string(DX_TEST_DATA_DIR) + "/components/" + name; }
+
+static std::string Read(const std::string& name)
+{
+    std::ifstream in(FileOf(name), std::ios::binary);
+    std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+    std::erase(text, '\r');                                                     // (git may have given it the line ends of Windows)
+    return text;
+}
+
+static void Same(const std::string& name, const std::string& text)
+{
+    if (g_write)
+    {
+        std::filesystem::create_directories(FileOf(""));
+        std::ofstream(FileOf(name), std::ios::binary) << text;
+        return;
+    }
+    const std::string known = Read(name);
+    if (known == text) return;
+    ++g_failed;
+    if (known.empty()) { std::printf("  FAILED: there is no %s\n", FileOf(name).c_str()); return; }
+    std::istringstream a(known), b(text);
+    std::string was, now;
+    int line = 0, told = 0;
+    std::string entity;
+    while (told < 10)
+    {
+        const bool more = static_cast<bool>(std::getline(a, was)), most = static_cast<bool>(std::getline(b, now));
+        if (!more && !most) break;
+        ++line;
+        if (!more) was = "(nothing)";
+        if (!most) now = "(nothing)";
+        if (was.find("\"name\"") != std::string::npos) entity = was.substr(was.find("\"name\""));
+        if (was != now) { std::printf("  FAILED %s:%d (%s)\n    was %s\n    now %s\n", name.c_str(), line, entity.c_str(), was.c_str(), now.c_str()); ++told; }
+    }
+}
+
+static std::string Saved(Scene& scene)
+{
+    NullBridge bridge;
+    const SceneSerializer::SaveResult saved = SceneSerializer::Save(scene, bridge);
+    CHECK(saved.warnings.empty());
+    return saved.text;
+}
+
+static SceneSerializer::LoadResult Load(const std::string& text, Scene& scene)
+{
+    NullBridge bridge;
+    SceneSerializer::LoadResult loaded = SceneSerializer::Load(text, scene, bridge);
+    CHECK(loaded.ok && loaded.missing.empty());
+    return loaded;
+}
+
+static void TestTheTextsAreAsTheyWere(const std::vector<Kind>& kinds)
+{
+    for (const bool changed : { false, true })
+    {
+        Scene scene;
+        Fill(scene, kinds, changed);
+        const std::string text = Saved(scene);
+        Same(changed ? "changed.dxscene" : "defaults.dxscene", text);
+        Scene back;
+        CHECK(Load(text, back).warnings.empty());
+        CHECK(Saved(back) == text);                                             // nothing is lost on the way
+    }
+
+    // every setting really is another one: no line of a component is the same in both
+    Scene a, b;
+    Fill(a, kinds, false);
+    Fill(b, kinds, true);
+    const Json::Value one = Json::Parse(Saved(a)).value["entities"], two = Json::Parse(Saved(b)).value["entities"];
+    for (size_t i = 0; i < two.Size(); ++i)
+    {
+        const std::string key = two.At(i)["name"].AsString();
+        for (const std::string& setting : one.At(i)[key].Keys())
+            if (one.At(i)[key][setting].SameAs(two.At(i)[key][setting])) { std::printf("  FAILED: '%s' of '%s' is the same in both\n", setting.c_str(), key.c_str()); ++g_failed; }
+    }
+}
+
+static void TestBadValuesBecomeWhatTheyDid(const std::vector<Kind>& kinds)
+{
+    using Json::Value;
+    Scene scene;
+    Fill(scene, kinds, true);
+    const Value good = Json::Parse(Saved(scene)).value;
+
+    const std::function<void(Value&, double)> numbers = [&](Value& v, double to)
+    {
+        if (v.IsNumber()) v = Value(to);
+        else if (v.IsArray()) for (size_t i = 0; i < v.Size(); ++i) numbers(*v.Element(i), to);
+        else if (v.IsObject()) for (const std::string& key : std::vector<std::string>(v.Keys())) numbers(*v.Find(key), to);
+    };
+    struct Case { const char* name; std::function<void(Value&)> spoil; };
+    const Case cases[] = {
+        { "empty", [](Value& component) { component = Value::MakeObject(); } },
+        { "high", [&](Value& component) { numbers(component, 1e9); } },
+        { "low", [&](Value& component) { numbers(component, -1e9); } },
+        { "wrong", [](Value& component) { for (const std::string& key : std::vector<std::string>(component.Keys())) { Value& v = *component.Find(key); v = v.IsString() ? Value(5) : Value("x"); } } },
+    };
+    std::string counts;
+    std::map<std::string, int> known;
+    {
+        std::istringstream in(Read("warnings.txt"));
+        for (std::string which, key, line; std::getline(in, line);)
+            if (int n = 0; std::istringstream(line) >> which >> key >> n) known[which + " " + key] = n;
+    }
+    for (const Case& c : cases)
+    {
+        Value text = good;
+        Value& entities = *text.Find("entities");
+        for (size_t i = 0; i < entities.Size(); ++i) c.spoil(*entities.Element(i)->Find(entities.At(i)["name"].AsString()));
+        Scene repaired;
+        const SceneSerializer::LoadResult loaded = Load(text.Dump(), repaired);
+        const std::string after = Saved(repaired);
+        Same(std::string(c.name) + ".dxscene", after);
+        Scene again;
+        CHECK(Load(after, again).warnings.empty());                              // repaired once, for good
+        for (const Kind& kind : kinds)
+        {
+            if (!kind.change) continue;
+            int said = 0;
+            for (const std::string& w : loaded.warnings) said += w.find("'" + kind.key + "' (") != std::string::npos;
+            const std::string which = std::string(c.name) + " " + kind.key;
+            counts += which + " " + std::to_string(said) + "\n";
+            if (!g_write && (!known.count(which) || said < known[which])) { std::printf("  FAILED: %s got %d warnings, not %d\n", which.c_str(), said, known[which]); ++g_failed; }
+        }
+    }
+    if (g_write) Same("warnings.txt", counts);
+}
+
+// What a linked copy takes over from the one that was changed, and what a duplicate has
+static void TestCopiesAreAsTheyWere(const std::vector<Kind>& kinds)
+{
+    const ComponentRegistry& types = ComponentRegistry::Get();
+    Scene from, linked, copied;
+    Fill(from, kinds, true);
+    Fill(linked, kinds, false);
+    uint64_t id = 1;
+    for (const Kind& kind : kinds)
+    {
+        const Uuid own = Id(id++);
+        if (!kind.change) continue;
+        const ComponentType* type = types.FindByKey(kind.key);
+        CHECK(type && type->share && type->copy);
+        if (!type) continue;
+        const Entity original = from.FindByUuid(own), other = linked.FindByUuid(own), twin = copied.CreateEntityWithUuid(kind.key, own);
+        type->share(from, original.Id(), linked, other.Id());
+        type->copy(from, original.Id(), copied, twin.Id());
+    }
+    Same("shared.dxscene", Saved(linked));
+    Same("copied.dxscene", Saved(copied));
+
+    // what runs is not copied
+    CHECK(!copied.FindByName("mover").Get<MoverComponent>().runtime.started && !linked.FindByName("mover").Get<MoverComponent>().runtime.started);
+    CHECK(!copied.FindByName("springArm").Get<SpringArmComponent>().runtime.started && !linked.FindByName("springArm").Get<SpringArmComponent>().runtime.started);
+    CHECK(!copied.FindByName("character").Get<CharacterControllerComponent>().runtime.grounded);
+}
+
+int main(int argc, char** argv)
+{
+    g_write = argc > 1 && std::strcmp(argv[1], "--write") == 0;
+    const std::vector<Kind> kinds = Kinds();
+    TestTheTextsAreAsTheyWere(kinds);
+    TestBadValuesBecomeWhatTheyDid(kinds);
+    TestCopiesAreAsTheyWere(kinds);
+    if (g_write) std::printf("written: %s\n", FileOf("").c_str());
+    std::printf(g_failed ? "%d FAILED\n" : "ok\n", g_failed);
+    return g_failed ? 1 : 0;
+}

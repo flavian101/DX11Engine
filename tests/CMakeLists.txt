@@ -89,6 +89,7 @@ set_tests_properties(prefab_tests_more_edits PROPERTIES LABELS unit)
 set_tests_properties(prefab_tests prefab_tests_more_edits PROPERTIES TIMEOUT 240)         # a minute and a half in Debug beside others
 dx_add_test(scene/material_file_tests)          # material files: one for many objects, changes, undo, overrides, a model's material, bad files, other names
 dx_add_test(scene/component_registry_tests)     # every component described once: what saving, loading and Duplicate walk
+dx_add_test(scene/component_fields_tests)       # what a scene file says about each component of plain values, word for word (tests/data/components); --write makes the texts anew
 dx_add_test(scene/missing_assets_tests)         # files a scene names: finding and replacing them, and keeping what could not be loaded
 dx_add_test(scene/heightfield_tests)            # terrain height grid: layout, bilinear height, normals, seeded noise
 dx_add_test(scene/terrain_tests)                # terrain settings -> ground: noise, 16-bit heightmaps (raw + PNG), limits, errors

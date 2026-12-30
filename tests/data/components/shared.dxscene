@@ -1,0 +1,648 @@
+{
+  "format": "dxengine.scene",
+  "version": 2,
+  "entities": [
+    {
+      "id": "0000000000000001",
+      "name": "light",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "light": {
+        "type": "spot",
+        "color": [0.9, 0.5, 0.25],
+        "intensity": 3.5,
+        "range": 17,
+        "innerCone": 12,
+        "outerCone": 41,
+        "castsShadows": true,
+        "useTemperature": true,
+        "temperature": 3200,
+        "sourceRadius": 0.2,
+        "sourceAngle": 1.5,
+        "specular": 0.4,
+        "shadowStrength": 0.7,
+        "falloff": "inverseSquare"
+      }
+    },
+    {
+      "id": "0000000000000002",
+      "name": "camera",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "camera": {
+        "fov": 42,
+        "near": 0.25,
+        "far": 750,
+        "primary": true,
+        "priority": -7,
+        "projection": "orthographic",
+        "orthoSize": 24,
+        "blend": 1.25
+      }
+    },
+    {
+      "id": "0000000000000003",
+      "name": "springArm",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "springArm": {
+        "length": 6.5,
+        "lagSpeed": 7,
+        "maxLag": 3,
+        "probeMargin": 0.15,
+        "nearest": 1.5,
+        "farthest": 9,
+        "followAfter": 2.5,
+        "offset": [0.1, 0.2, 0.3],
+        "collide": false
+      }
+    },
+    {
+      "id": "0000000000000004",
+      "name": "character",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "character": {
+        "walkSpeed": 3,
+        "runSpeed": 9,
+        "jumpSpeed": 6,
+        "gravity": 20,
+        "lookSensitivity": 0.3,
+        "maxPitch": 70,
+        "radius": 0.4,
+        "height": 2.1,
+        "stepHeight": 0.5,
+        "maxSlope": 44,
+        "strength": 900,
+        "driver": "nobody",
+        "facing": "steered",
+        "turnSpeed": 300,
+        "runTurnSpeed": 120,
+        "acceleration": 11,
+        "braking": 13,
+        "airControl": 0.5,
+        "jumpGrace": 0.2
+      }
+    },
+    {
+      "id": "0000000000000005",
+      "name": "rotator",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "rotator": {
+        "axis": [1, 0.5, -0.25],
+        "degreesPerSecond": -120,
+        "localAxis": false
+      }
+    },
+    {
+      "id": "0000000000000006",
+      "name": "viewRange",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "viewRange": {
+        "distance": 240,
+        "centre": [1, 2, 3]
+      }
+    },
+    {
+      "id": "0000000000000007",
+      "name": "mover",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "mover": {
+        "offset": [1, 0, -4],
+        "duration": 3.5,
+        "pingPong": false,
+        "smooth": false
+      }
+    },
+    {
+      "id": "0000000000000008",
+      "name": "collider",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "collider": {
+        "shape": "capsule",
+        "offset": [0.1, 0.9, 0],
+        "size": [2, 3, 4],
+        "radius": 0.75,
+        "height": 3,
+        "friction": 0.8,
+        "bounce": 0.3,
+        "tolerance": 0.05,
+        "pieces": 9,
+        "axis": "z"
+      }
+    },
+    {
+      "id": "0000000000000009",
+      "name": "rigidBody",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "rigidBody": {
+        "mass": 12,
+        "gravity": 0.5,
+        "damping": 0.1,
+        "turnDamping": 0.2,
+        "lock": "xz",
+        "lockTurn": "y",
+        "fast": true
+      }
+    },
+    {
+      "id": "000000000000000a",
+      "name": "trigger",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "trigger": {
+        "shape": "sphere",
+        "offset": [0.5, 0, 0.5],
+        "size": [3, 4, 5],
+        "radius": 2.5,
+        "height": 6,
+        "characters": false,
+        "things": true
+      }
+    },
+    {
+      "id": "000000000000000b",
+      "name": "sceneDoor",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "sceneDoor": {
+        "scene": "assets/scenes/crypt.dxscene",
+        "arriveAt": "Stairs",
+        "fade": 1.5,
+        "colour": [0.1, 0.2, 0.3]
+      }
+    },
+    {
+      "id": "000000000000000c",
+      "name": "reflectionProbe",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "reflectionProbe": {
+        "offset": [0, 1, 0],
+        "size": [8, 3, 6],
+        "blend": 0.6,
+        "intensity": 0.8,
+        "boxProjection": false,
+        "lightsPlace": false,
+        "priority": 4,
+        "update": "always"
+      }
+    },
+    {
+      "id": "000000000000000d",
+      "name": "cliffs",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "cliffs": {
+        "steep": 55,
+        "soft": 9,
+        "reach": 3,
+        "depth": 2.5,
+        "blockWidth": 6,
+        "blockHeight": 7,
+        "blocks": 0.3,
+        "strata": 0.8,
+        "strataHeight": 1.7,
+        "strataTilt": -12,
+        "cracks": 0.2,
+        "roughness": 0.6,
+        "detail": 0.9,
+        "cover": 0.1,
+        "variation": 0.7,
+        "cavity": 0.25,
+        "seed": 4e+09,
+        "onlyPainted": true,
+        "rockLayer": 2,
+        "ledgeLayer": 1
+      }
+    },
+    {
+      "id": "000000000000000e",
+      "name": "waterRipples",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "waterRipples": {
+        "strength": 2,
+        "fade": 6,
+        "rain": 1.5,
+        "detail": "coarse"
+      }
+    },
+    {
+      "id": "000000000000000f",
+      "name": "waterWaves",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "waterWaves": {
+        "height": 1.4,
+        "length": 60,
+        "direction": 200,
+        "spread": 0.2,
+        "choppiness": 0.9
+      }
+    },
+    {
+      "id": "0000000000000010",
+      "name": "waterDisturber",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "waterDisturber": {
+        "radius": 1.25,
+        "strength": 2.5
+      }
+    },
+    {
+      "id": "0000000000000011",
+      "name": "followPath",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "followPath": {
+        "speed": 5,
+        "start": 0,
+        "ease": 1.5,
+        "side": -2,
+        "up": 0.5,
+        "turnSpeed": 90,
+        "yaw": 180,
+        "stay": 3,
+        "backwards": true,
+        "atEnd": "back",
+        "onGround": true,
+        "turns": false,
+        "level": false
+      }
+    },
+    {
+      "id": "0000000000000012",
+      "name": "sound",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "sound": {
+        "files": ["assets/sounds/a.wav", "assets/sounds/b.ogg"],
+        "volume": 0.5,
+        "pitch": 1.5,
+        "nearest": 3,
+        "farthest": 45,
+        "group": "voices",
+        "plays": "trigger",
+        "inWorld": false,
+        "on": false,
+        "once": true,
+        "repeats": true,
+        "walls": true,
+        "volumeVaries": 0.1,
+        "pitchVaries": 0.2,
+        "pauseLeast": 2,
+        "pauseMost": 5,
+        "fadeIn": 0.5,
+        "fadeOut": 0.75,
+        "doppler": 0.6
+      }
+    },
+    {
+      "id": "0000000000000013",
+      "name": "soundSpace",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "soundSpace": {
+        "echo": 0.9,
+        "seconds": 4,
+        "dull": 0.1,
+        "shutsOut": 0.5,
+        "fade": 1.5
+      }
+    },
+    {
+      "id": "0000000000000014",
+      "name": "screenRect",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "screenRect": {
+        "anchor": [0, 1],
+        "pivot": [0.25, 0.75],
+        "offset": [10, -20],
+        "size": [300, 60],
+        "fillWidth": true,
+        "fillHeight": true,
+        "margin": 12,
+        "opacity": 0.5,
+        "order": 3,
+        "visible": false,
+        "delay": 1,
+        "fadeIn": 0.5,
+        "fadeOut": 0.25,
+        "seconds": 6,
+        "once": true
+      }
+    },
+    {
+      "id": "0000000000000015",
+      "name": "screenText",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "screenText": {
+        "text": "You \"died\"\nAgain",
+        "font": "assets/fonts/old.ttf",
+        "colour": [0.8, 0.1, 0.2, 0.9],
+        "align": "right",
+        "place": "bottom",
+        "wrap": false,
+        "size": 72,
+        "lineSpacing": 1.5,
+        "letterSpacing": 0.1,
+        "outline": 0.05,
+        "shadow": 0.5,
+        "lettersPerSecond": 20,
+        "outlineColour": [0.1, 0.2, 0.3]
+      }
+    },
+    {
+      "id": "0000000000000016",
+      "name": "screenImage",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "screenImage": {
+        "picture": "assets/ui/bar.png",
+        "colour": [0.5, 0.6, 0.7, 0.8],
+        "fit": "cover",
+        "border": 8,
+        "rounding": 4,
+        "amount": 0.3,
+        "from": "top"
+      }
+    },
+    {
+      "id": "0000000000000017",
+      "name": "screenButton",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "screenButton": {
+        "does": "openMenu",
+        "scene": "assets/scenes/start.dxscene",
+        "arriveAt": "Gate",
+        "idle": [0.4, 0.5, 0.6],
+        "chosen": [0.9, 0.8, 0.7]
+      }
+    },
+    {
+      "id": "0000000000000018",
+      "name": "screenMenu",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "screenMenu": {
+        "key": "M",
+        "openAtStart": true,
+        "pause": false
+      }
+    },
+    {
+      "id": "0000000000000019",
+      "name": "editor",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      }
+    },
+    {
+      "id": "000000000000001a",
+      "name": "water",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "water": {
+        "deep": [0.012, 0.07, 0.095],
+        "shallow": [0.09, 0.28, 0.24],
+        "clarity": 4,
+        "opacity": 0.92,
+        "roughness": 0.08,
+        "ripples": 1,
+        "rippleSize": 7,
+        "rippleSpeed": 0.6,
+        "flow": 1.2,
+        "shoreFoam": 0.35,
+        "whiteWater": 1
+      }
+    },
+    {
+      "id": "000000000000001b",
+      "name": "river",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "river": {
+        "points": [],
+        "width": 8,
+        "widthVariation": 0.3,
+        "widening": 0.35,
+        "meander": 0.25,
+        "meanderLength": 45,
+        "depth": 1.5,
+        "bendDepth": 0.5,
+        "bankHeight": 0.4,
+        "bankWidth": 1,
+        "stones": 0.4,
+        "stoneSize": 0.7,
+        "relief": 1,
+        "carve": true,
+        "seed": 1
+      }
+    },
+    {
+      "id": "000000000000001c",
+      "name": "lake",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "lake": {
+        "reach": 250
+      }
+    },
+    {
+      "id": "000000000000001d",
+      "name": "sea",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "sea": {
+        "reach": 0
+      }
+    },
+    {
+      "id": "000000000000001e",
+      "name": "path",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "path": {
+        "width": 4,
+        "closed": false,
+        "points": []
+      }
+    },
+    {
+      "id": "000000000000001f",
+      "name": "groundShape",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "groundShape": {
+        "height": 0,
+        "sideWidth": 6,
+        "ragged": 0,
+        "raggedSize": 12,
+        "on": true,
+        "area": false,
+        "move": "both",
+        "side": "soft",
+        "ledges": 3,
+        "seed": 1
+      }
+    },
+    {
+      "id": "0000000000000020",
+      "name": "groundPaint",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "groundPaint": {
+        "strength": 1,
+        "wider": 0,
+        "fade": 1.5,
+        "ragged": 0.3,
+        "raggedSize": 4,
+        "on": true,
+        "area": false,
+        "layer": 1,
+        "seed": 1
+      }
+    },
+    {
+      "id": "0000000000000021",
+      "name": "rootMotion",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "rootMotion": {
+        "turn": true
+      }
+    },
+    {
+      "id": "0000000000000022",
+      "name": "inputActions",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "inputActions": {}
+    },
+    {
+      "id": "0000000000000023",
+      "name": "keyframes",
+      "transform": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0, 1],
+        "scale": [1, 1, 1]
+      },
+      "keyframes": {
+        "length": 2,
+        "mode": "once",
+        "tracks": {}
+      }
+    }
+  ]
+}
