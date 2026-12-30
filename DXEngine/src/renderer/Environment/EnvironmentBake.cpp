@@ -123,7 +123,8 @@ namespace DXEngine::EnvBake
             return { p[0], p[1], p[2] };
         };
 
-        for (int face = 0; face < 6; ++face)
+        const auto fillFace = [&](int face)
+        {
             for (int y = 0; y < cubeSize; ++y)
                 for (int x = 0; x < cubeSize; ++x)
                 {
@@ -138,6 +139,12 @@ namespace DXEngine::EnvBake
                     float* out = cube.Texel(face, 0, x, y);
                     out[0] = color.x; out[1] = color.y; out[2] = color.z; out[3] = 1.0f;
                 }
+        };
+        std::vector<std::thread> workers;
+        for (int face = 0; face < 6; ++face)
+            if (cubeSize >= 64) workers.emplace_back(fillFace, face);
+            else fillFace(face);
+        for (std::thread& w : workers) w.join();
         BuildMips(cube);
         return cube;
     }
@@ -284,26 +291,57 @@ namespace DXEngine::EnvBake
             return Lerp({ 0.55f, 0.68f, 1.0f }, { 1.0f, 0.82f, 0.66f }, Saturate(core * glow * 1.3f)) * (0.17f * glow * strength * height);
         }
 
-        constexpr float kEarth = 6371000.0f, kCloudHeight = 1800.0f, kWispHeight = 8000.0f, kCloudSize = 1700.0f, kCloudDepth = 0.38f;
-        constexpr float kShapeTile = 16.0f, kBillowTile = 4.0f;
-        constexpr int kCloudSteps = 8;
+        constexpr float kEarth = 6371000.0f, kCloudHeight = 1500.0f, kWispHeight = 8000.0f, kCloudSize = 1700.0f, kCloudTall = 1000.0f;
+        constexpr float kShapeTile = 16.0f, kBillowTile = 1500.0f, kCloudStops = 0.017f;
 
-        // skyNoise.SampleLevel(..): 'channel' at (u, v), repeating, between texels and mips
-        float ReadNoise(int channel, float u, float v, float lod)
+        // skyNoise.SampleLevel(..) and skyBillows.SampleLevel(..): repeating, between texels and mips
+        float Read2(int mip, float u, float v)
         {
             const NoiseMap& map = SkyNoiseMap();
-            const auto read = [&](int mip)
-            {
-                const int size = map.size >> mip;
-                const float x = (u - std::floor(u)) * size - 0.5f, y = (v - std::floor(v)) * size - 0.5f;
-                const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
-                const auto at = [&](int i, int j) { return map.data[map.mipOffset[mip] + (size_t(j & (size - 1)) * size + (i & (size - 1))) * 2 + channel]; };
-                return Mix(Mix(at(x0, y0), at(x0 + 1, y0), x - x0), Mix(at(x0, y0 + 1), at(x0 + 1, y0 + 1), x - x0), y - y0);
-            };
+            const int size = map.size >> mip;
+            const float x = (u - std::floor(u)) * size - 0.5f, y = (v - std::floor(v)) * size - 0.5f;
+            const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
+            const float* texels = map.data.data() + map.mipOffset[mip];
+            const auto at = [&](int i, int j) { return texels[size_t(j & (size - 1)) * size + (i & (size - 1))]; };
+            return Mix(Mix(at(x0, y0), at(x0 + 1, y0), x - x0), Mix(at(x0, y0 + 1), at(x0 + 1, y0 + 1), x - x0), y - y0);
+        }
+        float Read3(int mip, float u, float v, float w)
+        {
+            const NoiseMap& map = SkyBillowMap();
+            const int size = map.size >> mip, wrap = size - 1;
+            const float x = (u - std::floor(u)) * size - 0.5f, y = (v - std::floor(v)) * size - 0.5f, z = (w - std::floor(w)) * size - 0.5f;
+            const int x0 = int(std::floor(x)), y0 = int(std::floor(y)), z0 = int(std::floor(z));
+            const float* texels = map.data.data() + map.mipOffset[mip];
+            const auto at = [&](int i, int j, int k) { return texels[(size_t(k & wrap) * size + (j & wrap)) * size + (i & wrap)]; };
+            const auto layer = [&](int k)
+            { return Mix(Mix(at(x0, y0, k), at(x0 + 1, y0, k), x - x0), Mix(at(x0, y0 + 1, k), at(x0 + 1, y0 + 1, k), x - x0), y - y0); };
+            return Mix(layer(z0), layer(z0 + 1), z - z0);
+        }
+        template <typename Read> float BetweenMips(const NoiseMap& map, float lod, const Read& read)
+        {
             const int last = int(map.mipOffset.size()) - 1;
             lod = std::min(std::max(lod, 0.0f), float(last));
             const int mip = int(lod);
             return lod > float(mip) ? Mix(read(mip), read(std::min(mip + 1, last)), lod - mip) : read(mip);
+        }
+        float ReadNoise(float u, float v, float lod) { return BetweenMips(SkyNoiseMap(), lod, [&](int mip) { return Read2(mip, u, v); }); }
+        float ReadBillows(float u, float v, float w, float lod) { return BetweenMips(SkyBillowMap(), lod, [&](int mip) { return Read3(mip, u, v, w); }); }
+
+        // Creases between puffs: how far the nearest of the points strewn one to a cell is. Repeats after 'cells'.
+        float Puffs(float x, float y, float z, int cells, uint32_t seed)
+        {
+            const float cx = std::floor(x), cy = std::floor(y), cz = std::floor(z);
+            float nearest = 9.0f;
+            for (int k = -1; k <= 1; ++k)
+                for (int j = -1; j <= 1; ++j)
+                    for (int i = -1; i <= 1; ++i)
+                    {
+                        const auto wrap = [&](float c, int o) { return uint32_t((int(c) + o + cells) % cells); };
+                        const uint32_t h = SkyHash(wrap(cx, i) + seed * 977u, wrap(cy, j) + 131u * wrap(cz, k));
+                        const float dx = cx + i + SkyUnit(h) - x, dy = cy + j + SkyUnit(SkyHash(h, 7u)) - y, dz = cz + k + SkyUnit(SkyHash(h, 19u)) - z;
+                        nearest = std::min(nearest, dx * dx + dy * dy + dz * dz);
+                    }
+            return std::min(std::sqrt(nearest), 1.0f);
         }
 
         float SkyShell(const Vec3& dir, float height)
@@ -312,13 +350,30 @@ namespace DXEngine::EnvBake
             return c / (b + std::sqrt(b * b + c));
         }
 
-        float SkyCloudTop(const Vec2& begin, Vec2 p, float lod)
+        struct CloudShape          // what sky.hlsli has in b8
         {
-            const float top = Saturate((ReadNoise(0, p.x / kShapeTile, p.y / kShapeTile, lod) - begin.x) * begin.y);
-            if (lod < 0.0f || top <= 0.0f) return top;
-            const float billows = ReadNoise(1, p.x / kBillowTile, p.y / kBillowTile, lod + std::log2(kShapeTile / kBillowTile));
-            return Saturate(top - (1.0f - 0.75f * top) * billows * 0.62f);
-        }
+            const ProceduralSky& sky;
+            float begin, steepness, size, tall, tile;
+
+            float Reach(float x, float z, float lod) const
+            {
+                const float top = 1.0f - Saturate((ReadNoise(x / (size * kShapeTile), z / (size * kShapeTile), lod) - begin) * steepness);
+                return 1.0f - top * top;
+            }
+            float Density(float x, float z, float h, float wide, bool fine) const
+            {
+                const float body = Reach(x, z, std::log2(std::max(wide / size * (SkyNoiseMap().size / kShapeTile), 1.0f))) - h;
+                if (body <= 0.0f) return 0.0f;
+                const float firm = 7.0f / (1.0f + wide / (0.05f * size)), base = Saturate(h * 14.0f + 0.15f);
+                const float most = sky.cloudDetail * (0.85f - 0.45f * body) * (0.45f + 0.55f * Saturate(h * 5.0f));
+                if ((body - most) * firm >= 1.0f) return base;
+                const float qx = x / tile, qy = h * tall / tile, qz = z / tile;
+                const float lod = std::log2(std::max(wide / tile * SkyBillowMap().size, 1.0f));
+                float creases = ReadBillows(qx, qy, qz, lod);
+                if (fine) creases = Mix(creases, ReadBillows(qz * 3.7f + 0.37f, qx * 3.7f + 0.37f, qy * 3.7f + 0.37f, lod + 1.89f), 0.30f);
+                return Saturate((body - creases * most) * firm) * base;
+            }
+        };
 
         // The smooth part of the sky: what the dome's cube holds.
         Vec3 SkyColor(const ProceduralSky& sky, const Vec3& d, const Vec3& sun, const Vec3& moon)
@@ -351,7 +406,7 @@ namespace DXEngine::EnvBake
             NoiseMap m;
             m.size = 1024;
             size_t total = 0;
-            for (int s = m.size; s > 0; s /= 2) { m.mipOffset.push_back(total); total += size_t(s) * s * 2; }
+            for (int s = m.size; s > 0; s /= 2) { m.mipOffset.push_back(total); total += size_t(s) * s; }
             m.data.resize(total);
             std::vector<std::thread> workers;
             constexpr int kWorkers = 6;
@@ -362,15 +417,9 @@ namespace DXEngine::EnvBake
                         for (int x = 0; x < m.size; ++x)
                         {
                             const float u = (x + 0.5f) / m.size, v = (y + 0.5f) / m.size;
-                            float* out = m.data.data() + (size_t(y) * m.size + x) * 2;
                             // each finer layer is shifted, or their cells' edges would lie on one another
-                            out[0] = 0.58f * TileNoise(u * 16, v * 16, 16, 1) + 0.28f * TileNoise(u * 32 + 0.37f, v * 32 + 0.71f, 32, 2) + 0.14f * TileNoise(u * 64 + 0.61f, v * 64 + 0.23f, 64, 3);
-                            out[1] = 0.0f;
-                            for (int i = 0; i < 3; ++i)
-                            {
-                                const uint32_t cells = 32u << i;
-                                out[1] += (0.5f / float(1 << i)) * std::fabs(2.0f * TileNoise(u * cells + 0.29f * i, v * cells + 0.53f * i, cells, 4 + i) - 1.0f);
-                            }
+                            m.data[size_t(y) * m.size + x] = 0.58f * TileNoise(u * 16, v * 16, 16, 1) + 0.28f * TileNoise(u * 32 + 0.37f, v * 32 + 0.71f, 32, 2)
+                                                           + 0.14f * TileNoise(u * 64 + 0.61f, v * 64 + 0.23f, 64, 3);
                         }
                 });
             for (std::thread& t : workers) t.join();
@@ -381,10 +430,53 @@ namespace DXEngine::EnvBake
                 float* to = m.data.data() + m.mipOffset[mip];
                 for (int y = 0; y < s; ++y)
                     for (int x = 0; x < s; ++x)
-                        for (int c = 0; c < 2; ++c)
+                    {
+                        const size_t a = size_t(2 * y) * (2 * s) + 2 * x, b = a + size_t(2 * s);
+                        to[size_t(y) * s + x] = 0.25f * (from[a] + from[a + 1] + from[b] + from[b + 1]);
+                    }
+            }
+            return m;
+        }();
+        return map;
+    }
+
+    const NoiseMap& SkyBillowMap()
+    {
+        static const NoiseMap map = []
+        {
+            NoiseMap m;
+            m.size = 64;
+            size_t total = 0;
+            for (int s = m.size; s > 0; s /= 2) { m.mipOffset.push_back(total); total += size_t(s) * s * s; }
+            m.data.resize(total);
+            std::vector<std::thread> workers;
+            constexpr int kWorkers = 6;
+            for (int w = 0; w < kWorkers; ++w)
+                workers.emplace_back([&m, w]
+                {
+                    const float texel = 1.0f / m.size;
+                    for (int z = w; z < m.size; z += kWorkers)
+                        for (int y = 0; y < m.size; ++y)
+                            for (int x = 0; x < m.size; ++x)
+                            {
+                                const float u = (x + 0.5f) * texel, v = (y + 0.5f) * texel, t = (z + 0.5f) * texel;
+                                const float creases = 0.58f * Puffs(u * 5, v * 5, t * 5, 5, 1) + 0.28f * Puffs(u * 10, v * 10, t * 10, 10, 2) + 0.14f * Puffs(u * 20, v * 20, t * 20, 20, 3);
+                                m.data[(size_t(z) * m.size + y) * m.size + x] = Saturate((creases - 0.22f) * 2.0f);     // (the sum keeps to the middle)
+                            }
+                });
+            for (std::thread& t : workers) t.join();
+            for (size_t mip = 1; mip < m.mipOffset.size(); ++mip)
+            {
+                const int s = m.size >> mip, d = 2 * s;
+                const float* from = m.data.data() + m.mipOffset[mip - 1];
+                float* to = m.data.data() + m.mipOffset[mip];
+                for (int z = 0; z < s; ++z)
+                    for (int y = 0; y < s; ++y)
+                        for (int x = 0; x < s; ++x)
                         {
-                            const size_t a = (size_t(2 * y) * (2 * s) + 2 * x) * 2 + c, b = a + size_t(2 * s) * 2;
-                            to[(size_t(y) * s + x) * 2 + c] = 0.25f * (from[a] + from[a + 2] + from[b] + from[b + 2]);
+                            float sum = 0.0f;
+                            for (int i = 0; i < 8; ++i) sum += from[(size_t(2 * z + (i >> 2)) * d + 2 * y + ((i >> 1) & 1)) * d + 2 * x + (i & 1)];
+                            to[(size_t(z) * s + y) * s + x] = 0.125f * sum;
                         }
             }
             return m;
@@ -409,44 +501,66 @@ namespace DXEngine::EnvBake
         {
             const float away = SkyShell(dir, kWispHeight);
             const Vec2 p{ dir.x * away / 9000.0f, dir.z * away / 9000.0f };
-            const Vec2 drawn{ 0.8f * p.x + 0.6f * p.y, 3.2f * (0.8f * p.y - 0.6f * p.x) };
-            const float bend = ReadNoise(0, p.x * 0.081f + 0.31f, p.y * 0.081f + 0.31f, 0.0f);
-            const float n = ReadNoise(0, (drawn.x + bend * 2.0f) / kShapeTile, (drawn.y + bend * 2.0f) / kShapeTile,
-                                      std::max(std::log2(away * pixel / (std::max(dir.y, 0.05f) * 9000.0f) * 3.2f * (SkyNoiseMap().size / kShapeTile)), 0.0f));
-            const float a = Saturate((n - 0.42f) * 2.2f) * sky.cloudWisps * 0.55f * std::exp(-away / 120000.0f);
+            const float bend = ReadNoise(p.x * 0.081f + 0.31f, p.y * 0.081f + 0.31f, 0.0f);
+            const Vec2 along{ 0.8f * p.x + 0.6f * p.y + bend * 0.5f, 0.8f * p.y - 0.6f * p.x + bend * 0.7f };
+            const float wide = away * pixel / (std::max(dir.y, 0.05f) * 9000.0f) * (SkyNoiseMap().size / kShapeTile);
+            const float veil = ReadNoise(along.x * 0.9f / kShapeTile, along.y * 2.2f / kShapeTile, std::max(std::log2(wide * 2.2f), 0.0f));
+            const float hair = ReadNoise(along.x * 1.3f / kShapeTile + 0.43f, along.y * 8.0f / kShapeTile + 0.43f, std::max(std::log2(wide * 8.0f), 0.0f));
+            const float a = Saturate((veil - 0.42f) * 2.2f) * (0.35f + 0.9f * hair) * sky.cloudWisps * 0.6f * std::exp(-away / 120000.0f);
             out.light = (sky.cloudLight * (0.55f + 1.2f * forward) + sky.cloudShade) * a;
             out.cover = a;
         }
         if (sky.cloudCover > 0.0f)
         {
-            const float size = kCloudSize * std::max(sky.cloudSize, 0.01f), away = SkyShell(dir, kCloudHeight);
-            const Vec2 p{ dir.x * away / size, dir.z * away / size };
-            const float lod = std::max(std::log2(away * pixel / (std::max(dir.y, 0.05f) * size) * (SkyNoiseMap().size / kShapeTile)), 0.0f);
-            Vec2 begin;
-            CloudEdge(sky.cloudCover, begin.x, begin.y);
-            const float slant = kCloudDepth / std::max(dir.y, 0.30f), slope = kCloudDepth / std::max(toLight.y, 0.30f);
-            const Vec2 across{ dir.x * slant, dir.z * slant }, stride{ toLight.x * slope, toLight.z * slope };
-            const float haze = std::exp(-away / 45000.0f);
+            const float scale = std::max(sky.cloudSize, 0.01f), tall = kCloudTall * scale * std::max(sky.cloudHeight, 0.01f);
+            CloudShape shape{ sky, 0.0f, 0.0f, kCloudSize * scale, tall, kBillowTile * scale };
+            CloudEdge(sky.cloudCover, shape.begin, shape.steepness);
+            const float begin = SkyShell(dir, kCloudHeight), end = SkyShell(dir, kCloudHeight + tall);
+            const int steps = int(26.0f + 22.0f * (1.0f - dir.y) * (1.0f - dir.y));
+            const float stride = (end - begin) / steps;
+            const float stops = kCloudStops * sky.cloudThickness / scale;
+            const float haze = std::exp(-begin / 32000.0f);
 
-            const Vec2 middle{ p.x + across.x * 0.4f, p.y + across.y * 0.4f };
-            const float beside = SkyCloudTop(begin, { middle.x + stride.x * 0.6f, middle.y + stride.y * 0.6f }, -1.0f)
-                               + SkyCloudTop(begin, { middle.x + stride.x * 1.4f, middle.y + stride.y * 1.4f }, -1.0f);
             Vec3 light;
             float through = 1.0f;
-            for (int i = 0; i < kCloudSteps && through >= 0.02f; ++i)
+            const auto layer = [&](float t) { return (dir.y * t + t * t / (2.0f * kEarth) - kCloudHeight) / tall; };
+            const auto densityAt = [&](float t) { return shape.Density(dir.x * t, dir.z * t, layer(t), std::max(t * pixel, stride * 0.45f), true); };
+            const float search = stride * std::min(std::max(1.7f / std::max(sky.cloudHeight, 0.01f), 1.0f), 1.7f);
+            float t = begin + 0.5f * stride;
+            bool inside = false;
+            for (int i = 0; i < steps + 4 && t < end && through >= 0.03f; ++i, t += inside ? stride : search)
             {
-                const float h = (i + 0.5f) / kCloudSteps;
-                const float top = SkyCloudTop(begin, { p.x + across.x * h, p.y + across.y * h }, lod);
-                const float density = Saturate((top - h * 0.85f) * 3.5f) * Saturate(h * 6.0f + 0.35f);
-                if (density <= 0.0f) continue;
-                const float over = std::max(top - h, 0.0f) + 0.45f * std::max(beside - 1.2f * h, 0.0f);
-                const float lit = std::exp(-1.9f * sky.cloudThickness * over) + 0.22f * std::exp(-0.5f * sky.cloudThickness * over);
-                const Vec3 here = sky.cloudLight * (lit * (0.85f + 1.6f * forward)) + sky.cloudShade * Mix(0.75f, 1.2f, h);
-                const float stops = 1.0f - std::exp(-density * sky.cloudThickness * (9.0f / kCloudSteps));
-                light += here * (through * stops);
-                through *= 1.0f - stops;
+                float density = densityAt(t);
+                if (density <= 0.0f) { inside = false; continue; }
+                if (!inside)
+                {
+                    inside = true;
+                    float before = t - search, after = t;
+                    for (int turn = 0; turn < 3; ++turn)
+                    {
+                        const float middle = 0.5f * (before + after);
+                        (densityAt(middle) > 0.0f ? after : before) = middle;
+                    }
+                    t = after + 0.4f * stride;
+                    density = densityAt(t);
+                }
+                const float h = layer(t), x = dir.x * t, z = dir.z * t;
+                float before = 0.0f, reached = 0.0f;
+                for (const float part : { 0.05f, 0.10f, 0.22f, 0.45f })
+                {
+                    if (before * stops >= 8.0f || h + toLight.y * reached / tall >= 1.0f) break;
+                    const float length = tall * part, s = reached + 0.5f * length;
+                    before += shape.Density(x + toLight.x * s, z + toLight.z * s, h + toLight.y * s / tall, std::max(length * 0.5f, t * pixel), false) * length;
+                    reached += length;
+                }
+                before *= stops;
+                const float lit = std::exp(-before) * (0.62f + 1.7f * forward) + 0.38f * std::exp(-0.27f * before) + 0.10f * std::exp(-0.07f * before);
+                const Vec3 here = sky.cloudLight * lit + sky.cloudShade * (Mix(0.60f, 1.15f, Saturate(h * 1.4f)) * (1.0f - 0.35f * density * Saturate(1.0f - h * 1.6f)));
+                const float stopped = 1.0f - std::exp(-density * stops * stride);
+                light += here * (through * stopped);
+                through *= 1.0f - stopped;
             }
-            const float a = (1.0f - through) * haze;
+            const float a = Saturate((1.0f - through) / 0.97f) * haze;
             out.light = light * haze + out.light * (1.0f - a);
             out.cover = a + out.cover * (1.0f - a);
         }
@@ -471,13 +585,14 @@ namespace DXEngine::EnvBake
                     {
                         // the sun: a disc with a soft edge (the last 20% of its radius fades out), added on top
                         const float toSun = std::acos(std::min(std::max(Dot(d, sun), -1.0f), 1.0f));
-                        color += sky.sunColor * (sky.sunRadiance * sky.intensity * Saturate((sky.sunRadius - toSun) / (0.2f * sky.sunRadius)));
+                        const CloudSample clouds = SkyClouds(sky, d, texel);
+                        const float open = (1.0f - clouds.cover) * (1.0f - clouds.cover);     // (it is so bright that it would shine through the thickest)
+                        color += sky.sunColor * (open * sky.sunRadiance * sky.intensity * Saturate((sky.sunRadius - toSun) / (0.2f * sky.sunRadius)));
                         if (sky.moonRadiance > 0.0f)
                         {
                             const float toMoon = std::acos(std::min(std::max(Dot(d, moon), -1.0f), 1.0f));
                             color += kMoonColor * (0.75f * moonLit * sky.moonRadiance * Saturate((sky.moonRadius - toMoon) / (0.15f * sky.moonRadius)));
                         }
-                        const CloudSample clouds = SkyClouds(sky, d, texel);
                         color = color * (1.0f - clouds.cover) + clouds.light;
                     }
                     float* out = cube.Texel(face, 0, x, y);

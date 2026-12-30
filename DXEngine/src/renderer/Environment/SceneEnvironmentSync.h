@@ -11,6 +11,7 @@ namespace DXEngine
 {
     class Scene;
     class Renderer;
+    struct EnvironmentQuality;
 
     // ==================================================================
     // The scene owns a DESCRIPTION of its sky and lighting (SceneEnvironment: saved in the scene file, restored by undo and
@@ -66,7 +67,10 @@ namespace DXEngine
         // None: an empty result without an error. Procedural: the sky. Image: the file is decoded and turned into a cube
         // (a missing or unreadable file is an error, never a crash). 'path' is read as given: relative to the working
         // directory, which is the project folder.
+        // A picture is not made larger than it is: half a size that already holds all of it is taken instead.
         BuiltSky BuildSky(const SceneEnvironment& environment, int cubeSize = 512);
+        // How large the scene's sky and its reflections are made (skyResolution, reflectionResolution). 'skySize' is what to ask BuildSky for.
+        EnvironmentQuality QualityFor(const SceneEnvironment& environment);
 
         // "ACES_FILMIC" -> ToneMapper::ACESFilmic. An unknown name gives the default and sets *known to false.
         ToneMapper ParseToneMapper(const std::string& id, bool* known = nullptr);

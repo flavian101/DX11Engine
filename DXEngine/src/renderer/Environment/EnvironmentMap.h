@@ -10,6 +10,7 @@ namespace DXEngine
     // How much work (and memory) a baked environment costs. Baking is done once, on the CPU, when the environment is set.
     struct EnvironmentQuality
     {
+        int paintedSize   = 0;       // the dome's cube of a procedural sky (its smooth colours only); 0 = 128, or 256 with a Milky Way
         int skySize       = 512;     // the sky cube the sky dome draws, per face (RGBA16F with mips: ~17 MB at 512)
         int specularSize  = 256;     // the prefiltered reflection cube, per face; every mip is one roughness (~4 MB at 256)
         int sampleCount   = 128;     // GGX samples per texel of every blurred mip

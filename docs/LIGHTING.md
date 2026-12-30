@@ -10,13 +10,22 @@ Two halves that belong to the same hour:
 * **A cube** (`EnvBake::MakeProceduralSky`) lights the scene and is what shines in reflections: gradient, glow around the sun and moon, their discs, clouds. The
   dome gets one of its own with the smooth colours only.
 * **`sky.hlsli`** draws the rest over that, pixel by pixel, so it is as sharp as the picture: the sun, the moon (seas, craters, a phase), stars in three sizes that
-  twinkle and turn with the hours, and two layers of clouds. (The Milky Way is in the dome's cube.) The clouds are made of a small
-  precomputed texture (`EnvBake::SkyNoiseMap`, t73): worked out per pixel, the noise was nearly all the sky cost. `EnvironmentMap::Prepare` passes along what they are like (`sky*` in b8).
+  twinkle and turn with the hours, and the clouds. (The Milky Way is in the dome's cube.)
+* **The clouds** are a layer 1500 m up that is looked through in steps, with four looks towards the light from each, and thin ones at 8000 m. Two precomputed
+  textures say where there is cloud (`EnvBake::SkyNoiseMap`, t73) and what puffs it is made of (`EnvBake::SkyBillowMap`, t74, 3D). `CloudPass` draws them
+  before the scene at a half of its size (*Resolution > Clouds*), and the dome lays that over the sky; at full size the dome does it itself. `EnvironmentMap::Prepare` passes along what they are like (`sky*` in b8).
 
 `SkyClouds` exists twice, in `sky.hlsli` and in `EnvironmentBake.cpp`: change both. `sky_tests` draws one and compares it with the other. The cube has the clouds
 where they were at the start; the ones that are seen drift on (*Clouds > Speed*, the way the wind blows), so in a reflection they are in other places after a while.
 
-*Moon phase* scales the moon's light, *Cover* above 0.55 takes up to 85 % of the sun's and the moon's.
+*Moon phase* scales the moon's light, *Cover* above 0.55 takes up to 85 % of the sun's and the moon's. Below that single clouds throw shadows
+(`SkyCloudShadow` in `common.hlsli`, *Clouds > Shadows*): one look at the noise per pixel, for the light that has a shadow map.
+
+**Sizes** (`Environment::QualityFor`; *Environment > Resolution*): a sky made of pictures is a cube of 512 a face unless another size is asked for (128 to 2048), and
+never larger than its picture has detail for. A procedural one keeps only its smooth colours in there. Reflections: 256, or 128 of a procedural sky.
+
+**Cost** of the sky on a Quadro P520, filling a 1920 x 1080 picture (`sky_tests --cost`): clear 0.4 ms. With clouds (*Cover* 0.35 to 0.7) by day at full size
+8.9 to 12.5 ms, at a half 3.2 to 4.1, at a quarter 1.5 to 1.7; at night 1.4 more for the stars. Their shadows on a floor that fills the picture: 0.2 ms.
 
 ## The layers (each depends only on the ones above it)
 
@@ -288,7 +297,7 @@ saturation -> vignette -> tone curve -> display encoding -> grain -> dither (alw
 * **Light coloured by glass, and caustics.** Glass changes what is seen through it, not the light that falls through it.
 * **Probes kept in files.** Reflection probes are taken anew each time a scene is opened; a baked file would show them from the first frame. Light that
   varies within a room (a grid of small probes, or lightmaps) is not there either: a probe's light is the same everywhere in its box.
-* **Shadows of clouds.** The procedural sky's clouds dim the sun as a whole once they close (cover above 0.55); single ones cast no shadow on the ground.
+* **Clouds in fog and reflections.** Fog has no shafts of light between the clouds' shadows, and reflections show the clouds where they were at the start.
 * **The sun inside the sky.** The procedural sky's disc is small (0.07 of the sky's light) and the directional light carries the sun; an
   HDR image that contains a sun double-counts it. Remove the sun from the image or lower `iblIntensity`.
 * **Area lights with the representative point.** A light's size only widens its highlight (the lobe stays centred on the light's centre);

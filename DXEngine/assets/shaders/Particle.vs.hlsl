@@ -28,7 +28,7 @@ float3 LightOn(float3 place, float3 n, float4 clip)
     {
         const DirectionalLightGPU sun = directionalLights[i];
         const float3 L = normalize(-sun.direction);
-        const float arriving = lerp(1.0, DirectionalShadow(sun, place, L, 1.0, 0.5), sun.shadowParams.z);
+        const float arriving = lerp(1.0, DirectionalShadow(sun, place, L, 1.0, 0.5), sun.shadowParams.z) * (sun.shadowViewIndex >= 0 ? SkyCloudShadow(place, L) : 1.0);
         light += sun.color * (sun.intensity * arriving * (0.5 + 0.5 * dot(n, L)) / PI);
     }
 

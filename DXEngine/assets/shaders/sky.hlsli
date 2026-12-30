@@ -46,11 +46,10 @@ float SkyFbm3(float3 p)
 
 // ---------------------------------------------------------------- clouds (EnvBake::SkyClouds is the same: change both)
 static const float SKY_EARTH = 6371000.0;      // metres
-static const float SKY_CLOUD_HEIGHT = 1800.0;
 static const float SKY_WISP_HEIGHT = 8000.0;
-static const float SKY_CLOUD_SIZE = 1700.0;    // metres from one cloud to the next, about
-static const float SKY_CLOUD_DEPTH = 0.38;     // from its base to its top, in sizes
-static const int   SKY_CLOUD_STEPS = 8;
+static const float SKY_BILLOW_TILE = 1500.0;   // metres after which skyBillows repeats, for clouds of size 1
+static const float SKY_BILLOW_SIZE = 64.0;     // its texels along a side
+static const float SKY_CLOUD_STOPS = 0.017;    // how much light a metre of the densest cloud stops
 
 // How far the shell 'height' metres up is, looking along 'dir' (dir.y >= 0). The earth is round: at the horizon it is far, but not endless.
 float SkyShell(float3 dir, float height)
@@ -59,23 +58,37 @@ float SkyShell(float3 dir, float height)
     return c / (b + sqrt(b * b + c));
 }
 
-// The noise the clouds are made of, precomputed (EnvBake::SkyNoiseMap, 1024 x 1024 with mips, repeating): x = the clouds' coarse shape,
-// SKY_SHAPE_TILE clouds across; y = billows, SKY_BILLOW_TILE clouds across. Worked out per pixel it was nearly all that the sky cost.
-Texture2D<float2> skyNoise : register(t73);
-static const float SKY_NOISE_SIZE = 1024.0;
-static const float SKY_SHAPE_TILE = 16.0;
-static const float SKY_BILLOW_TILE = 4.0;
+// The heaps the clouds are made of (EnvBake::SkyBillowMap, 64 x 64 x 64 with mips, repeating): 0 in the middle of a puff, 1 in the creases between.
+Texture3D<float> skyBillows : register(t74);
 
-// How high the cloud over 'p' reaches, 0 (none) .. 1. 'lod': the mip of the coarse shape that fits the pixel; negative = the coarse shape only.
-float SkyCloudTop(float2 p, float lod)
+// How dense the cloud is at 'p' (metres, world xz, drift included), 'h' of the way from its base (0) to the highest tops (1).
+// 'wide': how many metres one look at it stands for; 'fine': with its small puffs, too.
+float SkyCloudDensity(float2 p, float h, float wide, bool fine)
 {
-    const float shape = skyNoise.SampleLevel(standardSampler, p / SKY_SHAPE_TILE, max(lod, 0.0)).x;
-    const float top = saturate((shape - skyClouds2.z) * skyClouds2.w);
-    if (lod < 0.0 || top <= 0.0)
-        return top;
-    // billows: heaps with creases between them, that eat most where the cloud is thin
-    const float billows = skyNoise.SampleLevel(standardSampler, p / SKY_BILLOW_TILE, lod + log2(SKY_SHAPE_TILE / SKY_BILLOW_TILE)).y;
-    return saturate(top - (1.0 - 0.75 * top) * billows * 0.62);
+    const float size = SKY_CLOUD_SIZE * skyClouds.z;
+    const float reach = SkyCloudReach(p, log2(max(wide / size * (SKY_NOISE_SIZE / SKY_SHAPE_TILE), 1.0)));
+    const float body = reach - h;                                             // how deep inside: heaps are high where the cloud is wide
+    if (body <= 0.0)
+        return 0.0;
+    const float firm = 7.0 / (1.0 + wide / (0.05 * size));                    // (softer the coarser the look)
+    const float base = saturate(h * 14.0 + 0.15);
+    const float most = skyCloudLight.w * (0.85 - 0.45 * body) * (0.45 + 0.55 * saturate(h * 5.0));   // what the creases can take: most at its sides, less at its flat base
+    [branch]
+    if ((body - most) * firm >= 1.0)
+        return base;                                                          // so deep inside that they do not matter
+    const float tile = SKY_BILLOW_TILE * skyClouds.z;
+    const float3 q = float3(p.x, h * SKY_CLOUD_TALL * skyClouds.z * skyCloudFrom.w, p.y) / tile;
+    const float lod = log2(max(wide / tile * SKY_BILLOW_SIZE, 1.0));
+    float creases = skyBillows.SampleLevel(standardSampler, q, lod);
+    if (fine)
+        creases = lerp(creases, skyBillows.SampleLevel(standardSampler, q.zxy * 3.7 + 0.37, lod + 1.89), 0.30);
+    return saturate((body - creases * most) * firm) * base;
+}
+
+// Where 't' metres along 'dir' are between the base of the layer (0) and its top (1).
+float SkyCloudLayer(float3 dir, float t, float tall)
+{
+    return (dir.y * t + t * t / (2.0 * SKY_EARTH) - SKY_CLOUD_HEIGHT) / tall;
 }
 
 // rgb: the light they send here (already times how much they cover), a: how much of what is behind they hide.
@@ -84,7 +97,8 @@ float4 SkyClouds(float3 dir, float2 from, float pixel)
     if (dir.y <= 0.0 || (skyClouds.x <= 0.0 && skyClouds.w <= 0.0))
         return 0.0;
     const float3 toLight = skyCloudFrom.xyz;
-    const float forward = pow(saturate(dot(dir, toLight)), 12.0);     // the bright rim around the sun or the moon
+    const float towards = saturate(dot(dir, toLight));
+    const float forward = pow(towards, 12.0);                                 // the bright rim around the sun or the moon
     float4 result = 0.0;
 
     // high, thin, drawn out: ice
@@ -92,53 +106,89 @@ float4 SkyClouds(float3 dir, float2 from, float pixel)
     {
         const float far = SkyShell(dir, SKY_WISP_HEIGHT);
         const float2 p = (from + dir.xz * far) / 9000.0;
-        const float2 drawn = float2(0.8 * p.x + 0.6 * p.y, 3.2 * (0.8 * p.y - 0.6 * p.x));
         const float bend = skyNoise.SampleLevel(standardSampler, p * 0.081 + 0.31, 0.0).x;
-        const float n = skyNoise.SampleLevel(standardSampler, (drawn + bend * 2.0) / SKY_SHAPE_TILE,
-                                             max(log2(far * pixel / (max(dir.y, 0.05) * 9000.0) * 3.2 * (SKY_NOISE_SIZE / SKY_SHAPE_TILE)), 0.0)).x;
-        const float a = saturate((n - 0.42) * 2.2) * skyClouds.w * 0.55 * exp(-far / 120000.0);
+        const float2 along = float2(0.8 * p.x + 0.6 * p.y, 0.8 * p.y - 0.6 * p.x) + bend * float2(0.5, 0.7);
+        const float wide = far * pixel / (max(dir.y, 0.05) * 9000.0) * (SKY_NOISE_SIZE / SKY_SHAPE_TILE);
+        const float veil = skyNoise.SampleLevel(standardSampler, along * float2(0.9, 2.2) / SKY_SHAPE_TILE, max(log2(wide * 2.2), 0.0)).x;
+        const float hair = skyNoise.SampleLevel(standardSampler, along * float2(1.3, 8.0) / SKY_SHAPE_TILE + 0.43, max(log2(wide * 8.0), 0.0)).x;
+        const float a = saturate((veil - 0.42) * 2.2) * (0.35 + 0.9 * hair) * skyClouds.w * 0.6 * exp(-far / 120000.0);
         result = float4((skyCloudLight.rgb * (0.55 + 1.2 * forward) + skyCloudShade.rgb) * a, a);
     }
 
     if (skyClouds.x > 0.0)
     {
-        // a layer with a flat base, looked through from below in a few steps
-        const float size = SKY_CLOUD_SIZE * skyClouds.z;
-        const float far = SkyShell(dir, SKY_CLOUD_HEIGHT);
-        const float2 p = (from + dir.xz * far) / size;
-        const float lod = max(log2(far * pixel / (max(dir.y, 0.05) * size) * (SKY_NOISE_SIZE / SKY_SHAPE_TILE)), 0.0);
-        const float2 across = dir.xz / max(dir.y, 0.30) * SKY_CLOUD_DEPTH;           // from its base to its top (less far when looked at flat: the steps would miss it)
-        const float2 stride = toLight.xz / max(toLight.y, 0.30) * SKY_CLOUD_DEPTH;
-        const float haze = exp(-far / 45000.0);
-
-        // what stands between here and the light, once for the whole way: the clouds next to this one
-        const float2 middle = p + across * 0.4;
-        const float beside = SkyCloudTop(middle + stride * 0.6, -1.0) + SkyCloudTop(middle + stride * 1.4, -1.0);
+        // looked through from the base of the layer to its top
+        const float tall = SKY_CLOUD_TALL * skyClouds.z * skyCloudFrom.w;
+        const float begin = SkyShell(dir, SKY_CLOUD_HEIGHT), end = SkyShell(dir, SKY_CLOUD_HEIGHT + tall);
+        const int steps = (int)(26.0 + 22.0 * (1.0 - dir.y) * (1.0 - dir.y));
+        const float stride = (end - begin) / steps;
+        const float stops = SKY_CLOUD_STOPS * skyClouds.y / skyClouds.z;
+        const float haze = exp(-begin / 32000.0);
 
         float3 light = 0.0;
         float through = 1.0;
+        const float search = stride * clamp(1.7 / skyCloudFrom.w, 1.0, 1.7);  // through empty air; tall clouds have edges that would be missed
+        float t = begin + 0.5 * stride;
+        bool inside = false;
         [loop]
-        for (int i = 0; i < SKY_CLOUD_STEPS; ++i)
+        for (int i = 0; i < steps + 4 && t < end; ++i, t += inside ? stride : search)
         {
-            const float h = (i + 0.5) / SKY_CLOUD_STEPS;
-            const float top = SkyCloudTop(p + across * h, lod);
-            const float density = saturate((top - h * 0.85) * 3.5) * saturate(h * 6.0 + 0.35);
+            float h = SkyCloudLayer(dir, t, tall);
+            float density = SkyCloudDensity(from + dir.xz * t, h, max(t * pixel, stride * 0.45), true);
             if (density <= 0.0)
+            {
+                inside = false;
                 continue;
-            const float over = max(top - h, 0.0) + 0.45 * max(beside - 1.2 * h, 0.0);   // how deep inside it is
-            const float lit = exp(-1.9 * skyClouds.y * over) + 0.22 * exp(-0.5 * skyClouds.y * over);
-            const float3 here = skyCloudLight.rgb * (lit * (0.85 + 1.6 * forward)) + skyCloudShade.rgb * lerp(0.75, 1.2, h);
-            const float stops = 1.0 - exp(-density * skyClouds.y * (9.0 / SKY_CLOUD_STEPS));
-            light += through * stops * here;
-            through *= 1.0 - stops;
-            if (through < 0.02)
+            }
+            [branch]
+            if (!inside)
+            {
+                // where it begins, between the last step and this one: the steps count from there, or they would show as terraces
+                inside = true;
+                float before = t - search, after = t;
+                [loop]
+                for (int turn = 0; turn < 3; ++turn)
+                {
+                    const float middle = 0.5 * (before + after);
+                    if (SkyCloudDensity(from + dir.xz * middle, SkyCloudLayer(dir, middle, tall), max(middle * pixel, stride * 0.45), true) > 0.0)
+                        after = middle;
+                    else
+                        before = middle;
+                }
+                t = after + 0.4 * stride;
+                h = SkyCloudLayer(dir, t, tall);
+                density = SkyCloudDensity(from + dir.xz * t, h, max(t * pixel, stride * 0.45), true);
+            }
+            const float2 p = from + dir.xz * t;
+            // what stands between here and the light: four looks, farther and farther apart
+            float before = 0.0, reached = 0.0;
+            [loop]
+            for (int k = 0; k < 4 && before * stops < 8.0 && h + toLight.y * reached / tall < 1.0; ++k)
+            {
+                const float length = tall * (k == 0 ? 0.05 : (k == 1 ? 0.10 : (k == 2 ? 0.22 : 0.45)));
+                const float s = reached + 0.5 * length;
+                before += SkyCloudDensity(p + toLight.xz * s, h + toLight.y * s / tall, max(length * 0.5, t * pixel), false) * length;
+                reached += length;
+            }
+            before *= stops;
+            // light that was thrown about inside gets deeper than what comes straight
+            const float lit = exp(-before) * (0.62 + 1.7 * forward) + 0.38 * exp(-0.27 * before) + 0.10 * exp(-0.07 * before);
+            const float3 here = skyCloudLight.rgb * lit + skyCloudShade.rgb * lerp(0.60, 1.15, saturate(h * 1.4)) * (1.0 - 0.35 * density * saturate(1.0 - h * 1.6));
+            const float stopped = 1.0 - exp(-density * stops * stride);
+            light += through * stopped * here;
+            through *= 1.0 - stopped;
+            if (through < 0.03)
                 break;
         }
-        const float a = (1.0 - through) * haze;
+        const float hidden = saturate((1.0 - through) / 0.97);                // (what is left when the loop ends early is nothing: the sun is bright)
+        const float a = hidden * haze;
         result = float4(light * haze + result.rgb * (1.0 - a), a + result.a * (1.0 - a));
     }
     return result;
 }
+
+// The same, as CloudPass drew them before the scene (smaller than the picture, one texel for skyCloudShade.w x skyCloudShade.w pixels).
+Texture2D<float4> drawnClouds : register(t75);
 
 // ---------------------------------------------------------------- stars
 // 's': the direction in the stars' own frame (they turn with the hours), 'pixel': the angle a pixel covers.
@@ -236,15 +286,22 @@ float4 SkyMoon(float3 dir, float pixel)
 }
 
 // ---------------------------------------------------------------- all of it, over the smooth sky
-// 'pixel': the angle a pixel covers (length(fwidth(dir)): taken by the caller, outside of any branch).
-float3 PaintSky(float3 dir, float3 sky, float pixel, float2 from, float time)
+// 'pixel': the angle a pixel covers (length(fwidth(dir)): taken by the caller, outside of any branch), 'at': SV_Position.
+float3 PaintSky(float3 dir, float3 sky, float pixel, float2 from, float time, float2 at)
 {
     const float above = saturate(dir.y / max(pixel, 0.0005) + 0.5);          // nothing is seen through the ground
     if (above <= 0.0)
         return sky;
     pixel = clamp(pixel * 0.7071, 0.00005, 0.05);
 
-    const float4 clouds = SkyClouds(dir, from + skyClouds2.xy, pixel);
+    float4 clouds;
+    uint2 drawn;
+    drawnClouds.GetDimensions(drawn.x, drawn.y);
+    [branch]
+    if (drawn.x > 0u)
+        clouds = drawnClouds.SampleLevel(linearClampSampler, at / (skyCloudShade.w * drawn), 0.0);
+    else
+        clouds = SkyClouds(dir, from + skyClouds2.xy, pixel);
     const float4 moon = SkyMoon(dir, pixel);
     float3 light = sky * (1.0 - moon.a) + moon.rgb + sky * moon.a * 0.6;     // the air in front of the moon is still there
 
@@ -261,7 +318,7 @@ float3 PaintSky(float3 dir, float3 sky, float pixel, float2 from, float time)
     {
         const float r = saturate(angle / radius);
         const float edge = saturate((radius - angle) / max(pixel, radius * 0.06));
-        light += skySunLight.rgb * (edge * (0.45 + 0.55 * sqrt(1.0 - r * r)));
+        light += skySunLight.rgb * (edge * (0.45 + 0.55 * sqrt(1.0 - r * r)) * (1.0 - clouds.a) * (1.0 - clouds.a));
     }
     light = light * (1.0 - clouds.a) + clouds.rgb;
     return lerp(sky, light, above);

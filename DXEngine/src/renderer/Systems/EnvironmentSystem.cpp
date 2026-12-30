@@ -3,6 +3,7 @@
 #include "EnvironmentSystem.h"
 #include "../Cache/ResourceCache.h"
 #include "RHI/GraphicsDevice.h"
+#include <algorithm>
 
 namespace DXEngine
 {
@@ -31,23 +32,33 @@ namespace DXEngine
     }
 
     // The noise of the clouds, when there is a sky that has them.
-    RHI::ITexture* EnvironmentSystem::SkyNoise(RenderServices& services)
+    void EnvironmentSystem::BindClouds(FrameContext& ctx)
     {
-        if (!m_Map || m_Map->GetConstants().skySun.w < 0.5f) return nullptr;
-        if (m_SkyNoiseTried) return m_SkyNoise.get();
-        m_SkyNoiseTried = true;
-        const EnvBake::NoiseMap& noise = EnvBake::SkyNoiseMap();
-        const std::vector<uint16_t> half = EnvBake::ToHalfRG(noise.data);
-        RHI::TextureDesc desc;
-        desc.format      = RHI::TextureFormat::RG16_FLOAT;
-        desc.width       = static_cast<uint32_t>(noise.size);
-        desc.height      = static_cast<uint32_t>(noise.size);
-        desc.mipLevels   = static_cast<uint32_t>(noise.mipOffset.size());
-        desc.initialData = half.data();
-        desc.debugName   = "Environment.SkyNoise";
-        try { m_SkyNoise = services.device->CreateTexture(desc); }
-        catch (const std::exception& e) { Log::Error("Renderer", std::string("EnvironmentSystem: no clouds, their texture could not be created: ") + e.what()); }
-        return m_SkyNoise.get();
+        if (!m_Map || m_Map->GetConstants().skySun.w < 0.5f) return;
+        if (!m_SkyNoiseTried)
+        {
+            m_SkyNoiseTried = true;
+            const auto make = [&](const EnvBake::NoiseMap& noise, bool solid, const char* name) -> std::shared_ptr<RHI::ITexture>
+            {
+                std::vector<uint16_t> half(noise.data.size());
+                std::transform(noise.data.begin(), noise.data.end(), half.begin(), EnvBake::FloatToHalf);
+                RHI::TextureDesc desc;
+                desc.type        = solid ? RHI::TextureType::Texture3D : RHI::TextureType::Texture2D;
+                desc.format      = RHI::TextureFormat::R16_FLOAT;
+                desc.width       = desc.height = static_cast<uint32_t>(noise.size);
+                desc.depth       = solid ? desc.width : 1;
+                desc.mipLevels   = static_cast<uint32_t>(noise.mipOffset.size());
+                desc.initialData = half.data();
+                desc.debugName   = name;
+                try { return ctx.services->device->CreateTexture(desc); }
+                catch (const std::exception& e) { Log::Error("Renderer", std::string("EnvironmentSystem: no clouds, their texture could not be created: ") + e.what()); }
+                return nullptr;
+            };
+            m_SkyNoise = make(EnvBake::SkyNoiseMap(), false, "Environment.SkyNoise");
+            m_SkyBillows = make(EnvBake::SkyBillowMap(), true, "Environment.SkyBillows");
+        }
+        ctx.ibl.skyNoise = m_SkyNoise.get();
+        ctx.ibl.skyBillows = m_SkyBillows.get();
     }
 
     void EnvironmentSystem::Upload(FrameContext& ctx)
@@ -80,7 +91,11 @@ namespace DXEngine
         }
         constants.skyClouds2.x = -m_CloudsX;
         constants.skyClouds2.y = -m_CloudsZ;
-        ctx.ibl.skyNoise = SkyNoise(*ctx.services);
+        BindClouds(ctx);
+        ctx.ibl.clouds = ctx.ibl.skyNoise && ctx.ibl.skyBillows && (constants.skyClouds.x > 0.0f || constants.skyClouds.w > 0.0f);
+        if (!ctx.ibl.clouds) constants.skyClouds.x = constants.skyClouds.w = 0.0f;
+        constants.skyStars[2].w = constants.skyClouds.x > 0.0f ? std::clamp(ctx.environment.cloudShadows, 0.0f, 1.0f) : 0.0f;
+        constants.skyCloudShade.w = static_cast<float>(ctx.environment.cloudScale);
 
         constants.probeCount    = static_cast<float>(ctx.ibl.probeCount);
         constants.probeMipCount = static_cast<float>(ctx.ibl.probeMips);
@@ -97,6 +112,7 @@ namespace DXEngine
         m_Map.reset();
         m_BrdfLut.reset();
         m_SkyNoise.reset();
+        m_SkyBillows.reset();
         m_SkyNoiseTried = false;
         m_Constants.reset();
     }

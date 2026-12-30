@@ -57,7 +57,7 @@ namespace DXEngine
         m_StatusIsError = !map;
         m_FailedFiles = map ? 0 : job.files;
         if (map)
-            m_Status = job.built.name + ": " + std::to_string(map->GetPrefilterMipCount()) + " roughness levels";
+            m_Status = job.built.name + ": " + std::to_string(map->GetSky()->GetWidth()) + " px a face, reflections " + std::to_string(map->GetSpecular()->GetWidth()) + " px";
         else
             m_Status = !job.built.error.empty() ? job.built.error : std::string("Could not build the environment (see the output log).");
     }
@@ -108,13 +108,8 @@ namespace DXEngine
                 {
                     auto job = std::make_shared<Job>();
                     job->files = LooksOf(sky);
-                    job->built = sky.sky == SceneEnvironment::Sky::Procedural ? Environment::BuildSky(sky, 256) : Environment::BuildSky(sky);
-                    EnvironmentQuality quality;
-                    if (sky.sky == SceneEnvironment::Sky::Procedural)        // smooth gradients: a small prefilter is enough, and quick
-                    {
-                        quality.specularSize = 128;
-                        quality.sampleCount = 64;
-                    }
+                    const EnvironmentQuality quality = Environment::QualityFor(sky);
+                    job->built = Environment::BuildSky(sky, quality.skySize);
                     if (canBake && job->built.ok()) job->prepared = EnvironmentMap::Prepare(job->built.cube, quality, job->built.painted ? &*job->built.painted : nullptr);
                     return job;
                 };

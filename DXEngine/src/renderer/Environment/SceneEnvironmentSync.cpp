@@ -1,11 +1,14 @@
 #include "dxpch.h"
 #include "SceneEnvironmentSync.h"
+#include "EnvironmentMap.h"
 #include "resources/texture/ImageDecode.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <thread>
+#include <vector>
 
 namespace DXEngine
 {
@@ -91,6 +94,8 @@ namespace DXEngine
             sky.cloudThickness = environment.cloudThickness;
             sky.cloudSize = environment.cloudSize;
             sky.cloudWisps = environment.cloudWisps;
+            sky.cloudHeight = environment.cloudHeight;
+            sky.cloudDetail = environment.cloudDetail;
             const float sunOnClouds = environment.sunStrength / kPi * SmoothStep(-0.14f, 0.12f, height);
             const float moonOnClouds = environment.moonStrength / kPi * SmoothStep(0.0f, 0.25f, -height) * MoonLit(environment);
             const bool bySun = sunOnClouds >= moonOnClouds;
@@ -191,6 +196,26 @@ namespace DXEngine
             }
         }
 
+        EnvironmentQuality QualityFor(const SceneEnvironment& environment)
+        {
+            EnvironmentQuality quality;
+            const auto within = [](int size, int lo, int hi) { return size <= 0 ? 0 : std::min(std::max(size, lo), hi); };
+            const int sky = within(environment.skyResolution, 16, 2048), reflections = within(environment.reflectionResolution, 16, 512);
+            if (environment.sky == SceneEnvironment::Sky::Procedural)
+            {
+                quality.specularSize = reflections ? reflections : 128;
+                quality.sampleCount = 64;                                   // mostly smooth: quick, for the hours to be dragged through
+                quality.skySize = std::max(256, quality.specularSize);      // what lights the scene and is mirrored; the dome has its own
+                quality.paintedSize = sky;
+            }
+            else
+            {
+                if (sky) quality.skySize = sky;
+                if (reflections) quality.specularSize = reflections;
+            }
+            return quality;
+        }
+
         BuiltSky BuildSky(const SceneEnvironment& environment, int cubeSize)
         {
             BuiltSky built;
@@ -211,6 +236,8 @@ namespace DXEngine
                     built.error = environment.imagePath + ": " + (image.error.empty() ? std::string("could not be read") : image.error);
                     break;
                 }
+                // the middle of a face is the finest: there a texel is 2 / size wide, one of the picture 2 pi / width
+                while (cubeSize > 128 && cubeSize / 2 * 3.14159f >= image.width) cubeSize /= 2;
                 built.cube = EnvBake::EquirectToCube(image.rgba.data(), image.width, image.height, cubeSize);
                 if (!image.hdrSource) EnvBake::ExpandHighlights(built.cube, environment.ldrHighlightBoost);     // an 8-bit picture has no sun
                 const size_t slash = environment.imagePath.find_last_of("/\\");
@@ -255,7 +282,9 @@ namespace DXEngine
             {
                 const float c = std::cos(environment.skyRotation), s = std::sin(environment.skyRotation);
                 EnvBake::CubeImage turned = EnvBake::MakeCube(built.cube.size, built.cube.mipCount);
-                for (int face = 0; face < 6; ++face)
+                std::vector<std::thread> workers;
+                for (int face = 0; face < 6; ++face) workers.emplace_back([&, face]
+                {
                     for (int y = 0; y < turned.size; ++y)
                         for (int x = 0; x < turned.size; ++x)
                         {
@@ -264,6 +293,8 @@ namespace DXEngine
                             float* out = turned.Texel(face, 0, x, y);
                             out[0] = v.x * tint.x; out[1] = v.y * tint.y; out[2] = v.z * tint.z; out[3] = 1.0f;
                         }
+                });
+                for (std::thread& w : workers) w.join();
                 EnvBake::BuildMips(turned);
                 built.cube = std::move(turned);
             }
@@ -299,6 +330,9 @@ namespace DXEngine
             into.autoExposure     = environment.autoExposure;
             into.fog              = environment.fog;
             into.cloudDrift       = { environment.cloudSpeed * std::sin(environment.windHeading), environment.cloudSpeed * std::cos(environment.windHeading) };
+            into.cloudScale       = environment.cloudScale;
+            // a sky that closes takes the light away as a whole (ThroughClouds), not twice
+            into.cloudShadows     = environment.cloudShadows * (1.0f - SmoothStep(0.55f, 1.0f, environment.cloudCover));
             into.ambientOcclusion = environment.ambientOcclusion;
             into.bloom            = environment.bloom;
             into.grading          = environment.grading;

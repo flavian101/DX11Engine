@@ -120,6 +120,8 @@ namespace DXEngine
         m_Cmd->SetTexture(ctx.ibl.brdfLut,  SRV_EnvBrdfLut,  stage);
         m_Cmd->SetTexture(ctx.ibl.sky,      SRV_EnvSky,      stage);
         m_Cmd->SetTexture(ctx.ibl.skyNoise, SRV_SkyNoise,    stage);
+        m_Cmd->SetTexture(ctx.ibl.skyBillows, SRV_SkyBillows, stage);
+        m_Cmd->SetTexture(ctx.clouds,       SRV_DrawnClouds, stage);
         m_Cmd->SetBuffer(ctx.ibl.probes,      SRV_Probes,     stage);
         m_Cmd->SetTexture(ctx.ibl.probeCubes, SRV_ProbeCubes, stage);
         m_Cmd->SetTexture(ctx.ibl.probeLight, SRV_ProbeLight, stage);
@@ -139,7 +141,7 @@ namespace DXEngine
     void MeshDrawer::UnbindLights(RHI::ShaderStage stage)
     {
         for (const uint32_t slot : { SRV_Lights, SRV_ClusterRanges, SRV_LightIndices, SRV_ShadowViews, SRV_Probes }) m_Cmd->SetBuffer(nullptr, slot, stage);
-        for (const uint32_t slot : { SRV_ShadowAtlas, SRV_EnvSpecular, SRV_EnvBrdfLut, SRV_EnvSky, SRV_SkyNoise, SRV_ProbeCubes, SRV_ProbeLight }) m_Cmd->SetTexture(nullptr, slot, stage);
+        for (const uint32_t slot : { SRV_ShadowAtlas, SRV_EnvSpecular, SRV_EnvBrdfLut, SRV_EnvSky, SRV_SkyNoise, SRV_SkyBillows, SRV_DrawnClouds, SRV_ProbeCubes, SRV_ProbeLight }) m_Cmd->SetTexture(nullptr, slot, stage);
     }
 
     // ------------------------------------------------------------------

@@ -23,7 +23,7 @@ float4 main(SkyboxPixelInput input) : SV_Target
     const float pixel = length(fwidth(dir));
     [branch]
     if (envMipCount > 0.5 && skySun.w > 0.5)
-        skyColor.rgb = PaintSky(dir, skyColor.rgb, pixel, CameraPosition.xz, Time);
+        skyColor.rgb = PaintSky(dir, skyColor.rgb, pixel, CameraPosition.xz, Time, input.position.xy);
 
     // Modulate with material color (useful for tinting)
     skyColor *= diffuseColor;

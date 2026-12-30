@@ -112,6 +112,13 @@ namespace DXEngine
     {
         enum class Sky { None, Procedural, Image, Cube };
 
+        // How finely the sky is kept: texels along one side of each of its six faces, 0 = automatic (Environment::QualityFor).
+        // A picture sky is as sharp as 'skyResolution'. A procedural one has only its colours and the Milky Way in there: the rest is drawn
+        // by the pixel, its clouds 'cloudScale' times smaller than the picture.
+        int skyResolution = 0;                  // 128 .. 2048
+        int reflectionResolution = 0;           // of what mirrors show of it: 64 .. 512
+        int cloudScale = 2;                     // 1 = the picture's own size, 2 = half, 4 = a quarter. Not part of the bake
+
         // ---- the sky ----
         Sky   sky = Sky::None;                  // None: the flat ambient colour lights the scene
         // Procedural
@@ -139,6 +146,9 @@ namespace DXEngine
         float cloudCover = 0.35f;               // 0 = none .. 1 = a closed, heavy sky (which also dims the sun and the moon)
         float cloudThickness = 1.0f;            // how much light they stop
         float cloudSize = 1.0f;
+        float cloudHeight = 1.0f;               // flat below 1, towering above
+        float cloudDetail = 1.0f;               // how ragged: 0 = smooth, 1 = heaps with creases between, 2 = torn
+        float cloudShadows = 0.6f;              // 0..1: how dark their shadows are on the ground. Not part of the bake
         float cloudWisps = 0.4f;                // 0..1: the high, thin ones
         float cloudSpeed = 8.0f;                // m/s, along windHeading. Not part of the bake
         // picture skies (image / cube)
@@ -209,11 +219,12 @@ namespace DXEngine
         bool SameSky(const SceneEnvironment& o) const
         {
             if (sky != o.sky) return false;
+            if (sky != Sky::None && (skyResolution != o.skyResolution || reflectionResolution != o.reflectionResolution)) return false;
             if ((sky == Sky::Image || sky == Sky::Cube) && (skyRotation != o.skyRotation || !Same(skyTint, o.skyTint))) return false;
             if (sky == Sky::Procedural && (!Same(zenithColor, o.zenithColor) || !Same(horizonColor, o.horizonColor) ||
                 !Same(groundColor, o.groundColor) || sunSize != o.sunSize || moonSize != o.moonSize || starBrightness != o.starBrightness ||
                 milkyWay != o.milkyWay || moonPhase != o.moonPhase || cloudCover != o.cloudCover || cloudThickness != o.cloudThickness ||
-                cloudSize != o.cloudSize || cloudWisps != o.cloudWisps || sunStrength != o.sunStrength || moonStrength != o.moonStrength))
+                cloudSize != o.cloudSize || cloudHeight != o.cloudHeight || cloudDetail != o.cloudDetail || cloudWisps != o.cloudWisps || sunStrength != o.sunStrength || moonStrength != o.moonStrength))
                 return false;
             switch (sky)
             {
@@ -232,7 +243,7 @@ namespace DXEngine
                    sunStrength == o.sunStrength && moonStrength == o.moonStrength && SameSky(o) && ambientColor.x == o.ambientColor.x && ambientColor.y == o.ambientColor.y &&
                    ambientColor.z == o.ambientColor.z && ambientIntensity == o.ambientIntensity &&
                    iblIntensity == o.iblIntensity && reflectionIntensity == o.reflectionIntensity && skyIntensity == o.skyIntensity &&
-                   exposureEV == o.exposureEV && autoExposure == o.autoExposure && toneMapper == o.toneMapper && windSpeed == o.windSpeed && cloudSpeed == o.cloudSpeed && windHeading == o.windHeading && fog == o.fog &&
+                   exposureEV == o.exposureEV && autoExposure == o.autoExposure && toneMapper == o.toneMapper && windSpeed == o.windSpeed && cloudSpeed == o.cloudSpeed && cloudScale == o.cloudScale && cloudShadows == o.cloudShadows && windHeading == o.windHeading && fog == o.fog &&
                    ambientOcclusion == o.ambientOcclusion && bloom == o.bloom && grading == o.grading;
         }
         bool operator!=(const SceneEnvironment& o) const { return !(*this == o); }

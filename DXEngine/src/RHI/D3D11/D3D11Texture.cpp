@@ -301,14 +301,20 @@ namespace DXEngine::RHI
 
         // Handle initial data
         D3D11_SUBRESOURCE_DATA* pInitData = nullptr;
-        D3D11_SUBRESOURCE_DATA initData = {};
+        std::vector<D3D11_SUBRESOURCE_DATA> initData;         // one per mip: they follow one another, as in a 2D texture's data
 
         if (desc.initialData) {
-            uint32_t bytesPerPixel = GetBytesPerPixel(desc.format);
-            initData.pSysMem = desc.initialData;
-            initData.SysMemPitch = desc.width * bytesPerPixel;
-            initData.SysMemSlicePitch = desc.width * desc.height * bytesPerPixel;
-            pInitData = &initData;
+            const uint32_t bytesPerPixel = GetBytesPerPixel(desc.format);
+            const uint8_t* source = static_cast<const uint8_t*>(desc.initialData);
+            uint32_t width = desc.width, height = desc.height, depth = desc.depth;
+            for (uint32_t mip = 0; mip < desc.mipLevels; ++mip) {
+                initData.push_back({ source, width * bytesPerPixel, width * height * bytesPerPixel });
+                source += static_cast<size_t>(width) * height * depth * bytesPerPixel;
+                width = std::max(1u, width / 2);
+                height = std::max(1u, height / 2);
+                depth = std::max(1u, depth / 2);
+            }
+            pInitData = initData.data();
         }
 
         HRESULT hr = m_Device->CreateTexture3D(&texDesc, pInitData, m_Texture3D.GetAddressOf());

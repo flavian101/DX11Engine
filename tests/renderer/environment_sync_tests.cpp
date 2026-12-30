@@ -1,6 +1,7 @@
 // The link between a scene's environment (a description saved in the scene file) and the renderer's (baked textures +
 // settings): everything that needs no GPU. Baking itself is covered by the environment tests; here is what decides WHAT is baked.
 #include "renderer/Environment/SceneEnvironmentSync.h"
+#include "renderer/Environment/EnvironmentMap.h"
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -44,6 +45,7 @@ static void TestSkyIsBalancedAgainstTheSun()
     CHECK(built.ok());
     const float sunOnHorizontal = Environment::kSunReferenceIntensity / 3.14159265f * std::sin(0.785f);     // intensity / pi, times sin(elevation)
     const float ratio = built.skyLightUp / sunOnHorizontal;
+    std::printf("  the sky lights the ground with %.3f, the sun with %.3f\n", built.skyLightUp, sunOnHorizontal);
     CHECK(built.skyLightUp > 0.12f && built.skyLightUp < 0.26f && ratio > 0.15f && ratio < 0.40f);
     SceneEnvironment brighter = e; brighter.skyBrightness = 2.0f;
     CHECK(Near(Environment::BuildSky(brighter, 64).skyLightUp, 2.0f * built.skyLightUp, 0.02f));   // the brightness scales the light linearly
@@ -132,6 +134,18 @@ static void TestNightAndClouds()
     const EnvBake::ProceduralSky sky = Environment::ProceduralSkyFor(setting);
     const EnvBake::Vec3 below = EnvBake::SampleCube(EnvBake::MakeProceduralSky(sky, 256), sky.sunDirection, 0.0f);
     CHECK(below.x < 0.5f * sky.sunRadiance * sky.intensity);
+
+    // sizes: automatic as it always was, and what is asked for within reason
+    CHECK(Environment::QualityFor(day).skySize == 256 && Environment::QualityFor(day).specularSize == 128 && Environment::QualityFor(day).paintedSize == 0);
+    SceneEnvironment sharp = day; sharp.skyResolution = 1024; sharp.reflectionResolution = 512;
+    CHECK(Environment::QualityFor(sharp).paintedSize == 1024 && Environment::QualityFor(sharp).specularSize == 512 && Environment::QualityFor(sharp).skySize == 512);
+    CHECK(!sharp.SameSky(day));
+    sharp.sky = SceneEnvironment::Sky::Image;
+    CHECK(Environment::QualityFor(sharp).skySize == 1024);
+    sharp.skyResolution = 1000000; sharp.reflectionResolution = 0;
+    CHECK(Environment::QualityFor(sharp).skySize == 2048 && Environment::QualityFor(sharp).specularSize == 256);
+    SceneEnvironment coarse = day; coarse.cloudScale = 4; coarse.cloudShadows = 0.1f;
+    CHECK(coarse != day && coarse.SameSky(day));                                                    // how the clouds are drawn costs no bake
 
     SceneEnvironment faster = day; faster.cloudSpeed = 30.0f;
     CHECK(faster != day && faster.SameSky(day) && !grey.SameSky(day) && !half.SameSky(night));      // their speed costs no bake

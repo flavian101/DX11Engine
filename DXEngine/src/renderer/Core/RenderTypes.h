@@ -282,6 +282,8 @@ namespace DXEngine
         float gamma            = 2.2f;
         SceneFog fog;                        // distance / height fog; off by default
         DirectX::XMFLOAT2 cloudDrift{ 0.0f, 0.0f };   // the way the procedural sky's clouds go, m/s (world xz)
+        int   cloudScale = 2;                // they are drawn this many times smaller than the picture (CloudPass); 1 = as sharp as it
+        float cloudShadows = 0.0f;           // 0..1: how dark the shadows of single clouds are on the ground
         SceneAmbientOcclusion ambientOcclusion; // things that touch darken each other (AmbientOcclusionPass)
         SceneBloom bloom;                    // the glow around bright light (BloomPass + TonemapPass)
         SceneColorGrading grading;           // white balance, contrast, saturation, vignette, grain (TonemapPass)

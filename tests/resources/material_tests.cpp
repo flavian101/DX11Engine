@@ -606,6 +606,7 @@ static void TestShaderFilesMatchTheTable()
                                          "PictureDepth.ps.hlsl",                                         // PictureDepthPass
                                          "Lines.vs.hlsl", "Lines.ps.hlsl",                               // LinesPass
                                          "Screen.vs.hlsl", "Screen.ps.hlsl",                             // ScreenPass
+                                         "Clouds.ps.hlsl",                                               // CloudPass
                                          "Cover.ps.hlsl",                                                // CoverPass
                                          "SelectionMask.ps.hlsl", "SelectionOutline.ps.hlsl" };          // SelectionOutlinePass
     for (const auto& r : ShadingModels::All())

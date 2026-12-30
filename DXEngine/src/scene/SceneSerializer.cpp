@@ -578,7 +578,11 @@ namespace DXEngine
             value("milkyWay", e.milkyWay, d.milkyWay);             value("moonPhase", e.moonPhase, d.moonPhase);
             value("cloudCover", e.cloudCover, d.cloudCover);       value("cloudThickness", e.cloudThickness, d.cloudThickness);
             value("cloudSize", e.cloudSize, d.cloudSize);          value("cloudWisps", e.cloudWisps, d.cloudWisps);
-            value("cloudSpeed", e.cloudSpeed, d.cloudSpeed);
+            value("cloudSpeed", e.cloudSpeed, d.cloudSpeed);       value("cloudHeight", e.cloudHeight, d.cloudHeight);
+            value("cloudDetail", e.cloudDetail, d.cloudDetail);    value("cloudShadows", e.cloudShadows, d.cloudShadows);
+            value("cloudScale", float(e.cloudScale), float(d.cloudScale));
+            value("skyResolution", float(e.skyResolution), float(d.skyResolution));
+            value("reflectionResolution", float(e.reflectionResolution), float(d.reflectionResolution));
             value("skyRotation", e.skyRotation, d.skyRotation);
             color("zenithColor", e.zenithColor, d.zenithColor);    color("horizonColor", e.horizonColor, d.horizonColor);
             color("groundColor", e.groundColor, d.groundColor);    color("skyTint", e.skyTint, d.skyTint);
@@ -663,7 +667,19 @@ namespace DXEngine
             number("milkyWay", e.milkyWay, 0.0f, 10.0f);           number("moonPhase", e.moonPhase, 0.0f, 1.0f);
             number("cloudCover", e.cloudCover, 0.0f, 1.0f);        number("cloudThickness", e.cloudThickness, 0.0f, 5.0f);
             number("cloudSize", e.cloudSize, 0.1f, 10.0f);         number("cloudWisps", e.cloudWisps, 0.0f, 1.0f);
-            number("cloudSpeed", e.cloudSpeed, 0.0f, 200.0f);
+            number("cloudSpeed", e.cloudSpeed, 0.0f, 200.0f);      number("cloudHeight", e.cloudHeight, 0.1f, 5.0f);
+            number("cloudDetail", e.cloudDetail, 0.0f, 3.0f);      number("cloudShadows", e.cloudShadows, 0.0f, 1.0f);
+            // sizes: powers of two (0 = automatic)
+            const auto size = [&](const char* key, int& out, int lo, int hi)
+            {
+                float v = static_cast<float>(out);
+                number(key, v, 0.0f, 65536.0f);
+                if (v < 1.0f) { out = lo == 1 ? 1 : 0; return; }
+                out = lo;
+                while (out < hi && static_cast<float>(out) < v) out *= 2;
+            };
+            size("cloudScale", e.cloudScale, 1, 4);
+            size("skyResolution", e.skyResolution, 128, 2048);     size("reflectionResolution", e.reflectionResolution, 64, 512);
             number("skyRotation", e.skyRotation, -6.2832f, 6.2832f);
             number("windSpeed", e.windSpeed, 0.0f, SceneEnvironment::kWindSpeedMax);   number("windHeading", e.windHeading, -6.2832f, 6.2832f);
             auto color = [&](const char* key, DirectX::XMFLOAT3& out)

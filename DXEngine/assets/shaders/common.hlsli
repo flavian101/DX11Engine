@@ -572,12 +572,12 @@ cbuffer EnvironmentData : register(b8)
     float4 skySunLight;        // rgb = its disc's light, w = its radius (radians)
     float4 skyMoon;            // xyz = towards the moon, w = its radius
     float4 skyMoonLight;       // rgb = its light, w = the way the sun shines on it (radians, 0 = full)
-    float4 skyStars[3];        // xyz = the rows of the world -> the stars' frame; w = [0] the stars' brightness, [1] the Milky Way's
+    float4 skyStars[3];        // xyz = the rows of the world -> the stars' frame; w = [0] the stars' brightness, [1] the Milky Way's, [2] how dark the clouds' shadows are
     float4 skyClouds;          // x = cover 0..1, y = thickness, z = size, w = the high, thin ones 0..1
     float4 skyClouds2;         // xy = how far they have drifted (metres, world xz), zw = where in the noise they begin, and how steeply
-    float4 skyCloudFrom;       // xyz = towards what lights them (the sun or the moon)
-    float4 skyCloudLight;      // rgb = that light on them
-    float4 skyCloudShade;      // rgb = the light on them from all around
+    float4 skyCloudFrom;       // xyz = towards what lights them (the sun or the moon), w = how tall they are
+    float4 skyCloudLight;      // rgb = that light on them, w = how much their puffs eat into them
+    float4 skyCloudShade;      // rgb = the light on them from all around, w = pixels for one texel of drawnClouds
 };
 TextureCube       envSpecular : register(t37);
 Texture2D<float2> envBrdfLut  : register(t38);      // {scale, bias} for F0: x = N.V, y = perceptual roughness
@@ -586,6 +586,31 @@ TextureCube       envSky      : register(t39);
 // ========== SAMPLERS ==========
 SamplerState standardSampler : register(s0);
 SamplerState linearClampSampler : register(s2);     // for lookup tables: the edges must not wrap
+
+// ---- where the procedural sky's clouds are (the rest of them: sky.hlsli; EnvironmentBake.cpp has the same) ----
+// EnvBake::SkyNoiseMap, 1024 x 1024 with mips, repeating after SKY_SHAPE_TILE clouds.
+Texture2D<float> skyNoise : register(t73);
+static const float SKY_NOISE_SIZE = 1024.0;
+static const float SKY_SHAPE_TILE = 16.0;
+static const float SKY_CLOUD_SIZE = 1700.0;    // metres from one cloud to the next, about
+static const float SKY_CLOUD_HEIGHT = 1500.0;  // of their base
+static const float SKY_CLOUD_TALL = 1000.0;    // from there to the highest tops
+
+// How high the cloud over 'p' (metres, drift included) reaches, 0 (none) .. 1.
+float SkyCloudReach(float2 p, float lod)
+{
+    const float top = 1.0 - saturate((skyNoise.SampleLevel(standardSampler, p / (SKY_CLOUD_SIZE * skyClouds.z * SKY_SHAPE_TILE), lod).x - skyClouds2.z) * skyClouds2.w);
+    return 1.0 - top * top;                    // steep at the sides, round on top
+}
+
+// What the clouds leave of the light from 'L' at 'worldPos'.
+float SkyCloudShadow(float3 worldPos, float3 L)
+{
+    if (skyStars[2].w <= 0.0 || L.y <= 0.02)
+        return 1.0;
+    const float reach = SkyCloudReach(worldPos.xz + skyClouds2.xy + L.xz * ((SKY_CLOUD_HEIGHT - worldPos.y) / max(L.y, 0.12)), 1.0);
+    return 1.0 - skyStars[2].w * (1.0 - exp(-3.0 * skyClouds.y * reach * reach));
+}
 
 #if TERRAIN_PATCH
 // The biome mix: the share of sets 0..3 at sample position 'samplePos' (one texel per sample), adding up to 1. Nothing bound = all set 0;
@@ -1306,6 +1331,8 @@ float4 DirectionalLightsArriving(float3 N, float3 geometric, bool through, float
 #if ENABLE_SHADOWS
             const float3 Ns = ShadowNormal(N, geometric, L);
             part = lerp(1.0, DirectionalShadow(light, worldPos, Ns, dot(Ns, L), noise), light.shadowParams.z);
+            if (light.shadowViewIndex >= 0 && ReceiveShadows >= 0.5)
+                part *= SkyCloudShadow(worldPos, L);
 #endif
         }
         arriving = uint4(0, 1, 2, 3) == i ? part.xxxx : arriving;

@@ -81,7 +81,7 @@ namespace DXEngine
         }
 
         const EnvBake::ProceduralSky& p = *painted;
-        out.sky = EnvBake::MakeProceduralSky(p, p.starBrightness * p.milkyWay > 0.0f ? 256 : 128, false)      /* (the Milky Way is finer than a gradient) */;
+        out.sky = EnvBake::MakeProceduralSky(p, quality.paintedSize > 0 ? quality.paintedSize : p.starBrightness * p.milkyWay > 0.0f ? 256 : 128, false);    // (the Milky Way is finer than a gradient)
         const auto pack = [](const EnvBake::Vec3& v, float w) { return DirectX::XMFLOAT4(v.x, v.y, v.z, w); };
         out.constants.skySun       = pack(EnvBake::Normalize(p.sunDirection), 1.0f);
         out.constants.skySunLight  = pack(p.sunColor * (p.sunRadiance * p.intensity), p.sunRadius);
@@ -90,10 +90,10 @@ namespace DXEngine
         out.constants.skyStars[0]  = pack(p.starFrame[0], p.starBrightness);
         out.constants.skyStars[1]  = pack(p.starFrame[1], p.milkyWay);
         out.constants.skyStars[2]  = pack(p.starFrame[2], 0.0f);
-        out.constants.skyClouds    = { p.cloudCover, p.cloudThickness, p.cloudSize, p.cloudWisps };
+        out.constants.skyClouds    = { p.cloudCover, p.cloudThickness, std::max(p.cloudSize, 0.01f), p.cloudWisps };
         EnvBake::CloudEdge(p.cloudCover, out.constants.skyClouds2.z, out.constants.skyClouds2.w);
-        out.constants.skyCloudFrom  = pack(p.cloudFrom, 0.0f);
-        out.constants.skyCloudLight = pack(p.cloudLight, 0.0f);
+        out.constants.skyCloudFrom  = pack(p.cloudFrom, std::max(p.cloudHeight, 0.01f));
+        out.constants.skyCloudLight = pack(p.cloudLight, p.cloudDetail);
         out.constants.skyCloudShade = pack(p.cloudShade, 0.0f);
         return out;
     }

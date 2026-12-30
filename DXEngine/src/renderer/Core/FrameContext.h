@@ -151,7 +151,9 @@ namespace DXEngine
             RHI::ITexture* specular  = nullptr;
             RHI::ITexture* sky       = nullptr;
             RHI::ITexture* brdfLut   = nullptr;
-            RHI::ITexture* skyNoise  = nullptr;       // what the clouds of a procedural sky are made of; null without one
+            RHI::ITexture* skyNoise  = nullptr;       // where the clouds of a procedural sky are; null without one
+            RHI::ITexture* skyBillows = nullptr;      // ... and the puffs they are made of
+            bool           clouds = false;            // there are some
             // the Reflection probes this view sees (ReflectionProbeSystem); none, and all null, in a scene without
             uint32_t       probeCount = 0;
             uint32_t       probeMips  = 0;
@@ -165,6 +167,7 @@ namespace DXEngine
         ParticleBatch particles;                    // the living, visible particles of every emitter, drawn by ParticlePass
 
         // ---- produced by passes ----
+        RHI::ITexture* clouds = nullptr;            // CloudPass: the procedural sky's clouds, for the dome; null = it draws them itself
         RHI::ITexture* ambient = nullptr;           // ForwardPass(opaque): targets.ambient, filled; null = there is none
         RHI::ITexture* motion = nullptr;            // MotionPass: how far moving things went; null = nothing moved
         RHI::ITexture* exposure = nullptr;          // ExposurePass: how far the eye is open, one texel (exposure.hlsli); null = no automatic exposure
@@ -189,6 +192,7 @@ namespace DXEngine
             clusterRangeBuffer = nullptr;
             lightIndexBuffer = nullptr;
             ibl = {};
+            clouds = nullptr;
             bloom = nullptr;
             motion = nullptr;
             ambient = nullptr;

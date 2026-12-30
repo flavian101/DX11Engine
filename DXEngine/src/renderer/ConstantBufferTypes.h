@@ -486,14 +486,17 @@ namespace DXEngine {
         DirectX::XMFLOAT4 skySunLight; // rgb = its disc's light, w = its radius (radians)
         DirectX::XMFLOAT4 skyMoon;     // xyz = towards the moon, w = its radius
         DirectX::XMFLOAT4 skyMoonLight;   // rgb = its light, w = the way the sun shines on it (radians, 0 = full)
-        DirectX::XMFLOAT4 skyStars[3];    // xyz = the rows of the world -> the stars' frame; w = [0] the stars' brightness, [1] the Milky Way's
+        DirectX::XMFLOAT4 skyStars[3];    // xyz = the rows of the world -> the stars' frame; w = [0] the stars' brightness, [1] the Milky Way's, [2] the clouds' shadows, 0..1 (EnvironmentSystem)
         DirectX::XMFLOAT4 skyClouds;      // x = cover, y = thickness, z = size, w = the high, thin ones
         DirectX::XMFLOAT4 skyClouds2;     // xy = how far they have drifted, metres (EnvironmentSystem, every frame), zw = EnvBake::CloudEdge
-        DirectX::XMFLOAT4 skyCloudFrom;   // xyz = towards what lights them
-        DirectX::XMFLOAT4 skyCloudLight;  // rgb = that light on them
-        DirectX::XMFLOAT4 skyCloudShade;  // rgb = the light on them from all around
+        DirectX::XMFLOAT4 skyCloudFrom;   // xyz = towards what lights them, w = how tall they are
+        DirectX::XMFLOAT4 skyCloudLight;  // rgb = that light on them, w = how much their puffs eat into them
+        DirectX::XMFLOAT4 skyCloudShade;  // rgb = the light on them from all around, w = pixels for one texel of ctx.clouds (EnvironmentSystem)
     };
     static_assert(sizeof(EnvironmentConstants) == 9 * 16 + 16 + 3 * 16 + 12 * 16, "EnvironmentConstants must match the HLSL cbuffer");
+
+    // Constant buffer b6 (CB_Post_Process) while CloudPass draws. MIRRORED by cbuffer CloudData in Clouds.ps.hlsl, which says what they are.
+    struct CloudConstants { DirectX::XMFLOAT4 right, up, ahead, eye; };
 
     // One element of SRV_Probes: a Reflection probe (ReflectionProbeSystem::Pack). MIRRORED by struct ReflectionProbe in ibl.hlsli.
     struct ReflectionProbeGPU
@@ -578,7 +581,9 @@ namespace DXEngine {
         SRV_EnvSpecular    = 37,    // TextureCube envSpecular      the prefiltered sky: mip m = roughness m / (envMipCount - 1)
         SRV_EnvBrdfLut     = 38,    // Texture2D<float2> envBrdfLut the split-sum table, RG16F: x = N.V, y = roughness
         SRV_EnvSky         = 39,    // TextureCube envSky           the sky itself at full resolution (the sky dome draws it)
-        SRV_SkyNoise       = 73,    // Texture2D<float2> skyNoise   what the procedural sky's clouds are made of (sky.hlsli)
+        SRV_SkyNoise       = 73,    // Texture2D<float> skyNoise    where the procedural sky's clouds are (sky.hlsli; their shadows: common.hlsli)
+        SRV_SkyBillows     = 74,    // Texture3D<float> skyBillows  ... and the puffs they are made of
+        SRV_DrawnClouds    = 75,    // Texture2D<float4> drawnClouds  CloudPass: the finished clouds, for the sky dome
         SRV_PostSource     = 40,    // Texture2D<float4>          sceneColor           the HDR scene, read by the tone-mapping pass
         SRV_Instances      = 41,    // StructuredBuffer<InstanceData> Instances        world matrix per drawn object (vertex stage)
         SRV_ParticleInstances = 42, // StructuredBuffer<ParticleInstance> ParticleInstances  every particle of the frame, 48 bytes each (vertex stage)

@@ -576,7 +576,8 @@ static void TestEnvironmentRoundTrip()
     // how the night and the clouds look
     SceneEnvironment night = SomeEnvironment();
     night.milkyWay = 0.5f; night.moonPhase = 0.25f; night.cloudCover = 0.8f; night.cloudThickness = 1.5f; night.cloudSize = 2.0f;
-    night.cloudWisps = 0.1f; night.cloudSpeed = 20.0f;
+    night.cloudWisps = 0.1f; night.cloudSpeed = 20.0f; night.cloudHeight = 2.0f; night.cloudDetail = 0.5f; night.cloudShadows = 0.25f;
+    night.cloudScale = 4; night.skyResolution = 1024; night.reflectionResolution = 512;
     scene.SetEnvironment(night);
     Scene loadedNight;
     CHECK(SceneSerializer::Load(SceneSerializer::Save(scene, bridge).text, loadedNight, bridge).ok);

@@ -19,6 +19,7 @@
 #include "Passes/ParticlePass.h"
 #include "Passes/ShadowPass.h"
 #include "Passes/BloomPass.h"
+#include "Passes/CloudPass.h"
 #include "Passes/MotionPass.h"
 #include "Passes/AmbientOcclusionPass.h"
 #include "Passes/ExposurePass.h"
@@ -185,6 +186,7 @@ namespace DXEngine
         g.graph.AddPass<ShadowPass>("shadow");          // first: every lit draw below samples the atlas it fills
         g.graph.AddPass<ClearPass>("clear");
         g.graph.AddPass<DepthPrepass>("depth prepass"); // after the clear (it needs the cleared depth), before every colour pass
+        g.graph.AddPass<CloudPass>("clouds");            // the procedural sky's, smaller than the picture: the dome lays them over the sky
         g.graph.AddPass<ForwardPass>("background",  ForwardPass::Queue::Background);
         g.graph.AddPass<ForwardPass>("opaque",      ForwardPass::Queue::Opaque);
         g.graph.AddPass<AmbientOcclusionPass>("ambient occlusion");   // from the opaque things' depth, on them: before anything seen through
@@ -340,6 +342,8 @@ namespace DXEngine
             f.environment.bloom.enabled = false;
             f.environment.ambientOcclusion.enabled = false;
             f.environment.autoExposure.enabled = false;
+            f.environment.cloudScale = 1;
+            f.environment.cloudShadows = 0.0f;                            // (they drift on, and these pictures stay)
             f.ibl.highlightWidth = 0.5f;
             f.environment.skyIntensity = f.environment.iblIntensity;      // the sky as it lights things: a reflection of it is then as bright as without a probe
             if (f.environment.lightCulling == LightCullingMode::ClusterHeatmap) f.environment.lightCulling = LightCullingMode::Clustered;

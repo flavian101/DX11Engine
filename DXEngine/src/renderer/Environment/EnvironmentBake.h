@@ -127,6 +127,8 @@ namespace DXEngine::EnvBake
         float cloudCover     = 0.0f;                  // 0..1
         float cloudThickness = 1.0f;
         float cloudSize      = 1.0f;
+        float cloudHeight    = 1.0f;                  // flat below 1, towering above
+        float cloudDetail    = 1.0f;                  // how far the creases between their puffs go in; 0 = smooth
         float cloudWisps     = 0.0f;                  // the high, thin ones, 0..1
         Vec3  cloudFrom      { 0.0f, 1.0f, 0.0f };    // towards what lights them (unit)
         Vec3  cloudLight;                             // that light on a cloud
@@ -138,10 +140,12 @@ namespace DXEngine::EnvBake
 
     // The clouds towards 'dir' (unit) as the shader draws them (sky.hlsli's SkyClouds: change both). 'light' is already times how much they
     // cover, 'cover' how much of what is behind they hide. 'pixel': the angle a texel covers.
-    // The noise they are made of: size x size {coarse shape, billows}, repeating, with all its mips one after the other (floats, ready for
-    // ToHalfRG and a texture). Made once, at the first call; safe from any thread.
+    // The noise they are made of: where they are, size x size, repeating, with all its mips one after the other (floats, ready for
+    // FloatToHalf and a texture). Made once, at the first call; safe from any thread.
+    // SkyBillowMap: size x size x size, how far from the middle of a puff (0) or in a crease between puffs (1).
     struct NoiseMap { int size = 0; std::vector<size_t> mipOffset; std::vector<float> data; };
     const NoiseMap& SkyNoiseMap();
+    const NoiseMap& SkyBillowMap();
     void CloudEdge(float cover, float& begin, float& steepness);     // from what value of the shape on there is cloud, for a cover of 0..1
     struct CloudSample { Vec3 light; float cover = 0.0f; };
     CloudSample SkyClouds(const ProceduralSky& sky, const Vec3& dir, float pixel);

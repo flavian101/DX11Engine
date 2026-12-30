@@ -17,6 +17,9 @@
 #include "scene/Scene.h"
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
+#include <utility>
+#include <vector>
 #include "resources/texture/ImageDecode.h"
 #include "resources/texture/TextureCache.h"
 #include "resources/texture/TextureStreaming.h"
@@ -246,6 +249,40 @@ namespace DXEngine
             }
         }
 
+        // A choice of sizes: 'sizes' with the names to show for them.
+        void SizeRow(const char* label, int& value, std::initializer_list<std::pair<int, const char*>> sizes, const char* tooltip)
+        {
+            std::vector<const char*> names;
+            int index = 0;
+            for (const auto& [size, name] : sizes)
+            {
+                if (size == value) index = static_cast<int>(names.size());
+                names.push_back(name);
+            }
+            if (PropertyGrid::Combo(label, index, names.data(), static_cast<int>(names.size()))) value = (sizes.begin() + index)->first;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
+        }
+
+        void SkyResolution(SceneEnvironment& next)
+        {
+            if (!PropertyGrid::Section("Resolution", false)) return;
+            const bool painted = next.sky == Sky::Procedural;
+            if (PropertyGrid::Begin("resolution"))
+            {
+                SizeRow("Sky", next.skyResolution, { { 0, "Automatic" }, { 128, "128 (1 MB)" }, { 256, "256 (4 MB)" }, { 512, "512 (16 MB)" }, { 1024, "1024 (64 MB)" }, { 2048, "2048 (256 MB)" } },
+                        painted ? "Pixels along each of the sky's six faces, and the graphics memory they take. This sky keeps only its colours and the Milky Way there:\n"
+                                  "sun, moon and stars are always as sharp as the picture. Automatic = 256 at night, 128 by day. Large sizes make changing the hour slow."
+                                : "Pixels along each of the sky's six faces, and the graphics memory they take. Automatic = 512.\n"
+                                  "It never gets larger than the picture has detail for: one 4096 wide fills about 1024 to 2048.");
+                SizeRow("Reflections", next.reflectionResolution, { { 0, "Automatic" }, { 64, "64" }, { 128, "128" }, { 256, "256" }, { 512, "512" } },
+                        painted ? "How sharp smooth metal and still water mirror the sky. Automatic = 128." : "How sharp smooth metal and still water mirror the sky. Automatic = 256.");
+                if (painted)
+                    SizeRow("Clouds", next.cloudScale, { { 1, "Full" }, { 2, "Half" }, { 4, "Quarter" } },
+                            "The size the clouds are drawn at, against the picture's. Half costs about a quarter of Full.");
+                PropertyGrid::End();
+            }
+        }
+
         void CloudSettings(SceneEnvironment& next)
         {
             if (!PropertyGrid::Section("Clouds")) return;
@@ -254,6 +291,9 @@ namespace DXEngine
                 SliderRow("Cover", next.cloudCover, 0.0f, 1.0f, "%.2f", "0 = none, 0.35 = fair weather, 1 = a closed, heavy sky, which also dims the sun and the moon.");
                 SliderRow("Thickness", next.cloudThickness, 0.1f, 3.0f, "%.2f", "How much light they stop: more is darker underneath.");
                 SliderRow("Size", next.cloudSize, 0.3f, 4.0f);
+                SliderRow("Height", next.cloudHeight, 0.2f, 3.0f, "%.2f", "How far they tower up: low is flat, high is a summer afternoon's.");
+                SliderRow("Detail", next.cloudDetail, 0.0f, 2.0f, "%.2f", "0 = smooth, 1 = heaps with creases between them, 2 = torn.");
+                SliderRow("Shadows", next.cloudShadows, 0.0f, 1.0f, "%.2f", "How dark their shadows are on the ground. Only where the sun or the moon casts shadows.");
                 SliderRow("High wisps", next.cloudWisps, 0.0f, 1.0f, "%.2f", "Thin, drawn out clouds far above the others.");
                 SliderRow("Speed", next.cloudSpeed, 0.0f, 60.0f, "%.0f m/s", "They go the way the wind blows (Wind > Direction).");
                 PropertyGrid::End();
@@ -262,7 +302,8 @@ namespace DXEngine
             {
                 const SceneEnvironment d;
                 next.cloudCover = d.cloudCover;   next.cloudThickness = d.cloudThickness;   next.cloudSize = d.cloudSize;
-                next.cloudWisps = d.cloudWisps;   next.cloudSpeed = d.cloudSpeed;
+                next.cloudWisps = d.cloudWisps;   next.cloudSpeed = d.cloudSpeed;           next.cloudHeight = d.cloudHeight;
+                next.cloudDetail = d.cloudDetail; next.cloudShadows = d.cloudShadows;
             }
         }
 
@@ -929,6 +970,7 @@ namespace DXEngine
                 SkyAppearance(next);
                 CloudSettings(next);
             }
+            if (next.sky != Sky::None) SkyResolution(next);
             LightingSettings(*scene, next);
             FogSettings(next);
             WindSettings(next);
