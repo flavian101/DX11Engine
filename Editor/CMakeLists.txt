@@ -36,17 +36,24 @@ target_compile_definitions(DXEngineEditor PRIVATE DX_PROGRAM_LIST="${DXENGINE_PR
 set_target_properties(DXEngineEditor PROPERTIES FOLDER "Editor")
 
 # ---- the application ----------------------------------------------------------------------------------------------------
+# What every Editor.exe consists of, compiled once for all of them: a project's own differs only in the game's code.
+add_library(DXEngineEditorProgram OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/EditorApp.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/EditorLayer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/EditorLayer.h"
+)
+target_link_libraries(DXEngineEditorProgram PUBLIC DXEngineEditor)
+dx_dynamic_debugging(DXEngineEditorProgram)
+set_target_properties(DXEngineEditorProgram PROPERTIES FOLDER "Editor")
+
 # dx_add_editor_program(<target> <game> [<code>])
 #
 # The one recipe for an Editor.exe: the engine's own below, and a project's, with the game's own code in it (cmake/ProjectCode.cmake). <game>: the
 # Game.exe that is built along with it. <code>: the object library that has RegisterGameCode (game/GameCode.h); without it the program has the
 # empty one.
 function(dx_add_editor_program target game)
-    add_executable(${target}
-        "${CMAKE_SOURCE_DIR}/Editor/src/EditorApp.cpp"
-        "${CMAKE_SOURCE_DIR}/Editor/src/EditorLayer.cpp"
-        "${CMAKE_SOURCE_DIR}/Editor/src/EditorLayer.h"
-    )
+    add_executable(${target})
+    target_link_libraries(${target} PRIVATE DXEngineEditorProgram)
     if(ARGC GREATER 2)
         target_link_libraries(${target} PRIVATE ${ARGV2})
     else()

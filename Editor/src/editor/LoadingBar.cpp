@@ -4,6 +4,7 @@
 #include "core/BusyWork.h"
 #include "core/LoadingBarLook.h"
 #include "imgui.h"
+#include "imgui_internal.h"      // BringWindowToDisplayFront
 #include <algorithm>
 #include <cctype>
 #include <string>
@@ -69,6 +70,25 @@ namespace DXEngine
                 const float from = trackMin.x + length * LoadingBarLook::SliderAt(ImGui::GetTime());
                 dl->AddRectFilled(ImVec2(from, trackMin.y), ImVec2(from + length * LoadingBarLook::kSlider, trackMax.y), Col(LoadingBarLook::kFill));
             }
+
+            // Beside it: over it a button would be drawn, but the bar would be over the button
+            if (!first.canStop) return;
+            ImGui::SetNextWindowPos(ImVec2(max.x + 6.0f * scale, min.y));
+            ImGui::SetNextWindowSize(ImVec2(0.0f, height));
+            ImGui::SetNextWindowViewport(viewport->ID);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f * scale, 6.0f * scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LoadingBarLook::kRounding * scale);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, Col(LoadingBarLook::kBackground));
+            if (ImGui::Begin(kStopWindow, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
+                                                 | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav))
+            {
+                ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+                if (ImGui::Button("Stop", ImVec2(ImGui::CalcTextSize("Stop").x + 24.0f * scale, ImGui::GetContentRegionAvail().y))) BusyWork::Stop(first.id);
+            }
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar(3);
         }
     }
 }

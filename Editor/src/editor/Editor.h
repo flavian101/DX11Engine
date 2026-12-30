@@ -3,6 +3,8 @@
 #include "EditorPrefs.h"
 #include "EditorViews.h"
 #include "PlayMode.h"
+#include "CodeTools.h"
+#include "OfferBar.h"
 #include "ProjectPrograms.h"
 #include "SoundVolumes.h"
 #include "game/GameLoop.h"
@@ -85,7 +87,8 @@ namespace DXEngine
         // scene does without it is not what the game does.
         void SetGameCodeError(const std::string& why);
         // Says so when the project has code that this editor does not have, or not as it is now (ProjectPrograms::Look). Once at the start; Play asks again.
-        void CheckProjectCode();
+        // Not 'aloud': only the sign beside the project's name.
+        void CheckProjectCode(bool aloud = true);
         // The game asked for another scene, as if through a Scene door. Only while playing.
         void GoTo(const SceneChanger::Request& to) { if (IsPlaying()) m_Loop.GoTo(to); }
 
@@ -126,6 +129,7 @@ namespace DXEngine
         // File > New Project / Open Project / Recent Projects: asks about unsaved changes like Exit, then starts an editor on that
         // project and closes this one (ProjectStartup::Relaunch). A folder that is not a project is refused with a notice.
         void SwitchProject(const std::filesystem::path& project);
+        void Restart();                                   // the same project and scene in a new editor (which has the code that was built meanwhile)
         void NewProject();
         void OpenProject();
 
@@ -195,6 +199,7 @@ namespace DXEngine
         void DrawDockspace();
         void DrawShortcutsWindow();
         void ConnectBuildGame();
+        void ConnectCodeTools();
         GameLoop::Host GameHost();                        // what the game runs in: this window, the editor's assets and log
         void DrawPlayHint();
         void ToggleStressTest();
@@ -229,6 +234,8 @@ namespace DXEngine
         GameRuntime*   m_Game = nullptr;            // the host's, may be null
         std::string    m_GameCodeError;             // why the game's own code is not in it
         ProjectPrograms::State m_Code;              // the project's code in this editor, at the last look
+        OfferBar       m_Offers;                    // what the editor offers to do: a restart with new code
+        CodeTools      m_CodeTools{ m_Offers };     // Tools > Code
         EditorPrefs    m_Prefs;
         EditorViews    m_Views;
         std::string    m_ViewScene;                        // the scene (stored path) the camera is in; "" = none saved yet
@@ -253,6 +260,7 @@ namespace DXEngine
         bool  m_ShowAssets    = true;
         bool  m_ShowScenes    = true;       // View > Scenes
         bool  m_ShowConsole   = true;       // the engine's Log, filtered (View > Console)
+        bool  m_FocusConsole  = false;      // the next frame brings it to the front
         MaterialGraphPanel m_MaterialGraph;                // the effect of a material (View > Material graph)
         bool  m_ShowMaterialGraph = false;  // View > Material graph, or "Open the graph" in the Inspector
         uint64_t m_GraphsSeen = 0;          // the shader cache's GraphGeneration() that the probes and the small pictures know
@@ -262,6 +270,7 @@ namespace DXEngine
         bool  m_ResetLayout   = false;
         float m_PlayHint = 0.0f;                    // seconds left of the "F1 to stop" hint after entering play mode
         std::string m_Notice;                       // a message for the status bar (a refused Play, a restore with warnings) ...
+        double m_FrameStart = 0.0;                  // for the slower pace while code is built
         float m_NoticeSeconds = 0.0f;               // ... and how long it still shows
     };
 }

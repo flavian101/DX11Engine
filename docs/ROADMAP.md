@@ -298,6 +298,11 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   project's code or refuses. Whether the code is newer than the programs is told by their dates, so the build links them again after every change in `code/`, also of a header
   that nothing includes. `cmake/MakeRoom.cmake` renames a program that still runs
   before a new one is linked. `project_code_tests` checks both files without building anything, `project_programs_tests` the editor's half.
+  *Building it from the editor* (Tools > Code, `editor/CodeTools.h`): `CodeBuild` reads the build folder's `CMakeCache.txt` for CMake, the source and the compiler and runs CMake through
+  `BackgroundProgram` (a job object: Stop, or closing the editor, ends the compilers too); `CompilerOutput` turns what cl, link, CMake and MSBuild say into problems with a file
+  and a line; the Console opens them through `FileLink`. After a failed or stopped build the old programs are put back. While it builds the editor draws at most 30 frames a second: at full
+  speed a file took twice as long to compile. The restart starts the new editor with `--after <process>`, and it waits until the old one has written its settings. `code_build_tests` stands in for CMake
+  itself, so it needs no compiler; `starter_code_tests` compiles and runs what "Add code" writes (`cmake/templates/GameCode.cpp`).
 * *Add a component:* the struct, and its description where it is registered (`scene/BuiltinComponents.cpp`; a game's own in its `RegisterGameCode`): a line for each
   setting with its key in the scene file, its name for people and its limits (`Describe`, `scene/ComponentFields.h`). It is then saved, loaded and copied, and
   its linked copies share all but what is `OwnPerCopy`. `component_fields_tests` finds a setting that was not described, and holds every scene file text

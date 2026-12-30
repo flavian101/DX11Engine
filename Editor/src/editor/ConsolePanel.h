@@ -1,8 +1,12 @@
 #pragma once
+#include "FileLink.h"
 #include "core/Log.h"
 #include "imgui.h"
 #include <cstdint>
 #include <deque>
+#include <filesystem>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,7 +23,8 @@ namespace DXEngine
     //   Collapse   the same message said again right after itself is one row with a count
     //
     // A row shows the first line of a message; clicking it shows all of it below, to read or copy. The log file (everything, Trace
-    // included) is a button away. The panel takes the new messages every frame, also while it is closed, so its counts are current.
+    // included) is a button away. A message about a place in a file ("code/Lamp.cpp(12): ...", FileLink) opens it there: a double click, or the button
+    // below. The panel takes the new messages every frame, also while it is closed, so its counts are current.
     // ==================================================================
     class ConsolePanel
     {
@@ -30,6 +35,9 @@ namespace DXEngine
         // Takes what the Log said since the last call. Every frame.
         void Update();
         void OnImGui(bool* open);
+
+        // Opens a file that a message is about; without it no message has a link. 'root': what names without a drive are looked up in.
+        void SetOpener(std::filesystem::path root, std::function<void(const FileLink&)> open) { m_Root = std::move(root); m_Open = std::move(open); }
 
         // Since the last Clear: for a badge somewhere else.
         size_t Count(LogLevel level) const { return m_Counts[static_cast<size_t>(level)]; }
@@ -69,6 +77,11 @@ namespace DXEngine
         bool m_AutoScroll = true;
         bool m_ScrollToBottom = false;
         uint64_t m_Selected = 0;             // the sequence of the selected row (0 = none)
+        std::filesystem::path m_Root;
+        std::function<void(const FileLink&)> m_Open;
+        uint64_t m_Clicked = 0;              // the row that was clicked last: a double click is about that one, wherever the rows are by then
+        uint64_t m_Looked = 0;               // the selected row's link was looked for (files are asked after once, not every frame)
+        std::optional<FileLink> m_Link;
         std::vector<size_t> m_Visible;       // scratch: the rows that pass the filter
     };
 }

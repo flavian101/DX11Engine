@@ -43,9 +43,20 @@ namespace DXEngine::ProjectStartup
             return k;
         }
 
-        bool Start(const fs::path& editor, const fs::path& project, std::string* error)
+        // The process may be gone already, and then there is nothing to wait for. One that hangs as it closes is not waited for for ever.
+        void WaitFor(unsigned long process)
         {
-            std::wstring commandLine = CommandLine(editor, project);
+            if (process == 0) return;
+            if (const HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, process))
+            {
+                if (WaitForSingleObject(old, 30000) != WAIT_OBJECT_0) Log::Warning("Project", "the editor before this one has not closed yet: its last settings may be missing");
+                CloseHandle(old);
+            }
+        }
+
+        bool Start(const fs::path& editor, const fs::path& project, unsigned long after, std::string* error)
+        {
+            std::wstring commandLine = CommandLine(editor, project, after);
             const std::wstring folder = editor.parent_path().wstring();
             STARTUPINFOW si{};
             si.cb = sizeof(si);
@@ -66,10 +77,17 @@ namespace DXEngine::ProjectStartup
         return std::find(args.begin() + (args.empty() ? 0 : 1), args.end(), L"--stay") != args.end();
     }
 
-    std::wstring CommandLine(const fs::path& editor, const fs::path& project)
+    unsigned long AfterArgument(const std::vector<std::wstring>& args)
+    {
+        for (size_t i = 1; i + 1 < args.size(); ++i)
+            if (args[i] == L"--after") return std::wcstoul(args[i + 1].c_str(), nullptr, 10);
+        return 0;
+    }
+
+    std::wstring CommandLine(const fs::path& editor, const fs::path& project, unsigned long after)
     {
         // (forward slashes: a \ before the closing quote, as in "D:\", would take the quote into the name)
-        return L"\"" + editor.wstring() + L"\" --project \"" + Normal(project).generic_wstring() + L"\" --stay";
+        return L"\"" + editor.wstring() + L"\" --project \"" + Normal(project).generic_wstring() + L"\" --stay" + (after ? L" --after " + std::to_wstring(after) : std::wstring());
     }
 
     fs::path ProjectArgument(const std::vector<std::wstring>& args)
@@ -77,6 +95,7 @@ namespace DXEngine::ProjectStartup
         for (size_t i = 1; i < args.size(); ++i)
         {
             if (args[i] == L"--project" || args[i] == L"-project") return i + 1 < args.size() ? fs::path(args[i + 1]) : fs::path();
+            if (args[i] == L"--after") { ++i; continue; }
             const fs::path p(args[i]);
             std::wstring ext = p.extension().wstring();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
@@ -187,6 +206,7 @@ namespace DXEngine::ProjectStartup
             LocalFree(argv);
         }
 
+        WaitFor(AfterArgument(args));
         const fs::path recentFile = RecentFile();
         std::vector<fs::path> recent = LoadRecent(recentFile);
         const Choice choice = Choose(ProjectArgument(args), recent, DefaultProjectFolder());
@@ -197,7 +217,7 @@ namespace DXEngine::ProjectStartup
             std::string error;
             if (!editor.empty() && !ProjectPrograms::Same(editor, running.editor))
             {
-                if (Start(editor, choice.folder, &error)) return false;
+                if (Start(editor, choice.folder, 0, &error)) return false;
                 Log::Warning("Project", "'" + editor.generic_string() + "' should open this project: " + error);
             }
         }
@@ -234,6 +254,6 @@ namespace DXEngine::ProjectStartup
     {
         const fs::path editor = ProjectPrograms::EditorFor(project, ProjectPrograms::Known(), ProjectPrograms::ThisEditor());
         if (editor.empty()) { if (error) *error = "the editor's own path is not known"; return false; }
-        return Start(editor, project, error);
+        return Start(editor, project, GetCurrentProcessId(), error);
     }
 }

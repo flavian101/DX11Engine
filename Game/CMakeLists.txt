@@ -2,12 +2,19 @@
 # to keep that true (if the core grows a dependency on the editor, this target stops linking) and as the smallest example
 # of an application: one Application subclass, one Layer. It plays a scene made in the editor (game.json says which).
 
+# What every Game.exe consists of, compiled once for all of them: a project's own differs only in the game's code.
+add_library(DXEngineGameProgram OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/src/GameApp.cpp")
+target_link_libraries(DXEngineGameProgram PUBLIC DXEngineCore)
+dx_dynamic_debugging(DXEngineGameProgram)
+set_target_properties(DXEngineGameProgram PROPERTIES FOLDER "Game")
+
 # dx_add_game_program(<target> [<code>])
 #
 # The one recipe for a Game.exe: the engine's own below, and a project's, with the game's own code in it (cmake/ProjectCode.cmake). <code> is the
 # object library that has RegisterGameCode (game/GameCode.h); without it the program has the empty one.
 function(dx_add_game_program target)
-    add_executable(${target} "${CMAKE_SOURCE_DIR}/Game/src/GameApp.cpp")
+    add_executable(${target})
+    target_link_libraries(${target} PRIVATE DXEngineGameProgram)
     if(ARGC GREATER 1)
         target_link_libraries(${target} PRIVATE ${ARGV1})
     else()

@@ -81,6 +81,8 @@ dx_add_test(game/game_code_tests EDITOR)        # a game's own code: tests/data/
 dx_add_project_code(test_project_code "${DXENGINE_TEST_DATA_DIR}/code_project")      # (as a project's editor and game have it)
 set_target_properties(test_project_code PROPERTIES FOLDER "Tests/game")
 target_link_libraries(game_code_tests PRIVATE test_project_code)
+dx_add_test(game/starter_code_tests)            # the code that a project begins with (Tools > Code > Add code to this project): it builds and does what it says
+target_sources(starter_code_tests PRIVATE "${CMAKE_SOURCE_DIR}/cmake/templates/GameCode.cpp")
 dx_add_test(game/window_tests)                  # the program's window: its size in real pixels, over the whole screen and back, Alt + Enter
 dx_add_test(game/water_ripples_tests)           # who makes rings in water: characters, Rigid Bodies, disturbers, rain; any frame rate, banks, saved; --cost
 dx_add_test(scene/scene_tests)                  # entities, hierarchy links, transforms (TransformSystem)
@@ -211,6 +213,7 @@ dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: 
 dx_add_test(editor/field_rows_tests EDITOR)     # the Inspector's rows of described components: one that only the test knows, and no section leaves out a new setting
 dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look
 dx_add_test(editor/project_programs_tests EDITOR) # which editor and which Game.exe belong to a project with code of its own, and what is said when its code is not in them
+dx_add_test(editor/code_build_tests EDITOR)     # Tools > Code: reading compilers, building in the background, stopping, a failed build, the menu, links to files in the Console
 dx_add_test(editor/build_game_window_tests EDITOR)   # File > Build Game: the settings kept in the .dxproject, the scenes listed, the build in the background
 dx_add_test(editor/collision_costs_tests EDITOR)  # View > Collision costs: what is listed, what is heavy, making it quick again
 dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph window with the mouse: nodes, wires, undo; the Graph of a material in the Inspector; --look

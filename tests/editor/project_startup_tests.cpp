@@ -32,9 +32,13 @@ static void TestTheArgument()
         LPWSTR* argv = CommandLineToArgvW(line.c_str(), &count);
         const std::vector<std::wstring> args(argv, argv + count);
         LocalFree(argv);
-        CHECK(args.size() == 4 && args[0] == L"D:\\The Engine\\Editor.exe" && ProjectStartup::StayArgument(args));
+        CHECK(args.size() == 4 && args[0] == L"D:\\The Engine\\Editor.exe" && ProjectStartup::StayArgument(args) && ProjectStartup::AfterArgument(args) == 0);
         CHECK(fs::path(ProjectArgument(args).generic_wstring() + L"/").lexically_normal() == fs::path(std::wstring(folder) + L"/").lexically_normal());
     }
+    // ... and whom it waits for: the number is not taken for the project
+    CHECK(ProjectStartup::CommandLine(L"D:\\E.exe", L"D:\\Games", 1234) == L"\"D:\\E.exe\" --project \"D:/Games\" --stay --after 1234");
+    CHECK(ProjectStartup::AfterArgument({ L"E.exe", L"--stay", L"--after", L"1234", L"D:\\Games" }) == 1234 && ProjectStartup::AfterArgument({ L"E.exe", L"--after" }) == 0 && ProjectStartup::AfterArgument({}) == 0);
+    CHECK(ProjectArgument({ L"E.exe", L"--after", L"1234", L"D:\\Games" }) == fs::path(L"D:\\Games") && ProjectArgument({ L"E.exe", L"--after", L"1234" }).empty());
     CHECK(ProjectArgument({ L"Editor.exe", L"--stay", L"D:\\Games\\Island" }) == fs::path(L"D:\\Games\\Island"));
 }
 

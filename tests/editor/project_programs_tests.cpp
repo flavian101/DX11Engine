@@ -65,8 +65,9 @@ static void TestTheList()
     fs::path other = fs::path(b.lamps.wstring() + L"\\");                     // another spelling of the same folder
     std::wstring upper = other.wstring();
     for (wchar_t& c : upper) c = static_cast<wchar_t>(towupper(c));
-    CHECK(l.Of(b.lamps) && l.Of(b.lamps)->name == "Lamps" && l.Of(other) == l.Of(b.lamps));
+    CHECK(l.Of(b.lamps) && l.Of(b.lamps)->name == "Lamps" && l.Of(other) == l.Of(b.lamps) && l.Of(upper) == l.Of(b.lamps));
     CHECK(ProjectPrograms::Same(b.plain, fs::path(Utf8(b.plain) + "/../PLAIN/")) && !ProjectPrograms::Same(b.plain, b.bare) && !ProjectPrograms::Same({}, {}));
+    CHECK(ProjectPrograms::Same(kBase / "Gone/Editor.exe", kBase / "GONE/editor.exe"));          // also when it is not there (Windows cannot be asked then)
     CHECK(!l.Of(b.stranger) && !l.Of({}) && l.WithEditor(b.lampsEditor) == l.Of(b.lamps));
     const ProjectPrograms::List none = ProjectPrograms::Read(b.build / "gone.txt");
     CHECK(none.file.empty() && none.programs.empty() && !none.Engine());

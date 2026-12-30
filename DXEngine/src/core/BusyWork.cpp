@@ -15,6 +15,7 @@ namespace DXEngine
                 std::string label;
                 size_t done = 0, total = 0;
                 Clock::time_point start;
+                std::function<void()> stop;
             };
             struct Registry
             {
@@ -29,12 +30,12 @@ namespace DXEngine
             }
         }
 
-        Task::Task(std::string label)
+        Task::Task(std::string label, std::function<void()> stop)
         {
             Registry& r = TheRegistry();
             std::lock_guard<std::mutex> lock(r.mutex);
             m_Id = r.next++;
-            r.entries.push_back({ m_Id, std::move(label), 0, 0, Clock::now() });
+            r.entries.push_back({ m_Id, std::move(label), 0, 0, Clock::now(), std::move(stop) });
         }
 
         Task::~Task()
@@ -61,9 +62,9 @@ namespace DXEngine
                 if (e.id == m_Id) { e.label = label; e.done = done; e.total = total; break; }
         }
 
-        std::shared_ptr<Task> Start(std::string label)
+        std::shared_ptr<Task> Start(std::string label, std::function<void()> stop)
         {
-            return std::make_shared<Task>(std::move(label));
+            return std::make_shared<Task>(std::move(label), std::move(stop));
         }
 
         std::vector<Item> Now()
@@ -74,8 +75,16 @@ namespace DXEngine
             items.reserve(r.entries.size());
             const Clock::time_point now = Clock::now();
             for (const Entry& e : r.entries)
-                items.push_back({ e.label, e.done, e.total, std::chrono::duration<double>(now - e.start).count() });
+                items.push_back({ e.label, e.done, e.total, std::chrono::duration<double>(now - e.start).count(), e.id, static_cast<bool>(e.stop) });
             return items;
+        }
+
+        void Stop(uint64_t id)
+        {
+            Registry& r = TheRegistry();
+            std::lock_guard<std::mutex> lock(r.mutex);           // (held: the task, and with it whoever is asked, cannot go meanwhile)
+            for (const Entry& e : r.entries)
+                if (e.id == id && e.stop) { e.stop(); break; }
         }
     }
 }

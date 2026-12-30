@@ -104,7 +104,7 @@ namespace DXEngine
     {
         m_Entries.clear();
         for (size_t& n : m_Counts) n = 0;
-        m_Selected = 0;
+        m_Selected = m_Clicked = 0;
     }
 
     void ConsolePanel::OnImGui(bool* open)
@@ -121,6 +121,16 @@ namespace DXEngine
         DrawRows(std::max(ImGui::GetContentRegionAvail().y - detailsHeight, 40.0f * scale));
         if (hasDetails) DrawDetails();
 
+        // A double click opens the row that got its first click. That one also showed the message below the rows, and moved them: the second is over another.
+        if (m_Open && m_Clicked != 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+            for (const Entry& e : m_Entries)
+                if (e.message.sequence == m_Clicked)
+                    if (const std::optional<FileLink> link = FileLink::Find(e.message.text, m_Root))
+                    {
+                        m_Selected = m_Clicked;
+                        m_Open(*link);
+                        break;
+                    }
         ImGui::End();
     }
 
@@ -200,8 +210,12 @@ namespace DXEngine
                 const LogMessage& m = e.message;
                 ImGui::PushID(static_cast<int>(row));
                 const ImVec2 start = ImGui::GetCursorScreenPos();
-                if (ImGui::Selectable("##row", m_Selected == m.sequence, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
-                    m_Selected = m_Selected == m.sequence ? 0 : m.sequence;
+                if (ImGui::Selectable("##row", m_Selected == m.sequence, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick))
+                    if (!ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    {
+                        m_Selected = m_Selected == m.sequence ? 0 : m.sequence;
+                        m_Clicked = m.sequence;
+                    }
                 if (ImGui::BeginPopupContextItem())
                 {
                     if (ImGui::MenuItem("Copy")) ImGui::SetClipboardText(m.text.c_str());
@@ -247,6 +261,16 @@ namespace DXEngine
         ImGui::TextDisabled("%s  at %.2f s%s", m.category.c_str(), m.seconds, found->repeats > 1 ? ("  (said " + std::to_string(found->repeats) + " times)").c_str() : "");
         ImGui::SameLine();
         if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(m.text.c_str());
+        if (m_Open)
+        {
+            if (m_Looked != m_Selected) { m_Looked = m_Selected; m_Link = FileLink::Find(m.text, m_Root); }
+            if (m_Link)
+            {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(("Open " + m_Link->shown + ", line " + std::to_string(m_Link->line) + "###open").c_str())) m_Open(*m_Link);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("A double click on the row does the same");
+            }
+        }
         if (ImGui::BeginChild("##details", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None))
             ImGui::TextWrapped("%s", m.text.c_str());
         ImGui::EndChild();

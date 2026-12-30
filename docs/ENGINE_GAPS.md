@@ -283,8 +283,9 @@ Under "Read" are the pages that were opened while writing this (December 2026).
 
 - **What is there:** No script language. A game's code is C++: one function, RegisterGameCode (sc/game/GameCode.h), which the editor and Game.exe both call as they start, so its components and systems are in both. The programs that come with the engine have an empty one. A project with a folder code/ gets an editor and a game of its own from the build (cmake/ProjectCode.cmake; README, "Code of a game's own").
 Opening such a project starts its own editor; code that is not built, or changed since, is said, and Build Game refuses it (Editor/src/editor/ProjectPrograms.h).
-- **Still missing:** A button in the editor that builds the code and starts the editor again.
-- **Today:** Build with CMake or Visual Studio, then start the editor again, or the no-code pieces above.
+Tools > Code writes the first file, builds in the background with the errors in the Console, and starts the editor again on the same project (Editor/src/editor/CodeTools.h).
+- **Still missing:** Changing code while the editor stays open: a restart takes some seconds and the undo history. After a crash in the game's code, unsaved changes are lost.
+- **Today:** Tools > Code > Build code (Ctrl+B), then Restart now, or the no-code pieces above.
 - **Others:** Unreal: Blueprints/C++ modules. Unity: C#, Visual Scripting. Godot: GDScript, C#.
 - **Proposal:** First 'When' + facts, which cover small stories. Then the code linked into an editor and a game of the project's own, which start again after a build. Decided against a game DLL: the engine is a static library with shared objects of its own, so a DLL would need its own way to some 20,000 functions, and the scene would be closed and opened again at each reload all the same. A DLL could still call the same entry later. Lua on entities (ScriptComponent with onStart/onUpdate/onEnter) stays possible beside it.
 - **Read:** https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprints-visual-scripting-in-unreal-engine, https://docs.unity3d.com/Packages/com.unity.visualscripting@1.9/manual/index.html, https://docs.godotengine.org/en/stable/tutorials/scripting/index.html

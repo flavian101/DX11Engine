@@ -32,8 +32,10 @@ namespace DXEngine::ProjectStartup
     std::filesystem::path ProjectArgument(const std::vector<std::wstring>& args);
     // --stay: this editor opens the project, whatever it is. Every editor that starts another one says so to it: they never send a project round.
     bool StayArgument(const std::vector<std::wstring>& args);
-    // What starts 'editor' on 'project' (with --stay).
-    std::wstring CommandLine(const std::filesystem::path& editor, const std::filesystem::path& project);
+    // --after <process>: the editor that this one takes over from. It is waited for: it writes its settings and its layout as it closes. 0: none.
+    unsigned long AfterArgument(const std::vector<std::wstring>& args);
+    // What starts 'editor' on 'project' (with --stay), after the process 'after' has ended (0: at once).
+    std::wstring CommandLine(const std::filesystem::path& editor, const std::filesystem::path& project, unsigned long after = 0);
 
     // ---- the recent projects, newest first (one folder per line)
     std::filesystem::path RecentFile();                                   // %LOCALAPPDATA%\DXEngine\recent_projects.txt
@@ -71,7 +73,7 @@ namespace DXEngine::ProjectStartup
     // else the project's start scene (ProjectInfo). A file that is gone does not count; "" when there is none.
     std::string StartingScene(const std::filesystem::path& project, const std::string& lastScene);
 
-    // Starts a new editor on 'project': the project's own when it has one (ProjectPrograms::EditorFor). False when it could not be started (this
+    // Starts a new editor on 'project': the project's own when it has one (ProjectPrograms::EditorFor). It waits until this one has closed. False when it could not be started (this
     // one should then stay open).
     bool Relaunch(const std::filesystem::path& project, std::string* error = nullptr);
 }

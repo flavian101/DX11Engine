@@ -46,8 +46,8 @@ namespace DXEngine::ProjectPrograms
         {
             if (list.file.empty()) return "This editor does not know the build it came from: build the project's own editor from the engine's source (README, \"Code of a game's own\").";
             const std::string build = Text(list.BuildFolder()), configuration = list.Configuration();
-            if (own) return "Build " + own->name + "Editor (" + configuration + "): cmake --build \"" + build + "\" --config " + configuration + " --target " + own->name + "Editor";
-            return "The build does not know the project yet. Tell it once: cmake \"-DDXENGINE_ADD_PROJECT=" + Text(project) + "\" \"" + build
+            if (own) return "Tools > Code > Build code (Ctrl+B). Or by hand, build " + own->name + "Editor (" + configuration + "): cmake --build \"" + build + "\" --config " + configuration + " --target " + own->name + "Editor";
+            return "Tools > Code > Build code (Ctrl+B). Or by hand: the build does not know the project yet, tell it once: cmake \"-DDXENGINE_ADD_PROJECT=" + Text(project) + "\" \"" + build
                  + "\"   and then build its editor (README, \"Code of a game's own\").";
         }
     }
@@ -180,9 +180,11 @@ namespace DXEngine::ProjectPrograms
         if (!own || !Same(own->editor, running.editor))
         {
             s.current = false;
+            const std::optional<fs::file_time_type> there = own ? TimeOf(own->editor) : std::nullopt;
+            s.restart = there && *there >= *changed;
             s.sign = "Code missing";
             s.what = "This editor does not have the project's own code: its components and systems are missing";
-            s.todo = own && IsThere(own->editor) ? "The editor that has it: " + Text(own->editor) + ". To debug it, start " + own->name + "Editor from Visual Studio."
+            s.todo = s.restart ? "Tools > Code > Restart with the new code. The editor that has it: " + Text(own->editor) + ". To debug it, start " + own->name + "Editor from Visual Studio."
                                                  : HowToBuild(project, list, own);
             return s;
         }
@@ -192,7 +194,8 @@ namespace DXEngine::ProjectPrograms
         if (const std::optional<fs::file_time_type> there = TimeOf(own->editor); there && *there >= *changed)
         {
             s.what = "The project's code was built after this editor started: it still runs the old code";
-            s.todo = "Close the editor and start it again.";
+            s.restart = true;
+            s.todo = "Tools > Code > Restart with the new code, or close the editor and start it again.";
             return s;
         }
         s.what = "The project's code was changed after this editor was built: it runs the old code";

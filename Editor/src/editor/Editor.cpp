@@ -139,6 +139,7 @@ namespace DXEngine
         m_SceneBrowser.SetHooks(std::move(scenes));
         m_SceneBrowser.SetRoot(ProjectRoot());
         ConnectBuildGame();
+        ConnectCodeTools();
         // a scene double-clicked in the Content Browser opens the way File > Open does (asking about unsaved changes first)
         m_Assets.SetSceneOpener([this](EditorContext& ctx, const std::string& path) { m_SceneFile->OpenPath(ctx, path); });
     }
@@ -217,6 +218,25 @@ namespace DXEngine
         m_BuildGame.SetHooks(std::move(hooks));
     }
 
+    void Editor::ConnectCodeTools()
+    {
+        CodeTools::Hooks hooks;
+        hooks.project = [this] { return ProjectRoot(); };
+        hooks.programs = [] { return ProjectPrograms::Known(); };
+        hooks.look = [this] { CheckProjectCode(false); return m_Code; };
+        hooks.restart = [this] { Restart(); };
+        hooks.showConsole = [this] { m_ShowConsole = true; m_FocusConsole = true; };
+        hooks.notify = [this](const std::string& text) { Notify(text); };
+        hooks.openFolder = [](const std::string& folder) { PlatformDialogs::RevealInFileBrowser(folder); };
+        hooks.debugged = [] { return IsDebuggerPresent() != FALSE; };
+        m_CodeTools.SetHooks(std::move(hooks));
+        m_Console.SetOpener(std::filesystem::current_path(), [this](const FileLink& link)
+        {
+            link.Open(m_CodeTools.Studio());
+            Notify("Opening " + link.shown + ", line " + std::to_string(link.line));
+        });
+    }
+
     void Editor::RememberScene(const std::string& path)
     {
         const std::string stored = path.empty() ? std::string() : AssetNames::ToStoredPath(path, ProjectRoot());
@@ -263,7 +283,7 @@ namespace DXEngine
     void Editor::LogLine(const std::string& line, bool warning)
     {
         static const std::pair<const char*, const char*> kCategories[] = {
-            { "scene: ", "Scene" }, { "build: ", "Build" }, { "start-up: ", "Editor" }, { "project: ", "Project" }, { "undo: ", "Undo" }, { "redo: ", "Undo" }, { "play: ", "Play" } };
+            { "scene: ", "Scene" }, { "build: ", "Build" }, { "start-up: ", "Editor" }, { "project: ", "Project" }, { "code: ", "Code" }, { "undo: ", "Undo" }, { "redo: ", "Undo" }, { "play: ", "Play" } };
         const char* category = "Editor";
         std::string text = line;
         for (const auto& [prefix, name] : kCategories)
@@ -602,10 +622,10 @@ namespace DXEngine
         Notify("The game's own code failed: " + why);
     }
 
-    void Editor::CheckProjectCode()
+    void Editor::CheckProjectCode(bool aloud)
     {
         const std::string before = std::exchange(m_Code, ProjectPrograms::Look(ProjectRoot(), ProjectPrograms::Known(), ProjectPrograms::ThisEditor())).what;
-        if (m_Code.what.empty() || m_Code.what == before) return;
+        if (!aloud || m_Code.what.empty() || m_Code.what == before) return;
         LogLine("code: " + m_Code.what + ". " + m_Code.todo, true);
         if (m_GameCodeError.empty()) Notify(m_Code.what + " (see the Console)");      // (code that failed has said something worse)
     }
@@ -665,6 +685,13 @@ namespace DXEngine
         if (IsPlaying()) Stop();
         m_PendingProject = opened.folder;
         m_SceneFile->Quit(m_Ctx);                 // asks about unsaved changes; when the answer lets the editor close, hooks.quit starts the new one
+    }
+
+    void Editor::Restart()
+    {
+        if (IsPlaying()) Stop();
+        m_PendingProject = std::filesystem::current_path();
+        m_SceneFile->Quit(m_Ctx);                 // (as SwitchProject; the scene that is open is the one it starts with: EditorPrefs::lastScene)
     }
 
     void Editor::NewProject()
@@ -958,6 +985,14 @@ namespace DXEngine
 
         { DX_CPU_SCOPE("Shader watch"); WatchShaders(); }
         m_BuildGame.Update();
+        m_CodeTools.Update();
+        if (m_CodeTools.IsBuilding() && !IsPlaying())
+        {
+            // Hundreds of pictures a second take from the compiler what it needs: a build beside them took twice as long
+            constexpr double kFrame = 1.0 / 30.0;
+            if (const double left = kFrame - (Seconds() - m_FrameStart); left > 0.0 && left <= kFrame) Sleep(static_cast<DWORD>(left * 1000.0));
+        }
+        m_FrameStart = Seconds();
         LoadingBar::Draw();                             // work under way in the background (also while playing)
         {
             // what is solid, over the next picture: also while playing (a selection only counts in the editor)
@@ -1045,6 +1080,7 @@ namespace DXEngine
                                                  : "";
         { DX_CPU_SCOPE("Status bar"); EditorChrome::DrawStatusBar(m_Ctx, hint); }
         { DX_CPU_SCOPE("Dock space"); DrawDockspace(); }
+        m_Offers.Draw();
 
         // file shortcuts work anywhere in the editor except while a text field is being edited
         {
@@ -1054,6 +1090,7 @@ namespace DXEngine
                 if (ImGui::IsKeyPressed(ImGuiKey_S, false)) { if (io.KeyShift) m_SceneFile->SaveAs(m_Ctx); else m_SceneFile->Save(m_Ctx); }
                 else if (ImGui::IsKeyPressed(ImGuiKey_O, false)) m_SceneBrowser.ShowOpenDialog();
                 else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) m_SceneFile->New(m_Ctx);
+                else if (ImGui::IsKeyPressed(ImGuiKey_B, false)) m_CodeTools.Build();
                 else if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { if (io.KeyShift) RequestRedo(); else RequestUndo(); }
                 else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) RequestRedo();
                 else if (ImGui::IsKeyPressed(ImGuiKey_A, false)) { if (!m_Assets.HasKeyboard() && !m_Timeline.HasKeyboard()) SelectAll(); }      // (the Content Browser: its tiles; the Timeline: its keys)
@@ -1127,6 +1164,12 @@ namespace DXEngine
         { DX_CPU_SCOPE("Console"); m_Console.Update(); }                                        // the Log since last frame, also while the window is closed
         if (ImGuiWindow* assets = ImGui::FindWindowByName(AssetsPanel::kWindowTitle); assets && assets->DockId)
             ImGui::SetNextWindowDockID(assets->DockId, ImGuiCond_FirstUseEver);   // a layout saved before the Console existed: a tab beside the browser
+        if (std::exchange(m_FocusConsole, false))
+        {
+            const ImGuiWindow* window = ImGui::FindWindowByName(ConsolePanel::kWindowTitle);
+            if (window && window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
+            else ImGui::SetNextWindowFocus();
+        }
         { DX_CPU_SCOPE("Console"); m_Console.OnImGui(&m_ShowConsole); }
         {
             DX_CPU_SCOPE("Animation");
@@ -1379,6 +1422,12 @@ namespace DXEngine
                 if (const std::string done = ColliderTools::DrawMenu(m_Ctx); !done.empty()) Notify(done);
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Code"))
+            {
+                if (ImGui::IsWindowAppearing()) CheckProjectCode(false);           // (it may have been changed since)
+                m_CodeTools.DrawMenu(m_Code);
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem("Stress test: 1000 point lights", nullptr, m_StressTest.IsValid(), scene != nullptr))
                 ToggleStressTest();
             ImGui::EndMenu();
@@ -1455,6 +1504,7 @@ namespace DXEngine
                 { "Ctrl + Z  /  Ctrl + Y", "Undo / redo (Ctrl + Shift + Z also redoes)" },
                 { "Ctrl + D", "Duplicate" },
                 { "Delete", "Delete (Content Browser: the files or folders, into the Recycle Bin)" },
+                { "Ctrl + B", "Build the project's own C++ (Tools > Code)" },
                 { "F1", "Play / Stop (Stop puts the scene back as it was)" },
                 { "Esc", "Back to Select mode;  in Select mode: quit (not while typing in a field)" },
             };

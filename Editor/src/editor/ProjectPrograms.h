@@ -60,6 +60,7 @@ namespace DXEngine::ProjectPrograms
     {
         bool hasCode = false;                                 // the project has code of its own
         bool current = true;                                  // and it is in this editor as it is on the disk (true without code)
+        bool restart = false;                                 // the project's own editor is built with the code as it is now: only a restart is missing
         std::string sign, what, todo;
     };
     State Look(const std::filesystem::path& project, const List& list, const Running& running);
