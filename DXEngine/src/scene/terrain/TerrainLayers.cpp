@@ -60,7 +60,7 @@ namespace DXEngine::TerrainLayers
             const auto unit = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback; };
             l.color = { unit(l.color.x, d.r), unit(l.color.y, d.g), unit(l.color.z, d.b) };
             l.tile = std::isfinite(l.tile) ? std::clamp(l.tile, kMinTile, 100000.0f) : 4.0f;
-            l.roughness = unit(l.roughness, TerrainLayer::kUsualRoughness);
+            l.roughness = unit(l.roughness, TerrainLayers::kUsualRoughness);
             l.displacement = std::isfinite(l.displacement) ? std::clamp(l.displacement, 0.0f, kMaxDisplacement) : 0.0f;
             l.rule.Sanitize();
         }
@@ -78,7 +78,7 @@ namespace DXEngine::TerrainLayers
             if (shown.x != color.x || shown.y != color.y || shown.z != color.z) material.SetTerrainColor(i, color);
             (i < 4 ? (&tileA.x)[i] : (&tileB.x)[i - 4]) = layer ? layer->tile : 4.0f;
 
-            const float roughness = layer ? layer->roughness : TerrainLayer::kUsualRoughness;
+            const float roughness = layer ? layer->roughness : TerrainLayers::kUsualRoughness;
             if (material.GetProperties().terrainColor[i].w != roughness) material.SetTerrainRoughness(i, roughness);
 
             // The images reach the shader through the layer arrays (TerrainLayerArrays), not one slot each: a material that still has them

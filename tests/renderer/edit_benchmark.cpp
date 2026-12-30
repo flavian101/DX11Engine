@@ -8,7 +8,8 @@
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand.
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "camera/Camera.h"
 #include "core/CpuProfiler.h"
 #include "editor/SceneEditing.h"
@@ -61,6 +62,7 @@ static double Ms(const std::function<void()>& f)
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());   // .../Editor
     const uint32_t samples = argc > 1 ? static_cast<uint32_t>(std::clamp(std::atoi(argv[1]), 65, 1025)) : 513u;
     const int rocks = argc > 2 ? std::max(1, std::atoi(argv[2])) : 60;

@@ -3,7 +3,7 @@
 #include "NodeCanvas.h"
 #include "scene/animation/RootMotion.h"
 #include "scene/Scene.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include "scene/animation/AnimationSetup.h"
 #include "scene/animation/AnimationStates.h"
 #include <string>

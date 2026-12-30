@@ -15,7 +15,7 @@
 // Of several open menus the last one opened has the buttons. It keeps nothing of the scene but in its components.
 // ============================================================================
 #include "scene/Scene.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <optional>
 #include <string>
 #include <vector>

@@ -101,5 +101,13 @@ namespace DXEngine
             }
             return recomputed;
         }
+
+        DirectX::XMMATRIX WorldNow(Scene& scene, Entity entity)
+        {
+            DirectX::XMMATRIX world = DirectX::XMMatrixIdentity();
+            for (Entity e = entity; e.IsValid(); e = scene.GetParent(e))   // (row vectors: own, then the parent's, ...)
+                if (const TransformComponent* t = e.TryGet<TransformComponent>()) world = DirectX::XMMatrixMultiply(world, t->Local());
+            return world;
+        }
     }
 }

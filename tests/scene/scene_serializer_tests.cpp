@@ -1,7 +1,8 @@
 // SceneSerializer: scene <-> text, with a fake asset bridge (no GPU, no files).
 #include "assets/model/ModelAsset.h"
+#include "game/BuiltinComponents.h"
 #include "particles/ParticleDemoEffects.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "input/InputActions.h"
@@ -9,7 +10,7 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
-#include "renderer/Core/ColorTemperature.h"
+#include "core/ColorTemperature.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainData.h"
@@ -1728,6 +1729,7 @@ static void TestCameraAndGameplayLoadRepairs()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "empty scene, loading replaces",               TestEmptyScene },

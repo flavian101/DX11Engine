@@ -1,5 +1,6 @@
 // Keyframes without a GPU: the curve between keys, rotations, playing, what an entity can be keyed on, saved and loaded, and the editor's
 // bookkeeping (recorded, rested, moved as a whole, copied, linked).
+#include "game/BuiltinComponents.h"
 #include "game/CameraDirector.h"
 #include "game/GameSystems.h"
 #include "resources/material/Material.h"
@@ -428,6 +429,7 @@ static void TestEditing()
 
 int main()
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {

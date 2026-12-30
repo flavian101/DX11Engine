@@ -3,7 +3,7 @@
 #include "assets/AssetNames.h"
 #include "assets/FileOps.h"
 #include "assets/model/ModelAsset.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 

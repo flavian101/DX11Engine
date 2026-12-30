@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include "scene/Scene.h"
 #include <cstdint>
 #include <memory>

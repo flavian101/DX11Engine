@@ -2,7 +2,7 @@
 #include "CodeBuild.h"
 #include "BackgroundProgram.h"
 #include "CompilerOutput.h"
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "core/BusyWork.h"
 #include "core/Log.h"
 #include <algorithm>

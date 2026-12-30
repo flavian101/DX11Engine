@@ -1,5 +1,5 @@
 #include "dxpch.h"
-#include "assets/FileUsers.h"
+#include "project/FileUsers.h"
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
 #include "assets/FileOps.h"

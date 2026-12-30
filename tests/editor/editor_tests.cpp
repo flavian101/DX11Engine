@@ -11,6 +11,7 @@
 #include "editor/SceneIO.h"
 #include "editor/TransformEditing.h"
 #include "editor/ViewportMath.h"
+#include "game/BuiltinComponents.h"
 #include "input/UiInputBlocking.h"
 #include "camera/Camera.h"
 #include "scene/ScenePicking.h"
@@ -1080,6 +1081,7 @@ static void TestSceneIO()
 
 int main()
 {
+    UseBuiltinComponents();
     struct { const char* name; void (*fn)(); } tests[] = {
         { "selection: stale entity is nothing",             TestSelection },
         { "scene files: atomic write, safe read",           TestSceneIO },

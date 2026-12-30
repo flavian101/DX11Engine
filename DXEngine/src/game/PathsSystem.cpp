@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "game/PathsSystem.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/path/PathLine.h"

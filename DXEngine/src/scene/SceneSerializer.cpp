@@ -11,7 +11,7 @@
 #include "scene/scatter/ScatterFromFoliage.h"
 #include "serialization/Json.h"
 #include "core/LoadProgress.h"
-#include "renderer/Core/ColorTemperature.h"
+#include "core/ColorTemperature.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialFields.h"

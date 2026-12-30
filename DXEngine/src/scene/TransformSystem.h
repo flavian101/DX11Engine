@@ -1,8 +1,10 @@
 #pragma once
+#include <DirectXMath.h>
 #include <cstddef>
 
 namespace DXEngine
 {
+    class Entity;
     class Scene;
 
     // Computes TransformComponent::world (parent's world, then this entity's local transform on top).
@@ -25,5 +27,9 @@ namespace DXEngine
         // true if every world matrix is current, i.e. Update would do nothing. One comparison per entity: for tests and
         // debug checks, not for the frame loop (Update itself is the cheap way to find out).
         bool IsCurrent(Scene& scene);
+
+        // The entity's world matrix from its own and its parents' fields as they are now (Update has not run yet when gameplay runs, so 'world' may
+        // be a frame old).
+        DirectX::XMMATRIX WorldNow(Scene& scene, Entity entity);
     }
 }

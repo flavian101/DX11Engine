@@ -5,7 +5,7 @@
 // one place and is then saved, loaded and copied like the others. A component nobody registered is not silently lost: saving
 // an entity that has one says so (a warning, which also stops Play and Undo from taking a state they could not put back).
 //
-//     ComponentRegistry& types = ComponentRegistry::Get();        // the engine's own are registered the first time
+//     ComponentRegistry& types = ComponentRegistry::Get();        // the engine's own are in it already
 //     ComponentType& t = types.Register<MyComponent>("My thing", "myThing");
 //     t.save = [](ComponentSaveContext& ctx, Entity e, Json::Value& out) { ... out.Set("myThing", ...); };
 //     t.load = [](ComponentLoadContext& ctx, Entity e, const Json::Value& in) { if (in["myThing"].IsObject()) ... };
@@ -15,12 +15,14 @@
 //
 // The order types are registered in is the order they are saved, loaded and copied in. It matters where one component reads
 // another while it is loaded (a mesh renderer that draws the terrain loaded before it): register the one that is read first.
-// The engine's own are registered by RegisterBuiltinComponents (scene/BuiltinComponents.cpp), which is the list to read.
+// The engine's own are registered by RegisterBuiltinComponents (game/BuiltinComponents.cpp), which is the list to read. It names components of
+// physics, sound and what is on the screen, all of which know the scene, so the scene does not know the list: the program gives it one as it starts
+// (FilledBy; the Application does, a test calls UseBuiltinComponents).
 //
 // A game registers its own as the program starts, before a scene is read (game/GameCode.h). Registering the same type or the
 // same file key twice is a programming error and throws.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <entt/entt.hpp>
 #include <cstdint>
 #include <functional>
@@ -96,7 +98,7 @@ namespace DXEngine
         std::function<void(ComponentLoadContext& ctx, Entity entity, const Json::Value& in)> afterLoad;
 
         // Hands every other entity the component names to 'visit', also where none is chosen. It is the one list of what points at what: what is
-        // duplicated along is followed to its copy with it, and a Trigger says who waits for it (game/Triggers.h). A described type has it from
+        // duplicated along is followed to its copy with it, and a Trigger says who waits for it (physics/Triggers.h). A described type has it from
         // its Entity settings. Null: it names nobody. Called only when 'entity' has the component.
         std::function<void(Scene& scene, entt::entity entity, const EntityLinkVisitor& visit)> entities;
 
@@ -109,8 +111,11 @@ namespace DXEngine
     class ComponentRegistry
     {
     public:
-        // The engine's registry, with the engine's own types registered (the first call does it).
+        // The engine's registry, with the engine's own types registered (the first call does it). Throws std::logic_error while nobody has said which
+        // those are: a scene that is saved or loaded without them would lose what is in it, silently.
         static ComponentRegistry& Get();
+        // What registers the engine's own types. Before the first Get(); saying the same again does nothing.
+        static void FilledBy(void (*registerTypes)(ComponentRegistry& registry));
 
         ComponentRegistry() = default;
         ComponentRegistry(const ComponentRegistry&) = delete;
@@ -163,9 +168,6 @@ namespace DXEngine
 
         std::vector<ComponentType> m_Types;      // registration order = save, load and copy order
     };
-
-    // The engine's own components, in the order they are saved and loaded (scene/BuiltinComponents.cpp).
-    void RegisterBuiltinComponents(ComponentRegistry& registry);
 }
 
 // ---- templates (need Scene) ----

@@ -1,4 +1,5 @@
 // Places the game draws only while the camera is near (ViewRangeComponent, scene/ViewRange). No GPU, no window.
+#include "game/BuiltinComponents.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
@@ -94,6 +95,7 @@ static void TestSavedAndLoaded()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "the place and all in it, a range within a range", TestTheWholePlace },

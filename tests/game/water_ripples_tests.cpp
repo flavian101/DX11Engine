@@ -1,10 +1,11 @@
 // Who makes rings in water while the game runs (game/WaterRipples), where the water is (scene/water/WaterQuery), and that nothing of it is saved
 // or left behind. No GPU, no window.
 // water_ripples_tests --cost: what a frame of it costs on a lake with a terrain under it.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "game/GameSystems.h"
 #include "game/WaterRipples.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/PhysicsShape.h"
 #include "physics/RigidBodyComponent.h"
 #include "resources/material/Material.h"
@@ -413,6 +414,7 @@ static int Cost()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc > 1 && !std::strcmp(argv[1], "--cost")) return Cost();
     TestWhereTheWaterIs();
     TestARiversSurface();

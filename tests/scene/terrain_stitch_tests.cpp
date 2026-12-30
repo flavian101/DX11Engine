@@ -5,6 +5,7 @@
 #include "resources/mesh/MeshResource.h"
 #include "scene/Components.h"
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainMesh.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/TerrainBuilder.h"
 #include "scene/terrain/TerrainChunks.h"
@@ -330,7 +331,7 @@ static void TestMeshesAtAJoin()
     bool alike = true;
     for (const TerrainChunk& chunk : TerrainChunks::Split(Ground(a), 256))
     {
-        const auto mesh = Mesh::CreateTerrainChunk(nullptr, Ground(a), chunk, 1.0f);
+        const auto mesh = TerrainMesh::CreateChunk(nullptr, Ground(a), chunk, 1.0f);
         const VertexData& vertices = *mesh->GetResource()->GetVertexData();
         for (size_t v = 0; v < vertices.GetVertexCount(); ++v)
         {

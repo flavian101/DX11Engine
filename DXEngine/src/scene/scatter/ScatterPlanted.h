@@ -9,7 +9,7 @@
 // They are kept in square tiles, shared between copies and copied when written: handing them to a worker costs nothing, and comparing two
 // versions says which tiles changed. An undo step holds only a version number (Keep, Kept), not the things.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <cstdint>
 #include <functional>
 #include <map>

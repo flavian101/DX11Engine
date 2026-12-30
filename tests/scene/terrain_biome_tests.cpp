@@ -1,7 +1,8 @@
 // Biome presets: a named set of layers (colours, tile sizes, images) and their rules, put on a terrain in one step. Hand painting is kept
 // unless it is asked to go, and everything is saved with the scene. No GPU.
 #include "assets/AssetNames.h"
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/EngineRoot.h"
 #include "resources/material/Material.h"
 #include "scene/Components.h"
@@ -293,6 +294,7 @@ static void TestJoinedTerrainsShareTheirBands()
 
 int main()
 {
+    UseBuiltinComponents();
 #ifdef DX_ENGINE_ROOT
     EngineRoot::Set(DX_ENGINE_ROOT);                         // the engine's source folder: it has assets/shaders and assets/content
 #endif

@@ -26,6 +26,24 @@ CMake builds two libraries from this tree: `DXEngineCore` (everything under `DXE
 `DXEngineEditor` (`Editor/src/editor/`, the ImGui layer included; links the core + ImGui + ImGuizmo). `Game/` is a minimal
 application on the core alone.
 
+### The order of the modules
+
+Each folder of `DXEngine/src` stands on the ones to its left and knows nothing of the ones to its right:
+
+```
+core  events  serialization  assets  RHI  resources  scene/animation  particles  assets/model  camera  scene
+      input  physics  audio  ui  project  renderer  platform  game  app
+```
+
+A file includes only its own module and those before it; `module_order_tests` reads every `#include` and fails otherwise (the list with a word on each is
+there). What follows from it:
+
+* A component is data, so it is as far down as whoever needs it: `ColliderComponent` is the scene's, what makes a shape of it is `physics/`.
+* The list of all components (`game/BuiltinComponents.cpp`) names those of physics, sound and the screen, so it is up in `game/`. The registry is the
+  scene's and is given the list as the program starts: `Application` does it, a test that saves, loads or copies entities calls `UseBuiltinComponents()`.
+  Without it `ComponentRegistry::Get()` throws: a scene saved without its components would lose them silently.
+* Whoever needs something from further up is handed it (the importer its device), it does not reach for `Renderer::Get()`.
+
 ### One frame
 
 ```
@@ -311,7 +329,7 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   changes, removes it after Stop, and offers what it finds at the next start. A copy (`SceneCopy`) is a folder with the scene's text and its sculpted grounds: the project has one file for
   each ground, so a copy may not write there. Opened, the grounds get new version numbers: numbers are counted on from what was saved, so after a crash the same one can mean two different
   grounds, and a save would take the wrong one for written. An editor holds its copy open while it plays; that is how a second one knows it from one that was left. `play_backup_tests`.
-* *Add a component:* the struct, and its description where it is registered (`scene/BuiltinComponents.cpp`; a game's own in its `RegisterGameCode`): a line for each
+* *Add a component:* the struct, and its description where it is registered (`game/BuiltinComponents.cpp`; a game's own in its `RegisterGameCode`): a line for each
   setting with its key in the scene file, its name for people and its limits (`Describe`, `scene/ComponentFields.h`). It is then saved, loaded and copied, and
   its linked copies share all but what is `OwnPerCopy`. `component_fields_tests` finds a setting that was not described, and holds every scene file text
   against `tests/data/components` (run it with `--write` after a change that is meant, and read the diff). Lists, files and built things (a terrain, an animator)
@@ -616,7 +634,7 @@ was taken for textbook Cook-Torrance and not the cause; it had three mistakes, f
 
 **P6: A walkable forest** (first game slice; also needs I-01..I-03, C5, D4)
 * Done in code and tests (GPU check pending): `Heightfield` (height grid: bilinear height, normal, seeded noise), `ScatterOnTerrain` (tree
-  places: spacing, slope limit, edge margin), `MeshResource / Mesh / SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp` (since then a scene: `samples/Forest`)
+  places: spacing, slope limit, edge margin), `TerrainMesh`, `SceneFactory::CreateTerrain`, and `Game/src/ForestScene.cpp` (since then a scene: `samples/Forest`)
   (192 m of hills, 250 placeholder trees standing on them, a low sun with shadows; the camera cannot go under the ground).
   A terrain is saved as its settings (see below), so a scene holding one saves, loads, undoes and plays like any other.
 * Next, in this order, each its own step:
@@ -1136,7 +1154,7 @@ nothing. Other components, each of its own, use one. Rows of pieces along a path
       have the same ground.
     - `TerrainPatch.vs.hlsl`: the node rides in the column of the instance matrix a world matrix does not use; the vertex shader slides
       the vertex down the levels exactly as `VertexPosition` does, reads the heights (bilinear), and makes the position, normal, tangent
-      and texture coordinate `MeshResource::CreateTerrainChunk` gives the same sample (the reference mesh). The patch's vertex layout carries a marker (`VertexLayout::CreateTerrainPatch`), which
+      and texture coordinate `TerrainMesh::CreateChunk` gives the same sample (the reference mesh). The patch's vertex layout carries a marker (`VertexLayout::CreateTerrainPatch`), which
       is how `ShaderCache` picks this vertex shader under any shading model (`ShaderFeature::TerrainPatch`, define `TERRAIN_PATCH`) and
       a depth-only form of it for shadows (`kTerrainPatchCaster`; with holes, `kTerrainPatchHoleCaster`, whose pixel shader leaves the
       hole cells out of the shadow). Per draw: b11 `TerrainPatchConstants` (the LOD camera in the
@@ -1145,7 +1163,7 @@ nothing. Other components, each of its own, use one. Rows of pieces along a path
       space). Shadows: one caster per node of the same selection without the frustum, merged into one draw per terrain and view.
       Holes: `Terrain.ps.hlsl` discards the cut cells; a terrain with holes skips the depth pre-pass (it has no pixel shader).
     - Test `terrain_gpu_render_tests` (GPU): the scene drawn as patches and with a reference mesh of the whole ground set on the terrain
-      (`CreateTerrainChunk`, every sample a vertex). Every patch at full detail: the *same picture* (mean difference 0.00); the usual
+      (`TerrainMesh::CreateChunk`, every sample a vertex). Every patch at full detail: the *same picture* (mean difference 0.00); the usual
       detail (4 patches): mean 0.22; the coarsest: mean 1.08; no background seen through the ground at any detail (cracks); the same with
       sun shadows, after a sculpt stroke (only tiles uploaded), with a hole cut, and with the hole in the sun (its shadow left out).
     - `frame_benchmark [--terrain-detail <patches>]`: the same frame time the chunk meshes had (14.2 / 14.9 ms; foliage and shadows are
@@ -1153,7 +1171,7 @@ nothing. Other components, each of its own, use one. Rows of pieces along a path
   * *Done: the chunk meshes are gone* (T4's three levels, `TerrainBuilder`'s meshing, `TerrainComponent::chunks`, the dirty-chunk
     rebuilds, the *Chunk size* setting). An edit now only marks where the ground changed (`TerrainEditing::MarkReshaped`, for the
     joins); the renderer uploads what changed. A `chunkCells` in an older scene file is read and ignored. `TerrainChunks` stays only to
-    cut a ground into pieces for `CreateTerrainChunk` (tests, tools).
+    cut a ground into pieces for `TerrainMesh::CreateChunk` (tests, tools).
   * *Done: small brushes on a coarse grid.* A sample takes the brush averaged over its cell (`TerrainSculpt::CellWeight`, for sculpt and
     paint) instead of read at its one point, so a brush only a few samples wide moves the same ground wherever it lands between them,
     and always some (on a 1.5 m grid a 1 m brush moved nothing to 0.9 m3 a stamp depending on where it landed; now 0.72 m3 everywhere).

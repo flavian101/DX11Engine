@@ -72,8 +72,6 @@ namespace DXEngine
         // Waits until nothing is on its way (tests).
         void Finish();
 
-        // ".wav" ... with its dot, in small letters: files that are listed as sounds.
-        static bool IsSoundExtension(const std::string& extension);
         ma_resource_manager& Manager();
 
     private:

@@ -1,6 +1,7 @@
 // AssetFileTools and OpenNames: files and folders renamed, moved, deleted and made in the Content Browser while a scene that uses them is open. The
 // scene, what is not saved, Undo and Redo, the prefabs, the dialogs, dragging. "--look <folder>" also writes pictures.
 #include "FilesBench.h"
+#include "game/BuiltinComponents.h"
 
 static void InTheOpenScene()
 {
@@ -402,6 +403,7 @@ static void NotTheProjectsOwn()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     if (argc > 2 && std::strcmp(argv[1], "--bin") == 0)                 // this file or folder really goes to the Recycle Bin (not part of the test: it stays there)

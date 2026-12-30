@@ -14,8 +14,9 @@
 //
 // The project is only read. Needs a D3D11 device; run without arguments (as ctest may) it prints SKIPPED and exits 0.
 // ============================================================================
+#include "game/BuiltinComponents.h"
 #include "scene/AnimationSystem.h"
-#include "assets/EngineAssetBridge.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "camera/Camera.h"
 #include "core/CpuProfiler.h"
@@ -66,6 +67,7 @@ static double Quickest(const std::vector<double>& v)
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc < 3) { std::printf("SKIPPED: scene_benchmark <project folder> <scene>\n"); return 0; }
     const std::filesystem::path folder = std::filesystem::absolute(argv[1]);
     const std::string sceneName = argv[2];

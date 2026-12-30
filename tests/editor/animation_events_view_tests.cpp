@@ -8,6 +8,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "game/BuiltinComponents.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Components.h"
 #include "scene/ParticleSystem.h"
@@ -341,6 +342,7 @@ static void TheList()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     struct { const char* name; void (*run)(); } tests[] = {

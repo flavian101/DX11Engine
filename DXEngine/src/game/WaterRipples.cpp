@@ -6,6 +6,7 @@
 #include "physics/RigidBodyComponent.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
+#include "scene/TransformSystem.h"
 #include "scene/terrain/TerrainQuery.h"
 #include "scene/water/WaterQuery.h"
 #include "scene/water/WaterRipplesComponent.h"
@@ -104,7 +105,7 @@ namespace DXEngine
                     }
                     if (t.strength > 0.0f && std::isfinite(t.x + t.z + t.bottom + t.top)) things.push_back(t);
                 };
-                const auto placeOf = [&](entt::entity id) { XMFLOAT3 p; XMStoreFloat3(&p, GameSystems::WorldNow(scene, scene.Wrap(id)).r[3]); return p; };
+                const auto placeOf = [&](entt::entity id) { XMFLOAT3 p; XMStoreFloat3(&p, TransformSystem::WorldNow(scene, scene.Wrap(id)).r[3]); return p; };
 
                 for (auto [id, c, t] : registry.view<CharacterControllerComponent, TransformComponent>().each())
                 {
@@ -167,8 +168,8 @@ namespace DXEngine
                 if (const Entity camera = CameraDirector::Pick(scene); camera.IsValid())
                 {
                     for (Entity e = camera; e.IsValid(); e = scene.GetParent(e))
-                        if (e.Has<CharacterControllerComponent>()) return at(GameSystems::WorldNow(scene, e), 0.0f);
-                    return at(GameSystems::WorldNow(scene, camera), ahead);
+                        if (e.Has<CharacterControllerComponent>()) return at(TransformSystem::WorldNow(scene, e), 0.0f);
+                    return at(TransformSystem::WorldNow(scene, camera), ahead);
                 }
                 if (things.empty()) return false;
                 x = things.front().x;

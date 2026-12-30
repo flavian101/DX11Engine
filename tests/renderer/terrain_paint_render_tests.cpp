@@ -6,7 +6,8 @@
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand (ctest -L gpu).
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"
@@ -101,6 +102,7 @@ namespace
 
 int main()
 {
+    UseBuiltinComponents();
     std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());   // .../Editor
 
     HWND window = CreateWindowExA(0, "STATIC", "terrain paint test", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);

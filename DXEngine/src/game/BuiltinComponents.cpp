@@ -11,26 +11,27 @@
 // duplicate must differ from the original, and an Inspector editor.
 // ============================================================================
 #include "dxpch.h"
-#include "ComponentRegistry.h"
-#include "ComponentFields.h"
-#include "ComponentSerialization.h"
-#include "ParticleSerialization.h"
-#include "Scene.h"
-#include "LinkedCopies.h"
+#include "BuiltinComponents.h"
+#include "scene/ComponentRegistry.h"
+#include "scene/ComponentFields.h"
+#include "scene/ComponentSerialization.h"
+#include "particles/ParticleSerialization.h"
+#include "scene/Scene.h"
+#include "scene/LinkedCopies.h"
 #include "assets/model/ModelAsset.h"
 #include "resources/mesh/Mesh.h"
-#include "renderer/Core/ColorTemperature.h"
+#include "core/ColorTemperature.h"
 #include "resources/material/Material.h"
 #include "resources/material/MaterialSlots.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "input/InputActionsJson.h"
 #include "scene/ReflectionProbeComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "audio/SoundDescriptions.h"
-#include "scene/animation/AnimationEventsJson.h"
-#include "scene/animation/AnimationStatesJson.h"
+#include "scene/AnimationEventsJson.h"
+#include "scene/AnimationStatesJson.h"
 #include "scene/path/PathJson.h"
 #include "scene/keyframes/Keyframes.h"
 #include "scene/keyframes/KeyframesJson.h"
@@ -1186,6 +1187,8 @@ namespace DXEngine
             e.Add<AnimatorComponent>(std::move(a));
         }
     }
+
+    void UseBuiltinComponents() { ComponentRegistry::FilledBy(&RegisterBuiltinComponents); }
 
     void RegisterBuiltinComponents(ComponentRegistry& registry)
     {

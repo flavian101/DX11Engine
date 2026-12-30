@@ -6,6 +6,7 @@
 #include "editor/PathSelection.h"
 #include "editor/PrefabTools.h"
 #include "assets/model/ModelAsset.h"
+#include "game/BuiltinComponents.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 
@@ -847,6 +848,7 @@ static void PartsOfOneThing()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     if (argc > 2 && std::strcmp(argv[1], "--many") == 0) { Many(std::atoi(argv[2])); return g_failed ? 1 : 0; }

@@ -7,8 +7,9 @@
 //     the clip as it was made
 //   * in the game: an entity goes along, a character does through its controller, walls hold it, the keys count as much as is left; what events do
 //   * saved and loaded, copies, linked copies; where the feet come down
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "scene/AnimationSystem.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/ComponentSerialization.h"
@@ -17,7 +18,7 @@
 #include "scene/SceneSerializer.h"
 #include "scene/TransformSystem.h"
 #include "scene/animation/AnimationEvents.h"
-#include "scene/animation/AnimationEventsJson.h"
+#include "scene/AnimationEventsJson.h"
 #include "scene/animation/AnimationSetup.h"
 #include "scene/animation/AnimationStatePlayer.h"
 #include "scene/animation/RootMotion.h"
@@ -716,6 +717,7 @@ static void Footfalls()
 
 int main()
 {
+    UseBuiltinComponents();
     const std::pair<const char*, std::function<void()>> tests[] = {
         { "once a pass", OncePerPass }, { "without states", WithoutStates }, { "who is heard", WhoIsHeard }, { "the way", TheWay }, { "picture and way", PictureAndWay },
         { "the picture stays", ThePictureStays }, { "something goes along", SomethingGoesAlong }, { "a character", ACharacterGoesAlong }, { "what events do", WhatEventsDo },

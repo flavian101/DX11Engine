@@ -2,12 +2,13 @@
 // other scene is there with its character at the door's arrival, the picture fades in; and back again. What is refused, saved, copied and named.
 // No GPU, no window.
 #include "assets/AssetReferences.h"
-#include "assets/LoadedNames.h"
+#include "game/BuiltinComponents.h"
+#include "project/LoadedNames.h"
 #include "assets/RenamedFiles.h"
 #include "assets/model/ModelLibrary.h"
 #include "game/GameSystems.h"
 #include "game/SceneChanger.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
@@ -396,6 +397,7 @@ static void TestSavedCopiedNamed()
 
 int main()
 {
+    UseBuiltinComponents();
     struct { const char* name; void (*run)(); } tests[] = {
         { "there and back",          TestThereAndBack },
         { "nothing is missed",       TestNothingIsMissed },

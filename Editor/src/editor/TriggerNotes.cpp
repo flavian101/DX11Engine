@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "editor/TriggerNotes.h"
 #include "audio/SoundComponents.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Components.h"

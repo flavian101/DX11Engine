@@ -1,4 +1,5 @@
 // Prefabs (scene/prefab): something built once and placed many times. No GPU, no files: the project is a map of texts.
+#include "game/BuiltinComponents.h"
 #include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -898,6 +899,7 @@ static void TestDiff()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc > 1 && std::string(argv[1]) == "--more-edits")
     {
         g_firstSeed = 201; g_lastSeed = 400;

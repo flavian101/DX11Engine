@@ -4,6 +4,7 @@
 #include "editor/HierarchyModel.h"
 #include "editor/PlayMode.h"
 #include "assets/model/ModelAsset.h"
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
 #include "scene/GameRuntime.h"
 #include "scene/SceneFactory.h"
@@ -542,6 +543,7 @@ static void TestStopAfterAnotherScene()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "snapshot: restores every component and id",          TestSnapshotRestoresEverything },

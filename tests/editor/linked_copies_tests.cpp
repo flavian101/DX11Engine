@@ -1,7 +1,8 @@
 // Linked copies (Shift+D; scene/LinkedCopies.h, SceneEditing::DuplicateLinked): one object in several places. They share the mesh, the
 // materials (overrides too), the rock and the other components; each keeps its transform, name and editor marks. No GPU.
 #include "editor/SceneEditing.h"
-#include "physics/ColliderComponent.h"
+#include "game/BuiltinComponents.h"
+#include "scene/ColliderComponent.h"
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
 #include "scene/Scene.h"
@@ -302,6 +303,7 @@ static void TestWhatIsNotLoaded()
 
 int main()
 {
+    UseBuiltinComponents();
     struct { const char* name; void (*fn)(); } tests[] = {
         { "linked: Shift+D shares, Ctrl+D does not",      TestDuplicateLinkedShares },
         { "linked: an edit reaches the others",           TestSyncCarriesTheSharedParts },

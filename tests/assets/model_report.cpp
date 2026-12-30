@@ -8,12 +8,13 @@
 // under and around that person is said too: whether its collision came along.
 // Without it the project is only read (but for its .cache). Needs a D3D11 device; without arguments it prints SKIPPED and exits 0.
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/EngineRoot.h"
 #include "assets/model/ModelAsset.h"
 #include "assets/model/ModelCache.h"
 #include "assets/model/ModelLoaderAdapter.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/ScenePhysics.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "renderer/Renderer.h"
@@ -41,6 +42,7 @@ using namespace DXEngine;
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc < 3) { std::printf("SKIPPED: model_report <project folder> <model> ...\n"); return 0; }
     const std::filesystem::path folder = std::filesystem::absolute(argv[1]);
     std::vector<std::string> files;

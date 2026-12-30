@@ -13,9 +13,7 @@
 namespace DXEngine
 {
 
-	class Heightfield;
 	class MeshBvh;
-	struct TerrainChunk;
 
 	struct BoundingBox
 	{
@@ -210,21 +208,6 @@ namespace DXEngine
 		static std::unique_ptr<MeshResource> CreatePlane(const std::string& name = "Plane",
 			float width = 10.0f, float depth = 10.0f,
 			uint32_t widthSegments = 10, uint32_t depthSegments = 10);
-
-		// A terrain: one vertex per height sample, normals from the slope, texture coordinates repeated 'uvRepeat' times
-		// across the whole terrain (the grass texture tiles instead of stretching over 200 m).
-		static std::unique_ptr<MeshResource> CreateTerrain(const std::string& name, const Heightfield& heightfield,
-			float uvRepeat = 1.0f);
-
-		// ONE CHUNK of a terrain as an ordinary mesh (see TerrainChunks; the terrain itself is drawn by the GPU from its height image, and
-		// TerrainPatch.vs.hlsl computes every vertex exactly as this does, which is what terrain_gpu_render_tests compares): only the samples of 'chunk', but positions, texture coordinates and normals
-		// are those of the WHOLE terrain, so every chunk lives in the terrain's own space (the entity's transform places them all
-		// alike) and two neighbours give the very same vertex on their shared border: no crack, no lighting seam, no texture jump.
-		// Tangents come from the same slope as the normals instead of from the triangles inside the chunk, because a border vertex
-		// would otherwise average only the triangles on its own side and light a normal map differently from its neighbour.
-		static std::unique_ptr<MeshResource> CreateTerrainChunk(const std::string& name, const Heightfield& heightfield,
-			const TerrainChunk& chunk, float uvRepeat = 1.0f);
-
 
 	protected:
 		virtual void OnBoundsChanged() {}

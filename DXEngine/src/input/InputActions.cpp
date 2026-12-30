@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "InputActions.h"
-#include "game/PlayerInput.h"
+#include "input/PlayerInput.h"
 #include "scene/Scene.h"
 #include "scene/animation/AnimationStates.h"
 #include <algorithm>

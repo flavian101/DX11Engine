@@ -6,6 +6,7 @@
 #include "input/Input.h"
 #include "core/LoadProgress.h"
 #include "app/LoadingOverlay.h"
+#include "game/BuiltinComponents.h"
 #include "core/Log.h"
 #include "resources/texture/TextureCache.h"
 #include "assets/EngineRoot.h"
@@ -34,6 +35,7 @@ namespace DXEngine {
 		int nCmdShow = window.shown ? SW_SHOW : SW_HIDE;
 
 		s_Instance = this;
+		UseBuiltinComponents();
 		SoundEngine::EnableOutput(std::wstring_view(GetCommandLineW()).find(L"--no-sound") == std::wstring_view::npos);
 
 		// Everything the engine says (Trace included) goes to .cache/logs/<program>.log in the working folder, the project root: there is

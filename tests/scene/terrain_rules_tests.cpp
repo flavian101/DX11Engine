@@ -1,6 +1,7 @@
 // Layer rules: the ground's own shape says where rock, sand and snow go; applying them writes the paint the brush writes (undoable,
 // paintable over), and the rules are saved with the scene. No GPU.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "scene/Components.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/Scene.h"
@@ -277,6 +278,7 @@ static void TestRulesAreSavedWithTheScene()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "rules: coverage",                          TestCoverage },
         { "rules: the ground chooses the layers",     TestTheGroundChoosesTheLayers },

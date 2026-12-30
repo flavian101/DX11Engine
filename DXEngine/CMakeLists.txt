@@ -55,7 +55,7 @@ endif()
 
 # Every component there is in one file: unoptimised, it has more sections than an ordinary .obj may (C1128).
 if(MSVC)
-    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/scene/BuiltinComponents.cpp" PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:/bigobj>")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/game/BuiltinComponents.cpp" PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:/bigobj>")
 endif()
 
 dx_enable_pch(DXEngineCore)

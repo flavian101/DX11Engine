@@ -4,6 +4,7 @@
 #include "input/InputActions.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Scene.h"
+#include "scene/TransformSystem.h"
 #include "scene/animation/AnimationStates.h"
 #include <cmath>
 #include <unordered_map>
@@ -56,7 +57,7 @@ namespace DXEngine
                 const auto before = m_Were.find(body.Id());
                 const bool knew = before != m_Were.end();
                 Was now;
-                const XMMATRIX world = GameSystems::WorldNow(scene, body);
+                const XMMATRIX world = TransformSystem::WorldNow(scene, body);
                 XMStoreFloat3(&now.at, world.r[3]);
                 if (!(dt > 0.0f)) { if (knew) now = before->second; now.going.jumped = false; return now; }
 

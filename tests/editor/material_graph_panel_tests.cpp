@@ -4,6 +4,7 @@
 #include "editor/MaterialGraphPanel.h"
 #include "editor/MaterialTools.h"
 #include "editor/inspector/MaterialEditor.h"
+#include "game/BuiltinComponents.h"
 #include "resources/material/graph/MaterialGraphNodes.h"
 #include "resources/material/graph/MaterialGraphStarters.h"
 #include "imgui_internal.h"
@@ -286,6 +287,7 @@ static void InTheBrowser()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::string(argv[1]) == "--look") { g_look = U(fs::absolute(P(argv[2]))); fs::create_directories(P(g_look)); }
     const std::pair<const char*, void (*)()> tests[] = { { "starters", Starters }, { "nodes and wires", NodesAndWires }, { "in the inspector", InTheInspector }, { "in the browser", InTheBrowser } };

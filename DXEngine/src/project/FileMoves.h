@@ -13,7 +13,7 @@
 // LookAtDeleting says who uses what is to be deleted, and which files only it needed. (Deleting is the editor's: it has the Recycle Bin.)
 // The file system only, no scene, no window. Look and LookAtDeleting: any thread.
 // ============================================================================
-#include "assets/FileUsers.h"
+#include "project/FileUsers.h"
 #include "assets/RenamedFiles.h"
 #include <atomic>
 #include <map>

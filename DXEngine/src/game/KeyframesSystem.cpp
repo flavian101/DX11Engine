@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "game/GameSystems.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "scene/Scene.h"
 #include "scene/keyframes/Keyframes.h"
 #include <algorithm>

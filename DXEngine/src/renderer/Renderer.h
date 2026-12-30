@@ -2,7 +2,7 @@
 #include "Core/GpuTimings.h"
 #include "Core/RenderTypes.h"
 #include "Core/RenderView.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <cstdint>
 #include <memory>
 #include <string>

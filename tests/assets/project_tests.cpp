@@ -1,7 +1,7 @@
 // Project (a .dxproject folder) and the engine's own names (AssetNames "engine:..."). Temp folders only.
 #include "assets/AssetNames.h"
 #include "assets/EngineRoot.h"
-#include "assets/Project.h"
+#include "project/Project.h"
 #include <cstdio>
 #include <fstream>
 

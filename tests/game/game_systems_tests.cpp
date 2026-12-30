@@ -4,18 +4,20 @@
 #include "events/KeyEvent.h"
 #include "events/MouseEvent.h"
 #include "game/AnimationSources.h"
+#include "game/BuiltinComponents.h"
 #include "game/GameInput.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
 #include "game/SceneChanger.h"
 #include "input/InputActionsJson.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/ScenePhysics.h"
 #include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "scene/GameRuntime.h"
+#include "scene/SpringArm.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/SceneCamera.h"
 #include "scene/SceneFactory.h"
@@ -286,7 +288,7 @@ struct ThirdPerson
     float View()
     {
         TransformSystem::Update(scene);
-        const XMFLOAT3 f = GameSystems::ArmCamera(scene, arm).Get<TransformComponent>().WorldForward();
+        const XMFLOAT3 f = SpringArm::CameraOf(scene, arm).Get<TransformComponent>().WorldForward();
         return XMConvertToDegrees(std::atan2(f.x, f.z));
     }
     float Speed() { const XMFLOAT3 v = C().runtime.velocity; return std::sqrt(v.x * v.x + v.z * v.z); }
@@ -425,7 +427,7 @@ static void TestTheArmZoomsAndFollows()
     ThirdPerson t;
     SpringArmComponent& a = t.arm.Get<SpringArmComponent>();
     a.collide = false; a.lagSpeed = 0.0f;
-    const auto behind = [&] { return -GameSystems::ArmCamera(t.scene, t.arm).Get<TransformComponent>().position.z; };
+    const auto behind = [&] { return -SpringArm::CameraOf(t.scene, t.arm).Get<TransformComponent>().position.z; };
     CHECK(Near(behind(), 4.0f, 0.01f));
     PlayerInput in; in.zoom = 3.0f;
     t.Go(in, 1);
@@ -927,6 +929,7 @@ static void TestValuesWithoutACharacter()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "scene camera: the primary one",                 TestFindPrimary },

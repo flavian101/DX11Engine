@@ -1,7 +1,8 @@
 #include "dxpch.h"
 #include "SceneFactory.h"
-#include "game/GameSystems.h"
+#include "scene/SpringArm.h"
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainMesh.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
@@ -41,7 +42,7 @@ namespace DXEngine
         Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
                              const Heightfield& heightfield, std::shared_ptr<Material> material, float uvRepeat)
         {
-            return CreateMesh(scene, name, Mesh::CreateTerrain(device, heightfield, uvRepeat), std::move(material));
+            return CreateMesh(scene, name, TerrainMesh::Create(device, heightfield, uvRepeat), std::move(material));
         }
 
         Entity CreateTerrain(Scene& scene, const std::shared_ptr<RHI::IGraphicsDevice>& device, const std::string& name,
@@ -132,7 +133,7 @@ namespace DXEngine
             boom.nearest = 1.5f;
             boom.farthest = 8.0f;
             CreateCamera(scene, "Camera", arm);
-            GameSystems::PlaceArmCamera(scene, arm);                   // where the arm holds it: what the editor shows before Play
+            SpringArm::PlaceCamera(scene, arm);                   // where the arm holds it: what the editor shows before Play
             return player;
         }
 

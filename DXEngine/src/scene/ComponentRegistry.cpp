@@ -4,10 +4,22 @@
 
 namespace DXEngine
 {
+    namespace
+    {
+        void (*s_RegisterTypes)(ComponentRegistry&) = nullptr;
+    }
+
+    void ComponentRegistry::FilledBy(void (*registerTypes)(ComponentRegistry& registry)) { s_RegisterTypes = registerTypes; }
+
     ComponentRegistry& ComponentRegistry::Get()
     {
         static ComponentRegistry registry;
-        static const bool registered = (RegisterBuiltinComponents(registry), true);
+        static const bool registered = []
+        {
+            if (!s_RegisterTypes) throw std::logic_error("ComponentRegistry: no components yet, UseBuiltinComponents() comes first (game/BuiltinComponents.h)");
+            s_RegisterTypes(registry);
+            return true;
+        }();
         (void)registered;
         return registry;
     }

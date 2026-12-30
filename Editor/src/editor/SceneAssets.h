@@ -16,7 +16,7 @@
 // editor between two frames (Apply, as PrefabTools). One undo step.
 // ============================================================================
 #include "assets/AssetIndex.h"
-#include "assets/ProjectImport.h"
+#include "project/ProjectImport.h"
 #include "scene/Scene.h"
 #include <functional>
 #include <future>

@@ -18,7 +18,7 @@
 //
 // A key in the scene file ("myGame.lamp") is the game's for good. One that begins with the game's name is never taken by a component the engine gets later.
 // ============================================================================
-#include "game/PlayerInput.h"
+#include "input/PlayerInput.h"
 #include "game/SceneChanger.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/GameRuntime.h"

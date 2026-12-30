@@ -7,7 +7,6 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <DirectXMath.h>
-#include "platform/windows/resource.h"
 #include <Windows.h>
 #include <unordered_map>
 #include <memory>

@@ -3,7 +3,7 @@
 #include "ProjectPrograms.h"
 #include "assets/EngineRoot.h"
 #include "assets/AssetNames.h"
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "core/Log.h"
 #include <algorithm>
 #include <fstream>

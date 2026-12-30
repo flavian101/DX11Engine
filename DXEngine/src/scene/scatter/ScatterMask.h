@@ -10,7 +10,7 @@
 // are shared between copies and copied when written, as a Splatmap's are: handing a mask to a worker costs nothing, and comparing two
 // versions says which tiles a stroke touched.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <array>
 #include <cstdint>

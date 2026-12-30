@@ -1,7 +1,8 @@
 // Biome blending (TerrainBlend): the biome mix and its maths, the rules filling the paint with every biome mixed, the mix kept in the store,
 // the .terrain file and a scene snapshot, two joined terrains of different biomes blending across the join so that they agree where they
 // meet, a blend taken back when both become one biome, and the Biome blend brush. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "resources/material/Material.h"
 #include "scene/Components.h"
 #include "scene/SceneFactory.h"
@@ -324,6 +325,7 @@ static void TestTheBlendIsSavedWithTheScene()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "blend: the maths",                          TestTheMaths },
         { "blend: the rules follow the mix",           TestTheRulesFollowTheMix },

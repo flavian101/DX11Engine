@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "LightPacking.h"
 #include "scene/Scene.h"
-#include "renderer/Core/ColorTemperature.h"
+#include "core/ColorTemperature.h"
 #include <algorithm>
 #include <cmath>
 

@@ -5,7 +5,7 @@
 #include "../ShaderCache.h"
 #include "RHI/GraphicsDevice.h"
 #include "renderer/ConstantBufferTypes.h"
-#include "renderer/Core/ColorTemperature.h"
+#include "core/ColorTemperature.h"
 #include <algorithm>
 #include <cmath>
 

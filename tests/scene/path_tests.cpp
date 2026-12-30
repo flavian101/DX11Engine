@@ -1,6 +1,7 @@
 // Paths (PathComponent) and what uses them: the line through its points, the ground shaped and painted along it and put back, plants that keep
 // off it, all of it saved and undone. No GPU, no window. --cost: how long the shaping of a long road and of a large area takes.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "resources/material/Material.h"
 #include "scene/Components.h"
 #include "scene/path/PathLine.h"
@@ -618,6 +619,7 @@ static void Cost()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc > 1 && std::string(argv[1]) == "--cost") { Cost(); return 0; }
     const std::pair<const char*, void (*)()> tests[] = {
         { "the line goes through its points", TestTheLineGoesThroughItsPoints }, { "corners and rounds", TestCornersAndRounds },

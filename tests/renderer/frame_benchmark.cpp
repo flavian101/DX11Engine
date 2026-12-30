@@ -12,8 +12,9 @@
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0. Run by hand.
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
-#include "assets/Project.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
+#include "project/Project.h"
 #include "camera/Camera.h"
 #include "core/CpuProfiler.h"
 #include "renderer/Renderer.h"
@@ -44,6 +45,7 @@ using namespace DXEngine;
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::filesystem::current_path(std::filesystem::path(SHADER_DIR).parent_path().parent_path().parent_path());   // .../Editor
     std::vector<std::string> args;
     std::string saveTo;

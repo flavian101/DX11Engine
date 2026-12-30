@@ -3,7 +3,7 @@
 #include "audio/SoundComponents.h"
 #include "ScreenComponents.h"
 #include "ScreenLayout.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include <algorithm>
 
 namespace DXEngine

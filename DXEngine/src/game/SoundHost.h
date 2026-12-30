@@ -11,7 +11,7 @@
 // ============================================================================
 #include "audio/SoundComponents.h"
 #include "audio/SoundEngine.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "scene/Scene.h"
 #include <random>
 #include <unordered_map>

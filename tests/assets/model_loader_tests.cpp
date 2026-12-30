@@ -10,10 +10,9 @@
 #include "assets/model/ModelLoaderAdapter.h"
 #include "assets/model/processors/AnimationProcessor.h"
 #include "assets/model/processors/TextureLoader.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "core/JobSystem.h"
 #include "core/LoadProgress.h"
-#include "renderer/Renderer.h"
 #include "scene/AnimationSystem.h"
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
@@ -47,11 +46,6 @@ using namespace DirectX;
 #ifndef DX_SAMPLES_DIR
 #define DX_SAMPLES_DIR ""
 #endif
-
-// The loaders' default constructors ask the Renderer for its device; the test hands the loader a device itself, and this is
-// the one function of the renderer those constructors link against.
-static std::shared_ptr<RHI::IGraphicsDevice> g_device;
-namespace DXEngine { std::shared_ptr<RHI::IGraphicsDevice> Renderer::PrimaryDevice() { return g_device; } }
 
 static int g_failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++g_failures; } } while (0)
@@ -736,7 +730,6 @@ int main(int argc, char** argv)
         std::printf("model_loader_tests: SKIPPED (no D3D11 device could be created)\n");
         return 0;
     }
-    g_device = device;
     CheckClipNames();
     std::printf("GPU: %s\n", device->GetCapabilities().deviceName.c_str());
     if (argc >= 3 && std::string(argv[1]) == "--list")
@@ -863,7 +856,6 @@ int main(int argc, char** argv)
     CHECK(loader.LoadModel(std::string(DX_TEST_DATA_DIR) + "/does_not_exist.fbx") == nullptr && loader.HasError());
 
     loader.ClearCache();
-    g_device.reset();
     if (g_failures) { std::printf("%d check(s) failed\n", g_failures); return 1; }
     std::printf("model_loader_tests: all passed\n");
     return 0;

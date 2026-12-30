@@ -3,12 +3,13 @@
 // No GPU: the "Game.exe" is a stand-in file and textures are checked by name, not decoded.
 #include "audio/SoundComponents.h"
 #include "assets/AssetNames.h"
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelCache.h"
 #include "assets/model/ModelImportSettings.h"
 #include "assets/model/ModelFiles.h"
 #include "assets/model/TextureSearch.h"
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "game/GameBuild.h"
 #include "game/SceneFiles.h"
 #include "platform/windows/ProgramIcon.h"
@@ -889,6 +890,7 @@ static int BuildByHand(char** argv)
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc == 5) return BuildByHand(argv);
     if (argc == 2) return 0;                                 // (TestIcon starts a copy of this program)
     struct Test { const char* name; void (*fn)(); };

@@ -130,7 +130,7 @@ Each is finished, tested and committed before the next one starts.
 | `physics/PhysicsShape` | Makes shapes: box, sphere, capsule, hull, triangles, ground, several together |
 | `physics/ConvexPieces` | A model cut into a few pieces without hollows, for what falls (`convex_pieces_tests`) |
 | `physics/PhysicsWorld` | The world: bodies, rays, swept balls, characters. With `PhysicsShape.cpp` the only place that knows Jolt |
-| `physics/ColliderComponent.h` | The component |
+| `scene/ColliderComponent.h` | The component |
 | `physics/ColliderShapes` | From a Collider or a piece of terrain to a shape; "Fit to the model" |
 | `physics/ScenePhysics` | Keeps a world in step with a scene: what was made, removed, changed or moved |
 
@@ -195,7 +195,7 @@ about 390 of them solid at a time takes 0.007 ms a frame on average and 0.5 ms a
 | File | What it does |
 |---|---|
 | `physics/TriggerComponent.h` | A box, sphere or capsule, and who is `inside`, who `entered` and who `left` in this frame |
-| `game/Triggers` | Finds that out once a frame, after the characters have moved |
+| `physics/Triggers` | Finds that out once a frame, after the characters have moved |
 | `MoverComponent::trigger`, `stay` | The Trigger a Mover waits for, and how long it stays at the end after the last one left |
 
 - **A game reads it in its own system**: `for (entt::entity who : trigger.runtime.entered)`. Systems added after the built-in ones see somebody enter in

@@ -1,5 +1,5 @@
 #pragma once
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include <DirectXMath.h>
 #include <cstdint>
 

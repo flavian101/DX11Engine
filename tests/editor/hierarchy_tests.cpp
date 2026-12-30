@@ -7,7 +7,8 @@
 #include "editor/SceneEditing.h"
 #include "editor/TransformEditing.h"
 #include "editor/inspector/ComponentEditor.h"
-#include "physics/ColliderComponent.h"
+#include "game/BuiltinComponents.h"
+#include "scene/ColliderComponent.h"
 #include "renderer/Systems/LightPacking.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
@@ -397,6 +398,7 @@ static void TestCollisionShapes()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "scene: the roots in order, MoveSibling",            TestRootOrder },

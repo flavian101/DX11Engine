@@ -8,7 +8,7 @@
 //
 // game/SoundHost plays them, in the game and in the editor's Play.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <string>

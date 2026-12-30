@@ -2,6 +2,7 @@
 #include "game/AnimationSources.h"
 #include "game/GameSystems.h"
 #include "scene/Scene.h"
+#include "scene/TransformSystem.h"
 #include "scene/animation/RootMotion.h"
 #include <cmath>
 
@@ -30,7 +31,7 @@ namespace DXEngine
                     if (CharacterControllerComponent* c = body.TryGet<CharacterControllerComponent>())
                     {
                         if (step.weight < c->runtime.carried.weight) continue;       // (a rider and a horse: the one that is seen to go more)
-                        const XMMATRIX world = GameSystems::WorldNow(scene, animated);
+                        const XMMATRIX world = TransformSystem::WorldNow(scene, animated);
                         XMFLOAT3 move;
                         XMStoreFloat3(&move, XMVector3TransformNormal(XMLoadFloat3(&step.move), world));
                         const bool mirrored = XMVectorGetX(XMMatrixDeterminant(world)) < 0.0f;

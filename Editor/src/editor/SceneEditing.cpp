@@ -8,7 +8,7 @@
 #include "scene/ComponentRegistry.h"
 #include "scene/LinkedCopies.h"
 #include "scene/prefab/Prefab.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/ColliderShapes.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"

@@ -1,5 +1,5 @@
 // ============================================================================
-// terrain_gpu_render_tests: the GPU terrain draws the ground an ordinary mesh of it would (MeshResource::CreateTerrainChunk, every sample a
+// terrain_gpu_render_tests: the GPU terrain draws the ground an ordinary mesh of it would (TerrainMesh::CreateChunk, every sample a
 // vertex: the reference). The same scene is rendered both ways and the pictures are compared pixel by pixel:
 //   * every patch at full detail: the same picture (the patch shader rebuilds each vertex exactly: position, normal, tangent, UV)
 //   * the usual level of detail: close, with differences only far away
@@ -21,6 +21,7 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainMesh.h"
 #include "scene/terrain/TerrainChunks.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/TerrainGpu.h"
@@ -191,7 +192,7 @@ int main()
         if (!gpu)
         {
             const Heightfield& ground = *terrain.Get<TerrainComponent>().heightfield;
-            r.mesh = Mesh::CreateTerrainChunk(device, ground, TerrainChunks::Split(ground, TerrainChunks::kMaxCells).at(0), settings.uvRepeat);
+            r.mesh = TerrainMesh::CreateChunk(device, ground, TerrainChunks::Split(ground, TerrainChunks::kMaxCells).at(0), settings.uvRepeat);
         }
         renderer.SetTerrainDetail(range);
         renderer.Render(*view, &scene, camera);

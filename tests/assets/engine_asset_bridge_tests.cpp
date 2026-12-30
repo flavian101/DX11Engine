@@ -1,13 +1,14 @@
 // EngineAssetBridge: naming and finding assets with the model library and importer, with no device (generated meshes work
 // without one; texture loading does not, and says so). Ends with a scene saved through one bridge and loaded through a fresh one.
+#include "game/BuiltinComponents.h"
 #include "scene/animation/AnimationClip.h"
-#include "assets/EngineAssetBridge.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelAsset.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "assets/AssetNames.h"
-#include "assets/LoadedNames.h"
+#include "project/LoadedNames.h"
 #include "assets/RenamedFiles.h"
 #include "assets/model/ModelLoader.h"
 #include "resources/mesh/Mesh.h"
@@ -416,6 +417,7 @@ static void TestModelsSideBySide()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "generated meshes: name and rebuild",           TestGeneratedMeshes },

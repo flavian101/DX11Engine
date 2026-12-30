@@ -1,6 +1,7 @@
 // Water bodies (TerrainWater): a sea and a lake cut to the ground (none under hills or past the land), a river that runs downhill in a
 // carved bed and falls over a cliff, and all of it saved with the scene. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -544,6 +545,7 @@ static void TestUndoTakesBackTheWaterMade()
 
 int main()
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("TestASeaIsOnlyWhereTheGroundIsBelowIt\n");
     TestASeaIsOnlyWhereTheGroundIsBelowIt();

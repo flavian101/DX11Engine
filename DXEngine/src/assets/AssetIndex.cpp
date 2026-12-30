@@ -1,5 +1,4 @@
 #include "AssetIndex.h"
-#include "audio/SoundLibrary.h"
 #include "AssetCatalog.h"
 #include "FileOps.h"
 #include <algorithm>
@@ -141,7 +140,7 @@ namespace DXEngine::Assets
         if (e == ".dxmat") return AssetKind::Material;
         if (e == ".dxgraph") return AssetKind::MaterialGraph;
         if (e == ".ttf" || e == ".otf") return AssetKind::Font;
-        if (SoundLibrary::IsSoundExtension(e)) return AssetKind::Sound;
+        if (Assets::IsSoundExtension(e)) return AssetKind::Sound;
         if (OneOf(e, { ".hlsl", ".hlsli", ".fx", ".fxh" })) return AssetKind::Shader;
         return AssetKind::Other;
     }

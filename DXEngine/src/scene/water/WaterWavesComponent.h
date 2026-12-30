@@ -6,7 +6,7 @@
 namespace DXEngine
 {
     struct WaterBed;
-    struct WaveSurfaceDraw;                                  // what the shader needs of it (scene/water/WavesGpu.h)
+    struct WaveSurfaceDraw;                                  // what the shader needs of it (renderer/Systems/WavesGpu.h)
 
     // The waves of one lake or sea as they are now (written by WaterWaves; never saved, a copy starts anew).
     struct WaterWavesRuntime

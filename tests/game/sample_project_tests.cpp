@@ -2,9 +2,10 @@
 // is missing, and there is something to see and somebody to be: a sky with its light, trees standing on the ground, a player with eyes.
 // No GPU: textures are only checked to be there.
 #include "assets/AssetNames.h"
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/EngineRoot.h"
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "game/GameProject.h"
 #include "physics/ScenePhysics.h"
 #include "scene/Components.h"
@@ -47,6 +48,7 @@ struct FileCheckingBridge : EngineAssetBridge
 
 int main()
 {
+    UseBuiltinComponents();
     EngineRoot::Enter({ fs::path(DX_ENGINE_ROOT) });
     const fs::path folder = fs::path(DX_ENGINE_ROOT).parent_path() / "samples" / "Forest";
 

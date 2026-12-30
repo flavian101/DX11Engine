@@ -1,6 +1,6 @@
 #pragma once
-#include "AnimationEvents.h"
-#include "RootMotion.h"
+#include "scene/animation/AnimationEvents.h"
+#include "scene/animation/RootMotion.h"
 #include "scene/ComponentSerialization.h"
 
 namespace DXEngine

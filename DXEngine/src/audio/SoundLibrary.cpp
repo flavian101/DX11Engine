@@ -105,12 +105,6 @@ namespace DXEngine
     SoundLibrary::~SoundLibrary() = default;
     ma_resource_manager& SoundLibrary::Manager() { return m_Reading->manager; }
 
-    bool SoundLibrary::IsSoundExtension(const std::string& extension)
-    {
-        for (const char* known : { ".wav", ".mp3", ".flac", ".ogg" }) if (extension == known) return true;
-        return false;
-    }
-
     std::shared_ptr<const SoundFile> SoundLibrary::Get(const std::string& name)
     {
         std::shared_ptr<SoundFile>& file = m_Files[name];

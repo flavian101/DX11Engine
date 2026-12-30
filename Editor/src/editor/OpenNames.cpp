@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "OpenNames.h"
 #include "SceneFileController.h"
-#include "assets/LoadedNames.h"
+#include "project/LoadedNames.h"
 #include "scene/SceneSerializer.h"
 #include "scene/material/MaterialLibrary.h"
 #include "scene/prefab/PrefabLibrary.h"

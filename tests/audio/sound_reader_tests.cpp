@@ -1,5 +1,6 @@
 // Sound files (audio/SoundLibrary, with miniaudio): every kind of .wav, .flac, .mp3 and .ogg, what is no sound, names with letters of their own, from the middle on,
 // round and round without a gap, long ones read while they are heard, what stays in memory.
+#include "assets/AssetCatalog.h"
 #include "SoundTestFiles.h"
 #include "audio/SoundLibrary.h"
 #include "audio/SoundMixer.h"
@@ -95,7 +96,7 @@ static void Wavs(SoundLibrary& library, const fs::path& dir)
         CHECK(file->GetState() == SoundFile::State::Failed && !file->Problem().empty() && Hear(library, file, 100).empty());
         std::printf("  %s: %s\n", bad, file->Problem().c_str());
     }
-    CHECK(SoundLibrary::IsSoundExtension(".flac") && SoundLibrary::IsSoundExtension(".ogg") && !SoundLibrary::IsSoundExtension(".png"));
+    CHECK(Assets::IsSoundExtension(".flac") && Assets::IsSoundExtension(".ogg") && !Assets::IsSoundExtension(".png"));
 }
 
 // An .mp3 or .flac made by Windows. False: this Windows cannot.

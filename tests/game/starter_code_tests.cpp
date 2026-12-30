@@ -1,5 +1,6 @@
 // The code a project begins with (cmake/templates/GameCode.cpp, Tools > Code > Add code to this project): it is built into this program as it stands, and does what
 // it says: a component that is saved, and a system that lets an object float up and down.
+#include "game/BuiltinComponents.h"
 #include "game/GameCode.h"
 #include "game/GameSystems.h"
 #include "scene/Components.h"
@@ -28,6 +29,7 @@ struct NullBridge : IAssetBridge
 
 int main()
 {
+    UseBuiltinComponents();
     GameRuntime game;
     const std::string error = GameSystems::RegisterWithGame(game, [] { return PlayerInput{}; }, RegisterGameCode);
     CHECK(error.empty());

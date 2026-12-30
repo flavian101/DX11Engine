@@ -1,7 +1,7 @@
 #pragma once
 #include "../Core/FrameContext.h"
 #include "renderer/ConstantBufferTypes.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <functional>
 #include <memory>
 #include <vector>

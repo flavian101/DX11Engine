@@ -5,11 +5,13 @@
 #include "game/GameCode.h"
 #include "game/SceneChanger.h"
 #include "game/PathsSystem.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "game/WaterRipples.h"
 #include "input/InputActions.h"
 #include "physics/ColliderShapes.h"
 #include "scene/Scene.h"
+#include "scene/SpringArm.h"
+#include "scene/TransformSystem.h"
 #include "physics/ScenePhysics.h"
 #include <algorithm>
 #include <cmath>
@@ -165,34 +167,6 @@ namespace DXEngine
                 std::shared_ptr<ScenePhysics> m_Physics;
             };
 
-            // Puts the arm's camera at 'origin' + the arm's turn applied to the arm's offset and length, cut to 'fraction' of it, and
-            // returns where that is (world). The camera looks the way the arm looks.
-            XMFLOAT3 PlaceAt(Scene& scene, Entity arm, Entity camera, const XMFLOAT3& origin, const SpringArmComponent& a, float distance)
-            {
-                const XMMATRIX armWorld = WorldNow(scene, arm);
-                XMVECTOR scale, turn, position;
-                XMFLOAT3 at = origin;
-                if (!XMMatrixDecompose(&scale, &turn, &position, armWorld)) return at;
-                const XMVECTOR reach = XMVectorSet(a.offset.x, a.offset.y, -(std::max)(a.length, 0.0f), 0.0f);
-                const float full = XMVectorGetX(XMVector3Length(reach));
-                const float f = full > 1e-5f ? std::clamp(distance / full, 0.0f, 1.0f) : 0.0f;
-                XMStoreFloat3(&at, XMVectorAdd(XMLoadFloat3(&origin), XMVectorScale(XMVector3Rotate(reach, turn), f)));
-
-                XMVECTOR det;
-                const XMMATRIX toArm = XMMatrixInverse(&det, armWorld);
-                if (std::fabs(XMVectorGetX(det)) < 1e-12f) return at;           // a zero scale: the camera cannot be placed under it
-                TransformComponent& ct = camera.Get<TransformComponent>();
-                XMStoreFloat3(&ct.position, XMVector3TransformCoord(XMLoadFloat3(&at), toArm));
-                ct.rotation = { 0.0f, 0.0f, 0.0f, 1.0f };
-                return at;
-            }
-
-            float ArmReach(const SpringArmComponent& a)
-            {
-                const float l = (std::max)(a.length, 0.0f);
-                return std::sqrt(a.offset.x * a.offset.x + a.offset.y * a.offset.y + l * l);
-            }
-
             // the yaw of a rotation: the angle about +Y of its +Z axis laid flat
             float YawOf(const XMFLOAT4& rotation)
             {
@@ -204,9 +178,7 @@ namespace DXEngine
 
         Entity CharacterCamera(Scene& scene, Entity character)
         {
-            for (Entity child = scene.FirstChild(character); child.IsValid(); child = scene.NextSibling(child))
-                if (child.Has<CameraComponent>() && child.Has<TransformComponent>()) return child;
-            return Entity();
+            return SpringArm::CameraOf(scene, character);      // the same rule: the first child with a camera
         }
 
         Entity LookPivot(Scene& scene, Entity character)
@@ -216,34 +188,10 @@ namespace DXEngine
             return CharacterCamera(scene, character);
         }
 
-        Entity ArmCamera(Scene& scene, Entity arm)
-        {
-            return CharacterCamera(scene, arm);            // the same rule: the first child with a camera
-        }
-
-        XMMATRIX WorldNow(Scene& scene, Entity entity)
-        {
-            XMMATRIX world = XMMatrixIdentity();
-            for (Entity e = entity; e.IsValid(); e = scene.GetParent(e))   // (row vectors: own, then the parent's, ...)
-                if (const TransformComponent* t = e.TryGet<TransformComponent>()) world = XMMatrixMultiply(world, t->Local());
-            return world;
-        }
-
-        bool PlaceArmCamera(Scene& scene, Entity arm)
-        {
-            const SpringArmComponent* a = arm.TryGet<SpringArmComponent>();
-            Entity camera = ArmCamera(scene, arm);
-            if (!a || !camera.IsValid() || !arm.Has<TransformComponent>()) return false;
-            XMFLOAT3 origin;
-            XMStoreFloat3(&origin, WorldNow(scene, arm).r[3]);
-            PlaceAt(scene, arm, camera, origin, *a, ArmReach(*a));
-            return true;
-        }
-
         void StepSpringArm(Scene& scene, const ScenePhysics& physics, Entity arm, float dt)
         {
             SpringArmComponent* own = arm.TryGet<SpringArmComponent>();
-            Entity camera = ArmCamera(scene, arm);
+            Entity camera = SpringArm::CameraOf(scene, arm);
             if (!own || !camera.IsValid() || !arm.Has<TransformComponent>()) return;
             dt = std::clamp(dt, 0.0f, GameClock::kLongestStep);
             SpringArmRuntime& rt = own->runtime;
@@ -252,9 +200,9 @@ namespace DXEngine
             zoomed.length *= rt.zoom;
             const SpringArmComponent* a = &zoomed;
             XMFLOAT3 pivot;
-            const XMMATRIX armWorld = WorldNow(scene, arm);
+            const XMMATRIX armWorld = TransformSystem::WorldNow(scene, arm);
             XMStoreFloat3(&pivot, armWorld.r[3]);
-            const float reach = ArmReach(*a);
+            const float reach = SpringArm::Reach(*a);
             if (!rt.started) { rt.started = true; rt.origin = pivot; rt.length = reach; }
 
             // ---- lag: the camera's end of the arm follows the arm, a little late (and never more than maxLag behind)
@@ -293,7 +241,7 @@ namespace DXEngine
             if (allowed < rt.length) rt.length = allowed;                                     // in: at once (never through a wall)
             else rt.length += (allowed - rt.length) * (1.0f - std::exp(-6.0f * dt));         // out: eased
 
-            PlaceAt(scene, arm, camera, rt.origin, *a, rt.length);
+            SpringArm::PlaceAt(scene, arm, camera, rt.origin, *a, rt.length);
         }
 
         std::unique_ptr<IGameSystem> MakePhysicsSystem(std::shared_ptr<ScenePhysics> physics) { return std::make_unique<PhysicsSystem>(std::move(physics)); }

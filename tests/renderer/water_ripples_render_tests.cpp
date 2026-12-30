@@ -24,7 +24,7 @@
 #include "scene/Scene.h"
 #include "scene/SceneFactory.h"
 #include "scene/TransformSystem.h"
-#include "scene/water/RippleGpu.h"
+#include "renderer/Systems/RippleGpu.h"
 #include "scene/water/WaterRipplesComponent.h"
 #include <d3d11.h>
 #include <d3d11sdklayers.h>

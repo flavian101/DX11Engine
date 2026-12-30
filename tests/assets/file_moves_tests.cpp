@@ -2,7 +2,7 @@
 // Real files in a temporary folder.
 #include "assets/AssetNames.h"
 #include "assets/AssetReferences.h"
-#include "assets/FileMoves.h"
+#include "project/FileMoves.h"
 #include "assets/FileOps.h"
 #include "assets/model/ModelFiles.h"
 #include <chrono>

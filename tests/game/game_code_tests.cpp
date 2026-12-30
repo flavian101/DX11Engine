@@ -7,10 +7,11 @@
 #include "editor/PlayMode.h"
 #include "editor/SceneEditing.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "game/BuiltinComponents.h"
 #include "game/GameLoop.h"
 #include "game/GameSystems.h"
-#include "game/Triggers.h"
-#include "physics/ColliderComponent.h"
+#include "physics/Triggers.h"
+#include "scene/ColliderComponent.h"
 #include "physics/ScenePhysics.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ComponentFields.h"
@@ -307,6 +308,7 @@ static void TestCodeThatFails()
 
 int main()
 {
+    UseBuiltinComponents();
     // as a host does it, once
     const std::string failed = GameSystems::RegisterWithGame(g_Game, [] { return g_Keys; }, &RegisterGameCode);
     CHECK(failed.empty());

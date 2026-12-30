@@ -17,7 +17,7 @@
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
 #include "resources/material/Material.h"
-#include "scene/ParticleSerialization.h"
+#include "particles/ParticleSerialization.h"
 #include "scene/animation/AnimationClip.h"
 #include "processors/AnimationProcessor.h"
 #include "processors/CollisionImport.h"

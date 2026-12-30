@@ -46,8 +46,8 @@
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/TerrainGpu.h"
-#include "scene/water/RippleGpu.h"
-#include "scene/water/WavesGpu.h"
+#include "renderer/Systems/RippleGpu.h"
+#include "renderer/Systems/WavesGpu.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include <cassert>

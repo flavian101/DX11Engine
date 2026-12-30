@@ -10,7 +10,7 @@
 //
 // The questions are asked on worker threads: a rule reads the place it is given and nothing else.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <string>

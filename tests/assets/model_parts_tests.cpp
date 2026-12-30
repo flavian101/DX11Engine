@@ -6,7 +6,7 @@
 #include "assets/model/processors/LightImport.h"
 #include "assets/model/processors/LodImport.h"
 #include "assets/model/processors/MaterialMapPlan.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"

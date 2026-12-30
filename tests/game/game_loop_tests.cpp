@@ -2,6 +2,7 @@
 // another scene, how a game ends. No GPU and no sound; the window is never shown. Without a screen it prints SKIPPED.
 #include "events/KeyEvent.h"
 #include "events/MouseEvent.h"
+#include "game/BuiltinComponents.h"
 #include "game/GameLoop.h"
 #include "core/GameClock.h"
 #include "platform/windows/Window.h"
@@ -263,6 +264,7 @@ static void TestToAnotherScene()
 
 int main()
 {
+    UseBuiltinComponents();
     TestTheOrder();
     TestToAnotherScene();
     TestAHitch();

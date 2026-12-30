@@ -1,7 +1,8 @@
 // The same game at 20, 30, 60, 144 and 240 pictures a second, and at an uneven rate: who jumps, runs, climbs, turns or rides gets to the same place.
 // No GPU and no window.  --show prints what each came to.
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "scene/Components.h"
 #include "scene/GameRuntime.h"
@@ -195,6 +196,7 @@ static std::vector<Result> Arm(const Rate& rate)
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     g_show = argc > 1 && !std::strcmp(argv[1], "--show");
     const Case cases[] = { { "a jump while running", Jump }, { "getting going and stopping", Run }, { "a horse in a bend", Horse }, { "stairs", Stairs }, { "a hill", Hill },
                            { "off a tower", Fall }, { "on a lift", Lift }, { "a crate that is pushed", Crate }, { "the camera on its arm", Arm } };

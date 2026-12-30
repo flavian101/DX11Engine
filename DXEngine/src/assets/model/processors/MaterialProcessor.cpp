@@ -5,7 +5,6 @@
 #include "resources/material/Material.h"
 #include "TextureLoader.h"
 #include "RHI/GraphicsDevice.h"
-#include "renderer/Renderer.h"
 #include "MaterialMapPlan.h"
 #include "assets/model/GltfNotes.h"
 #include <assimp/GltfMaterial.h>      // AI_MATKEY_GLTF_ALPHAMODE
@@ -16,12 +15,8 @@
 namespace DXEngine
 {
 	MaterialProcessor::MaterialProcessor(std::shared_ptr<TextureLoader> textureLoader)
-		: m_TextureLoader(textureLoader), m_MaterialsProcessed(0)
+		: m_TextureLoader(std::move(textureLoader)), m_MaterialsProcessed(0)
 	{
-		if (!m_TextureLoader)
-		{
-			m_TextureLoader = std::make_shared<TextureLoader>(Renderer::PrimaryDevice());
-		}
 	}
 
 	std::shared_ptr<Material> MaterialProcessor::ProcessMaterial(

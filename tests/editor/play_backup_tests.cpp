@@ -1,7 +1,8 @@
 // What is not saved survives a game that takes the editor down: the copy of a scene with its sculpted grounds (SceneCopy), opening one in place of its
 // scene (SceneFileController), and when a copy is made, offered and removed (PlayBackup), with a second process that is ended while it "plays".
 // Real files in the temporary folder. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelImporter.h"
 #include "editor/EditorContext.h"
 #include "editor/PlayBackup.h"
@@ -320,6 +321,7 @@ static void TestTooMany()
 
 int main(int count, char** args)
 {
+    UseBuiltinComponents();
     if (count > 1 && std::string(args[1]) == "--play")
     {
         Editor e;

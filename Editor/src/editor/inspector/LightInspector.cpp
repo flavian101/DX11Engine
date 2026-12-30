@@ -3,7 +3,7 @@
 #include "editor/inspector/FieldRows.h"
 #include "editor/PropertyGrid.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
-#include "renderer/Core/ColorTemperature.h"
+#include "core/ColorTemperature.h"
 
 #include "imgui.h"
 #include <algorithm>

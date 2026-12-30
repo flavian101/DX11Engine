@@ -4,7 +4,7 @@
 // (TransformSystem::Update). Planning reads the scene, on its thread; Make is the slow part and may run on a worker (ShapeCache does that,
 // and keeps what was made).
 // ============================================================================
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/PhysicsShape.h"
 #include "scene/Scene.h"
 #include <memory>

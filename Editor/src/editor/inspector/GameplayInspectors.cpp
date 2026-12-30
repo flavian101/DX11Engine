@@ -10,6 +10,7 @@
 #include "input/InputActions.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneFactory.h"
+#include "scene/SpringArm.h"
 #include "scene/ViewRange.h"
 
 #include "imgui.h"
@@ -190,7 +191,7 @@ namespace DXEngine
             const char* Name() const override { return "Spring Arm"; }
         protected:
             void KeepOnPaste(SpringArmComponent& pasted, const SpringArmComponent&) const override { pasted.runtime = {}; }
-            void Placed(EditorContext& ctx, Entity e) const { if (ctx.scene) GameSystems::PlaceArmCamera(*ctx.scene, e); }
+            void Placed(EditorContext& ctx, Entity e) const { if (ctx.scene) SpringArm::PlaceCamera(*ctx.scene, e); }
         public:
             bool PasteValues(EditorContext& ctx, Entity e, const void* values) override
             {
@@ -208,7 +209,7 @@ namespace DXEngine
             {
                 if (!ImGui::MenuItem(Name())) return false;
                 e.Add<SpringArmComponent>();
-                if (ctx.scene) GameSystems::PlaceArmCamera(*ctx.scene, e);
+                if (ctx.scene) SpringArm::PlaceCamera(*ctx.scene, e);
                 return true;
             }
 
@@ -226,18 +227,18 @@ namespace DXEngine
                     rows.Rest();
                 }
                 if (!ctx.scene) return;
-                if (!GameSystems::ArmCamera(*ctx.scene, e).IsValid())
+                if (!SpringArm::CameraOf(*ctx.scene, e).IsValid())
                 {
                     PropertyGrid::Note("No camera child: the arm holds nothing.");
                     if (ImGui::SmallButton("Add a camera child"))
                     {
                         SceneFactory::CreateCamera(*ctx.scene, "Camera", e);
-                        GameSystems::PlaceArmCamera(*ctx.scene, e);
+                        SpringArm::PlaceCamera(*ctx.scene, e);
                         ctx.MarkEdited();
                     }
                 }
                 else if (changed)
-                    GameSystems::PlaceArmCamera(*ctx.scene, e);              // the camera follows the length and offset as they are edited
+                    SpringArm::PlaceCamera(*ctx.scene, e);              // the camera follows the length and offset as they are edited
             }
         };
 

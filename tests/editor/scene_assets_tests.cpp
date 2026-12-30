@@ -1,6 +1,7 @@
 // SceneAssets (which files the open scene uses, and which are not there) and what the Content Browser and the Inspector make of it. Real files in a
 // temporary folder, real ImGui frames without a window or a GPU. "--look <folder>" also writes pictures.
 #include "AssetsBench.h"
+#include "game/BuiltinComponents.h"
 
 // ------------------------------------------------------------------------------------------------ tests
 static void TheList()
@@ -378,6 +379,7 @@ static void CopiedIn()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     struct { const char* name; void (*run)(); } tests[] = { { "the list", TheList }, { "a file is found again", Found }, { "files in a prefab", InAPrefab },

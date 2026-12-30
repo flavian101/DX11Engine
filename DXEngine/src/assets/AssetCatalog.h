@@ -17,6 +17,9 @@ namespace DXEngine::Assets
     // The same list as a Win32 file dialog filter and as text, for menus and messages: ".fbx .obj .gltf ..."
     std::vector<std::string> ModelExtensions();            // ".fbx", ".obj", ... (lower case, with the dot)
 
+    // ".wav" ... with its dot, in small letters: the files the engine plays (audio/SoundLibrary.h), which are listed as sounds.
+    bool IsSoundExtension(const std::string& extension);
+
     struct ModelFile
     {
         std::string path;        // relative to the scanned folder, '/' separators ("ship/dutch_ship.fbx")

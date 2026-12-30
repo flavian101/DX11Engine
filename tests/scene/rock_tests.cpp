@@ -1,7 +1,8 @@
 // Rocks made from settings and sculpted (scene/rock): the ball they are made from, the shape the settings give, the sculpting brushes and
 // what happens to sculpting when the detail or the settings change, picking, the mesh and its colours, the Rock component's mesh built
 // only when something changed, and a rock kept in a scene file and an undo snapshot. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/mesh/MeshResource.h"
@@ -429,6 +430,7 @@ static void TestUndoTakesBackTheMeshesMade()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "rock: the ball",                       TestTheBall },
         { "rock: the shape",                      TestTheShape },

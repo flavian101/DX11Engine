@@ -5,7 +5,7 @@
 #include "core/JobSystem.h"
 #include "core/Log.h"
 #include "resources/mesh/MeshResource.h"
-#include "scene/ParticleSerialization.h"
+#include "particles/ParticleSerialization.h"
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>

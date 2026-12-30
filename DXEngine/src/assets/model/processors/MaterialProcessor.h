@@ -19,7 +19,7 @@ namespace DXEngine
 	class MaterialProcessor
 	{
 	public:
-		MaterialProcessor(std::shared_ptr<TextureLoader> textureLoader);
+		explicit MaterialProcessor(std::shared_ptr<TextureLoader> textureLoader);      // (never null)
 
 		// 'warnings' (optional) collects what was left out and why: a map that is not used, a file that would not load.
 		std::shared_ptr<Material> ProcessMaterial(

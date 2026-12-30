@@ -4,7 +4,7 @@
 //   the node    is in the instance's matrix, in the column a world matrix does not use: row0.w = its first column, row1.w = its first row,
 //               row2.w = its level (it takes every 2^level-th sample). The rest of the matrix is the terrain's world matrix.
 //   the ground  is t45, the heights with a one-sample RIM (texel (c + 1, r + 1) = sample (c, r)), so the slope at an edge is computed exactly
-//               as the reference mesh (MeshResource::CreateTerrainChunk) computes it, the neighbour's height included where another terrain carries the ground on.
+//               as the reference mesh (TerrainMesh::CreateChunk) computes it, the neighbour's height included where another terrain carries the ground on.
 //   the slide   (geomorphing) of TerrainQuadtree::VertexPosition, which is the tested reference: over the last part of its range a vertex
 //               slides onto the grid of the level above, and once there follows that grid's own slide (it CASCADES), so where a vertex ends
 //               up depends only on where it is. Both sides of a join between two levels compute the same points: no cracks.

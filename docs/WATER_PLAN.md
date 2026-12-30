@@ -81,7 +81,7 @@ Add component > *Water ripples* on a River, Lake or Sea; it shows in Play. *Wate
 | `scene/water/WaterQuery` | How high the surface is at a place, from the water's own mesh (a river's slope as well). Phases 2 and 4 build on it |
 | `scene/water/WaterRipplesComponent.h` | The two components and what belongs to a running game |
 | `game/WaterRipples` | Who does what to the water: characters, Rigid bodies by their shape's outline, disturbers, rain |
-| `scene/water/RippleGpu` | The slopes as a texture, only the rows that changed |
+| `renderer/Systems/RippleGpu` | The slopes as a texture, only the rows that changed |
 | `Water.ps.hlsl` (`WATER_RIPPLES`) | Adds them to the waves. A shader variant of its own: water without the component takes the old path |
 
 - Something that falls in makes a dimple once, the deeper the faster it falls.
@@ -129,7 +129,7 @@ editor too, as the ripples of the water do.
 | `scene/water/WaterBed` | How deep the water is and where it is, from the terrain: waves get calm in the shallows and end at the shore |
 | `scene/water/WaveGrid` | Which squares of the grid are drawn: small near the eye, twice as large with each doubling of the distance, sliding into each other without gaps |
 | `scene/water/WaterWaves` | Brings them up to date in a scene, one clock for all. `LiftAt(water, x, z, ahead)` is how high the surface stands over still water, now or in a moment: what phase 2 asks |
-| `scene/water/WavesGpu`, `RippleImage` | The bed as a texture, the numbers of a draw, and one square of small ripples that the shader lays over the waves in three sizes |
+| `renderer/Systems/WavesGpu`, `RippleImage` | The bed as a texture, the numbers of a draw, and one square of small ripples that the shader lays over the waves in three sizes |
 | `WaterWaves.vs.hlsl`, `waterwaves.hlsli`, `Water.ps.hlsl` (`WATER_WAVES`) | The same formula on the graphics card. A shader variant of its own: water without the component is drawn from the same instructions as before |
 
 - What is drawn is within 0.3 to 1.6 cm of `LiftAt` near the eye; checked in the picture too, with plates 2 cm over and 2 cm under the water. Further away the grid

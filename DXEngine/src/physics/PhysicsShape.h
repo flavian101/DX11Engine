@@ -33,7 +33,7 @@ namespace DXEngine
         PhysicsShapePtr Scaled(const PhysicsShapePtr& shape, const DirectX::XMFLOAT3& scale);
         // Ground: columns x rows heights, row by row (at [row * columns + column]), one every 'spacingX' metres along +X
         // (columns) and 'spacingZ' along +Z (rows) from 'corner'. Its squares are split into triangles the way the terrain's drawn mesh is
-        // (MeshResource::CreateTerrainChunk), so what one stands on is what one sees.
+        // (TerrainMesh::CreateChunk), so what one stands on is what one sees.
         PhysicsShapePtr Ground(const std::vector<float>& heights, uint32_t columns, uint32_t rows, float spacingX, float spacingZ,
                                const DirectX::XMFLOAT3& corner);
 

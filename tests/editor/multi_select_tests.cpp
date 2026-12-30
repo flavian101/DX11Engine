@@ -7,6 +7,7 @@
 #include "editor/SceneEditing.h"
 #include "editor/SelectionHighlights.h"
 #include "editor/ViewportMath.h"
+#include "game/BuiltinComponents.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
 #include "resources/mesh/Mesh.h"
@@ -377,6 +378,7 @@ static void TestSelectionHighlights()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "selection: an ordered set with a primary",       TestSelectionSet },

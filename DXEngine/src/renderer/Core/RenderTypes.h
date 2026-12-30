@@ -125,9 +125,9 @@ namespace DXEngine
                                                  // their vertices twice and hide little; drawn with the usual depth test instead)
         // The GPU terrain: every instance is one quadtree node of the patch (its matrix carries the node), placed by this. Null for everything else.
         const TerrainPatchDraw* terrainPatch = nullptr;
-        // Water with a WaterRipplesComponent: the rings on it (scene/water/RippleGpu.h). Null for everything else, which has its shader without them.
+        // Water with a WaterRipplesComponent: the rings on it (renderer/Systems/RippleGpu.h). Null for everything else, which has its shader without them.
         const RippleDraw* ripples = nullptr;
-        // A lake or a sea with a WaterWavesComponent: its waves (scene/water/WavesGpu.h), and every instance is one node of its grid. Null for everything else.
+        // A lake or a sea with a WaterWavesComponent: its waves (renderer/Systems/WavesGpu.h), and every instance is one node of its grid. Null for everything else.
         const WaveDraw* waves = nullptr;
         // Things far away, drawn as pictures of themselves (renderer/Impostors). Null for everything else.
         const ImpostorDraw* impostor = nullptr;

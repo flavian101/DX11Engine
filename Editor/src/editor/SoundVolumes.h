@@ -3,7 +3,7 @@
 // SoundVolumes: how loud the game's music, effects ... are to each other (SoundMix). They belong to the project (.dxproject), and Build Game gives them to the
 // game. View > Sound volumes; Play uses them, too.
 // ============================================================================
-#include "assets/Project.h"
+#include "project/Project.h"
 #include <filesystem>
 #include <functional>
 #include <string>

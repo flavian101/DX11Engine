@@ -1,7 +1,8 @@
-// Terrain chunk meshes (MeshResource::CreateTerrainChunk): a window of the ground as an ordinary mesh, in the terrain's own space; together
+// Terrain chunk meshes (TerrainMesh::CreateChunk): a window of the ground as an ordinary mesh, in the terrain's own space; together
 // they are the same ground as one big mesh, with no crack and no lighting seam where two meet. The GPU terrain computes every vertex the
 // same way (terrain_gpu_render_tests). No GPU, no window: meshes are built without a device.
 #include "scene/terrain/Heightfield.h"
+#include "scene/terrain/TerrainMesh.h"
 #include "scene/terrain/TerrainChunks.h"
 #include "resources/mesh/Mesh.h"
 #include <algorithm>
@@ -42,7 +43,7 @@ struct ChunkMesh { TerrainChunk chunk; std::shared_ptr<Mesh> mesh; };
 static std::vector<ChunkMesh> ChunkMeshes(const Heightfield& ground, uint32_t cells, float uvRepeat, std::nullptr_t)
 {
     std::vector<ChunkMesh> out;
-    for (const TerrainChunk& c : TerrainChunks::Split(ground, cells)) out.push_back({ c, Mesh::CreateTerrainChunk(nullptr, ground, c, uvRepeat) });
+    for (const TerrainChunk& c : TerrainChunks::Split(ground, cells)) out.push_back({ c, TerrainMesh::CreateChunk(nullptr, ground, c, uvRepeat) });
     return out;
 }
 
@@ -133,7 +134,7 @@ static std::vector<Triangle> Triangles(const MeshResource& m)
 static void TestChunksTogetherAreTheSingleMesh()
 {
     const Heightfield ground = Hills(41, 29, 1.0f);
-    auto whole = Mesh::CreateTerrain(nullptr, ground, 1.0f);
+    auto whole = TerrainMesh::Create(nullptr, ground, 1.0f);
     std::vector<Triangle> expected = Triangles(*whole->GetResource());
     std::vector<Triangle> got;
     for (const auto& cm : ChunkMeshes(ground, 8, 1.0f, nullptr))
@@ -153,7 +154,7 @@ static void TestFlatAndPlanarGroundLightsLikeTheSingleMesh()
     Heightfield ramp(33, 33, 1.0f);
     for (uint32_t r = 0; r < 33; ++r)
         for (uint32_t c = 0; c < 33; ++c) ramp.At(c, r) = 0.3f * ramp.SampleX(c) - 0.2f * ramp.SampleZ(r);
-    auto whole = Mesh::CreateTerrain(nullptr, ramp, 2.0f);
+    auto whole = TerrainMesh::Create(nullptr, ramp, 2.0f);
     for (const auto& cm : ChunkMeshes(ramp, 8, 2.0f, nullptr))
         for (uint32_t r = 2; r + 2 < cm.chunk.rows; ++r)          // away from the edge of the whole ground, where the single mesh clamps
             for (uint32_t col = 2; col + 2 < cm.chunk.columns; ++col)
@@ -164,7 +165,7 @@ static void TestFlatAndPlanarGroundLightsLikeTheSingleMesh()
                 CHECK(Near(a.x, b.x, 1e-3f) && Near(a.y, b.y, 1e-3f) && Near(a.z, b.z, 1e-3f) && a.w == b.w);
             }
 
-    // flat ground is lit face up: every triangle's front side is the up side (the winding of CreateTerrain)
+    // flat ground is lit face up: every triangle's front side is the up side (the winding of MeshResource::CreatePlane)
     Heightfield flat(17, 17, 1.0f);
     for (const auto& cm : ChunkMeshes(flat, 8, 1.0f, nullptr))
     {

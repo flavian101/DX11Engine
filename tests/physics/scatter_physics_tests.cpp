@@ -1,6 +1,7 @@
 // The solid things of a Scatter (physics/ScatterPhysics, ScatterSolids): a trunk stops the player and the needles over it do not, a rock is
 // its hull, all of it only near somebody, in step with what changes while the game runs. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "physics/ScatterSolids.h"
 #include "physics/ScenePhysics.h"
 #include "physics/ShapeCache.h"
@@ -280,6 +281,7 @@ static void TestSaved()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "nothing is solid unless asked",       TestOnlyWhenAsked },

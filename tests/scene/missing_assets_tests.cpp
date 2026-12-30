@@ -2,6 +2,7 @@
 // lost when it is saved, and it is whole again when they are back. No GPU, no files: a bridge that knows what is "there".
 #include "FakeProject.h"
 #include "assets/AssetReferences.h"
+#include "game/BuiltinComponents.h"
 #include "resources/material/Material.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Scene.h"
@@ -501,6 +502,7 @@ static void TestLayerRoughness()
 
 int main()
 {
+    UseBuiltinComponents();
     struct { const char* name; void (*run)(); } tests[] = { { "References", TestReferences }, { "NothingIsLost", TestNothingIsLost }, { "StandIns", TestStandIns },
         { "ReplacedByHand", TestReplacedByHand }, { "FoundElsewhere", TestFoundElsewhere }, { "Prefab", TestPrefab }, { "RenameFiles", TestRenameFiles }, { "UndoAndPrefabFiles", TestUndoAndPrefabFiles }, { "NotTheSameFile", TestNotTheSameFile }, { "Rocks", TestRocks },
         { "LayerRoughness", TestLayerRoughness } };

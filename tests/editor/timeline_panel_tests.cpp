@@ -7,6 +7,7 @@
 #include "editor/TimelinePanel.h"
 #include "editor/UndoHistory.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "game/BuiltinComponents.h"
 #include "resources/material/Material.h"
 #include "scene/Components.h"
 #include "scene/LinkedCopies.h"
@@ -395,6 +396,7 @@ static void TestSavedInBetween()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--look") g_look = argv[i + 1];
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {

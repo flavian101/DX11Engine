@@ -1,5 +1,5 @@
 #pragma once
-#include "game/PlayerInput.h"
+#include "input/PlayerInput.h"
 #include <memory>
 
 namespace DXEngine

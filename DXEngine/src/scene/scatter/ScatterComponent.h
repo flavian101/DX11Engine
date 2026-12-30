@@ -10,7 +10,7 @@
 //
 // The things are not entities: they are drawn instanced, by tile.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include "scene/scatter/ScatterMask.h"
 #include "scene/scatter/ScatterPlanted.h"
 #include "scene/scatter/ScatterRules.h"

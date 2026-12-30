@@ -13,7 +13,7 @@
 // A keyed value IS its value at time 0 whenever the scene is written: what is in the file, what is seen before it starts and where it starts from
 // are one and the same (Keyframes::Rest; the editor's Timeline shows other moments only between two steps).
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <cstdint>
 #include <string>

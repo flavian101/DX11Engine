@@ -3,7 +3,7 @@
 // camera (FlyCameraController). No window, no GPU: positions and matrices.
 // ============================================================================
 #include "camera/Camera.h"
-#include "camera/FlyCameraController.h"
+#include "game/FlyCameraController.h"
 #include "editor/EditorCamera.h"
 #include "editor/CameraPilot.h"
 #include "editor/EditorContext.h"

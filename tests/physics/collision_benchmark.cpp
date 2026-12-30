@@ -9,7 +9,8 @@
 //   off     centimetres between where a line from outside meets the model and where it meets the shape: the middle one, and the worst of twenty
 //   air     lines that go past the model but meet the shape, of a hundred that go past it
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/ImportLog.h"
 #include "assets/model/ModelImporter.h"
 #include "assets/model/ModelLibrary.h"
@@ -195,6 +196,7 @@ static void Box(Corners& out, const XMFLOAT3& lo, const XMFLOAT3& hi)
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc >= 3) return OfScene(argv[1], argv[2], argc > 3 ? argv[3] : "");
     ColliderShapes::Plan plan;
     plan.collider.shape = ColliderShape::Triangles;

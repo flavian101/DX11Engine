@@ -1,6 +1,7 @@
 // What is still read of the foliage terrains had before there were Scatters: the plants in a .terrain file, foliage types as files of the
 // project (.dxfoliage), and scenes whose terrains name such files. No GPU; a temp project folder.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelImporter.h"
 #include "assets/model/ModelLibrary.h"
 #include "resources/material/Material.h"
@@ -198,6 +199,7 @@ static void TestTheGroundIsAway()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "a map shares its tiles", TestAMapSharesItsTiles }, { "the terrain file keeps them", TestTheTerrainFileKeepsThem }, { "a foliage file is read", TestAFoliageFileIsRead },
         { "scenes that name one", TestScenesThatNameOne }, { "the file is gone", TestTheFileIsGone },

@@ -14,7 +14,7 @@ namespace DXEngine
 
     // ==================================================================
     // TerrainBuilder: TerrainSettings -> the ground. No window, no GPU: the Heightfield is plain numbers, and the mesh is made
-    // by Mesh::CreateTerrain (which, like every mesh here, also works without a device, for tests).
+    // by TerrainMesh::Create (which, like every mesh here, also works without a device, for tests).
     //
     // Files are read through a callback, so the SAME code serves the engine (a path in the project, see EngineAssetBridge),
     // the editor and the tests (bytes from memory).

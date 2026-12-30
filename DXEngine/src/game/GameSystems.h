@@ -1,5 +1,5 @@
 #pragma once
-#include "game/PlayerInput.h"
+#include "input/PlayerInput.h"
 #include "scene/GameRuntime.h"
 #include <DirectXMath.h>
 #include <memory>
@@ -31,7 +31,7 @@ namespace DXEngine
     //                         keys of its Input actions (input/InputActions.h) if the player drives it (CharacterDriver),
     //                         mouse look (its child camera or spring arm turns and tilts; the body turns with it or to where it goes)
     //   SpringArm             SpringArmComponent: keeps its camera child behind it, pulled in by what is solid, trailing a little
-    //   Trigger               TriggerComponent: who is in it, who entered and who left (game/Triggers.h)
+    //   Trigger               TriggerComponent: who is in it, who entered and who left (physics/Triggers.h)
     //   Water ripples         WaterRipplesComponent: rings where characters, Rigid bodies and Water disturbers move in water (game/WaterRipples.h)
     //   Particles             ParticleEmitterComponent: held until somebody is in its Trigger; what is solid, for what bounces (particles/ParticleSim.h)
     //   Animation sources     AnimationStatesComponent: speed, on the ground, a key ... for the rules that choose the animation (game/AnimationSources.h)
@@ -75,16 +75,5 @@ namespace DXEngine
 
         // One step of a spring arm: its camera child is put behind it, pulled in by what is solid ('collide'), trailing ('lagSpeed').
         void StepSpringArm(Scene& scene, const ScenePhysics& physics, Entity arm, float deltaSeconds);
-
-        // Puts an arm's camera child where the arm holds it at rest (no collision, no lag): what the editor shows, and what a new
-        // or edited arm starts from. False when the arm has no camera child.
-        bool PlaceArmCamera(Scene& scene, Entity arm);
-
-        // The camera child an arm holds: its first child with a CameraComponent. Invalid when there is none.
-        Entity ArmCamera(Scene& scene, Entity arm);
-
-        // The entity's world matrix from its own and its parents' fields as they are now (TransformSystem has not run yet when
-        // gameplay runs, so 'world' may be a frame old).
-        DirectX::XMMATRIX WorldNow(Scene& scene, Entity entity);
     }
 }

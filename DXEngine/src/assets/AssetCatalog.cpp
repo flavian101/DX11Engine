@@ -56,6 +56,12 @@ namespace DXEngine::Assets
 
     std::vector<std::string> ModelExtensions() { return Extensions(); }
 
+    bool IsSoundExtension(const std::string& extension)
+    {
+        for (const char* known : { ".wav", ".mp3", ".flac", ".ogg" }) if (extension == known) return true;
+        return false;
+    }
+
     std::vector<ModelFile> ScanModelFiles(const std::string& rootDirectory, size_t maxFiles)
     {
         std::vector<ModelFile> files;

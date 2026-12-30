@@ -2,7 +2,7 @@
 #include "app/Main.h"
 #include "core/Log.h"
 #include "assets/AssetNames.h"
-#include "assets/EngineAssetBridge.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "game/CameraDirector.h"
 #include "game/GameCode.h"

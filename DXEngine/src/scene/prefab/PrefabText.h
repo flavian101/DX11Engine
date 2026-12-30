@@ -25,7 +25,7 @@
 //
 // A prefab inside a prefab is written the same way, as file + differences, and followed the same way.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include "serialization/Json.h"
 #include <functional>
 #include <memory>

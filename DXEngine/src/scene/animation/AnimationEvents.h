@@ -1,6 +1,6 @@
 #pragma once
 #include "AnimationSpan.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <memory>
 #include <string>
 #include <vector>

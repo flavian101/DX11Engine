@@ -7,6 +7,7 @@
 #include "editor/PropertyGrid.h"
 #include "editor/inspector/ComponentEditor.h"
 #include "editor/inspector/FieldRows.h"
+#include "game/BuiltinComponents.h"
 #include "physics/TriggerComponent.h"
 #include "resources/material/Material.h"
 #include "scene/ComponentFields.h"
@@ -355,6 +356,7 @@ static void TestRowsBySection()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "a component only this test knows: added, shown, changed, reset, pasted, removed", TestAComponentOnlyThisTestKnows },
         { "no section leaves out a setting that is new", TestNoSectionLeavesOneOut },

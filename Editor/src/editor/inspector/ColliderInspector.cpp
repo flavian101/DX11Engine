@@ -17,7 +17,7 @@ namespace DXEngine
     {
         bool HasASize(ColliderShape s) { return s == ColliderShape::Box || s == ColliderShape::Sphere || s == ColliderShape::Capsule; }
 
-        // What the entity is to someone who walks into it (physics/ColliderComponent.h). It acts only while the game runs.
+        // What the entity is to someone who walks into it (scene/ColliderComponent.h). It acts only while the game runs.
         class ColliderEditor final : public ValueComponentEditor<ColliderComponent>
         {
         public:

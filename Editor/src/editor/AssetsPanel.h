@@ -11,7 +11,7 @@
 #include "assets/AssetCatalog.h"
 #include "assets/AssetIndex.h"
 #include "assets/ImportLog.h"
-#include "assets/ProjectImport.h"
+#include "project/ProjectImport.h"
 #include "assets/model/ModelImporter.h"
 #include <array>
 #include <deque>

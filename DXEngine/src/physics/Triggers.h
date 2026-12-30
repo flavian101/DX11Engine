@@ -8,7 +8,7 @@
 // (RigidBodyRuntime::shape).
 // ============================================================================
 #include "scene/Scene.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <unordered_map>
 #include <utility>

@@ -1,7 +1,7 @@
 #include "dxpch.h"
 #include "SoundHost.h"
 #include "camera/Camera.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
 #include <algorithm>

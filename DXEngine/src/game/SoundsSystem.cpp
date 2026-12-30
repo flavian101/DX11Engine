@@ -4,6 +4,7 @@
 #include "game/SoundHost.h"
 #include "physics/ScenePhysics.h"
 #include "scene/Scene.h"
+#include "scene/TransformSystem.h"
 #include <algorithm>
 #include <cmath>
 
@@ -31,7 +32,7 @@ namespace DXEngine
                     if ((n++ + m_Frame) % 6 == 0)                       // each a few times a second
                     {
                         DirectX::XMFLOAT3 at;
-                        DirectX::XMStoreFloat3(&at, GameSystems::WorldNow(scene, scene.Wrap(id)).r[3]);
+                        DirectX::XMStoreFloat3(&at, TransformSystem::WorldNow(scene, scene.Wrap(id)).r[3]);
                         const DirectX::XMFLOAT3 way{ at.x - ear->at.x, at.y - ear->at.y, at.z - ear->at.z };
                         const float distance = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
                         PhysicsHit hit;

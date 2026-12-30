@@ -15,7 +15,7 @@
 // is). Unlink makes one entity its own again (its own material overrides; a group left with one member is no group).
 // ============================================================================
 #include "scene/Scene.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <vector>
 
 namespace DXEngine

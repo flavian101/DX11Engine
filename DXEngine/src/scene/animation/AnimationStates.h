@@ -1,6 +1,6 @@
 #pragma once
 #include "AnimationClip.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <memory>
 #include <string>

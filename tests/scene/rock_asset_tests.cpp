@@ -2,7 +2,8 @@
 // its foot, a little sunk, with levels of detail; Scatters whose items name the file share one mesh and draw it, a missing file
 // gives the built-in rock and keeps the link; a Rock entity linked to a file loads the file's stone, keeps its own copy for undo and when
 // the file is gone. No GPU; a temp project folder.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelImporter.h"
 #include "assets/model/ModelLibrary.h"
 #include "renderer/Systems/SceneExtraction.h"
@@ -240,6 +241,7 @@ static void TestALinkedRock()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = {
         { "rock file: round trips",                    TestTheFileRoundTrips },
         { "rock file: as a scattered model",            TestAsAFoliageModel },

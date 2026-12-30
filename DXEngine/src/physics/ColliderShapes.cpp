@@ -327,7 +327,7 @@ namespace DXEngine
                 for (uint32_t c = 0; c + 1 < columns; ++c)
                 {
                     if (holes && ground.IsHole(column0 + c, row0 + r)) continue;
-                    // the two triangles MeshResource::CreateTerrainChunk draws
+                    // the two triangles TerrainMesh::CreateChunk draws
                     const XMFLOAT3 topRight = corner(c + 1, r), bottomLeft = corner(c, r + 1);
                     triangle(corner(c, r), bottomLeft, topRight);
                     triangle(topRight, bottomLeft, corner(c + 1, r + 1));

@@ -1,6 +1,7 @@
 // What a Scatter covers is copied, joined, deleted, or its texture layers are moved (ScatterSurfaces): the Scatters over it follow, and undo
 // brings back what went. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "editor/SceneEditing.h"
 #include "resources/material/Material.h"
 #include "scene/Components.h"
@@ -258,6 +259,7 @@ static void TestLayersMoved()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = { { "a copied terrain", TestACopiedTerrain }, { "copied together", TestCopiedTogether }, { "a neighbour", TestANeighbour },
         { "deleted", TestDeleted }, { "layers moved", TestLayersMoved } };
     for (const auto& t : tests) { std::printf("%s\n", t.name); std::fflush(stdout); t.fn(); }

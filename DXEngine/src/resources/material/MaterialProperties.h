@@ -1,6 +1,6 @@
 #pragma once
 #include "MaterialTypes.h"
-#include "scene/terrain/TerrainLayers.h"
+#include "TerrainLayerDefaults.h"
 #include <DirectXMath.h>
 #include <cstddef>
 #include <memory>
@@ -13,7 +13,7 @@ namespace DXEngine
 	inline DirectX::XMFLOAT4 DefaultTerrainColor(uint32_t layer)
 	{
 		const TerrainLayers::LayerDefault& d = TerrainLayers::Default(layer);
-		return { d.r, d.g, d.b, TerrainLayer::kUsualRoughness };
+		return { d.r, d.g, d.b, TerrainLayers::kUsualRoughness };
 	}
 
 	struct MaterialProperties

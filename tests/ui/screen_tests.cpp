@@ -1,11 +1,12 @@
 // What a game has on its screen, without a device: where things are (ui/ScreenLayout), what is drawn of them (ui/ScreenDrawList), when they are seen, menus and
 // buttons (ui/GameScreen), saved and copied, and what else has to know of them: keyframes, renamed files, the scenes a build takes along.
 #include "assets/AssetReferences.h"
-#include "assets/LoadedNames.h"
+#include "game/BuiltinComponents.h"
+#include "project/LoadedNames.h"
 #include "assets/RenamedFiles.h"
 #include "assets/model/ModelLibrary.h"
 #include "game/SceneFiles.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
@@ -412,6 +413,7 @@ static void ScenesOfButtons()
 
 int main()
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     EngineRoot::Set(DX_ENGINE_ROOT);
     if (!Fonts::Get("")) { std::printf("FAILED: the engine's font is not there\n"); return 1; }

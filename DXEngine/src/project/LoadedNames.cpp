@@ -1,5 +1,5 @@
 #include "dxpch.h"
-#include "assets/LoadedNames.h"
+#include "project/LoadedNames.h"
 #include "assets/AssetNames.h"
 #include "assets/RenamedFiles.h"
 #include "assets/model/ModelAsset.h"

@@ -18,7 +18,7 @@
 // ============================================================================
 #include "scene/ComponentRegistry.h"
 #include "scene/ComponentSerialization.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <DirectXMath.h>
 #include <optional>
 #include <stdexcept>

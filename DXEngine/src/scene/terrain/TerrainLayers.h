@@ -1,4 +1,5 @@
 #pragma once
+#include "resources/material/TerrainLayerDefaults.h"
 #include "scene/terrain/TerrainRules.h"
 #include <DirectXMath.h>
 #include <cstdint>
@@ -33,8 +34,7 @@ namespace DXEngine
         std::shared_ptr<RHI::ITexture> roughnessMap;     // multiplied by 'roughness' (null = 'roughness' everywhere)
         std::shared_ptr<RHI::ITexture> occlusionMap;     // ambient occlusion: the cracks between stones (null = none)
         std::shared_ptr<RHI::ITexture> heightMap;        // what stands out (white) and what lies low: decides where layers give way to each other
-        static constexpr float kUsualRoughness = 0.9f;   // (a new material starts with it too, DefaultTerrainColor: both show the same ground)
-        float roughness = kUsualRoughness;               // 0 = a mirror, 1 = fully rough
+        float roughness = TerrainLayers::kUsualRoughness; // 0 = a mirror, 1 = fully rough
         // Metres between the height map's black and its white when the ground is DISPLACED by it (0 = not displaced: the height map only
         // decides where layers give way). Mid-grey stays where the ground is, so the ground's own height (picking, foliage, water) is its
         // average. Only with a height map; the GPU terrain adds vertices finer than the samples up close for it (TerrainGpu).
@@ -55,30 +55,8 @@ namespace DXEngine
 
     namespace TerrainLayers
     {
-        constexpr uint32_t kMaxLayers = 8;               // the shader's (kTerrainLayers)
         constexpr float kMinTile = 0.1f;
         constexpr float kMaxDisplacement = 4.0f;         // metres
-
-        // What a layer looks like before anybody chose: layer 0 is grass, 1 dirt, 2 rock ...
-        struct LayerDefault
-        {
-            const char* name;
-            float r, g, b;          // LINEAR; two decimals, so the shader text can be compared with them
-        };
-        inline const LayerDefault& Default(uint32_t layer)
-        {
-            static const LayerDefault kDefaults[kMaxLayers] = {
-                { "Grass",     0.12f, 0.25f, 0.07f },
-                { "Dirt",      0.30f, 0.20f, 0.10f },
-                { "Rock",      0.30f, 0.30f, 0.30f },
-                { "Sand",      0.55f, 0.45f, 0.28f },
-                { "Snow",      0.80f, 0.82f, 0.85f },
-                { "Mud",       0.10f, 0.10f, 0.08f },
-                { "Dry grass", 0.35f, 0.30f, 0.12f },
-                { "Clay",      0.45f, 0.15f, 0.10f },
-            };
-            return kDefaults[layer < kMaxLayers ? layer : kMaxLayers - 1];
-        }
 
         // The layer at 'index' as the engine starts it: its default name and colour, 4 m tiles, no images, no rule.
         TerrainLayer MakeDefault(uint32_t index);

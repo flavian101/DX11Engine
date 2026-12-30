@@ -2,13 +2,14 @@
 // another scene, places with an echo, walls, footsteps of an animation, buttons, keyframes, files, copies. Nothing comes out of the loudspeakers. "--time": the cost.
 #include "SoundTestFiles.h"
 #include "audio/SoundJson.h"
+#include "game/BuiltinComponents.h"
 #include "scene/ComponentFields.h"
 #include "camera/Camera.h"
 #include "game/AnimationEventsSystem.h"
 #include "scene/GameRuntime.h"
 #include "game/GameSystems.h"
 #include "game/SoundHost.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/TriggerComponent.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
@@ -512,6 +513,7 @@ static void Time()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     g_dir = std::filesystem::temp_directory_path() / "dx_sound_scene_tests";
     std::filesystem::remove_all(g_dir);
     Where(); When(); OutOfHearingAndMenus(); AnotherScene(); Places(); WallsAndGames(); Kept();

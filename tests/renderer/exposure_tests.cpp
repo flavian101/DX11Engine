@@ -9,7 +9,8 @@
 // and with it, as pictures (.ppm), and what was measured. exposure_tests --cost: what it takes, at 1920 x 1080.
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0.
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "camera/Camera.h"
 #include "renderer/Core/AutoExposure.h"
@@ -249,6 +250,7 @@ namespace
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::vector<std::string> args(argv + 1, argv + argc);
     const bool look = args.size() >= 4 && args[0] == "--look", cost = !args.empty() && args[0] == "--cost";

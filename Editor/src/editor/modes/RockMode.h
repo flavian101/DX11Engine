@@ -1,7 +1,7 @@
 #pragma once
 #include "editor/modes/EditorMode.h"
 #include "scene/rock/Rock.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <string>
 
 namespace DXEngine

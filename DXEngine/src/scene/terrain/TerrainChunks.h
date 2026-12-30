@@ -11,7 +11,7 @@ namespace DXEngine
 
     // ==================================================================
     // (The terrain is drawn by the GPU from its height image: TerrainGpu, TerrainPatch.vs.hlsl. A chunk is still how an ordinary mesh of a
-    // window of the ground is described: MeshResource::CreateTerrainChunk, the reference the GPU terrain is tested against.)
+    // window of the ground is described: TerrainMesh::CreateChunk, the reference the GPU terrain is tested against.)
     //
     // A terrain too big for one mesh is cut into CHUNKS: square pieces of the height grid, each of which becomes its own mesh.
     // A chunk is only a window on the Heightfield (which sample it starts at, how many it has) plus the lowest and highest

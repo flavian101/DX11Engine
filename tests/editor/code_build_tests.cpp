@@ -1,7 +1,7 @@
 // Building a project's code from the editor: reading what compilers say, running a program in the background, the tools of a build folder, CodeBuild from the
 // button to the result, the first file of a project's code, links to files, and the offer afterwards. No compiler is called: this program itself stands in for
 // CMake (Pretend), and does what a script in the build folder says. No GPU, no window.
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "core/BusyWork.h"
 #include "core/Log.h"
 #include "editor/BackgroundProgram.h"

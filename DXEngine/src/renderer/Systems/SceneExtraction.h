@@ -1,7 +1,7 @@
 #pragma once
 #include "scene/ViewVolume.h"
 #include "scene/terrain/TerrainQuadtree.h"
-#include "scene/water/WavesGpu.h"
+#include "renderer/Systems/WavesGpu.h"
 #include "../Impostors/Impostor.h"
 #include <deque>
 #include "../Core/RenderTypes.h"

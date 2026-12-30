@@ -1,6 +1,6 @@
 #include "dxpch.h"
 #include "HierarchyModel.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"
 #include "ui/ScreenComponents.h"

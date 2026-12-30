@@ -1,5 +1,6 @@
 // Rigid bodies in a scene: entities that fall, whatever they hang on, made of several Colliders, on a lift, on a plate that opens a door,
 // pushed by a character and by a game, changed while the game runs. No GPU, no window.
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
 #include "physics/RigidBodies.h"
 #include "physics/ScenePhysics.h"
@@ -42,7 +43,7 @@ static Entity Block(Scene& scene, const char* name, const XMFLOAT3& at, const XM
 static XMFLOAT3 WorldOf(Scene& scene, Entity e)
 {
     XMFLOAT3 p;
-    XMStoreFloat3(&p, GameSystems::WorldNow(scene, e).r[3]);
+    XMStoreFloat3(&p, TransformSystem::WorldNow(scene, e).r[3]);
     return p;
 }
 
@@ -50,7 +51,7 @@ static XMFLOAT3 WorldOf(Scene& scene, Entity e)
 static float Tilt(Scene& scene, Entity e)
 {
     XMFLOAT3 up;
-    XMStoreFloat3(&up, XMVector3Normalize(GameSystems::WorldNow(scene, e).r[1]));
+    XMStoreFloat3(&up, XMVector3Normalize(TransformSystem::WorldNow(scene, e).r[1]));
     return XMConvertToDegrees(std::acos(std::clamp(up.y, -1.0f, 1.0f)));
 }
 
@@ -288,6 +289,7 @@ static void TestManyCostLittle()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "falls, whatever it hangs on", TestFallsWhateverItHangsOn },

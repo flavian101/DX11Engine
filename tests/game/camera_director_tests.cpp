@@ -2,6 +2,7 @@
 // lens, the new camera settings and spring arms saved and loaded, and the spring arm (where it holds its camera, the ground
 // pulling it in, the lag, a character tilting it).
 #include "camera/Camera.h"
+#include "game/BuiltinComponents.h"
 #include "game/CameraDirector.h"
 #include "game/GameSystems.h"
 #include "physics/ScenePhysics.h"
@@ -9,6 +10,7 @@
 #include "scene/SceneCamera.h"
 #include "scene/SceneFactory.h"
 #include "scene/SceneSerializer.h"
+#include "scene/SpringArm.h"
 #include "scene/TransformSystem.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "scene/terrain/Heightfield.h"
@@ -205,15 +207,15 @@ static void TestArmHoldsItsCamera()
     Entity arm = scene.CreateEntity("arm");
     arm.Get<TransformComponent>().position = { 0, 10, 0 };
     arm.Add<SpringArmComponent>();                                       // 4 m, over the right shoulder (0.5, 0.3)
-    CHECK(!GameSystems::PlaceArmCamera(scene, arm));                     // nothing to hold yet
+    CHECK(!SpringArm::PlaceCamera(scene, arm));                     // nothing to hold yet
     Entity camera = SceneFactory::CreateCamera(scene, "cam", arm);
-    CHECK(GameSystems::ArmCamera(scene, arm) == camera);
-    CHECK(GameSystems::PlaceArmCamera(scene, arm));
+    CHECK(SpringArm::CameraOf(scene, arm) == camera);
+    CHECK(SpringArm::PlaceCamera(scene, arm));
     const TransformComponent& ct = camera.Get<TransformComponent>();
     CHECK(Near(ct.position.x, 0.5f) && Near(ct.position.y, 0.3f) && Near(ct.position.z, -4.0f));
     // the arm turned: the camera stays behind it, looking the way it looks
     arm.Get<TransformComponent>().SetEulerDegrees(0.0f, 90.0f, 0.0f);
-    GameSystems::PlaceArmCamera(scene, arm);
+    SpringArm::PlaceCamera(scene, arm);
     TransformSystem::Update(scene);
     const XMFLOAT3 at = WorldPosition(camera);
     CHECK(Near(at.x, -4.0f) && Near(at.y, 10.3f) && Near(at.z, -0.5f));
@@ -274,7 +276,7 @@ static void TestThirdPersonPlayer()
     Entity player = SceneFactory::CreateThirdPersonPlayer(scene, { 0, 0, 0 });
     Entity arm = GameSystems::LookPivot(scene, player);
     CHECK(arm.IsValid() && arm.Has<SpringArmComponent>());
-    Entity camera = GameSystems::ArmCamera(scene, arm);
+    Entity camera = SpringArm::CameraOf(scene, arm);
     CHECK(camera.IsValid() && camera.Get<CameraComponent>().primary);
     CHECK(Near(camera.Get<TransformComponent>().position.z, -4.0f));    // placed behind the arm already (what the editor shows)
     TransformSystem::Update(scene);
@@ -298,6 +300,7 @@ static void TestThirdPersonPlayer()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "director: the highest priority, primary = +1000",  TestPick },

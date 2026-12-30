@@ -1,11 +1,11 @@
 #pragma once
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include <entt/entt.hpp>
 #include <vector>
 
 namespace DXEngine
 {
-    // Who is in a Trigger, as of the last frame of the game (game/Triggers.h). Never saved; a copy starts empty.
+    // Who is in a Trigger, as of the last frame of the game (physics/Triggers.h). Never saved; a copy starts empty.
     // An entity in 'left' may be gone from the scene by now: that is one way to leave.
     struct TriggerRuntime
     {

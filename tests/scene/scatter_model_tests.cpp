@@ -1,6 +1,7 @@
 // An item of a Scatter drawn with a model file: the model stands on its foot, one in other units is brought to size, every part is one
 // instanced draw, materials of the item's own are drawn, and a saved scene finds the file again. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "assets/model/ModelAsset.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
@@ -129,6 +130,7 @@ static void TestDrawnAndSaved()
 
 int main()
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*fn)(); } tests[] = { { "a model stands on its foot", TestAModelStandsOnItsFoot }, { "drawn and saved", TestDrawnAndSaved } };
     for (const auto& t : tests) { std::printf("%s\n", t.name); std::fflush(stdout); t.fn(); }
     std::printf(g_failed ? "%d check(s) FAILED\n" : "all passed\n", g_failed);

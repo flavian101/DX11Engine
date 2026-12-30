@@ -7,11 +7,12 @@
 //     warnings             how many sentences the bad values got at least
 // A new setting, or a limit that is meant to be another one, changes them: run this with --write, and look at what the commit shows.
 #include "audio/SoundComponents.h"
+#include "game/BuiltinComponents.h"
 #include "input/InputActions.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "scene/ComponentFields.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
@@ -689,6 +690,7 @@ static void TestEverySettingIsDescribed()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     g_write = argc > 1 && std::strcmp(argv[1], "--write") == 0;
     const std::vector<Kind> kinds = Kinds();
     TestTheTextsAreAsTheyWere(kinds);

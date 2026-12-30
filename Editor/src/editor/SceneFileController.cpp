@@ -2,7 +2,7 @@
 #include "SceneFileController.h"
 #include "assets/AssetNames.h"
 #include "assets/FileOps.h"
-#include "assets/FileUsers.h"
+#include "project/FileUsers.h"
 #include "assets/RenamedFiles.h"
 #include "SceneCopy.h"
 #include "SceneIO.h"

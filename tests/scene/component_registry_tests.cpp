@@ -1,4 +1,5 @@
 // ComponentRegistry: every component described once; saving, loading and copying walk the registry (no GPU, no files).
+#include "game/BuiltinComponents.h"
 #include "input/InputActions.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/ComponentSerialization.h"
@@ -287,8 +288,18 @@ static void TestAnUnknownComponentIsKept()
     CHECK(guard.Has<LaterComponent>() && guard.Get<LaterComponent>().strength == 2.5f);
 }
 
+// Before the program has said which components there are (nothing in this file may ask for them earlier): an empty list would be saved as an empty scene.
+static bool RefusesWithoutTheList()
+{
+    try { ComponentRegistry::Get(); }
+    catch (const std::logic_error&) { return true; }
+    return false;
+}
+
 int main()
 {
+    if (!RefusesWithoutTheList()) { std::printf("FAIL: the registry answers without the engine's components\n"); return 1; }
+    UseBuiltinComponents();                            // (and the refusal above does not stay)
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "every engine component is registered",       TestEveryEngineComponentIsRegistered },

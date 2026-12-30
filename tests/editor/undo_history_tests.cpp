@@ -2,6 +2,7 @@
 // back, and the limits.
 #include "editor/EditorContext.h"
 #include "editor/UndoHistory.h"
+#include "game/BuiltinComponents.h"
 #include "scene/Scene.h"
 #include "scene/TransformSystem.h"
 #include "resources/mesh/Mesh.h"
@@ -292,6 +293,7 @@ static void TestStateNumbers()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "steps: record, undo, redo",                        TestStepsUndoRedo },

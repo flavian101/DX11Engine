@@ -4,7 +4,7 @@
 // drag it and the face goes along, the opposite one stays (Alt: both go). A sphere and the sides of a capsule change their radius round the
 // middle. While it is on it stands in for the gizmo; Esc, another selection or the button ends it.
 // ============================================================================
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "scene/Scene.h"
 #include <DirectXMath.h>
 #include <vector>

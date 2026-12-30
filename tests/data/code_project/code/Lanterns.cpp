@@ -1,5 +1,5 @@
 #include "Lanterns.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "scene/Components.h"
 #include "scene/Scene.h"
 

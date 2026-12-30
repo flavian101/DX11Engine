@@ -1,5 +1,5 @@
 #pragma once
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "game/GameBuild.h"
 #include "game/SceneFiles.h"
 #include <atomic>

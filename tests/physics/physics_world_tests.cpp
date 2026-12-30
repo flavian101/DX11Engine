@@ -64,7 +64,7 @@ static void TestShapesThatCannotBe()
     w.Remove(PhysicsWorld::kNone);
 }
 
-// The heights of the drawn triangles: a square is cut from its near right to its far left corner (MeshResource::CreateTerrainChunk)
+// The heights of the drawn triangles: a square is cut from its near right to its far left corner (TerrainMesh::CreateChunk)
 static float DrawnHeight(const std::vector<float>& h, uint32_t columns, float gx, float gz)
 {
     const uint32_t c = uint32_t(gx), r = uint32_t(gz);

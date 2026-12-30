@@ -1,5 +1,6 @@
 // The solid things of a scene, without a window or a GPU: what a Collider becomes, terrain with holes, a staircase of stones, a cave,
 // lifts and doors moved by the gameplay systems, and scenes that change while the game runs.
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
 #include "physics/ScenePhysics.h"
 #include "physics/ShapeCache.h"
@@ -589,6 +590,7 @@ static void TestShapesAreKept()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "what a Collider becomes",                          TestColliderShapes },

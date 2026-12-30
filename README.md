@@ -190,15 +190,19 @@ Tests are labelled `unit` or `gpu` (`ctest -L unit`). Adding a test is one `dx_a
 | `DXEngine/src/renderer` | frame context, render graph, passes, systems (extraction, lights, shadows), shader and resource caches |
 | `DXEngine/src/scene` | scene, entities, components, transform and animation systems, the picking ray |
 | `DXEngine/src/resources` | what the renderer draws with: meshes, materials, textures and image loading, shader programs |
-| `DXEngine/src/assets` | the asset catalog, the engine root and projects (`EngineRoot`, `Project`), model import (`assets/model`) |
+| `DXEngine/src/assets` | files and their names, the asset catalog, the engine root (`EngineRoot`), model import (`assets/model`) |
+| `DXEngine/src/project` | a project's files as a whole: `Project`, importing and moving files, finding what a scene names |
 | `DXEngine/src/serialization` | the JSON model the scene files are written with |
 | `DXEngine/assets` | engine files every application needs: the HLSL (`shaders/`) and the icon |
 | `Editor/src/editor` | editor panels, GPU-free editor logic and the ImGui layer: the `DXEngineEditor` library (the engine, `DXEngineCore`, does not link ImGui) |
 | `Editor` | the editor application (the sample models and textures are a project outside the repository) |
 | `Game` | the player: runs a scene made in the editor (`game.json` says which), no UI, links `DXEngineCore` only (CMake only) |
 | `samples/Forest` | a small project to open in the editor (hills, pines, a sky, a player); `Game.exe` plays it when it is run from the build |
+| `DXEngine/src/game`, `physics`, `audio`, `ui` | what runs in a game, what is solid and falls, sounds, what a game has on its screen |
 | `tests` | tests, in folders that mirror the source tree (`tests/scene`, `tests/renderer`, ...) |
 | `cmake` | CMake modules: third-party libraries, helper functions, the programs of projects with code (`ProjectCode.cmake`) |
+
+The folders of `DXEngine/src` have an order: each includes only the ones below it (`docs/ROADMAP.md`, "The order of the modules"; `module_order_tests` checks it).
 
 ## Contributing
 

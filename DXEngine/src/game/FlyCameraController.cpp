@@ -1,5 +1,5 @@
 #include "dxpch.h"
-#include "camera/FlyCameraController.h"
+#include "game/FlyCameraController.h"
 #include "camera/Camera.h"
 #include <algorithm>
 #include <cmath>

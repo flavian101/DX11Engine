@@ -1,11 +1,11 @@
 #include "dxpch.h"
 #include "Triggers.h"
-#include "game/GameSystems.h"
 #include "physics/ColliderShapes.h"
 #include "physics/RigidBodyComponent.h"
 #include "physics/TriggerComponent.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/Components.h"
+#include "scene/TransformSystem.h"
 #include <algorithm>
 #include <cmath>
 
@@ -55,7 +55,7 @@ namespace DXEngine
             Walker w{ id, {}, {}, std::max(c.radius, 0.01f), 0.0f, nullptr };
             w.height = std::max(c.height, 0.02f);
             w.reach = w.height + w.radius;
-            XMStoreFloat3(&w.feet, GameSystems::WorldNow(scene, scene.Wrap(id)).r[3]);
+            XMStoreFloat3(&w.feet, TransformSystem::WorldNow(scene, scene.Wrap(id)).r[3]);
             w.feet.y += c.runtime.stepLag;
             walkers.push_back(std::move(w));
         }
@@ -85,7 +85,7 @@ namespace DXEngine
             std::vector<entt::entity> inside;
             const ColliderComponent collider = trigger.AsCollider();
             XMFLOAT4X4 world;
-            XMStoreFloat4x4(&world, GameSystems::WorldNow(scene, scene.Wrap(id)));
+            XMStoreFloat4x4(&world, TransformSystem::WorldNow(scene, scene.Wrap(id)));
             // a ball round it: most are far from everybody
             const XMMATRIX w = XMLoadFloat4x4(&world);
             const float sx = XMVectorGetX(XMVector3Length(w.r[0])), sy = XMVectorGetX(XMVector3Length(w.r[1])), sz = XMVectorGetX(XMVector3Length(w.r[2]));

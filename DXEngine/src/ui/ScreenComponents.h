@@ -13,7 +13,7 @@
 // Colours are display colours (0..1): what is written is what is seen, no light or exposure touches them.
 // Who runs them is GameScreen (ui/GameScreen.h), who draws them ScreenPass.
 // ============================================================================
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include "ui/TextLayout.h"
 #include <DirectXMath.h>
 #include <cstdint>

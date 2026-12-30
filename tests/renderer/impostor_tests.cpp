@@ -1,7 +1,8 @@
 // Things far away drawn as pictures of themselves (renderer/Impostors), without a GPU: the views and how they are mixed, what can be a picture
 // and what cannot, which things of a Scatter are drawn as one (SceneExtraction), and the settings in a scene file.
 // The pictures themselves: impostor_render_tests.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "renderer/Impostors/ImpostorSystem.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
@@ -281,6 +282,7 @@ static void TestSaved()
 
 int main()
 {
+    UseBuiltinComponents();
     std::printf("views\n");           TestViews();
     std::printf("what can be one\n"); TestWhatCanBeOne();
     std::printf("which ones\n");      TestWhichOnes();

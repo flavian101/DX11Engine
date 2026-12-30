@@ -189,9 +189,9 @@ namespace DXEngine
     {
         TransformComponent* t = who.TryGet<TransformComponent>();
         if (!t || !place.Has<TransformComponent>()) return false;
-        const XMMATRIX to = GameSystems::WorldNow(scene, place);
+        const XMMATRIX to = TransformSystem::WorldNow(scene, place);
         const Entity parent = scene.GetParent(who);
-        const XMMATRIX above = parent.IsValid() ? GameSystems::WorldNow(scene, parent) : XMMatrixIdentity();
+        const XMMATRIX above = parent.IsValid() ? TransformSystem::WorldNow(scene, parent) : XMMatrixIdentity();
         XMVECTOR det;
         const XMMATRIX inside = XMMatrixInverse(&det, above);
         if (std::fabs(XMVectorGetX(det)) < 1e-12f) return false;           // a parent of no size

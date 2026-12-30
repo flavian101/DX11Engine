@@ -1,6 +1,6 @@
 // ProjectPrograms: which editor opens which project, whether it has the project's code as it is now, and which Game.exe Build Game may ship. Files stand in
 // for the programs; their dates are set by hand.
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "editor/ProjectPrograms.h"
 #include <cstdio>
 #include <fstream>

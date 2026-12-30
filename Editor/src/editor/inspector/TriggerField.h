@@ -1,6 +1,6 @@
 #pragma once
 #include "scene/Scene.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 
 namespace DXEngine
 {

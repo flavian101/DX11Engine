@@ -1,5 +1,5 @@
 // ProjectStartup: which project the editor opens (the command line, the recent list, the default), and the recent list itself.
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "editor/ProjectStartup.h"
 #include <cstdio>
 #include <fstream>

@@ -5,7 +5,7 @@
 
 namespace DXEngine
 {
-    struct RippleDraw;                                       // the rings as the shader reads them (scene/water/RippleGpu.h)
+    struct RippleDraw;                                       // the rings as the shader reads them (renderer/Systems/RippleGpu.h)
 
     // The rings on one body of water while the game runs (written by WaterRipplesSystem; never saved, a copy starts anew).
     struct WaterRipplesRuntime

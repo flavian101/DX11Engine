@@ -1,5 +1,5 @@
 #include "dxpch.h"
-#include "assets/FileMoves.h"
+#include "project/FileMoves.h"
 #include "core/LoadProgress.h"
 #include "assets/FileOps.h"
 #include "assets/AssetIndex.h"

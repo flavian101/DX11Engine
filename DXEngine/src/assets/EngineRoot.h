@@ -8,7 +8,7 @@ namespace DXEngine
     // ==================================================================
     // EngineRoot: the folder the ENGINE's own files are found in: assets/shaders/ (the HLSL every application compiles) and
     // assets/content/ (what the engine itself names: the terrain presets' textures, see AssetNames' "engine:" names). It is not
-    // the project: a project is a folder of its own (assets/Project.h) that the editor makes the working directory.
+    // the project: a project is a folder of its own (project/Project.h) that the editor makes the working directory.
     //
     // It is FOUND: the nearest folder that has assets/shaders, looking from the executable's folder upwards, then from the working
     // directory upwards. After a CMake build it is the executable's folder (the build copies the shaders and the content there); a

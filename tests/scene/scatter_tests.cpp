@@ -2,7 +2,8 @@
 // a place keeps its id, so thinning takes some away and moves none; reshaping one spot changes nothing elsewhere; things go along with
 // what they stand on; only the settings are saved and the same comes back; an undo works out nothing again; one instanced draw per tile
 // run. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -1901,6 +1902,7 @@ static void TestPresets()
 // With an argument: only the tests whose name has it in it
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     const struct { const char* name; void (*run)(); } tests[] = {
         { "rules answer how likely a place is; a new kind is one call", TestRules },
         { "a world matrix split into a turn and a stretch", TestSplit },

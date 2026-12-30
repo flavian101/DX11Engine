@@ -14,12 +14,13 @@
 #include "editor/modes/EditorModes.h"
 #include "editor/modes/LandscapeMode.h"
 #include "editor/modes/ScatterMode.h"
+#include "game/BuiltinComponents.h"
 #include "input/InputActions.h"
 #include "scene/SceneFactory.h"
 #include "scene/terrain/CliffsComponent.h"
 #include "scene/terrain/Heightfield.h"
 #include "scene/terrain/Splatmap.h"
-#include "physics/ColliderComponent.h"
+#include "scene/ColliderComponent.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainEditing.h"
 #include "editor/SceneFileController.h"
@@ -29,14 +30,14 @@
 #include "editor/SoundCreation.h"
 #include "editor/SoundVolumes.h"
 #include "editor/ViewportIcons.h"
-#include "assets/Project.h"
+#include "project/Project.h"
 #include "../audio/SoundTestFiles.h"
 #include "ui/ScreenComponents.h"
 #include "ui/ScreenLayout.h"
 #include "editor/SceneBrowser.h"
 #include "editor/AssetPicker.h"
 #include "editor/SceneIO.h"
-#include "assets/EngineAssetBridge.h"
+#include "project/EngineAssetBridge.h"
 #include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
 #include "editor/RendererPanel.h"
@@ -5663,6 +5664,7 @@ static void TestPathSections()
 
 int main(int argc, char** argv)
 {
+    UseBuiltinComponents();
     if (argc > 2 && std::strcmp(argv[1], "--look") == 0) g_look = argv[2];
     std::setvbuf(stdout, nullptr, _IONBF, 0);              // each line as it is printed: a test that hangs shows where
     struct { const char* name; void (*fn)(); } tests[] = {

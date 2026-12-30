@@ -1,6 +1,7 @@
 // Material files (*.dxmat, MaterialLibrary): one material for many objects, in scenes, prefabs, undo states and after a rename. No GPU, no files.
 #include "FakeProject.h"
 #include "assets/RenamedFiles.h"
+#include "game/BuiltinComponents.h"
 #include "resources/material/MaterialSetup.h"
 #include "resources/material/graph/MaterialGraphAsset.h"
 #include "resources/material/graph/MaterialGraphNodes.h"
@@ -726,6 +727,7 @@ static void GraphIsMissing()
 
 int main()
 {
+    UseBuiltinComponents();
     const std::pair<const char*, void (*)()> tests[] = { { "one for many", OneForMany }, { "changes", ChangesAreWrittenAndFollowed }, { "undo", UndoTakesAChangeBack },
         { "of a model's", OfAModelsMaterial }, { "cannot be read", WhatCannotBeRead }, { "other names", OtherNames }, { "in a prefab", InAPrefab }, { "somebody else wrote it", SomebodyElseWroteIt },
         { "deleted and made again", DeletedAndMadeAgain }, { "missing and back", WhatWasMissingIsBack }, { "the name of another", TheNameOfAnother },

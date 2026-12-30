@@ -4,7 +4,7 @@
 //
 // Needs a D3D11 device. Where none can be created it prints SKIPPED and exits 0.
 // ============================================================================
-#include "assets/EngineAssetBridge.h"
+#include "project/EngineAssetBridge.h"
 #include "camera/Camera.h"
 #include "renderer/Renderer.h"
 #include "RHI/GraphicsDevice.h"

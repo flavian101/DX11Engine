@@ -1,5 +1,6 @@
 // Things that go along a path in the game (PathFollowerComponent): at any frame rate the same, there and back, round and round, on a Trigger,
 // beside and above it, on the ground, under a turned parent. No GPU, no window.
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
 #include "game/PathsSystem.h"
 #include "physics/TriggerComponent.h"
@@ -208,6 +209,7 @@ static void TestLinkedCopies()
 
 int main()
 {
+    UseBuiltinComponents();
     const std::pair<const char*, void (*)()> tests[] = { { "speed and frame rate", TestSpeedAndFrameRate }, { "ends", TestEnds }, { "beside, above and turning", TestBesideAboveAndTurning },
                                                          { "on a trigger", TestOnATrigger }, { "linked copies", TestLinkedCopies } };
     for (const auto& [name, test] : tests) { std::printf("%s\n", name); std::fflush(stdout); test(); }

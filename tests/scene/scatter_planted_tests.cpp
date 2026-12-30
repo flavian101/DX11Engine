@@ -1,6 +1,7 @@
 // Things planted in a Scatter (ScatterPlanted), and a scene from before there were Scatters, whose terrains had foliage of their own: it
 // becomes a Scatter when it is loaded, with every rock and plant exactly where it was. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 #include "renderer/Systems/SceneExtraction.h"
 #include "resources/material/Material.h"
 #include "resources/mesh/Mesh.h"
@@ -558,6 +559,7 @@ static void TestMaterials()
 
 int main()
 {
+    UseBuiltinComponents();
     struct { const char* name; void (*run)(); } tests[] = {
         { "old foliage becomes a Scatter", TestOldFoliageBecomesAScatter }, { "joined terrains share one", TestJoinedTerrainsShareOne }, { "the oldest forms", TestOldestForms },
         { "the list", TestTheList }, { "the rules leave them room", TestTheRulesLeaveThemRoom }, { "one by hand", TestOneByHand }, { "the brush", TestTheBrush },

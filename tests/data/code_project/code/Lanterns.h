@@ -1,6 +1,6 @@
 #pragma once
 #include "game/GameCode.h"
-#include "scene/Uuid.h"
+#include "core/Uuid.h"
 #include <memory>
 
 // A light that burns while somebody is in its Trigger.

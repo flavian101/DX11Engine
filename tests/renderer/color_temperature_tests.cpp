@@ -1,5 +1,5 @@
-// Colour temperature without a GPU: a light's temperature and the picture's white balance (renderer/Core/ColorTemperature.h).
-#include "renderer/Core/ColorTemperature.h"
+// Colour temperature without a GPU: a light's temperature and the picture's white balance (core/ColorTemperature.h).
+#include "core/ColorTemperature.h"
 #include <cmath>
 #include <cstdio>
 

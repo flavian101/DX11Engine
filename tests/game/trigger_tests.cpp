@@ -1,8 +1,9 @@
-// Areas that notice who enters and leaves (physics/TriggerComponent, game/Triggers), and a Mover that waits for one: a door that opens when
+// Areas that notice who enters and leaves (physics/TriggerComponent, physics/Triggers), and a Mover that waits for one: a door that opens when
 // somebody comes near, stays, and shuts again. No GPU, no window.
 #include "audio/SoundComponents.h"
+#include "game/BuiltinComponents.h"
 #include "game/GameSystems.h"
-#include "game/Triggers.h"
+#include "physics/Triggers.h"
 #include "physics/ScenePhysics.h"
 #include "physics/TriggerComponent.h"
 #include "resources/mesh/Mesh.h"
@@ -422,6 +423,7 @@ static void TestParticlesThatBounce()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "how far an area reaches",          TestWhereItReaches },

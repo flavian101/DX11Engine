@@ -8,6 +8,7 @@
 #include "editor/SceneEditing.h"
 #include "editor/TriggerNotes.h"
 #include "audio/SoundComponents.h"
+#include "game/BuiltinComponents.h"
 #include "scene/SceneDoorComponent.h"
 #include "scene/animation/AnimationStates.h"
 #include "scene/path/PathComponent.h"
@@ -571,6 +572,7 @@ static void TestManyAtOnce()
 
 int main()
 {
+    UseBuiltinComponents();
     struct Test { const char* name; void (*fn)(); };
     const Test tests[] = {
         { "the sums of the drag handles",      TestHandleSums },

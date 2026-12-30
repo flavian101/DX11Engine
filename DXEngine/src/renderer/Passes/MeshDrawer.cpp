@@ -9,8 +9,8 @@
 #include "resources/mesh/DepthMesh.h"
 #include "resources/mesh/Mesh.h"
 #include "resources/material/Material.h"
-#include "scene/water/RippleGpu.h"
-#include "scene/water/WavesGpu.h"
+#include "renderer/Systems/RippleGpu.h"
+#include "renderer/Systems/WavesGpu.h"
 #include "../Impostors/Impostor.h"
 
 namespace DXEngine

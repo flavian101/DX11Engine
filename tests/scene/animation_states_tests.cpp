@@ -8,6 +8,7 @@
 //   * editing: names stay unique and are followed, what plays goes on
 //   * the system: beside an Animator, paused, without states, copies, saved and loaded
 //   * the set-up: names, the speed of the feet
+#include "game/BuiltinComponents.h"
 #include "scene/AnimationSystem.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/ComponentSerialization.h"
@@ -16,7 +17,7 @@
 #include "scene/animation/AnimationSetup.h"
 #include "scene/animation/AnimationStatePlayer.h"
 #include "scene/animation/AnimationStates.h"
-#include "scene/animation/AnimationStatesJson.h"
+#include "scene/AnimationStatesJson.h"
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -942,6 +943,7 @@ static void HowFastTheFeetGo()
 
 int main()
 {
+    UseBuiltinComponents();
     const std::pair<const char*, std::function<void()>> tests[] = {
         { "conditions", ConditionsDecide }, { "order and Any", OrderAndAny }, { "first step", TheFirstStepFollowsAtOnce }, { "signals", Signals }, { "moments", Moments },
         { "blends", BlendsAndTheirInterruption }, { "what ended", WhatEndedStays }, { "missing clips", ClipsThatAreNotThere }, { "in step", FeetInStep },

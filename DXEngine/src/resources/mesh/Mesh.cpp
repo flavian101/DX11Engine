@@ -4,7 +4,6 @@
 #include "DepthMesh.h"
 #include "assets/AssetNames.h"
 #include "core/JobSystem.h"
-#include "scene/terrain/TerrainChunks.h"
 #include <resources/material/Material.h>
 #include <cassert>
 #include <sstream>
@@ -342,20 +341,6 @@ namespace DXEngine {
         return mesh;
     }
 
-    std::shared_ptr<Mesh> Mesh::CreateTerrain(std::shared_ptr<RHI::IGraphicsDevice> device, const Heightfield& heightfield, float uvRepeat)
-    {
-        auto resource = MeshResource::CreateTerrain("Terrain", heightfield, uvRepeat);
-        return std::make_shared<Mesh>(std::move(resource), device);   // no SetSourceName: see the declaration
-    }
-
-    std::shared_ptr<Mesh> Mesh::CreateTerrainChunk(std::shared_ptr<RHI::IGraphicsDevice> device, const Heightfield& heightfield,
-                                                   const TerrainChunk& chunk, float uvRepeat)
-    {
-        auto resource = MeshResource::CreateTerrainChunk("Terrain chunk " + std::to_string(chunk.indexX) + "," + std::to_string(chunk.indexZ),
-                                                         heightfield, chunk, uvRepeat);
-        return std::make_shared<Mesh>(std::move(resource), device);
-    }
-  
     // ===== MeshUtils Implementation =====
 
     namespace MeshUtils

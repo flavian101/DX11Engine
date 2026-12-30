@@ -1,5 +1,5 @@
 #pragma once
-#include "Components.h"
+#include "ParticleEmitterComponent.h"
 #include "serialization/Json.h"
 #include <string>
 #include <vector>

@@ -1,5 +1,6 @@
 ﻿#include "dxpch.h"
 #include "Window.h"
+#include "resource.h"
 #include "events/KeyEvent.h"
 #include "WindowsInput.h"
 #include "events/ApplicationEvent.h"

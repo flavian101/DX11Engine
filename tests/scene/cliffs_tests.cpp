@@ -1,6 +1,7 @@
 // The rock of a terrain's steep ground (CliffMesher, CliffSystem): where it grows, that it has no edge that could be seen, that its pieces fit,
 // that only what changed is made again, that it is as solid as the ground, and that it is saved. No GPU, no window.
-#include "assets/EngineAssetBridge.h"
+#include "game/BuiltinComponents.h"
+#include "project/EngineAssetBridge.h"
 
 #include "physics/PhysicsWorld.h"
 #include "physics/ScenePhysics.h"
@@ -353,6 +354,7 @@ static void TestItIsSavedAndUndone()
 
 int main()
 {
+    UseBuiltinComponents();
     std::printf("where it grows\n"); TestWhereItGrows();
     std::printf("no edge shows\n"); TestNoEdgeShows();
     std::printf("only what changed\n"); TestOnlyWhatChanged();
