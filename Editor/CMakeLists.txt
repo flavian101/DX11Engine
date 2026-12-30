@@ -29,8 +29,9 @@ target_link_libraries(DXEngineEditor
 dx_enable_pch(DXEngineEditor)
 dx_dynamic_debugging(DXEngineEditor)
 
-# File > Build Game copies Game.exe: in the build tree it is the Game target's output (a shipped editor finds it next to itself)
-target_compile_definitions(DXEngineEditor PRIVATE DX_GAME_EXE="$<TARGET_FILE:Game>")
+# Which editor and which Game.exe belong to which project (cmake/ProjectCode.cmake writes the list, editor/ProjectPrograms.h reads it). An editor that
+# was copied elsewhere has none and finds its Game.exe next to itself.
+target_compile_definitions(DXEngineEditor PRIVATE DX_PROGRAM_LIST="${DXENGINE_PROGRAM_LIST}")
 
 set_target_properties(DXEngineEditor PROPERTIES FOLDER "Editor")
 

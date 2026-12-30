@@ -210,6 +210,7 @@ dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and del
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
 dx_add_test(editor/field_rows_tests EDITOR)     # the Inspector's rows of described components: one that only the test knows, and no section leaves out a new setting
 dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look
+dx_add_test(editor/project_programs_tests EDITOR) # which editor and which Game.exe belong to a project with code of its own, and what is said when its code is not in them
 dx_add_test(editor/build_game_window_tests EDITOR)   # File > Build Game: the settings kept in the .dxproject, the scenes listed, the build in the background
 dx_add_test(editor/collision_costs_tests EDITOR)  # View > Collision costs: what is listed, what is heavy, making it quick again
 dx_add_test(editor/material_graph_panel_tests EDITOR) # the Material graph window with the mouse: nodes, wires, undo; the Graph of a material in the Inspector; --look

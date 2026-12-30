@@ -114,6 +114,6 @@ private:
 DXEngine::Application* DXEngine::CreateApplication()
 {
 	// the project first: the texture cache, the log file and the window layout the application makes next are the project's
-	DXEngine::ProjectStartup::EnterAtStartup();
+	if (!DXEngine::ProjectStartup::EnterAtStartup()) return nullptr;      // the project has an editor of its own, which was started instead
 	return new EditorApp();
 }

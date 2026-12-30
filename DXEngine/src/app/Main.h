@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <vector>
 
+// Null: there is nothing to run (the editor started another program instead), and the program ends.
 extern DXEngine::Application* DXEngine::CreateApplication();
 
 // Laptops with two GPUs: ask the NVIDIA and AMD drivers for the fast one. They look for these names exported from the EXE itself (this
@@ -33,6 +34,7 @@ int main(int argc, char** argv)
     {
         EnterEngineRoot();
         auto application = DXEngine::CreateApplication();
+        if (!application) return 0;
         int result = application->createLoop();
         delete application;
         return result;

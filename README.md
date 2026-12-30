@@ -79,9 +79,10 @@ cmake --build build/vs2022 --config Development --target MyGameEditor
 ```
 
 (In a preset's `ninja` folder without `--config`.) They are called after the `.dxproject` file and lie in `build/vs2022/Projects/MyGame/Development`:
-`Editor.exe` and, for File > Build Game, `Game.exe`. Start that `Editor.exe` and open the project: **Add Component**, the Inspector, the Timeline and
-**Play** know the game's own components and systems. In Visual Studio they are the targets `MyGameEditor` and `MyGameGame`; make `MyGameEditor` the
-startup project, and F5 debugs the game's code in the editor. After a change, build again and start the new editor (the build does not mind that the old
+`Editor.exe` and, for File > Build Game, `Game.exe`. Open the project with any editor of that build and configuration, and its own one starts: **Add Component**, the
+Inspector, the Timeline and **Play** know the game's own components and systems. The editor says so beside the project's name and in the Console (with the line to build it) when the code
+is not built yet, or was changed since, and **Build Game** then builds nothing rather than a game with old code. A project without code opens in the engine's own editor. In Visual Studio they are the targets `MyGameEditor` and `MyGameGame`; make `MyGameEditor` the
+startup project, and F5 debugs the game's code in the editor. (Under a debugger, or with `--stay` on its command line, an editor opens every project itself.) After a change, build again and start the new editor (the build does not mind that the old
 one still runs: it is renamed). The engine itself is built once, for all projects; a project's two programs take about 30 MB in Release and 1 GB in
 Development, nearly all of it debug information. To forget a project, take its folder out of `DXENGINE_PROJECTS` (`cmake -DDXENGINE_PROJECTS= build/vs2022`
 forgets them all).

@@ -25,6 +25,7 @@
 #include "scene/rock/RockComponent.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureStreaming.h"
+#include "ProjectPrograms.h"
 #include "ProjectStartup.h"
 #include "game/GameBuild.h"
 #include "scene/SceneCamera.h"
@@ -163,22 +164,6 @@ namespace DXEngine
         return std::filesystem::current_path().generic_string();
     }
 
-    std::string Editor::GameExecutable() const
-    {
-        std::error_code ec;
-        wchar_t exe[MAX_PATH];
-        const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        if (length > 0 && length < MAX_PATH)
-        {
-            const std::filesystem::path beside = std::filesystem::path(exe).parent_path() / "Game.exe";     // a shipped editor
-            if (std::filesystem::is_regular_file(beside, ec)) return beside.generic_string();
-        }
-#ifdef DX_GAME_EXE
-        if (std::filesystem::is_regular_file(DX_GAME_EXE, ec)) return DX_GAME_EXE;                          // the build tree (Editor/CMakeLists.txt)
-#endif
-        return {};
-    }
-
     void Editor::SetPlayView(bool editorView)
     {
         m_Play.SetView(editorView ? PlayMode::View::EditorView : PlayMode::View::SceneCamera);
@@ -218,10 +203,11 @@ namespace DXEngine
         hooks.fill = [this](GameBuild::Options& options)
         {
             options.engineRoot = EngineRoot::Get();          // the shaders and the engine's content come from there, not from the project
-            options.executable = GameExecutable();
+            options.executable = ProjectPrograms::GameFor(ProjectRoot(), ProjectPrograms::Known(), ProjectPrograms::ThisEditor()).program;
             options.antiAliasing = Renderer::Get().GetEnvironment().antiAliasing;
             options.waterMirrorSteps = Renderer::Get().GetEnvironment().shading.waterMirrorSteps;
         };
+        hooks.refuse = [this] { return ProjectPrograms::GameFor(ProjectRoot(), ProjectPrograms::Known(), ProjectPrograms::ThisEditor()).why; };
         hooks.pickFolder = [] { return PlatformDialogs::PickFolder("Build the game into this folder"); };
         hooks.showInExplorer = [](const std::string& path) { PlatformDialogs::RevealInFileBrowser(path); };
         hooks.start = [this](const std::string& path) { if (!PlatformDialogs::StartProgram(path)) Notify("The game could not be started"); };
@@ -616,6 +602,14 @@ namespace DXEngine
         Notify("The game's own code failed: " + why);
     }
 
+    void Editor::CheckProjectCode()
+    {
+        const std::string before = std::exchange(m_Code, ProjectPrograms::Look(ProjectRoot(), ProjectPrograms::Known(), ProjectPrograms::ThisEditor())).what;
+        if (m_Code.what.empty() || m_Code.what == before) return;
+        LogLine("code: " + m_Code.what + ". " + m_Code.todo, true);
+        if (m_GameCodeError.empty()) Notify(m_Code.what + " (see the Console)");      // (code that failed has said something worse)
+    }
+
     bool Editor::Play()
     {
         if (IsPlaying()) return false;
@@ -651,6 +645,7 @@ namespace DXEngine
         // the viewport sets these every editor frame and is not drawn while playing: the game shows everything, outlined nothing
         Renderer::Get().GetMainView().SetHighlights({});
         Renderer::Get().GetMainView().SetHidden({});
+        CheckProjectCode();                                 // (it may have been changed or built since)
         if (!m_GameCodeError.empty()) LogLine("play: without the game's own code, which failed: " + m_GameCodeError, true);
         return true;
     }
@@ -1043,7 +1038,7 @@ namespace DXEngine
         }
 
         if (!m_Ctx.notice.empty()) { Notify(m_Ctx.notice); m_Ctx.notice.clear(); }
-        if (m_NoticeSeconds > 0.0f) m_NoticeSeconds -= ImGui::GetIO().DeltaTime;
+        if (m_NoticeSeconds > 0.0f) m_NoticeSeconds -= std::min(ImGui::GetIO().DeltaTime, 0.1f);      // (a frame that loads for seconds does not use it up unseen)
         const char* hint = m_NoticeSeconds > 0.0f ? m_Notice.c_str()
                          : m_Ctx.flying          ? "W A S D  move      Q E  down / up      Shift  faster      wheel  speed"
                          : m_Ctx.viewportHovered ? "Right drag + W A S D  fly      Alt + drag  orbit      Middle  pan      Wheel  zoom      F  frame"
@@ -1198,6 +1193,7 @@ namespace DXEngine
         if (const size_t waiting = m_Assets.WaitingForScene())
             text += "\n" + std::to_string(waiting) + (waiting == 1 ? " model is" : " models are") + " still loading: added when you stop";
         if (!m_GameCodeError.empty()) text += "\nWithout the game's own code: it failed as the editor started (see the Console)";
+        else if (!m_Code.what.empty()) text += "\n" + m_Code.what;
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const float pad = 10.0f * EditorTheme::Scale();
         const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -1396,9 +1392,23 @@ namespace DXEngine
         {
             const std::string sceneName = m_SceneFile->Path().empty() ? std::string("unsaved scene") : std::filesystem::path(m_SceneFile->Path()).filename().string();
             const std::string label = ProjectStartup::Current().empty() ? sceneName : ProjectStartup::Current().filename().string() + "  /  " + sceneName;
+            const float menus = ImGui::GetCursorPosX(), gap = 16.0f * EditorTheme::Scale();
             const float width = ImGui::CalcTextSize(label.c_str()).x;
-            const float x = ImGui::GetWindowWidth() - width - 16.0f * EditorTheme::Scale();
-            if (x > ImGui::GetCursorPosX())
+            const float x = ImGui::GetWindowWidth() - width - gap;
+            const float sign = m_Code.sign.empty() ? 0.0f : ImGui::CalcTextSize(m_Code.sign.c_str()).x + gap;
+            if (sign > 0.0f && x - sign > menus)
+            {
+                ImGui::SameLine(x - sign);
+                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", m_Code.sign.c_str());
+                if (ImGui::BeginItemTooltip())
+                {
+                    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+                    ImGui::TextUnformatted((m_Code.what + ".\n" + m_Code.todo).c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndTooltip();
+                }
+            }
+            if (x > menus)
             {
                 ImGui::SameLine(x);
                 ImGui::TextDisabled("%s", label.c_str());

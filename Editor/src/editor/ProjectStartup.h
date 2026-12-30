@@ -13,6 +13,10 @@
 //
 // Switching project (File > Open Project, New Project, Recent) starts a new editor on it and closes this one: everything that
 // belongs to a project (caches, the log, the content browser, the shaders' hot reload) starts clean.
+//
+// A project with code of its own has an editor of its own (ProjectPrograms). Whichever editor is started, that one opens it: the first
+// one starts it and ends before it has made anything. Not under a debugger, which would lose its program, and not with --stay on the
+// command line; the editor then opens the project itself and says that its code is missing.
 // ============================================================================
 #include <filesystem>
 #include <string>
@@ -26,6 +30,10 @@ namespace DXEngine::ProjectStartup
     // The project named on the command line (args[0] is the program): "--project <path>" or a bare .dxproject file / project folder.
     // Empty when none is named.
     std::filesystem::path ProjectArgument(const std::vector<std::wstring>& args);
+    // --stay: this editor opens the project, whatever it is. Every editor that starts another one says so to it: they never send a project round.
+    bool StayArgument(const std::vector<std::wstring>& args);
+    // What starts 'editor' on 'project' (with --stay).
+    std::wstring CommandLine(const std::filesystem::path& editor, const std::filesystem::path& project);
 
     // ---- the recent projects, newest first (one folder per line)
     std::filesystem::path RecentFile();                                   // %LOCALAPPDATA%\DXEngine\recent_projects.txt
@@ -51,9 +59,10 @@ namespace DXEngine::ProjectStartup
     // Copies <engineRoot>/<file> into <project>/.editor/<file> for each name when the project has none yet (the first time).
     void CarryOverEditorState(const std::filesystem::path& engineRoot, const std::filesystem::path& project, const std::vector<std::string>& files);
 
-    // All of start-up: choose, enter, remember, carry the state over. What happened goes to the Log. The project folder ("" when
-    // nothing could be opened: the editor then runs in the engine's folder, as before projects).
-    std::filesystem::path EnterAtStartup();
+    // All of start-up: choose, enter, remember, carry the state over. What happened goes to the Log. (Nothing could be opened: the editor
+    // runs in the engine's folder, as before projects, and Current is empty.)
+    // False: the project's own editor was started instead, and this one has nothing left to do.
+    bool EnterAtStartup();
 
     // The project the editor has open (what EnterAtStartup entered); empty when none.
     const std::filesystem::path& Current();
@@ -62,6 +71,7 @@ namespace DXEngine::ProjectStartup
     // else the project's start scene (ProjectInfo). A file that is gone does not count; "" when there is none.
     std::string StartingScene(const std::filesystem::path& project, const std::string& lastScene);
 
-    // Starts a new editor on 'project'. False when it could not be started (this one should then stay open).
+    // Starts a new editor on 'project': the project's own when it has one (ProjectPrograms::EditorFor). False when it could not be started (this
+    // one should then stay open).
     bool Relaunch(const std::filesystem::path& project, std::string* error = nullptr);
 }

@@ -3,6 +3,8 @@
 #include "editor/ProjectStartup.h"
 #include <cstdio>
 #include <fstream>
+#include <windows.h>
+#include <shellapi.h>
 
 using namespace DXEngine;
 namespace fs = std::filesystem;
@@ -20,6 +22,20 @@ static void TestTheArgument()
     CHECK(ProjectArgument({ L"Editor.exe", L"D:\\Games\\Island\\Island.dxproject" }) == fs::path(L"D:\\Games\\Island\\Island.dxproject"));
     CHECK(ProjectArgument({ L"Editor.exe", L"--project" }).empty());               // nothing after it
     CHECK(ProjectArgument({ L"Editor.exe", L"--verbose", L"D:\\Games\\Island" }) == fs::path(L"D:\\Games\\Island"));
+
+    // what one editor starts another with: the same folder, and never on to a third one
+    CHECK(!ProjectStartup::StayArgument({ L"Editor.exe", L"--project", L"D:\\Games\\Island" }) && !ProjectStartup::StayArgument({}) && !ProjectStartup::StayArgument({ L"--stay" }));
+    for (const wchar_t* folder : { L"D:\\My Games\\Caf\u00e9 Island", L"D:\\My Games\\Caf\u00e9 Island\\", L"D:\\" })
+    {
+        const std::wstring line = ProjectStartup::CommandLine(L"D:\\The Engine\\Editor.exe", folder);
+        int count = 0;
+        LPWSTR* argv = CommandLineToArgvW(line.c_str(), &count);
+        const std::vector<std::wstring> args(argv, argv + count);
+        LocalFree(argv);
+        CHECK(args.size() == 4 && args[0] == L"D:\\The Engine\\Editor.exe" && ProjectStartup::StayArgument(args));
+        CHECK(fs::path(ProjectArgument(args).generic_wstring() + L"/").lexically_normal() == fs::path(std::wstring(folder) + L"/").lexically_normal());
+    }
+    CHECK(ProjectArgument({ L"Editor.exe", L"--stay", L"D:\\Games\\Island" }) == fs::path(L"D:\\Games\\Island"));
 }
 
 static void TestTheRecentList()

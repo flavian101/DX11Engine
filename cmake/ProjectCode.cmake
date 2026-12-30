@@ -5,9 +5,12 @@
 #     cmake --build <build folder> --config Release --target MyGameEditor        that and MyGameGame
 #
 #     <build folder>/Projects/MyGame/<configuration>/Editor.exe, Game.exe
-#     <build folder>/Projects/<configuration>.txt                      which projects have which programs, for the editor to read:
+#     <build folder>/Projects/<configuration>.txt                      which projects have which programs, for the editor to read (ProjectPrograms.h):
 #                                                                      <project folder>|<name>|<Editor.exe>|<Game.exe>, a line for each
+#                                                                      (the first, without a folder, is the engine's own)
 #
+set(DXENGINE_PROGRAM_LIST "${CMAKE_BINARY_DIR}/Projects/$<CONFIG>.txt")
+
 # The functions up to dx_add_project_code only work with names and folders: tests/cmake/project_code_tests.cmake calls them without a build.
 
 # dx_find_project(<out folder> <out name> <out error> <a project's folder, or its .dxproject>)
@@ -95,7 +98,16 @@ endfunction()
 # The C++ in the project's folder code/, compiled once for all the programs that link it. A new file there is found by the next build.
 function(dx_add_project_code target folder)
     file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${folder}/code/*.cpp" "${folder}/code/*.h")
-    add_library(${target} OBJECT ${sources})
+
+    # The editor compares the dates of the code and of the programs. A header that no file includes would not make new programs, and count as not
+    # built for ever: so every change compiles this file anew, and that links them again.
+    set(stamp "${CMAKE_CURRENT_BINARY_DIR}/${target}.changed.cpp")
+    if(NOT EXISTS "${stamp}")
+        file(WRITE "${stamp}" "// (touched by the build when anything in the project's folder code/ has changed: cmake/ProjectCode.cmake)\n")
+    endif()
+    add_custom_command(OUTPUT "${stamp}" COMMAND ${CMAKE_COMMAND} -E touch "${stamp}" DEPENDS ${sources} VERBATIM)
+
+    add_library(${target} OBJECT ${sources} "${stamp}")
     source_group(TREE "${folder}/code" PREFIX "code" FILES ${sources})
     target_include_directories(${target} PUBLIC "${folder}/code")
     target_link_libraries(${target} PUBLIC DXEngineCore)
@@ -144,7 +156,7 @@ function(dx_add_projects)
     endif()
 
     set(names "")
-    set(lines "")
+    set(lines "|Editor|$<TARGET_FILE:Editor>|$<TARGET_FILE:Game>\n")
     foreach(project IN LISTS DXENGINE_PROJECTS)
         dx_find_project(folder name error "${project}")
         if(error)
@@ -157,5 +169,5 @@ function(dx_add_projects)
         message(STATUS "Project ${name}: ${folder}")
         string(APPEND lines "${folder}|${name}|$<TARGET_FILE:${name}Editor>|$<TARGET_FILE:${name}Game>\n")
     endforeach()
-    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/Projects/$<CONFIG>.txt" CONTENT "${lines}")
+    file(GENERATE OUTPUT "${DXENGINE_PROGRAM_LIST}" CONTENT "${lines}")
 endfunction()

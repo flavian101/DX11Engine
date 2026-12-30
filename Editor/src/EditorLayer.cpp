@@ -34,6 +34,7 @@ void EditorLayer::OnAttach()
 	// the file is gone or unreadable: the Assets log says which).
 	if (!m_Editor.OpenLastScene())
 		BuildDefaultScene();
+	m_Editor.CheckProjectCode();                              // (after the scene: what it has to say stays in the status bar)
 }
 
 void EditorLayer::BuildDefaultScene()

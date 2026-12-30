@@ -33,6 +33,7 @@ namespace DXEngine
             std::function<std::string()> openScene;                                   // the scene that is being edited, as the project stores it ("" = never saved)
             // Writes the open scene when it has changes. False: it could not (it is asking for a name).
             std::function<bool()> save;
+            std::function<std::string()> refuse;                                      // why no game can be built now ("" = it can): asked first, before anything is saved
             std::function<void(GameBuild::Options&)> fill;                            // what the settings do not have: the program, the engine's folder, how it is drawn
             std::function<std::string()> pickFolder;
             std::function<void(const std::string& path)> showInExplorer, start;       // the built game

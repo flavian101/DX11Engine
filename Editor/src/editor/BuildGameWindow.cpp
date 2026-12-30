@@ -109,6 +109,12 @@ namespace DXEngine
         if (m_Job) return false;
         const auto no = [this](const std::string& why) { m_Message = why; m_MessageIsBad = true; return false; };
         if (m_Changed) Keep();
+        if (m_Hooks.refuse)
+            if (const std::string why = m_Hooks.refuse(); !why.empty())
+            {
+                if (m_Hooks.log) m_Hooks.log("build: " + why, true);         // (with what to type: it can be copied from there)
+                return no(why);
+            }
         if (m_Folder.empty()) return no("Choose the folder to build into.");
         if (m_Hooks.save && !m_Hooks.save()) return no("Save the scene first: the game is made of the saved files.");
         const std::string start = StartScene();

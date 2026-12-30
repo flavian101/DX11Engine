@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "ProjectStartup.h"
+#include "ProjectPrograms.h"
 #include "assets/EngineRoot.h"
 #include "assets/AssetNames.h"
 #include "assets/Project.h"
@@ -41,6 +42,34 @@ namespace DXEngine::ProjectStartup
             std::transform(k.begin(), k.end(), k.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
             return k;
         }
+
+        bool Start(const fs::path& editor, const fs::path& project, std::string* error)
+        {
+            std::wstring commandLine = CommandLine(editor, project);
+            const std::wstring folder = editor.parent_path().wstring();
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (!CreateProcessW(editor.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &si, &pi))
+            {
+                if (error) *error = "the editor could not be started (error " + std::to_string(GetLastError()) + ")";
+                return false;
+            }
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return true;
+        }
+    }
+
+    bool StayArgument(const std::vector<std::wstring>& args)
+    {
+        return std::find(args.begin() + (args.empty() ? 0 : 1), args.end(), L"--stay") != args.end();
+    }
+
+    std::wstring CommandLine(const fs::path& editor, const fs::path& project)
+    {
+        // (forward slashes: a \ before the closing quote, as in "D:\", would take the quote into the name)
+        return L"\"" + editor.wstring() + L"\" --project \"" + Normal(project).generic_wstring() + L"\" --stay";
     }
 
     fs::path ProjectArgument(const std::vector<std::wstring>& args)
@@ -147,8 +176,9 @@ namespace DXEngine::ProjectStartup
                 fs::copy_file(engineRoot / name, state / name, ec);
     }
 
-    fs::path EnterAtStartup()
+    bool EnterAtStartup()
     {
+        const ProjectPrograms::Running& running = ProjectPrograms::ThisEditor();     // (now: a build may put a new file in its place later)
         std::vector<std::wstring> args;
         int count = 0;
         if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &count))
@@ -161,11 +191,21 @@ namespace DXEngine::ProjectStartup
         std::vector<fs::path> recent = LoadRecent(recentFile);
         const Choice choice = Choose(ProjectArgument(args), recent, DefaultProjectFolder());
         if (!choice.error.empty()) Log::Warning("Project", choice.error);
+        if (!choice.folder.empty() && !StayArgument(args) && !IsDebuggerPresent())
+        {
+            const fs::path editor = ProjectPrograms::EditorFor(choice.folder, ProjectPrograms::Known(), running);
+            std::string error;
+            if (!editor.empty() && !ProjectPrograms::Same(editor, running.editor))
+            {
+                if (Start(editor, choice.folder, &error)) return false;
+                Log::Warning("Project", "'" + editor.generic_string() + "' should open this project: " + error);
+            }
+        }
         if (choice.folder.empty() || !Project::Enter(choice.folder))
         {
             Log::Error("Project", "no project could be opened: the editor works in the engine's folder (" + EngineRoot::Get().generic_string() + ")");
             g_Current.clear();
-            return {};
+            return true;
         }
 
         g_Current = choice.folder;
@@ -173,7 +213,7 @@ namespace DXEngine::ProjectStartup
         SaveRecent(recentFile, recent);
         CarryOverEditorState(EngineRoot::Get(), choice.folder, { "editor_layout_v3.ini", "editor_prefs.ini", "editor_views.ini" });
         Log::Info("Project", "opened '" + choice.folder.generic_string() + "' (" + choice.why + ")");
-        return choice.folder;
+        return true;
     }
 
     std::string StartingScene(const fs::path& project, const std::string& lastScene)
@@ -192,22 +232,8 @@ namespace DXEngine::ProjectStartup
 
     bool Relaunch(const fs::path& project, std::string* error)
     {
-        wchar_t exe[MAX_PATH];
-        const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        if (length == 0 || length >= MAX_PATH) { if (error) *error = "the editor's own path is not known"; return false; }
-
-        std::wstring commandLine = L"\"" + std::wstring(exe) + L"\" --project \"" + Normal(project).wstring() + L"\"";
-        const std::wstring folder = fs::path(exe).parent_path().wstring();
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(exe, commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &si, &pi))
-        {
-            if (error) *error = "the editor could not be started (error " + std::to_string(GetLastError()) + ")";
-            return false;
-        }
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        return true;
+        const fs::path editor = ProjectPrograms::EditorFor(project, ProjectPrograms::Known(), ProjectPrograms::ThisEditor());
+        if (editor.empty()) { if (error) *error = "the editor's own path is not known"; return false; }
+        return Start(editor, project, error);
     }
 }

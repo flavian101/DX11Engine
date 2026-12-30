@@ -3,6 +3,7 @@
 #include "EditorPrefs.h"
 #include "EditorViews.h"
 #include "PlayMode.h"
+#include "ProjectPrograms.h"
 #include "SoundVolumes.h"
 #include "game/GameLoop.h"
 #include "BuildGameWindow.h"
@@ -83,6 +84,8 @@ namespace DXEngine
         // Why the game's own code is not in it (GameSystems::RegisterWithGame); "" = it is, or there is none. The editor says so now and at every Play: what a
         // scene does without it is not what the game does.
         void SetGameCodeError(const std::string& why);
+        // Says so when the project has code that this editor does not have, or not as it is now (ProjectPrograms::Look). Once at the start; Play asks again.
+        void CheckProjectCode();
         // The game asked for another scene, as if through a Scene door. Only while playing.
         void GoTo(const SceneChanger::Request& to) { if (IsPlaying()) m_Loop.GoTo(to); }
 
@@ -177,7 +180,6 @@ namespace DXEngine
         void ApplyFileRequests();                       // ... and of AssetFileTools
         std::unique_ptr<IAssetBridge> MakeBridge();      // names and finds assets, as scene files do
         std::string ProjectRoot() const;                  // what stored asset and scene paths are relative to (the working directory: Main.h entered the root)
-        std::string GameExecutable() const;               // Game.exe: next to the editor, else where the build put it ("" = not found)
         void SetPlayView(bool editorView);                // Tools > Play from (remembered)
         void RememberScene(const std::string& path);      // the scene file changed: it is the starting scene next time
         // The scene file changed (opened, saved to a new path, New): the camera is kept for the scene it was in, and an opened scene
@@ -226,6 +228,7 @@ namespace DXEngine
         bool m_ShowCollisionCosts = false;
         GameRuntime*   m_Game = nullptr;            // the host's, may be null
         std::string    m_GameCodeError;             // why the game's own code is not in it
+        ProjectPrograms::State m_Code;              // the project's code in this editor, at the last look
         EditorPrefs    m_Prefs;
         EditorViews    m_Views;
         std::string    m_ViewScene;                        // the scene (stored path) the camera is in; "" = none saved yet

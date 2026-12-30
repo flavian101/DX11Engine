@@ -37,7 +37,8 @@ struct Bench
 {
     fs::path temp = fs::temp_directory_path() / "dx_build_game_window_tests", root = temp / "project", out = temp / "game", file;
     BuildGameWindow window;
-    std::string open = "assets/scenes/crypt.dxscene", built, started, noticed;
+    std::string open = "assets/scenes/crypt.dxscene", built, started, noticed, refused;
+    int saves = 0;
     std::vector<std::string> warnings;
     bool canSave = true, slow = false;
 
@@ -61,7 +62,8 @@ struct Bench
         WriteFile(temp / "bin/Game.exe", "MZ stand-in");
         BuildGameWindow::Hooks hooks;
         hooks.openScene = [this] { return open; };
-        hooks.save = [this] { return canSave; };
+        hooks.save = [this] { ++saves; return canSave; };
+        hooks.refuse = [this] { return refused; };
         hooks.fill = [this](GameBuild::Options& o) { o.executable = temp / "bin/Game.exe"; o.engineRoot = root; };
         hooks.built = [this](const std::string& folder) { built = folder; };
         hooks.start = [this](const std::string& path) { started = path; };
@@ -124,6 +126,11 @@ static void TestBuild()
     b.open.clear();
     CHECK(!b.window.Build() && b.window.Message().find("scene the game starts in") != std::string::npos);
     b.open = "assets/scenes/crypt.dxscene";
+    const int saves = b.saves;
+    b.refused = "The project's code was changed after its Game.exe was built.";              // said, also in the Console; nothing is saved or built
+    CHECK(!b.window.Build() && b.window.Message() == b.refused && b.saves == saves && !fs::exists(b.out) && b.warnings.size() == 1 && b.warnings[0] == "build: " + b.refused);
+    b.refused.clear();
+    b.warnings.clear();
 
     CHECK(b.window.Build() && b.window.IsBuilding() && !b.window.Build());      // one at a time
     CHECK(BusyWork::Now().size() == 1 && BusyWork::Now()[0].label == "Building the game");
