@@ -5,20 +5,14 @@
 #include "assets/EngineAssetBridge.h"
 #include "assets/model/ModelLoaderAdapter.h"
 #include "game/CameraDirector.h"
-#include "game/GameInput.h"
+#include "game/GameLoop.h"
 #include "game/GameProject.h"
 #include "game/GameSystems.h"
-#include "game/SceneChanger.h"
-#include "game/ScreenHost.h"
 #include "game/SoundHost.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "resources/texture/ImageLoader.h"
 #include "resources/texture/TextureStreaming.h"
 #include "scene/SceneCamera.h"
-#include "scene/ViewRange.h"
-#include "scene/WorldSystems.h"
-#include "scene/rock/RockComponent.h"
-#include "ui/ScreenDrawList.h"
 #include "scene/terrain/TerrainData.h"
 #include "scene/terrain/TerrainQuery.h"
 #include <functional>
@@ -35,11 +29,12 @@ using namespace DXEngine;
 //               Run from the build it plays samples/Forest, a project like any other: open it in the editor to change it.
 //
 // The view is the scene's primary CameraComponent (a Player's eyes, say); a scene without one is flown through (W A S D, the mouse
-// while it is held: click). Gameplay is the engine's built-in systems (GameSystems): characters, rotators, movers.
+// while it is held: click). A frame is the engine's (GameLoop), the same as in the editor's Play. Gameplay is the engine's built-in
+// systems (GameSystems): characters, rotators, movers.
 //   click  the mouse looks       Esc  lets the mouse go; again: quit (a scene with a menu on Esc: that menu)
 //   Alt + Enter  the whole screen, and back
 // Scene doors lead from one scene to the next (SceneChanger). Texts, pictures, buttons and menus are over the picture (ScreenHost),
-// sounds and music are heard (SoundHost).
+// sounds and music are heard (SoundHost): GameLoop has them.
 struct FoundGame
 {
     std::vector<std::filesystem::path> folders;                     // where a game.json was looked for
@@ -73,7 +68,12 @@ public:
         m_Fly->SetMoveSpeed(8.0f);
         m_View = std::make_shared<Camera>();
 
-        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_FrameInput; });   // read once a frame (OnUpdate): the systems and the fly camera share it
+        GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Loop.Input(); });   // read once a frame: the systems and the fly camera share it
+
+        m_Host.window = &Application::Get().GetWindow();
+        m_Host.renderer = &Renderer::Get();
+        m_Host.sounds = &m_Sounds;
+        m_Host.sky = &m_Environment;
 
         if (!OpenGame()) Application::Get().GetWindow().RequestClose();                          // (it has said why)
         m_Game.Start(m_Scene);                                      // a game runs from the first frame to the last (anew in each scene)
@@ -83,36 +83,14 @@ public:
 
     void OnUpdate(float dt) override
     {
-        m_FrameInput = m_Input.Read();
-        StepScreen(dt);
-        StepDoors(dt);
-        if (m_Doors.IsUnderWay() || m_Screen.HasTheInput()) m_FrameInput = PlayerInput();
-        const float gameTime = GameTime(dt);
-        if (!m_Game.Update(m_Scene, gameTime))                            // gameplay first: it writes components, the systems below derive the rest
-            Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
-        AnimationSystem::Update(m_Scene, gameTime);
-        Environment::DriveCelestialLights(m_Scene);
-        TransformSystem::Update(m_Scene);
-        m_World.Update(m_Scene, Renderer::Get().GetDevice(), dt);    // seams, plants and water, as in the editor
-        ParticleSystem::Update(m_Scene, gameTime);
-        m_Environment.Update(m_Scene, Renderer::Get());              // the scene's sky and light
+        const GameLoop::Outcome outcome = m_Loop.Play(m_Scene, m_Game, m_Host, dt);
+        if (outcome == GameLoop::Outcome::Quit) Application::Get().GetWindow().RequestClose();
+        if (outcome == GameLoop::Outcome::Failed) Log::Error("Game", "a gameplay system failed and the game stopped: " + m_Game.LastError());
+        AfterDoors();
+        m_Loop.Advance(m_Scene, m_Host, dt);
 
-        std::shared_ptr<Camera> camera;
-        m_View->SetAspectRatio(WindowAspect());
-        if (m_Director.Update(m_Scene, dt, *m_View))                // the scene's cameras: the highest priority, blended when it changes
-            camera = m_View;
-        else
-        {
-            m_Fly->GetCamera()->SetAspectRatio(WindowAspect());       // (the camera is a plain view: the window's shape is the host's to give)
-            m_Fly->Update(m_FrameInput, dt);
-            KeepFlyCameraAboveGround();
-            camera = m_Fly->GetCamera();
-        }
-
-        m_Sounds.Update(m_Scene, SoundEar::Of(*camera), { gameTime, dt, m_Screen.Paused(), m_Doors.Cover() });
-        Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));     // places seen only from near
-        const Window& window = Application::Get().GetWindow();
-        ScreenHost::Show(m_Scene, Renderer::Get().GetMainView(), static_cast<float>(window.GetWidth()), static_cast<float>(window.GetHeight()));
+        const std::shared_ptr<Camera> camera = ChooseCamera(dt);
+        m_Loop.Show(m_Scene, m_Host, *camera, dt);
         Renderer::Get().BeginScene(camera);
         Renderer::Get().Submit(m_Scene);
         Renderer::Get().EndScene();
@@ -124,7 +102,7 @@ public:
         EventDispatcher dispatcher(event);
         dispatcher.Dispatch<MouseButtonPressedEvent>([this, &window](MouseButtonPressedEvent& m)
         {
-            if (m.GetMouseButton() != VK_LBUTTON || window.IsCursorCaptured() || m_Screen.WantsPointer()) return false;
+            if (m.GetMouseButton() != VK_LBUTTON || window.IsCursorCaptured() || m_Loop.Screen().WantsPointer()) return false;
             window.CaptureCursor();                                 // the mouse looks around until Escape
             return true;
         });
@@ -135,8 +113,7 @@ public:
             else window.RequestClose();
             return true;
         });
-        m_Input.OnEvent(event);
-        m_Screen.OnEvent(event);
+        m_Loop.OnEvent(event);
     }
 
 private:
@@ -173,25 +150,24 @@ private:
         m_Reader = [device, shared] { return MakeModelLoaderFunction([device] { return device; }, shared); };
         m_Importer.SetLoadFunction(m_Reader());
 
-        m_DoorHost.bridge = [this, device, root]
+        m_Host.bridge = [this, device, root]
         {
             m_Importer.LoadInBackground({ m_Reader(), m_Reader() });                 // the scene's models are read side by side
             auto bridge = std::make_unique<EngineAssetBridge>(device, m_Models, m_Importer, m_Log, root);
             m_Bridge = bridge.get();
             return bridge;
         };
-        m_DoorHost.log = [](const std::string& line, bool warning) { if (warning) Log::Warning("Scene", line); else Log::Info("Scene", line); };
-        m_DoorHost.build = [device](Scene& scene) { RockSystem::Update(scene, device); };
-        m_DoorHost.changed = [this] { SceneChanged(); };
-        m_DoorHost.settled = [this] { return !m_Environment.IsBuilding() && TextureStreaming::Settled(); };       // (its pictures are sharp when it is shown)
+        m_Host.log = [](const std::string& line, bool warning) { if (warning) Log::Warning("Scene", line); else Log::Info("Scene", line); };
+        m_Host.changed = [this] { SceneChanged(); };
+        m_Host.loadingPicture = [this] { return m_LoadingPicture; };
 
         SceneChanger::Request first;
         first.scene = project.StartScenePath(m_Found.game->folder).generic_string();
-        m_Doors.Begin(first);                                       // read after the first picture is there, so the window is not empty meanwhile
+        m_Loop.Begin(first);                                        // read after the first picture is there, so the window is not empty meanwhile
         return true;
     }
 
-    // Another scene is there (the first one, or through a Scene door): what was only for the one before goes.
+    // Another scene is there (the first one, or through a Scene door): what was only for the one before goes. (The rest: GameLoop)
     void SceneChanged()
     {
         m_Models.RetainOnly(m_Bridge->ModelsUsed());
@@ -199,46 +175,32 @@ private:
         for (auto [id, terrain] : m_Scene.Registry().view<TerrainComponent>().each())
             if (terrain.settings.source == TerrainSettings::Source::Data) grounds.insert(terrain.settings.dataId);
         TerrainDataStore::Instance().RetainOnly(grounds);
-        TextureStreaming::Expect();
-        ScreenDrawing::Prepare(m_Scene);
-        m_Sounds.SceneChanged(m_Scene);
         m_Director.Reset();                                         // a cut to its camera
-        Renderer::Get().CutViews();
-        Renderer::Get().RequestReflectionProbes();
 
         // no camera in the scene: fly, from above the middle of it
         m_Fly->GetCamera()->SetPosition({ 0.0f, GroundAt(0.0f, 0.0f) + 10.0f, 20.0f });
         m_Fly->GetCamera()->SetRotation({ -0.3f, 0.0f, 0.0f });
     }
 
-    // What moves in the game moves on by this much: not at all while a menu holds it, or another scene is loaded but not seen yet.
-    float GameTime(float dt) const { return m_Screen.Paused() ? 0.0f : m_Doors.GameTime(dt); }
-
-    // The texts, the buttons and the menus, and what a button asks for.
-    void StepScreen(float dt)
+    // The scene's cameras: the highest priority, blended when it changes. A scene without one is flown through.
+    std::shared_ptr<Camera> ChooseCamera(float dt)
     {
-        const ScreenAsked asked = m_Screen.Update(m_Scene, Application::Get().GetWindow(), GameTime(dt), dt, !m_Doors.IsUnderWay());
-        if (asked.quit) Application::Get().GetWindow().RequestClose();
-        if (asked.scene) m_Doors.GoTo({ asked.scene->first, asked.scene->second });
+        m_View->SetAspectRatio(WindowAspect());
+        if (m_Director.Update(m_Scene, dt, *m_View)) return m_View;
+        m_Fly->GetCamera()->SetAspectRatio(WindowAspect());           // (the camera is a plain view: the window's shape is the host's to give)
+        m_Fly->Update(m_Loop.Input(), dt);
+        KeepFlyCameraAboveGround();
+        return m_Fly->GetCamera();
     }
 
-    // Scene doors: before the game's systems. The picture over everything, too.
-    void StepDoors(float dt)
+    // The way through a Scene door, or to the first scene, went on by a frame.
+    void AfterDoors()
     {
-        const bool first = m_Doors.Current().empty();
-        m_Doors.Update(m_Scene, m_Game, dt, m_DoorHost);
         if (m_Importer.LoadsInBackground()) m_Importer.LoadInBackground({});          // (nobody reads anything while it is played)
-        if (first && !m_Doors.Error().empty() && !m_Closing)
-        {
-            m_Closing = true;
-            Complain("The game cannot start: " + m_Doors.Error() + ".");
-            Application::Get().GetWindow().RequestClose();
-        }
-        ScreenCover cover;
-        cover.amount = m_Doors.Cover();
-        std::copy_n(&m_Doors.Colour().x, 3, cover.colour);
-        cover.picture = m_LoadingPicture;
-        Renderer::Get().GetMainView().SetCover(std::move(cover));
+        if (!m_Loop.Doors().Current().empty() || m_Loop.Doors().Error().empty() || m_Closing) return;
+        m_Closing = true;
+        Complain("The game cannot start: " + m_Loop.Doors().Error() + ".");
+        Application::Get().GetWindow().RequestClose();
     }
 
     static void Complain(const std::string& text)
@@ -273,22 +235,18 @@ private:
     FoundGame m_Found;
     Scene m_Scene;
     GameRuntime m_Game;
-    SceneChanger m_Doors;                                           // from scene to scene
-    SceneChanger::Host m_DoorHost;
-    ScreenHost m_Screen;                                            // texts, buttons, menus
+    GameLoop m_Loop;                                                // a frame of it: input, menus, scene doors, and what follows from the gameplay
+    GameLoop::Host m_Host;
     SoundHost m_Sounds;
     EngineAssetBridge* m_Bridge = nullptr;                          // of the scene being loaded, while it is
     std::function<ModelImporter::LoadFunction()> m_Reader;
     std::shared_ptr<RHI::ITexture> m_LoadingPicture;                // null: the screen is black meanwhile
     bool m_Closing = false;
-    GameInput m_Input;
-    WorldSystems m_World;
     EnvironmentSync m_Environment;
     ModelLibrary m_Models;
     ModelImporter m_Importer;
     Assets::ImportLog m_Log;
     std::shared_ptr<FlyCameraController> m_Fly;                     // when the scene has no primary camera
-    PlayerInput m_FrameInput;                                       // this frame's input (GameInput::Read collects the mouse since the last read)
     std::shared_ptr<Camera> m_View;                                 // what the scene's cameras show (CameraDirector)
     CameraDirector m_Director;                                      // which of them, and the blend from one to the next
 };

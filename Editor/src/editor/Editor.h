@@ -4,8 +4,7 @@
 #include "EditorViews.h"
 #include "PlayMode.h"
 #include "SoundVolumes.h"
-#include "game/SceneChanger.h"
-#include "game/ScreenHost.h"
+#include "game/GameLoop.h"
 #include "BuildGameWindow.h"
 #include "CollisionCosts.h"
 #include "UndoHistory.h"
@@ -62,9 +61,6 @@ namespace DXEngine
         Editor& operator=(const Editor&) = delete;
 
         void SetScene(Scene* scene) { m_Ctx.scene = scene; }
-        // Makes the renderer show the scene's sky and lighting. Once per frame, before the scene is drawn: it is cheap when
-        // nothing changed, and bakes only when the SKY changed (a file was opened, undo, play mode, the panel).
-        void ApplyEnvironment();
         void SetCamera(std::shared_ptr<EditorCamera> camera);
         void SetGizmo(std::unique_ptr<IGizmo> gizmo);          // default: ImGuizmo (see GizmoTypes.h); null = no gizmo
 
@@ -95,18 +91,17 @@ namespace DXEngine
         void Stop();
         bool IsPlaying() const { return !m_Enabled; }
         // On the way through a Scene door: the game gets no keys until the other scene is seen.
-        bool IsChangingScene() const { return m_Doors.IsUnderWay(); }
-        // ... nor while a menu is open or something on the screen is there to be clicked.
-        bool PlayerHasInput() const { return !m_Doors.IsUnderWay() && !m_Screen.HasTheInput(); }
-        bool GameWantsPointer() const { return IsPlaying() && m_Screen.WantsPointer(); }
-        void ForgetGameMouse() { m_Screen.ForgetMouse(); }
-        // The scene's texts, pictures and buttons over the main view: the game's while playing, else as they are laid out (Show > Screen). Once a
-        // frame, before the scene is drawn.
-        void ShowScreen();
-        // What is heard: the game while playing, else the file somebody listens to. Once a frame, with the camera the picture is of.
-        void Hear(const std::shared_ptr<Camera>& camera, float deltaSeconds);
-        // What animations and particles move on by this frame (nothing while another scene is loaded but not seen yet). After Update.
-        float GameTime(float deltaSeconds) const { return IsPlaying() && m_Screen.Paused() ? 0.0f : m_Doors.GameTime(deltaSeconds); }
+        bool IsChangingScene() const { return m_Loop.Doors().IsUnderWay(); }
+        // The player's keys and mouse in this frame: what the game's systems are given (GameLoop::Input).
+        const PlayerInput& GameKeys() const { return m_Loop.Input(); }
+        bool GameWantsPointer() const { return IsPlaying() && m_Loop.Screen().WantsPointer(); }
+        void ForgetGameMouse() { m_Loop.Screen().ForgetMouse(); }
+        // What follows from the scene as it is now: animations, places, the world, particles, the sky (GameLoop::Advance). Once a frame, after Update and
+        // UpdateCamera, also while editing: an effect is judged by looking at it.
+        void Advance(float deltaSeconds);
+        // What is heard and what is over the picture: the game's while playing (GameLoop::Show), else the file somebody listens to and the scene's texts and
+        // pictures as they are laid out (Show > Screen). Once a frame, with the camera the picture is of, before the scene is drawn.
+        void Show(const std::shared_ptr<Camera>& camera, float deltaSeconds);
         // The camera to draw the scene with this frame: while playing from the scene camera (Tools > Play from), the scene's primary
         // camera; otherwise the editor's. Call it after the game and the transforms have been updated.
         std::shared_ptr<Camera> ViewCamera(float deltaSeconds = 0.0f);
@@ -193,9 +188,7 @@ namespace DXEngine
         void DrawDockspace();
         void DrawShortcutsWindow();
         void ConnectBuildGame();
-        void StepSceneDoors(float deltaSeconds);          // while playing: somebody went through a Scene door
-        bool StepScreen(float deltaSeconds);              // while playing: texts, buttons, menus. False: a button ended the game
-        void ShowCover();                                 // its fade, over the game's picture
+        GameLoop::Host GameHost();                        // what the game runs in: this window, the editor's assets and log
         void DrawPlayHint();
         void ToggleStressTest();
 
@@ -221,10 +214,8 @@ namespace DXEngine
         bool           m_UndoRequested = false;
         bool           m_RedoRequested = false;
         PlayMode       m_Play;
-        SceneChanger   m_Doors;                     // the Scene doors, while playing
+        GameLoop       m_Loop;                      // a frame of the scene, the same as Game.exe's: played, or only looked at
         SoundVolumes   m_Volumes;                   // how loud the game's groups are
-        ScreenHost     m_Screen;                    // texts, buttons, menus, while playing
-        std::optional<std::shared_ptr<RHI::ITexture>> m_LoadingPicture;      // on the way through one: looked up (null: the project has none)
         BuildGameWindow m_BuildGame;
         CollisionCostWindow m_CollisionCosts;
         bool m_ShowCollisionCosts = false;

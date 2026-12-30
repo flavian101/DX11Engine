@@ -1,13 +1,10 @@
 #include "EditorLayer.h"
 #include "core/CpuProfiler.h"
-#include "renderer/Environment/SceneEnvironmentSync.h"
 #include "editor/ImGuiLayer.h"
 #include "editor/SceneEditing.h"
 #include "editor/modes/EditorModes.h"
 #include "game/GameSystems.h"
 #include "resources/texture/TextureStreaming.h"
-#include "scene/ParticleSystem.h"
-#include "scene/ViewRange.h"
 
 using namespace DXEngine;
 
@@ -29,7 +26,7 @@ void EditorLayer::OnAttach()
 	m_Editor.SetScene(&m_Scene);
 	m_Editor.SetCamera(m_Camera);
 	// the engine's own gameplay (characters, rotators, movers): the same systems Game.exe runs
-	GameSystems::RegisterBuiltIn(m_Game, [this] { const PlayerInput in = m_Input.Read(); return m_Editor.PlayerHasInput() ? in : PlayerInput(); });
+	GameSystems::RegisterBuiltIn(m_Game, [this] { return m_Editor.GameKeys(); });
 	m_Editor.SetGame(&m_Game);
 
 	// The starting scene is the file last opened or saved, else the project's start scene; the scene built below is what there is before any file exists (or when
@@ -58,22 +55,13 @@ void EditorLayer::OnUpdate(float dt)
 		else                      m_Editor.Play();
 	}
 
-	if (m_Input.IsEnabled() != m_Editor.IsPlaying()) m_Input.SetEnabled(m_Editor.IsPlaying());   // nothing collected while editing
-	{ DX_CPU_SCOPE("Gameplay"); m_Editor.Update(dt); }  // gameplay, while playing: it writes components, the systems below derive the rest
+	// The frame itself is the engine's (GameLoop), the same as Game.exe's. Only while playing: the gameplay, which writes components.
+	m_Editor.Update(dt);
 	m_Editor.UpdateCamera(dt);                        // the camera drag (fly, orbit, pan) and a glide
-	{ DX_CPU_SCOPE("Animation"); AnimationSystem::Update(m_Scene, m_Editor.GameTime(dt)); }             // advance animations (before transforms are derived)
-	DXEngine::Environment::DriveCelestialLights(m_Scene);   // time of day -> the sun and moon lights
-	{ DX_CPU_SCOPE("Transforms"); TransformSystem::Update(m_Scene); }                 // derive world matrices (only what changed); the renderer does not do it
-	// what the world derives from its terrains: seams, rocks and plants, water (they wait while a brush reshapes the ground)
-	m_World.SetShapingGround(m_Editor.Context().Modes().ShapingGround());
-	{ DX_CPU_SCOPE("World (seams, scatters, water)"); m_World.Update(m_Scene, Renderer::Get().GetDevice(), dt); }
-	{ DX_CPU_SCOPE("Particles"); ParticleSystem::Update(m_Scene, m_Editor.GameTime(dt)); }             // move the particles (after the transforms: an emitter is born where its entity is). Runs in edit mode too: an effect is judged by looking at it
+	m_Editor.Advance(dt);                             // what follows from the components: animations, places, the world, particles, the sky
 
-	m_Editor.ApplyEnvironment();                      // the scene's sky and lighting -> the renderer (only when they changed)
 	const std::shared_ptr<Camera> camera = m_Editor.ViewCamera(dt);
-	if (m_Editor.IsPlaying() && camera) Renderer::Get().GetMainView().SetHidden(ViewRange::HiddenFrom(m_Scene, camera->GetPositionFloat3()));   // as Game.exe does
-	m_Editor.Hear(camera, dt);                        // what is heard: the game, or a file somebody listens to
-	m_Editor.ShowScreen();                            // the scene's texts and pictures over it
+	m_Editor.Show(camera, dt);                        // what is heard, and what is over the picture
 	Renderer::Get().BeginScene(camera);               // the editor's camera, or while playing the scene's cameras (Tools > Play from)
 	Renderer::Get().Submit(m_Scene);                        // the renderer reads the persistent scene
 	{ DX_CPU_SCOPE("Renderer (main view)"); Renderer::Get().EndScene(); }
@@ -86,8 +74,7 @@ void EditorLayer::OnUIRender()
 
 void EditorLayer::OnEvent(DXEngine::Event& event)
 {
-	if (m_Editor.IsPlaying()) m_Input.OnEvent(event); // the game's mouse look (it only reads; the camera below may also listen)
-	m_Editor.OnEvent(event);                          // a camera drag's mouse movement; the wheel while flying sets the speed
+	m_Editor.OnEvent(event);                          // the game's keys and mouse while playing; a camera drag's mouse movement; the wheel while flying sets the speed
 }
 
 bool EditorLayer::UsesEscape()

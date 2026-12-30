@@ -633,8 +633,7 @@ namespace DXEngine
             return false;
         }
 
-        m_Doors.Reset();
-        m_Screen.Reset();
+        m_Loop.Reset();
         m_Ctx.sounds.Reset();
         ScreenDrawing::Prepare(*m_Ctx.scene);
         m_Notice.clear();
@@ -682,11 +681,10 @@ namespace DXEngine
     void Editor::Stop()
     {
         if (!IsPlaying()) return;
-        const bool elsewhere = !m_Doors.Current().empty();        // it went through a Scene door: the last picture is of another place
-        m_Doors.Reset();
-        m_Screen.Reset();
+        const bool elsewhere = !m_Loop.Doors().Current().empty();        // it went through a Scene door: the last picture is of another place
+        m_Loop.Reset();
         m_Ctx.sounds.Reset();
-        ShowCover();
+        m_Loop.ShowCover(GameHost());
         const PlayMode::Outcome r = m_Play.Stop(m_Ctx, m_Game, MakeBridge());
         if (elsewhere && Renderer::HasInstance()) Renderer::Get().CutViews();
         for (const std::string& w : r.warnings) LogLine("play: " + w, true);
@@ -714,9 +712,14 @@ namespace DXEngine
     void Editor::Update(float deltaSeconds)
     {
         if (!IsPlaying() || !m_Game || !m_Ctx.scene) return;
-        if (!StepScreen(deltaSeconds)) return;
-        StepSceneDoors(deltaSeconds);
-        if (m_Game->Update(*m_Ctx.scene, GameTime(deltaSeconds))) return;
+        const GameLoop::Outcome outcome = m_Loop.Play(*m_Ctx.scene, *m_Game, GameHost(), deltaSeconds);
+        if (outcome == GameLoop::Outcome::GoesOn) return;
+        if (outcome == GameLoop::Outcome::Quit)
+        {
+            Stop();
+            Notify("The game was ended by its Quit button");
+            return;
+        }
 
         // a system threw: the game has stopped itself. End the session, so the scene is back and the error is not lost.
         const std::string why = m_Game->LastError();
@@ -725,41 +728,33 @@ namespace DXEngine
         Notify("Play stopped: " + why);
     }
 
-    bool Editor::StepScreen(float deltaSeconds)
+    void Editor::Advance(float deltaSeconds)
     {
-        if (!Application::HasInstance()) return true;
-        const ScreenAsked asked = m_Screen.Update(*m_Ctx.scene, Application::Get().GetWindow(), GameTime(deltaSeconds), deltaSeconds, !m_Doors.IsUnderWay());
-        if (asked.scene) m_Doors.GoTo({ asked.scene->first, asked.scene->second });
-        if (!asked.quit) return true;
-        Stop();
-        Notify("The game was ended by its Quit button");
-        return false;
+        if (!m_Ctx.scene) return;
+        m_Loop.World().SetShapingGround(m_Ctx.Modes().ShapingGround());         // (rocks, plants and water wait while a brush reshapes the ground)
+        m_Loop.Advance(*m_Ctx.scene, GameHost(), deltaSeconds);
     }
 
-    void Editor::Hear(const std::shared_ptr<Camera>& camera, float deltaSeconds)
+    void Editor::Show(const std::shared_ptr<Camera>& camera, float deltaSeconds)
     {
         if (SoundEngine::Exists()) SoundEngine::Get().Mixer().SetVolume(m_Ctx.soundMuted ? 0.0f : m_Ctx.soundVolume);
-        if (!IsPlaying() || !m_Ctx.scene || !camera) { m_Ctx.sounds.Idle(deltaSeconds); return; }
-        m_Ctx.sounds.mix = m_Volumes.Of(ProjectRoot());
-        m_Ctx.sounds.Update(*m_Ctx.scene, SoundEar::Of(*camera), { GameTime(deltaSeconds), deltaSeconds, m_Screen.Paused(), m_Doors.Cover() });
-    }
-
-    void Editor::ShowScreen()
-    {
-        if (!m_Ctx.scene || !Renderer::HasInstance() || !Application::HasInstance()) return;
-        RenderView& view = Renderer::Get().GetMainView();
-        if (IsPlaying())
+        if (IsPlaying() && m_Ctx.scene && camera)
         {
-            const Window& window = Application::Get().GetWindow();
-            ScreenHost::Show(*m_Ctx.scene, view, static_cast<float>(window.GetWidth()), static_cast<float>(window.GetHeight()));
+            m_Ctx.sounds.mix = m_Volumes.Of(ProjectRoot());
+            m_Loop.Show(*m_Ctx.scene, GameHost(), *camera, deltaSeconds);
             return;
         }
-        m_Ctx.screenRects.Show(m_Ctx, view, m_Viewport.TargetSize());
+        m_Ctx.sounds.Idle(deltaSeconds);
+        if (m_Ctx.scene && Renderer::HasInstance()) m_Ctx.screenRects.Show(m_Ctx, Renderer::Get().GetMainView(), m_Viewport.TargetSize());
     }
 
-    void Editor::StepSceneDoors(float deltaSeconds)
+    GameLoop::Host Editor::GameHost()
     {
-        SceneChanger::Host host;
+        GameLoop::Host host;
+        if (Application::HasInstance()) host.window = &Application::Get().GetWindow();
+        if (Renderer::HasInstance()) host.renderer = &Renderer::Get();
+        host.sounds = &m_Ctx.sounds;
+        host.sky = &m_EnvironmentSync;
         host.bridge = [this] { return MakeBridge(); };
         host.log = [this](const std::string& line, bool warning) { LogLine("play: " + line, warning); };
         // back in the scene that is being edited: as it was when Play was pressed, saved or not
@@ -770,43 +765,14 @@ namespace DXEngine
             snapshot = true;
             return !text.empty();
         };
-        host.build = [this](Scene& scene) { RockSystem::Update(scene, Device()); };
-        host.changed = [this]
-        {
-            m_Play.SceneChanged(m_Ctx);
-            m_Ctx.sounds.SceneChanged(*m_Ctx.scene);
-            ScreenDrawing::Prepare(*m_Ctx.scene);
-            TextureStreaming::Expect();
-            Renderer::Get().CutViews();
-            Renderer::Get().RequestReflectionProbes();
-        };
-        host.settled = [this] { return !m_EnvironmentSync.IsBuilding() && TextureStreaming::Settled(); };
-        m_Doors.Update(*m_Ctx.scene, *m_Game, deltaSeconds, host);
-        ShowCover();
-    }
-
-    void Editor::ShowCover()
-    {
-        if (!Renderer::HasInstance()) return;
-        ScreenCover cover;
-        cover.amount = m_Doors.Cover();
-        std::copy_n(&m_Doors.Colour().x, 3, cover.colour);
-        if (!m_Doors.IsUnderWay()) m_LoadingPicture.reset();
-        else if (!m_LoadingPicture)                       // the built game's (Build Game): looked up once on the way
+        host.changed = [this] { m_Play.SceneChanged(m_Ctx); };
+        host.loadingPicture = [this]() -> std::shared_ptr<RHI::ITexture>        // the built game's (Build Game)
         {
             const Project::Opened project = Project::Open(ProjectRoot());
-            std::shared_ptr<RHI::ITexture> picture;
-            if (project.ok && !project.info.game.loadingPicture.empty())
-                picture = ImageLoader::LoadTexture2D(*Renderer::Get().GetDevice(), AssetNames::FromStoredPath(project.info.game.loadingPicture, ProjectRoot()), TextureColorSpace::Linear);
-            m_LoadingPicture = picture;
-        }
-        if (m_LoadingPicture) cover.picture = *m_LoadingPicture;
-        Renderer::Get().GetMainView().SetCover(std::move(cover));
-    }
-
-    void Editor::ApplyEnvironment()
-    {
-        if (m_Ctx.scene) m_EnvironmentSync.Update(*m_Ctx.scene, Renderer::Get());
+            if (!project.ok || project.info.game.loadingPicture.empty()) return nullptr;
+            return ImageLoader::LoadTexture2D(*Renderer::Get().GetDevice(), AssetNames::FromStoredPath(project.info.game.loadingPicture, ProjectRoot()), TextureColorSpace::Linear);
+        };
+        return host;
     }
 
     void Editor::SetUiEnabled(bool enabled)
@@ -933,7 +899,7 @@ namespace DXEngine
             else m_Assets.ImportFiles(drop.GetPaths(), x >= over.x && y >= over.y && x < over.x + over.width && y < over.y + over.height);
             return true;
         }
-        if (IsPlaying()) m_Screen.OnEvent(e);                           // the keys and clicks of the game's menus and buttons (it only reads)
+        if (IsPlaying()) m_Loop.OnEvent(e);                             // the game's keys and mouse, its menus and buttons (it only reads)
         if (!m_Ctx.camera || !m_Ctx.navigation.Active()) return false;
         if (e.GetEventType() == EventType::MouseMoved)
         {

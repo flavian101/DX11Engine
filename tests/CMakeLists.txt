@@ -73,6 +73,7 @@ dx_add_test(game/scene_changer_tests)           # Scene doors: walking into one,
 dx_add_test(ui/text_tests)                      # text without a device: a font file, its letters as distance fields, lines, words that go on in the next one
 dx_add_test(ui/screen_tests)                    # what a game has on its screen: places, bars, times and Triggers, menus and buttons, saved, copied, keyed
 dx_add_test(game/screen_host_tests)            # the same in a window: keys and the mouse button as events, a menu holds the game, what its buttons ask for
+dx_add_test(game/game_loop_tests)               # one frame, the same for Game.exe and Play: what comes after what, what a menu holds, to another scene, how it ends
 dx_add_test(audio/sound_reader_tests)           # sound files: .wav .flac .mp3 .ogg, no sounds, without a gap, short ones in memory, long ones while they are heard
 dx_add_test(audio/sound_mixer_tests)            # many sounds into one: exact numbers, pitch, left and right, no clicks, dull, echo, too loud. --time
 dx_add_test(audio/sound_scene_tests)            # sounds in a scene, without loudspeakers: where, when, menus, scene doors, echo, walls, footsteps. --time

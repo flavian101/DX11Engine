@@ -37,6 +37,12 @@ Application::Render
   Renderer::Present
 ```
 
+What moves in it is `GameLoop` (`game/`), one for `Game.exe` and the editor, so a scene does in Play what it does in the game. `Play` (while a game
+runs: menus, Scene doors, the player's input, the gameplay), `Advance` (always: animations, the sun and moon, transforms, `WorldSystems`, particles, the
+sky), then the program chooses its camera, and `Show` (while a game runs: sound, `ViewRange`, texts, the fade of a door). **A system that is new
+in the frame is called there, not in `EditorLayer` or `GameApp`.** The gameplay, the animations and the particles have the game's time, which
+stands still in a menu; the waves of the water still have the real one (known limit).
+
 `EndScene()` is `Renderer::Render(mainView, scene, camera)`. Inside every `Render`:
 
 ```
@@ -401,7 +407,7 @@ Each phase ends with something a person can check. Do not start a phase with a f
   nothing has to remember a flag), or when `MarkDirty()` was called (`SetParent` does; a copied `TransformComponent` always
   starts dirty). `Update` recomputes each topmost dirty entity with its subtree once, following the child links, and returns
   how many matrices it wrote. 100 000 entities with one moving parent: about 1 ms (test with a time budget).
-* Transforms, `TransformSystem::Update` called by the application before `Renderer::Submit`: *done.* `EditorLayer::OnUpdate`
+* Transforms, `TransformSystem::Update` called before `Renderer::Submit`: *done.* `GameLoop::Advance`
   calls it after `AnimationSystem`; `Renderer::Submit` only reads, and a debug build asserts `TransformSystem::IsCurrent`.
 * Hierarchy: *done.* `RelationshipComponent` (parent, first/last child, prev/next sibling) replaced the `ParentComponent` scan;
   child iteration, unparenting and subtree destruction need no scan. Children are kept in attach order.

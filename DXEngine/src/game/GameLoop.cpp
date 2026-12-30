@@ -1,0 +1,107 @@
+#include "dxpch.h"
+#include "GameLoop.h"
+#include "camera/Camera.h"
+#include "core/CpuProfiler.h"
+#include "game/SoundHost.h"
+#include "platform/windows/Window.h"
+#include "renderer/Environment/SceneEnvironmentSync.h"
+#include "renderer/Renderer.h"
+#include "resources/texture/TextureStreaming.h"
+#include "scene/AnimationSystem.h"
+#include "scene/GameRuntime.h"
+#include "scene/ParticleSystem.h"
+#include "scene/TransformSystem.h"
+#include "scene/ViewRange.h"
+#include "scene/rock/RockComponent.h"
+#include "ui/ScreenDrawList.h"
+#include <algorithm>
+
+namespace DXEngine
+{
+    void GameLoop::OnEvent(Event& event)
+    {
+        m_Keys.OnEvent(event);
+        m_Screen.OnEvent(event);
+    }
+
+    GameLoop::Outcome GameLoop::Play(Scene& scene, GameRuntime& game, const Host& host, float dt)
+    {
+        DX_CPU_SCOPE("Gameplay");
+        m_Input = m_Keys.Read();
+        if (host.window)
+        {
+            const ScreenAsked asked = m_Screen.Update(scene, *host.window, GameTime(dt), dt, !m_Doors.IsUnderWay());
+            if (asked.quit) { m_Input = {}; return Outcome::Quit; }
+            if (asked.scene) m_Doors.GoTo({ asked.scene->first, asked.scene->second });
+        }
+        StepDoors(scene, game, host, dt);
+        if (m_Doors.IsUnderWay() || m_Screen.HasTheInput()) m_Input = {};
+        return game.Update(scene, GameTime(dt)) ? Outcome::GoesOn : Outcome::Failed;
+    }
+
+    void GameLoop::Advance(Scene& scene, const Host& host, float dt)
+    {
+        // The gameplay wrote components; each of these derives from what the ones before it made.
+        const float gameTime = GameTime(dt);
+        const std::shared_ptr<RHI::IGraphicsDevice> device = host.renderer ? host.renderer->GetDevice() : nullptr;
+        { DX_CPU_SCOPE("Animation"); AnimationSystem::Update(scene, gameTime); }
+        Environment::DriveCelestialLights(scene);                                              // the time of day -> the sun's and the moon's light
+        { DX_CPU_SCOPE("Transforms"); TransformSystem::Update(scene); }                       // world matrices; the renderer does not make them
+        { DX_CPU_SCOPE("World (seams, scatters, water)"); m_World.Update(scene, device, dt); }
+        { DX_CPU_SCOPE("Particles"); ParticleSystem::Update(scene, gameTime); }               // (they are born where their emitter is now)
+        if (host.sky && host.renderer) host.sky->Update(scene, *host.renderer);
+    }
+
+    void GameLoop::Show(Scene& scene, const Host& host, const Camera& camera, float dt)
+    {
+        if (host.sounds) host.sounds->Update(scene, SoundEar::Of(camera), { GameTime(dt), dt, m_Screen.Paused(), m_Doors.Cover() });
+        if (!host.renderer) return;
+        RenderView& view = host.renderer->GetMainView();
+        view.SetHidden(ViewRange::HiddenFrom(scene, camera.GetPositionFloat3()));              // places that are seen only from near
+        if (host.window) ScreenHost::Show(scene, view, static_cast<float>(host.window->GetWidth()), static_cast<float>(host.window->GetHeight()));
+        ShowCover(host);
+    }
+
+    void GameLoop::Reset()
+    {
+        m_Doors.Reset();
+        m_Screen.Reset();
+        m_Keys.Clear();
+        m_Input = {};
+        m_LoadingPicture.reset();
+    }
+
+    void GameLoop::StepDoors(Scene& scene, GameRuntime& game, const Host& host, float dt)
+    {
+        SceneChanger::Host doors;
+        doors.bridge = host.bridge;
+        doors.text = host.text;
+        doors.log = host.log;
+        doors.build = [&](Scene& loaded) { RockSystem::Update(loaded, host.renderer ? host.renderer->GetDevice() : nullptr); };
+        doors.changed = [&]
+        {
+            if (host.changed) host.changed();
+            TextureStreaming::Expect();
+            ScreenDrawing::Prepare(scene);
+            if (host.sounds) host.sounds->SceneChanged(scene);
+            if (!host.renderer) return;
+            host.renderer->CutViews();
+            host.renderer->RequestReflectionProbes();
+        };
+        doors.settled = [&] { return !(host.sky && host.sky->IsBuilding()) && TextureStreaming::Settled(); };       // (its pictures are sharp when it is shown)
+        m_Doors.Update(scene, game, dt, doors);
+    }
+
+    void GameLoop::ShowCover(const Host& host)
+    {
+        // (it goes with the cover: the new scene fades in from under it)
+        if (!m_Doors.IsUnderWay() && m_Doors.Cover() <= 0.0f) m_LoadingPicture.reset();
+        else if (m_Doors.IsUnderWay() && !m_LoadingPicture) m_LoadingPicture = host.loadingPicture ? host.loadingPicture() : nullptr;
+        if (!host.renderer) return;
+        ScreenCover cover;
+        cover.amount = m_Doors.Cover();
+        std::copy_n(&m_Doors.Colour().x, 3, cover.colour);
+        if (m_LoadingPicture) cover.picture = *m_LoadingPicture;
+        host.renderer->GetMainView().SetCover(std::move(cover));
+    }
+}

@@ -1,8 +1,6 @@
 #pragma once
 #include "DXEngine.h"
 #include "editor/Editor.h"
-#include "game/GameInput.h"
-#include "scene/WorldSystems.h"
 #include <memory>
 
 // The editor application: one Scene, one camera, and the Editor (docked panels) that edits them.
@@ -42,9 +40,7 @@ private:
 
 	std::shared_ptr<DXEngine::EditorCamera> m_Camera;
 	DXEngine::Scene  m_Scene;
-	DXEngine::GameInput m_Input;               // keys and mouse for the gameplay, while playing
 	DXEngine::GameRuntime m_Game;              // the gameplay: runs only between Play and Stop, on the live scene (GameSystems::RegisterBuiltIn)
 	DXEngine::Editor m_Editor;                 // edits m_Scene through m_Camera; runs m_Game while playing
-	DXEngine::WorldSystems m_World;            // seams, scatters and water derived from the scene, once a frame
 	bool m_PlayToggleRequested = false;           // F1 was pressed (RequestPlayToggle): play or stop in the next OnUpdate
 };
