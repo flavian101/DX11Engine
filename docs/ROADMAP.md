@@ -293,6 +293,9 @@ the local transform, so the editor reparents through `SceneEditing::Reparent`.
   have a save and a load of their own. Described are the 24 that are plain settings, from the light to the screen menu. Another entity that is named by its id is
   an `Entity` setting, or, without a description, handed out by `ComponentType::entities`: that is the one list of what points at what. Duplicating follows it to
   the copies (`Triggers::Copied`), and a Trigger's section of the Inspector says from it who waits (`Triggers::WaitingFor`, `TriggerNotes`).
+  In the Inspector a described component has a section and an entry in Add component (Gameplay) by itself, a row for each setting. One that wants notes, buttons or
+  another order has an `IComponentEditor` of its own, which draws its rows with `FieldRows` and ends with `rows.Rest()`: that draws what the section did not speak of,
+  so a new setting is there, too (`field_rows_tests` holds every section to it).
 * *Add a material texture slot:* one enumerator before `TextureSlot::Count` (its value is its register) and one row in
   `MaterialSlots.cpp`; use the variable and define in `surface.hlsli`. Everything else follows. `material_tests` checks the table.
 * *Add a node for material graphs:* one row in `MaterialGraphNodes.cpp` (pins, one HLSL expression, a tooltip); what is longer than an expression is a function in
@@ -825,6 +828,8 @@ needs the one before it):
   (draft and Apply as before), its layers (read only) and its data (version, heightmap export), with buttons into Landscape mode's
   Sculpt and Paint tabs. Water presets are recognised field by field (`WaterComponent::operator==`, no `memcmp`), and the material rows take
   the device from the editor, not `Renderer::PrimaryDevice()`. Test: `editor_ui_tests` (inspector: world sections, add and remove).
+  The rows of the described components (`scene/ComponentFields.h`) come from their descriptions: names, limits, units, choices and tooltips are said once
+  (`inspector/FieldRows`). Another entity is chosen with `EntityField`, whatever it has to be. Test: `field_rows_tests`.
 * Lake limit: `LakeComponent::reach` (250 m for a new lake; 0 = no limit, which is what a lake saved as `"lake": true` before it
   gets) is the furthest the water spreads from its place, so a level above the rim of its hollow, or a lake on a slope, no longer floods
   the land: the water is cut off there and `spills` says so (set by `WaterBodies`; the Inspector warns and offers "Lower to the rim").

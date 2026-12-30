@@ -1,6 +1,7 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
-#include "editor/inspector/TriggerField.h"
+#include "editor/inspector/EntityField.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/EditorTheme.h"
 #include "editor/PropertyGrid.h"
 #include "editor/SceneEditing.h"
@@ -241,38 +242,26 @@ namespace DXEngine
             {
                 if (!ctx.scene) return;
                 PathFollowerComponent& f = e.Get<PathFollowerComponent>();
-                const Entity path = f.path ? ctx.scene->FindByUuid(f.path) : Entity();
-                const bool there = path.IsValid() && ctx.scene->Registry().all_of<PathComponent>(path.Id());
+                const Entity path = EntityField::Of(*ctx.scene, f.path, LinkTo::Path);
+                const bool there = path.IsValid();
                 const std::shared_ptr<const PathLine> line = there ? Paths::LineOf(path) : nullptr;
                 const float length = line ? line->Length() : 0.0f;
+                FieldRows rows = FieldRows::Of<PathFollowerComponent>(ctx, e);
                 if (PropertyGrid::Begin("follow"))
                 {
-                    Which(ctx, e, f.path, !f.path ? "None" : there ? ctx.scene->Registry().get<NameComponent>(path.Id()).name : "(missing)");
-                    PropertyGrid::Float("Speed", f.speed, 0.05f, 0.0f, 1000.0f, "%.2f m/s");
-                    static const char* const kEnds[] = { "Stops", "Goes back", "Starts again" };
-                    int end = static_cast<int>(f.atEnd);
-                    if (PropertyGrid::Combo("At the end", end, kEnds, 3)) f.atEnd = static_cast<PathEnd>(end);
-                    PropertyGrid::Float("Starts at", f.start, 0.1f, 0.0f, 1.0e6f, "%.1f m", "Metres from the beginning of the path");
-                    PropertyGrid::Checkbox("Backwards", f.backwards, "From the end of the path to its beginning");
-                    if (f.atEnd != PathEnd::Again) PropertyGrid::Float("Ease", f.ease, 0.02f, 0.0f, 600.0f, "%.2f s", "Seconds to get up to its speed, and to come to rest");
-                    TriggerField::Draw(ctx, f.trigger, "A Trigger: it goes while somebody is in there. Nothing: it goes all the time.");
-                    if (f.trigger && f.atEnd == PathEnd::Back) PropertyGrid::Float("Stays", f.stay, 0.05f, 0.0f, 3600.0f, "%.2f s", "How long it waits, once the last one has left, before it goes back");
+                    for (const char* key : { "path", "speed", "atEnd", "start", "backwards" }) rows.Row(key);
+                    rows.RowIf(f.atEnd != PathEnd::Again, "ease");
+                    rows.Row("trigger");
+                    rows.RowIf(f.trigger && f.atEnd == PathEnd::Back, "stay");
                     PropertyGrid::End();
                 }
-                if (PropertyGrid::Section("Where on it") && PropertyGrid::Begin("where"))
-                {
-                    PropertyGrid::Float("Beside", f.side, 0.02f, -1000.0f, 1000.0f, "%.2f m", "To the right of the line, looking along the path (left: less than 0). So several go side by side.");
-                    PropertyGrid::Float("Above", f.up, 0.02f, -1000.0f, 1000.0f, "%.2f m");
-                    PropertyGrid::Checkbox("On the ground", f.onGround, "It keeps to the height of the terrain under it instead of the path's own");
-                    PropertyGrid::Checkbox("Turns", f.turns, "It looks where it goes (its +Z)");
-                    if (f.turns)
-                    {
-                        PropertyGrid::Checkbox("Stays level", f.level, "Off: it tips up and down with the path, as a wagon on rails does");
-                        PropertyGrid::Float("Turn speed", f.turnSpeed, 1.0f, 0.0f, 36000.0f, f.turnSpeed > 0.0f ? "%.0f deg/s" : "at once");
-                        PropertyGrid::Float("Turned by", f.yaw, 1.0f, -360.0f, 360.0f, "%.0f deg", "For a model that does not look along its +Z");
-                    }
-                    PropertyGrid::End();
-                }
+                rows.BeginGroup("Where on it");
+                for (const char* key : { "side", "up", "onGround", "turns" }) rows.Row(key);
+                rows.RowIf(f.turns, "level");
+                rows.RowIf(f.turns, "turnSpeed", { .format = f.turnSpeed > 0.0f ? nullptr : "at once" });
+                rows.RowIf(f.turns, "yaw");
+                rows.EndGroup();
+                rows.Rest();
                 if (!f.path) PropertyGrid::Note("Choose the path it follows.");
                 else if (!there) PropertyGrid::Note("There is no such path any more: it stands still.");
                 else if (length <= 0.0f) PropertyGrid::Note("The path has no two points yet.");
@@ -284,37 +273,6 @@ namespace DXEngine
             // which path, and who it waits for, are of this one
             void KeepOnPaste(PathFollowerComponent& pasted, const PathFollowerComponent& now) const override { if (now.path) pasted.path = now.path; }
             void KeepOnReset(PathFollowerComponent& fresh, const PathFollowerComponent& now) const override { fresh.path = now.path; }
-
-        private:
-            static void Which(EditorContext& ctx, Entity self, Uuid& path, const std::string& text)
-            {
-                Scene& scene = *ctx.scene;
-                PropertyGrid::Label("Path", "Choose it here, or drop it from the Hierarchy");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##path", text.c_str()))
-                {
-                    if (ImGui::Selectable("None", !path)) { path = Uuid(); ctx.MarkEdited(); }
-                    for (const auto [id, component, name] : scene.Registry().view<PathComponent, NameComponent>().each())
-                    {
-                        if (id == self.Id()) continue;               // (it would carry its own path along)
-                        const Uuid uuid = scene.GetUuid(scene.Wrap(id));
-                        ImGui::PushID(static_cast<int>(static_cast<uint32_t>(id)));
-                        if (ImGui::Selectable(name.name.empty() ? "(no name)" : name.name.c_str(), uuid == path)) { path = uuid; ctx.MarkEdited(); }
-                        ImGui::PopID();
-                    }
-                    ImGui::EndCombo();
-                }
-                if (ImGui::BeginDragDropTarget())
-                {
-                    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("DX_ENTITY"); p && p->DataSize == sizeof(uint32_t))      // (HierarchyPanel's)
-                        if (const entt::entity id = static_cast<entt::entity>(*static_cast<const uint32_t*>(p->Data)); id != self.Id() && scene.Registry().valid(id) && scene.Registry().all_of<PathComponent>(id))
-                        {
-                            path = scene.GetUuid(scene.Wrap(id));
-                            ctx.MarkEdited();
-                        }
-                    ImGui::EndDragDropTarget();
-                }
-            }
         };
     }
 

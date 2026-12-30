@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/PropertyGrid.h"
 #include "editor/TriggerNotes.h"
 #include "physics/ColliderShapes.h"
@@ -11,9 +12,6 @@ namespace DXEngine
 {
     namespace
     {
-        constexpr const char* kShapes[] = { "Box", "Sphere", "Capsule" };
-        constexpr ColliderShape kKinds[] = { ColliderShape::Box, ColliderShape::Sphere, ColliderShape::Capsule };
-
         // An area that notices who or what enters and leaves (physics/TriggerComponent.h). It acts only while the game runs.
         class TriggerEditor final : public ValueComponentEditor<TriggerComponent>
         {
@@ -34,15 +32,16 @@ namespace DXEngine
             {
                 TriggerComponent& t = e.Get<TriggerComponent>();
                 if (!PropertyGrid::Begin("trigger")) return;
-                int shape = t.shape == ColliderShape::Sphere ? 1 : t.shape == ColliderShape::Capsule ? 2 : 0;
-                if (PropertyGrid::Combo("Shape", shape, kShapes, IM_ARRAYSIZE(kShapes))) { t.shape = kKinds[shape]; ctx.MarkEdited(); }
-                PropertyGrid::Vec3("Middle", t.offset, 0.02f, { 0.0f, 1.0f, 0.0f });
-                if (t.shape == ColliderShape::Box) PropertyGrid::Vec3("Size", t.size, 0.02f, { 2.0f, 2.0f, 2.0f });
-                else PropertyGrid::Float("Radius", t.radius, 0.01f, 0.0f, 10000.0f, "%.2f m");
-                if (t.shape == ColliderShape::Capsule) PropertyGrid::Float("Height", t.height, 0.02f, 0.0f, 10000.0f, "%.2f m", "From end to end");
-                PropertyGrid::Checkbox("Characters", t.characters, "Notices who walks in and out");
-                PropertyGrid::Checkbox("Things that fall", t.things, "Notices what has a Rigid Body: a plate that a crate holds down");
+                FieldRows rows = FieldRows::Of<TriggerComponent>(ctx, e);
+                rows.Row("shape");
+                rows.Row("offset");
+                rows.RowIf(t.shape == ColliderShape::Box, "size");
+                rows.RowIf(t.shape != ColliderShape::Box, "radius");
+                rows.RowIf(t.shape == ColliderShape::Capsule, "height");
+                rows.Row("characters");
+                rows.Row("things");
                 PropertyGrid::End();
+                rows.Rest();
                 if (!ctx.scene) return;
 
                 const bool shaping = ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Trigger);

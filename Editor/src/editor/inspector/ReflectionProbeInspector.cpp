@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/PropertyGrid.h"
 #include "editor/SceneEditing.h"
 #include "renderer/Renderer.h"
@@ -12,8 +13,6 @@ namespace DXEngine
 {
     namespace
     {
-        constexpr const char* kUpdates[] = { "When something changed", "Always" };
-
         // What shiny things in an area reflect: the place they are in (scene/ReflectionProbeComponent.h).
         class ReflectionProbeEditor final : public ValueComponentEditor<ReflectionProbeComponent>
         {
@@ -32,27 +31,11 @@ namespace DXEngine
 
             void Draw(EditorContext& ctx, Entity e) override
             {
-                ReflectionProbeComponent& p = e.Get<ReflectionProbeComponent>();
                 if (!PropertyGrid::Begin("reflection probe")) return;
-                PropertyGrid::Vec3("Middle", p.offset, 0.02f);
-                PropertyGrid::Vec3("Size", p.size, 0.02f, { 10.0f, 5.0f, 10.0f });
-                PropertyGrid::Float("Fades over", p.blendDistance, 0.01f, 0.0f, 10000.0f, "%.2f m",
-                                    "Outside of the box, until it is the sky's turn (or another probe's). For a room: no more than its walls are thick.");
-                PropertyGrid::Float("Intensity", p.intensity, 0.01f, 0.0f, 100.0f);
-                PropertyGrid::Checkbox("Box is the room", p.boxProjection,
-                                       "The reflections lie on the sides of the box, where the walls are. Off: as if everything were far away, for a place that is no room.");
-                PropertyGrid::Checkbox("Lights the place", p.lightsPlace,
-                                       "The light from all around comes from here too, not from the sky: a cellar is dark, and a red wall shines red on the floor.");
-                PropertyGrid::Label("Priority", "Where two overlap the higher one counts; with the same, the smaller box");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                ImGui::DragInt("##priority", &p.priority, 0.1f, -1000, 1000);
-                int update = p.update == ProbeUpdate::Always ? 1 : 0;
-                if (PropertyGrid::Combo("Taken", update, kUpdates, IM_ARRAYSIZE(kUpdates)))
-                {
-                    p.update = update == 1 ? ProbeUpdate::Always : ProbeUpdate::WhenChanged;
-                    ctx.MarkEdited();
-                }
+                FieldRows rows = FieldRows::Of<ReflectionProbeComponent>(ctx, e);
+                for (const char* key : { "offset", "size", "blend", "intensity", "boxProjection", "lightsPlace", "priority", "update" }) rows.Row(key);
                 PropertyGrid::End();
+                rows.Rest();
                 if (!ctx.scene) return;
 
                 const bool shaping = ctx.colliderHandles.IsOn(ctx, ColliderHandles::Of::Probe);

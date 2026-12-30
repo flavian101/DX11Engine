@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/PropertyGrid.h"
 #include "scene/Components.h"
 #include "scene/water/WaterRipplesComponent.h"
@@ -28,15 +29,7 @@ namespace DXEngine
 
             void Draw(EditorContext& ctx, Entity e) override
             {
-                WaterRipplesComponent& r = e.Get<WaterRipplesComponent>();
-                if (!PropertyGrid::Begin("water ripples")) return;
-                PropertyGrid::Slider("Strength", r.strength, 0.0f, 4.0f, "%.2f");
-                PropertyGrid::Slider("Fade", r.fade, 0.5f, 20.0f, "%.1f s");
-                PropertyGrid::Slider("Rain", r.rain, 0.0f, 10.0f, "%.1f drops");
-                static const char* const kDetails[] = { "Fine: 20 m around", "Normal: 32 m around", "Coarse: 64 m around" };
-                int detail = static_cast<int>(r.detail);
-                if (PropertyGrid::Combo("Detail", detail, kDetails, IM_ARRAYSIZE(kDetails))) { r.detail = static_cast<RippleDetail>(detail); ctx.MarkEdited(); }
-                PropertyGrid::End();
+                FieldRows::Of<WaterRipplesComponent>(ctx, e).Rest();
                 if (!e.Has<WaterComponent>()) PropertyGrid::Note("There is no water here: it belongs on a river, a lake or a sea.");
                 else PropertyGrid::Note("In Play, characters and Rigid Bodies make rings in the water around the player. For anything else that moves, add a Water disturber to it. Rain: drops a second on each square metre.");
             }
@@ -58,13 +51,9 @@ namespace DXEngine
                 return true;
             }
 
-            void Draw(EditorContext&, Entity e) override
+            void Draw(EditorContext& ctx, Entity e) override
             {
-                WaterDisturberComponent& d = e.Get<WaterDisturberComponent>();
-                if (!PropertyGrid::Begin("water disturber")) return;
-                PropertyGrid::Float("Radius", d.radius, 0.01f, 0.01f, 100.0f, "%.2f m");
-                PropertyGrid::Slider("Strength", d.strength, 0.0f, 10.0f, "%.2f");
-                PropertyGrid::End();
+                FieldRows::Of<WaterDisturberComponent>(ctx, e).Rest();
                 PropertyGrid::Note("In Play it makes rings in water that has Water ripples, where it moves. Strength 0: the water does not notice it.");
             }
         };

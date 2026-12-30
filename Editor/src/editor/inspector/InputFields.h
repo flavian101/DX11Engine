@@ -8,9 +8,13 @@ namespace DXEngine
     struct EditorContext;
     struct InputActionsComponent;
 
-    // Keys and input actions (input/InputActions.h) wherever the editor asks for one: a menu's key, the keys of an action, the action an animation waits for.
+    // Texts, and keys and input actions (input/InputActions.h), wherever the editor asks for one: a menu's key, the keys of an action, the action an animation waits for.
     namespace InputFields
     {
+        // ImGui's own field with a text that grows: a line of it, or several.
+        bool Text(const char* id, std::string& text);
+        bool Lines(const char* id, std::string& text, float height);
+
         // A list of the keys there are. True when another one was chosen. 'mouse': its buttons, too.
         bool OneKey(const char* id, int& key, bool mouse, const char* none = "None");
         // The same with several: each click puts one in or takes it out, and the list stays open.

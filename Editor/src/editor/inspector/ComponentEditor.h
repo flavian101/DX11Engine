@@ -1,5 +1,6 @@
 #pragma once
 #include "editor/EditorContext.h"
+#include "scene/ComponentRegistry.h"
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -10,7 +11,8 @@ namespace DXEngine
     // The Inspector's parts: one ComponentEditor per kind of component. The Inspector draws a collapsible section for each editor
     // whose component the selected entity has (in the registry's order), with a close button when it can be removed, and builds the
     // Add Component menu from the same list, grouped by category. Removal is a request the Inspector carries out after the frame's
-    // sections are drawn. Adding a kind of component to the Inspector is writing one editor and listing it in ComponentEditors.
+    // sections are drawn. Adding a kind of component to the Inspector is writing one editor and listing it in ComponentEditors; a component
+    // that is described needs none (ComponentEditors::AddDescribed), and an editor for one draws its rows with FieldRows.
     //
     // An editor keeps its own UI state (the Euler angles of a rotation, a terrain's draft) and marks its own edits (ctx.MarkEdited)
     // where a change is not a value widget (ImGui's edits are noticed by the editor by themselves).
@@ -25,6 +27,7 @@ namespace DXEngine
 
         virtual const char* Name() const = 0;               // the section's title, and the entry in Add Component
         virtual ComponentCategory Category() const = 0;
+        virtual entt::id_type Component() const { return 0; }   // the type it is for (entt::type_hash), where it is one
         virtual bool Has(Entity e) const = 0;               // the entity has it: the section is drawn
         virtual bool DefaultOpen() const { return true; }
 
@@ -61,6 +64,7 @@ namespace DXEngine
     class ValueComponentEditor : public IComponentEditor
     {
     public:
+        entt::id_type Component() const override { return entt::type_hash<T>::value(); }
         bool Has(Entity e) const override { return e.Has<T>(); }
         bool CanCopy() const override { return true; }
         std::shared_ptr<const void> CopyValues(Entity e) const override
@@ -100,6 +104,10 @@ namespace DXEngine
     public:
         static ComponentEditors Default();
 
+        // An editor for every component that is described (scene/ComponentFields.h) and has none: a game's own. Its section is a row for each setting.
+        // Looks only at what was registered since the last time.
+        void AddDescribed();
+
         const std::vector<std::unique_ptr<IComponentEditor>>& All() const { return m_Editors; }
         void Add(std::unique_ptr<IComponentEditor> editor) { m_Editors.push_back(std::move(editor)); }
         // The editor of that name, or null.
@@ -107,9 +115,11 @@ namespace DXEngine
 
     private:
         std::vector<std::unique_ptr<IComponentEditor>> m_Editors;
+        size_t m_Seen = 0;                                      // of the registry's types
     };
 
     // The editors (each in its own file under editor/inspector/).
+    std::unique_ptr<IComponentEditor> MakeDescribedEditor(const ComponentType& type);       // of a component without one of its own
     std::unique_ptr<IComponentEditor> MakeTransformEditor();
     std::unique_ptr<IComponentEditor> MakeMeshRendererEditor();
     std::unique_ptr<IComponentEditor> MakeUnloadedEditor();              // what a missing file left out

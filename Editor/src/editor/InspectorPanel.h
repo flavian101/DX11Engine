@@ -32,6 +32,6 @@ namespace DXEngine
         bool   m_EditingName = false;
         char   m_AddFilter[64] = {};               // the Add component search
         std::shared_ptr<const void> m_Clipboard;   // Copy values: the values ...
-        std::string m_ClipboardKind;               // ... and the section (IComponentEditor::Name) they came from
+        const IComponentEditor* m_ClipboardOf = nullptr;                 // ... and the section they came from
     };
 }

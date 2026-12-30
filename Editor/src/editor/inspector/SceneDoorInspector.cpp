@@ -1,8 +1,8 @@
 #include "dxpch.h"
 #include "editor/inspector/ArrivalField.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/inspector/TriggerField.h"
-#include "editor/AssetPicker.h"
 #include "editor/PropertyGrid.h"
 #include "physics/TriggerComponent.h"
 #include "scene/SceneDoorComponent.h"
@@ -33,17 +33,15 @@ namespace DXEngine
             {
                 SceneDoorComponent& d = e.Get<SceneDoorComponent>();
                 if (!PropertyGrid::Begin("scene door")) return;
-                AssetPicker::Options scene;
-                scene.kind = AssetPicker::Kind::Scene;
-                scene.importFolder = "scenes";
-                scene.tooltip = "The scene it leads to. Build Game takes it along.";
-                scene.emptyText = "Nowhere";
-                if (AssetPicker::Row("Leads to", d.scene, scene)) ctx.MarkEdited();
+                FieldRows rows = FieldRows::Of<SceneDoorComponent>(ctx, e);
+                rows.Row("scene", { .none = "Nowhere" });
+                rows.Leave({ "arriveAt" });
                 m_Arrival.Draw(ctx, d.arriveAt, d.scene);
-                if (ctx.scene) TriggerField::Draw(ctx, d.trigger, "The Trigger one has to go into", "Its own Trigger");
-                PropertyGrid::Float("Fade", d.fade, 0.01f, 0.0f, 60.0f, "%.2f s", "Seconds to fade out, and to fade in again");
-                PropertyGrid::Color3("Colour", &d.colour.x);
+                rows.Row("trigger");
+                rows.Row("fade");
+                rows.Row("colour");
                 PropertyGrid::End();
+                rows.Rest();
 
                 if (!ctx.scene) return;
                 if (!d.trigger && !e.Has<TriggerComponent>())

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/EntityBounds.h"
 #include "editor/PropertyGrid.h"
 #include "physics/RigidBodies.h"
@@ -51,14 +52,17 @@ namespace DXEngine
             {
                 RigidBodyComponent& b = e.Get<RigidBodyComponent>();
                 if (!PropertyGrid::Begin("rigid body")) return;
-                PropertyGrid::Float("Mass", b.mass, 0.5f, 0.0f, 10000000.0f, b.mass > 0.0f ? "%.1f kg" : "from its size", "0: from its size, as if it were of light wood (a cubic metre has 300 kg)");
-                PropertyGrid::Float("Gravity", b.gravity, 0.01f, -100.0f, 100.0f, "x %.2f", "1: as usual, 0: it floats, below 0: it rises");
-                PropertyGrid::Float("Slows down", b.damping, 0.005f, 0.0f, 100.0f, "%.2f", "By itself, without touching anything, as in water");
-                PropertyGrid::Float("Turns slower", b.turnDamping, 0.005f, 0.0f, 100.0f, "%.2f", "The same for turning: more, and round things come to rest sooner");
+                FieldRows rows = FieldRows::Of<RigidBodyComponent>(ctx, e);
+                rows.Row("mass", { .format = b.mass > 0.0f ? nullptr : "from its size" });
+                rows.Row("gravity");
+                rows.Row("damping");
+                rows.Row("turnDamping");
+                rows.Leave({ "lock", "lockTurn" });
                 if (Axes("Not along", "It does not move along these axes of the world", b.lockX, b.lockY, b.lockZ)) ctx.MarkEdited();
                 if (Axes("Not about", "It does not turn about these axes of the world: X and Z, and it stays upright", b.lockTurnX, b.lockTurnY, b.lockTurnZ)) ctx.MarkEdited();
-                PropertyGrid::Checkbox("Fast", b.fast, "Never goes through a thin wall, however fast it is. Costs more.");
+                rows.Row("fast");
                 PropertyGrid::End();
+                rows.Rest();
                 if (!ctx.scene) return;
 
                 if (e.Has<MoverComponent>() || e.Has<RotatorComponent>() || e.Has<PathFollowerComponent>())

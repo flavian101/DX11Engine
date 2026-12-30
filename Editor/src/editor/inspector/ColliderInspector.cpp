@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/CollisionCosts.h"
 #include "editor/PropertyGrid.h"
 #include "scene/Components.h"
@@ -14,10 +15,6 @@ namespace DXEngine
 {
     namespace
     {
-        constexpr const char* kShapes[] = { "Automatic", "Box", "Sphere", "Capsule", "Hull", "Pieces", "Triangles" };      // as ColliderShape
-
-        constexpr const char* kAxes[] = { "Its X", "Its Y", "Its Z" };                                           // as ColliderComponent::axis
-
         bool HasASize(ColliderShape s) { return s == ColliderShape::Box || s == ColliderShape::Sphere || s == ColliderShape::Capsule; }
 
         // What the entity is to someone who walks into it (physics/ColliderComponent.h). It acts only while the game runs.
@@ -47,30 +44,26 @@ namespace DXEngine
             {
                 ColliderComponent& c = e.Get<ColliderComponent>();
                 if (!PropertyGrid::Begin("collider")) return;
-                int shape = static_cast<int>(c.shape);
-                if (PropertyGrid::Combo("Shape", shape, kShapes, IM_ARRAYSIZE(kShapes)))
-                {
-                    const bool sized = HasASize(c.shape);
-                    c.shape = static_cast<ColliderShape>(shape);
-                    if (!sized && HasASize(c.shape) && ctx.scene) ColliderShapes::Fit(*ctx.scene, e, c);     // it starts round the model
-                    ctx.MarkEdited();
-                }
-                if (HasASize(c.shape)) PropertyGrid::Vec3("Middle", c.offset, 0.02f);
-                if (c.shape == ColliderShape::Box) PropertyGrid::Vec3("Size", c.size, 0.02f, { 1.0f, 1.0f, 1.0f });
-                if (c.shape == ColliderShape::Sphere || c.shape == ColliderShape::Capsule) PropertyGrid::Float("Radius", c.radius, 0.01f, 0.0f, 10000.0f, "%.2f m");
-                if (c.shape == ColliderShape::Capsule) PropertyGrid::Float("Height", c.height, 0.02f, 0.0f, 10000.0f, "%.2f m", "From end to end");
-                if (int axis = c.axis; c.shape == ColliderShape::Capsule && PropertyGrid::Combo("Along", axis, kAxes, IM_ARRAYSIZE(kAxes))) { c.axis = static_cast<uint8_t>(axis); ctx.MarkEdited(); }
+                FieldRows rows = FieldRows::Of<ColliderComponent>(ctx, e);
+                const bool sized = HasASize(c.shape);
+                if (rows.Row("shape") && !sized && HasASize(c.shape) && ctx.scene) ColliderShapes::Fit(*ctx.scene, e, c);     // it starts round the model
+                const bool capsule = c.shape == ColliderShape::Capsule;
+                rows.RowIf(HasASize(c.shape), "offset");
+                rows.RowIf(c.shape == ColliderShape::Box, "size");
+                rows.RowIf(c.shape == ColliderShape::Sphere || capsule, "radius");
+                rows.RowIf(capsule, "height");
+                rows.RowIf(capsule, "axis");
                 const ColliderShape is = ColliderShapes::Resolve(e, c.shape);
-                if (is == ColliderShape::Pieces)
-                    if (float most = c.mostPieces; PropertyGrid::Float("At most", most, 0.1f, 1.0f, 64.0f, "%.0f wraps", "More follow the model more closely, take longer to make when the game starts, and cost a little more"))
-                        c.mostPieces = static_cast<uint8_t>(std::clamp(most, 1.0f, 64.0f));
+                rows.RowIf(is == ColliderShape::Pieces, "pieces");
+                rows.Leave({ "tolerance" });                                                                  // (in centimetres)
                 if (is == ColliderShape::Triangles)
                     if (float cm = c.tolerance * 100.0f; PropertyGrid::Float("Within", cm, 0.02f, 0.0f, 10.0f, "%.1f cm",
                             "How far its triangles may lie from the drawn ones. 1 cm: nobody notices, and of a dense model few are left.\n0: exactly the drawn ones. From about 3 cm on thin things (a plank, a railing) may get holes."))
                         c.tolerance = std::clamp(cm, 0.0f, 10.0f) * 0.01f;
-                PropertyGrid::Float("Friction", c.friction, 0.01f, 0.0f, 10.0f, "%.2f", "0 is ice");
-                PropertyGrid::Float("Bounce", c.bounce, 0.01f, 0.0f, 1.0f, "%.2f", "0 is none, 1 is all of it");
+                rows.Row("friction");
+                rows.Row("bounce");
                 PropertyGrid::End();
+                rows.Rest();
 
                 if (!ctx.scene) return;
                 if (e.Has<ScatterComponent>())

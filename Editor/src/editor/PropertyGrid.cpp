@@ -104,7 +104,7 @@ namespace DXEngine
             }
         }
 
-        bool Vec3(const char* label, DirectX::XMFLOAT3& v, float speed, DirectX::XMFLOAT3 reset, const char* format)
+        bool Vec3(const char* label, DirectX::XMFLOAT3& v, float speed, DirectX::XMFLOAT3 reset, const char* format, const char* tooltip)
         {
             const float letterWidth = ImGui::GetFrameHeight() * 0.8f;
             const float gap         = ImGui::GetStyle().ItemInnerSpacing.x;
@@ -115,9 +115,10 @@ namespace DXEngine
             {
                 CloseRow();
                 ImGui::TextUnformatted(label, VisibleEnd(label));
+                if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
             }
             else
-                Label(label);
+                Label(label, tooltip);
             ImGui::PushID(label);
             const EditorTheme::Palette& p = EditorTheme::Colors();
 
@@ -135,6 +136,15 @@ namespace DXEngine
             if (!column) ImGui::SameLine(0.0f, gap);
             changed |= Axis("Z", p.axisZ, v.z, reset.z, speed, format, letterWidth, field);
 
+            ImGui::PopID();
+            return changed;
+        }
+
+        bool Floats(const char* label, float* values, int count, float speed, float min, float max, const char* format, const char* tooltip)
+        {
+            Label(label, tooltip);
+            ImGui::PushID(label);
+            const bool changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values, count, speed, &min, &max, format);
             ImGui::PopID();
             return changed;
         }
@@ -175,27 +185,27 @@ namespace DXEngine
             return changed;
         }
 
-        bool Color3(const char* label, float* rgb, bool hdr)
+        bool Color3(const char* label, float* rgb, bool hdr, const char* tooltip)
         {
-            Label(label);
+            Label(label, tooltip);
             ImGui::PushID(label);
             const bool changed = ImGui::ColorEdit3("##v", rgb, hdr ? ImGuiColorEditFlags_HDR : ImGuiColorEditFlags_None);
             ImGui::PopID();
             return changed;
         }
 
-        bool Color4(const char* label, float* rgba)
+        bool Color4(const char* label, float* rgba, const char* tooltip)
         {
-            Label(label);
+            Label(label, tooltip);
             ImGui::PushID(label);
             const bool changed = ImGui::ColorEdit4("##v", rgba, ImGuiColorEditFlags_AlphaPreviewHalf);
             ImGui::PopID();
             return changed;
         }
 
-        bool Combo(const char* label, int& index, const char* const* items, int count)
+        bool Combo(const char* label, int& index, const char* const* items, int count, const char* tooltip)
         {
-            Label(label);
+            Label(label, tooltip);
             ImGui::PushID(label);
             const bool changed = ImGui::Combo("##v", &index, items, count);
             ImGui::PopID();

@@ -3,6 +3,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/RowPlacement.h"
+#include "scene/ComponentFields.h"
 #include "scene/ComponentRegistry.h"
 #include "scene/SceneSerializer.h"
 #include "scene/SceneSnapshot.h"
@@ -27,6 +28,13 @@ namespace DXEngine
                 out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
             return out;
+        }
+
+        // "Casts shadows" -> "casts shadows", as it stands within a sentence
+        std::string Within(std::string name)
+        {
+            if (!name.empty()) name[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
+            return name;
         }
 
         std::string Count(size_t n, const char* one) { return std::to_string(n) + " " + one + (n == 1 ? "" : "s"); }
@@ -72,6 +80,8 @@ namespace DXEngine
         for (size_t i = 1; i < steps.size(); ++i)
         {
             const std::string& step = steps[i];
+            // a setting that is described has a name for people: "castsShadows" is "Casts shadows"
+            if (const ComponentField* field = i == 1 && type && type->description ? type->description->Find(step) : nullptr) { what += ", " + Within(field->name); continue; }
             if (step == "materials" || step == "material") { if (i + 1 == steps.size()) what += ", " + step; continue; }     // ("material 1" says it)
             if (!step.empty() && step.find_first_not_of("0123456789") == std::string::npos)
                 what += (steps[i - 1] == "materials" ? ", material " : ", ") + std::to_string(std::stoul(step.substr(0, 6)) + 1);

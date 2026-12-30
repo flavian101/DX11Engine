@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/PropertyGrid.h"
 #include "renderer/Environment/SceneEnvironmentSync.h"
 #include "renderer/Core/ColorTemperature.h"
@@ -69,32 +70,22 @@ namespace DXEngine
                 const bool driven = ctx.scene && l.type == LightType::Directional &&
                                     ctx.scene->GetEnvironment().sky == SceneEnvironment::Sky::Procedural && ctx.scene->GetEnvironment().dayNight &&
                                     (name == Environment::kSunLightName || name == Environment::kMoonLightName);
+                FieldRows rows = FieldRows::Of<LightComponent>(ctx, e);
                 if (driven)
+                {
                     PropertyGrid::Note("Set by the time of day (Environment window). Rename this light to control it by hand.");
+                    rows.Leave({ "type", "color", "intensity", "range", "outerCone", "innerCone", "falloff", "castsShadows" });
+                }
                 else if (PropertyGrid::Begin("light"))
                 {
-                    static const char* kTypes[] = { "Point", "Spot", "Directional" };
-                    int type = l.type == LightType::Point ? 0 : l.type == LightType::Spot ? 1 : 2;
-                    if (PropertyGrid::Combo("Type", type, kTypes, 3))
-                        l.type = type == 0 ? LightType::Point : type == 1 ? LightType::Spot : LightType::Directional;
-
-                    PropertyGrid::Color3("Colour", &l.color.x);
-                    PropertyGrid::Float("Intensity", l.intensity, 0.05f, 0.0f, 10000.0f);
-                    if (l.type != LightType::Directional)
-                        PropertyGrid::Float("Range", l.range, 0.1f, 0.1f, 1000.0f, "%.1f m");
-                    if (l.type == LightType::Spot)
-                    {
-                        PropertyGrid::Slider("Outer cone", l.outerConeDegrees, 1.0f, 89.0f, "%.0f deg");
-                        PropertyGrid::Slider("Inner cone", l.innerConeDegrees, 0.0f, l.outerConeDegrees, "%.0f deg");
-                    }
-                    if (l.type != LightType::Directional)
-                    {
-                        static const char* kFalloffs[] = { "Smooth", "Inverse square (physical)" };
-                        int falloff = l.falloff == LightFalloff::InverseSquare ? 1 : 0;
-                        if (PropertyGrid::Combo("Falloff", falloff, kFalloffs, 2))
-                            l.falloff = falloff == 1 ? LightFalloff::InverseSquare : LightFalloff::Smooth;
-                    }
-                    PropertyGrid::Checkbox("Casts shadows", l.castsShadows);
+                    rows.Row("type");
+                    rows.Row("color");
+                    rows.Row("intensity");
+                    rows.RowIf(l.type != LightType::Directional, "range", { .lowest = 0.1 });
+                    rows.RowIf(l.type == LightType::Spot, "outerCone");
+                    rows.RowIf(l.type == LightType::Spot, "innerCone", { .highest = l.outerConeDegrees });
+                    rows.RowIf(l.type != LightType::Directional, "falloff");
+                    rows.Row("castsShadows");
                     PropertyGrid::End();
                 }
                 if (!driven && l.type != LightType::Directional && l.falloff == LightFalloff::InverseSquare)
@@ -102,22 +93,16 @@ namespace DXEngine
 
                 // how the light looks besides its strength: colour temperature, the size of its source, its share of the highlights, how
                 // dark its shadows are. The time of day leaves these alone, so they are offered for the sun and moon too.
-                if (PropertyGrid::Section("Source and shadow", false) && PropertyGrid::Begin("source"))
-                {
-                    PropertyGrid::Checkbox("Use temperature", l.useTemperature, "Tint the colour by the colour of a black body at a temperature, keeping the brightness.");
-                    if (l.useTemperature)
-                        TemperatureRow(l.temperatureK);
-                    if (l.type == LightType::Directional)
-                        PropertyGrid::Float("Source angle", l.sourceAngleDegrees, 0.02f, 0.0f, 45.0f, "%.2f deg",
-                                            "How big the source looks in the sky. The sun and the moon: about 0.5. Larger makes highlights on smooth surfaces softer.");
-                    else
-                        PropertyGrid::Float("Source radius", l.sourceRadius, 0.005f, 0.0f, 100.0f, "%.3f m",
-                                            "The size of the bulb. Larger makes highlights on smooth surfaces wider and softer, as a real lamp's are.");
-                    PropertyGrid::Float("Specular", l.specularScale, 0.01f, 0.0f, 10.0f, "%.2f",
-                                        "How much the light shows in reflections and highlights. 1 = physical, 0 = it lights surfaces without any shine.");
-                    PropertyGrid::Slider("Shadow strength", l.shadowStrength, 0.0f, 1.0f);
-                    PropertyGrid::End();
-                }
+                const bool open = rows.BeginGroup("Source and shadow", false);
+                rows.Row("useTemperature");
+                rows.Leave({ "temperature" });
+                if (open && l.useTemperature) TemperatureRow(l.temperatureK);
+                rows.RowIf(l.type == LightType::Directional, "sourceAngle");
+                rows.RowIf(l.type != LightType::Directional, "sourceRadius");
+                rows.Row("specular");
+                rows.Row("shadowStrength");
+                rows.EndGroup();
+                rows.Rest();
             }
         };
     }

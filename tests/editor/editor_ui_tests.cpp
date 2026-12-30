@@ -5188,7 +5188,7 @@ static void TestMoverWaitsForATrigger()
         CHECK(ctx.editsPending && made.IsValid() && made.Has<TriggerComponent>() && made.Get<NameComponent>().name == "Door Trigger" && ctx.selection.Is(door));
 
         // the list: another one, then nothing
-        const ImGuiID table = ImHashStr("mover", 0, scope("Mover"));
+        const ImGuiID table = ImHashStr("Waits for", 0, ImHashStr("mover", 0, scope("Mover")));
         const auto choose = [&](const char* what, Entity e)
         {
             Frame(draw);

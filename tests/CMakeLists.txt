@@ -204,6 +204,7 @@ dx_add_test(editor/animation_events_view_tests EDITOR) # animation events and ro
 dx_add_test(editor/scene_assets_tests EDITOR)   # the files a scene uses: the list, the Content Browser on it, "Find file..." and Undo; --look writes pictures
 dx_add_test(editor/asset_file_tools_tests EDITOR) # files renamed, moved and deleted in the Content Browser with a scene open: names, Undo, the dialogs, dragging; --look
 dx_add_test(editor/material_tools_tests EDITOR) # material files in the editor: made, put on objects, edited in the Inspector, renamed, deleted; --look
+dx_add_test(editor/field_rows_tests EDITOR)     # the Inspector's rows of described components: one that only the test knows, and no section leaves out a new setting
 dx_add_test(editor/timeline_panel_tests EDITOR) # the Timeline with the mouse: scrub, record, keys moved, copied, deleted; Undo and saving see time 0; --look
 dx_add_test(editor/build_game_window_tests EDITOR)   # File > Build Game: the settings kept in the .dxproject, the scenes listed, the build in the background
 dx_add_test(editor/collision_costs_tests EDITOR)  # View > Collision costs: what is listed, what is heavy, making it quick again

@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/PropertyGrid.h"
 #include "scene/Components.h"
 #include "scene/water/WaterWavesComponent.h"
@@ -49,12 +50,10 @@ namespace DXEngine
                     s.direction = direction;
                     ctx.MarkEdited();
                 }
-                PropertyGrid::Float("Height", s.height, 0.01f, 0.0f, 30.0f, "%.2f m", "From trough to crest, of the higher ones.");
-                PropertyGrid::Float("Length", s.length, 0.1f, 1.0f, 500.0f, "%.1f m", "From one crest to the next, of the longest.");
-                PropertyGrid::Slider("Direction", s.direction, 0.0f, 360.0f, "%.0f deg");
-                PropertyGrid::Slider("Spread", s.spread, 0.0f, 1.0f);
-                PropertyGrid::Slider("Choppiness", s.choppiness, 0.0f, 1.0f);
+                FieldRows rows = FieldRows::Of<WaterWavesComponent>(ctx, e);
+                for (const char* key : { "height", "length", "direction", "spread", "choppiness" }) rows.Row(key);
                 PropertyGrid::End();
+                rows.Rest();
                 if (!Fits(e)) PropertyGrid::Note("Waves need a lake or a sea.");
                 else if (s.DrawnHeight() < s.height) PropertyGrid::Note("Waves this high would break: they are drawn %.2f m high. Make them longer.", s.DrawnHeight());
                 else PropertyGrid::Note("Calm in the shallows. Direction: where they go, as the scene's wind (0 = +Z, 90 = +X). The ripples of the water ride on them.");

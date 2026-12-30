@@ -68,6 +68,7 @@ namespace DXEngine
             return;
         }
 
+        m_Editors.AddDescribed();                       // (a game may register its components after this panel was made)
         Entity e = ctx.selection.Get();
         if (!e.IsValid())
         {
@@ -248,17 +249,17 @@ namespace DXEngine
         if (ImGui::MenuItem("Copy values", nullptr, false, editor.CanCopy()))
         {
             m_Clipboard = editor.CopyValues(e);
-            m_ClipboardKind = m_Clipboard ? editor.Name() : "";
+            m_ClipboardOf = &editor;
         }
         if (!editor.CanCopy() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", plain);
-        const bool canPaste = editor.CanCopy() && m_Clipboard && m_ClipboardKind == editor.Name();
+        const bool canPaste = editor.CanCopy() && m_Clipboard && m_ClipboardOf == &editor;
         if (ImGui::MenuItem(targets.size() > 1 ? "Paste values to all selected" : "Paste values", nullptr, false, canPaste))
         {
             for (const Entity& t : targets) editor.PasteValues(ctx, t, m_Clipboard.get());
             ctx.MarkEdited();
         }
         if (editor.CanCopy() && !canPaste && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip(m_Clipboard ? "The values copied are a %s's" : "Copy the values of a %s first", m_Clipboard ? m_ClipboardKind.c_str() : editor.Name());
+            ImGui::SetTooltip(m_Clipboard ? "The values copied are a %s's" : "Copy the values of a %s first", m_Clipboard ? m_ClipboardOf->Name() : editor.Name());
         if (editor.Removable(e))
         {
             ImGui::Separator();

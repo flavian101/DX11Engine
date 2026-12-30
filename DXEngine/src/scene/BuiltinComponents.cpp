@@ -604,7 +604,7 @@ namespace DXEngine
                     { CharacterFacing::Steered, "steered", "Where it goes, in a bend" } }).IfChanged()
                 // how it turns and gets going: only what differs from a character that does both at once is written
                 .Number("turnSpeed", &C::turnSpeed, "Turn speed", 0.0, 36000.0).IfChanged().Step(2.0).Unit("%.0f deg/s").Hint("Walking and standing (0: at once)")
-                .Number("runTurnSpeed", &C::runTurnSpeed, "... running", 0.0, 36000.0).IfChanged().Step(2.0).Unit("%.0f deg/s").Hint("At running speed: less makes a wide bend, like a horse at a gallop")
+                .Number("runTurnSpeed", &C::runTurnSpeed, "Turn speed, running", 0.0, 36000.0).IfChanged().Step(2.0).Unit("%.0f deg/s").Hint("At running speed: less makes a wide bend, like a horse at a gallop")
                 .Number("acceleration", &C::acceleration, "Acceleration", 0.0, 10000.0).IfChanged().Step(0.1).Unit("%.1f m/s2").Hint("How quickly it gets going (0: at once)")
                 .Number("braking", &C::braking, "Braking", 0.0, 10000.0).IfChanged().Step(0.1).Unit("%.1f m/s2").Hint("How quickly it slows down (0: at once)")
                 .Number("airControl", &C::airControl, "Control in the air", 0.0, 1.0).IfChanged().Usual(0.0, 1.0)
@@ -654,7 +654,7 @@ namespace DXEngine
                 // (a scene from before there was one: its triangles stay exact)
                 .Number("tolerance", &ColliderComponent::tolerance, "Within", 0.0, 1.0).IfMissing(0.0).Step(0.0002).Unit("%.3f m")
                     .Hint("How far its triangles may lie from the drawn ones. 1 cm: nobody notices, and of a dense model few are left.\n0: exactly the drawn ones. From about 3 cm on thin things (a plank, a railing) may get holes.")
-                .Whole("pieces", &ColliderComponent::mostPieces, "At most", 1, 64).IfChanged().Step(0.1).Hint("More follow the model more closely, take longer to make when the game starts, and cost a little more")
+                .Whole("pieces", &ColliderComponent::mostPieces, "At most", 1, 64).IfChanged().Step(0.1).Unit("%.0f wraps").Hint("More follow the model more closely, take longer to make when the game starts, and cost a little more")
                 .Choice("axis", &ColliderComponent::axis, "Along", { { 0, "x", "Its X" }, { 1, "y", "Its Y" }, { 2, "z", "Its Z" } }).IfChanged();
         }
 

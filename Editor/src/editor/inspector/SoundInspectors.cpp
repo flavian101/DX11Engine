@@ -1,5 +1,6 @@
 #include "dxpch.h"
 #include "editor/inspector/ComponentEditor.h"
+#include "editor/inspector/FieldRows.h"
 #include "editor/inspector/SoundField.h"
 #include "editor/inspector/TriggerField.h"
 #include "editor/AssetPicker.h"
@@ -63,16 +64,6 @@ namespace DXEngine
 
     namespace
     {
-        bool Choice(const char* label, int& index, const char* const* names, int count, const char* tooltip)
-        {
-            PropertyGrid::Label(label, tooltip);
-            ImGui::PushID(label);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            const bool changed = ImGui::Combo("##v", &index, names, count);
-            ImGui::PopID();
-            return changed;
-        }
-
         // Something that is heard (audio/SoundComponents.h)
         class SoundEditor final : public ValueComponentEditor<SoundComponent>
         {
@@ -94,53 +85,38 @@ namespace DXEngine
                 SoundComponent& s = e.Get<SoundComponent>();
                 if (!PropertyGrid::Begin("sound")) return;
                 SoundField::Files(ctx, s);
-                PropertyGrid::Slider("Volume", s.volume, 0.0f, SoundComponent::kLoudest, "%.2f", "1: as it is in the file");
-                PropertyGrid::Slider("Pitch", s.pitch, SoundComponent::kLowest, SoundComponent::kHighest, "%.2f", "2: an octave higher, and twice as quick");
-                static const char* const kGroups[kSoundGroupCount] = { SoundGroupName(SoundGroup::Effects), SoundGroupName(SoundGroup::Ambience), SoundGroupName(SoundGroup::Voices), SoundGroupName(SoundGroup::Music), SoundGroupName(SoundGroup::Menus) };
-                if (int g = static_cast<int>(s.group); Choice("Belongs to", g, kGroups, static_cast<int>(kSoundGroupCount), "Each has a volume of its own (View > Sound volumes). Music and Menus go on while a menu is open.")) s.group = static_cast<SoundGroup>(g);
-                PropertyGrid::Checkbox("On", s.on, "Keyframes can turn it on and off");
+                FieldRows rows = FieldRows::Of<SoundComponent>(ctx, e);
+                rows.Leave({ "files" });
+                for (const char* key : { "volume", "pitch", "group", "on" }) rows.Row(key);
                 PropertyGrid::End();
 
-                if (PropertyGrid::Section("When") && PropertyGrid::Begin("sound when"))
-                {
-                    static const char* const kPlays[] = { "From the start", "While somebody is in a Trigger", "When it is asked for" };
-                    if (int p = static_cast<int>(s.plays); Choice("Plays", p, kPlays, 3, "Asked for: by an Animation event (a footstep), by the Screen button it is on, or by a game's code")) s.plays = static_cast<SoundPlays>(p);
-                    if (s.plays == SoundPlays::InTrigger)
-                    {
-                        if (ctx.scene) TriggerField::Draw(ctx, s.trigger, "It is heard while somebody is in this Trigger", "Its own Trigger");
-                        PropertyGrid::Checkbox("Only once", s.once, "Only the first time somebody goes in");
-                    }
-                    if (s.plays != SoundPlays::WhenAsked)
-                    {
-                        PropertyGrid::Checkbox("Again and again", s.repeats, "Else it is played one time");
-                        if (s.repeats)
-                        {
-                            if (PropertyGrid::Float("Pause", s.pauseLeast, 0.05f, 0.0f, 3600.0f, s.pauseMost > 0.0f ? "%.1f s" : "none", "Seconds between two, at least. With none at all it goes round without a gap.")) s.pauseMost = std::max(s.pauseMost, s.pauseLeast);
-                            if (PropertyGrid::Float("Pause at most", s.pauseMost, 0.05f, 0.0f, 3600.0f, s.pauseMost > 0.0f ? "%.1f s" : "none", "Longer than the one above: another pause each time (a bird, a drop)")) s.pauseLeast = std::min(s.pauseLeast, s.pauseMost);
-                        }
-                    }
-                    PropertyGrid::Float("Fade in", s.fadeIn, 0.02f, 0.0f, 60.0f, "%.2f s");
-                    PropertyGrid::Float("Fade out", s.fadeOut, 0.02f, 0.0f, 60.0f, "%.2f s", "When it is made to stop: turned off, or nobody is there any more");
-                    PropertyGrid::End();
-                }
-                if (PropertyGrid::Section("Where") && PropertyGrid::Begin("sound where"))
-                {
-                    PropertyGrid::Checkbox("From here", s.inWorld, "It is heard from where the object is: louder nearby, from its side. Off: everywhere the same (music, wind).");
-                    if (s.inWorld)
-                    {
-                        if (PropertyGrid::Float("Loudest within", s.nearest, 0.05f, 0.01f, SoundComponent::kFarthest, "%.2f m", "The inner circle in the viewport")) s.farthest = std::max(s.farthest, s.nearest);
-                        if (PropertyGrid::Float("Heard up to", s.farthest, 0.1f, 0.01f, SoundComponent::kFarthest, "%.1f m", "The outer circle in the viewport")) s.nearest = std::min(s.nearest, s.farthest);
-                        PropertyGrid::Checkbox("Walls", s.walls, "Something solid between it and who listens makes it dull and less loud");
-                        PropertyGrid::Slider("Doppler", s.doppler, 0.0f, 1.0f, "%.2f", "Higher while it comes nearer, lower when it goes away. 1: as it is in the world.");
-                    }
-                    PropertyGrid::End();
-                }
-                if (PropertyGrid::Section("Another each time", s.volumeVaries > 0.0f || s.pitchVaries > 0.0f) && PropertyGrid::Begin("sound varies"))
-                {
-                    PropertyGrid::Slider("Volume by", s.volumeVaries, 0.0f, 1.0f, "%.2f", "Up to this much quieter");
-                    PropertyGrid::Slider("Pitch by", s.pitchVaries, 0.0f, 1.0f, "%.2f", "Up to this much higher or lower. A footstep: 0.05 to 0.1.");
-                    PropertyGrid::End();
-                }
+                const bool inTrigger = s.plays == SoundPlays::InTrigger;
+                rows.BeginGroup("When");
+                rows.Row("plays");
+                rows.RowIf(inTrigger, "trigger");
+                rows.RowIf(inTrigger, "once");
+                rows.RowIf(s.plays != SoundPlays::WhenAsked, "repeats");
+                const bool pauses = s.plays != SoundPlays::WhenAsked && s.repeats;
+                const char* none = s.pauseMost > 0.0f ? nullptr : "none";
+                if (rows.RowIf(pauses, "pauseLeast", { .format = none })) s.pauseMost = std::max(s.pauseMost, s.pauseLeast);
+                if (rows.RowIf(pauses, "pauseMost", { .format = none })) s.pauseLeast = std::min(s.pauseLeast, s.pauseMost);
+                rows.Row("fadeIn");
+                rows.Row("fadeOut");
+                rows.EndGroup();
+
+                rows.BeginGroup("Where");
+                rows.Row("inWorld");
+                if (rows.RowIf(s.inWorld, "nearest", { .lowest = 0.01 })) s.farthest = std::max(s.farthest, s.nearest);
+                if (rows.RowIf(s.inWorld, "farthest", { .lowest = 0.01 })) s.nearest = std::min(s.nearest, s.farthest);
+                rows.RowIf(s.inWorld, "walls");
+                rows.RowIf(s.inWorld, "doppler");
+                rows.EndGroup();
+
+                rows.BeginGroup("Another each time", s.volumeVaries > 0.0f || s.pitchVaries > 0.0f);
+                rows.Row("volumeVaries");
+                rows.Row("pitchVaries");
+                rows.EndGroup();
+                rows.Rest();
 
                 if (s.files.empty()) PropertyGrid::Note("Choose a file: without one nothing is heard.");
                 else if (s.plays == SoundPlays::InTrigger && ctx.scene)
@@ -184,13 +160,11 @@ namespace DXEngine
                     for (const auto& p : kPlaces) if (ImGui::Selectable(p.name)) { s.echo = p.echo; s.seconds = p.seconds; s.dull = p.dull; ctx.MarkEdited(); }
                     ImGui::EndCombo();
                 }
-                PropertyGrid::Slider("Echo", s.echo, 0.0f, 1.0f, "%.2f", "How loud it is");
-                PropertyGrid::Slider("Dies away in", s.seconds, 0.1f, SoundSpaceComponent::kLongest, "%.1f s");
-                PropertyGrid::Slider("Dull", s.dull, 0.0f, 1.0f, "%.2f", "How soon the high tones are gone: stone 0.2, wood and cloth 0.8");
-                PropertyGrid::Slider("Shuts out", s.shutsOut, 0.0f, 1.0f, "%.2f", "How much less is heard of what is outside: the rain in a hut");
-                PropertyGrid::Float("Change", s.fade, 0.02f, 0.0f, 60.0f, "%.2f s", "Seconds to come in or go, when somebody walks in or out");
-                if (ctx.scene) TriggerField::Draw(ctx, s.trigger, "Its shape is the place: it counts while who listens (the camera) is in it", e.Has<TriggerComponent>() ? "Its own Trigger" : "Nothing (the whole scene)", "Shape");
+                FieldRows rows = FieldRows::Of<SoundSpaceComponent>(ctx, e);
+                for (const char* key : { "echo", "seconds", "dull", "shutsOut", "fade" }) rows.Row(key);
+                rows.Row("trigger", { .none = e.Has<TriggerComponent>() ? "Its own Trigger" : "Nothing (the whole scene)" });
                 PropertyGrid::End();
+                rows.Rest();
                 if (!ctx.scene) return;
                 if (s.trigger && !TriggerField::Of(*ctx.scene, s.trigger).IsValid()) PropertyGrid::Note("There is no such Trigger any more.");
                 else if (!s.trigger && !e.Has<TriggerComponent>()) PropertyGrid::Note("Without a Trigger it is the whole scene. Of several places one is in, the smallest counts.");

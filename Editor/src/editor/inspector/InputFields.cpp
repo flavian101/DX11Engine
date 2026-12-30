@@ -12,6 +12,26 @@
 
 namespace DXEngine
 {
+    static int Grow(ImGuiInputTextCallbackData* data)
+    {
+        if (data->EventFlag != ImGuiInputTextFlags_CallbackResize) return 0;
+        std::string& s = *static_cast<std::string*>(data->UserData);
+        s.resize(static_cast<size_t>(data->BufTextLen));
+        data->Buf = s.data();
+        return 0;
+    }
+
+    bool InputFields::Text(const char* id, std::string& text)
+    {
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        return ImGui::InputText(id, text.data(), text.capacity() + 1, ImGuiInputTextFlags_CallbackResize, Grow, &text);
+    }
+
+    bool InputFields::Lines(const char* id, std::string& text, float height)
+    {
+        return ImGui::InputTextMultiline(id, text.data(), text.capacity() + 1, ImVec2(-FLT_MIN, height), ImGuiInputTextFlags_CallbackResize, Grow, &text);
+    }
+
     bool InputFields::OneKey(const char* id, int& key, bool mouse, const char* none)
     {
         bool changed = false;

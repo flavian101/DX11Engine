@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
 // ComponentFields: what a component is made of, said once, where it is registered. Its saving and loading, what its linked copies keep to
-// themselves, what a duplicate follows and what can have keyframes all come from this list, so a new setting is one line more here and is forgotten nowhere.
+// themselves, what a duplicate follows, what can have keyframes and its rows in the Inspector all come from this list, so a new setting is one line more here and is forgotten nowhere.
 //
 //     Describe<MoverComponent>(registry, "Mover", "mover")
 //         .Vector("offset", &MoverComponent::offset, "Offset")
@@ -96,6 +96,9 @@ namespace DXEngine
         std::vector<ComponentField> fields;              // in file order
         std::shared_ptr<const void> usual;               // a new one: the default of every setting
         void* (*of)(Scene& scene, entt::entity entity) = nullptr;                                      // that of an entity that has one
+        void  (*add)(Scene& scene, entt::entity entity) = nullptr;                                     // gives it a new one
+        std::shared_ptr<const void> (*copyOf)(const void* component) = nullptr;
+        void  (*take)(void* component, const void* from) = nullptr;                                    // every setting of another one; what runs (T::runtime) stays
         std::function<void(ComponentLoadContext& ctx, void* component)> repair;
 
         const ComponentField* Find(const std::string& fieldKey) const;
@@ -255,6 +258,14 @@ namespace DXEngine
         const auto usual = std::make_shared<const T>();
         of->usual = usual;
         of->of = [](Scene& scene, entt::entity e) -> void* { return &scene.Registry().get<T>(e); };
+        of->add = [](Scene& scene, entt::entity e) { scene.Registry().emplace_or_replace<T>(e); };
+        of->copyOf = [](const void* c) -> std::shared_ptr<const void> { return std::make_shared<const T>(*static_cast<const T*>(c)); };
+        of->take = [](void* c, const void* from)
+        {
+            T value = *static_cast<const T*>(from);
+            if constexpr (requires(T t) { t.runtime; }) value.runtime = static_cast<const T*>(c)->runtime;
+            *static_cast<T*>(c) = std::move(value);
+        };
         type.description = of;
 
         type.save = [of](ComponentSaveContext&, Entity e, Json::Value& out) { out.Set(of->key, of->ToJson(&e.Get<T>())); };
